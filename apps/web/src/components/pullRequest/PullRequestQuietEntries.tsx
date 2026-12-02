@@ -2,8 +2,10 @@ import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ChevronDownIcon,
+  ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  LayersIcon,
   MessageSquareIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -16,11 +18,16 @@ import { formatFullTimestamp } from "~/timestampFormat";
 
 import { InlineButton } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
+import {
+  splitPullRequestThreadPath,
+  type PullRequestReviewOutcome,
+} from "./pullRequestDetail.logic";
 import {
   PullRequestActorLabel,
   PullRequestReviewOutcomeIcon,
+  pullRequestReviewOutcomeLabel,
   pullRequestReviewOutcomeVerb,
 } from "./pullRequestPresentation";
 
@@ -43,6 +50,7 @@ export function PullRequestCommentTime({
           url ? (
             <InlineButton
               tone="muted"
+              className="whitespace-nowrap tabular-nums"
               render={<a href={url} target="_blank" rel="noopener noreferrer" />}
               onClick={(event) => {
                 event.preventDefault();
@@ -50,11 +58,11 @@ export function PullRequestCommentTime({
               }}
             />
           ) : (
-            <span className="text-muted-foreground" />
+            <span className="whitespace-nowrap tabular-nums text-muted-foreground" />
           )
         }
       >
-        <time dateTime={createdAt}>
+        <time dateTime={createdAt} className="whitespace-nowrap tabular-nums">
           <RelativeTime timestamp={createdAt} />
         </time>
       </TooltipTrigger>
@@ -65,6 +73,76 @@ export function PullRequestCommentTime({
         </span>
       </TooltipPopup>
     </Tooltip>
+  );
+}
+
+const ALIGNED_TIME_COLUMN_CLASS = "flex w-12 shrink-0 justify-end whitespace-nowrap tabular-nums";
+
+function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
+  return cn(
+    "flex shrink-0 items-center justify-end",
+    actionSlotCount === 2 ? "w-14 sm:w-12" : "w-7 sm:w-6",
+  );
+}
+
+/**
+ * A run of resolved or automatic entries collapsed into one quiet row; opens in place to the
+ * individual entries and opens immediately (without animation) when revealed by a link target.
+ */
+export function PullRequestConversationFold({
+  label,
+  authors,
+  revealCount = 0,
+  children,
+}: {
+  label: string;
+  authors: ReadonlyArray<string>;
+  revealCount?: number;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState<boolean | "revealed">(revealCount > 0 ? "revealed" : false);
+  const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
+  if (revealCount !== seenRevealCount) {
+    setSeenRevealCount(revealCount);
+    if (revealCount > 0) setOpen("revealed");
+  }
+  const authorSummary =
+    authors.length <= 3
+      ? authors.join(", ")
+      : `${authors.slice(0, 2).join(", ")} +${authors.length - 2}`;
+  const fullLabel = authorSummary ? `${label}, ${authorSummary}` : label;
+  return (
+    <div data-pr-conversation-fold>
+      <Collapsible open={open !== false} onOpenChange={(next) => setOpen(next)}>
+        <CollapsibleTrigger
+          variant="muted"
+          aria-label={fullLabel}
+          className="min-h-7 w-full min-w-0 justify-between gap-2 px-3 text-left"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <LayersIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
+            <span className="shrink-0">{label}</span>
+            {authorSummary ? (
+              <span className="min-w-0 flex-1 truncate text-dim-foreground">{authorSummary}</span>
+            ) : null}
+          </span>
+          <ChevronRightIcon
+            aria-hidden
+            className={cn(
+              "size-3.5 shrink-0 text-dim-foreground transition-transform",
+              open !== false && "rotate-90",
+            )}
+          />
+        </CollapsibleTrigger>
+        <CollapsiblePanel animate={open !== "revealed"}>
+          {open !== false ? (
+            <div className="mt-1 ml-0.5 space-y-1 border-l border-divider pl-0.5 @[400px]:ml-1 @[400px]:pl-1">
+              {children}
+            </div>
+          ) : null}
+        </CollapsiblePanel>
+      </Collapsible>
+    </div>
   );
 }
 
@@ -85,8 +163,14 @@ export function PullRequestReviewEntry({
   action,
   children,
   defaultOpen = false,
+  hideNarrowPreview = false,
+  actionSlotCount,
+  panelVariant = "body",
 }: {
   defaultOpen?: boolean;
+  hideNarrowPreview?: boolean;
+  actionSlotCount?: 0 | 1 | 2 | undefined;
+  panelVariant?: "body" | "card";
   actor: PullRequestActor | null;
   profileUrl: string | null;
   createdAt: string;
@@ -106,48 +190,123 @@ export function PullRequestReviewEntry({
   const messages = useMessages();
   const [open, setOpen] = useState(defaultOpen);
   const expandable = children !== null && children !== false;
+  const aligned = actionSlotCount !== undefined;
+  const verbNode =
+    aligned && outcome === "dismissed" ? (
+      <>
+        <span className="hidden @[400px]:inline">
+          {pullRequestReviewOutcomeVerb(outcome, messages)}
+        </span>
+        <span className="@[400px]:hidden">
+          {pullRequestReviewOutcomeLabel(outcome, messages).toLowerCase()}
+        </span>
+      </>
+    ) : outcome ? (
+      pullRequestReviewOutcomeVerb(outcome, messages)
+    ) : (
+      stateLabel
+    );
+  const verdict = (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1",
+        aligned ? "shrink-0 whitespace-nowrap" : "min-w-0",
+      )}
+    >
+      {outcome ? (
+        <PullRequestReviewOutcomeIcon outcome={outcome} />
+      ) : (
+        (icon ?? (
+          <MessageSquareIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
+        ))
+      )}
+      <span className={aligned ? "whitespace-nowrap" : "truncate"}>{verbNode}</span>
+    </span>
+  );
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="flex min-h-7 min-w-0 items-center gap-2 px-3 text-meta text-muted-foreground">
-        <PullRequestActorLabel
-          actor={actor}
-          profileUrl={profileUrl}
-          threadRef={threadRef}
-          className="max-w-[55%] shrink-0"
-        />
-        <span className="inline-flex min-w-0 items-center gap-1">
-          {outcome ? (
-            <PullRequestReviewOutcomeIcon outcome={outcome} />
+      {aligned ? (
+        <div className="flex min-h-7 min-w-0 items-center gap-0.5 px-1 text-meta text-muted-foreground @[400px]:px-1.5 @[520px]:gap-1">
+          <PullRequestActorLabel
+            actor={actor}
+            profileUrl={profileUrl}
+            threadRef={threadRef}
+            className="min-w-4 shrink @[520px]:max-w-[42%]"
+          />
+          {expandable ? (
+            <CollapsibleTrigger
+              variant="muted"
+              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              className="flex-auto shrink-0 gap-1 px-0.5 text-left @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1"
+            >
+              {verdict}
+              <span className="hidden min-w-0 flex-1 truncate @[520px]:block">
+                {open ? null : preview}
+              </span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn(
+                  "ml-auto size-3.5 shrink-0 transition-transform",
+                  open && "rotate-180",
+                )}
+              />
+            </CollapsibleTrigger>
           ) : (
-            (icon ?? <MessageSquareIcon aria-hidden className="size-3.5 text-dim-foreground" />)
+            <span className="flex flex-auto shrink-0 items-center gap-1 px-0.5 @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1">
+              {verdict}
+            </span>
           )}
-          <span className="truncate">
-            {outcome ? pullRequestReviewOutcomeVerb(outcome, messages) : stateLabel}
+          {actionSlotCount > 0 ? (
+            <span className={trailingActionSlotClass(actionSlotCount)}>{action}</span>
+          ) : null}
+          <span className={ALIGNED_TIME_COLUMN_CLASS}>
+            <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
           </span>
-        </span>
-        {expandable ? (
-          <CollapsibleTrigger
-            variant="muted"
-            aria-label={open ? gt("Hide review text") : gt("Show review text")}
-            className="min-w-0 flex-1 shrink gap-1 text-left"
-          >
-            <span className="min-w-0 flex-1 truncate">{open ? null : preview}</span>
-            <ChevronDownIcon
-              aria-hidden
-              className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
-            />
-          </CollapsibleTrigger>
-        ) : (
-          <span className="flex-1" />
-        )}
-        {action}
-        <span className="shrink-0">
-          <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
-        </span>
-      </div>
+        </div>
+      ) : (
+        <div className="flex min-h-7 min-w-0 items-center gap-2 px-3 text-meta text-muted-foreground">
+          <PullRequestActorLabel
+            actor={actor}
+            profileUrl={profileUrl}
+            threadRef={threadRef}
+            className="max-w-[55%] shrink-0"
+          />
+          {verdict}
+          {expandable ? (
+            <CollapsibleTrigger
+              variant="muted"
+              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              className="min-w-0 flex-1 shrink gap-1 text-left"
+            >
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate",
+                  hideNarrowPreview && "hidden @[520px]:block",
+                )}
+              >
+                {open ? null : preview}
+              </span>
+              <ChevronDownIcon
+                aria-hidden
+                className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
+              />
+            </CollapsibleTrigger>
+          ) : (
+            <span className="flex-1" />
+          )}
+          {action}
+          <span className="shrink-0 whitespace-nowrap">
+            <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
+          </span>
+        </div>
+      )}
       {expandable ? (
-        <CollapsiblePanel>
-          {open ? <div className="pt-1 pr-3 pb-1 pl-8.5">{children}</div> : null}
+        <CollapsiblePanel animate={!defaultOpen}>
+          {open ? (
+            <div className={panelVariant === "card" ? "pt-2" : "pt-1 pr-3 pb-1 pl-8.5"}>
+              {children}
+            </div>
+          ) : null}
         </CollapsiblePanel>
       ) : null}
     </Collapsible>
@@ -161,6 +320,10 @@ export function PullRequestResolvedThreadRow({
   outdated,
   dismissed,
   commentCount,
+  createdAt,
+  url = null,
+  threadRef = null,
+  actionSlotCount,
   action,
   children,
   defaultOpen = false,
@@ -172,6 +335,10 @@ export function PullRequestResolvedThreadRow({
   /** The thread is still open on the host, but the review that started it was dismissed. */
   dismissed: boolean;
   commentCount: number;
+  createdAt?: string | undefined;
+  url?: string | null | undefined;
+  threadRef?: ScopedThreadRef | null | undefined;
+  actionSlotCount?: 0 | 1 | 2 | undefined;
   action?: ReactNode;
   children: ReactNode;
 }) {
@@ -181,12 +348,19 @@ export function PullRequestResolvedThreadRow({
     path === null
       ? gt("Overview", { $context: "pull request conversation, not tied to a file" })
       : `${path}${line ? `:${line}` : ""}`;
+  const split = path === null ? null : splitPullRequestThreadPath(path, line);
   const comments = gt("{count, plural, one {{count} comment} other {{count} comments}}", {
     count: commentCount,
   });
+  const aligned = actionSlotCount !== undefined;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
-      <div className="flex min-w-0 items-center pr-3">
+      <div
+        className={cn(
+          "flex min-h-7 min-w-0 items-center text-meta text-muted-foreground",
+          aligned ? "gap-0.5 pr-1 pl-0 @[400px]:pr-1.5 @[400px]:pl-0.5 @[520px]:gap-1" : "pr-3",
+        )}
+      >
         <CollapsibleTrigger
           variant="muted"
           aria-label={
@@ -194,28 +368,82 @@ export function PullRequestResolvedThreadRow({
               ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
               : gt("Resolved thread on {location}, {comments}", { location: label, comments })
           }
-          className="min-w-0 flex-1 shrink gap-2 px-3 text-left"
-        >
-          {dismissed ? (
-            <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
-          ) : (
-            <CircleCheckIcon aria-hidden className="size-3.5 shrink-0 text-success-foreground" />
+          className={cn(
+            "min-w-0 flex-1 shrink text-left",
+            aligned ? "gap-1.5 pr-0.5 pl-1 @[400px]:pr-1" : "gap-2 px-3",
           )}
-          <span className="min-w-0 flex-1 truncate font-mono">{label}</span>
+        >
+          {dismissed || (outdated && !path) ? (
+            <CircleDashedIcon
+              aria-hidden
+              className={cn("shrink-0 text-dim-foreground", aligned ? "size-4" : "size-3.5")}
+            />
+          ) : (
+            <CircleCheckIcon
+              aria-hidden
+              className={cn("shrink-0 text-success-foreground", aligned ? "size-4" : "size-3.5")}
+            />
+          )}
+          {split === null ? (
+            <span className="min-w-0 flex-1 truncate">{label}</span>
+          ) : (
+            <SharedTooltipTrigger
+              render={
+                <span className="flex min-w-0 flex-1 items-baseline overflow-hidden font-mono" />
+              }
+              label={label}
+              variant="code"
+            >
+              {split.dir ? (
+                <span
+                  dir="rtl"
+                  className="hidden min-w-0 max-w-fit flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-left text-muted-foreground @[380px]:inline"
+                >
+                  <bdi>{split.dir}</bdi>
+                </span>
+              ) : null}
+              <span className="inline-flex min-w-0 max-w-full shrink items-baseline text-foreground">
+                <span className="min-w-0 shrink truncate">{split.fileHead}</span>
+                {split.fileTail ? (
+                  <span className="shrink-0 whitespace-nowrap">{split.fileTail}</span>
+                ) : null}
+                {split.lineSuffix ? (
+                  <span className="shrink-0 whitespace-nowrap">{split.lineSuffix}</span>
+                ) : null}
+              </span>
+            </SharedTooltipTrigger>
+          )}
           {outdated ? (
-            <span className="shrink-0">
+            <span className="hidden shrink-0 @[480px]:inline">
               <T context="review thread state">Outdated</T>
             </span>
           ) : null}
-          <span className="shrink-0">{comments}</span>
+          <span className="hidden shrink-0 tabular-nums @[480px]:inline">{comments}</span>
+          <span className="hidden shrink-0 items-center gap-0.5 tabular-nums @[380px]:inline-flex @[480px]:hidden">
+            <MessageSquareIcon aria-hidden className="size-3 text-dim-foreground" />
+            {commentCount}
+          </span>
           <ChevronDownIcon
             aria-hidden
             className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-180")}
           />
         </CollapsibleTrigger>
-        {action}
+        {aligned && actionSlotCount > 0 ? (
+          <span className={trailingActionSlotClass(actionSlotCount)}>{action}</span>
+        ) : !aligned ? (
+          action
+        ) : null}
+        {aligned ? (
+          <span className={ALIGNED_TIME_COLUMN_CLASS}>
+            {createdAt ? (
+              <PullRequestCommentTime createdAt={createdAt} url={url} threadRef={threadRef} />
+            ) : null}
+          </span>
+        ) : null}
       </div>
-      <CollapsiblePanel>{open ? <div className="pt-2">{children}</div> : null}</CollapsiblePanel>
+      <CollapsiblePanel animate={!defaultOpen}>
+        {open ? <div className="pt-2">{children}</div> : null}
+      </CollapsiblePanel>
     </Collapsible>
   );
 }
