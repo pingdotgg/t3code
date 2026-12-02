@@ -400,6 +400,7 @@ export function setProjectMcpServer(
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
+  { replaceMaps = false }: { readonly replaceMaps?: boolean } = {},
 ): ServerSettings {
   const patch = translateLegacyProjectOverridePatch(current, rawPatch);
   const selectionPatch = patch.textGenerationModelSelection;
@@ -522,6 +523,9 @@ export function applyServerSettingsPatch(
   const disabled = next.disabledAgentMcpServers;
   const nextWithReplacementsBase = {
     ...next,
+    ...(replaceMaps && patch.offeredSourceControlProviders !== undefined
+      ? { offeredSourceControlProviders: patch.offeredSourceControlProviders }
+      : {}),
     disabledAgentMcpServers:
       !setAgentMcpServerOff ||
       disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off
@@ -667,7 +671,7 @@ export function applyServerSettingsPatch(
     ...(usagePriceOverridesPatch !== undefined
       ? {
           usagePriceOverrides: mergeSettingsEntries(
-            current.usagePriceOverrides,
+            replaceMaps ? {} : current.usagePriceOverrides,
             usagePriceOverridesPatch,
           ),
         }
@@ -675,7 +679,7 @@ export function applyServerSettingsPatch(
     ...(usageModelAliasesPatch !== undefined
       ? {
           usageModelAliases: mergeSettingsEntries(
-            current.usageModelAliases,
+            replaceMaps ? {} : current.usageModelAliases,
             usageModelAliasesPatch,
           ),
         }
