@@ -3681,7 +3681,7 @@ it.effect(
   () => {
     const settledRuns = 30;
     let reading: string | null = null;
-    const largestRead = new Map<string, { runs: number; messages: number }>();
+    const largestRead = new Map<string, { runs: number; messages: number; subagents: number }>();
     const testLayer = makeTestLayer((store) => ({
       ...store,
       getThreadRecords: (threadId, fields, filter) =>
@@ -3692,11 +3692,13 @@ it.effect(
               const read = records as {
                 readonly runs?: ReadonlyArray<unknown>;
                 readonly messages?: ReadonlyArray<unknown>;
+                readonly subagents?: ReadonlyArray<unknown>;
               };
-              const previous = largestRead.get(reading) ?? { runs: 0, messages: 0 };
+              const previous = largestRead.get(reading) ?? { runs: 0, messages: 0, subagents: 0 };
               largestRead.set(reading, {
                 runs: Math.max(previous.runs, read.runs?.length ?? 0),
                 messages: Math.max(previous.messages, read.messages?.length ?? 0),
+                subagents: Math.max(previous.subagents, read.subagents?.length ?? 0),
               });
             }),
           ),
@@ -3784,6 +3786,41 @@ it.effect(
             completedAt: active ? null : now,
           },
         });
+        if (active) continue;
+        // Each settled run delegated a task whose result was delivered long ago.
+        const taskId = NodeId.make(`node:queued-live-reads:task:${index}`);
+        yield* projections.apply({
+          id: EventId.make(`event:queued-live-reads:${index}:task`),
+          type: "subagent.updated",
+          threadId,
+          runId: run.id,
+          nodeId: taskId,
+          driver,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId,
+            runId: run.id,
+            parentNodeId: run.rootNodeId!,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId: instanceId,
+            providerThreadId: ProviderThreadId.make(`provider-thread:queued-live-reads:${index}`),
+            childThreadId: ThreadId.make(`thread:queued-live-reads:child:${index}`),
+            nativeTaskRef: null,
+            prompt: "Do the work",
+            title: null,
+            model: null,
+            completionDelivery: { state: "delivered", observedByRunId: null },
+            status: "completed",
+            result: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
       }
       const activeRun = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
       yield* projections.apply({
@@ -3860,9 +3897,46 @@ it.effect(
         }),
       );
 
-      // The thread holds 30 settled runs; none of these commands needs them.
+      // Steering into a running turn re-reads the thread but still skips its settled tasks.
+      // With no provider session in this test, the steer itself fails after that read.
+      yield* projections.apply({
+        id: EventId.make("event:queued-live-reads:active-turn-running"),
+        type: "provider-turn.updated",
+        threadId,
+        runId: activeRun.id,
+        occurredAt: now,
+        payload: {
+          id: ProviderTurnId.make("provider-turn:queued-live-reads"),
+          providerThreadId,
+          nodeId: activeRun.rootNodeId!,
+          runAttemptId: activeRun.activeAttemptId!,
+          nativeTurnRef: { driver, nativeId: "native:queued-live-reads", strength: "strong" },
+          ordinal: settledRuns + 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* measured(
+        "steer into running turn",
+        orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            commandId: CommandId.make("promote-running:queued-live-reads"),
+            threadId,
+            queuedRunId: first.id,
+            targetRunId: activeRun.id,
+          })
+          .pipe(Effect.exit),
+      );
+      // A restart's handoff needs every run, as a steering message.dispatch reads them.
+      const steerRead = largestRead.get("steer into running turn");
+      assert.deepEqual([steerRead?.subagents, (steerRead?.messages ?? 0) <= 5], [0, true]);
+      largestRead.delete("steer into running turn");
+
+      // The thread holds 30 settled runs and their delivered tasks; none of these commands needs them.
       const historyReads = [...largestRead].filter(
-        ([, read]) => read.runs > 5 || read.messages > 5,
+        ([, read]) => read.runs > 5 || read.messages > 5 || read.subagents > 5,
       );
       assert.deepEqual(historyReads, []);
     }).pipe(Effect.provide(testLayer));

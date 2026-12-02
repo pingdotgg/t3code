@@ -12988,6 +12988,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["user_message"],
           messageRoles: ["user"],
           omitSettledLeafNodes: true,
+          omitSettledSubagents: true,
+          omitSettledSubagentRecords: true,
           recentCommandRuns: { keepRunIds },
         },
       ),
