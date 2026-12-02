@@ -135,6 +135,15 @@ export const make = Effect.gen(function* () {
   yield* electronApp.on("open-url", (event: { preventDefault: () => void }, url: string) => {
     if (handleOpenUrl(url)) event.preventDefault();
   });
+  const pendingOpenFiles: Array<string> = [];
+  let handleOpenFile = (event: { preventDefault: () => void }, path: string) => {
+    if (!DesktopWebLinks.isWebPageFile(path)) return;
+    event.preventDefault();
+    pendingOpenFiles.push(path);
+  };
+  yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
+    handleOpenFile(event, path);
+  });
 
   yield* Effect.acquireRelease(
     Effect.try({
@@ -234,11 +243,14 @@ export const make = Effect.gen(function* () {
         openWebLink(url) ||
         openAppLink(url);
       for (const url of pendingOpenUrls.splice(0)) handleOpenUrl(url);
-      yield* electronApp.on("open-file", (event: { preventDefault: () => void }, path: string) => {
+      handleOpenFile = (event, path) => {
         if (!DesktopWebLinks.isWebPageFile(path)) return;
         event.preventDefault();
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
-      });
+      };
+      for (const path of pendingOpenFiles.splice(0)) {
+        handleOpenFile({ preventDefault: () => undefined }, path);
+      }
       handleSecondInstance = (argv) => {
         if (
           argv?.some(

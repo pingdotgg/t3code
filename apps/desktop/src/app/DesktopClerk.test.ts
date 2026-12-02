@@ -166,6 +166,7 @@ describe("DesktopClerk", () => {
         "requestSingleInstanceLock",
         "on:second-instance",
         "on:open-url",
+        "on:open-file",
         "createClerkBridge",
       ]);
       assert.deepEqual(storageMock.mock.calls, [
@@ -274,6 +275,47 @@ describe("DesktopClerk", () => {
               received.push(url);
               if (url === later) delivered.resolve();
             }),
+          setRendererReady: () => Effect.void,
+        }),
+      ),
+    );
+  });
+
+  it.effect("delivers a web page file opened before configure", () => {
+    storageMock.mockReturnValue(storageAdapter);
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+    const listeners = new Map<string, (...args: unknown[]) => void>();
+    const received: string[] = [];
+    const event = { preventDefault: vi.fn() };
+    const electronApp = {
+      on: (name: string, listener: (...args: unknown[]) => void) =>
+        Effect.sync(() => {
+          listeners.set(name, listener);
+        }),
+    } as unknown as ElectronApp.ElectronApp["Service"];
+
+    return Effect.gen(function* () {
+      const clerk = yield* DesktopClerk.DesktopClerk;
+      listeners.get("open-file")?.(event, "C:\\tmp\\startup.html");
+      assert.equal(event.preventDefault.mock.calls.length, 1);
+      assert.deepEqual(received, []);
+
+      yield* clerk.configure;
+      yield* Effect.yieldNow;
+
+      assert.deepEqual(received, ["file:///C:/tmp/startup.html"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layerDesktopClerk(true, [], "win32", undefined, undefined, listeners)),
+      Effect.provideService(ElectronApp.ElectronApp, electronApp),
+      Effect.provideService(
+        ElectronWindow.ElectronWindow,
+        {} as ElectronWindow.ElectronWindow["Service"],
+      ),
+      Effect.provideService(
+        DesktopWebLinks.DesktopWebLinks,
+        DesktopWebLinks.DesktopWebLinks.of({
+          receive: (url) => Effect.sync(() => received.push(url)),
           setRendererReady: () => Effect.void,
         }),
       ),
