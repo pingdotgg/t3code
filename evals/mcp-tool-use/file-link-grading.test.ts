@@ -55,24 +55,12 @@ it("grades a workspace outside home directories", () => {
   );
 });
 
-it("can cap working pills without exempting broken pills", () => {
-  const expect = { minWorking: 0, maxWorking: 0 };
+it("rejects working pills when the report should have none", () => {
+  const expect = { minWorking: 0, noPills: true };
   const passes = (text: string) =>
     gradeFileLinks(expect, text, cwd, files).every((check) => check.pass);
   assert.isTrue(passes("The checklist passed."));
   assert.isFalse(passes("See [the checklist](/home/user/app/packages/server/docs/report.pdf)."));
-  assert.isFalse(passes("See [the checklist](/home/user/app/docs/missing.md)."));
-});
-
-it("counts repeated pills against the maximum and keeps the distinct minimum", () => {
-  const link = "[the checklist](/home/user/app/packages/server/docs/report.pdf)";
-  const repeated = [link, link].join(" and ");
-  const passes = (text: string, expect: { minWorking: number; maxWorking?: number }) =>
-    gradeFileLinks(expect, text, cwd, files).every((check) => check.pass);
-
-  assert.isTrue(passes(link, { minWorking: 1, maxWorking: 1 }));
-  assert.isFalse(passes(repeated, { minWorking: 1, maxWorking: 1 }));
-  assert.isFalse(passes(repeated, { minWorking: 2 }));
 });
 
 it("needs a finished answer with enough working pills", () => {

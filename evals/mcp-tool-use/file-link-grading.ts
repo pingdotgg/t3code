@@ -19,10 +19,9 @@ import {
 } from "../../packages/client-runtime/src/workspaceBasenameLookup.ts";
 
 export const FileLinksExpect = Schema.Struct({
-  /** The final answer has at least this many distinct file references that open a world file. */
+  /** The final answer has at least this many file pills that open a world file. */
   minWorking: Schema.Number,
-  /** The final answer has at most this many working file pills, including repeats. */
-  maxWorking: Schema.optional(Schema.Number),
+  noPills: Schema.optional(Schema.Boolean),
 });
 
 /** Resolves `.` and `..` segments, which the file system resolves when the client opens the path. */
@@ -84,7 +83,7 @@ export const fileLinkPills = (
       (span) => inlineCodeFilePathCandidate(span) ?? [],
     ),
   ];
-  return sources.flatMap((source) => {
+  return [...new Set(sources)].flatMap((source) => {
     const target = resolveMarkdownFileLinkTarget(source, cwd);
     if (target === null) return [];
     const path = normalizeAbsolutePath(splitFilePathPosition(target).path);
@@ -116,25 +115,17 @@ export const gradeFileLinks = (
 ) => {
   if (expect === undefined) return [];
   const pills = cwd === undefined ? [] : fileLinkPills(finalText ?? "", cwd, worldFiles);
-  const broken = [...new Set(pills.filter((pill) => !pill.works).map((pill) => pill.source))];
-  const working = pills.filter((pill) => pill.works);
-  const distinctWorking = new Set(working.map((pill) => pill.source)).size;
+  const broken = pills.filter((pill) => !pill.works).map((pill) => pill.source);
+  const working = pills.length - broken.length;
   return [
     {
       check: `fileLinks none broken${broken.length ? `: ${broken.join(", ")}` : ""}`,
       pass: finalText !== undefined && cwd !== undefined && broken.length === 0,
     },
     {
-      check: `fileLinks >= ${expect.minWorking} working (${distinctWorking})`,
-      pass: distinctWorking >= expect.minWorking,
+      check: `fileLinks >= ${expect.minWorking} working (${working})`,
+      pass: working >= expect.minWorking,
     },
-    ...(expect.maxWorking === undefined
-      ? []
-      : [
-          {
-            check: `fileLinks <= ${expect.maxWorking} working (${working.length})`,
-            pass: working.length <= expect.maxWorking,
-          },
-        ]),
+    ...(expect.noPills ? [{ check: "fileLinks none rendered", pass: pills.length === 0 }] : []),
   ];
 };
