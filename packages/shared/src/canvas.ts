@@ -9,7 +9,8 @@ export const CANVAS_INDEX_FILE = "canvas.json";
 export const DEFAULT_CANVAS_FRAME_WIDTH = 1440;
 export const DEFAULT_CANVAS_FRAME_HEIGHT = 900;
 const MIN_FRAME_SIZE = 16;
-const MAX_FRAME_SIZE = 8192;
+export const MAX_CANVAS_FRAME_WIDTH = 4096;
+const MAX_CANVAS_FRAME_HEIGHT = 8192;
 const MAX_FRAME_OFFSET = 1_000_000;
 const FRAME_GAP = 120;
 
@@ -68,8 +69,8 @@ function parsePlacement(value: unknown): CanvasFramePlacement {
   const name = typeof entry.name === "string" ? entry.name.trim().slice(0, 120) : "";
   const x = finite(entry.x, -MAX_FRAME_OFFSET, MAX_FRAME_OFFSET);
   const y = finite(entry.y, -MAX_FRAME_OFFSET, MAX_FRAME_OFFSET);
-  const width = finite(entry.width, MIN_FRAME_SIZE, MAX_FRAME_SIZE);
-  const height = finite(entry.height, MIN_FRAME_SIZE, MAX_FRAME_SIZE);
+  const width = finite(entry.width, MIN_FRAME_SIZE, MAX_CANVAS_FRAME_WIDTH);
+  const height = finite(entry.height, MIN_FRAME_SIZE, MAX_CANVAS_FRAME_HEIGHT);
   return {
     ...(name ? { name } : {}),
     ...(x !== undefined ? { x } : {}),
@@ -113,10 +114,7 @@ export function layoutCanvasFrames(
   fileNames: ReadonlyArray<string>,
   index: CanvasIndex,
 ): ReadonlyArray<CanvasFrame> {
-  const files = fileNames
-    .filter(isCanvasFrameFile)
-    .sort((left, right) => left.localeCompare(right))
-    .slice(0, MAX_CANVAS_FRAMES);
+  const files = fileNames.filter(isCanvasFrameFile).sort().slice(0, MAX_CANVAS_FRAMES);
   const sized = files.map((file) => {
     const placement = index.frames[file] ?? {};
     return {

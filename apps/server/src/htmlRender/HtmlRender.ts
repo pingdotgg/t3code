@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { MAX_CANVAS_FRAME_WIDTH } from "@t3tools/shared/canvas";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import { isNetworkPath } from "@t3tools/shared/path";
 import {
@@ -610,7 +611,7 @@ const make = Effect.gen(function* () {
     frameSize?: PublishOptions["frameSize"],
   ) {
     if (frameSize === undefined) yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html, selfContained);
+    const inlined = yield* inline(html, selfContained, frameSize === undefined);
     if (inlined.missing.length > 0) {
       return yield* new HtmlRenderImagesNotFoundError({
         paths: inlined.missing,
@@ -698,12 +699,12 @@ const make = Effect.gen(function* () {
   const preview = Effect.fn("HtmlRender.preview")(function* (
     input: HtmlRenderSource & PreviewOptions,
   ) {
-    const width =
-      input.frameSize?.width ??
-      Math.min(
-        MAX_PREVIEW_WIDTH,
-        Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
-      );
+    const width = input.frameSize
+      ? Math.min(input.frameSize.width, MAX_CANVAS_FRAME_WIDTH)
+      : Math.min(
+          MAX_PREVIEW_WIDTH,
+          Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
+        );
     const viewerTheme =
       input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";

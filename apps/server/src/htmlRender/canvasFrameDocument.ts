@@ -1,24 +1,56 @@
-// A srcdoc frame inherits its parent's base URL, so without this a link to #section leaves the frame.
-function withSrcdocBase(html: string) {
-  if (/<base\b/i.test(html)) return html;
-  const base = '<base href="about:srcdoc">';
-  const head = /<head\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
-  if (!head) return base + html;
-  const at = head.index + head[0].length;
-  return html.slice(0, at) + base + html.slice(at);
+import {
+  blankNonMarkup,
+  HOST_CONTEXT_CHANGED_METHOD,
+  HTML_RENDER_FRAME_BRIDGE_SCRIPT,
+  KEY_DOWN_METHOD,
+  OPEN_IMAGE_METHOD,
+  OPEN_LINK_METHOD,
+  SHORTCUTS_METHOD,
+  SIZE_CHANGED_METHOD,
+  THEME_FRAGMENT_KEY,
+} from "@t3tools/shared/htmlRender";
+
+function prepareSrcdoc(html: string) {
+  const scan = blankNonMarkup(html);
+  let doctypeEnd = 0;
+  let htmlEnd = 0;
+  let headEnd = 0;
+  let hasBase = false;
+  for (const tag of scan.matchAll(
+    /<(!doctype|[a-z][^"'<>/\s]*)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi,
+  )) {
+    const end = tag.index + tag[0].length;
+    switch (tag[1]?.toLowerCase()) {
+      case "!doctype":
+        doctypeEnd ||= end;
+        break;
+      case "html":
+        htmlEnd ||= end;
+        break;
+      case "head":
+        headEnd ||= end;
+        break;
+      case "base":
+        hasBase = true;
+        break;
+    }
+  }
+  const at = Math.max(doctypeEnd, headEnd || htmlEnd);
+  // Srcdoc inherits the wrapper URL, so a fragment link needs its own base to stay in the frame.
+  const base = hasBase ? "" : '<base href="about:srcdoc">';
+  return (
+    html.slice(0, at) +
+    base +
+    `<script>${HTML_RENDER_FRAME_BRIDGE_SCRIPT}</script>` +
+    html.slice(at)
+  );
 }
 
 export function wrapCanvasFrame(
   html: string,
   { width, height }: { width: number; height: number },
 ) {
-  const srcdoc = withSrcdocBase(html)
-    .replace(
-      /(<style id="t3-theme">[^<]*<\/style>)/,
-      "$1<style>html{all:revert}body{margin:revert}</style>",
-    )
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;");
+  const srcdoc = prepareSrcdoc(html).replaceAll("&", "&amp;").replaceAll('"', "&quot;");
 
   return `<!doctype html>
 <meta charset="utf-8">
@@ -43,32 +75,19 @@ export function wrapCanvasFrame(
   }
 </style>
 <script>
-  const hostContextChanged = "ui/notifications/host-context-changed";
-  const openImage = "t3/notifications/open-image";
-  const openLink = "ui/open-link";
+  const hostContextChanged = ${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)};
+  const openImage = ${JSON.stringify(OPEN_IMAGE_METHOD)};
+  const openLink = ${JSON.stringify(OPEN_LINK_METHOD)};
   const getFrame = () => document.getElementById("frame");
-  let theme;
 
-  function applyTheme(message) {
-    theme = message;
-    document.documentElement.style.colorScheme = message.params?.theme === "light" ? "light" : "dark";
+  function applyTheme(appearance) {
+    document.documentElement.style.colorScheme = appearance === "light" ? "light" : "dark";
   }
 
   try {
-    const match = /[#&]t3-theme=([^&]*)/.exec(location.hash);
-    if (match) {
-      const initialTheme = JSON.parse(decodeURIComponent(match[1]));
-      applyTheme({
-        jsonrpc: "2.0",
-        method: hostContextChanged,
-        params: { theme: initialTheme.appearance, styles: { variables: initialTheme.variables } }
-      });
-    }
+    const match = /[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);
+    if (match) applyTheme(JSON.parse(decodeURIComponent(match[1])).appearance);
   } catch {}
-
-  document.addEventListener("load", (event) => {
-    if (theme && event.target === getFrame()) getFrame().contentWindow.postMessage(theme, "*");
-  }, true);
 
   window.addEventListener("message", (event) => {
     const frame = getFrame();
@@ -76,13 +95,13 @@ export function wrapCanvasFrame(
     const message = event.data;
     if (message?.jsonrpc !== "2.0") return;
     if (event.source === window.parent) {
-      if (message.method === hostContextChanged) applyTheme(message);
-      if (message.method === hostContextChanged || message.method === "t3/notifications/shortcuts") {
+      if (message.method === hostContextChanged) applyTheme(message.params?.theme);
+      if (message.method === ${JSON.stringify(SHORTCUTS_METHOD)}) {
         frame.contentWindow.postMessage(message, "*");
       }
     } else if (event.source === frame.contentWindow) {
       if (window.parent !== window) {
-        if ([openImage, openLink, "t3/notifications/keydown"].includes(message.method)) {
+        if ([openImage, openLink, ${JSON.stringify(KEY_DOWN_METHOD)}].includes(message.method)) {
           window.parent.postMessage(message, "*");
         }
       } else if (document.activeElement === frame && navigator.userActivation?.isActive !== false) {
@@ -109,7 +128,7 @@ export function wrapCanvasFrame(
       reportedHeight = height;
       window.parent.postMessage({
         jsonrpc: "2.0",
-        method: "ui/notifications/size-changed",
+        method: ${JSON.stringify(SIZE_CHANGED_METHOD)},
         params: { height }
       }, "*");
     }
