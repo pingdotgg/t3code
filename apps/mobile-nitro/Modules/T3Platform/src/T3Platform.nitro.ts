@@ -25,6 +25,30 @@ export interface PrefetchedHttpResponse {
   readonly contentType: string;
 }
 
+/** A home-screen quick action / launcher shortcut item. */
+export interface AppShortcutItem {
+  readonly id: string;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly href: string;
+  /** SF Symbol name on iOS, drawable resource name on Android, or empty string for default. */
+  readonly icon: string;
+}
+
+/** An item shared into T3 Code from another app via iOS Share Extension or Android Share Intent. */
+export interface IncomingSharePayload {
+  /** `text`, `url`, `image`, `video`, `audio`, or `file`. */
+  readonly shareType: string;
+  /** Shared text, URL string, or file:// URI. */
+  readonly value: string;
+  /** MIME type when known, or empty string. */
+  readonly mimeType: string;
+  /** Original filename when known, or empty string. */
+  readonly originalName: string;
+  /** Byte size when known, or -1. */
+  readonly sizeBytes: number;
+}
+
 /** Platform services Hermes lacks under React Nitro: secure randomness, digests, P-256 and secret storage. */
 @iOS({ language: "swift", implementation: { className: "HybridT3Platform" } })
 @Android({ language: "kotlin", implementation: { className: "HybridT3Platform" } })
@@ -175,4 +199,79 @@ export declare class T3Platform extends HybridObject {
 
   /** Registers a bundled Nitro font asset with the system font manager for native views. */
   registerFontAsset(assetName: string): boolean;
+
+  /**
+   * Publishes a JSON widget snapshot for `kind` (`AgentActivity` or `SubscriptionUsage`) and asks
+   * the OS widget host to reload. `expiryTimestampsMs` schedules future refresh/expiry wakeups.
+   * Always performs disk/IPC work off the JS/main critical path.
+   */
+  setWidgetSnapshot(kind: string, json: string, expiryTimestampsMs: number[]): void;
+
+  /** Whether iOS ActivityKit Live Activities (or Android notifications) are currently enabled. */
+  areLiveActivitiesEnabled(): boolean;
+
+  /**
+   * Starts a new `AgentActivity` Live Activity with initial `propsJson` and `staleDateMs` epoch
+   * timestamp. Returns the ActivityKit activity id, or `undefined` when unavailable.
+   */
+  startAgentLiveActivity(propsJson: string, staleDateMs: number): Promise<string | undefined>;
+
+  /** Updates an existing `AgentActivity` Live Activity by id. */
+  updateAgentLiveActivity(
+    activityId: string,
+    propsJson: string,
+    staleDateMs: number,
+  ): Promise<void>;
+
+  /** Immediately ends all active or ended `AgentActivity` Live Activities. */
+  endAllAgentLiveActivities(): Promise<void>;
+
+  /** Dismisses any `.ended` `AgentActivity` Live Activities still frozen on the Lock Screen. */
+  dismissEndedAgentLiveActivities(): void;
+
+  /** Returns ids of currently active or stale `AgentActivity` Live Activities. */
+  getActiveAgentLiveActivityIds(): string[];
+
+  /** Returns the current hex push token for `activityId`, or `undefined` if not yet minted. */
+  getAgentLiveActivityPushToken(activityId: string): string | undefined;
+
+  /**
+   * Observes Live Activity push token generation and rotation (`activityId`, `pushToken` hex).
+   * Pass `undefined` to stop listening.
+   */
+  setLiveActivityPushTokenListener(
+    listener: ((activityId: string, pushToken: string) => void) | undefined,
+  ): void;
+
+  /** Configures Android native agent-activity FCM push handling and ongoing Live Updates card. */
+  configureAndroidAgentNotifications(
+    deviceId: string,
+    userId: string,
+    scheme: string,
+    ongoingEnabled: boolean,
+  ): void;
+
+  /** Clears Android native agent-activity notifications and stored relay identity. */
+  clearAndroidAgentNotifications(): void;
+
+  /** Opens Android 16+ Live Update / promoted notification settings; returns false when unsupported. */
+  openAndroidLiveUpdateSettings(): boolean;
+
+  /** Returns pending payloads handed off by the iOS Share Extension or Android Share Intent. */
+  getIncomingSharePayloads(): IncomingSharePayload[];
+
+  /** Clears acknowledged native incoming-share payloads. */
+  clearIncomingSharePayloads(): void;
+
+  /** Calls `listener` whenever a new incoming share arrives while the app is running. */
+  setIncomingShareListener(listener: (() => void) | undefined): void;
+
+  /** Removes a temporary file at `uri` if it resides in an app-owned cache or App Group directory. */
+  removeFileAtUri(uri: string): Promise<void>;
+
+  /** Publishes dynamic Home Screen Quick Actions (iOS) or Launcher Shortcuts (Android). */
+  setAppShortcuts(items: AppShortcutItem[]): void;
+
+  /** Calls `listener` with the `href` of each invoked quick action / shortcut, including cold start. */
+  setAppShortcutListener(listener: ((href: string) => void) | undefined): void;
 }

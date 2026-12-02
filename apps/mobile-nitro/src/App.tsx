@@ -18,9 +18,12 @@ import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
+import { installIncomingShareRuntime } from "./features/sharing/incomingShareRuntime.ts";
+import { installAppShortcuts } from "./features/shortcuts/appShortcutsRuntime.ts";
 import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
+import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetStackNavigator } from "./navigation/createSheetStackNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
@@ -129,11 +132,18 @@ export function App() {
     void loadPreferences();
     installAppLinks();
     void startThreadOutbox();
+    const stopShortcuts = installAppShortcuts();
+    const stopShares = installIncomingShareRuntime();
+    return () => {
+      stopShortcuts();
+      stopShares();
+    };
   }, []);
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
       <ConnectDeviceApprovalCoordinator />
+      <WidgetSyncCoordinator />
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}

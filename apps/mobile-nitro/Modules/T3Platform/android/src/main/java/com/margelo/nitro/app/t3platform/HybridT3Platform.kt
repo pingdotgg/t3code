@@ -395,6 +395,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun setForegroundSuppressedDeepLink(deepLink: String?) {
     AndroidAppEvents.setForegroundSuppressedDeepLink(deepLink)
+    T3AgentNotifications.setThreadOnScreen(deepLink)
   }
 
   private fun currentNotificationPermission(): String {
@@ -485,11 +486,81 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun deviceManufacturer(): String = Build.MANUFACTURER ?: ""
 
   override fun registerFontAsset(assetName: String): Boolean = assetName.isNotEmpty()
+
+  override fun setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: DoubleArray) {
+    T3AndroidWidgetStore.setWidgetSnapshot(AndroidHost.context, kind, json, expiryTimestampsMs)
+  }
+
+  override fun areLiveActivitiesEnabled(): Boolean =
+    NotificationManagerCompat.from(AndroidHost.context).areNotificationsEnabled()
+
+  override fun startAgentLiveActivity(propsJson: String, staleDateMs: Double): Promise<String?> =
+    Promise.resolved(null)
+
+  override fun updateAgentLiveActivity(
+    activityId: String,
+    propsJson: String,
+    staleDateMs: Double,
+  ): Promise<Unit> = Promise.resolved(Unit)
+
+  override fun endAllAgentLiveActivities(): Promise<Unit> = Promise.resolved(Unit)
+
+  override fun dismissEndedAgentLiveActivities() {}
+
+  override fun getActiveAgentLiveActivityIds(): Array<String> = emptyArray()
+
+  override fun getAgentLiveActivityPushToken(activityId: String): String? = null
+
+  override fun setLiveActivityPushTokenListener(
+    listener: Callback<(activityId: String, pushToken: String) -> Unit>?,
+  ) {}
+
+  override fun configureAndroidAgentNotifications(
+    deviceId: String,
+    userId: String,
+    scheme: String,
+    ongoingEnabled: Boolean,
+  ) {
+    T3AgentNotifications.configure(AndroidHost.context, deviceId, userId, scheme, ongoingEnabled)
+  }
+
+  override fun clearAndroidAgentNotifications() {
+    T3AgentNotifications.clear(AndroidHost.context)
+  }
+
+  override fun openAndroidLiveUpdateSettings(): Boolean =
+    T3AgentNotifications.openLiveUpdateSettings(AndroidHost.context)
+
+  override fun getIncomingSharePayloads(): Array<IncomingSharePayload> =
+    T3AndroidIncomingShareStore.getPayloads(AndroidHost.context)
+
+  override fun clearIncomingSharePayloads() {
+    T3AndroidIncomingShareStore.clearPayloads(AndroidHost.context)
+  }
+
+  override fun setIncomingShareListener(listener: Callback<() -> Unit>?) {
+    T3AndroidIncomingShareStore.setListener(listener)
+  }
+
+  override fun removeFileAtUri(uri: String): Promise<Unit> =
+    Promise.async {
+      T3AndroidIncomingShareStore.removeOwnedFile(AndroidHost.context, uri)
+    }
+
+  override fun setAppShortcuts(items: Array<AppShortcutItem>) {
+    T3AndroidAppShortcutsStore.setShortcuts(AndroidHost.context, items)
+  }
+
+  override fun setAppShortcutListener(listener: Callback<(href: String) -> Unit>?) {
+    T3AndroidAppShortcutsStore.setListener(listener)
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT3PlatformSpec.Companion {
     const val EXTRA_NOTIFICATION_BODY = "com.t3tools.nitrotrial.NOTIFICATION_BODY"
+    const val EXTRA_SHORTCUT_HREF = T3AndroidAppShortcutsStore.EXTRA_SHORTCUT_HREF
     private const val STARTUP_TAG = "T3Startup"
     private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
     private const val KEY_ASKED_NOTIF = "asked_post_notifications"
@@ -516,6 +587,13 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
     fun handleNotificationResponse(bodyJson: String) {
       AndroidAppEvents.emitNotificationResponse(bodyJson)
+    }
+
+    fun handleIncomingShareIntent(context: Context, intent: Intent): Boolean =
+      T3AndroidIncomingShareStore.handleIntent(context, intent)
+
+    fun handleAppShortcut(href: String) {
+      T3AndroidAppShortcutsStore.emitShortcut(href)
     }
 
     fun handlePushToken(token: String) {

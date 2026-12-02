@@ -324,6 +324,90 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return false
   }
 
+  func setWidgetSnapshot(kind: String, json: String, expiryTimestampsMs: [Double]) throws {
+    T3AppGroupStore.setWidgetSnapshot(
+      kind: kind, json: json, expiryTimestampsMs: expiryTimestampsMs)
+  }
+
+  func areLiveActivitiesEnabled() throws -> Bool {
+    T3LiveActivityManager.shared.areLiveActivitiesEnabled()
+  }
+
+  func startAgentLiveActivity(propsJson: String, staleDateMs: Double) throws
+    -> any Promise<String?>
+  {
+    return .async {
+      await T3LiveActivityManager.shared.start(propsJson: propsJson, staleDateMs: staleDateMs)
+    }
+  }
+
+  func updateAgentLiveActivity(activityId: String, propsJson: String, staleDateMs: Double) throws
+    -> any Promise<Void>
+  {
+    return .async {
+      await T3LiveActivityManager.shared.update(
+        activityId: activityId, propsJson: propsJson, staleDateMs: staleDateMs)
+    }
+  }
+
+  func endAllAgentLiveActivities() throws -> any Promise<Void> {
+    return .async {
+      await T3LiveActivityManager.shared.endAll()
+    }
+  }
+
+  func dismissEndedAgentLiveActivities() throws {
+    T3LiveActivityManager.shared.dismissEnded()
+  }
+
+  func getActiveAgentLiveActivityIds() throws -> [String] {
+    T3LiveActivityManager.shared.activeIds()
+  }
+
+  func getAgentLiveActivityPushToken(activityId: String) throws -> String? {
+    T3LiveActivityManager.shared.pushToken(for: activityId)
+  }
+
+  func setLiveActivityPushTokenListener(
+    listener: (any Callback<(String, String), Void>)?
+  ) throws {
+    T3LiveActivityManager.shared.setPushTokenListener(listener)
+  }
+
+  func configureAndroidAgentNotifications(
+    deviceId: String, userId: String, scheme: String, ongoingEnabled: Bool
+  ) throws {}
+
+  func clearAndroidAgentNotifications() throws {}
+
+  func openAndroidLiveUpdateSettings() throws -> Bool { false }
+
+  func getIncomingSharePayloads() throws -> [IncomingSharePayload] {
+    T3AppGroupStore.getIncomingSharePayloads()
+  }
+
+  func clearIncomingSharePayloads() throws {
+    T3AppGroupStore.clearIncomingSharePayloads()
+  }
+
+  func setIncomingShareListener(listener: (any Callback<(), Void>)?) throws {
+    T3AppEvents.shared.setIncomingShareListener(listener)
+  }
+
+  func removeFileAtUri(uri: String) throws -> any Promise<Void> {
+    return .async {
+      await T3AppGroupStore.removeFileAtUri(uri)
+    }
+  }
+
+  func setAppShortcuts(items: [AppShortcutItem]) throws {
+    T3AppShortcutsManager.setShortcuts(items)
+  }
+
+  func setAppShortcutListener(listener: (any Callback<(String), Void>)?) throws {
+    T3AppEvents.shared.setAppShortcutListener(listener)
+  }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"

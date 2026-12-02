@@ -281,6 +281,8 @@ const Preferences = Schema.Struct({
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
+  /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
+  liveActivitiesEnabled: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -321,6 +323,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hostPressureDismissals: [],
   connectDevicesSeenThrough: {},
   microphones: [],
+  liveActivitiesEnabled: true,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -479,6 +482,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     microphones: Array.isArray(record.microphones)
       ? record.microphones.filter(Schema.is(MicrophoneEntrySchema))
       : DEFAULT_PREFERENCES.microphones,
+    liveActivitiesEnabled: fieldOr(
+      Schema.Boolean,
+      record.liveActivitiesEnabled,
+      DEFAULT_PREFERENCES.liveActivitiesEnabled,
+    ),
   };
 }
 

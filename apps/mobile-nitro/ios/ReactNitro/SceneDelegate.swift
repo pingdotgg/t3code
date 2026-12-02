@@ -14,9 +14,12 @@ final class SceneDelegate: NitroUISceneDelegate {
     let background = UIColor(named: "LaunchBackground")
     window?.backgroundColor = background
     window?.rootViewController?.view.backgroundColor = background
-    // A link that launched the app arrives here rather than in openURLContexts.
+    // A link or quick action that launched the app arrives here rather than in runtime callbacks.
     for context in connectionOptions.urlContexts { T3AppEvents.shared.open(context.url) }
     for activity in connectionOptions.userActivities { openUniversalLink(activity) }
+    if let shortcutItem = connectionOptions.shortcutItem {
+      T3AppEvents.shared.openShortcut(shortcutItem)
+    }
   }
 
   func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
@@ -25,6 +28,15 @@ final class SceneDelegate: NitroUISceneDelegate {
 
   func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
     openUniversalLink(userActivity)
+  }
+
+  func windowScene(
+    _ windowScene: UIWindowScene,
+    performActionFor shortcutItem: UIApplicationShortcutItem,
+    completionHandler: @escaping (Bool) -> Void
+  ) {
+    T3AppEvents.shared.openShortcut(shortcutItem)
+    completionHandler(true)
   }
 
   private func openUniversalLink(_ userActivity: NSUserActivity) {

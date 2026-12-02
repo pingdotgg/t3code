@@ -4,6 +4,8 @@
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <application
@@ -34,6 +36,16 @@
         <category android:name="android.intent.category.BROWSABLE" />
         <data android:scheme="https" android:host="app.t3.codes" />
       </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="*/*" />
+      </intent-filter>
     </activity>
 
     <provider
@@ -53,5 +65,45 @@
         <action android:name="com.google.firebase.MESSAGING_EVENT" />
       </intent-filter>
     </service>
+
+    <receiver
+      android:name=".SubscriptionUsageWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_subscription_usage_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/subscription_usage_widget_info" />
+    </receiver>
+
+    <receiver
+      android:name=".AgentActivityWidgetProvider"
+      android:exported="true"
+      android:label="@string/widget_agent_activity_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data
+        android:name="android.appwidget.provider"
+        android:resource="@xml/agent_activity_widget_info" />
+    </receiver>
+
+    <receiver
+      android:name=".T3WidgetExpiryReceiver"
+      android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED" />
+      </intent-filter>
+    </receiver>
+
+    <receiver
+      android:name="com.margelo.nitro.app.t3platform.T3AgentActivityDismissReceiver"
+      android:exported="false" />
+
+    <receiver
+      android:name="com.margelo.nitro.app.t3platform.T3AgentActivityExpiryReceiver"
+      android:exported="false" />
   </application>
 </manifest>

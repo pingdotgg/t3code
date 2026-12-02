@@ -594,3 +594,70 @@ export async function pickDraftAttachments(input: {
   }
   if (problems.length > 0) void showAlert(title, problems.join("\n\n"));
 }
+
+/**
+ * Imports files shared from another app (iOS Share Extension or Android Share Intent) into a
+ * composer draft, enforcing per-message count and server file-size caps.
+ */
+export async function addSharedAttachmentFiles(input: {
+  readonly key: string;
+  readonly environmentId: EnvironmentId;
+  readonly fileURLs: ReadonlyArray<string>;
+}): Promise<{ readonly addedCount: number; readonly warnings: ReadonlyArray<string> }> {
+  if (input.fileURLs.length === 0) return { addedCount: 0, warnings: [] };
+  const remaining = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(input.key).length;
+  if (remaining <= 0) {
+    return { addedCount: 0, warnings: [mNow(ATTACHMENT_LIMIT_MESSAGE)] };
+  }
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId));
+  const maxUploadBytes = config?.environment.capabilities.fileAttachments?.maxUploadBytes;
+  const fileLimit = clampFileAttachmentUploadBytes(
+    maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  );
+  const warnings: string[] = [];
+  if (input.fileURLs.length > remaining) {
+    warnings.push(mNow(ATTACHMENT_LIMIT_MESSAGE));
+  }
+  picker ??= new T3UIKit();
+  let result: Awaited<ReturnType<T3UIKit["importAttachmentFiles"]>>;
+  try {
+    result = await picker.importAttachmentFiles(
+      input.fileURLs.slice(0, remaining),
+      pickerOptions(remaining, true),
+    );
+  } catch {
+    return {
+      addedCount: 0,
+      warnings: [...warnings, mNow(msg("Could not import shared content."))],
+    };
+  }
+  for (const failed of result.failedNames) {
+    warnings.push(mNow(msg`Could not read '${{ name: failed }}'.`));
+  }
+  const accepted: DraftAttachment[] = [];
+  const rejected: PickedAttachment[] = [];
+  for (const picked of result.attachments) {
+    const kind = picked.kind === "image" || picked.kind === "video" ? picked.kind : "file";
+    const problem =
+      accepted.length >= remaining
+        ? mNow(ATTACHMENT_LIMIT_MESSAGE)
+        : kind !== "image" && config !== null && maxUploadBytes === undefined
+          ? mNow(
+              msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
+            )
+          : kind !== "image" && picked.sizeBytes > fileLimit
+            ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+            : null;
+    if (problem === null) {
+      accepted.push({ ...picked, kind, id: randomUUID() });
+    } else {
+      rejected.push(picked);
+      if (!warnings.includes(problem)) warnings.push(problem);
+    }
+  }
+  discardAttachmentFiles(rejected.map((picked) => ({ ...picked, id: "", kind: "file" })));
+  if (accepted.length > 0) {
+    setDraft(input.key, input.environmentId, [...readDraftAttachments(input.key), ...accepted]);
+  }
+  return { addedCount: accepted.length, warnings };
+}

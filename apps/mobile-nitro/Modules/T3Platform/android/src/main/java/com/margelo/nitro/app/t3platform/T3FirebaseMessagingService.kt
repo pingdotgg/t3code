@@ -19,6 +19,10 @@ class T3FirebaseMessagingService : FirebaseMessagingService() {
 
   override fun onMessageReceived(message: RemoteMessage) {
     super.onMessageReceived(message)
+    if (message.data["t3_kind"] == "agent_activity") {
+      T3AgentNotifications.receive(this, message.data)
+      return
+    }
     val bodyJson = extractBodyJson(message.data)
     val deepLink = bodyJson?.optString("deepLink")?.takeIf { it.isNotEmpty() }
       ?: message.data["deepLink"]?.takeIf { it.isNotEmpty() }

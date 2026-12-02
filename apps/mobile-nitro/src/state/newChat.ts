@@ -20,6 +20,7 @@ import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
 import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
+import { armLiveActivityForLocalWork } from "../features/notifications/pushRegistration.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
@@ -230,6 +231,16 @@ export async function startNewChat(input: {
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments({ environmentId, threadId: draft.threadId }, text);
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
+  const title = deriveThreadTitleSeed(
+    {
+      text,
+      attachments: input.attachments.map((attachment) => ({
+        type: attachment.kind === "image" ? "image" : "file",
+        name: attachment.name,
+      })),
+    },
+    mNow,
+  );
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
@@ -239,16 +250,7 @@ export async function startNewChat(input: {
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
     ...(draft.pullRequestReference ? { pullRequestReference: draft.pullRequestReference } : {}),
     attachments: input.attachments,
-    title: deriveThreadTitleSeed(
-      {
-        text,
-        attachments: input.attachments.map((attachment) => ({
-          type: attachment.kind === "image" ? "image" : "file",
-          name: attachment.name,
-        })),
-      },
-      mNow,
-    ),
+    title,
     modelSelection,
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
@@ -267,6 +269,11 @@ export async function startNewChat(input: {
     chips.restore();
     return { failure: outcome.message };
   }
+  armLiveActivityForLocalWork({
+    environmentId,
+    threadTitle: title,
+    projectTitle: project.title,
+  });
   if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId !== environmentId || last?.projectId !== project.id) {

@@ -22828,7 +22828,12 @@
   "a8073ccc0a20aa58": "Välj ett stycke att citera i ditt svar.",
   "3f4b0e3156bf9719": "Det finns ingen citerbar text i det här meddelandet.",
   "dd49d96a064a7fc3": "Citera i svar",
-  "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
+  "a1aa5adb2216d8b8": [
+    "Godkännande från ",
+    [
+      "title"
+    ]
+  ],
   "007de9a4cd3083c7": "Kunde inte läsa in länkade maskiner.",
   "2a81ada236077479": "Flytta den här tråden till en annan maskin?",
   "ef6e33947cebd566": "Bara den som kan köra agenter på den här datorn kan flytta tråden eller avböja.",
@@ -22838,10 +22843,129 @@
   "660d4592c4e9501d": "Leverantören har ingen uppgift om vilka subagenter det här anropet startade.",
   "19706e06b349f9c3": "Tidigare steg visas inte.",
   "31534e5a9b2104e4": "Ingen transkription än.",
-  "13ab80ef96f9c2ad": [["statusLabel"], " · Körs självständigt"],
+  "13ab80ef96f9c2ad": [
+    [
+      "statusLabel"
+    ],
+    " · Körs självständigt"
+  ],
   "5d4b16777d8d0444": "Avbryter…",
   "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
   "1c0a01f61338cfd9": "Den här datorn har inga länkade datorer. Länka en i Inställningar på datorn eller webben.",
   "f3867dc4375508d8": "Sidochattar",
-  "9f8348a59b2613e2": "Konfiguration i bakgrunden"
+  "9f8348a59b2613e2": "Konfiguration i bakgrunden",
+  "12f9d264060c664a": "In messages",
+  "97d101d919c70e1e": "Searching messages…",
+  "80cd3498537b75c5": "Command palette",
+  "428b15e099f9b590": "Choose a project to start a new thread.",
+  "8e6c40ede6a0d64d": [
+    [
+      "product"
+    ],
+    " for Android, built on NitroUI. It shares ",
+    [
+      "package"
+    ],
+    " with the other clients."
+  ],
+  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+  "d284f7d1d22fd454": "This app's direct dependencies, bundled native libraries, and fonts. Select any package to read its license notice.",
+  "79c64e09a4ca4087": "No licenses match that search.",
+  "d9eefb80ec6ca9b2": "This license notice is unavailable.",
+  "4fa0e35cea153c02": "Project source",
+  "529a904149d3529b": [
+    "When the app connects to a computer through ",
+    [
+      "product"
+    ],
+    ", it records how long each step took, any error type, an ID for this app session, and the app version. Traces never include your threads, prompts, or code."
+  ],
+  "f10fcce752292110": "Reading crash log…",
+  "45ec6d84fb794278": "Paste or share the report into a GitHub issue. It contains the app version, the JavaScript error message, and the component stack. Error messages can quote values from the app, so read it over before sharing.",
+  "6aadf8f63ee2f29a": "Share crash report",
+  "99f461386ef60b26": "Preparing report…",
+  "5fa7273019fa7f27": "Clear crash log",
+  "0bb9ca714b49888b": "Tap again to clear startup crashes",
+  "ee87bc51004c46d0": "Text preview",
+  "af6e57d78920b33c": "Chat messages, headings, and prose scale with this size and typeface.",
+  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+  "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
+  "ff0fdf3c51df20b5": "Visa aktiva agenter och väntande godkännanden i en pågående notis",
+  "abc04b5094bd38d5": "Visa aktiva agenter och väntande godkännanden på låsskärmen och Dynamic Island",
+  "6fd8b0f580e69288": "Shortcuts",
+  "3dd3065dbcc29dd1": "Open command palette",
+  "3c5d787d0d7f483a": "Jump to thread",
+  "20651692094c6a10": "Next machine",
+  "b7b0662e634f2b0f": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+  "5d6900d755d9f5f0": "Open a scheduled task form first.",
+  "715e17fded39a77a": "No branches found",
+  "c86301c5839b837a": "Continue one thread",
+  "61e1c641d5d79afa": "Fresh session in one thread",
+  "dd1bbc8d91f28cf0": "This environment is disconnected. Reconnect before saving.",
+  "77a5a402f217da4b": "Permissions",
+  "ac0bb99e78eb6a77": "Save prefix",
+  "6694fc0d5c150db5": "Append instructions to the naming prompt.",
+  "4852645639b5285a": "Save instructions",
+  "139f2f9796aca470": [
+    "Some settings are managed by ",
+    [
+      "organizations"
+    ],
+    " and cannot be changed here."
+  ],
+  "0aa9a814847ee5cd": "Inactive days",
+  "3a974b8cdd5bd597": "Auto-settle defaults differ",
+  "92d59673ade785d3": "use last project",
+  "7b45dbcf50a8207a": "tool calls",
+  "c4ee23c8024d9ba1": "font",
+  "11cb5459b77fda28": "code size",
+  "77072a4b6cb262b4": "terminal size",
+  "408d9b5a26f442ea": "row layout",
+  "a767e7723bf50c59": "density",
+  "362e364a5e90281f": "spacer",
+  "ee30bebc98b8ed97": "tab bar",
+  "16527af12fd41976": "bottom tabs",
+  "c7b50f76847131da": "hide tab",
+  "7ed2027465e3ed51": "issues tab",
+  "165bf49ab838b0a0": "crash log",
+  "e0ab8426cc7201cd": "connection traces",
+  "a7a73f7a39f6790a": "One line",
+  "68a4c492229c25be": "Wrap to two lines",
+  "b647f53a6b1b9128": "Icon",
+  "14860e8cd952d1ca": "Move left",
+  "fd3cae74f96bbb15": "Move right",
+  "5494c0c76b288c83": [
+    "Move to ",
+    [
+      "line"
+    ]
+  ],
+  "a5c5e9a93731c110": "Remove spacer",
+  "6f46d1e4a4a928c3": "Hide",
+  "c68cec0232ee1b47": "Layout",
+  "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
+  "847b42ce4976b73a": "No hidden items",
+  "041fe556d6c3aed9": "Empty",
+  "52d8225fa570dd7e": "Same height",
+  "a30f97d7f85ecb99": "Selected",
+  "98bc1a76b6820fb6": "On-device transcription is not available on this device. Choose a connected environment above to transcribe with a local server model or a cloud provider.",
+  "c02995cbae1365a0": "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Choose a connected environment above to transcribe on a server or cloud provider.",
+  "62f9788402a6a6eb": "Voice input uses the first connected microphone in this list. Tap a row to reorder it. A wired or Bluetooth microphone is added by name when detected or used; swipe left on a named microphone to forget it.",
+  "4e85a11ace639888": "Detect connected microphones",
+  "03d9a1d805e28e75": "No transcription model matches.",
+  "428d92940f992eef": "API key entered · Tap to edit",
+  "d4865d642a47cb99": "Replace saved API key",
+  "3bb51add3e84fb82": "Enter API key",
+  "5b10a3dbb23c1e15": "Use key",
+  "fc5c2fb72e2a45ce": "Secret reference",
+  "eb98e651a49c646d": "bundled native library",
+  "ef54905141390481": "bundled on Android",
+  "7437bb452487e077": [
+    [
+      "branch"
+    ],
+    " · from origin"
+  ],
+  "855ef30e6e502c56": "Lägg till delat innehåll",
+  "85d5e261e96d9d94": "Aktuell tråd"
 }

@@ -31,6 +31,15 @@ class MainActivity : NitroActivity() {
 
   private fun forwardIntent(intent: Intent?) {
     if (intent == null) return
+    if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+      HybridT3Platform.handleIncomingShareIntent(this, intent)
+      return
+    }
+    val shortcutHref = intent.getStringExtra(HybridT3Platform.EXTRA_SHORTCUT_HREF)
+    if (!shortcutHref.isNullOrBlank()) {
+      HybridT3Platform.handleAppShortcut(shortcutHref)
+      return
+    }
     val url = intent.dataString
     if (url != null) {
       if (
