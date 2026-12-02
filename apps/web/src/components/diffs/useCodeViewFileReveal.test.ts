@@ -91,7 +91,7 @@ describe("createCodeViewFileReveal", () => {
     expect(view.scrolls.at(-1)).toEqual({ type: "range", id: "a", range, align: "center" });
   });
 
-  it("expands a patch-only file to an unchanged line before positioning it", () => {
+  it("expands a patch-only file to an unchanged line before positioning it", async () => {
     const reveal = createCodeViewFileReveal();
     const view = viewer(["a"]);
     let partial = true;
@@ -115,6 +115,17 @@ describe("createCodeViewFileReveal", () => {
     expect(expanded).toEqual([[1, "up", 26]]);
     reveal.flush();
     expect(view.scrolls).toEqual([]);
+    // A load that fails, such as across a dropped connection, is asked again on the next render.
+    const failed = new Error("not connected");
+    await expect(reveal.loadDiffFiles(() => Promise.reject(failed))({} as never)).rejects.toBe(
+      failed,
+    );
+    expect(expanded).toHaveLength(1);
+    reveal.flush();
+    expect(expanded).toEqual([
+      [1, "up", 26],
+      [1, "up", 26],
+    ]);
     // The expander loads the file; the next render holds the line.
     partial = false;
     reveal.flush();
@@ -144,7 +155,7 @@ describe("createCodeViewFileReveal", () => {
       }),
     });
     reveal.request("d", removedRange);
-    expect(expanded).toHaveLength(1);
+    expect(expanded).toHaveLength(2);
     expect(deleted.scrolls).toEqual([
       { type: "range", id: "d", range: removedRange, align: "center" },
     ]);
