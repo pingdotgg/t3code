@@ -327,6 +327,7 @@ it("opens a repository-relative file from a nested project without a remote", as
 it.each([
   { repository: `${cwd}/api`, surface: "file:api/notes.txt" },
   { repository: `${cwd}/~`, surface: null },
+  { repository: `${cwd}/api\\..`, surface: null },
   { repository: "/elsewhere/api", surface: null },
 ])("opens a selected repository's changed file at $repository", async ({ repository, surface }) => {
   using context = setup(null);
