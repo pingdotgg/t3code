@@ -1445,6 +1445,17 @@ function failureResetAt(
   );
 }
 
+function withCodexMisalignmentExplanation(
+  message: string,
+  explanation: string | null | undefined,
+): string {
+  const trimmed = explanation?.trim();
+  if (!trimmed) return message;
+  // Keep the explanation inside the existing failure-message budget, without repeating it.
+  const remaining = message.replace(trimmed, "").trim();
+  return remaining ? `${trimmed}\n\n${remaining}` : trimmed;
+}
+
 interface ActiveCodexTurnContext {
   promptPending?: boolean;
   hookStopReason?: string;
@@ -1458,6 +1469,7 @@ interface ActiveCodexTurnContext {
   latestProviderFailure?: {
     readonly nativeMessage: string;
     readonly nativeCode: string | null;
+    readonly hasMisalignmentExplanation?: boolean;
     readonly errorInfo?: CodexErrorInfo | null;
     readonly failure: OrchestrationV2ProviderFailure;
   };
@@ -1492,6 +1504,7 @@ interface ActiveCodexProviderRetry {
   readonly context?: ActiveCodexTurnContext;
   readonly nativeMessage: string;
   readonly nativeCode: string | null;
+  readonly hasMisalignmentExplanation?: boolean;
   readonly nativeDetails?: string;
   readonly errorInfo?: CodexErrorInfo | null;
   readonly retry: OrchestrationV2ProviderRetry;
@@ -5674,16 +5687,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
+            const hasMisalignmentExplanation = Boolean(
+              payload.error.misalignment?.detailedExplanation?.trim(),
+            );
+            const failureMessage = withCodexMisalignmentExplanation(
+              payload.error.additionalDetails?.trim() || payload.error.message,
+              payload.error.misalignment?.detailedExplanation,
+            );
             if (!payload.willRetry) {
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
+                hasMisalignmentExplanation,
                 ...(payload.error.codexErrorInfo === undefined
                   ? {}
                   : { errorInfo: payload.error.codexErrorInfo }),
                 failure: withCodexManagedFailure(
                   makeProviderFailure({
-                    message: payload.error.additionalDetails?.trim() || payload.error.message,
+                    message: failureMessage,
                     code: notificationCode,
                     class: codexTerminalFailureClass(
                       payload.error.codexErrorInfo,
@@ -5708,10 +5729,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const additionalDetails = payload.error.additionalDetails?.trim();
             const failure = withCodexManagedFailure(
               makeProviderFailure({
-                message:
-                  additionalDetails === undefined || additionalDetails.length === 0
-                    ? payload.error.message
-                    : additionalDetails,
+                message: failureMessage,
                 code,
                 class: codexUsageLimitError(code, payload.error.codexErrorInfo)
                   ? "usage_limit"
@@ -5730,6 +5748,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(previous?.context === undefined ? {} : { context: previous.context }),
               nativeMessage: payload.error.message,
               nativeCode: code,
+              hasMisalignmentExplanation,
               nativeDetails: additionalDetails
                 ? (payload.error.additionalDetails ?? additionalDetails)
                 : payload.error.message,
@@ -6923,6 +6942,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly completedAt: DateTime.Utc;
             readonly promptDropped?: true;
             readonly failureMessage?: string;
+            readonly failureExplanation?: string;
             readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
           }): Effect.fn.Return<CodexRootTerminalEvent> {
@@ -6944,13 +6964,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               let failure =
                 previousFailure !== undefined &&
                 (input.failureMessage === undefined ||
-                  input.failureMessage === previousFailure.nativeMessage) &&
+                  input.failureMessage === previousFailure.nativeMessage ||
+                  (previousFailure.hasMisalignmentExplanation === true &&
+                    failureCode === "misalignmentPolicyViolation" &&
+                    failureCode === previousFailure.nativeCode)) &&
                 (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
                 (!completionHasClass || previousFailure.failure.class === failureClass)
-                  ? previousFailure.failure
+                  ? previousFailure.hasMisalignmentExplanation === true ||
+                    !input.failureExplanation?.trim()
+                    ? previousFailure.failure
+                    : {
+                        ...previousFailure.failure,
+                        message: makeProviderFailure({
+                          message: withCodexMisalignmentExplanation(
+                            previousFailure.failure.message,
+                            input.failureExplanation,
+                          ),
+                        }).message,
+                      }
                   : withCodexManagedFailure(
                       makeProviderFailure({
-                        message: input.failureMessage,
+                        message: withCodexMisalignmentExplanation(
+                          input.failureMessage ?? "",
+                          input.failureExplanation,
+                        ),
                         code: failureCode,
                         class: failureClass,
                       }),
@@ -7111,6 +7148,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly completedAt: DateTime.Utc;
             readonly promptDropped?: true;
             readonly failureMessage?: string;
+            readonly failureExplanation?: string;
             readonly failureErrorInfo?: CodexErrorInfo;
             readonly providerRetry?: ActiveCodexProviderRetry;
             readonly goalHoldTurn?: OrchestrationV2ProviderTurn;
@@ -7334,6 +7372,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly completedAt: DateTime.Utc;
           readonly promptDropped?: true;
           readonly failureMessage?: string;
+          readonly failureExplanation?: string;
           readonly failureErrorInfo?: CodexErrorInfo;
           readonly continueRun?: boolean;
           readonly stalledRetry?: {
@@ -7933,6 +7972,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ? {}
                 : {
                     failureMessage: payload.turn.error.message,
+                    ...(payload.turn.error.misalignment?.detailedExplanation == null
+                      ? {}
+                      : {
+                          failureExplanation: payload.turn.error.misalignment.detailedExplanation,
+                        }),
                     ...(payload.turn.error.codexErrorInfo == null
                       ? {}
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),

@@ -10584,6 +10584,134 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect.each([
+    "error notification",
+    "failed completion only",
+    "failed completion after a bare notification",
+    "empty completion message",
+    "explanation already in message",
+    "explanation already in additional details",
+    "completion after long notification",
+    "notification followed by different completion message",
+    "retry notification",
+    "empty explanation",
+    "missing explanation",
+  ] as const)(
+    "shows the misalignment explanation when Codex stops a turn for safety (%s)",
+    (source) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = "native-misalignment-stop";
+          const nativeTurnId = "turn-misalignment-stop";
+          const detailedExplanation = "Synthetic review explanation for the stopped conversation.";
+          const explanation = `${detailedExplanation} api_key=synthetic-review-secret`;
+          const message =
+            "This request was blocked by our safety systems. Reason: Synthetic reason.";
+          const error = {
+            message:
+              source === "empty completion message"
+                ? ""
+                : source === "explanation already in message"
+                  ? explanation
+                  : message,
+            codexErrorInfo: "misalignmentPolicyViolation",
+            additionalDetails:
+              source === "explanation already in additional details"
+                ? explanation
+                : source === "completion after long notification"
+                  ? "x".repeat(4096)
+                  : null,
+            misalignment:
+              source === "missing explanation"
+                ? null
+                : { detailedExplanation: source === "empty explanation" ? "  " : explanation },
+          };
+          const transcript = makeCodexReplayTranscript({
+            scenario: "codex-misalignment-stop",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
+              ...(source !== "failed completion only" && source !== "empty completion message"
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "error",
+                      frame: {
+                        method: "error",
+                        params: {
+                          threadId: nativeThreadId,
+                          turnId: nativeTurnId,
+                          willRetry: source === "retry notification",
+                          error:
+                            source === "failed completion after a bare notification" ||
+                            source === "completion after long notification"
+                              ? { ...error, misalignment: null }
+                              : error,
+                        },
+                      },
+                    },
+                  ]
+                : []),
+              {
+                type: "emit_inbound",
+                label: "turn/completed",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: {
+                      ...makeCodexReplayTurn({ id: nativeTurnId, status: "failed" }),
+                      error:
+                        source === "notification followed by different completion message"
+                          ? {
+                              ...error,
+                              message: "The safety review stopped this turn.",
+                              misalignment: null,
+                            }
+                          : error,
+                    },
+                  },
+                },
+              },
+            ],
+          });
+          const harness = yield* makeCodexReplayHarness(transcript);
+          yield* harness.runtime.startTurn(
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              text: "Continue.",
+              attemptId: RunAttemptId.make("attempt-misalignment-stop"),
+            }),
+          );
+          yield* harness.firstTerminal;
+          const terminal = harness.terminalEvents()[0];
+          assert.equal(terminal?.status, "failed");
+          if (terminal?.status !== "failed") return;
+          const expectedCount =
+            source === "empty explanation" || source === "missing explanation" ? 0 : 1;
+          assert.equal(
+            terminal.failure.message.split(detailedExplanation).length - 1,
+            expectedCount,
+          );
+          assert.equal(terminal.failure.code, "misalignmentPolicyViolation");
+          assert.equal(terminal.failure.class, "provider_error");
+          assert.notInclude(terminal.failure.message, "synthetic-review-secret");
+          assert.isAtMost(terminal.failure.message.length, 4096);
+          if (expectedCount === 0) assert.equal(terminal.failure.message, message);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
   const FAILED_SCENARIO = "codex-failed-mid-command";
   const FAILED_NATIVE_THREAD = "native-codex-failed-thread";
   const FAILED_NATIVE_TURN = "native-codex-failed-turn";
