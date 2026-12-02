@@ -1048,16 +1048,18 @@ export default function DiffPanel({
   };
   const selectBranchBaseRef = (baseRef: string | null) => {
     if (!panelThreadRef) return;
-    useDiffPanelStore.getState().selectBranchBaseRef(panelThreadRef, baseRef);
+    const store = useDiffPanelStore.getState();
+    // A base ref belongs to the repository shown, including the one a plain folder falls back to.
+    if (gitRepositoryPath === null && gitRepository !== null) {
+      store.selectGitRepository(panelThreadRef, gitRepository.repositoryPath);
+    }
+    store.selectBranchBaseRef(panelThreadRef, baseRef);
   };
   const selectGitRepository = (value: string) => {
     const nextPath = value === THREAD_FOLDER ? null : value;
-    if (nextPath === (gitRepository?.repositoryPath ?? null)) return;
-    if (panelThreadRef) useDiffPanelStore.getState().selectGitRepository(panelThreadRef, nextPath);
-    // A commit or base ref of the repository being left means nothing in the next one.
-    if (selectedCommitSha === null && rememberedBaseRef === null) return;
-    selectBranchBaseRef(null);
-    if (selectedGitScope === "unstaged") selectGitScope("unstaged");
+    if (!panelThreadRef || nextPath === (gitRepository?.repositoryPath ?? null)) return;
+    // The store drops the left repository's commit and base ref.
+    useDiffPanelStore.getState().selectGitRepository(panelThreadRef, nextPath);
   };
   const selectedTurnValue = selectedTurn ? `turn:${selectedTurn.runId}` : "";
   const selectedCommitValue = selectedCommitSha !== null ? `commit:${selectedCommitSha}` : "";
