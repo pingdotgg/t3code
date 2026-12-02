@@ -70,6 +70,11 @@ describe("pair tailscale local target", () => {
     expect(
       resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[fd7a:115c::1]:5733/" }),
     ).toEqual({ localPort: 5_733, localHost: "[fd7a:115c::1]" });
+    // tailscale serve's default target is 127.0.0.1, which misses an IPv6-only listener.
+    expect(resolveTailscaleLocalTarget({ ...baseState, devUrl: "http://[::1]:5733/" })).toEqual({
+      localPort: 5_733,
+      localHost: "[::1]",
+    });
   });
 
   it("rejects HTTPS dev URLs, which tailscale serve cannot proxy", () => {
@@ -199,87 +204,6 @@ describe("t3 pair", () => {
           assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
         }),
       "::1",
-    ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
-  );
-
-  it.effect("publishes an IPv6-only dev web origin through Tailscale Serve when pairing", () =>
-    withDescriptorServer((backendOrigin) =>
-      withDescriptorServer(
-        (devOrigin) =>
-          Effect.scoped(
-            Effect.gen(function* () {
-              const baseDir = yield* Effect.acquireRelease(
-                Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-pair-"))),
-                (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-              );
-              yield* persistServerRuntimeState({
-                path: NodePath.join(baseDir, "userdata", "server-runtime.json"),
-                state: yield* makePersistedServerRuntimeState({
-                  config: { host: "127.0.0.1", devUrl: new URL(devOrigin) },
-                  port: Number(new URL(backendOrigin).port),
-                }),
-              });
-
-              const fetch = yield* FetchHttpClient.Fetch;
-              let serving = false;
-              const spawner = ChildProcessSpawner.make((command) =>
-                Effect.gen(function* () {
-                  assert(ChildProcess.isStandardCommand(command));
-                  const args = command.args;
-                  if (args[0] === "serve" && args[1] === "--bg") {
-                    const target = String(args.at(-1));
-                    const response = yield* Effect.promise(async () =>
-                      fetch(new URL("/.well-known/t3/environment", target)).then(
-                        (response) => response.json(),
-                        (error: unknown) => (error instanceof Error ? error.cause : error),
-                      ),
-                    );
-                    expect({ target, response }).toEqual({
-                      target: devOrigin,
-                      response: testDescriptor,
-                    });
-                    serving = true;
-                  }
-                  const stdout =
-                    args[0] === "status" ? '{"Self":{"DNSName":"pair-test.tail.ts.net."}}' : "{}";
-                  return ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(1),
-                    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-                    isRunning: Effect.succeed(false),
-                    kill: () => Effect.void,
-                    unref: Effect.succeed(Effect.void),
-                    stdin: Sink.drain,
-                    stdout: Stream.make(new TextEncoder().encode(stdout)),
-                    stderr: Stream.empty,
-                    all: Stream.empty,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
-                  });
-                }),
-              );
-
-              const output = yield* captureStdout(
-                runCli(["pair", "--base-dir", baseDir, "--tailscale"]).pipe(
-                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                  Effect.provideService(HostProcess.Platform, "linux"),
-                  Effect.provideService(FetchHttpClient.Fetch, (input, init) => {
-                    if (String(input).startsWith(backendOrigin)) return fetch(input, init);
-                    assert.equal(
-                      String(input),
-                      "https://pair-test.tail.ts.net/.well-known/t3/environment",
-                    );
-                    return Promise.resolve(
-                      serving ? Response.json(testDescriptor) : new Response(null, { status: 503 }),
-                    );
-                  }),
-                ),
-              );
-              expect(serving).toBe(true);
-              assert.include(output, "Pairing URL: https://pair-test.tail.ts.net/pair#token=");
-            }),
-          ),
-        "::1",
-      ),
     ).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
