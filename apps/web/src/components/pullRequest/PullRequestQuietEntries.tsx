@@ -165,10 +165,12 @@ export function PullRequestReviewEntry({
   defaultOpen = false,
   hideNarrowPreview = false,
   actionSlotCount,
+  panelVariant = "body",
 }: {
   defaultOpen?: boolean;
   hideNarrowPreview?: boolean;
   actionSlotCount?: 0 | 1 | 2 | undefined;
+  panelVariant?: "body" | "card";
   actor: PullRequestActor | null;
   profileUrl: string | null;
   createdAt: string;
@@ -300,7 +302,11 @@ export function PullRequestReviewEntry({
       )}
       {expandable ? (
         <CollapsiblePanel animate={!defaultOpen}>
-          {open ? <div className="pt-1 pr-3 pb-1 pl-8.5">{children}</div> : null}
+          {open ? (
+            <div className={panelVariant === "card" ? "pt-2" : "pt-1 pr-3 pb-1 pl-8.5"}>
+              {children}
+            </div>
+          ) : null}
         </CollapsiblePanel>
       ) : null}
     </Collapsible>

@@ -734,6 +734,16 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
         reviewState: "COMMENTED",
       },
       {
+        id: "bot-walkthrough",
+        kind: "issue-comment",
+        author: bot,
+        body: "Walkthrough summary body",
+        createdAt: "2026-09-01T10:02:00Z",
+        url: `${detail.url}#issuecomment-bot`,
+        path: null,
+        reviewState: null,
+      },
+      {
         id: "human-note",
         kind: "issue-comment",
         author: human,
@@ -772,14 +782,20 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
     await expect
       .element(screen.getByText("Human note stays visible", { exact: true }))
       .toBeVisible();
-    const foldButton = screen.getByRole("button", { name: /^2 resolved or automatic/ });
+    const foldButton = screen.getByRole("button", { name: /^3 resolved or automatic/ });
     await expect.element(foldButton).toBeVisible();
     expect(screen.visibleText()).not.toContain("connectionManager.ts:42");
 
-    // Expanding the fold shows the resolved thread row with the filename visible.
+    // Expanding the fold shows the resolved thread row and keeps the bot plain comment collapsed until clicked.
     await userEvent.click(foldButton);
     await expect
       .element(screen.getByText("connectionManager.ts:42", { exact: true }))
+      .toBeVisible();
+    expect(screen.visibleText()).not.toContain("Walkthrough summary body");
+    const collapsedBotRows = screen.getByRole("button", { name: "Show review text" });
+    await userEvent.click(collapsedBotRows.first());
+    await expect
+      .element(screen.getByText("Walkthrough summary body", { exact: true }))
       .toBeVisible();
 
     // When only folded entries exist, the heading omits the count (never "Conversation 0").

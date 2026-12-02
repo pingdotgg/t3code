@@ -1113,6 +1113,40 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       </span>
     );
 
+  const renderFoldedComment = (comment: PullRequestComment) => {
+    const body = visibleBody(comment.body);
+    const chat = chatSubject(comment, undefined);
+    const actor = comment.author;
+    const addButton =
+      onAddToChat && chat !== null ? (
+        <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+      ) : null;
+    return (
+      <PullRequestReviewEntry
+        key={`${detail.url}:${comment.id}:${matchesLink(comment.url) ? linked?.count : 0}`}
+        defaultOpen={matchesLink(comment.url)}
+        hideNarrowPreview
+        actionSlotCount={actionSlotCount}
+        panelVariant="card"
+        actor={actor}
+        profileUrl={
+          actor
+            ? sourceControlClients.get(detail.provider).authorProfileUrl(actor, detail.url)
+            : null
+        }
+        createdAt={comment.createdAt}
+        url={comment.url}
+        threadRef={threadRef}
+        outcome={null}
+        stateLabel={reviewStateLabel("commented", resolve).toLowerCase()}
+        preview={body === null ? null : pullRequestBodyPreview(body)}
+        action={addButton}
+      >
+        {renderCommentCard(comment, undefined)}
+      </PullRequestReviewEntry>
+    );
+  };
+
   const renderItem = (
     item: PullRequestConversationItem,
     { aligned = false }: { aligned?: boolean } = {},
@@ -1166,9 +1200,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       );
     }
     if (item.kind === "comment") {
-      return comment.kind === "review"
-        ? renderReview(comment, undefined, { aligned })
-        : renderCommentCard(comment, undefined);
+      if (comment.kind === "review") return renderReview(comment, undefined, { aligned });
+      return aligned ? renderFoldedComment(comment) : renderCommentCard(comment, undefined);
     }
     return (
       <div key={`${detail.url}:thread:${item.id}`} className="space-y-2">
