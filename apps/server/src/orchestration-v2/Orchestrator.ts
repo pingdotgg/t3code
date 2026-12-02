@@ -1340,6 +1340,30 @@ function isStalePullRequestWatchStamp(
   );
 }
 
+/** Such a wake is still owed only if the watch left a final notice, which any older run can hold. */
+function queuedWakeOutlivesWatch(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+): boolean {
+  const ended = threadPullRequestsOf(projection.thread).filter(
+    (link) => link.watch === undefined && link.endedWatch !== undefined,
+  );
+  return (
+    ended.length > 0 &&
+    projection.runs.some(
+      (run) =>
+        run.status === "queued" &&
+        monitorPullRequestStamps(
+          projection.messages.find((message) => message.id === run.userMessageId)?.notification
+            ?.source,
+        ).some(
+          (stamp) =>
+            stamp.watchEnded !== true &&
+            ended.some((link) => threadPullRequestKeysEqual(link, stamp)),
+        ),
+    )
+  );
+}
+
 /**
  * A push cleared the answer of every watch this wake names, and none has read its new head yet. The
  * wake waits for those reads, which start the queue again; later queued work goes ahead of it. A
@@ -2174,7 +2198,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
   const readCommandProjection = (
     threadId: ThreadId,
-    recent?: ProjectionRecordFilter["sinceLastCompaction"],
+    recent?: ProjectionRecordFilter["recentCommandRuns"],
   ) =>
     projectionStore
       .getThreadRecords(
@@ -2204,7 +2228,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
           // Commands act on pending forks and merge-backs only; consumed ones stay unread.
           contextTransferStatuses: ["pending"],
-          ...(recent === undefined ? {} : { sinceLastCompaction: recent }),
+          ...(recent === undefined ? {} : { recentCommandRuns: recent }),
         },
       )
       .pipe(
@@ -2339,7 +2363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.fnUntraced(function* (
       threadId: ThreadId,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-      recent?: ProjectionRecordFilter["sinceLastCompaction"],
+      recent?: ProjectionRecordFilter["recentCommandRuns"],
     ) {
       const pending = (yield* Ref.get(events)).filter((event) => event.threadId === threadId);
       const created = pending.find(
@@ -2938,7 +2962,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
-      let projection = yield* readCommandProjection(threadId);
+      let recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
+        keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
+          (runId) => (runId === undefined ? [] : [runId]),
+        ),
+      };
+      let projection = yield* readCommandProjection(threadId, recentRuns);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -2947,8 +2976,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
-      if (yield* cancelStaleQuestionWakes(projection)) {
+      if (queuedWakeOutlivesWatch(projection)) {
+        recentRuns = undefined;
         projection = yield* readCommandProjection(threadId);
+      }
+      if (yield* cancelStaleQuestionWakes(projection)) {
+        projection = yield* readCommandProjection(threadId, recentRuns);
       }
       const deferred = rewindStarts.get(threadId);
       if (
@@ -2971,7 +3004,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
-        projection = yield* readCommandProjection(threadId);
+        projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = nextQueuedRun(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
@@ -2993,7 +3026,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ]);
         const runId = storedQueuedRun.id;
-        projection = yield* readCommandProjection(threadId);
+        projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
       if (storedQueuedRun === undefined) {
@@ -3279,6 +3312,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
       // The picker may already have moved ahead of the native conversation.
       const switchFromActiveProvider = followsCurrent && activeProviderDiffers;
+      const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
+      // A handoff covers what ran since its target last saw the thread, which can be older than
+      // the recent runs, so a provider switch reads the whole history.
+      if (
+        activeProviderDiffers ||
+        (latestHandoffRun !== undefined &&
+          latestHandoffRun.providerInstanceId !== queuedRun.providerInstanceId) ||
+        (selectionChanged &&
+          projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
+      ) {
+        projection = yield* readCommandProjection(threadId);
+      }
       const switchPlan =
         selectionChanged || switchFromActiveProvider
           ? yield* providerSwitchService
@@ -3381,7 +3426,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
-      const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);
       const targetLastCompletedRun = lastDeliveredRunForProviderThread(
         projection,
         queuedProviderThread.id,
@@ -8307,9 +8351,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
     },
   ) {
-    // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
-    // only for its recent runs and the runs this command names. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run.
+    // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
+    // live, latest and named runs. An idle compaction reads in full: its busy check below looks
+    // for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
@@ -8320,6 +8364,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               command.restartContinuationOfRunId,
               command.usageLimitContinuationOfRunId,
               command.steerFollowUpOfRunId,
+              command.delegatedCompletion?.parentRunId,
               ...(command.dispatchMode.type === "steer_active" ||
               command.dispatchMode.type === "restart_active"
                 ? [command.dispatchMode.targetRunId]
@@ -8378,17 +8423,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    const activeProviderInstanceId = projection.providerThreads.find(
-      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    )?.providerInstanceId;
-    // Another provider is handed what ran since it last saw the thread, which can be older than
-    // the compaction, so a provider switch reads the whole history.
+    const destination = command.modelSelection ?? projection.thread.modelSelection;
+    const queuedDestination =
+      command.modelSelection === undefined ? queueTailModelSelection(projection) : destination;
+    // A provider switch or a steer changing models can create a new native thread.
+    // Its handoff reaches back to the last delivery on that thread.
     if (
-      [activeProviderInstanceId, askingSession?.providerInstanceId].some(
-        (instance) =>
-          instance !== undefined &&
-          instance !== (command.modelSelection ?? projection.thread.modelSelection).instanceId,
-      )
+      command.idleCompaction === undefined &&
+      (projection.contextTransfers.some(
+        (transfer) =>
+          transfer.targetThreadId === command.threadId &&
+          (transfer.type === "fork" || transfer.type === "merge_back"),
+      ) ||
+        [
+          askingSession ??
+            dispatchProviderThread(projection, command, command.freshContext === true),
+          projection.providerThreads.find(
+            (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+          ),
+        ].some(
+          (provider) =>
+            provider !== undefined &&
+            (provider.providerInstanceId !== destination.instanceId ||
+              provider.providerInstanceId !== queuedDestination.instanceId),
+        ) ||
+        (command.notification === undefined &&
+          command.delegatedCompletion === undefined &&
+          projection.runs.some(
+            (run) => isActiveRun(run) && !modelSelectionsEqual(run.modelSelection, destination),
+          )))
     ) {
       projection = yield* getProjectionWithPendingEvents(command.threadId, events);
     }
@@ -8649,8 +8712,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     const userMessages = projection.messages.filter((message) => message.role === "user");
-    // The recent runs of a compacted thread can hold only a `/compact` while an older prompt
-    // exists, so when every loaded prompt is one, every user message is checked.
+    // The recent runs can hold only a `/compact` while an older prompt exists, so when every
+    // loaded prompt is one, every user message is checked.
     const onlyMaintenanceHistory = [
       ...userMessages,
       ...projection.turnItems.flatMap((item) => (item.type === "user_message" ? [item] : [])),

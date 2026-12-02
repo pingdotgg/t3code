@@ -3738,6 +3738,129 @@ describe("orchestration v2 provider switching", () => {
     }),
   );
 
+  // The stopped turn is older than every run a command reads records for.
+  it.live.each([
+    ["through the queue", true],
+    ["immediately", false],
+  ] as const)("hands a returning provider only what followed its stopped turn %s", ([, queued]) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace(`handoff-after-stopped-turn-${queued}`);
+      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const started = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        makeTestAdapter({
+          instanceId: CODEX_MODEL_SELECTION.instanceId,
+          driver: CODEX_DRIVER,
+          capabilities: CodexProviderCapabilitiesV2,
+          modelSelection: CODEX_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          interruptedRunOrdinals: new Set([1]),
+        }),
+        makeTestAdapter({
+          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+          driver: CLAUDE_DRIVER,
+          capabilities: ClaudeProviderCapabilitiesV2,
+          modelSelection: CLAUDE_MODEL_SELECTION,
+          responseByRunOrdinal: {},
+          capturedTurns,
+          holdRunOrdinal: 3,
+          holdFirstTurn: started,
+          releaseFirstTurn: release,
+        }),
+      ]);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const waitForRun = (ordinal: number, expectedStatus: "completed" | "interrupted") =>
+          orchestrator.streamStoredEvents.pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "run.updated" &&
+                event.threadId === threadId &&
+                event.payload.ordinal === ordinal &&
+                event.payload.status === expectedStatus,
+            ),
+            Stream.runHead,
+            Effect.andThen(worker.drain()),
+          );
+        const dispatch = (
+          text: string,
+          modelSelection: ModelSelection,
+          dispatchMode: "start_immediately" | "queue_after_active" = "start_immediately",
+        ) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:after-stopped-turn:${text}`),
+            threadId,
+            messageId: MessageId.make(`message:after-stopped-turn:${text}`),
+            createdBy: "user",
+            creationSource: "web",
+            text,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: dispatchMode },
+          });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:after-stopped-turn:create"),
+          threadId,
+          projectId,
+          createdBy: "user",
+          creationSource: "web",
+          title: "Return after a stopped turn",
+          modelSelection: CODEX_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* dispatch("Stopped on Codex", CODEX_MODEL_SELECTION);
+        yield* waitForRun(1, "interrupted");
+        yield* dispatch("First on Claude", CLAUDE_MODEL_SELECTION);
+        yield* waitForRun(2, "completed");
+        yield* dispatch("Second on Claude", CLAUDE_MODEL_SELECTION);
+        yield* Deferred.await(started);
+        if (queued) {
+          yield* dispatch("Back on Codex", CODEX_MODEL_SELECTION, "queue_after_active");
+        }
+        yield* Deferred.succeed(release, undefined);
+        yield* waitForRun(3, "completed");
+        if (!queued) yield* dispatch("Back on Codex", CODEX_MODEL_SELECTION);
+        yield* waitForRun(4, "completed");
+
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const handoff = projection.contextHandoffs.find(
+          (candidate) => candidate.id === projection.runs.at(-1)?.contextHandoffId,
+        );
+        assert.deepEqual(handoff?.coveredRunOrdinals, { from: 2, to: 3 });
+        const delivered = (yield* Ref.get(capturedTurns)).at(-1)!.text;
+        assert.include(delivered, "First on Claude");
+        assert.include(delivered, "Second on Claude");
+        assert.notInclude(delivered, "Stopped on Codex");
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            {
+              name: `handoff-after-stopped-turn-${queued}`,
+              runtimePolicyOverride: {
+                cwd,
+                approvalPolicy: "never",
+                sandboxPolicy: {
+                  type: "readOnly",
+                  access: { type: "fullAccess" },
+                  networkAccess: false,
+                },
+              },
+            },
+            layerRegistry,
+          ),
+        ),
+      );
+    }),
+  );
+
   // regression: #15993 t3_worktree_handoff releases the Claude session that runs it. Nothing
   // was left to report how the call ended, so it stayed running and the thread stayed Waiting.
   it.live("completes the handoff tool call that releases its own session", () =>

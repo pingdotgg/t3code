@@ -8605,6 +8605,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "newer head",
     "comments then newer head",
     "comment limit",
+    "comment limit after its notice ran",
     "still watching",
     "closed notice",
     "closed notice unlinked and relinked",
@@ -8624,7 +8625,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         mode === "still watching" ||
         mode === "reopened" ||
         mode === "comments then newer head" ||
-        mode === "comment limit";
+        mode === "comment limit" ||
+        mode === "comment limit after its notice ran";
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         createdBy: "user",
@@ -8654,7 +8656,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             outcome: "updated",
             summary: finalNotice ? "#7: closed, stopped watching" : "#7: checks failed",
           },
-          ...(mode === "comments then newer head" || mode === "comment limit"
+          ...(mode === "comments then newer head" ||
+          mode === "comment limit" ||
+          mode === "comment limit after its notice ran"
             ? { includesRemarks: true }
             : {}),
         },
@@ -8752,7 +8756,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           },
           stack: null,
         });
-      } else if (mode === "comment limit") {
+      } else if (mode === "comment limit" || mode === "comment limit after its notice ran") {
         yield* orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
           commandId: CommandId.make(`${threadId}-exhausted`),
@@ -8772,6 +8776,46 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             includesRemarks: true,
           },
         });
+        if (mode === "comment limit after its notice ran") {
+          // Later messages put the notice's run behind the recent ones.
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}-later`),
+            threadId,
+            messageId: MessageId.make(`${threadId}-later`),
+            text: "Later follow-up",
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: "queue_after_active" },
+          });
+          const notice = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.userMessageId === `${threadId}-exhausted`,
+          );
+          assert.isDefined(notice);
+          const ranAt = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}-notice-completed`),
+                type: "run.updated",
+                threadId,
+                runId: notice.id,
+                providerInstanceId: notice.providerInstanceId,
+                occurredAt: ranAt,
+                payload: {
+                  ...notice,
+                  status: "completed",
+                  queuePosition: null,
+                  startedAt: ranAt,
+                  completedAt: ranAt,
+                },
+              },
+            ],
+          });
+          yield* TestClock.adjust("1 millis");
+        }
       } else if (mode === "newer head" || mode === "comments then newer head") {
         yield* orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
