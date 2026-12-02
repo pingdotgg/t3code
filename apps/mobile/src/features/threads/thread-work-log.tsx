@@ -1397,6 +1397,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               environmentId={props.environmentId}
               answer={row.workEntry.questionAnswer}
               questions={userInputRequestQuestions(row.projectedItem.item)}
+              renderMarkdown={props.renderReasoning}
             />
           ) : null}
           {viewedImagePath ? (
