@@ -516,11 +516,14 @@ export class GitVcsDriver extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
-    /** Checks out a worktree's submodules as worktree creation does, honoring the same setting. */
+    /**
+     * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
+     * Best effort: succeeds with false when they may still be incomplete.
+     */
     readonly updateWorktreeSubmodules: (
       worktreePath: string,
       options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
-    ) => Effect.Effect<void>;
+    ) => Effect.Effect<boolean>;
     /** Deletes the macOS worktree checkout cache in the background. */
     readonly clearWorktreeCheckoutCache: Effect.Effect<void>;
     /** Force-updates local `branch` to the primary remote's `ref`. */

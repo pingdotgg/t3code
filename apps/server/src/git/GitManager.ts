@@ -199,11 +199,14 @@ export class GitManager extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
-    /** Checks out the submodules of a worktree of the repository at `cwd`, as creating it does. */
+    /**
+     * Checks out the submodules of a worktree of the repository at `cwd`, as creating it does.
+     * Fails when they may still be incomplete, so a caller can try again.
+     */
     readonly updateWorktreeSubmodules: (input: {
       readonly cwd: string;
       readonly worktreePath: string;
-    }) => Effect.Effect<void>;
+    }) => Effect.Effect<void, GitCommandError>;
     readonly status: (
       input: VcsStatusInput,
     ) => Effect.Effect<VcsStatusResult, GitManagerServiceError>;
@@ -1133,7 +1136,15 @@ export const make = Effect.gen(function* () {
       Effect.map(({ settings }) => settings.worktreeSubmodules),
       Effect.orElseSucceed(() => null),
     );
-    yield* gitCore.updateWorktreeSubmodules(input.worktreePath, { submodules });
+    const complete = yield* gitCore.updateWorktreeSubmodules(input.worktreePath, { submodules });
+    if (!complete) {
+      return yield* new GitCommandError({
+        operation: "GitManager.updateWorktreeSubmodules",
+        command: "git submodule update",
+        cwd: input.worktreePath,
+        detail: "The worktree's submodules could not all be checked out.",
+      });
+    }
   });
 
   const readRepositoryInstructions = Effect.fn("GitManager.readRepositoryInstructions")(

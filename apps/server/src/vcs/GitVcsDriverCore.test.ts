@@ -8595,6 +8595,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(results[0]!.detail, "GitVcsDriver.createWorktree.updateSubmodules");
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        // Resuming reports the unreachable submodule, so recovery keeps its retry.
+        assert.isFalse(yield* driver.updateWorktreeSubmodules(worktreePath));
       }).pipe(withGitFileProtocol),
     );
 
