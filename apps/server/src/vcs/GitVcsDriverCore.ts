@@ -6786,7 +6786,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
       )(function* (repositoryPath) {
         // Records are "submodule.<name>.path\n<path>".
-        const submodulePaths = splitNullSeparatedPaths(
+        const declaredPaths = splitNullSeparatedPaths(
           yield* runGitStdout("GitVcsDriver.createWorktree.listSubmodules", repositoryPath, [
             "config",
             "-z",
@@ -6799,8 +6799,37 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           false,
         ).flatMap((record) => {
           const newline = record.indexOf("\n");
-          return newline === -1 ? [] : [record.slice(newline + 1)];
+          if (newline === -1) return [];
+          const declared = path.posix.normalize(record.slice(newline + 1));
+          return declared === "." || declared.startsWith("../") || path.posix.isAbsolute(declared)
+            ? []
+            : [declared];
         });
+        // .gitmodules is only a declaration; a path that is not a gitlink in HEAD (the repository
+        // itself, a folder, a symlink) would recurse into what is already being checked.
+        const submodulePaths =
+          declaredPaths.length === 0
+            ? []
+            : splitNullSeparatedPaths(
+                yield* runGitStdout("GitVcsDriver.createWorktree.listGitlinks", repositoryPath, [
+                  "--literal-pathspecs",
+                  "ls-tree",
+                  "-z",
+                  "HEAD",
+                  "--",
+                  ...declaredPaths,
+                ]).pipe(Effect.orElseSucceed(() => "")),
+                false,
+              ).flatMap((entry) => {
+                // Entries are "<mode> <type> <object>\t<path>".
+                const tab = entry.indexOf("\t");
+                const entryPath = entry.slice(tab + 1);
+                return tab !== -1 &&
+                  entry.startsWith("160000 ") &&
+                  declaredPaths.includes(entryPath)
+                  ? [entryPath]
+                  : [];
+              });
         const states = yield* Effect.forEach(submodulePaths, (submodulePath) => {
           const submoduleDir = path.join(repositoryPath, submodulePath);
           return fileSystem.exists(path.join(submoduleDir, ".git")).pipe(

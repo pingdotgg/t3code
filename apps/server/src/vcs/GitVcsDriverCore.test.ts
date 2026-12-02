@@ -8615,6 +8615,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           }
           yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(repo).href, name]);
         }
+        // A declared path that is no gitlink, here the repository itself, must not be recursed into.
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.path", "."]);
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.url", "./"]);
+        yield* git(cwd, ["add", ".gitmodules"]);
         yield* git(cwd, ["commit", "-m", "add submodules"]);
         const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "resume");
         const driver = yield* GitVcsDriver.GitVcsDriver;
