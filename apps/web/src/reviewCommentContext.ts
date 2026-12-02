@@ -428,6 +428,40 @@ function getDiffRange(
   };
 }
 
+// A selection can span hunks whose gap is not loaded, so each run of consecutive lines gets
+// its own header to keep the rendered line numbers.
+function formatDiffReviewExcerpt(lines: ReadonlyArray<DiffReviewLine>): string {
+  const runs: DiffReviewLine[][] = [];
+  let nextOld: number | null = null;
+  let nextNew: number | null = null;
+  for (const line of lines) {
+    const run = runs.at(-1);
+    if (
+      !run ||
+      (line.oldLineNumber !== null && nextOld !== null && line.oldLineNumber !== nextOld) ||
+      (line.newLineNumber !== null && nextNew !== null && line.newLineNumber !== nextNew)
+    ) {
+      runs.push([line]);
+      nextOld = null;
+      nextNew = null;
+    } else {
+      run.push(line);
+    }
+    if (line.oldLineNumber !== null) nextOld = line.oldLineNumber + 1;
+    if (line.newLineNumber !== null) nextNew = line.newLineNumber + 1;
+  }
+  return runs
+    .flatMap((run) => {
+      const oldRange = getDiffRange(run, "oldLineNumber");
+      const newRange = getDiffRange(run, "newLineNumber");
+      return [
+        `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
+        ...run.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
+      ];
+    })
+    .join("\n");
+}
+
 function getDiffChangeMarker(change: DiffReviewLine["change"]): string {
   if (change === "add") return "+";
   if (change === "delete") return "-";
@@ -494,9 +528,6 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
-  const oldRange = getDiffRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffRange(selectedLines, "newLineNumber");
-
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -506,10 +537,7 @@ export function buildDiffReviewComment(input: {
     endIndex: normalizedEndIndex,
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
-    diff: [
-      `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-      ...selectedLines.map((line) => `${getDiffChangeMarker(line.change)}${line.content}`),
-    ].join("\n"),
+    diff: formatDiffReviewExcerpt(selectedLines),
     fenceLanguage: "diff",
     selection,
   };
