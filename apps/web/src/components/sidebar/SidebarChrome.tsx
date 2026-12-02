@@ -15,6 +15,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useSidebarUtilityLinks } from "../../fork/sidebarLinks/sidebarLinks";
+import { SidebarSystemMonitorItem } from "../../fork/hostMonitor/SidebarSystemMonitorItem";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
@@ -304,6 +305,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Usage`}
             onClick={handleUsageClick}
           />
+          <SidebarSystemMonitorItem />
         </>
       )}
       <SidebarThreadUndoNotice />

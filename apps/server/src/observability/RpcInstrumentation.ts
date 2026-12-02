@@ -1,6 +1,7 @@
 import {
   ANYTASK_WS_METHODS,
   IDLE_WAKE_WS_METHODS,
+  HOST_MONITOR_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
@@ -289,6 +290,7 @@ const RPC_AGGREGATES = {
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   [IDLE_WAKE_WS_METHODS.schedule]: "orchestration",
+  [HOST_MONITOR_WS_METHODS.getSnapshot]: "hostMonitor",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
@@ -302,6 +304,7 @@ const DEFAULT_RPC_SPAN_ATTRIBUTES = {
 const RPC_METHODS_WITH_TRACING_DISABLED: ReadonlySet<string> = new Set([
   WS_METHODS.serverGetTraceDiagnostics,
   WS_METHODS.serverGetProcessDiagnostics,
+  HOST_MONITOR_WS_METHODS.getSnapshot,
   WS_METHODS.serverGetProcessResourceHistory,
   WS_METHODS.serverSignalProcess,
 ]);
