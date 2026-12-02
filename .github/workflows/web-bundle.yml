@@ -1,0 +1,65 @@
+name: Web bundle
+
+# Fork-only: builds the whiteboard web client for each push to main, so a deploy of
+# that commit can download and verify it instead of building it locally.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  web-bundle:
+    name: Web bundle
+    if: github.repository == 'orbitingflea/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # The web build reads the server and desktop manifests for its license notices,
+      # so their dependencies are installed too. The store of a filtered install is
+      # not worth a cache entry of its own.
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: "--filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop..."
+          save-pnpm-store: "false"
+
+      # Without VITE_T3_WHITEBOARD the client cannot load behind /chat/. GITHUB_REPOSITORY
+      # would become the desktop update repository, which a local build leaves empty.
+      - name: Build web client
+        working-directory: apps/web
+        run: env -u GITHUB_REPOSITORY VITE_T3_WHITEBOARD=1 NODE_OPTIONS=--max-old-space-size=6144 vp build
+
+      - name: Pack web client
+        shell: bash
+        run: |
+          grep -q /chat/assets/ apps/web/dist/index.html
+          tar -C apps/web -cf - dist | zstd -T0 -10 -o web-dist.tar.zst
+
+      - name: Attest web client
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: web-dist.tar.zst
+
+      - name: Upload web client
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: web-dist-${{ github.sha }}
+          path: web-dist.tar.zst
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
