@@ -1944,6 +1944,45 @@ describe("mobile composer drafts", () => {
     }
   });
 
+  it("keeps every draft's text when one value in the file no longer decodes", async () => {
+    composerDraftFileMocks.setDocument({
+      schemaVersion: 1,
+      drafts: {
+        "environment-1:thread-1": { text: "A long draft", attachments: [], runtimeMode: "gone" },
+        "environment-1:thread-2": {
+          text: "Another draft",
+          attachments: [{ id: "broken" }],
+          interactionMode: "plan",
+        },
+        "environment-1:thread-3": { text: "Untouched", attachments: [] },
+        "environment-1:thread-4": "not a draft",
+      },
+      stickyModelSelection: { model: 42 },
+    });
+    resetComposerDraftsLoadState();
+    composerDraftFileMocks.resetWrites();
+
+    await waitForComposerDraftsLoaded();
+
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({
+      "environment-1:thread-1": { text: "A long draft", attachments: [] },
+      "environment-1:thread-2": { text: "Another draft", attachments: [], interactionMode: "plan" },
+      "environment-1:thread-3": { text: "Untouched", attachments: [] },
+    });
+    expect(appAtomRegistry.get(stickyComposerModelSelectionAtom)).toBeNull();
+    // The original file is backed up before the next save rewrites it.
+    expect(composerDraftFileMocks.getWrites()).toHaveLength(1);
+    expect(
+      JSON.parse(composerDraftFileMocks.getWrites()[0]!).drafts["environment-1:thread-1"],
+    ).toEqual({ text: "A long draft", attachments: [], runtimeMode: "gone" });
+  });
+
+  it("leaves a drafts file from a newer schema version unread instead of downgrading it", () => {
+    expect(() =>
+      decodePersistedComposerState({ schemaVersion: 2, drafts: { a: { text: "x" } } }),
+    ).toThrow();
+  });
+
   it("hydrates selector state even when the message content is empty", () => {
     const hydrated = Object.entries(
       decodePersistedComposerState({
@@ -2298,7 +2337,7 @@ describe("mobile composer drafts", () => {
     });
 
     appAtomRegistry.set(composerDraftsAtom, {
-      "environment-1:thread-1": DRAFT,
+      "environment-1:thread-1": { text: "", attachments: [], runtimeMode: "full-access" },
       "environment-2:thread-2": { text: "keep", attachments: [] },
     });
     setStickyComposerModelSelection({
@@ -2559,12 +2598,13 @@ describe("mobile composer drafts", () => {
     ).toEqual({});
   });
 
-  it("removes only drafts owned by the selected environment", () => {
+  it("removes only contentless drafts owned by the selected environment", () => {
     const environmentId = EnvironmentId.make("environment-cloud");
     const retainedEnvironmentId = EnvironmentId.make("environment-local");
+    const SETTINGS_ONLY: ComposerDraft = { text: "", attachments: [], runtimeMode: "full-access" };
 
     const cloudDraft: ComposerDraft = {
-      ...DRAFT,
+      ...SETTINGS_ONLY,
       project: {
         environmentId,
         projectId: ProjectId.make("project-cloud"),
@@ -2583,7 +2623,7 @@ describe("mobile composer drafts", () => {
     expect(
       removeComposerDraftsForEnvironment(
         {
-          [`${environmentId}:thread-cloud`]: DRAFT,
+          [`${environmentId}:thread-cloud`]: SETTINGS_ONLY,
           "new-task:cloud-draft": cloudDraft,
           [`${retainedEnvironmentId}:thread-local`]: DRAFT,
           "new-task:local-draft": localDraft,
@@ -2596,12 +2636,44 @@ describe("mobile composer drafts", () => {
     });
   });
 
+  it("keeps written drafts when their environment is removed, so re-pairing brings them back", async () => {
+    const environmentId = EnvironmentId.make("environment-repaired");
+    const newTaskDraft: ComposerDraft = {
+      text: "A long prompt typed before the sign-in expired",
+      attachments: [],
+      project: {
+        environmentId,
+        projectId: ProjectId.make("project-1"),
+        createdAt: "2026-12-01T22:00:00.000Z",
+      },
+    };
+    composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
+    appAtomRegistry.set(composerDraftsAtom, {
+      [`${environmentId}:thread-1`]: DRAFT,
+      "new-task:written": newTaskDraft,
+      [`${environmentId}:thread-2`]: { text: "  ", attachments: [] },
+    });
+
+    await clearComposerDraftsEnvironment(environmentId);
+
+    expect(appAtomRegistry.get(composerDraftsAtom)).toEqual({
+      [`${environmentId}:thread-1`]: DRAFT,
+      "new-task:written": newTaskDraft,
+    });
+    expect(JSON.parse(composerDraftFileMocks.getDocument()).drafts).toEqual({
+      [`${environmentId}:thread-1`]: DRAFT,
+      "new-task:written": newTaskDraft,
+    });
+  });
+
   it("aborts operations running for drafts an environment removal drops", async () => {
     const environmentId = EnvironmentId.make("environment-removed");
     composerDraftFileMocks.setDocument({ schemaVersion: 1, drafts: {} });
     appAtomRegistry.set(composerDraftsAtom, {
       "new-task:removed-draft": {
-        ...DRAFT,
+        text: "",
+        attachments: [],
+        runtimeMode: "full-access",
         project: {
           environmentId,
           projectId: ProjectId.make("project-removed"),
