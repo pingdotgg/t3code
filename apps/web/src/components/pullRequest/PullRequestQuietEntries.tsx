@@ -123,7 +123,7 @@ export function PullRequestConversationFold({
             <LayersIcon aria-hidden className="size-3.5 shrink-0 text-dim-foreground" />
             <span className="shrink-0">{label}</span>
             {authorSummary ? (
-              <span className="min-w-0 flex-1 truncate">{authorSummary}</span>
+              <span className="min-w-0 flex-1 truncate text-dim-foreground">{authorSummary}</span>
             ) : null}
           </span>
           <ChevronRightIcon
