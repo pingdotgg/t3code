@@ -51,7 +51,7 @@ export function PullRequestTitleEditor({
     const title = next.trim();
     if (!canWriteSourceControl || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
-      setTitleScope(null);
+      cancelTitle();
       return;
     }
     setTitleSaving(true);
