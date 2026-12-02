@@ -259,6 +259,8 @@ export default function PdfViewer(props: {
   onViewChange?: (view: PdfViewState) => void;
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
+  /** Asks the owner for a fresh URL, since a retry of an expired link fails again. */
+  onRetry?: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [savedPosition] = useState(() =>
@@ -629,6 +631,7 @@ export default function PdfViewer(props: {
               setPdf(null);
               setRetrying(true);
               setRevision((value) => value + 1);
+              props.onRetry?.();
             }}
           />
         ) : incorrectPassword !== null ? (
