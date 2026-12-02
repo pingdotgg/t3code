@@ -239,7 +239,7 @@ describe("quiz cards", () => {
         answeredCard: true,
         visibleSinceAnswer: true,
       }),
-    ).toBeDefined();
+    ).toMatch(/verdict is already visible; do not repeat it/u);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
   });
   it("refuses a reply that points back when nothing was taught visibly this turn", () => {
@@ -475,13 +475,19 @@ describe("quiz cards", () => {
   });
   it("requires and accepts a worked number answer after I don't know", () => {
     const unknownNumber = { answer: 20.09, tolerance: 0 };
-    expect(
-      cardReplyProblem({
+    for (const visibleSinceAnswer of [false, true]) {
+      const problem = cardReplyProblem({
         reply: "The ratio is about 20.",
         shownBefore: 0,
         unknownNumber,
-      }),
-    ).toMatch(/own answer/u);
+        visibleSinceAnswer,
+      });
+      expect(problem).toMatch(/own answer/u);
+      if (visibleSinceAnswer) {
+        expect(problem).toMatch(/verdict is already visible; do not repeat it/u);
+        expect(problem).not.toContain("or verdict");
+      }
+    }
     expect(
       cardReplyProblem({
         reply: "20.09 times: divide 60.27 by 3.",

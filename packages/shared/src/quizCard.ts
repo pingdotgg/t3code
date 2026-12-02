@@ -40,7 +40,7 @@ export function cardReplyProblem(input: {
         ?.map(Number) ?? [];
     const tolerance = Math.max(input.unknownNumber.tolerance, 1e-9);
     if (!numbers.some((number) => Math.abs(number - input.unknownNumber!.answer) <= tolerance)) {
-      return "After \"I don't know\", work that card's own answer out step by step in visible text or verdict first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.";
+      return `${input.visibleSinceAnswer ? "The verdict is already visible; do not repeat it. " : ""}After "I don't know", work that card's own answer out step by step in visible text${input.visibleSinceAnswer ? "" : " or verdict"} first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.`;
     }
   }
   if (input.purpose === undefined && input.shownBefore === 0 && POINTS_BACK.test(input.reply))
@@ -65,7 +65,7 @@ export function cardReplyProblem(input: {
   }
   if (input.purpose !== undefined) return undefined;
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card, write out the teaching this card tests in full in reply, then call the card again. If this card is the opening check or an explain-back request, set purpose instead.";
+  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "The verdict is already visible; do not repeat it. Write" : "Give any verdict as visible text before the card, write"} out the teaching this card tests in full in reply, then call the card again. If this card is the opening check or an explain-back request, set purpose instead.`;
 }
 
 // A rule the reply already wrote out, restated as the card's answer (r13 cw2).
