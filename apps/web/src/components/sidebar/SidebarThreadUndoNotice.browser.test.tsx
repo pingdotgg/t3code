@@ -64,6 +64,15 @@ function DefaultWidthFooter() {
 
 const lineHeight = (element: Element) => Number.parseFloat(getComputedStyle(element).lineHeight);
 
+const UTILITY_LABELS = ["Settings", "Pull requests", "Issues", "Notes", "Slack", "Board", "Usage"];
+
+const utilityButtons = () => [
+  ...document.querySelectorAll<HTMLElement>('[data-slot="sidebar-footer"] ul > li > button'),
+];
+
+const overlaps = (a: DOMRect, b: DOMRect) =>
+  a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
 it("gives the settle summary with notes the whole footer width, unclipped, beside Undo", async () => {
   await using screen = await render(<DefaultWidthFooter />);
   await using _timers = noticeTimers();
@@ -81,8 +90,8 @@ it("gives the settle summary with notes the whole footer width, unclipped, besid
   const settings = screen.getByRole("button", { name: "Settings" }).element();
 
   expect(footerRect.width).toBe(256);
-  expect(document.querySelectorAll('[data-slot="sidebar-footer"] ul > li > button')).toHaveLength(
-    6,
+  expect(utilityButtons().map((button) => button.getAttribute("aria-label"))).toEqual(
+    UTILITY_LABELS,
   );
   expect(textElement.scrollWidth).toBeLessThanOrEqual(textElement.clientWidth);
   expect(textElement.scrollHeight).toBeLessThanOrEqual(textElement.clientHeight);
@@ -92,30 +101,52 @@ it("gives the settle summary with notes the whole footer width, unclipped, besid
     expect(rect.top).toBeGreaterThanOrEqual(footerRect.top);
     expect(rect.bottom).toBeLessThanOrEqual(footerRect.bottom);
   }
+  expect(textRect.bottom).toBe(undoRect.bottom);
   expect(textRect.height).toBeLessThanOrEqual(2 * lineHeight(textElement));
   expect(undo.element().scrollWidth).toBeLessThanOrEqual(undo.element().clientWidth);
   expect(undoRect.width).toBeGreaterThan(lineHeight(textElement));
-  expect(textRect.top).toBeGreaterThanOrEqual(settings.getBoundingClientRect().bottom);
+  for (const button of utilityButtons()) {
+    expect(textRect.top).toBeGreaterThanOrEqual(button.getBoundingClientRect().bottom);
+    expect(overlaps(undoRect, button.getBoundingClientRect())).toBe(false);
+  }
+  expect(settings.getBoundingClientRect().top).toBe(
+    utilityButtons()[0]!.getBoundingClientRect().top,
+  );
 });
 
-it("keeps the settle summary without notes on one line in the utility row", async () => {
+it("keeps the settle summary without notes readable on its own row under every utility item", async () => {
   await using screen = await render(<DefaultWidthFooter />);
   await using _timers = noticeTimers();
   const settings = screen.getByRole("button", { name: "Settings" }).element();
   const rowTop = settings.getBoundingClientRect().top;
+  expect(utilityButtons()).toHaveLength(UTILITY_LABELS.length);
   await act(() => showNotice(undefined));
   const text = screen.getByText("Settled,", { exact: true });
   const undo = screen.getByRole("button", { name: /undo/i });
+  await expect.element(text).toBeVisible();
   await expect.element(undo).toBeVisible();
-  const line = text.element().parentElement!;
-  expect(line).toHaveClass("h-6", "flex-wrap", "leading-6", "whitespace-nowrap");
-  expect(line).not.toHaveClass("h-auto", "flex-wrap-reverse", "whitespace-normal");
-  expect(line.getBoundingClientRect().height).toBe(24);
+
+  const footerRect = document
+    .querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!
+    .getBoundingClientRect();
+  const textElement = text.element();
+  const textRect = textElement.getBoundingClientRect();
+  const undoRect = undo.element().getBoundingClientRect();
+
   expect(settings.getBoundingClientRect().top).toBe(rowTop);
-  expect(undo.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(rowTop);
-  expect(undo.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
-    settings.getBoundingClientRect().bottom,
-  );
+  expect(textElement.scrollWidth).toBeLessThanOrEqual(textElement.clientWidth);
+  expect(textRect.height).toBeLessThanOrEqual(lineHeight(textElement));
+  expect(undoRect.width).toBeGreaterThan(lineHeight(textElement));
+  expect(textRect.bottom).toBe(undoRect.bottom);
+  for (const rect of [textRect, undoRect]) {
+    expect(rect.left).toBeGreaterThanOrEqual(footerRect.left);
+    expect(rect.right).toBeLessThanOrEqual(footerRect.right);
+    expect(rect.bottom).toBeLessThanOrEqual(footerRect.bottom);
+  }
+  for (const button of utilityButtons()) {
+    expect(textRect.top).toBeGreaterThanOrEqual(button.getBoundingClientRect().bottom);
+    expect(undoRect.top).toBeGreaterThanOrEqual(button.getBoundingClientRect().bottom);
+  }
 });
 
 it.each([
