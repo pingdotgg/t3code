@@ -574,6 +574,59 @@ it.each(["image only", "text with an image"] as const)(
   },
 );
 
+const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
+it.each([
+  { kind: "beside the picture", html: "thread-and-picture" },
+  { kind: "and only the picture in its HTML", html: "picture" },
+] as const)(
+  "pasting a chat message with a thread link $kind keeps the text, chip and picture",
+  async ({ html }) => {
+    const thread = threadWithHistory(`paste-${html}-target`, 1);
+    const linked = threadWithHistory(`paste-${html}-source`, 1);
+    using _environment = installFakeEnvironment([thread, linked]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    const url = `https://app.t3.codes/threads/${ENVIRONMENT_ID}/${linked.id}`;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `See ${url}`);
+    clipboardData.setData(
+      "text/html",
+      html === "picture"
+        ? PASTED_PICTURE
+        : `<p>See <a href="${url}">${linked.title}</a></p>${PASTED_PICTURE}`,
+    );
+    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+    editor
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+      );
+
+    await vi.waitFor(() => expect(editor.element().textContent).toMatch(/^See \S/));
+    await expect
+      .element(editor.getByRole("link"))
+      .toHaveAttribute("href", `/${ENVIRONMENT_ID}/${linked.id}`);
+    const preview = page.getByRole("button", { name: "Preview shot.png", exact: true });
+    await vi.waitFor(() => expect(preview.elements()).toHaveLength(1));
+    await expect.element(preview).toBeEnabled();
+  },
+);
+
 it.each(["new", "existing"] as const)(
   "Enter while an image compresses shows a cancellable banner, cancels on edit or Esc, and still sends after leaving a %s thread",
   async (kind) => {
@@ -1502,6 +1555,58 @@ it("the alternate steer shortcut sends the first queued message from an empty co
       }),
     ]);
   });
+});
+
+it("keeps an edited queued message open when moving it to the stash fails", async () => {
+  const name = "stash-queued-edit-refused";
+  const history = threadWithHistory(name, 2);
+  const thread = {
+    ...history,
+    runs: [
+      { ...history.runs[0]!, status: "running" as const, completedAt: null },
+      { ...history.runs[1]!, status: "queued" as const, startedAt: null, completedAt: null },
+    ],
+    items: history.items.filter((item) => item.id !== `${name}-assistant-1`),
+  };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "queued-run.cancel",
+  });
+  using _stash = {
+    [Symbol.dispose]: () => {
+      for (const entry of usePromptStashStore.getState().entries) {
+        usePromptStashStore.getState().takeEntry(entry.id);
+      }
+    },
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await page.getByRole("button", { name: "Edit queued message" }).click();
+  const editor = page.getByTestId("composer-editor");
+  await editor.click();
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await insertText("Send this version instead");
+  await userEvent.keyboard("{ControlOrMeta>}s{/ControlOrMeta}");
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().some((command) => command.type === "queued-run.cancel")).toBe(true),
+  );
+  await act(() => rejectPendingCommand("The queued message could not be canceled."));
+
+  expect(page.getByRole("button", { name: /^Stashed prompts/ }).elements().length).toBe(0);
+  expect(editor.element().textContent).toContain("Send this version instead");
+  await expect
+    .element(page.getByText("Could not move the queued message to the stash"))
+    .toBeInTheDocument();
 });
 
 it("picking /clear while editing a queued message does not arm a fresh session", async () => {

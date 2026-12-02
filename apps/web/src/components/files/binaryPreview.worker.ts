@@ -180,6 +180,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     } else if (
       type === "" ||
       type === "0" ||
+      // Contiguous files are regular files to every extractor.
+      type === "7" ||
       type === "5" ||
       // A hard link shares an earlier member's bytes; one without that member is skipped.
       (type === "1" && linkpath && files.has(linkpath))
@@ -190,13 +192,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
         (attributes.mtime ? Number(attributes.mtime) : gnuNumber(offset + 136, 12)) * 1000;
       const date = new Date(modified);
       const linked = type === "1" ? files.get(linkpath) : undefined;
+      // Old (v7) archives mark a folder only by a trailing slash on a plain member.
+      const directory = type === "5" || (type !== "1" && path.endsWith("/"));
       entries.push({
         path,
         size: typeof linked === "number" ? linked : (linked?.length ?? size),
-        directory: type === "5",
+        directory,
         modified: Number.isNaN(date.getTime()) ? null : date.toISOString(),
       });
-      if (type === "5") {
+      if (directory) {
         files.delete(path);
         files.delete(path.replace(/\/+$/, ""));
       } else files.set(path, linked ?? (size > ARCHIVE_ENTRY_MAX_BYTES ? size : content.slice()));
