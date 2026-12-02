@@ -626,6 +626,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
             summaries={publishWizardStepSummaries}
             showSummaries
             isStepDisabled={(index) =>
+              publishRepositoryAction.isPending ||
               publishWizardStep === 2 ||
               index >= publishWizardSteps.length - 1 ||
               index > publishWizardStep
