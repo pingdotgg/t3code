@@ -133,6 +133,7 @@ export function BotTools(props: { threadRef: ScopedThreadRef; tools: AgentToolsL
                     threadId={props.threadRef.threadId}
                     server={server.name}
                     noticeAt={0}
+                    variant="compact"
                   />
                 ) : server.signIn?.status === "signedIn" ? (
                   <span className="shrink-0 text-xs text-muted-foreground">{gt("Signed in")}</span>

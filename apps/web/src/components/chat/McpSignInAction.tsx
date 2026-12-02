@@ -49,8 +49,11 @@ export function McpSignInAction({
   readonly server: string;
   /** When the environment raised the notice, in epoch milliseconds. */
   readonly noticeAt: number;
-  /** A card's button, which shows nothing once signed in; the card says so. */
-  readonly variant?: "inline" | "button";
+  /**
+   * `button`: a card's button, which shows nothing once signed in; the card says so.
+   * `compact`: a small button sized for a settings-style row such as the Tools list.
+   */
+  readonly variant?: "inline" | "button" | "compact";
 }) {
   const gt = useGT();
   const allowed = useAtomValue(threadEnvironment.mcpSignInStart.permissionAtom(environmentId));
@@ -78,13 +81,23 @@ export function McpSignInAction({
   return (
     <>
       {signedIn ? (
-        variant === "button" ? null : (
+        variant === "button" ? null : variant === "compact" ? (
+          <span className="shrink-0 text-xs text-muted-foreground">
+            <T>Signed in</T>
+          </span>
+        ) : (
           <span className="shrink-0 text-sm text-success-foreground">
             <T>Signed in</T>
           </span>
         )
-      ) : variant === "button" ? (
-        <Button type="button" size="xs" onClick={() => void begin()}>
+      ) : variant === "button" || variant === "compact" ? (
+        <Button
+          type="button"
+          size="xs"
+          variant={variant === "compact" ? "outline" : "default"}
+          aria-label={gt("Sign in to {server}", { server })}
+          onClick={() => void begin()}
+        >
           <T>Sign in</T>
         </Button>
       ) : (
