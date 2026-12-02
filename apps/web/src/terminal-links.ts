@@ -129,15 +129,18 @@ function trimClosingDelimiters(
     : peeled;
 }
 
-// The marks that open `**see (https://example.com)**` and are still open at the URL. A run
-// after text closes the open run of the same length, as in `**see**: https://example.com`.
+// The marks that open `**see (https://example.com)**` and are still open at the URL. A run opens
+// only after a space or opening bracket, as in Markdown, so `src/*.ts` and `2*3` do not; a run
+// after text closes the open run of the same length. Code spans hold no emphasis.
 function openingEmphasisBefore(line: string, start: number): string {
+  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
   const open: string[] = [];
-  for (const run of line.slice(0, start).matchAll(/\*+/gu)) {
-    const before = line.charAt(run.index - 1);
-    const after = line.charAt(run.index + run[0].length);
-    if (before !== "" && !/\s/u.test(before) && open.at(-1) === run[0]) open.pop();
-    else if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+  for (const run of text.matchAll(/\*+/gu)) {
+    const before = text.charAt(run.index - 1);
+    const after = text.charAt(run.index + run[0].length);
+    if (/^[\s([{]?$/u.test(before)) {
+      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+    } else if (open.at(-1) === run[0]) open.pop();
   }
   return open.at(-1) ?? "";
 }

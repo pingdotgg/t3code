@@ -352,6 +352,9 @@ describe("extractTerminalLinks", () => {
     ["https://example.com/search?q=)*", "https://example.com/search?q=)*", 0],
     ["**see** (https://example.com/q=)*", "https://example.com/q=)*", 9],
     ["**see**: https://example.com/search?q=)**", "https://example.com/search?q=)**", 9],
+    ["`**`: https://example.com/search?q=)**", "https://example.com/search?q=)**", 6],
+    ["2*3 https://example.com/search?q=)*", "https://example.com/search?q=)*", 4],
+    ["a*b (https://example.com/q=)*", "https://example.com/q=)*", 5],
   ])(
     "ends a URL before the Markdown emphasis marks around it, and only those, in %s",
     (line, text, start) => {
