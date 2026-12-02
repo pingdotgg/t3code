@@ -897,7 +897,11 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     renotify: true,
     requireInteraction: true,
     actions: [{ action: "open-thread", title: "Open thread" }],
-    data: { environmentId: "one", threadId: "thread-a", url: "/one/thread-a" },
+    data: {
+      environmentId: "one",
+      threadId: "thread-a",
+      url: "/one/thread-a",
+    },
   });
   expect(state.badge).toHaveBeenLastCalledWith(1);
 
@@ -970,7 +974,11 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     silent: true,
     renotify: true,
     requireInteraction: true,
-    data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
+    data: {
+      environmentId: "two",
+      threadId: "thread-c",
+      url: "/two/thread-c",
+    },
   });
 
   registration.showNotification.mockClear();
@@ -988,7 +996,11 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     silent: true,
     renotify: true,
     requireInteraction: true,
-    data: { environmentId: "two", threadId: "thread-c", url: "/two/thread-c" },
+    data: {
+      environmentId: "two",
+      threadId: "thread-c",
+      url: "/two/thread-c",
+    },
   });
 
   // Removing the environment closes the SW banner.
@@ -1184,20 +1196,14 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
   }
 });
 
-it.each(["earlier first", "later first"] as const)(
-  "clears a banner displayed after focus when cleanup lookups resolve $0",
-  async (resolutionOrder) => {
+it.each(["hidden", "removed"] as const)(
+  "clears a late notification after focus and a %s replacement",
+  async (replacement) => {
     const { registration } = createFakeSwRegistration("activated");
     const pendingShow = createDeferred<void>();
-    const beforeDisplay =
-      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
-    const afterDisplay =
-      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
     const banner = { close: vi.fn() };
     registration.showNotification.mockReturnValueOnce(pendingShow.promise);
-    registration.getNotifications
-      .mockReturnValueOnce(beforeDisplay.promise)
-      .mockReturnValueOnce(afterDisplay.promise);
+    registration.getNotifications.mockResolvedValueOnce([]).mockResolvedValueOnce([banner]);
     const sw = createFakeServiceWorkerContainer({
       register: vi.fn(async () => registration),
     });
@@ -1216,20 +1222,77 @@ it.each(["earlier first", "later first"] as const)(
     focused = true;
     window.dispatchEvent(new Event("focus"));
     await vi.advanceTimersByTimeAsync(0);
-    expect(registration.getNotifications).toHaveBeenCalledTimes(1);
+    expect(banner.close).not.toHaveBeenCalled();
+
+    focused = false;
+    state.shells.set("two", shell({ hasPendingUserInput: true }));
+    if (replacement === "hidden") {
+      app.setHiddenThreadKeys(
+        new Set([
+          threadKey({
+            environmentId: EnvironmentId.make("two"),
+            threadId: ThreadId.make("thread"),
+          }),
+        ]),
+      );
+    } else {
+      app.setEnvironmentIds(["one"]);
+    }
+    await vi.advanceTimersByTimeAsync(0);
 
     pendingShow.resolve();
     await vi.advanceTimersByTimeAsync(0);
-    expect(registration.getNotifications).toHaveBeenCalledTimes(2);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+    expect(banner.close).toHaveBeenCalledTimes(1);
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+    expect(state.navigate).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["earlier first", "later first"] as const)(
+  "clears a late banner when cleanup results are ready %s",
+  async (resolutionOrder) => {
+    const { registration } = createFakeSwRegistration("activated");
+    const pendingShow = createDeferred<void>();
+    const firstCleanup =
+      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+    const secondCleanup =
+      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+    const banner = { close: vi.fn() };
+    registration.showNotification.mockReturnValueOnce(pendingShow.promise);
+    registration.getNotifications
+      .mockReturnValueOnce(firstCleanup.promise)
+      .mockReturnValueOnce(secondCleanup.promise);
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    app.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+
+    pendingShow.resolve();
+    await vi.advanceTimersByTimeAsync(0);
 
     if (resolutionOrder === "earlier first") {
-      beforeDisplay.resolve([]);
+      firstCleanup.resolve([]);
       await vi.advanceTimersByTimeAsync(0);
-      afterDisplay.resolve([banner]);
+      secondCleanup.resolve([banner]);
     } else {
-      afterDisplay.resolve([banner]);
+      secondCleanup.resolve([banner]);
       await vi.advanceTimersByTimeAsync(0);
-      beforeDisplay.resolve([]);
+      firstCleanup.resolve([]);
     }
     await vi.advanceTimersByTimeAsync(0);
     expect(banner.close).toHaveBeenCalledTimes(1);
@@ -1251,7 +1314,17 @@ it.each(
     const { registration } = createFakeSwRegistration("activated");
     const delayedNotifications =
       createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
-    const mockBanner = { close: vi.fn() };
+    let displayedBanner: string | null = null;
+    registration.showNotification.mockImplementation(
+      async (_title: string, options: NotificationOptions) => {
+        displayedBanner = options.body ?? null;
+      },
+    );
+    const mockBanner = {
+      close: vi.fn(() => {
+        displayedBanner = null;
+      }),
+    };
     registration.getNotifications.mockReturnValue(delayedNotifications.promise);
     const sw = createFakeServiceWorkerContainer({
       register: vi.fn(async () => registration),
@@ -1274,6 +1347,7 @@ it.each(
     await vi.advanceTimersByTimeAsync(0);
     expect(registration.showNotification).toHaveBeenCalledTimes(1);
     expect(state.badge).toHaveBeenLastCalledWith(1);
+    expect(displayedBanner).toBe("Alpha");
 
     app.setEnvironmentIds(["two"]);
     if (cleanupAt === "during lookup") {
@@ -1300,11 +1374,11 @@ it.each(
       app.setEnvironmentIds([]);
     }
     await vi.advanceTimersByTimeAsync(0);
-    expect(registration.showNotification).toHaveBeenCalledTimes(replacement === "shown" ? 2 : 1);
 
     delayedNotifications.resolve([mockBanner]);
     await vi.advanceTimersByTimeAsync(0);
-    expect(mockBanner.close).toHaveBeenCalledTimes(replacement === "shown" ? 0 : 1);
+    expect(displayedBanner).toBe(replacement === "shown" ? "Beta" : null);
+    expect(registration.showNotification).toHaveBeenCalledTimes(replacement === "shown" ? 2 : 1);
     expect(state.badge).toHaveBeenLastCalledWith(replacement === "shown" ? 1 : 0);
     expect(state.navigate).not.toHaveBeenCalled();
   },
@@ -1531,7 +1605,15 @@ it("clears lingering Windows browser SW notifications on focused startup without
   // Part 3: Starting focused while SW registration is pending, then blurring and receiving Alert A before registration resolves, must not close Alert A.
   {
     const { registration } = createFakeSwRegistration("activated");
-    const lingeringBanner = { close: vi.fn() };
+    let displayedBanner: string | null = "lingering";
+    const lingeringBanner = {
+      close: vi.fn(() => {
+        displayedBanner = null;
+      }),
+    };
+    registration.showNotification.mockImplementation(async () => {
+      displayedBanner = "Alpha";
+    });
     registration.getNotifications.mockImplementation(async () => [lingeringBanner]);
     const registerDeferred = createDeferred<FakeSwRegistration>();
     const sw = createFakeServiceWorkerContainer({
@@ -1570,7 +1652,6 @@ it("clears lingering Windows browser SW notifications on focused startup without
         actions: [{ action: "open-thread", title: "Open thread" }],
       }),
     );
-    expect(registration.getNotifications).not.toHaveBeenCalled();
-    expect(lingeringBanner.close).not.toHaveBeenCalled();
+    expect(displayedBanner).toBe("Alpha");
   }
 });

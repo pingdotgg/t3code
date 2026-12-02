@@ -77,6 +77,12 @@ interface WindowsServiceWorkerNotificationOptions extends WindowsNotificationOpt
   readonly actions?: ReadonlyArray<WindowsNotificationAction>;
 }
 
+interface WindowsServiceWorkerNotificationTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly clearGeneration: number;
+}
+
 function hasActiveServiceWorker(registration: ServiceWorkerRegistration): boolean {
   return Boolean(registration.active && registration.active.state !== "redundant");
 }
@@ -156,7 +162,8 @@ export function startThreadNotifications(
   let windowsSwRegistration: ServiceWorkerRegistration | null = null;
   let windowsSwRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
   let windowsSwSupportsActions = true;
-  let windowsSwCleanup: { readonly showGeneration: number } | null = null;
+  let windowsSwTarget: WindowsServiceWorkerNotificationTarget | null = null;
+  let windowsSwOperation = Promise.resolve();
 
   const getServiceWorkerContainer = (): ServiceWorkerContainer | null => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
@@ -203,36 +210,30 @@ export function startThreadNotifications(
     return pendingRegistration;
   };
 
-  // Guard async getNotifications so an older prune or clear cannot close a newer shared-tag banner.
-  const closeWindowsBrowserSwBanners = (expectedShowGeneration = windowsShowGeneration): void => {
+  const enqueueWindowsSwOperation = (operation: () => Promise<void>): void => {
+    windowsSwOperation = windowsSwOperation.then(operation).catch(() => undefined);
+  };
+
+  // Chromium reuses persistent notification IDs by tag, so an old close can affect a replacement.
+  const closeWindowsSwNotifications = async (registration: ServiceWorkerRegistration) => {
+    if (typeof registration.getNotifications !== "function") return;
+    const notifications = await registration.getNotifications({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    });
+    for (const notification of notifications) notification.close();
+  };
+
+  const closeWindowsBrowserSwBanners = (): void => {
     const registrationPromise = windowsSwRegistration
       ? Promise.resolve(windowsSwRegistration)
       : windowsSwRegistrationPromise;
     if (!registrationPromise) return;
-    const cleanup = { showGeneration: expectedShowGeneration };
-    windowsSwCleanup = cleanup;
-    const isCurrentCleanup = () =>
-      expectedShowGeneration === windowsShowGeneration && windowsSwCleanup === cleanup;
-    void registrationPromise
-      .then((registration) => {
-        if (
-          !registration ||
-          !isCurrentCleanup() ||
-          typeof registration.getNotifications !== "function"
-        ) {
-          return;
-        }
-        return registration
-          .getNotifications({ tag: WINDOWS_THREAD_NOTIFICATION_TAG })
-          .then((notifications) => {
-            if (!isCurrentCleanup()) return;
-            windowsSwCleanup = null;
-            for (const notification of notifications) {
-              notification.close();
-            }
-          });
-      })
-      .catch(() => undefined);
+    enqueueWindowsSwOperation(async () => {
+      const registration = await registrationPromise;
+      if (!registration) return;
+      if (windowsSwTarget !== null && canKeepWindowsSwNotification(windowsSwTarget)) return;
+      await closeWindowsSwNotifications(registration);
+    });
   };
 
   const dismissWindowsBanners = (reason: "focus" | "dismiss") => {
@@ -240,7 +241,7 @@ export function startThreadNotifications(
       activeWindowsWebNotification.notification.close();
       activeWindowsWebNotification = null;
     }
-    closeWindowsBrowserSwBanners(windowsShowGeneration);
+    closeWindowsBrowserSwBanners();
     if (isWindowsNotificationClient()) {
       void window.desktopBridge?.dismissThreadNotification?.({ reason }).catch(() => undefined);
     }
@@ -256,6 +257,14 @@ export function startThreadNotifications(
     }
     return false;
   };
+
+  const canKeepWindowsSwNotification = (target: WindowsServiceWorkerNotificationTarget) =>
+    windowsSwTarget === target &&
+    !disposed &&
+    target.clearGeneration === windowsClearGeneration &&
+    !(document.visibilityState === "visible" && document.hasFocus()) &&
+    hasDesktopNotifications(getClientSettings().notificationMode) &&
+    !isThreadHiddenOrRemoved(target.environmentId, target.threadId);
 
   const trackNotification = (
     environmentId: EnvironmentId,
@@ -340,8 +349,9 @@ export function startThreadNotifications(
       !isThreadHiddenOrRemoved(environmentId, threadId);
 
     const fallbackToWebNotification = () => {
+      windowsSwTarget = null;
       if (windowsSwRegistration) {
-        closeWindowsBrowserSwBanners(showGeneration);
+        closeWindowsBrowserSwBanners();
       }
       try {
         const options: WindowsNotificationOptions = {
@@ -431,54 +441,45 @@ export function startThreadNotifications(
       return;
     }
 
-    void ensureWindowsSwRegistration()
-      .then(async (registration) => {
-        if (!canPresent()) return;
-        if (registration) {
-          if (activeWindowsWebNotification !== null) {
-            activeWindowsWebNotification.notification.close();
-            activeWindowsWebNotification = null;
-          }
-          const outcome = await showViaRegistration(registration);
-          if (outcome === "aborted") return;
-          if (outcome === "shown") {
-            if (
-              disposed ||
-              clearGeneration !== windowsClearGeneration ||
-              (document.visibilityState === "visible" && document.hasFocus()) ||
-              !hasDesktopNotifications(getClientSettings().notificationMode) ||
-              isThreadHiddenOrRemoved(environmentId, threadId)
-            ) {
-              if (showGeneration === windowsShowGeneration) {
-                closeWindowsBrowserSwBanners(showGeneration);
-              }
-              return;
-            }
-            if (showGeneration === windowsShowGeneration) windowsSwCleanup = null;
-            const count = windowsTracker.record(
-              { environmentId, threadId },
-              { updateBanner: showGeneration === windowsShowGeneration },
-            );
-            setNotificationBadge(count);
+    enqueueWindowsSwOperation(async () => {
+      const registration = await ensureWindowsSwRegistration();
+      if (!canPresent()) return;
+      if (registration) {
+        if (activeWindowsWebNotification !== null) {
+          activeWindowsWebNotification.notification.close();
+          activeWindowsWebNotification = null;
+        }
+        const target = {
+          environmentId,
+          threadId,
+          clearGeneration,
+        };
+        windowsSwTarget = target;
+        const outcome = await showViaRegistration(registration);
+        if (outcome === "aborted") {
+          await closeWindowsSwNotifications(registration);
+          return;
+        }
+        if (outcome === "shown") {
+          if (!canKeepWindowsSwNotification(target)) {
+            await closeWindowsSwNotifications(registration);
             return;
           }
-          if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
-            windowsSwRegistration = null;
-            windowsSwRegistrationPromise = null;
-          }
-          if (!canPresent()) return;
+          const count = windowsTracker.record({ environmentId, threadId });
+          setNotificationBadge(count);
+          return;
         }
-        fallbackToWebNotification();
-      })
-      .finally(() => {
-        if (
-          showGeneration === windowsShowGeneration &&
-          windowsSwCleanup !== null &&
-          windowsSwCleanup.showGeneration !== showGeneration
-        ) {
-          closeWindowsBrowserSwBanners(showGeneration);
+        if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
+          windowsSwRegistration = null;
+          windowsSwRegistrationPromise = null;
         }
-      });
+        if (!canPresent()) {
+          await closeWindowsSwNotifications(registration);
+          return;
+        }
+      }
+      fallbackToWebNotification();
+    });
   };
 
   const present = (
@@ -855,7 +856,7 @@ export function startThreadNotifications(
         if (window.isSecureContext) {
           void ensureWindowsSwRegistration();
           if (document.visibilityState === "visible" && document.hasFocus()) {
-            closeWindowsBrowserSwBanners(windowsShowGeneration);
+            closeWindowsBrowserSwBanners();
           }
         }
         serviceWorker.addEventListener("message", onSwMessage);
