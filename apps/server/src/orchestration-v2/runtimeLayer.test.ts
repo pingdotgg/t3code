@@ -4639,20 +4639,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: null,
       });
-      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
       const url = "https://github.com/pingdotgg/t3code/pull/7";
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request.watch",
-        commandId: CommandId.make("pr-watch-earlier-stop-start"),
-        threadId,
-        ...key,
-        watching: true,
-        link: { url, source: "manual" },
-      });
-      const lookups = [
-        { reached: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() },
-        { reached: yield* Deferred.make<void>(), release: yield* Deferred.make<void>() },
-      ];
+      const hold = Effect.all({ reached: Deferred.make<void>(), release: Deferred.make<void>() });
+      const stopHold = yield* hold;
+      const startHold = yield* hold;
+      // The stop and the last start wait in their project lookups; the start between them does not.
+      const lookups = [stopHold, undefined, startHold];
       let lookup = 0;
       const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
         Effect.provide(
@@ -4670,6 +4662,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                           Effect.as(undefined),
                         );
                   }),
+                summary: (ref) =>
+                  Effect.succeed({
+                    ...ref,
+                    provider: SourceControlProviderKind.make("github"),
+                    url,
+                    title: "Watch",
+                    state: "open" as const,
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-10-02T12:30:00Z",
+                  }),
               }),
             ),
           ),
@@ -4678,12 +4681,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const watch = (watching: boolean) =>
         service.setWatching({ threadId, target: { url }, watching }).pipe(Effect.forkChild);
       const stopping = yield* watch(false);
-      yield* Deferred.await(lookups[0]!.reached);
+      yield* Deferred.await(stopHold.reached);
+      assert.isTrue((yield* Fiber.join(yield* watch(true))).watching);
       const starting = yield* watch(true);
-      yield* Deferred.await(lookups[1]!.reached);
-      yield* Deferred.succeed(lookups[0]!.release, undefined);
+      yield* Deferred.await(startHold.reached);
+      yield* Deferred.succeed(stopHold.release, undefined);
       yield* Fiber.join(stopping);
-      yield* Deferred.succeed(lookups[1]!.release, undefined);
+      yield* Deferred.succeed(startHold.release, undefined);
       assert.isTrue((yield* Fiber.join(starting)).watching);
       assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),

@@ -89,9 +89,9 @@ const make = Effect.gen(function* () {
   let lastCall = 0;
   const inFlight = new Set<number>();
   const stoppedBy = new Map<string, number>();
-  // The call of each service stop by the watch it ends, so a start that arrived after that stop
-  // does not mistake it for a later one. Kept while a call that began before the stop ended runs.
-  const endedBy = new Map<string, { readonly call: number; readonly through: number }>();
+  // The last stop from this service per thread and pull request, and the last call that had
+  // arrived when it finished, so a start that arrived after it does not take it for a later stop.
+  const lastStop = new Map<string, { readonly call: number; readonly through: number }>();
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -115,14 +115,16 @@ const make = Effect.gen(function* () {
     const { watching } = input;
     const call = ++lastCall;
     inFlight.add(call);
-    let ending: string | undefined;
+    let stopping: string | undefined;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         inFlight.delete(call);
-        if (ending !== undefined) endedBy.set(ending, { call, through: lastCall });
+        if (stopping !== undefined && lastStop.get(stopping)?.call === call) {
+          lastStop.set(stopping, { call, through: lastCall });
+        }
         const oldest = Math.min(...inFlight);
         for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
-        for (const [key, stop] of endedBy) if (stop.through < oldest) endedBy.delete(key);
+        for (const [key, stop] of lastStop) if (stop.through < oldest) lastStop.delete(key);
       }),
     );
     const thread = yield* requireThread(input.threadId);
@@ -182,14 +184,17 @@ const make = Effect.gen(function* () {
     }
     // Clients stop watches without this service, so the engine refuses the start when the link
     // was stopped since this call looked, unless by an earlier stop from this service.
+    const earlierStop = lastStop.get(callKey);
     const expectedEndedWatch =
       before?.watch !== undefined &&
-      (endedBy.get(`${callKey}\u0000${before.watch.startedAt}`)?.call ?? Infinity) < call
+      earlierStop !== undefined &&
+      earlierStop.call < call &&
+      earlierStop.through >= call
         ? before.watch.startedAt
         : (before?.endedWatch?.startedAt ?? null);
-    if (!watching && before?.watch !== undefined) {
-      ending = `${callKey}\u0000${before.watch.startedAt}`;
-      endedBy.set(ending, { call, through: Infinity });
+    if (!watching) {
+      stopping = callKey;
+      lastStop.set(callKey, { call, through: Infinity });
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
