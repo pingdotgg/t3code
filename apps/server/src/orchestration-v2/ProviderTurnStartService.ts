@@ -2752,44 +2752,56 @@ export const layer: Layer.Layer<
       );
       const nativeThreadHasCompletedSameModelTurn = (() => {
         const nativeThreadId = loadedProviderThread.nativeThreadRef?.nativeId;
-        const completedAttemptIds = new Set(
-          projection.providerTurns
-            .filter(
-              (turn) =>
-                turn.providerThreadId === providerThread.id &&
-                turn.status === "completed" &&
-                turn.promptDropped !== true &&
-                (turn.nativeThreadRef === undefined ||
-                  turn.nativeThreadRef.nativeId === nativeThreadId),
-            )
-            .map((turn) => turn.runAttemptId),
-        );
         const hasRecordedNativeThreadIds = acceptedAttempts.some(
           (source) => source.nativeThreadId !== undefined,
         );
-        const completedRunIds = new Set(
-          projection.attempts
-            .filter((source) => {
-              if (
-                source.providerThreadId !== providerThread.id ||
-                !completedAttemptIds.has(source.id)
-              ) {
-                return false;
-              }
-              if (source.nativeThreadId !== undefined) {
-                return nativeThreadId !== undefined && source.nativeThreadId === nativeThreadId;
-              }
-              return sameNativeThread && !hasRecordedNativeThreadIds;
-            })
-            .map((source) => source.runId),
-        );
-        return projection.runs.some(
-          (source) =>
-            source.id !== run.id &&
-            completedRunIds.has(source.id) &&
-            source.providerInstanceId === run.providerInstanceId &&
-            source.modelSelection.model === run.modelSelection.model,
-        );
+        const attemptOnNativeThread = (source: (typeof projection.attempts)[number]) => {
+          if (source.providerThreadId !== providerThread.id) return false;
+          if (source.nativeThreadId !== undefined) {
+            return nativeThreadId !== undefined && source.nativeThreadId === nativeThreadId;
+          }
+          return sameNativeThread && !hasRecordedNativeThreadIds;
+        };
+        const nativeTurnAttemptIds = new Set<string>();
+        const completedAttemptIds = new Set<string>();
+        for (const turn of projection.providerTurns) {
+          if (
+            turn.providerThreadId !== providerThread.id ||
+            turn.runAttemptId === null ||
+            (turn.nativeThreadRef !== undefined && turn.nativeThreadRef.nativeId !== nativeThreadId)
+          ) {
+            continue;
+          }
+          nativeTurnAttemptIds.add(turn.runAttemptId);
+          if (turn.status === "completed" && turn.promptDropped !== true) {
+            completedAttemptIds.add(turn.runAttemptId);
+          }
+        }
+        const nativeRunIds = new Set<string>();
+        const completedRunIds = new Set<string>();
+        for (const source of projection.attempts) {
+          if (!attemptOnNativeThread(source)) continue;
+          if (nativeTurnAttemptIds.has(source.id)) nativeRunIds.add(source.runId);
+          if (completedAttemptIds.has(source.id)) completedRunIds.add(source.runId);
+        }
+        // Walk backwards on this native thread so an A -> B -> A switch does not reuse A's
+        // completion from before B, while consecutive same-model follow-ups keep it.
+        const priorRuns = projection.runs
+          .filter(
+            (source) =>
+              source.id !== run.id && source.ordinal < run.ordinal && nativeRunIds.has(source.id),
+          )
+          .toSorted((left, right) => right.ordinal - left.ordinal);
+        for (const priorRun of priorRuns) {
+          if (
+            priorRun.providerInstanceId !== run.providerInstanceId ||
+            priorRun.modelSelection.model !== run.modelSelection.model
+          ) {
+            return false;
+          }
+          if (completedRunIds.has(priorRun.id)) return true;
+        }
+        return false;
       })();
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
