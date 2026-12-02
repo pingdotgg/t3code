@@ -5,6 +5,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DraftId } from "../composerDraftStore";
 import { render } from "../../test/render";
+import { readWorktreeBaseBranch, setWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 
 const refresh = vi.fn();
@@ -31,7 +32,13 @@ const project = {
   scripts: [],
 } satisfies EnvironmentProject;
 
+function setup() {
+  refresh.mockClear();
+  setWorktreeBaseBranch(project, "");
+}
+
 it("focuses the repository filter when the menu opens from the keyboard", async () => {
+  setup();
   await using screen = await render(
     <WorktreeRepositoriesControl
       project={project}
@@ -52,4 +59,30 @@ it("focuses the repository filter when the menu opens from the keyboard", async 
   await userEvent.keyboard("repo-9");
   await expect.element(filter).toHaveValue("repo-9");
   await expect.element(page.getByRole("menuitemcheckbox")).toHaveTextContent("repo-9");
+});
+
+it("keeps Unicode whitespace in the base branch while trimming ASCII padding", async () => {
+  setup();
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /^Repositories in the new worktree/ }));
+  const baseBranch = page.getByRole("textbox", { name: "Base branch" });
+
+  await userEvent.fill(baseBranch, "release\u00a0");
+  await expect.element(baseBranch).toHaveValue("release\u00a0");
+  expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
+
+  await userEvent.fill(baseBranch, " \t ");
+  await expect.element(baseBranch).toHaveValue("");
+  expect(readWorktreeBaseBranch(project)).toBe("");
+
+  await userEvent.fill(baseBranch, "  release\u00a0  ");
+  await expect.element(baseBranch).toHaveValue("release\u00a0");
+  expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
 });
