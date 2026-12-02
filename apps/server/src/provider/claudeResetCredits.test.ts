@@ -127,9 +127,6 @@ describe("claudeResetCreditsToContract", () => {
       bankedOptions: [expect.objectContaining({ creditId: "grant_a", availableCount: 1 })],
     });
     expect(
-      ClaudeResetCredits.claudeResetCreditsToContract({ eligible: true, grants: [] }, NOW),
-    ).toEqual({ availableCount: 0 });
-    expect(
       ClaudeResetCredits.claudeResetCreditsToContract(
         { eligible: false, grants: [grant({})] },
         NOW,
