@@ -12,9 +12,7 @@ const WINDOWS_SHELL_PROGRAMS = new Set([
   "pwsh",
   "pwsh.exe",
 ]);
-const SHELL_OPTIONS_WITH_VALUE = new Set(["-o", "-O", "--rcfile", "--init-file"]);
-// `-euo pipefail` and `+o history`: a short-option bundle ending in o or O takes the next word.
-const SHELL_OPTION_BUNDLE_WITH_VALUE = /^[-+][a-zA-Z]*[oO]$/;
+const SHELL_OPTIONS_WITH_VALUE = new Set(["--rcfile", "--init-file"]);
 const TIMEOUT_OPTION =
   /^(?:-(?:[fpv]+|[fpv]*[ks].+)|--(?:foreground|preserve-status|verbose)|--(?:kill-after|signal)=.+)$/u;
 const SHELL_COMMAND_WRAPPERS = new Set(["builtin", "command", "exec"]);
@@ -244,24 +242,29 @@ function shellCommandArgumentIndex(
     if (!/^[-+]/.test(option)) return commandMode ? index : null;
     // zsh and ksh attach `-o` names (`-onoclobber`), which end the bundle.
     const attachesName = shell === "zsh" || shell === "ksh";
-    const takesValue = attachesName
-      ? /^[-+][a-zA-Z]+$/.test(option) && option.indexOf("o") === option.length - 1
-      : SHELL_OPTION_BUNDLE_WITH_VALUE.test(option);
+    const isShortBundle = /^[-+][a-zA-Z]+$/.test(option);
+    const optionValueCount = attachesName
+      ? Number(isShortBundle && option.indexOf("o") === option.length - 1)
+      : isShortBundle
+        ? shell === "fish"
+          ? Number(/[oO]$/.test(option))
+          : (option.match(/[oO]/g)?.length ?? 0)
+        : Number(SHELL_OPTIONS_WITH_VALUE.has(option));
     const flags = attachesName ? option.split("o", 1)[0]! : option;
     // zsh honors `c` in `+` bundles too (`zsh +bc 'git status'`).
     const hasShortCommand = (
       shell === "zsh" ? /^[-+][a-zA-Z]*c[a-zA-Z]*$/ : /^-[a-zA-Z]*c[a-zA-Z]*$/
     ).test(flags);
     if (shell === "zsh" && /^[-+][a-zA-Z]*b[a-zA-Z]*$/.test(flags)) {
-      return commandMode || hasShortCommand ? index + 1 + Number(takesValue) : null;
+      return commandMode || hasShortCommand ? index + 1 + optionValueCount : null;
     }
     if (hasShortCommand && shell !== "fish") {
-      index += attachesName ? Number(takesValue) : (flags.match(/[oO]/g)?.length ?? 0);
+      index += optionValueCount;
       commandMode = true;
       continue;
     }
-    if (SHELL_OPTIONS_WITH_VALUE.has(option) || takesValue) {
-      index += 1;
+    if (optionValueCount > 0) {
+      index += optionValueCount;
       continue;
     }
     if (option === "--command" || hasShortCommand) {
