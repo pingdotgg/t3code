@@ -1475,6 +1475,7 @@ interface ActiveCodexTurnContext {
   appliedServiceTier?: string;
   capacityRetryAttempt?: number;
   capacityRetryPending?: Deferred.Deferred<ActiveCodexTurnContext | undefined>;
+  deltasCutOff?: boolean;
   closedCommandItemIds?: ReadonlySet<string>;
   /** Auto-review rationale by the command it denied; the declined item arrives after it. */
   autoReviewDenials?: Map<string, string>;
@@ -4423,9 +4424,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 { id: update.itemId, text: update.text },
                 update.completed,
               );
-              const interrupted = (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(
-                update.turnId,
-              );
+              const interrupted =
+                context.deltasCutOff === true ||
+                (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId);
               const { messageId: _messageId, ...item } = artifacts.turnItem;
               const nativeItemRef = codexNativeItemRef(part.nativeItemId);
               yield* emitProviderEvent({
@@ -4532,7 +4533,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(update.discarded ? { discarded: true } : {}),
                 interrupted:
                   update.completed &&
-                  (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId),
+                  (context.deltasCutOff === true ||
+                    (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId)),
               };
               const artifacts = yield* buildAgentMessageArtifacts(
                 context,
@@ -5163,9 +5165,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.fnUntraced(function* (update) {
               const resolved = yield* resolveItemEventContext(update.turnId);
               if (resolved === undefined) return;
-              const interrupted = (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(
-                update.turnId,
-              );
+              const interrupted =
+                resolved.context.deltasCutOff === true ||
+                (yield* Ref.get(terminalizedNonCompletedNativeTurns)).has(update.turnId);
               const artifacts = yield* buildProposedPlanArtifacts({
                 context: resolved.context,
                 nativeItemId: update.itemId,
@@ -7595,6 +7597,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ? (id: string) =>
                       retried.get(id) === "superseded" && !input.reportedAgentItemIds?.has(id)
                   : undefined;
+              if (input.status !== "completed" && input.continueRun)
+                input.context.deltasCutOff = true;
               yield* agentMessageDeltas.flushTurn(input.nativeTurnId, discardRetriedAnswer);
               yield* reasoningDeltas.flushTurn(input.nativeTurnId);
               yield* planDeltas.flushTurn(input.nativeTurnId);
