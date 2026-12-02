@@ -107,7 +107,11 @@ const normalize = (target: string) => {
 const layerWorktreeLocation = (worktreesDir = managedWorktreesDir) =>
   Layer.mergeAll(
     Path.layer,
-    Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
+    NodeCrypto.layer,
+    Layer.mock(ServerConfig.ServerConfig)({
+      worktreesDir,
+      stateDir: "/tmp/provider-turn-start-state",
+    } as ServerConfig.ServerConfig["Service"]),
     ServerSettings.layerTest(),
   );
 
@@ -319,38 +323,56 @@ it.each([
 
 const restoreLeaseExists = vi.fn(() => Effect.succeed(false));
 const restoreLeaseCreateWorktree = vi.fn(() => Effect.succeed({} as never));
-const layerRestoreLeaseTest = layerThreadWorktreeRestore.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerNoTaskFolders,
-      Layer.succeed(FileSystem.FileSystem, {
-        exists: restoreLeaseExists,
-        realPath: (target: string) => Effect.succeed(normalize(target)),
-      } as never),
-      layerWorktreeLocation(),
-      Layer.mock(GitWorkflow.GitWorkflowService)({
-        pruneWorktrees: () => Effect.void,
-        createWorktree: restoreLeaseCreateWorktree,
-        listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
-      }),
-      Layer.mock(ProjectService.ProjectService)({
-        getById: () =>
-          Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
-      }),
+const restoreLeaseFiles = new Set<string>();
+// Each build is a server start over the same disk.
+const layerRestoreLeaseTest = () =>
+  layerThreadWorktreeRestore.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        layerNoTaskFolders,
+        Layer.succeed(FileSystem.FileSystem, {
+          exists: (target: string) =>
+            restoreLeaseFiles.has(target) ? Effect.succeed(true) : restoreLeaseExists(),
+          realPath: (target: string) => Effect.succeed(normalize(target)),
+          makeDirectory: () => Effect.void,
+          writeFileString: (target: string) => Effect.sync(() => restoreLeaseFiles.add(target)),
+          remove: (target: string) =>
+            restoreLeaseFiles.delete(target)
+              ? Effect.void
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "remove",
+                    pathOrDescriptor: target,
+                  }),
+                ),
+        } as never),
+        layerWorktreeLocation(),
+        Layer.mock(GitWorkflow.GitWorkflowService)({
+          pruneWorktrees: () => Effect.void,
+          createWorktree: restoreLeaseCreateWorktree,
+          listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+        }),
+      ),
     ),
-  ),
-);
+  );
 
 effectIt.effect("restores a missing worktree before a send only under the workspace lease", () =>
   Effect.gen(function* () {
     const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+    const projectId = ProjectId.make("project_send_restore_lease");
+    const { restore } = yield* ThreadWorktreeRestore;
     yield* withWorkspaceLease(
       worktreePath,
       Effect.gen(function* () {
         const restoring = yield* restore({
           id: ThreadId.make("thread_send_restore_lease"),
-          projectId: ProjectId.make("project_send_restore_lease"),
+          projectId,
           worktreePath,
           branch: "feature/restore",
         }).pipe(Effect.forkChild({ startImmediately: true }));
@@ -359,11 +381,43 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
       }),
     ).pipe(Effect.flatMap(Fiber.join));
     expect(restoreLeaseCreateWorktree).toHaveBeenCalledTimes(1);
-    // Turn start finds the checkout present, so it runs setup from this hand-over, once.
-    const threadId = ThreadId.make("thread_send_restore_lease");
-    expect(yield* takeRecreated(threadId)).toMatchObject({ worktreePath });
-    expect(yield* takeRecreated(threadId)).toBeUndefined();
-  }).pipe(Effect.provide(layerRestoreLeaseTest)),
+    // Turn start finds the checkout present, so it runs setup from this hand-over, once, even
+    // after a restart and for a fork sharing the checkout.
+    const { takeRecreated } = yield* ThreadWorktreeRestore.pipe(
+      Effect.provide(layerRestoreLeaseTest()),
+    );
+    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    expect(yield* takeRecreated({ projectId, worktreePath })).toBeUndefined();
+  }).pipe(Effect.provide(layerRestoreLeaseTest())),
+);
+
+effectIt.effect("a cancelled restore still hands its recreated worktree to setup", () =>
+  Effect.gen(function* () {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const projectId = ProjectId.make("project_cancelled_restore");
+    const created = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    restoreLeaseCreateWorktree.mockImplementationOnce(() =>
+      Deferred.succeed(created, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as({} as never),
+      ),
+    );
+    const { restoreLeased, takeRecreated } = yield* ThreadWorktreeRestore;
+    const restoring = yield* restoreLeased({
+      id: ThreadId.make("thread_cancelled_restore"),
+      projectId,
+      worktreePath,
+      branch: "feature/restore",
+    }).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(created);
+    const interrupting = yield* Fiber.interrupt(restoring).pipe(
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Deferred.succeed(release, undefined);
+    yield* Fiber.join(interrupting);
+    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+  }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
 
 effectIt.effect("restores into a leftover worktree folder that cannot itself be removed", () => {
@@ -404,6 +458,75 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
               stat: () => Effect.succeed({ type: "Directory" }),
               realPath: (target: string) => Effect.succeed(normalize(target)),
               remove,
+              makeDirectory: () => Effect.void,
+              writeFileString: () => Effect.void,
+            } as never),
+            layerWorktreeLocation(),
+            Layer.mock(GitWorkflow.GitWorkflowService)({
+              pruneWorktrees: () => Effect.void,
+              createWorktree,
+              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
+effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
+  const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+  let checkedOut = false;
+  const pendingSetupMarkers = new Set<string>();
+  const createWorktree = vi.fn(() => {
+    checkedOut = true;
+    return Effect.fail(
+      new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd: "/tmp/provider-turn-start-project",
+        detail: "git worktree add failed: the post-checkout hook failed",
+      }),
+    );
+  });
+  return Effect.gen(function* () {
+    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+    const projectId = ProjectId.make("project_failed_hook_restore");
+    const retry = {
+      id: ThreadId.make("thread_failed_hook_restore"),
+      projectId,
+      worktreePath,
+      branch: "feature/restore",
+    };
+    const failed = yield* restore(retry).pipe(Effect.flip);
+    expect(failed._tag).toBe("WorktreeRecreateError");
+    expect(yield* takeRecreated({ projectId, worktreePath })).toBeUndefined();
+    // The kept checkout is reused, never removed or created again.
+    yield* restore(retry);
+    expect(createWorktree).toHaveBeenCalledTimes(1);
+    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    yield* restore(retry);
+    expect(yield* takeRecreated({ projectId, worktreePath })).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      layerThreadWorktreeRestore.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerNoTaskFolders,
+            Layer.succeed(FileSystem.FileSystem, {
+              exists: (target: string) =>
+                Effect.sync(() =>
+                  target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
+                ),
+              realPath: (target: string) => Effect.succeed(normalize(target)),
+              makeDirectory: () => Effect.void,
+              writeFileString: (target: string) =>
+                Effect.sync(() => pendingSetupMarkers.add(target)),
+              remove: (target: string) => Effect.sync(() => pendingSetupMarkers.delete(target)),
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
@@ -453,6 +576,7 @@ it.each([
               makeDirectory,
             } as never),
             Path.layer,
+            NodeCrypto.layer,
             Layer.mock(ServerConfig.ServerConfig)({
               baseDir: "/tmp/t3-home",
               worktreesDir: managedWorktreesDir,
@@ -2742,7 +2866,10 @@ effectIt.effect.each([
       ).toEqual(forks ? ["side-chat-parent-turn-1"] : undefined);
       if (forks) {
         expect(harness.forkThread).toHaveBeenCalledWith(
-          expect.objectContaining({ providerTurnId: "side-chat-parent-turn-1" }),
+          expect.objectContaining({
+            providerTurnId: "side-chat-parent-turn-1",
+            message: expect.objectContaining({ text: "What is the main thread doing?" }),
+          }),
         );
       }
       expect(harness.projection().contextTransfers).toMatchObject([

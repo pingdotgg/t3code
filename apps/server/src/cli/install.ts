@@ -247,6 +247,7 @@ const SKIPPED_ARGUMENTS = new Set([
   "--completions",
   // Scripts and machine-readable output; a prompt would stall them or corrupt their output.
   "--json",
+  "--token-only",
   "--yes",
   "-y",
 ]);

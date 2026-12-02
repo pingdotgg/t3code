@@ -66,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -118,6 +118,8 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
     ]),
     stdin: "without-script-file",
   },
@@ -154,6 +156,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-e"),
     valueOptions: new Set(["-l", "-s"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   pwsh: {
     language: "powershell",
@@ -205,7 +208,28 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+  sudo: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-p",
+    "--prompt",
+    "-h",
+    "--host",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-R",
+    "--chroot",
+  ]),
   nice: new Set(["-n", "--adjustment"]),
   nohup: new Set(),
   exec: new Set(["-a"]),
@@ -334,7 +358,11 @@ function programIndex(words: ReadonlyArray<Word>): number {
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         const takesValue =
-          isOption && (valueOptions.has(value) || (isTimeout && /^-[fpv]*[ks]$/u.test(value)));
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;

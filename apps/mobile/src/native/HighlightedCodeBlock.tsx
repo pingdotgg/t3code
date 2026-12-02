@@ -33,7 +33,7 @@ const FENCE_DISPLAY_NAMES: Readonly<Record<string, string>> = {
 const CODE_MENU_ACTIONS = [
   {
     id: "copy-code",
-    title: msg("Copy", { $context: "verb, copies the code" }),
+    title: msg({ context: "verb, copies the code" })`Copy`,
     image: "doc.on.doc",
   },
   { id: "copy-markdown", title: msg("Copy as Markdown"), image: "doc.text" },
@@ -109,14 +109,14 @@ export function HighlightedCodeBlock(props: {
         <>
           <CodeBlockHeaderButton
             icon="text.alignleft"
-            label={wrapped ? gt("Disable line wrap") : gt("Wrap lines")}
+            label={wrapped ? gt`Disable line wrap` : gt`Wrap lines`}
             textStyle={textStyle}
             active={wrapped}
             onPress={() => setWrapped((value) => !value)}
           />
           <CodeBlockHeaderButton
             icon="doc.on.doc"
-            label={gt("Copy code")}
+            label={gt`Copy code`}
             textStyle={textStyle}
             onPress={() => copyTextWithHaptic(code)}
           />
