@@ -2394,6 +2394,26 @@ it.effect("lists external worktree paths even within the ref snapshot refresh wi
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("lists the ref named by the query first", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "release-old"]);
+    yield* git(cwd, ["commit", "--allow-empty", "-m", "newer"], {
+      GIT_COMMITTER_DATE: "2099-01-01T00:00:00Z",
+    });
+    yield* git(cwd, ["branch", "release-old-fix"]);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+
+    const refs = yield* driver.listRefs({ cwd, refresh: true, query: "release-old", limit: 1 });
+
+    assert.deepEqual(
+      refs.refs.map((ref) => ref.name),
+      ["release-old"],
+    );
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("marks the current branch when worktree metadata is unavailable", () =>
   Effect.scoped(
     Effect.gen(function* () {
