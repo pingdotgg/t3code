@@ -86,6 +86,32 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
+// GNU sparse 1.0 data starts with a decimal map (run count, then offset/length pairs) padded to a
+// block, followed by the runs themselves; the holes between them read as zeros.
+function sparseContent(content: Uint8Array<ArrayBuffer>, realSize: number) {
+  const numbers: number[] = [];
+  let cursor = 0;
+  while (numbers.length === 0 || numbers.length < 1 + numbers[0]! * 2) {
+    const end = content.indexOf(10, cursor);
+    const line = new TextDecoder().decode(content.subarray(cursor, end));
+    if (end < 0 || end - cursor > 20 || !/^\d+$/.test(line))
+      throw new PreviewError({ code: "archive-entry-damaged" });
+    numbers.push(Number(line));
+    cursor = end + 1;
+  }
+  const data = content.subarray(Math.ceil(cursor / 512) * 512);
+  const file = new Uint8Array(realSize);
+  let read = 0;
+  for (let index = 1; index < numbers.length; index += 2) {
+    const [start, length] = [numbers[index]!, numbers[index + 1]!];
+    if (start + length > realSize || read + length > data.length)
+      throw new PreviewError({ code: "archive-entry-damaged" });
+    file.set(data.subarray(read, read + length), start);
+    read += length;
+  }
+  return file;
+}
+
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
@@ -208,14 +234,13 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       const linked = type === "1" ? files.get(linkpath) : undefined;
       // Old (v7) archives mark a folder only by a trailing slash on a plain member.
       const directory = type === "5" || (type !== "1" && path.endsWith("/"));
-      // A GNU sparse member stores only its data runs, so it lists its real length and, like an
-      // over-large member, is not previewable.
-      const realSize = /^\d+$/.test(attributes["GNU.sparse.realsize"] ?? "")
-        ? Number(attributes["GNU.sparse.realsize"])
-        : undefined;
+      const sparseSize = attributes["GNU.sparse.realsize"];
+      if (sparseSize !== undefined && !/^\d+$/.test(sparseSize))
+        throw new PreviewError({ code: "archive-entry-damaged" });
+      const realSize = sparseSize === undefined ? size : Number(sparseSize);
       entries.push({
         path,
-        size: typeof linked === "number" ? linked : (linked?.length ?? realSize ?? size),
+        size: typeof linked === "number" ? linked : (linked?.length ?? realSize),
         directory,
         modified: Number.isNaN(date.getTime()) ? null : date.toISOString(),
       });
@@ -225,7 +250,12 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       } else
         files.set(
           path,
-          linked ?? realSize ?? (size > ARCHIVE_ENTRY_MAX_BYTES ? size : content.slice()),
+          linked ??
+            (realSize > ARCHIVE_ENTRY_MAX_BYTES
+              ? realSize
+              : sparseSize === undefined
+                ? content.slice()
+                : sparseContent(content, realSize)),
         );
     } else {
       files.delete(path);

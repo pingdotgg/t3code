@@ -1,8 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - runs the real tar command on a real sparse file.
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import JSZip from "jszip";
@@ -538,38 +533,59 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
   }
 });
 
-it("lists a GNU sparse TAR member under its real name and length", async () => {
-  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "sparse-tar-"));
+it("lists and opens a GNU sparse TAR member under its real name and length", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const realSize = 4 * 1024 * 1024;
+  const pax = Object.entries({
+    "GNU.sparse.major": "1",
+    "GNU.sparse.minor": "0",
+    "GNU.sparse.name": "disk.img",
+    "GNU.sparse.realsize": String(realSize),
+  })
+    .map(([key, value]) => {
+      const record = ` ${key}=${value}\n`;
+      let length = record.length;
+      while (String(length).length + record.length !== length) length++;
+      return `${length}${record}`;
+    })
+    .join("");
+  // As GNU tar --sparse-version=1.0 writes it: a run map, then the runs, with a hole between.
+  const map = "2\n0\n5\n4194300\n4\n";
+  const members = [
+    { name: "PaxHeaders/disk.img", type: "x", data: encode(pax) },
+    {
+      name: "GNUSparseFile.0/disk.img",
+      type: "0",
+      data: encode(map.padEnd(512, "\0") + "startdone"),
+    },
+  ];
+  const bytes = new Uint8Array(4096);
+  let offset = 0;
+  for (const member of members) {
+    bytes.set(encode(member.name), offset);
+    bytes.set(encode(member.data.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode(member.type), offset + 156);
+    bytes.set(encode("ustar\x0000"), offset + 257);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(member.data, offset + 512);
+    offset += 512 + Math.ceil(member.data.length / 512) * 512;
+  }
+
   try {
-    // A few bytes then a long truncate leaves a hole that tar can see (data written at the very
-    // end makes some filesystems, APFS among them, allocate the whole file).
-    const source = NodePath.join(directory, "disk.img");
-    NodeFS.writeFileSync(source, "start");
-    NodeFS.truncateSync(source, 4 * 1024 * 1024);
-    const archive = NodePath.join(directory, "sparse.tar");
-    // GNU tar needs --sparse; bsdtar stores holes itself.
-    const gnu = NodeChildProcess.execFileSync("tar", ["--version"]).toString().includes("GNU");
-    const flags = gnu ? ["--format=pax", "--sparse", "--sparse-version=1.0"] : ["--format=pax"];
-    NodeChildProcess.execFileSync("tar", [...flags, "-cf", archive, "-C", directory, "disk.img"], {
-      env: { ...process.env, COPYFILE_DISABLE: "1" },
-    });
-    const bytes = NodeFS.readFileSync(archive);
-    // Without sparse records the test would pass on any build, so check tar really wrote them.
-    expect(bytes.includes("GNU.sparse.name")).toBe(true);
-    expect(bytes.includes("GNU.sparse.realsize")).toBe(true);
     const request = await startWorker();
-    const result = await request({
-      type: "open",
-      kind: "archive",
-      name: "sparse.tar",
-      bytes: new Uint8Array(bytes).buffer,
-    });
-    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-    expect(result.entries.map(({ path, size }) => ({ path, size }))).toEqual([
-      { path: "disk.img", size: 4 * 1024 * 1024 },
-    ]);
+    expect(
+      await request({ type: "open", kind: "archive", name: "sparse.tar", bytes: bytes.buffer }),
+    ).toMatchObject({ type: "archive", entries: [{ path: "disk.img", size: realSize }] });
+    const entry = await request({ type: "entry", path: "disk.img" });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    const expected = new Uint8Array(realSize);
+    expected.set(encode("start"), 0);
+    expected.set(encode("done"), realSize - 4);
+    expect(entry.bytes).toEqual(expected);
   } finally {
     vi.unstubAllGlobals();
-    NodeFS.rmSync(directory, { recursive: true, force: true });
   }
 });
