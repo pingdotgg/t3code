@@ -10,7 +10,7 @@ revisions live in `~/.t3/ui/<desktop-version>/revision.json`, independently of t
 server version. Previous entry pages are kept in `~/.t3/ui/<desktop-version>/backups`.
 Delete `~/.t3/ui/<desktop-version>/client` and reload to return to the bundled UI.
 
-M5 runs the signed desktop app. M3, J, K, S and R run managed server services.
+M5 runs the signed desktop app. M3, K, S and R run managed server services.
 The desktop's SSH runner needs the same private CLI version on each environment.
 
 From a clean, committed M5 checkout with dependencies installed:
@@ -108,7 +108,7 @@ Retry with `fleet-activate` and the same archived version. Healthy hosts that
 already run it are verified and left running. A host with an interrupted
 switch is checked and recovered by its helper.
 
-These are the deploy tool's rollbacks. M3 and J run `t3 serve`
+These are the deploy tool's rollbacks. M3 runs `t3 serve`
 directly, without the launcher described in
 [server updates](../internals/07_server-updates.md), so its trial boot and rollback
 do not apply here. K's, S's and R's services run that launcher, which serves the `activeVersion` in
@@ -119,16 +119,16 @@ and restores that field with the unit. It refuses while the launcher has an upda
 
 R needs a lingering systemd user manager and batch SSH access to the fleet
 aliases. Its systemd user needs authenticated `gh` access to change the pause
-label on the factory issue. Install the Linux `t3-fork-deploy` helper to
-`~/.local/bin` on R.
-Build it on J with `cargo build --locked --release --manifest-path native/fork-deploy/Cargo.toml`.
+label on the factory issue. R builds the Linux `t3-fork-deploy` helper with
+`cargo build --locked --release --manifest-path native/fork-deploy/Cargo.toml`.
+Install the helper to `~/.local/bin` on R.
 R's installed helper runs one transient `t3-fork-rollout.service`, so two
 rollouts cannot switch the fleet at the same time. To disable submissions,
 remove the installed helper on R after the job finishes. Keep the release
 archive for recovery.
 
-Each Linux target needs `rsync` and `sqlite3`. M5 uses its local macOS helper
-and J compiles the Linux helper. R verifies all artifacts when it receives them
+Each Linux target needs `rsync` and `sqlite3`. M5 uses its local macOS helper.
+R verifies all artifacts when it receives them
 and verifies the transferred archives again on each target before staging.
 Target staging uses persistent storage under `~/.t3/fleet-staging` so the
 helper remains available after reboot. The T3 runtime may prune unused staged

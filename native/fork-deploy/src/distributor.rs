@@ -12,7 +12,6 @@ use std::{
 };
 
 const COORDINATOR: &str = "r";
-const COORDINATOR_HOSTNAME: &str = "r.jlzov.com";
 const CONTROL: &str = "./.local/bin/t3-fork-deploy";
 const UNIT: &str = "t3-fork-rollout";
 const FACTORY_LABELS: &str = "repos/flexi767/caria/issues/1/labels";
@@ -23,9 +22,8 @@ const LINUX_HELPER: &str = "helper-linux-x64";
 const MAC_RUNTIME: &str = "fleet-darwin-arm64.tar";
 const LINUX_RUNTIME: &str = "fleet-linux-x64.tar";
 const M3_ROUTE: &str = "T3CODE_FLEET_M3_SSH_HOST";
-const HOSTS: [(&str, &str); 6] = [
+const HOSTS: [(&str, &str); 5] = [
     ("m3", "T3CODE_FLEET_SKIP_M3"),
-    ("j", ""),
     ("k", "T3CODE_FLEET_SKIP_K"),
     ("s", ""),
     ("r", "T3CODE_FLEET_SKIP_R"),
@@ -76,12 +74,8 @@ fn shell_command(args: &[&str]) -> String {
         .join(" ")
 }
 
-fn coordinator_transport() -> String {
-    format!("{SSH_TRANSPORT} -o HostName={COORDINATOR_HOSTNAME}")
-}
-
 fn on_coordinator(command: &str) -> Result<String> {
-    ssh_input(&coordinator_transport(), COORDINATOR, command, None)
+    ssh(COORDINATOR, command)
 }
 
 fn control(args: &[&str]) -> Result<String> {
@@ -123,7 +117,7 @@ fn source_metadata(builds: &Path, ver: &str) -> Result<Value> {
 }
 
 fn build_linux_helper(target: &Path) -> Result<()> {
-    let directory = ssh("j", "mktemp -d /tmp/t3-fork-helper.XXXXXXXX")?;
+    let directory = on_coordinator("mktemp -d /tmp/t3-fork-helper.XXXXXXXX")?;
     let result = (|| {
         run(
             "rsync",
@@ -134,29 +128,26 @@ fn build_linux_helper(target: &Path) -> Result<()> {
                 "--exclude",
                 "target",
                 &format!("{}/", s(&root().join("native/fork-deploy"))),
-                &format!("j:{directory}/"),
+                &format!("{COORDINATOR}:{directory}/"),
             ],
         )?;
-        println!("Compiling the Linux deployment helper on J");
-        ssh(
-            "j",
-            &format!(
-                "set -e; cd {}; for tc in \"$HOME\"/.rustup/toolchains/*; do if [ -x \"$tc/bin/cargo\" ]; then export PATH=\"$tc/bin:$PATH\"; break; fi; done; cargo build --locked --release",
-                quote(&directory)
-            ),
-        )?;
+        println!("Compiling the Linux deployment helper on R");
+        on_coordinator(&format!(
+            "set -e; cd {}; for tc in \"$HOME\"/.rustup/toolchains/*; do if [ -x \"$tc/bin/cargo\" ]; then export PATH=\"$tc/bin:$PATH\"; break; fi; done; cargo build --locked --release",
+            quote(&directory)
+        ))?;
         run(
             "rsync",
             &[
                 "-a",
                 "-e",
                 SSH_TRANSPORT,
-                &format!("j:{directory}/target/release/t3-fork-deploy"),
+                &format!("{COORDINATOR}:{directory}/target/release/t3-fork-deploy"),
                 s(target),
             ],
         )
     })();
-    let _ = ssh("j", &format!("rm -rf -- {}", quote(&directory)));
+    let _ = on_coordinator(&format!("rm -rf -- {}", quote(&directory)));
     result
 }
 
@@ -223,7 +214,7 @@ pub fn publish(ver: &str, builds: &Path) -> Result<()> {
     transfer(
         &paths.iter().map(PathBuf::as_path).collect::<Vec<_>>(),
         &remote,
-        &coordinator_transport(),
+        SSH_TRANSPORT,
     )?;
     println!(
         "{}",
