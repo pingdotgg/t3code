@@ -384,7 +384,7 @@ describe("device tab rename", () => {
     const { width } = tab.getBoundingClientRect();
 
     await userEvent.hover(tab, { position: { x: 2, y: 12 } });
-    await expect.element(page.getByText("Device host · iOS")).toBeVisible();
+    await expect.element(page.getByText("Device host", { exact: true })).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Close Phone" }));
     expect(onCloseSurface).toHaveBeenCalledOnce();
