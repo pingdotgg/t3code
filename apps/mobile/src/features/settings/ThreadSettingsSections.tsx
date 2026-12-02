@@ -35,6 +35,10 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -54,6 +58,22 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt("In-flight panel")}
+            value={inFlightPanelEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ inFlightPanelEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a read-only panel of running, waiting, and needs-you bot runs and threads already
+              loaded on this device, without extra requests.
+            </T>
+          </Text>
+        </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"

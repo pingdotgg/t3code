@@ -555,3 +555,15 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+describe("in-flight panel setting", () => {
+  it("defaults off for existing installations", () => {
+    expect(decodeClientSettings({}).inFlightPanelEnabled).toBe(false);
+  });
+
+  it("accepts a boolean patch", () => {
+    expect(decodeClientSettingsPatch({ inFlightPanelEnabled: true }).inFlightPanelEnabled).toBe(
+      true,
+    );
+  });
+});
