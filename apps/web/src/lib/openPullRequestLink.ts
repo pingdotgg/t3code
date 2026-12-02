@@ -260,9 +260,13 @@ export function useOpenChangeRequestLink(
   };
 }
 
+let latestDeferredLinkOpen = 0;
+const startDeferredLinkOpen = () => ++latestDeferredLinkOpen;
+
 /**
- * Starts a link open that waits on a lookup. The returned check is false once the user has opened,
- * closed or navigated somewhere else, so a slow lookup cannot take over a newer destination.
+ * Starts a link open that waits on a lookup. The returned check is false once the user has started
+ * another such open, opened, closed or navigated somewhere else, so a slow lookup cannot take over
+ * a newer destination.
  */
 export function useDeferredChangeRequestLinkOpen(
   threadRef?: ScopedThreadRef,
@@ -270,11 +274,13 @@ export function useDeferredChangeRequestLinkOpen(
 ): () => () => boolean {
   const router = useRouter();
   return () => {
+    const open = startDeferredLinkOpen();
     const panel = panelRef ?? threadRef;
     const panelRevision =
       panel === undefined ? null : useRightPanelStore.getState().getUserActionRevision(panel);
     const location = router.state.location.href;
     return () =>
+      open === latestDeferredLinkOpen &&
       router.state.location.href === location &&
       (panel === undefined ||
         useRightPanelStore.getState().getUserActionRevision(panel) === panelRevision);

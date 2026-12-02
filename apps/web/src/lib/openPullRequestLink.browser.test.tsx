@@ -91,9 +91,15 @@ function ThreadPullRequestLink() {
   );
 }
 
-function DeferredThreadLink({ onStart }: { onStart: (isCurrent: () => boolean) => void }) {
+function DeferredThreadLink({
+  label,
+  onStart,
+}: {
+  label: string;
+  onStart: (isCurrent: () => boolean) => void;
+}) {
   const start = useDeferredChangeRequestLinkOpen(threadRef);
-  return <button onClick={() => onStart(start())}>Slow reference</button>;
+  return <button onClick={() => onStart(start())}>{label}</button>;
 }
 
 function setup() {
@@ -225,6 +231,11 @@ it("opens a thread's pull request beside it when its project is a folder with no
 
 it.each([
   ["nothing else happens", async () => {}, true],
+  [
+    "a newer slow link starts",
+    () => page.getByRole("button", { name: "Newer slow reference" }).click(),
+    false,
+  ],
   ["a newer pull request link opens", () => page.getByRole("link").click(), false],
   ["the panel closes", () => act(() => useRightPanelStore.getState().close(threadRef)), false],
 ] as const)("lets a slow link open only when %s", async (_case, newer, expected) => {
@@ -232,11 +243,12 @@ it.each([
   let isCurrent = () => true;
   await using screen = await render(
     <AppAtomRegistryProvider>
-      <DeferredThreadLink onStart={(check) => (isCurrent = check)} />
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+      <DeferredThreadLink label="Newer slow reference" onStart={() => {}} />
       <ThreadPullRequestLink />
     </AppAtomRegistryProvider>,
   );
-  await screen.getByRole("button", { name: "Slow reference" }).click();
+  await screen.getByRole("button", { name: "Slow reference", exact: true }).click();
   await newer();
   expect(isCurrent()).toBe(expected);
 });
