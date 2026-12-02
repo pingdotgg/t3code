@@ -4,7 +4,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import {
   replaceComposerContextReferences,
-  restoreAttachmentOnlyImageReferences,
+  restoreMessageAttachmentReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import type { RefObject } from "react";
@@ -59,10 +59,12 @@ export function useQueuedRunEdit(input: {
       return;
     }
 
-    const { text, records } = resolveUserMessageContext({
-      text: restoreAttachmentOnlyImageReferences(request.text, message?.context?.records ?? []),
-      context: message?.context,
-    });
+    const resolved = resolveUserMessageContext({ text: request.text, context: message?.context });
+    const { text, records } = restoreMessageAttachmentReferences(
+      resolved.text,
+      resolved.records,
+      request.attachments,
+    );
     // A reply shows above the composer, not as a chip in the text.
     const referenced = new Set(collectInlineContextIds(text));
     const reply = records
@@ -99,6 +101,5 @@ export function useQueuedRunEdit(input: {
         draftPrompt + replaceComposerContextReferences(pasted, (reference) => reference.label),
       );
     }
-    composerRef.current?.focusAtEnd();
   });
 }

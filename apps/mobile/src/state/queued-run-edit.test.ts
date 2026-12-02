@@ -73,6 +73,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: "Queued message",
       context: undefined,
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments: new Map(),
     });
@@ -89,6 +90,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: "Queued message",
       context: undefined,
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments: new Map(),
     });
@@ -105,6 +107,7 @@ describe("restoreQueuedMessageToDraft", () => {
         messageId,
         text,
         context: undefined,
+        attachments: [],
         modelSelection: undefined,
         linkedEnvironments: new Map(),
       });
@@ -125,6 +128,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: "Queued message",
       context: undefined,
+      attachments: [],
       modelSelection,
       linkedEnvironments: new Map(),
     });
@@ -156,6 +160,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: `Read ${chip}`,
       context: { version: 1, records: [fileRecord] },
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments: new Map(),
     });
@@ -185,6 +190,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
       context: { version: 1, records: [imageRecord] },
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments: new Map(),
     });
@@ -192,6 +198,32 @@ describe("restoreQueuedMessageToDraft", () => {
     expect(importClipboard.mock.calls[0]![0].text).toBe(
       formatComposerContextReference(imageRecord),
     );
+  });
+
+  it("restores attachments that were sent without context", async () => {
+    importClipboard.mockResolvedValue(null);
+
+    await restoreQueuedMessageToDraft({
+      threadKey,
+      environmentId,
+      messageId,
+      text: "Here is the report",
+      context: undefined,
+      attachments: [
+        {
+          type: "file",
+          id: ChatAttachmentId.make("agent-file"),
+          name: "report.md",
+          mimeType: "text/markdown",
+          sizeBytes: 20,
+        },
+      ],
+      modelSelection: undefined,
+      linkedEnvironments: new Map(),
+    });
+
+    expect(importClipboard).toHaveBeenCalledOnce();
+    expect(importClipboard.mock.calls[0]![0].text).toContain("](t3-context://v1/file/");
   });
 
   it("keeps thread context from machines the thread's environment links to", async () => {
@@ -204,6 +236,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: `Read ${chip}`,
       context: { version: 1, records: [fileRecord] },
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments,
     });
@@ -220,6 +253,7 @@ describe("restoreQueuedMessageToDraft", () => {
       messageId,
       text: `Read ${chip}`,
       context: { version: 1, records: [fileRecord] },
+      attachments: [],
       modelSelection: undefined,
       linkedEnvironments: new Map(),
     });

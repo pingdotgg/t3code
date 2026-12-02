@@ -1,4 +1,5 @@
 import type {
+  ChatAttachment,
   EnvironmentId,
   MessageId,
   ModelSelection,
@@ -8,7 +9,7 @@ import { encodeComposerContextFragment } from "@t3tools/shared/composerContextCl
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
-  restoreAttachmentOnlyImageReferences,
+  restoreMessageAttachmentReferences,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -38,6 +39,7 @@ export async function restoreQueuedMessageToDraft(input: {
   readonly messageId: MessageId;
   readonly text: string;
   readonly context: OrchestrationMessageContext | undefined;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection: ModelSelection | undefined;
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
 }): Promise<{ readonly contextLost: boolean; readonly failedAttachments: number }> {
@@ -45,9 +47,14 @@ export async function restoreQueuedMessageToDraft(input: {
   if (input.modelSelection) {
     updateComposerDraftSettings(threadKey, { modelSelection: input.modelSelection });
   }
+  const restored = restoreMessageAttachmentReferences(
+    input.text,
+    input.context?.records ?? [],
+    input.attachments,
+  );
   const message = isAttachmentOnlyBootstrapPrompt(input.text)
-    ? restoreAttachmentOnlyImageReferences(input.text, input.context?.records ?? [])
-    : restoreTrailingTokenSpace(input.text, (text) => [
+    ? restored.text
+    : restoreTrailingTokenSpace(restored.text, (text) => [
         ...collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         ...collectComposerModelMentions(text).filter((mention) =>
           /\s/u.test(text[mention.end] ?? ""),
@@ -66,11 +73,11 @@ export async function restoreQueuedMessageToDraft(input: {
       atEnd(),
     );
   const fragment =
-    input.context && input.context.records.length > 0
+    restored.records.length > 0
       ? encodeComposerContextFragment({
           version: 1,
           source: { environmentId: input.environmentId, messageId: input.messageId },
-          records: input.context.records,
+          records: restored.records,
         })
       : null;
   if (fragment === null) {

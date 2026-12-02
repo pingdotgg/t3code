@@ -198,6 +198,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         messageId: entry.messageId,
         text: entry.text,
         context: entry.context,
+        attachments: entry.attachments,
         modelSelection: entry.message?.followsThreadSelection
           ? undefined
           : entry.run.modelSelection,

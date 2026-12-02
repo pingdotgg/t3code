@@ -1,4 +1,7 @@
 import {
+  type ChatAttachment,
+  type ChatFileAttachment,
+  type ChatImageAttachment,
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
   type ComposerContextId,
   type ComposerContextKind,
@@ -261,18 +264,55 @@ export function stripAttachmentOnlyBootstrapPrompt(text: string): string {
     : text;
 }
 
-/** An images-only message is sent as the bootstrap prompt, so its image chips come back from its context. */
-export function restoreAttachmentOnlyImageReferences(
+/**
+ * Puts back the chips a sent message's text does not carry: an images-only message is sent as the
+ * bootstrap prompt, and attachments sent without composer context (by an agent) have no record.
+ */
+export function restoreMessageAttachmentReferences(
   text: string,
   records: ReadonlyArray<ComposerContextRecord>,
-): string {
-  if (!isAttachmentOnlyBootstrapPrompt(text)) return text;
-  return [
-    stripAttachmentOnlyBootstrapPrompt(text),
-    ...records.filter((record) => record.kind === "image").map(formatComposerContextReference),
-  ]
-    .filter((part) => part.length > 0)
-    .join(" ");
+  attachments: ReadonlyArray<ChatAttachment>,
+): { readonly text: string; readonly records: ReadonlyArray<ComposerContextRecord> } {
+  const recorded = new Set(
+    records.flatMap((record) => ("attachmentId" in record ? [record.attachmentId] : [])),
+  );
+  const unrecorded = attachments
+    .filter(
+      (attachment): attachment is ChatImageAttachment | ChatFileAttachment =>
+        (attachment.type === "image" || attachment.type === "file") && !recorded.has(attachment.id),
+    )
+    .map((attachment): ComposerContextRecord => {
+      const base = {
+        version: 1 as const,
+        contextId: toKindScopedComposerContextId(attachment.type, attachment.id),
+        label: sanitizeComposerContextLabel(attachment.name, attachment.type),
+        attachmentId: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+      };
+      return attachment.type === "image"
+        ? { ...base, kind: "image", ...(attachment.source ? { source: attachment.source } : {}) }
+        : { ...base, kind: "file" };
+    });
+  const join = (parts: ReadonlyArray<string>, separator: string) =>
+    parts.filter((part) => part.length > 0).join(separator);
+  const message = isAttachmentOnlyBootstrapPrompt(text)
+    ? join(
+        [
+          stripAttachmentOnlyBootstrapPrompt(text),
+          ...records
+            .filter((record) => record.kind === "image")
+            .map(formatComposerContextReference),
+        ],
+        " ",
+      )
+    : text;
+  // On their own paragraph, so a chip never lands on a closing code fence and reopens it.
+  return {
+    text: join([message, unrecorded.map(formatComposerContextReference).join(" ")], "\n\n"),
+    records: [...records, ...unrecorded],
+  };
 }
 
 export function restoreAttachmentOnlyBootstrapPrompt(
