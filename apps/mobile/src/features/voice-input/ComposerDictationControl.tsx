@@ -1,7 +1,15 @@
 import type { VoiceInputPhase, VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
-import { memo, useState, type ReactNode } from "react";
-import { Linking, Pressable, Text as SystemText, View, type LayoutChangeEvent } from "react-native";
+import { memo, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  AccessibilityInfo,
+  Linking,
+  Pressable,
+  Text as SystemText,
+  View,
+  type LayoutChangeEvent,
+  type ViewInstance,
+} from "react-native";
 import Animated, {
   Easing,
   ReduceMotion,
@@ -83,6 +91,38 @@ const WAVEFORM_TIMING = {
   easing: Easing.out(Easing.quad),
   reduceMotion: ReduceMotion.System,
 } as const;
+
+// TalkBack re-homes focus to the header a few hundred ms after the focused control is hidden; this
+// outlasts that and the toolbar flip, during which the edge-on control can't take focus.
+const SCREEN_READER_FOCUS_DELAY_MS = 600;
+
+/**
+ * Hiding the draft row and swapping in the dictation toolbar drops screen reader focus onto the
+ * header, so move it to the control that replaced the one the user just activated.
+ */
+export function useDictationAccessibilityFocus(presentation: VoiceComposerPresentation) {
+  // Finish is disabled while preparing, and TalkBack won't move focus to a disabled control.
+  const target =
+    presentation.statusKind !== "active"
+      ? "start"
+      : presentation.confirmationEnabled
+        ? "finish"
+        : null;
+  const startRef = useRef<ViewInstance>(null);
+  const finishRef = useRef<ViewInstance>(null);
+  const focused = useRef(target);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- screen reader focus is native state the swapped controls would otherwise lose
+  useEffect(() => {
+    if (target === null || focused.current === target) return;
+    focused.current = target;
+    const timeout = setTimeout(() => {
+      const view = (target === "finish" ? finishRef : startRef).current;
+      if (view) AccessibilityInfo.sendAccessibilityEvent(view, "focus");
+    }, SCREEN_READER_FOCUS_DELAY_MS);
+    return () => clearTimeout(timeout);
+  }, [target]);
+  return { startRef, finishRef };
+}
 
 export function ComposerDictationDraftContent(props: {
   readonly children: ReactNode;
@@ -251,7 +291,11 @@ export function DictationElapsedTime(props: {
   );
 }
 
-function VoiceActionButton(props: {
+function VoiceActionButton({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly accessibilityLabel: string;
   readonly disabled?: boolean;
@@ -274,6 +318,7 @@ function VoiceActionButton(props: {
 
   return (
     <Pressable
+      ref={ref}
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ busy: props.loading, disabled: props.disabled }}
@@ -406,7 +451,11 @@ export function ComposerDictationCancelAction(props: {
   );
 }
 
-export function ComposerDictationPrimaryAction(props: {
+export function ComposerDictationPrimaryAction({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
@@ -420,6 +469,7 @@ export function ComposerDictationPrimaryAction(props: {
   if (props.presentation.trailingAction === "confirm") {
     return (
       <VoiceActionButton
+        ref={ref}
         size={props.size}
         accessibilityLabel={
           props.presentation.confirmationEnabled
@@ -435,10 +485,14 @@ export function ComposerDictationPrimaryAction(props: {
     );
   }
 
-  return <ComposerDictationStartAction {...props} />;
+  return <ComposerDictationStartAction ref={ref} {...props} />;
 }
 
-export function ComposerDictationStartAction(props: {
+export function ComposerDictationStartAction({
+  ref,
+  ...props
+}: {
+  readonly ref?: Ref<ViewInstance>;
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
@@ -451,6 +505,7 @@ export function ComposerDictationStartAction(props: {
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton
+      ref={ref}
       size={props.size}
       accessibilityLabel={openSettings ? gt`Open microphone settings` : gt`Start dictation`}
       disabled={props.disabled}
