@@ -519,6 +519,7 @@ export const T3_CONNECT_TROUBLESHOOTING_SECTIONS = [
   "the-tunnel-works-but-t3-code-does-not-answer",
   "the-t3-connect-address-does-not-resolve-or-answer",
   "this-device-cant-reach-t3-connect",
+  "tailscale-on-this-device-stopped-passing-traffic",
   "sign-in-account-or-link-problems",
   "the-clock-is-off",
   "the-host-runs-an-older-t3-code",

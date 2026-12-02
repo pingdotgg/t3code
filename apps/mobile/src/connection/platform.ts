@@ -3,6 +3,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   Connectivity,
+  DeviceTunnelMonitor,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -24,6 +25,7 @@ import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
+import { probeDeviceTunnel } from "./deviceTunnelProbe";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import * as ConnectionStorage from "./storage";
 
@@ -244,6 +246,11 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
+// Any HTTP answer counts; only a failed or unanswered request is silence.
+const layerDeviceTunnelProbe = DeviceTunnelMonitor.layerProbe({
+  request: probeDeviceTunnel(),
+});
+
 const layerPlatformConnectionSource = Layer.succeed(
   PlatformConnectionSource.PlatformConnectionSource,
   PlatformConnectionSource.PlatformConnectionSource.of({
@@ -261,6 +268,7 @@ type ConnectionPlatformLayerSource =
   | typeof layerWakeups
   | typeof layerProvidedCapabilities
   | typeof layerPlatformConnectionSource
+  | typeof layerDeviceTunnelProbe
   | typeof EnvironmentOwnedDataCleanup.layer;
 
 export const layer: Layer.Layer<
@@ -274,5 +282,6 @@ export const layer: Layer.Layer<
   layerWakeups,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,
+  layerDeviceTunnelProbe,
   EnvironmentOwnedDataCleanup.layer,
 );

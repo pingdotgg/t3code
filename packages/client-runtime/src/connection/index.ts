@@ -1,5 +1,7 @@
 export * from "./catalog.ts";
 export * from "./diagnosis.ts";
+export * from "./deviceTunnel.ts";
+export * as DeviceTunnelMonitor from "./deviceTunnelMonitor.ts";
 export * as Connectivity from "./connectivity.ts";
 export * as CredentialStore from "./credentialStore.ts";
 export { type ConnectionDriverProgress, type EnvironmentConnectionLease } from "./driver.ts";

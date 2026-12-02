@@ -46,6 +46,13 @@ The issue is on the client device's network:
 2. Temporarily disable VPNs, firewalls, ad blockers, or DNS filters (on iPhone, test turning off Wi-Fi **Connectivity Assist**).
 3. Try another network or add a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
+## Tailscale on this device stopped passing traffic
+
+Tailscale on iPhone and iPad can stop passing traffic while it still says Connected ([tailscale/tailscale#21773](https://github.com/tailscale/tailscale/issues/21773)). Every host you reach over Tailscale drops at once, and with an exit node on, T3 Connect drops too. It can take close to an hour to recover by itself.
+
+1. Open Tailscale. If it is off, turn it on.
+2. If it says Connected, turn it off and on again. T3 Code reconnects on its own.
+
 ## Sign-in, account, or link problems
 
 - **Different account**: Sign in to the same T3 Connect account on both sides (on host: `t3 connect logout && t3 connect`).

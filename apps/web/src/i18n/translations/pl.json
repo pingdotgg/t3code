@@ -3252,6 +3252,7 @@
     ", aby się połączyć."
   ],
   "061db4286660c980": "To urządzenie jest offline",
+  "96fedeb9dcf1a210": [["product"], " na tym urządzeniu przestał przesyłać ruch"],
   "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
   "48914c27b7c236c1": [["host"], " ma starszą wersję T3 Code"],
@@ -3280,6 +3281,12 @@
     " sprawdź Ustawienia > Udostępnianie i dostęp albo uruchom `t3 connect status`."
   ],
   "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie samodzielnie.",
+  "6cc0cb9b57f59bde": ["Otwórz ", ["product"], ". Jeśli jest wyłączony, włącz go."],
+  "5ec43408cc732f56": [
+    "Jeśli ",
+    ["product"],
+    " pokazuje, że jest połączony, wyłącz go i włącz ponownie. T3 Code połączy się ponownie sam."
+  ],
   "6c121f1343c70355": "Odczekaj chwilę. T3 Code spróbuje ponownie samodzielnie.",
   "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
   "d8acbd125d2486c5": [

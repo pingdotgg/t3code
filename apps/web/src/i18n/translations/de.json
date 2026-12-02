@@ -2633,6 +2633,7 @@
     ", um dich zu verbinden."
   ],
   "061db4286660c980": "Dieses Gerät ist offline",
+  "96fedeb9dcf1a210": [["product"], " auf diesem Gerät leitet keinen Datenverkehr mehr weiter"],
   "7ada273df5553bca": "Dieses Gerät lädt noch seine T3-Connect-Anmeldung",
   "bc1e9f13486ec3a5": [["host"], " wartet darauf, dass jemand dieses Gerät genehmigt"],
   "48914c27b7c236c1": [["host"], " verwendet eine ältere T3-Code-Version"],
@@ -2665,6 +2666,12 @@
     " Einstellungen > Freigabe & Zugriff oder führe `t3 connect status` aus."
   ],
   "b3fb340aca1c3cf1": "Verbinde dieses Gerät mit dem Internet. T3 Code verbindet sich von selbst neu.",
+  "6cc0cb9b57f59bde": ["Öffne ", ["product"], ". Wenn es ausgeschaltet ist, schalte es ein."],
+  "5ec43408cc732f56": [
+    "Wenn ",
+    ["product"],
+    " „Verbunden“ anzeigt, schalte es aus und wieder ein. T3 Code verbindet sich von selbst neu."
+  ],
   "6c121f1343c70355": "Warte einen Moment. T3 Code versucht es von selbst erneut.",
   "50aa3d832d08ed63": "Wenn es weiter wartet, lade T3 Code auf diesem Gerät neu oder starte es neu.",
   "d8acbd125d2486c5": [

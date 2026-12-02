@@ -11,6 +11,7 @@ import type {
   ConnectionHop,
   SupervisorConnectionState,
 } from "./model.ts";
+import { isUnansweredFailure } from "./deviceTunnel.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -28,7 +29,10 @@ export interface ConnectionDiagnosis {
   readonly hops: ReadonlyArray<ConnectionDiagnosisHop>;
   readonly steps: ReadonlyArray<string>;
   readonly facts: ReadonlyArray<readonly [label: string, value: string]>;
-  /** The troubleshooting guide section for this failure. Null for direct routes, except a pending T3 Connect sign-in. */
+  /**
+   * The troubleshooting guide section for this failure. Null for direct routes, except a pending
+   * T3 Connect sign-in or Tailscale on this device.
+   */
   readonly moreInfoUrl: string | null;
 }
 
@@ -44,6 +48,8 @@ export interface ConnectionDiagnosisInput {
   > | null;
   readonly clientVersion?: string | undefined;
   readonly serverVersion?: string | null | undefined;
+  /** Tailscale on this device stopped answering even its own address. See `DeviceTunnelMonitor`. */
+  readonly deviceTunnelStalled?: boolean;
 }
 
 interface Located {
@@ -51,6 +57,7 @@ interface Located {
   readonly cause:
     | ConnectionFailureCause
     | "offline"
+    | "device_tunnel"
     | "outdated"
     | "released"
     | "session_pending"
@@ -74,6 +81,9 @@ function locate(input: ConnectionDiagnosisInput): Located | null {
   }
   if (failure?.reason === "session-pending") {
     return { hop: "device", cause: "session_pending" };
+  }
+  if (input.deviceTunnelStalled === true && isUnansweredFailure(failure)) {
+    return { hop: "device", cause: "device_tunnel" };
   }
   if (failure?.hop !== undefined) {
     return { hop: failure.hop, cause: failure.failureCause ?? null };
@@ -106,6 +116,8 @@ function headline(
   switch (located.cause) {
     case "offline":
       return resolve(msg("This device is offline"));
+    case "device_tunnel":
+      return resolve(msg`${{ product: TAILSCALE_NAME }} on this device stopped passing traffic`);
     case "session_pending":
       return resolve(msg("This device is still loading its T3 Connect sign-in"));
     case "approval_pending":
@@ -174,6 +186,14 @@ function steps(
   switch (located.cause) {
     case "offline":
       return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+    // The probe cannot tell a stalled Tailscale from one switched off, so cover both.
+    case "device_tunnel":
+      return [
+        resolve(msg`Open ${{ product: TAILSCALE_NAME }}. If it is off, turn it on.`),
+        resolve(
+          msg`If ${{ product: TAILSCALE_NAME }} says it is connected, turn it off and on again. T3 Code reconnects on its own.`,
+        ),
+      ];
     case "session_pending":
       return [
         resolve(msg("Wait a moment. T3 Code retries on its own.")),
@@ -286,6 +306,8 @@ function helpSection(
   switch (located.cause) {
     case "offline":
       return "this-device-cant-reach-t3-connect";
+    case "device_tunnel":
+      return "tailscale-on-this-device-stopped-passing-traffic";
     case "outdated":
       return "the-host-runs-an-older-t3-code";
     case "clock_skew":
@@ -334,6 +356,7 @@ function helpSection(
 }
 
 const T3_CONNECT_NAME = "T3 Connect";
+const TAILSCALE_NAME = "Tailscale";
 
 const HOP_ORDER = {
   relay: ["device", "relay", "tunnel", "server"],
@@ -419,7 +442,7 @@ export function presentConnectionDiagnosis(
     steps: steps(host, located, failure, resolve),
     facts,
     moreInfoUrl:
-      relayPath || located.cause === "session_pending"
+      relayPath || located.cause === "session_pending" || located.cause === "device_tunnel"
         ? t3ConnectTroubleshootingUrl(helpSection(located, failure))
         : null,
   };
