@@ -5,11 +5,12 @@ import {
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
-  type ServerSettingsPatch,
+  ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -499,6 +500,46 @@ describe("scoped settings writes", () => {
         storageCleanup: { browserArtifactsAfterDays: 8 },
       }).serverWrites,
     ).toEqual([]);
+  });
+
+  it("turns off project worktree cleanup without inheriting custom rules from the environment", async () => {
+    const customEnvironment = environment("Server", {
+      settings: {
+        worktreeCleanup: {
+          mode: "custom",
+          rules: {
+            worktreeKeepWhen: "uncommitted-changes",
+            worktreeAfterDays: 7,
+            worktreeSettledAfterDays: 3,
+            worktreeOnMerge: true,
+            worktreeOnDelete: true,
+            worktreeUnchanged: true,
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+    });
+    const plan = planScopedSettingsPatch(project, [customEnvironment], {
+      worktreeCleanup: { mode: "off" },
+    });
+    expect(plan.serverWrites).toHaveLength(1);
+    expect(plan.serverWrites[0]?.patch).toEqual({
+      projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
+    });
+    const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
+    const result = await persistScopedSettingsPatch(
+      plan,
+      async ({ input }) => ({
+        _tag: "Success" as const,
+        value: applyServerSettingsPatch(
+          customEnvironment.serverConfig!.settings,
+          decodePatch(input.patch),
+        ),
+      }),
+      vi.fn(),
+    );
+    expect(result.failedEnvironments).toEqual([]);
+    expect(result.savedEnvironmentCount).toBe(1);
   });
 
   // regression: #11541 device settings were written to the wrong scope
