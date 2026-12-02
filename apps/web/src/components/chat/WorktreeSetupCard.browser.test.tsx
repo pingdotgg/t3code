@@ -76,3 +76,52 @@ it("stops a stage interrupted by the setup ending at the setup's end", async () 
   });
   expect(section.element().textContent).toContain("Check out files2s");
 });
+
+it.each([
+  { phase: "running", agent: "pending", actions: ["Work locally", "Cancel"] },
+  { phase: "running", agent: "running", actions: [] },
+  { phase: "running", agent: "done", actions: [] },
+  { phase: "failed", agent: "pending", actions: [] },
+] as const)(
+  "offers setup actions only while setup can be cancelled ($phase, agent $agent)",
+  async ({ phase, agent, actions }) => {
+    const running = snapshot({
+      phase,
+      stages: [
+        {
+          id: "setup-script",
+          status: "running",
+          startedAt: "2026-10-26T12:00:00.000Z",
+          endedAt: null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+        {
+          id: "agent",
+          status: agent,
+          startedAt: agent === "pending" ? null : "2026-10-26T12:00:01.000Z",
+          endedAt: agent === "done" ? "2026-10-26T12:00:02.000Z" : null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+    });
+    await using screen = await render(
+      <WorktreeSetupCard
+        snapshot={running}
+        onCancel={() => {}}
+        onWorkLocally={() => {}}
+        onOpenTerminal={null}
+      />,
+    );
+    await expect.element(screen.getByRole("button", { name: "Details" })).toBeVisible();
+    const offered = screen
+      .getByRole("button")
+      .elements()
+      .map((button) => button.textContent)
+      .filter((label) => label !== "Details");
+    expect(offered).toEqual(actions);
+  },
+);
