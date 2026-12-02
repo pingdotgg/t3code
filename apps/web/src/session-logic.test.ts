@@ -26,6 +26,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   deriveCanInterruptRunningThread,
+  deriveLastRevertableUserMessage,
   deriveTimelineEntriesFromVisibleTurnItems,
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   deriveRevertTurnCountByUserMessageId,
@@ -526,6 +527,39 @@ describe("V2 session presentation", () => {
           }),
         ),
       ).toEqual({ "user-2": 0 });
+    });
+
+    it("selects the last revertable user message and ignores steer messages and unsettled runs", () => {
+      const steerMessage: TimelineEntry = {
+        id: "steer-2",
+        kind: "message",
+        createdAt: "2026-06-20T00:00:02.000Z",
+        message: {
+          id: MessageId.make("steer-2"),
+          role: "user",
+          text: "Steer mid-turn",
+          createdAt: "2026-06-20T00:00:02.000Z",
+          updatedAt: "2026-06-20T00:00:02.000Z",
+          streaming: false,
+          runId: RunId.make("run-2"),
+          inputIntent: "steer",
+        },
+      };
+      expect(
+        deriveLastRevertableUserMessage({
+          timelineEntries: [...turn(1), ...turn(2), steerMessage, ...turn(3)],
+          checkpoints: [checkpoint(1), checkpoint(2), checkpoint(3)],
+          threadStartCheckpointAvailable: true,
+          unsettledRunId: RunId.make("run-3"),
+        }),
+      ).toEqual({ messageId: MessageId.make("user-2"), turnCount: 1 });
+      expect(
+        deriveLastRevertableUserMessage({
+          timelineEntries: [],
+          checkpoints: [],
+          threadStartCheckpointAvailable: true,
+        }),
+      ).toBeNull();
     });
   });
 
