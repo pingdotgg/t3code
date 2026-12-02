@@ -164,6 +164,73 @@ function tracker(
   );
 }
 
+/** A comment as `/comments` answers it; ids are minutes apart unless a time is given. */
+function forgejoComment(id: number, minutes = (id - 1) * 7) {
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return {
+    id,
+    body: `Comment ${id}`,
+    user: { login: id % 2 === 0 ? "julius" : "theo" },
+    created_at: `2026-07-02T${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}:00Z`,
+    html_url: `https://forgejo.test:3000/acme/web/issues/42#issuecomment-${id}`,
+  };
+}
+
+/** Forgejo and Gitea answer `/comments` with every comment, oldest first. */
+const forgejoComments = (count: number) =>
+  Array.from({ length: count }, (_, index) => forgejoComment(index + 1));
+
+const ids = (comments: ReadonlyArray<{ readonly id: string }>) =>
+  comments.map((comment) => comment.id);
+
+const range = (from: number, to: number) =>
+  Array.from({ length: to - from + 1 }, (_, index) => String(from + index));
+
+const TARGET = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
+
+/**
+ * An open, unlocked issue the viewer can push to. Its comments are read from `rows` on every
+ * request, so a test can change them between reads.
+ */
+function forge(rows: Array<ReturnType<typeof forgejoComment>>) {
+  const reactionIds: string[] = [];
+  let reads = 0;
+  return tracker((input) => {
+    const [route = ""] = input.path.split("?");
+    if (route === "repos/acme/web") {
+      return {
+        stdout: encode({ full_name: "acme/web", permissions: { push: true, admin: false } }),
+      };
+    }
+    if (route === "repos/acme/web/issues/42") {
+      return { stdout: encode({ ...ISSUE, comments: rows.length, is_locked: false }) };
+    }
+    if (route === "repos/acme/web/issues/42/comments") {
+      if (input.method === "POST") {
+        const comment = forgejoComment(rows.length + 1);
+        rows.push(comment);
+        return { stdout: encode(comment) };
+      }
+      reads += 1;
+      return { stdout: encode(rows) };
+    }
+    const reaction = /^repos\/acme\/web\/issues\/comments\/(\d+)\/reactions$/.exec(route);
+    if (reaction?.[1] !== undefined) {
+      reactionIds.push(reaction[1]);
+      return { stdout: "[]" };
+    }
+    return answer(input.path);
+  }).pipe(
+    Effect.map((api) => ({
+      api,
+      /** The comments whose reactions were read since the last call, in id order. */
+      takeReactionIds: () =>
+        reactionIds.splice(0).sort((left, right) => Number(left) - Number(right)),
+      commentReads: () => reads,
+    })),
+  );
+}
+
 describe("ForgejoIssueTracker", () => {
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
@@ -252,17 +319,7 @@ describe("ForgejoIssueTracker", () => {
         const [route] = input.path.split("?");
         if (route === "user") return { stdout: encode({ login: "julius" }) };
         if (route === "repos/acme/web/issues/42/comments") {
-          return {
-            stdout: encode(
-              Array.from({ length: 51 }, (_, index) => ({
-                id: index + 1,
-                body: `Comment ${index + 1}`,
-                user: { login: "theo" },
-                created_at: "2026-07-02T00:00:00Z",
-                html_url: "",
-              })),
-            ),
-          };
+          return { stdout: encode(forgejoComments(51)) };
         }
         if (route === "repos/acme/web/labels") {
           return input.path.endsWith("page=1")
@@ -275,8 +332,9 @@ describe("ForgejoIssueTracker", () => {
         return { stdout: "[]" };
       });
       const target = { cwd: "/w", host: "forgejo.test:3000", scope: "acme/web", key: "42" };
-      const page = yield* api.getComments({ ...target, cursor: "2" });
-      expect(page.comments.map((comment) => comment.id)).toEqual(["51"]);
+      // The cursor names comment 2, created at 00:07.
+      const page = yield* api.getComments({ ...target, cursor: "1782950820000.2" });
+      expect(page.comments.map((comment) => comment.id)).toEqual(["1"]);
       expect(page.nextCursor).toBeNull();
       expect(calls[1]?.[1]).toBe("repos/acme/web/issues/42/comments");
 
@@ -291,6 +349,101 @@ describe("ForgejoIssueTracker", () => {
       );
       expect(error.reason).toBe("failed");
       expect(calls.map(([method]) => method)).toEqual(["GET", "GET", "GET"]);
+    }),
+  );
+
+  it.effect("opens on the newest comments and walks older pages back to the first", () =>
+    Effect.gen(function* () {
+      for (const [count, sizes] of [
+        [0, [0]],
+        [1, [1]],
+        [50, [50]],
+        [51, [1, 50]],
+        [120, [20, 50, 50]],
+      ] as const) {
+        const { api, takeReactionIds } = yield* forge(forgejoComments(count));
+        const issue = yield* api.getIssue(TARGET);
+        // Each page reads reactions for exactly the comments on that page.
+        expect(takeReactionIds()).toEqual(ids(issue.comments));
+        // Older pages go in front, as the client pager prepends them.
+        const pages = [ids(issue.comments)];
+        let cursor = issue.commentsCursor;
+        while (cursor !== null) {
+          const page = yield* api.getComments({ ...TARGET, cursor });
+          expect(takeReactionIds()).toEqual(ids(page.comments));
+          pages.unshift(ids(page.comments));
+          cursor = page.nextCursor;
+        }
+        expect(pages.map((page) => page.length)).toEqual(sizes);
+        expect(pages.flat()).toEqual(range(1, count));
+      }
+    }),
+  );
+
+  it.effect("shows a new reply on the first page while older comments stay behind the cursor", () =>
+    Effect.gen(function* () {
+      const { api } = yield* forge(forgejoComments(51));
+      const before = yield* api.getIssue(TARGET);
+      expect(before.viewerPermissions.comment).toBe(true);
+      expect(ids(before.comments)).toEqual(range(2, 51));
+
+      yield* api.comment!({ ...TARGET, body: "Comment 52" });
+      const after = yield* api.getIssue(TARGET);
+      expect(ids(after.comments)).toEqual(range(3, 52));
+      const older = yield* api.getComments({ ...TARGET, cursor: after.commentsCursor! });
+      expect(ids(older.comments)).toEqual(["1", "2"]);
+      expect(older.nextCursor).toBeNull();
+    }),
+  );
+
+  it.effect("continues before the oldest comment shown when comments change between reads", () =>
+    Effect.gen(function* () {
+      const changes: ReadonlyArray<
+        readonly [(rows: Array<ReturnType<typeof forgejoComment>>) => unknown, string[]]
+      > = [
+        // The newest comment, then the oldest one shown, is deleted.
+        [(rows) => rows.splice(50, 1), ["1"]],
+        [(rows) => rows.splice(1, 1), ["1"]],
+        // The only comment not yet shown is deleted.
+        [(rows) => rows.splice(0, 1), []],
+        // Someone else replies.
+        [(rows) => rows.push(forgejoComment(52)), ["1"]],
+      ];
+      for (const [change, expected] of changes) {
+        const rows = forgejoComments(51);
+        const { api } = yield* forge(rows);
+        const issue = yield* api.getIssue(TARGET);
+        expect(ids(issue.comments)).toEqual(range(2, 51));
+        change(rows);
+        const older = yield* api.getComments({ ...TARGET, cursor: issue.commentsCursor! });
+        expect(ids(older.comments)).toEqual(expected);
+        expect(older.nextCursor).toBeNull();
+      }
+    }),
+  );
+
+  it.effect("orders comments created in the same second by id across a page boundary", () =>
+    Effect.gen(function* () {
+      // Forgejo stores seconds, so neighbours can share a time; it orders them by id.
+      const rows = [forgejoComment(1, 0), forgejoComment(2, 0), ...forgejoComments(51).slice(2)];
+      const { api } = yield* forge(rows);
+      const issue = yield* api.getIssue(TARGET);
+      expect(ids(issue.comments)).toEqual(range(2, 51));
+      rows.splice(1, 1);
+      const older = yield* api.getComments({ ...TARGET, cursor: issue.commentsCursor! });
+      expect(ids(older.comments)).toEqual(["1"]);
+    }),
+  );
+
+  it.effect("refuses malformed comments cursors", () =>
+    Effect.gen(function* () {
+      const { api, commentReads } = yield* forge(forgejoComments(51));
+      // "2" is the page-number cursor a client may still hold from before.
+      for (const cursor of ["2", "abc", "1782950820000", "1782950820000.0"]) {
+        const error = yield* Effect.flip(api.getComments({ ...TARGET, cursor }));
+        expect(error.reason).toBe("failed");
+      }
+      expect(commentReads()).toBe(0);
     }),
   );
 

@@ -14,7 +14,7 @@ import {
   threadTitleTextFromPrompt,
 } from "@t3tools/client-runtime/operations";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { UploadedMobileAttachment } from "./attachmentUpload";
@@ -110,8 +110,12 @@ export function deriveUnsentThreadTitle(
     return deriveThreadTitleFromPrompt(input.text, resolve);
   }
   return resolve(
-    msg("{count, plural, one {{count} attachment} other {{count} attachments}}", {
-      count: input.attachments.length,
-    }),
+    msg`${plural(
+      { count: input.attachments.length },
+      {
+        one: part`${{ count: input.attachments.length }} attachment`,
+        other: part`${{ count: input.attachments.length }} attachments`,
+      },
+    )}`,
   );
 }
