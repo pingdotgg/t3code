@@ -1973,6 +1973,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         answers: lessonCardAnswers(quiz ?? question!),
         blankAnswers: question?.blanks?.flatMap((blank) => blank.answers) ?? [],
         numberCard: question?.number !== undefined,
+        earlierText: (testCase.setup.priorTurns ?? [])
+          .flatMap((turn) => (turn.role === "assistant" ? [turn.text ?? ""] : []))
+          .join("\n"),
         ...(quiz === undefined
           ? {}
           : {

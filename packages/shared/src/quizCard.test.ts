@@ -232,24 +232,33 @@ describe("quiz cards", () => {
     ["$x > 0$", false],
     ["The normal force balances the part of weight pushing into the ramp.", false],
     ["F = ma", false],
-    ["Find x(1) and x(2) for this cart.", false],
     [String.raw`\(f = \mu F_N\)`, true],
     [String.raw`\[f = \mu F_N\]`, true],
     [String.raw`$$f = \mu F_N$$`, true],
-  ])("checks a number reply for a general formula: %s (refused: %s)", (reply, refused) => {
-    const problem = cardReplyProblem({ reply, numberCard: true, shownBefore: 250 });
-    if (refused) expect(problem).toMatch(/formula or steps/u);
-    else expect(problem).toBeUndefined();
-  });
-  it.each([
-    "1. Add the forces.\n2. Divide by mass.",
-    "1) Add the forces.\n2) Divide by mass.",
-    "Start with 1) add the forces, then 2) divide by mass.",
-    "Step 1 is to add the forces; STEP 2 is to divide by mass.",
-  ])("refuses numbered steps in a number reply: %s", (reply) => {
-    expect(cardReplyProblem({ reply, numberCard: true, shownBefore: 250 })).toMatch(
-      /formula or steps/u,
-    );
+  ])(
+    "refuses a number reply that restates a general formula: %s (refused: %s)",
+    (reply, refused) => {
+      const problem = cardReplyProblem({
+        reply,
+        numberCard: true,
+        shownBefore: 250,
+        shownText: reply,
+      });
+      if (refused) expect(problem).toMatch(/restates a formula/u);
+      else expect(problem).toBeUndefined();
+    },
+  );
+  it("lets a number reply teach a formula first, and refuses one restated from earlier in the lesson", () => {
+    const reply = String.raw`Friction is $f = \mu F_N$. A crate with $F_N = 50$ N slides on a floor with $\mu = 0.3$.`;
+    expect(cardReplyProblem({ reply, numberCard: true, shownBefore: 250 })).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        reply,
+        numberCard: true,
+        shownBefore: 250,
+        earlierText: String.raw`Friction opposes sliding: $f = \mu F_N$.`,
+      }),
+    ).toMatch(/restates a formula/u);
   });
   it("allows formulas outside a number reply or with an explain-back purpose", () => {
     const formula = String.raw`$f = \mu F_N$`;
@@ -259,6 +268,7 @@ describe("quiz cards", () => {
         answers: ["Cannot tell"],
         quiz: { question: "Which block slides?", wrongOptions: ["Both", "Neither"] },
         shownBefore: 250,
+        shownText: formula,
       }),
     ).toBeUndefined();
     expect(
@@ -267,6 +277,7 @@ describe("quiz cards", () => {
         numberCard: true,
         purpose: "explain-back",
         shownBefore: 0,
+        shownText: formula,
       }),
     ).toBeUndefined();
     expect(

@@ -16,6 +16,8 @@ export function cardReplyProblem(input: {
   readonly shownBefore: number;
   readonly shownText?: string;
   readonly numberCard?: boolean;
+  /** The lesson's visible text before the learner's last message. */
+  readonly earlierText?: string;
   readonly answeredCard?: boolean;
   readonly visibleSinceAnswer?: boolean;
   readonly verdict?: string | undefined;
@@ -71,45 +73,36 @@ export function cardReplyProblem(input: {
       return "The text right above this card points to its right option and to none of the others, so it can be picked by matching words. Teach the idea without pointing at one option, or ask a case that needs a step the text doesn't do.";
   }
   if (input.purpose !== undefined) return undefined;
-  if (input.numberCard && (hasGeneralFormula(input.reply) || hasNumberedSteps(input.reply)))
-    return "This number card's reply gives the formula or steps that answer it, so the card is plug-in arithmetic. Teach the idea and why it holds in your text above, then ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
+  if (input.numberCard) {
+    const shownEquations = new Set(
+      generalEquations(`${input.shownText ?? ""}\n${input.earlierText ?? ""}`),
+    );
+    if (generalEquations(input.reply).some((equation) => shownEquations.has(equation)))
+      return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
+  }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
   return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests and why it holds, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
 }
 
-function hasGeneralFormula(reply: string): boolean {
-  return [...reply.matchAll(MATH)].some(([span]) => {
+/** TeX equations with a letter on each side and no digit on the right, as bare skeletons ("f=μF"). */
+function generalEquations(text: string): ReadonlyArray<string> {
+  return [...text.matchAll(MATH)].flatMap(([span]) => {
     const math =
       span.startsWith("$$") || span.startsWith("\\") ? span.slice(2, -2) : span.slice(1, -1);
     const sides = asRead(math)
       .replace(/[_^](?:\{[^{}]*\}|\\[A-Za-z]+|[\p{L}\p{N}])/gu, "")
       .replace(/\\[A-Za-z]+|\\[,;! ]/gu, "")
-      .replace(/[{}]/gu, "")
+      .replace(/[{}\s]/gu, "")
       .split("=");
-    return sides.some((left, index) => {
+    return sides.flatMap((left, index) => {
       const right = sides[index + 1];
-      if (right === undefined || !/\p{L}/u.test(left) || /[0-9]/u.test(right)) return false;
-      const letters = right.match(/\p{L}/gu) ?? [];
-      const argument = /^\s*\p{L}+\s*\(\s*(\p{L})\s*\)\s*$/u.exec(left)?.[1];
-      return (
-        letters.length > 0 &&
-        (argument === undefined || letters.some((letter) => letter !== argument))
-      );
+      if (right === undefined || !/\p{L}/u.test(left) || /[0-9]/u.test(right)) return [];
+      // x(t) = t² is the case's own function, not a rule.
+      const argument = /^\p{L}+\((\p{L})\)$/u.exec(left)?.[1];
+      return (right.match(/\p{L}/gu) ?? []).some((letter) => letter !== argument)
+        ? [`${left}=${right}`]
+        : [];
     });
-  });
-}
-
-function hasNumberedSteps(reply: string): boolean {
-  return (
-    [
-      [/(?:^|\n)[ \t]*1[.)][ \t]/u, /(?:^|\n)[ \t]*2[.)][ \t]/u],
-      // Not x(1) or f(2): an inline step number follows a space.
-      [/(?:^|\s)1\)\s/u, /(?:^|\s)2\)\s/u],
-      [/\bstep\s+1\b/iu, /\bstep\s+2\b/iu],
-    ] as const
-  ).some(([first, second]) => {
-    const start = first.exec(reply);
-    return start !== null && second.test(reply.slice(start.index + start[0].length));
   });
 }
 

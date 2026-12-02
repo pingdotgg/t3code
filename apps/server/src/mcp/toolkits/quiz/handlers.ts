@@ -189,6 +189,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
       ...input,
       shownBefore: shown.count,
       shownText: shown.text,
+      earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
       visibleSinceAnswer: shown.visibleSinceAnswer,
