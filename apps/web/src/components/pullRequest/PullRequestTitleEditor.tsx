@@ -56,7 +56,7 @@ export function PullRequestTitleEditor({
     }
     setTitleSaving(true);
     // The new title shows while the host takes it, so the editor closes at once.
-    setTitleScope(null);
+    cancelTitle();
     const result = await update({ environmentId, input: { ...reference, title } });
     setTitleSaving(false);
     if (result._tag === "Failure") {
