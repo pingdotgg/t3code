@@ -102,6 +102,19 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-c", "--command"),
     // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
     shortFlags: /^-(?!-)[hilnNPv]*/u,
+    valueOptions: new Set([
+      "-C",
+      "--init-command",
+      "-d",
+      "--debug",
+      "-o",
+      "--debug-output",
+      "-p",
+      "--profile",
+      "--profile-startup",
+      "-f",
+      "--features",
+    ]),
     stdin: "without-script-file",
   },
   node: {
