@@ -2,6 +2,10 @@ import {
   AcpRegistryDriver,
   type AcpRegistryDriverEnv,
 } from "@t3tools/provider-acp-registry/server";
+import {
+  ContextAgentDriver,
+  type ContextAgentDriverEnv,
+} from "@t3tools/provider-context-agent/server";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
@@ -21,6 +25,7 @@ export type BuiltInDriversEnv =
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
+  | ContextAgentDriverEnv
   | CursorDriverEnv
   | FxDriverEnv
   | KiroDriverEnv
@@ -33,6 +38,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   ClaudeDriver,
   CursorDriver,
   FxDriver,
+  ContextAgentDriver,
   OpenCodeDriver,
   AntigravityDriver,
   KiroDriver,
