@@ -67,6 +67,9 @@ describe("turnFoldReplies", () => {
       expect(
         retained({ ...answer, text: `Let me know if you want changes. ${answer.text}` }, watch),
       ).toEqual(["answer"]);
+      expect(
+        retained({ ...answer, text: `Now I'm confident the fix is right. ${answer.text}` }, watch),
+      ).toEqual(["answer"]);
       // A long structured reply is an answer even when it opens like a progress note.
       expect(
         retained(
