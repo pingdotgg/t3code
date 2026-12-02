@@ -2,7 +2,7 @@ import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contra
 import { Html } from "@effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -213,6 +213,25 @@ it.effect("secrets: add, validate and remove a 1Password provider", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Remove Work vault" }));
     yield* play.click(HtmlLocator.role("button", { name: "Remove provider", hidden: true }));
     yield* play.expect(Locator.text("No secret providers configured.")).toExist();
+  }).pipe(Effect.provide(makeTestLayer())),
+);
+
+// regression: #47240 a name with no Latin letter or digit could not be saved
+it.effect("secrets: a provider named without Latin letters takes a generic id", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("secrets");
+    yield* play.click(HtmlLocator.role("button", { name: "Add provider" }));
+    yield* play.type(HtmlLocator.label("Name"), "Рабочий");
+    yield* play.type(HtmlLocator.label("Account"), "my.1password.com");
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "dialog-footer"),
+        HtmlLocator.role("button", { name: "Add provider" }),
+      ),
+    );
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove Рабочий" })).toExist();
+    const saved = yield* (yield* SettingsAgentsApi.SettingsAgentsApi).environment;
+    assert.strictEqual(saved.secretProviders[0]?.id, "one-password");
   }).pipe(Effect.provide(makeTestLayer())),
 );
 

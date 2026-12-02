@@ -415,6 +415,60 @@ it.effect("details card shows git's branch", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("cancelling a title rename returns focus to the thread title", () => {
+  // TestHost elements are plain nodes; the fake host keeps the attributes of each focused one.
+  const focused: Array<Readonly<Record<string, string>>> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedThreadView, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      projectTitle: "codething-mvp",
+      cwd: "/repo",
+      modelOptions: [],
+      diffPanelOpen: false,
+      terminalOpen: false,
+      theme: "dark",
+    }).pipe(
+      Effect.provide(
+        ThreadApi.makeMemory({ snapshots: { [threadId]: projectThreadSnapshot(projection) } }),
+      ),
+    );
+    const title = HtmlLocator.role("button", { name: /^Thread actions for/ });
+    yield* play.fire(title, "dblclick", {});
+    yield* play.keydown(HtmlLocator.label("Thread title"), "Escape");
+    yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
+    assert.deepStrictEqual(
+      focused.map((attrs) => attrs["aria-label"]),
+      ["Thread actions for Timeline thread"],
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        testLayer,
+        Layer.succeed(Html.Host, {
+          focus: (element) =>
+            void focused.push((element as unknown as { attrs: Record<string, string> }).attrs),
+          blur: () => undefined,
+          scrollIntoView: () => undefined,
+          measure: () => ({
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            left: 0,
+          }),
+          select: () => undefined,
+          requestSubmit: () => false,
+          showPicker: () => false,
+        }),
+      ),
+    ),
+  );
+});
+
 it.effect("details card hides and restores items from its right-click menu", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedThreadView, {

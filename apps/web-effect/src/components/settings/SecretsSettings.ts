@@ -56,6 +56,14 @@ function secretProviderIdFromName(name: string): SecretProviderId | null {
   return slug.length > 0 ? SecretProviderId.make(slug) : null;
 }
 
+/** Names with no Latin letter or digit (Cyrillic, CJK) have no slug, so they take the first free generic id. */
+function fallbackSecretProviderId(existing: ReadonlyArray<AgentsSecretProvider>): SecretProviderId {
+  for (let n = 1; ; n += 1) {
+    const id = SecretProviderId.make(n === 1 ? "one-password" : `one-password-${n}`);
+    if (!existing.some((provider) => provider.id === id)) return id;
+  }
+}
+
 interface DraftIssues {
   readonly name?: string;
   readonly account?: string;
@@ -68,15 +76,16 @@ function validateDraft(
 ): { readonly id: SecretProviderId | null; readonly issues: DraftIssues } {
   const name = draft.name.trim();
   const account = draft.account.trim();
-  const id = draft.editingId ?? secretProviderIdFromName(name);
+  const id =
+    draft.editingId ??
+    secretProviderIdFromName(name) ??
+    (name.length === 0 ? null : fallbackSecretProviderId(existing));
   const nameIssue =
     name.length === 0
       ? m(msg("Enter a name."))
-      : id === null
-        ? m(msg("The name needs at least one letter or digit."))
-        : draft.editingId === null && existing.some((provider) => provider.id === id)
-          ? m(msg("A secret provider with this name exists."))
-          : undefined;
+      : draft.editingId === null && existing.some((provider) => provider.id === id)
+        ? m(msg("A secret provider with this name exists."))
+        : undefined;
   const accountIssue =
     account.length === 0
       ? m(msg("Enter the 1Password account."))

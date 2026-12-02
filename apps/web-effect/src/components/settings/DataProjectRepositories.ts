@@ -29,8 +29,10 @@ import {
   workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -152,11 +154,26 @@ class SaveFolder extends Command.Service<SaveFolder>()("settingsData/SaveFolder"
   },
   success: DataProjectRepositoriesMessage,
   mode: "queue",
-  invalidates: ({ projectId }) => [ListFolders.entry({ projectId })],
+  // A track refreshes the list itself, before its dialog closes.
+  invalidates: ({ projectId, track }) => (track === null ? [ListFolders.entry({ projectId })] : []),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
+      const context = yield* Effect.context<ListFolders | Query.Cache>();
+      // Add folder stays disabled while the list loads, so the closing dialog could not return
+      // focus to it; as apps/web, wait for the refreshed list first.
+      const refreshedList = (projectId: ProjectId) =>
+        ListFolders.invalidate({ projectId }).pipe(
+          Effect.andThen(
+            Stream.runHead(
+              ListFolders.changes({ projectId }).pipe(
+                Stream.filter((result) => !AsyncResult.isInitial(result) && !result.waiting),
+              ),
+            ),
+          ),
+          Effect.provideContext(context),
+        );
       return ({ projectId, environmentId, track, untrack }) =>
         api
           .updateProject({
@@ -166,6 +183,7 @@ class SaveFolder extends Command.Service<SaveFolder>()("settingsData/SaveFolder"
             ...(untrack !== null ? { untrackFolders: [untrack] } : {}),
           })
           .pipe(
+            Effect.tap(() => (track === null ? Effect.void : refreshedList(projectId))),
             Effect.match({
               onSuccess: () =>
                 DataProjectRepositoriesMessage.SucceededSaveFolder({ closeDialog: track !== null }),
@@ -376,7 +394,7 @@ export const DataProjectRepositories = Html.component({
     Component.provide(ListFolders.layer),
     Component.provide(ScanFolders.layer),
     Component.provide(BrowseFolders.layer),
-    Component.provide(SaveFolder.layer),
+    Component.provide(SaveFolder.layer.pipe(Layer.provide(ListFolders.layer))),
   );
 
 type H = Html.H<DataProjectRepositoriesMessage>;

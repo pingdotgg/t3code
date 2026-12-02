@@ -646,6 +646,7 @@ const WorkflowsViewBase = Html.component({
             ? NativeSelect(h, {
                 label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
                 size: "sm",
+                width: "w-auto max-w-72",
                 value: h.props.environmentId,
                 options: (h.props.environments ?? []).map((environment) => ({
                   value: environment.environmentId,

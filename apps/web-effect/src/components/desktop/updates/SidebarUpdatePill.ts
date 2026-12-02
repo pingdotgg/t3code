@@ -267,11 +267,18 @@ function everythingOf(model: PillModel, m: M) {
     appVersion: APP_VERSION ?? state?.currentVersion ?? "",
     m,
   });
+  const runsEverything = plan.hasUpdates && state?.status !== "downloading";
   return {
     action,
     localUpdateVersion,
     plan,
-    runsEverything: plan.hasUpdates && state?.status !== "downloading",
+    runsEverything,
+    // A local update alone still confirms through the dialog when it would leave servers behind.
+    confirmsEverything:
+      runsEverything ||
+      (localUpdateVersion !== null &&
+        state?.status !== "downloading" &&
+        plan.rows.some((row) => row.skipped !== null)),
   };
 }
 
@@ -489,7 +496,7 @@ export const SidebarUpdatePill = Html.component({
         if (pending || $.model.run !== null) return $.model;
         const locale = $.reads.i18n.locale;
         const everything = everythingOf($.model, messagesFor(locale));
-        if (everything.runsEverything) {
+        if (everything.confirmsEverything) {
           // Machines that still cache an older latest version add their rows while it is open.
           return $.evolve({ confirming: true, checkingProviders: true, running: null })
             .run(

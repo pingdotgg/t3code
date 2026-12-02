@@ -16,7 +16,7 @@ import {
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -1418,7 +1418,10 @@ const ThreadViewBase = Html.component({
           RenameThread.make({ threadId: $.props.threadId, title: nextTitle }),
         );
       },
-      CancelledRename: ($) => $.evolve({ isRenamingTitle: false }),
+      CancelledRename: ($) =>
+        $.evolve({ isRenamingTitle: false }).run(
+          HtmlCommand.focus(TitleButton, () => Component.noop, { preventScroll: true }),
+        ),
       PressedToggleDiffPanel: ($) => $.emit(ThreadViewEvents.RequestedToggleDiffPanel()),
       RequestedFloatPreview: ($, { tabId }) =>
         $.evolve({ floatingPreviewTabId: tabId }).emit(ThreadViewEvents.RequestedToggleDiffPanel()),
@@ -2645,6 +2648,8 @@ function renderQueuedMessages(h: H, m: M, model: ThreadViewModel, meta: ThreadMe
 }
 
 const THREAD_ACTIONS_MENU = "thread-actions";
+/** The header's thread title; cancelling a rename returns focus to it, as apps/web. */
+const TitleButton = Html.ref("ThreadTitleButton", "button");
 
 /** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
 function renderHeader(
@@ -2791,6 +2796,7 @@ function renderHeader(
                   : isElectron
                     ? // apps/web's desktop thread menu is the OS one, from a press or a right-click.
                       h.button
+                        .ref(TitleButton)
                         .attr("type", "button")
                         .attr("aria-label", m(msg`Thread actions for ${{ title: options.title }}`))
                         .attr("title", options.title)
@@ -2829,6 +2835,7 @@ function renderHeader(
                           h.div.class("contents").children(
                             menu
                               .trigger({ element: h.button })
+                              .ref(TitleButton)
                               .attr(
                                 "aria-label",
                                 m(msg`Thread actions for ${{ title: options.title }}`),

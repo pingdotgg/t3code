@@ -1,6 +1,7 @@
 import { Command, Component, Query, Subscription, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   EDITORS,
   EditorId,
@@ -448,17 +449,6 @@ function projectScripts(model: Model, props: typeof ThreadDetailsCardProps.Type)
   });
 }
 
-/** What the Changes totals read; a new value means the branch diff is worth asking again. */
-const statusRevision = (status: VcsStatusResult) =>
-  JSON.stringify([
-    status.refName,
-    status.workingTree.insertions,
-    status.workingTree.deletions,
-    status.branchChanges?.baseRef,
-    status.branchChanges?.insertions,
-    status.branchChanges?.deletions,
-  ]);
-
 const QUICK_ACTION_ICONS: Record<GitQuickActionIcon, IconNode> = {
   commit: GitCommitHorizontal,
   push: CloudUpload,
@@ -506,7 +496,8 @@ export const ThreadDetailsCard = Html.component({
     update: {
       ReceivedStatus: ($, { status }) => {
         const changed =
-          $.model.status === null || statusRevision($.model.status) !== statusRevision(status);
+          $.model.status === null ||
+          branchChangesStatusRevision($.model.status) !== branchChangesStatusRevision(status);
         const step = $.evolve({ status, statusFailed: false });
         return changed && status.isRepo
           ? step.run(LoadBranchChanges.make({ cwd: $.props.cwd, threadId: $.props.threadId }))

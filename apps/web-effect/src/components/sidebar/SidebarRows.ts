@@ -195,13 +195,15 @@ export function StatusIcon(h: H, icon: TopStatusIcon, size = 16) {
   return LucideIcon(h, node, { size });
 }
 
-function RenameField(h: H, ctx: RowContext, title: string) {
+function RenameField(h: H, ctx: RowContext, title: string, variant: "card" | "slim") {
   return h.input
     .ref(RenameInput)
     .attr("aria-label", ctx.m(msg("Thread title")))
     .attr("dir", "auto")
     .class(
-      "-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-[13px] font-medium text-foreground outline-none ring-1 ring-inset ring-border focus:ring-foreground",
+      "min-w-0 flex-1 rounded-sm bg-card px-1 text-[13px] font-medium text-foreground outline-none ring-1 ring-inset ring-border focus:ring-foreground",
+      // As apps/web: only the padded slim row lets the frame bleed past the title.
+      variant === "card" ? "" : "-mx-1",
     )
     .value(title)
     .on("input", ({ value }) => SidebarMessage.UpdatedRenameTitle({ value }))
@@ -651,7 +653,7 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
               .class("mt-1 flex min-w-0 items-center gap-1.5")
               .children(
                 state.isRenaming && ctx.model.renaming
-                  ? RenameField(h, ctx, ctx.model.renaming.title)
+                  ? RenameField(h, ctx, ctx.model.renaming.title, "card")
                   : TitleLink(
                       h,
                       ctx,
@@ -782,7 +784,7 @@ export function SlimRow(
                   .children(ProjectBadge(h, state.avatar)),
             state.hasDraft && DraftIndicator(h, ctx),
             state.isRenaming && ctx.model.renaming
-              ? RenameField(h, ctx, ctx.model.renaming.title)
+              ? RenameField(h, ctx, ctx.model.renaming.title, "slim")
               : TitleLink(
                   h,
                   ctx,
