@@ -103,6 +103,12 @@ import { useSelectedThreadRequests } from "../../state/use-selected-thread-reque
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
+import {
+  captureComposerDraftInsertion,
+  getComposerDraftSnapshot,
+  insertComposerDraftText,
+} from "../../state/use-composer-drafts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveMergeBackTargetThreadId } from "@t3tools/client-runtime/state/thread-relationships";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
@@ -130,6 +136,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { ThreadCanvasPane } from "./ThreadCanvasPane";
 import { resumeThread } from "./resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -192,6 +199,7 @@ type ThreadRouteScreenRouteProps = StaticScreenProps<{
   readonly threadId?: string;
   readonly draft?: NewTaskDraftRouteParams;
   readonly inspector?: ThreadInspectorTarget;
+  readonly canvasRequestId?: string;
   readonly prompt?: string | string[];
 }>;
 
@@ -738,8 +746,10 @@ function ThreadRouteContent(
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
+  const canvasRequestId = props.inspectorPresentation ? undefined : params.canvasRequestId;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
+    if (canvasRequestId) return "canvas";
     const mode =
       props.renderInspector === undefined
         ? chosenInspectorMode === "route"
@@ -750,11 +760,11 @@ function ThreadRouteContent(
           : chosenInspectorMode;
     return mode === "files" && selectedThreadCwd === null ? null : mode;
   })();
-  const revealPreview = useEffectEvent(() => showInspector());
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the workspace navigator's inspector pane when route params bring a preview target
+  const revealInspector = useEffectEvent(() => showInspector());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the workspace navigator's inspector when the route requests a pane
   useEffect(() => {
-    if (previewTarget) revealPreview();
-  }, [previewTarget]);
+    if (previewTarget || canvasRequestId) revealInspector();
+  }, [previewTarget, canvasRequestId]);
   const routeEnvironmentRuntime = useRemoteEnvironmentRuntime(environmentId);
   const routeConnectionState =
     routeEnvironmentRuntime?.connectionState ?? (environmentId ? "available" : connectionState);
@@ -828,7 +838,7 @@ function ThreadRouteContent(
   const gitActionProgress = useGitActionProgress(gitActionProgressTarget, gitActionThreadRef);
 
   const handleOpenGitInspector = () => {
-    navigation.setParams({ inspector: undefined });
+    navigation.setParams({ inspector: undefined, canvasRequestId: undefined });
     setChosenInspectorMode("git");
     showInspector();
   };
@@ -836,9 +846,12 @@ function ThreadRouteContent(
     if (selectedThread === null || selectedThreadCwd === null) {
       return;
     }
-    navigation.setParams({ inspector: undefined });
+    navigation.setParams({ inspector: undefined, canvasRequestId: undefined });
     setChosenInspectorMode(props.renderInspector === undefined ? "files" : "route");
     showInspector();
+  };
+  const handleOpenCanvasInspector = () => {
+    navigation.setParams({ inspector: undefined, canvasRequestId: uuidv4() });
   };
   const handleSelectInspectorFile = (path: string) => {
     if (selectedThread === null) {
@@ -875,6 +888,36 @@ function ThreadRouteContent(
         )}
       </InspectorSheetContext.Consumer>
     ) : null;
+  const canvasDraftKey = composer.composerDraftKey;
+  const addCanvasFileToChat =
+    canOperateThread &&
+    canvasDraftKey !== null &&
+    composer.queuedRunEdit === null &&
+    requests.activePendingUserInput === null &&
+    selectedThread !== null &&
+    !isProviderNativeSubagentThread(selectedThread.source)
+      ? (path: string) => {
+          const { text } = getComposerDraftSnapshot(canvasDraftKey);
+          const end = { start: text.length, end: text.length };
+          const target = captureComposerDraftInsertion(canvasDraftKey, end);
+          const boundary = text.length > 0 && !/\s$/.test(text) ? " " : "";
+          insertComposerDraftText(
+            canvasDraftKey,
+            `${boundary}${serializeComposerFileLink(path)} `,
+            target,
+          );
+        }
+      : undefined;
+  const renderCanvasInspector = () =>
+    selectedThread !== null && inspectorMode === "canvas" ? (
+      <ThreadCanvasPane
+        key={JSON.stringify([selectedThread.environmentId, selectedThread.id, selectedThreadCwd])}
+        threadRef={scopeThreadRef(selectedThread.environmentId, selectedThread.id)}
+        cwd={selectedThreadCwd}
+        onOpenFile={handleSelectInspectorFile}
+        onAddToChat={addCanvasFileToChat}
+      />
+    ) : null;
   const renderPreviewInspector = () =>
     previewTarget ? (
       <ThreadInspectorPreviewWhileVisible
@@ -910,6 +953,7 @@ function ThreadRouteContent(
                 ]
               : []),
             { key: "files", render: renderFilesInspector, prewarm: true },
+            { key: "canvas", render: renderCanvasInspector },
             { key: "git", render: renderGitInspector, prewarm: true },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
@@ -1336,6 +1380,7 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              onOpenCanvasInspector={handleOpenCanvasInspector}
               onReturnToThread={props.onReturnToThread}
             />
           )

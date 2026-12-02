@@ -22204,6 +22204,94 @@
     }
   ],
   "b30e4bab74bac872": "Este cambio no tiene archivos que recorrer.",
+  "da2c47db1e4dca11": "Abrir lienzo",
+  "f7eea56296dfe732": "Lienzo",
+  "8e5457eca011fee8": "Este hilo no tiene carpeta de trabajo.",
+  "4093359001a2d894": "No se pudo cargar el lienzo.",
+  "359d47e84a214456": [
+    "Se muestran los primeros ",
+    ["limit"],
+    " marcos. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se oculta ", ["count"], " marco."],
+        "other": ["Se ocultan ", ["count"], " marcos."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Todavía no hay lienzo",
+  "60f47901b0a7e17b": [["file"], " no es válido. Los marcos usan la disposición predeterminada."],
+  "cd4fd186e047f0fa": [
+    ["file"],
+    " es demasiado grande. Los marcos usan la disposición predeterminada."
+  ],
+  "10bd254733b1e345": [
+    "No se pudo leer ",
+    ["file"],
+    ". Los marcos usan la disposición predeterminada."
+  ],
+  "c72db2ce9bf72089": "Contraer aviso del lienzo",
+  "09e745e1fa2f7dcb": "Expandir aviso del lienzo",
+  "2fe00e341924b384": "Restablecer el zoom al 100 %",
+  "66436aef354487bb": "Ajustar todos los marcos",
+  "facd03f2be596a6e": ["Abrir ", ["name"], " en una pestaña de archivo"],
+  "ce0014ffb61ece75": "Cargando el lienzo…",
+  "c8dc50fabbe7c433": [
+    "Pídele al agente que diseñe algo. Un lienzo es un tablero de archivos HTML en la carpeta ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " de la carpeta de trabajo de este hilo."
+  ],
+  "e15212643abd0471": "Paper en la nube",
+  "f929ee138c19fad5": "Activado",
+  "9d1a71fbf7496f32": "Desactivado",
+  "a471b8ee6314bb17": "Configurado por ti",
+  "9b84f85fc088b44e": [
+    "Conéctate desde ",
+    ["environment"],
+    " al servicio de Paper en la nube. Paper Desktop puede permanecer cerrado."
+  ],
+  "33c80c8b9b190821": "Inicia un hilo y pide al agente que use Paper. Inicia sesión desde el hilo cuando se te solicite.",
+  "0a29cfca4cfbdfed": ["Inicia un hilo y pide al agente que use ", ["app"], "."],
+  "42a22305e11bbc3e": "Herramientas de diseño",
+  "538d8a4caf440163": "Selecciona un entorno conectado.",
+  "f85b8bd1ffe3aba9": "Esta conexión no tiene permiso para gestionar herramientas de diseño.",
+  "c6d7d8bcb7550bc3": "No se pudo guardar esta herramienta de diseño.",
+  "d40042b8be0b2773": ["Activar ", ["tool"]],
+  "e6abb9f823a8b861": ["Quitar ", ["tool"]],
+  "f94b6a64bf78e281": ["Añadir ", ["tool"]],
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen configura los agentes de programación compatibles.",
+  "c90748f47373611b": [
+    "Mantén ",
+    ["app"],
+    " abierto con un archivo de diseño en el equipo de ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Abre ",
+    ["menu"],
+    " en Pen en el equipo de ",
+    ["environment"],
+    " y activa tu agente."
+  ],
+  "b06e39c3ba8d2474": [
+    "Con un archivo ",
+    ["extension"],
+    " abierto en Pen, inicia un hilo en ",
+    ["environment"],
+    " y pídele al agente que use Pen."
+  ],
+  "06d3ece653f15dc6": "Documentación",
+  "e41a51bf1326389e": "Leyó el lienzo de diseño",
+  "2070f7c9787daace": "Intentó leer el lienzo de diseño",
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",

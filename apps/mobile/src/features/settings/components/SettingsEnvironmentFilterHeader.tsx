@@ -1,18 +1,21 @@
 import { useGT, plural, part } from "gt-react-native";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
 
 import type { AppBarMenu } from "../../../components/ui/AppBar.types";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../../components/EnvironmentMachineSymbol";
 import { useSettingsEnvironmentFilter } from "../settings-environment-filter";
 
 /** The settings scope filter, as an `AppBar` menu. */
-export function useSettingsEnvironmentMenu(): AppBarMenu {
+export function useSettingsEnvironmentMenu(options?: {
+  readonly singleEnvironment: EnvironmentId | null;
+}): AppBarMenu {
   const gt = useGT();
   const {
     availableTargets,
     selectedTargets,
     selectedIds,
     selectAll,
+    selectEnvironment,
     toggleEnvironment,
     selectableProjectGroups,
     selectedProjectKey,
@@ -27,8 +30,10 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
     items: [
       {
         id: "environments",
-        title:
-          selectedIds === null
+        title: options
+          ? (availableTargets.find((entry) => entry.environmentId === options.singleEnvironment)
+              ?.label ?? gt`Environment`)
+          : selectedIds === null
             ? gt`All environments`
             : gt`${plural(
                 { count: selectedTargets.length },
@@ -38,19 +43,25 @@ export function useSettingsEnvironmentMenu(): AppBarMenu {
                 },
               )}`,
         items: [
-          {
-            id: "all",
-            title: gt`All connected environments`,
-            selected: selectedIds === null,
-            onPress: selectAll,
-          },
+          ...(options
+            ? []
+            : [
+                {
+                  id: "all",
+                  title: gt`All connected environments`,
+                  selected: selectedIds === null,
+                  onPress: selectAll,
+                },
+              ]),
           ...availableTargets.map((entry) => ({
             id: `environment:${entry.environmentId}`,
             title: entry.label,
             icon: ENVIRONMENT_MACHINE_SYMBOLS[resolveEnvironmentMachineKind(entry.serverConfig)],
             subtitle: entry.displayUrl ?? undefined,
-            selected: selectedIds === null || selectedIds.has(entry.environmentId),
-            onPress: () => toggleEnvironment(entry.environmentId),
+            selected: options
+              ? entry.environmentId === options.singleEnvironment
+              : selectedIds === null || selectedIds.has(entry.environmentId),
+            onPress: () => (options ? selectEnvironment : toggleEnvironment)(entry.environmentId),
           })),
         ],
       },

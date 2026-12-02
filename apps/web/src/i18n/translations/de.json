@@ -22272,6 +22272,90 @@
     }
   ],
   "b30e4bab74bac872": "Diese Änderung hat keine Dateien für eine Tour.",
+  "da2c47db1e4dca11": "Leinwand öffnen",
+  "f7eea56296dfe732": "Leinwand",
+  "8e5457eca011fee8": "Dieser Thread hat keinen Arbeitsordner.",
+  "4093359001a2d894": "Die Leinwand konnte nicht geladen werden.",
+  "359d47e84a214456": [
+    "Die ersten ",
+    ["limit"],
+    " Frames werden angezeigt. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Frame ist ausgeblendet."],
+        "other": [["count"], " Frames sind ausgeblendet."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Noch keine Leinwand",
+  "60f47901b0a7e17b": [["file"], " ist ungültig. Die Frames verwenden das Standardlayout."],
+  "cd4fd186e047f0fa": [["file"], " ist zu groß. Die Frames verwenden das Standardlayout."],
+  "10bd254733b1e345": [
+    ["file"],
+    " konnte nicht gelesen werden. Die Frames verwenden das Standardlayout."
+  ],
+  "c72db2ce9bf72089": "Leinwandwarnung einklappen",
+  "09e745e1fa2f7dcb": "Leinwandwarnung ausklappen",
+  "2fe00e341924b384": "Zoom auf 100 % zurücksetzen",
+  "66436aef354487bb": "Alle Frames einpassen",
+  "facd03f2be596a6e": [["name"], " in einem Datei-Tab öffnen"],
+  "ce0014ffb61ece75": "Leinwand wird geladen…",
+  "c8dc50fabbe7c433": [
+    "Bitte den Agenten, etwas zu entwerfen. Eine Leinwand besteht aus HTML-Dateien im Ordner ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " im Arbeitsordner dieses Threads."
+  ],
+  "e15212643abd0471": "Paper (Cloud)",
+  "f929ee138c19fad5": "An",
+  "9d1a71fbf7496f32": "Aus",
+  "a471b8ee6314bb17": "Von dir konfiguriert",
+  "9b84f85fc088b44e": [
+    "Verbinde dich von ",
+    ["environment"],
+    " aus mit dem Cloud-Dienst von Paper. Paper Desktop kann geschlossen bleiben."
+  ],
+  "33c80c8b9b190821": "Starte einen Thread und bitte den Agenten, Paper zu verwenden. Melde dich im Thread an, wenn du dazu aufgefordert wirst.",
+  "0a29cfca4cfbdfed": ["Starte einen Thread und bitte den Agenten, ", ["app"], " zu verwenden."],
+  "42a22305e11bbc3e": "Designwerkzeuge",
+  "538d8a4caf440163": "Wähle eine verbundene Umgebung aus.",
+  "f85b8bd1ffe3aba9": "Diese Verbindung darf keine Designwerkzeuge verwalten.",
+  "c6d7d8bcb7550bc3": "Dieses Designwerkzeug konnte nicht gespeichert werden.",
+  "d40042b8be0b2773": [["tool"], " aktivieren"],
+  "e6abb9f823a8b861": [["tool"], " entfernen"],
+  "f94b6a64bf78e281": [["tool"], " hinzufügen"],
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen richtet unterstützte Coding-Agenten ein.",
+  "c90748f47373611b": [
+    "Lass ",
+    ["app"],
+    " auf dem Rechner für ",
+    ["environment"],
+    " mit einer Designdatei geöffnet."
+  ],
+  "b288d918e1bb9b9a": [
+    "Öffne in Pen auf dem Rechner für ",
+    ["environment"],
+    " das Menü ",
+    ["menu"],
+    " und aktiviere deinen Agenten."
+  ],
+  "b06e39c3ba8d2474": [
+    "Lass eine ",
+    ["extension"],
+    "-Datei in Pen geöffnet, starte einen Thread in ",
+    ["environment"],
+    " und bitte den Agenten, Pen zu verwenden."
+  ],
+  "06d3ece653f15dc6": "Doku",
+  "e41a51bf1326389e": "Design-Leinwand gelesen",
+  "2070f7c9787daace": "Versucht, die Design-Leinwand zu lesen",
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",

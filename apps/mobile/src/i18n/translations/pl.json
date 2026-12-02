@@ -13404,6 +13404,80 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Otwórz płótno",
+  "8e5457eca011fee8": "Ten wątek nie ma folderu roboczego.",
+  "568a574829679d11": "Wczytywanie płótna…",
+  "4093359001a2d894": "Nie udało się wczytać płótna.",
+  "359d47e84a214456": [
+    "Wyświetlono pierwsze ",
+    ["limit"],
+    " ramek. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ukryto ", ["count"], " ramkę."],
+        "few": ["Ukryto ", ["count"], " ramki."],
+        "many": ["Ukryto ", ["count"], " ramek."],
+        "other": ["Ukryto ", ["count"], " ramki."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Nie ma jeszcze płótna",
+  "78e4674350806e25": [
+    "Poproś agenta o zaprojektowanie czegoś. Płótno to tablica plików HTML z katalogu ",
+    ["folder"],
+    " w folderze roboczym tego wątku."
+  ],
+  "f7eea56296dfe732": "Płótno",
+  "e78d00b80f81730e": "Odśwież płótno",
+  "60f47901b0a7e17b": ["Plik ", ["file"], " jest nieprawidłowy. Ramki mają domyślny układ."],
+  "cd4fd186e047f0fa": ["Plik ", ["file"], " jest za duży. Ramki mają domyślny układ."],
+  "10bd254733b1e345": ["Nie udało się odczytać pliku ", ["file"], ". Ramki mają domyślny układ."],
+  "ef170ae189520528": "Nie udało się wczytać podglądu pliku.",
+  "bad706cb42c1a0c5": "Zamknij płótno",
+  "e15212643abd0471": "Paper w chmurze",
+  "3f8d665962f5a2a4": "Nie dodano",
+  "f929ee138c19fad5": "Wł.",
+  "9d1a71fbf7496f32": "Wył.",
+  "a471b8ee6314bb17": "Skonfigurowane przez Ciebie",
+  "9b84f85fc088b44e": [
+    "Połącz się ze środowiska ",
+    ["environment"],
+    " z usługą Paper w chmurze. Paper Desktop może pozostać zamknięty."
+  ],
+  "33c80c8b9b190821": "Rozpocznij wątek i poproś agenta o użycie Paper. Gdy pojawi się monit, zaloguj się z poziomu wątku.",
+  "0a29cfca4cfbdfed": ["Rozpocznij wątek i poproś agenta o użycie aplikacji ", ["app"], "."],
+  "42a22305e11bbc3e": "Narzędzia projektowe",
+  "538d8a4caf440163": "Wybierz połączone środowisko.",
+  "f85b8bd1ffe3aba9": "To połączenie nie ma uprawnień do zarządzania narzędziami projektowymi.",
+  "c6d7d8bcb7550bc3": "Nie udało się zapisać tego narzędzia projektowego.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen konfiguruje obsługiwanych agentów programistycznych.",
+  "c90748f47373611b": [
+    "Zostaw otwarty plik projektu w ",
+    ["app"],
+    " na komputerze środowiska ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Na komputerze środowiska ",
+    ["environment"],
+    " otwórz w Pen menu ",
+    ["menu"],
+    " i włącz swojego agenta."
+  ],
+  "b06e39c3ba8d2474": [
+    "Otwórz plik ",
+    ["extension"],
+    " w Pen, rozpocznij wątek w środowisku ",
+    ["environment"],
+    " i poproś agenta o użycie Pen."
+  ],
+  "e41a51bf1326389e": "Odczytano płótno projektu",
+  "2070f7c9787daace": "Próbowano odczytać płótno projektu",
   "842ced6f4ffb6e4f": [
     [
       "count",

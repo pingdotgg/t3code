@@ -206,6 +206,27 @@ describe("command permissions", () => {
     }),
   );
 
+  it.effect("requires provider management to change an environment MCP server", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const update = createCommandPermissions(runtime, WS_METHODS.serverUpdateSettings);
+      const input = { patch: { mcpServers: { "paper-hosted": null } } };
+      const hold = (scope: typeof AuthProvidersManageScope | typeof AuthSettingsWriteScope) =>
+        registry.set(
+          sessions(env),
+          AsyncResult.success({ ...grant(false), scopes: [scope], permissions: [scope] }),
+        );
+      hold(AuthSettingsWriteScope);
+      expect(registry.get(update.permissionAtom(env, input))).toBe(false);
+      expect((yield* update.authorize(registry, env, input).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
+      hold(AuthProvidersManageScope);
+      expect(registry.get(update.permissionAtom(env, input))).toBe(true);
+      yield* update.authorize(registry, env, input);
+    }),
+  );
+
   it.effect("requires the destination settings grant to connect or bind an issue tracker", () =>
     Effect.scoped(
       Effect.gen(function* () {

@@ -191,6 +191,10 @@
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
     },
+    "./canvas": {
+      "types": "./src/canvas.ts",
+      "import": "./src/canvas.ts"
+    },
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"

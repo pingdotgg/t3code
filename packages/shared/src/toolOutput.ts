@@ -5,7 +5,7 @@ import {
 import * as Predicate from "effect/Predicate";
 
 import {
-  HTML_RENDER_TOOL_NAME,
+  isHtmlRenderPublisher,
   readHtmlRenderReference,
   type HtmlRenderReference,
 } from "./htmlRender.ts";
@@ -267,7 +267,7 @@ export function htmlRenderFromToolItem(item: {
 }): HtmlRenderReference | undefined {
   if (
     item.toolName !== OPENCODE_CODE_MODE_TOOL_NAME &&
-    resolveT3McpToolId(item.toolName) !== HTML_RENDER_TOOL_NAME
+    !isHtmlRenderPublisher(resolveT3McpToolId(item.toolName))
   ) {
     return undefined;
   }

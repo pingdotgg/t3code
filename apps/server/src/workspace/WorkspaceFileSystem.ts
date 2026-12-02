@@ -29,7 +29,7 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
-const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+export const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 
 // NTFS reaches .git through trailing dots/spaces, stream suffixes and GIT~1; compare uppercased names.
 const isGitMetadataName = (segment: string) => {

@@ -105,6 +105,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   usage: "chart.bar.xaxis",
   archive: "archivebox",
   files: "doc.text",
+  canvas: "square.grid.2x2",
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
@@ -421,6 +422,17 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      actions.push({
+        key: "canvas",
+        kind: "action",
+        title: gt`Open canvas`,
+        searchTerms: ["design", "board", "frames"],
+        run: () =>
+          selectDetail({
+            name: "Thread",
+            params: { ...activeThreadRef, canvasRequestId: uuidv4() },
+          }),
+      });
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",

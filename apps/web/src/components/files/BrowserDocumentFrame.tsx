@@ -29,6 +29,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import {
   lazy,
+  type ComponentProps,
   type ReactNode,
   Suspense,
   useEffect,
@@ -155,6 +156,7 @@ export function BrowserDocumentFrame(props: {
   readonly title: string;
   readonly pdf: boolean;
   readonly htmlRender?: boolean;
+  readonly staticPreview?: boolean;
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
@@ -181,12 +183,36 @@ export function BrowserDocumentFrame(props: {
       threadRef={props.threadRef}
       className="min-h-0 flex-1"
     />
+  ) : props.staticPreview ? (
+    <div className="pointer-events-none relative min-h-0 flex-1" inert>
+      <SandboxedFileFrame key={key} src={props.src} title={props.title} staticPreview />
+    </div>
   ) : (
     <FileDocument
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
       title={props.title}
+    />
+  );
+}
+
+function SandboxedFileFrame({
+  staticPreview,
+  ...props
+}: Pick<ComponentProps<"iframe">, "ref" | "src" | "title" | "inert" | "aria-hidden" | "onLoad"> & {
+  readonly staticPreview?: boolean;
+}) {
+  return (
+    <iframe
+      {...props}
+      className="absolute inset-0 size-full border-0"
+      style={{ backgroundColor: "Canvas" }}
+      sandbox={
+        staticPreview
+          ? "allow-scripts allow-forms"
+          : "allow-scripts allow-forms allow-popups allow-downloads"
+      }
     />
   );
 }
@@ -267,14 +293,11 @@ function FileDocument(props: {
     <div className="relative min-h-0 flex-1">
       {[next, frames.shown].map((revision) =>
         revision === null ? null : (
-          <iframe
+          <SandboxedFileFrame
             key={revision.key}
             ref={revision === next ? nextFrame : shownFrame}
             src={revision.src}
             title={props.title}
-            className="absolute inset-0 size-full border-0"
-            style={{ backgroundColor: "Canvas" }}
-            sandbox="allow-scripts allow-forms allow-popups allow-downloads"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={

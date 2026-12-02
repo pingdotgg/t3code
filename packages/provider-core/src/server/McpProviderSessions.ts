@@ -26,6 +26,7 @@ const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
 const KEPT_HTML_END_LENGTH = 8_000;
 
 interface KeptHtmlRender {
+  readonly canvas: CanvasPublishInput | undefined;
   readonly path: string | undefined;
   readonly title: string;
   readonly height: number;
@@ -33,6 +34,11 @@ interface KeptHtmlRender {
   readonly htmlHash: string;
   readonly htmlEnd: string;
   readonly reference: HtmlRenderReference;
+}
+
+export interface CanvasPublishInput {
+  readonly frame: string;
+  readonly title?: string | undefined;
 }
 
 interface KeptToolResult {
@@ -80,6 +86,7 @@ export class McpProviderSessions extends Context.Service<
       input: {
         readonly html: string;
         readonly path?: string | undefined;
+        readonly canvas?: CanvasPublishInput | undefined;
         readonly title: string;
         readonly height: number;
       },
@@ -155,6 +162,7 @@ export class McpProviderSessions extends Context.Service<
 >()("@t3tools/provider-core/server/McpProviderSessions") {}
 
 interface PageInput {
+  readonly frame?: unknown;
   readonly html?: unknown;
   readonly path?: unknown;
   readonly title?: unknown;
@@ -162,11 +170,20 @@ interface PageInput {
 }
 
 const matchingPageIndex = (kept: ReadonlyArray<KeptHtmlRender>, input: PageInput): number => {
+  if (typeof input.frame === "string") {
+    return kept.findIndex(
+      ({ canvas }) =>
+        canvas !== undefined &&
+        canvas.frame === input.frame &&
+        (canvas.title ?? null) === (input.title ?? null),
+    );
+  }
   const height =
     typeof input.height === "string" && input.height.trim() !== ""
       ? Number(input.height)
       : input.height;
-  const sameFrame = (page: KeptHtmlRender) => page.title === input.title && page.height === height;
+  const sameFrame = (page: KeptHtmlRender) =>
+    page.canvas === undefined && page.title === input.title && page.height === height;
   const path = input.path;
   // The handler refuses a call with both sources, so it published nothing to recover. Its decoder
   // reads null as an omitted source.
@@ -328,6 +345,7 @@ const make = Effect.gen(function* () {
             [
               ...(current.get(threadId) ?? []),
               {
+                canvas: input.canvas,
                 path: input.path,
                 title: input.title,
                 height: input.height,

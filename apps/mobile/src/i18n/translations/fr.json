@@ -12419,6 +12419,85 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Ouvrir le canevas",
+  "8e5457eca011fee8": "Cette discussion n’a pas de dossier de travail.",
+  "568a574829679d11": "Chargement du canevas…",
+  "4093359001a2d894": "Impossible de charger le canevas.",
+  "359d47e84a214456": [
+    "Les ",
+    ["limit"],
+    " premiers cadres sont affichés. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " cadre est masqué."],
+        "other": [["count"], " cadres sont masqués."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Aucun canevas pour le moment",
+  "78e4674350806e25": [
+    "Demandez à l’agent de concevoir quelque chose. Un canevas est un tableau de fichiers HTML dans le dossier ",
+    ["folder"],
+    " du dossier de travail de ce fil."
+  ],
+  "f7eea56296dfe732": "Canevas",
+  "e78d00b80f81730e": "Actualiser le canevas",
+  "60f47901b0a7e17b": [["file"], " est invalide. Les cadres utilisent la disposition par défaut."],
+  "cd4fd186e047f0fa": [
+    ["file"],
+    " est trop volumineux. Les cadres utilisent la disposition par défaut."
+  ],
+  "10bd254733b1e345": [
+    "Impossible de lire ",
+    ["file"],
+    ". Les cadres utilisent la disposition par défaut."
+  ],
+  "ef170ae189520528": "Impossible de charger l’aperçu du fichier.",
+  "bad706cb42c1a0c5": "Fermer le canevas",
+  "e15212643abd0471": "Paper hébergé",
+  "3f8d665962f5a2a4": "Non ajouté",
+  "f929ee138c19fad5": "Activé",
+  "9d1a71fbf7496f32": "Désactivé",
+  "a471b8ee6314bb17": "Configuré par vous",
+  "9b84f85fc088b44e": [
+    "Connectez-vous depuis ",
+    ["environment"],
+    " au service hébergé de Paper. Paper Desktop peut rester fermé."
+  ],
+  "33c80c8b9b190821": "Démarrez un fil et demandez à l’agent d’utiliser Paper. Connectez-vous depuis le fil lorsque vous y êtes invité.",
+  "0a29cfca4cfbdfed": ["Démarrez un fil et demandez à l’agent d’utiliser ", ["app"], "."],
+  "42a22305e11bbc3e": "Outils de design",
+  "538d8a4caf440163": "Sélectionnez un environnement connecté.",
+  "f85b8bd1ffe3aba9": "Cette connexion n’a pas l’autorisation de gérer les outils de design.",
+  "c6d7d8bcb7550bc3": "Impossible d’enregistrer cet outil de design.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen configure les agents de programmation compatibles.",
+  "c90748f47373611b": [
+    "Gardez ",
+    ["app"],
+    " ouvert avec un fichier de conception sur la machine de ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Sur la machine de ",
+    ["environment"],
+    ", ouvrez ",
+    ["menu"],
+    " dans Pen et activez votre agent."
+  ],
+  "b06e39c3ba8d2474": [
+    "Avec un fichier ",
+    ["extension"],
+    " ouvert dans Pen, démarrez un fil dans ",
+    ["environment"],
+    " et demandez à l’agent d’utiliser Pen."
+  ],
+  "e41a51bf1326389e": "Canevas de design lu",
+  "2070f7c9787daace": "Tentative de lecture du canevas de design",
   "842ced6f4ffb6e4f": [
     [
       "count",

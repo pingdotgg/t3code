@@ -16,11 +16,21 @@ const INVALID_PAGE_ERRORS = new Set([
   "HtmlRenderViewportHeightError",
 ]);
 
-const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
+export const htmlRenderFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
     code: INVALID_PAGE_ERRORS.has(error._tag) ? "invalid_request" : "orchestration_error",
     message: error.message,
   });
+
+export const htmlPreviewOutput = ({ png, ...preview }: HtmlRender.HtmlPreview) => ({
+  ...preview,
+  screenshot: {
+    mimeType: "image/png" as const,
+    data: png,
+    width: preview.width,
+    height: preview.capturedHeight,
+  },
+});
 
 // The server reads the file for the caller, so only a thread that reads files without asking may
 // pass a path; a supervised thread passes the HTML its provider already let it read.
@@ -54,23 +64,14 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
-      const { png, ...preview } = yield* htmlRender
+      return yield* htmlRender
         .preview({
           ...source,
           threadId: scope.thread?.threadId,
           width: input.width,
           appearance: input.appearance,
         })
-        .pipe(Effect.mapError(toFailure));
-      return {
-        ...preview,
-        screenshot: {
-          mimeType: "image/png" as const,
-          data: png,
-          width: preview.width,
-          height: preview.capturedHeight,
-        },
-      };
+        .pipe(Effect.map(htmlPreviewOutput), Effect.mapError(htmlRenderFailure));
     }),
   ),
   html_render: McpToolAccess.actsAsCaller((input) =>
@@ -81,7 +82,7 @@ const handlers = {
       const source = yield* pageSource(input);
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
-        .pipe(Effect.mapError(toFailure));
+        .pipe(Effect.mapError(htmlRenderFailure));
       return {
         htmlRender: reference,
         message:

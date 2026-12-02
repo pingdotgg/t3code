@@ -12374,6 +12374,86 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Abrir tela de design",
+  "8e5457eca011fee8": "Esta conversa não tem uma pasta de trabalho.",
+  "568a574829679d11": "Carregando a tela de design…",
+  "4093359001a2d894": "Não foi possível carregar a tela de design.",
+  "359d47e84a214456": [
+    "Exibindo os primeiros ",
+    ["limit"],
+    " quadros. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " quadro está oculto."],
+        "other": [["count"], " quadros estão ocultos."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Ainda não há uma tela de design",
+  "78e4674350806e25": [
+    "Peça ao agente para criar um design. Uma tela de design reúne arquivos HTML da pasta ",
+    ["folder"],
+    " na pasta de trabalho desta thread."
+  ],
+  "f7eea56296dfe732": "Tela de design",
+  "e78d00b80f81730e": "Atualizar tela de design",
+  "60f47901b0a7e17b": ["O arquivo ", ["file"], " é inválido. Os quadros usam o layout padrão."],
+  "cd4fd186e047f0fa": [
+    "O arquivo ",
+    ["file"],
+    " é grande demais. Os quadros usam o layout padrão."
+  ],
+  "10bd254733b1e345": [
+    "Não foi possível ler o arquivo ",
+    ["file"],
+    ". Os quadros usam o layout padrão."
+  ],
+  "ef170ae189520528": "Não foi possível carregar a prévia do arquivo.",
+  "bad706cb42c1a0c5": "Fechar tela de design",
+  "e15212643abd0471": "Paper na nuvem",
+  "3f8d665962f5a2a4": "Não adicionado",
+  "f929ee138c19fad5": "Ativado",
+  "9d1a71fbf7496f32": "Desativado",
+  "a471b8ee6314bb17": "Configurado por você",
+  "9b84f85fc088b44e": [
+    "Conecte-se de ",
+    ["environment"],
+    " ao serviço hospedado do Paper. O Paper Desktop pode ficar fechado."
+  ],
+  "33c80c8b9b190821": "Inicie uma conversa e peça ao agente para usar o Paper. Entre na sua conta pela conversa quando solicitado.",
+  "0a29cfca4cfbdfed": ["Inicie uma conversa e peça ao agente para usar ", ["app"], "."],
+  "42a22305e11bbc3e": "Ferramentas de design",
+  "538d8a4caf440163": "Selecione um ambiente conectado.",
+  "f85b8bd1ffe3aba9": "Esta conexão não tem permissão para gerenciar ferramentas de design.",
+  "c6d7d8bcb7550bc3": "Não foi possível salvar esta ferramenta de design.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "O Pen configura os agentes de programação compatíveis.",
+  "c90748f47373611b": [
+    "Mantenha o ",
+    ["app"],
+    " aberto com um arquivo de design na máquina do ambiente ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Na máquina do ambiente ",
+    ["environment"],
+    ", abra ",
+    ["menu"],
+    " no Pen e ative seu agente."
+  ],
+  "b06e39c3ba8d2474": [
+    "Com um arquivo ",
+    ["extension"],
+    " aberto no Pen, inicie uma thread no ambiente ",
+    ["environment"],
+    " e peça ao agente para usar o Pen."
+  ],
+  "e41a51bf1326389e": "Leu a tela de design",
+  "2070f7c9787daace": "Tentou ler a tela de design",
   "842ced6f4ffb6e4f": [
     [
       "count",

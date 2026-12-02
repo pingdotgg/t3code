@@ -9,6 +9,7 @@ import {
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type McpServerConfig,
   type ProviderInstanceId,
   type ServerConfig,
   type ServerConfigStreamEvent,
@@ -1587,6 +1588,22 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduler: configScheduler,
     concurrency: configConcurrency,
   });
+  const updateDesignTool = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:update-design-tool",
+    tag: WS_METHODS.serverUpdateSettings,
+    scheduler: configScheduler,
+    concurrency: configConcurrency,
+    execute: Effect.fn("ServerEnvironment.updateDesignTool")(function* (
+      input: EnvironmentRpcInput<typeof WS_METHODS.serverUpdateSettings> & {
+        readonly name: string;
+        readonly previous: McpServerConfig | null;
+      },
+    ) {
+      const current = yield* request(WS_METHODS.serverGetSettings, {});
+      if (!Equal.equals(current.mcpServers[input.name] ?? null, input.previous)) return current;
+      return yield* requestGuarded(WS_METHODS.serverUpdateSettings, { patch: input.patch });
+    }),
+  });
 
   return {
     configValueAtom,
@@ -1956,6 +1973,7 @@ export function createServerEnvironmentAtoms<R, E>(
       concurrency: configConcurrency,
     }),
     updateSettings,
+    updateDesignTool,
     mutateProviderInstance: updateSettings,
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",

@@ -34,6 +34,7 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  readonly onOpenCanvasInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -59,6 +60,17 @@ export function ThreadHeader(props: {
         },
       ]
     : [];
+  if (props.onOpenCanvasInspector) {
+    const canvasVisible = props.inspectorMode === "canvas" && panes.auxiliaryPaneVisible;
+    actions.push({
+      accessibilityLabel: canvasVisible ? gt`Close canvas` : gt`Open canvas`,
+      icon: "square.grid.2x2",
+      selected: canvasVisible,
+      separateBackground: false,
+      overflowOnly: true,
+      onPress: canvasVisible ? toggleAuxiliaryPane : props.onOpenCanvasInspector,
+    });
+  }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
     actions.push({
       accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,

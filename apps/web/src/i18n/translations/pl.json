@@ -23812,6 +23812,89 @@
     }
   ],
   "b30e4bab74bac872": "Ta zmiana nie ma plików do oprowadzania.",
+  "da2c47db1e4dca11": "Otwórz płótno",
+  "f7eea56296dfe732": "Płótno",
+  "8e5457eca011fee8": "Ten wątek nie ma folderu roboczego.",
+  "4093359001a2d894": "Nie udało się wczytać płótna.",
+  "359d47e84a214456": [
+    "Wyświetlono pierwsze ",
+    ["limit"],
+    " ramek. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ukryto ", ["count"], " ramkę."],
+        "few": ["Ukryto ", ["count"], " ramki."],
+        "many": ["Ukryto ", ["count"], " ramek."],
+        "other": ["Ukryto ", ["count"], " ramki."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Nie ma jeszcze płótna",
+  "60f47901b0a7e17b": ["Plik ", ["file"], " jest nieprawidłowy. Ramki używają domyślnego układu."],
+  "cd4fd186e047f0fa": ["Plik ", ["file"], " jest za duży. Ramki używają domyślnego układu."],
+  "10bd254733b1e345": ["Nie można odczytać pliku ", ["file"], ". Ramki używają domyślnego układu."],
+  "c72db2ce9bf72089": "Zwiń ostrzeżenie płótna",
+  "09e745e1fa2f7dcb": "Rozwiń ostrzeżenie płótna",
+  "2fe00e341924b384": "Przywróć powiększenie do 100%",
+  "66436aef354487bb": "Dopasuj widok do wszystkich ramek",
+  "facd03f2be596a6e": ["Otwórz ", ["name"], " na karcie pliku"],
+  "ce0014ffb61ece75": "Wczytywanie płótna…",
+  "c8dc50fabbe7c433": [
+    "Poproś agenta o zaprojektowanie czegoś. Płótno to tablica plików HTML w folderze ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " w folderze roboczym tego wątku."
+  ],
+  "e15212643abd0471": "Paper w chmurze",
+  "f929ee138c19fad5": "Wł.",
+  "9d1a71fbf7496f32": "Wył.",
+  "a471b8ee6314bb17": "Skonfigurowane przez Ciebie",
+  "9b84f85fc088b44e": [
+    "Połącz się ze środowiska ",
+    ["environment"],
+    " z usługą Paper w chmurze. Paper Desktop może pozostać zamknięty."
+  ],
+  "33c80c8b9b190821": "Rozpocznij wątek i poproś agenta o użycie Paper. Gdy pojawi się monit, zaloguj się z poziomu wątku.",
+  "0a29cfca4cfbdfed": ["Rozpocznij wątek i poproś agenta o użycie aplikacji ", ["app"], "."],
+  "42a22305e11bbc3e": "Narzędzia projektowe",
+  "538d8a4caf440163": "Wybierz połączone środowisko.",
+  "f85b8bd1ffe3aba9": "To połączenie nie ma uprawnień do zarządzania narzędziami projektowymi.",
+  "c6d7d8bcb7550bc3": "Nie udało się zapisać tego narzędzia projektowego.",
+  "d40042b8be0b2773": ["Włącz ", ["tool"]],
+  "e6abb9f823a8b861": ["Usuń ", ["tool"]],
+  "f94b6a64bf78e281": ["Dodaj ", ["tool"]],
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen konfiguruje obsługiwanych agentów programistycznych.",
+  "c90748f47373611b": [
+    "Zostaw otwarty plik projektu w ",
+    ["app"],
+    " na komputerze środowiska ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Na komputerze środowiska ",
+    ["environment"],
+    " otwórz w Pen menu ",
+    ["menu"],
+    " i włącz swojego agenta."
+  ],
+  "b06e39c3ba8d2474": [
+    "Otwórz plik ",
+    ["extension"],
+    " w Pen, rozpocznij wątek w środowisku ",
+    ["environment"],
+    " i poproś agenta o użycie Pen."
+  ],
+  "06d3ece653f15dc6": "Dokumentacja",
+  "e41a51bf1326389e": "Odczytano płótno projektu",
+  "2070f7c9787daace": "Próbowano odczytać płótno projektu",
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",

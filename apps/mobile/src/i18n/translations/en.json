@@ -12174,6 +12174,78 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Open canvas",
+  "8e5457eca011fee8": "This thread has no working folder.",
+  "568a574829679d11": "Loading canvas…",
+  "4093359001a2d894": "Unable to load the canvas.",
+  "359d47e84a214456": [
+    "Showing the first ",
+    ["limit"],
+    " frames. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " frame is hidden."],
+        "other": [["count"], " frames are hidden."]
+      }
+    ]
+  ],
+  "64355e242518f796": "No canvas yet",
+  "78e4674350806e25": [
+    "Ask the agent to design something. A canvas is a board of HTML files in the ",
+    ["folder"],
+    " folder in this thread's working folder."
+  ],
+  "f7eea56296dfe732": "Canvas",
+  "e78d00b80f81730e": "Refresh canvas",
+  "60f47901b0a7e17b": [["file"], " is invalid. Frames use the default layout."],
+  "cd4fd186e047f0fa": [["file"], " is too large. Frames use the default layout."],
+  "10bd254733b1e345": [["file"], " could not be read. Frames use the default layout."],
+  "ef170ae189520528": "Unable to load file preview.",
+  "bad706cb42c1a0c5": "Close canvas",
+  "e15212643abd0471": "Paper hosted",
+  "3f8d665962f5a2a4": "Not added",
+  "f929ee138c19fad5": "On",
+  "9d1a71fbf7496f32": "Off",
+  "a471b8ee6314bb17": "Configured by you",
+  "9b84f85fc088b44e": [
+    "Connect from ",
+    ["environment"],
+    " to Paper’s hosted service. Paper Desktop can stay closed."
+  ],
+  "33c80c8b9b190821": "Start a thread and ask the agent to use Paper. Sign in from the thread when prompted.",
+  "0a29cfca4cfbdfed": ["Start a thread and ask the agent to use ", ["app"], "."],
+  "42a22305e11bbc3e": "Design tools",
+  "538d8a4caf440163": "Select a connected environment.",
+  "f85b8bd1ffe3aba9": "This connection lacks permission to manage design tools.",
+  "c6d7d8bcb7550bc3": "Could not save this design tool.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen sets up supported coding agents.",
+  "c90748f47373611b": [
+    "Keep ",
+    ["app"],
+    " open with a design file on the machine for ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "In Pen on the machine for ",
+    ["environment"],
+    ", open ",
+    ["menu"],
+    " and turn on your agent."
+  ],
+  "b06e39c3ba8d2474": [
+    "With a ",
+    ["extension"],
+    " file open in Pen, start a thread on ",
+    ["environment"],
+    " and ask the agent to use Pen."
+  ],
+  "e41a51bf1326389e": "Read the design canvas",
+  "2070f7c9787daace": "Tried to read the design canvas",
   "842ced6f4ffb6e4f": [
     [
       "count",

@@ -14,6 +14,8 @@ import {
   type EnvironmentId,
   type ClientGuardedRpcTag,
   ORCHESTRATION_V2_WS_METHODS,
+  requiredScopesForServerSettingsPatch,
+  ServerSettingsPatch,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -29,6 +31,19 @@ import { RpcClientError } from "effect/rpc";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+
+const isSettingsUpdate = Schema.is(Schema.toType(Schema.Struct({ patch: ServerSettingsPatch })));
+
+export function environmentRpcRequiredScopes(method: string, input: unknown) {
+  if (
+    method === WS_METHODS.serverUpdateSettings &&
+    isSettingsUpdate(input) &&
+    input.patch.mcpServers !== undefined
+  ) {
+    return requiredScopesForServerSettingsPatch(input.patch);
+  }
+  return clientRpcRequiredScopes(method, input);
+}
 
 export class EnvironmentRpcUnavailableError extends Schema.TaggedError<EnvironmentRpcUnavailableError>()(
   "EnvironmentRpcUnavailableError",
@@ -210,7 +225,7 @@ export class RpcPermissionGuard extends Context.Reference<{
 }>("@t3tools/client-runtime/rpc/RpcPermissionGuard", {
   defaultValue: () => ({
     authorize: (_environmentId, method, input) => {
-      const scope = clientRpcRequiredScopes(method, input)[0];
+      const scope = environmentRpcRequiredScopes(method, input)[0];
       return scope === undefined ? Effect.void : Effect.fail(scopeRequiredError(scope));
     },
   }),
@@ -220,7 +235,7 @@ const authorizeRequest = Effect.fn("EnvironmentRpc.authorize")(function* (
   method: string,
   input: unknown,
 ) {
-  if (clientRpcRequiredScopes(method, input).length === 0) return;
+  if (environmentRpcRequiredScopes(method, input).length === 0) return;
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const guard = yield* RpcPermissionGuard;
   yield* guard.authorize(supervisor.target.environmentId, method, input);

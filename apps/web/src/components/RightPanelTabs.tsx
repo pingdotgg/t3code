@@ -54,6 +54,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  LayoutGrid,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -173,6 +174,7 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddCanvas?: (() => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -243,6 +245,14 @@ const SURFACE_UNAVAILABLE_HINTS = {
   sideChat: msg("Available after the first message."),
 } as const;
 
+const CANVAS_SURFACE_ACTION = {
+  label: msg({ context: "design canvas panel" })`Canvas`,
+  icon: LayoutGrid,
+  shortcut: undefined,
+  available: true,
+  disabledReason: undefined,
+} as const;
+
 type TabContextMenuAction =
   | "open-in-main-view"
   | "rename"
@@ -303,13 +313,13 @@ type SurfaceShortcutEvent = Pick<
   Partial<Pick<KeyboardEvent, "code" | "getModifierState">>;
 
 export function surfaceShortcutActionForKey<
-  const Action extends { available: boolean; shortcut: string },
+  const Action extends { available: boolean; shortcut: string | undefined },
 >(actions: readonly Action[], event: SurfaceShortcutEvent): Action | null {
   if (event.defaultPrevented || event.isComposing) return null;
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
   const key = surfaceShortcutKey(event);
   return (
-    actions.find((action) => action.available && action.shortcut.toLowerCase() === key) ?? null
+    actions.find((action) => action.available && action.shortcut?.toLowerCase() === key) ?? null
   );
 }
 
@@ -329,8 +339,8 @@ function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement })
 
 function SurfaceMenuItem(props: {
   available: boolean;
-  disabledReason?: string;
-  shortcut: string;
+  disabledReason?: string | undefined;
+  shortcut: string | undefined;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -342,7 +352,7 @@ function SurfaceMenuItem(props: {
       aria-keyshortcuts={props.shortcut}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
+      {props.shortcut ? <MenuShortcut>{props.shortcut}</MenuShortcut> : null}
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -357,6 +367,7 @@ function RightPanelEmptyState(props: {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddCanvas?: (() => void) | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -448,6 +459,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
+    ...(props.onAddCanvas ? [{ ...CANVAS_SURFACE_ACTION, onClick: props.onAddCanvas }] : []),
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -534,7 +546,7 @@ function RightPanelEmptyState(props: {
           {actions.map((action) =>
             action.available ? (
               <div
-                key={action.label}
+                key={action.shortcut ?? "canvas"}
                 className="group relative"
                 onMouseEnter={() => setHighlight(availableActions.indexOf(action))}
                 onMouseLeave={() =>
@@ -560,7 +572,7 @@ function RightPanelEmptyState(props: {
                   >
                     {messages(action.label)}
                   </span>
-                  <Kbd>{action.shortcut}</Kbd>
+                  {action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                 </button>
                 {action.label === "Browser" && props.browserProfiles.length > 1 ? (
                   <Menu>
@@ -591,7 +603,7 @@ function RightPanelEmptyState(props: {
               </div>
             ) : (
               <DisabledReasonTooltip
-                key={action.label}
+                key={action.shortcut ?? "canvas"}
                 reason={action.disabledReason}
                 trigger={
                   <div
@@ -601,7 +613,7 @@ function RightPanelEmptyState(props: {
                   >
                     {actionIcon(action, "size-4")}
                     <span className="min-w-0 flex-1 truncate">{messages(action.label)}</span>
-                    <Kbd>{action.shortcut}</Kbd>
+                    {action.shortcut ? <Kbd>{action.shortcut}</Kbd> : null}
                   </div>
                 }
               />
@@ -624,6 +636,8 @@ function surfaceTitle(
       return resolve(msg("Diff"));
     case "files":
       return resolve(msg("Files"));
+    case "canvas":
+      return resolve(CANVAS_SURFACE_ACTION.label);
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -716,6 +730,8 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "canvas":
+      return <LayoutGrid className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1349,6 +1365,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...(props.onAddCanvas ? [{ ...CANVAS_SURFACE_ACTION, onClick: props.onAddCanvas }] : []),
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1762,7 +1779,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       }
                       return (
                         <SurfaceMenuItem
-                          key={action.label}
+                          key={action.shortcut ?? "canvas"}
                           available={action.available}
                           disabledReason={action.disabledReason}
                           shortcut={action.shortcut}
@@ -1848,6 +1865,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            onAddCanvas={props.onAddCanvas}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

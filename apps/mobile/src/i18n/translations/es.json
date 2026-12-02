@@ -12378,6 +12378,85 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Abrir lienzo",
+  "8e5457eca011fee8": "Este hilo no tiene una carpeta de trabajo.",
+  "568a574829679d11": "Cargando lienzo…",
+  "4093359001a2d894": "No se pudo cargar el lienzo.",
+  "359d47e84a214456": [
+    "Se muestran los primeros ",
+    ["limit"],
+    " marcos. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se oculta ", ["count"], " marco."],
+        "other": ["Se ocultan ", ["count"], " marcos."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Aún no hay lienzo",
+  "78e4674350806e25": [
+    "Pídele al agente que diseñe algo. Un lienzo es un tablero de archivos HTML en la carpeta ",
+    ["folder"],
+    " de la carpeta de trabajo de este hilo."
+  ],
+  "f7eea56296dfe732": "Lienzo",
+  "e78d00b80f81730e": "Actualizar lienzo",
+  "60f47901b0a7e17b": [["file"], " no es válido. Los marcos usan la disposición predeterminada."],
+  "cd4fd186e047f0fa": [
+    ["file"],
+    " es demasiado grande. Los marcos usan la disposición predeterminada."
+  ],
+  "10bd254733b1e345": [
+    "No se pudo leer ",
+    ["file"],
+    ". Los marcos usan la disposición predeterminada."
+  ],
+  "ef170ae189520528": "No se pudo cargar la vista previa del archivo.",
+  "bad706cb42c1a0c5": "Cerrar lienzo",
+  "e15212643abd0471": "Paper en la nube",
+  "3f8d665962f5a2a4": "Sin añadir",
+  "f929ee138c19fad5": "Activado",
+  "9d1a71fbf7496f32": "Desactivado",
+  "a471b8ee6314bb17": "Configurado por ti",
+  "9b84f85fc088b44e": [
+    "Conéctate desde ",
+    ["environment"],
+    " al servicio de Paper en la nube. Paper Desktop puede permanecer cerrado."
+  ],
+  "33c80c8b9b190821": "Inicia un hilo y pide al agente que use Paper. Inicia sesión desde el hilo cuando se te solicite.",
+  "0a29cfca4cfbdfed": ["Inicia un hilo y pide al agente que use ", ["app"], "."],
+  "42a22305e11bbc3e": "Herramientas de diseño",
+  "538d8a4caf440163": "Selecciona un entorno conectado.",
+  "f85b8bd1ffe3aba9": "Esta conexión no tiene permiso para gestionar herramientas de diseño.",
+  "c6d7d8bcb7550bc3": "No se pudo guardar esta herramienta de diseño.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen configura los agentes de programación compatibles.",
+  "c90748f47373611b": [
+    "Mantén ",
+    ["app"],
+    " abierto con un archivo de diseño en el equipo de ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Abre ",
+    ["menu"],
+    " en Pen en el equipo de ",
+    ["environment"],
+    " y activa tu agente."
+  ],
+  "b06e39c3ba8d2474": [
+    "Con un archivo ",
+    ["extension"],
+    " abierto en Pen, inicia un hilo en ",
+    ["environment"],
+    " y pídele al agente que use Pen."
+  ],
+  "e41a51bf1326389e": "Leyó el lienzo de diseño",
+  "2070f7c9787daace": "Intentó leer el lienzo de diseño",
   "842ced6f4ffb6e4f": [
     [
       "count",

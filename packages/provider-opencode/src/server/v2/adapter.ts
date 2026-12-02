@@ -75,7 +75,6 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
@@ -1607,8 +1606,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         input: { message: sentMessage },
         output: { sentMessage },
       }));
-      for (const { index, input } of pages) {
-        const pageId = `${nativeId}:${HTML_RENDER_TOOL_NAME}:${index}`;
+      for (const { index, input, toolName } of pages) {
+        const pageId = `${nativeId}:${toolName}:${index}`;
         if (turn.takenPages.has(pageId)) continue;
         turn.takenPages.add(pageId);
         const page = yield* mcpSessions.takeHtmlRender(mcpOwnerThreadId, input);
@@ -1616,8 +1615,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         recoveredItems.push({
           index,
           id: pageId,
-          toolName: `t3-code.${HTML_RENDER_TOOL_NAME}`,
-          input: { title: page.title, height: page.height },
+          toolName: `t3-code.${toolName}`,
+          input: {
+            ...("frame" in input ? { frame: input.frame } : {}),
+            title: page.title,
+            height: page.height,
+          },
           output: { htmlRender: page },
         });
       }

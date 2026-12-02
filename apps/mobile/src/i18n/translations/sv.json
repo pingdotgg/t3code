@@ -12247,6 +12247,78 @@
       "v": "v"
     }
   ],
+  "da2c47db1e4dca11": "Öppna designytan",
+  "8e5457eca011fee8": "Den här tråden har ingen arbetsmapp.",
+  "568a574829679d11": "Läser in designytan…",
+  "4093359001a2d894": "Det gick inte att läsa in designytan.",
+  "359d47e84a214456": [
+    "Visar de första ",
+    ["limit"],
+    " ramarna. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ram är dold."],
+        "other": [["count"], " ramar är dolda."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Ingen designyta än",
+  "78e4674350806e25": [
+    "Be agenten att designa något. En designyta samlar HTML-filer från mappen ",
+    ["folder"],
+    " i den här trådens arbetsmapp."
+  ],
+  "f7eea56296dfe732": "Designyta",
+  "e78d00b80f81730e": "Uppdatera designytan",
+  "60f47901b0a7e17b": [["file"], " är ogiltig. Ramarna använder standardlayouten."],
+  "cd4fd186e047f0fa": [["file"], " är för stor. Ramarna använder standardlayouten."],
+  "10bd254733b1e345": ["Det gick inte att läsa ", ["file"], ". Ramarna använder standardlayouten."],
+  "ef170ae189520528": "Det gick inte att läsa in förhandsvisningen av filen.",
+  "bad706cb42c1a0c5": "Stäng designytan",
+  "e15212643abd0471": "Paper i molnet",
+  "3f8d665962f5a2a4": "Inte tillagd",
+  "f929ee138c19fad5": "På",
+  "9d1a71fbf7496f32": "Av",
+  "a471b8ee6314bb17": "Konfigurerat av dig",
+  "9b84f85fc088b44e": [
+    "Anslut från ",
+    ["environment"],
+    " till Papers molntjänst. Paper Desktop kan vara stängt."
+  ],
+  "33c80c8b9b190821": "Starta en tråd och be agenten att använda Paper. Logga in från tråden när du blir ombedd.",
+  "0a29cfca4cfbdfed": ["Starta en tråd och be agenten att använda ", ["app"], "."],
+  "42a22305e11bbc3e": "Designverktyg",
+  "538d8a4caf440163": "Välj en ansluten miljö.",
+  "f85b8bd1ffe3aba9": "Den här anslutningen saknar behörighet att hantera designverktyg.",
+  "c6d7d8bcb7550bc3": "Det gick inte att spara det här designverktyget.",
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "Pen konfigurerar de kodagenter som stöds.",
+  "c90748f47373611b": [
+    "Håll ",
+    ["app"],
+    " öppet med en designfil på datorn för ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Öppna ",
+    ["menu"],
+    " i Pen på datorn för ",
+    ["environment"],
+    " och aktivera din agent."
+  ],
+  "b06e39c3ba8d2474": [
+    "Med en ",
+    ["extension"],
+    "-fil öppen i Pen, starta en tråd i ",
+    ["environment"],
+    " och be agenten att använda Pen."
+  ],
+  "e41a51bf1326389e": "Läste designytan",
+  "2070f7c9787daace": "Försökte läsa designytan",
   "842ced6f4ffb6e4f": [
     [
       "count",

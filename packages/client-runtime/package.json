@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./design-tools": {
+      "types": "./src/designTools.ts",
+      "default": "./src/designTools.ts"
+    },
     "./pull-request-diff-fold": {
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
@@ -230,6 +234,10 @@
     "./state/revisionedQuery": {
       "types": "./src/state/revisionedQuery.ts",
       "default": "./src/state/revisionedQuery.ts"
+    },
+    "./state/canvas": {
+      "types": "./src/state/canvas.ts",
+      "default": "./src/state/canvas.ts"
     },
     "./state/auth": {
       "types": "./src/state/auth.ts",

@@ -22218,6 +22218,87 @@
     }
   ],
   "b30e4bab74bac872": "Esta alteração não tem arquivos para o tour.",
+  "da2c47db1e4dca11": "Abrir tela de design",
+  "f7eea56296dfe732": "Tela de design",
+  "8e5457eca011fee8": "Esta conversa não tem uma pasta de trabalho.",
+  "4093359001a2d894": "Não foi possível carregar a tela de design.",
+  "359d47e84a214456": [
+    "Exibindo os primeiros ",
+    ["limit"],
+    " quadros. ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " quadro está oculto."],
+        "other": [["count"], " quadros estão ocultos."]
+      }
+    ]
+  ],
+  "64355e242518f796": "Ainda não há uma tela de design",
+  "60f47901b0a7e17b": [["file"], " é inválido. Os quadros usam o layout padrão."],
+  "cd4fd186e047f0fa": [["file"], " é grande demais. Os quadros usam o layout padrão."],
+  "10bd254733b1e345": ["Não foi possível ler ", ["file"], ". Os quadros usam o layout padrão."],
+  "c72db2ce9bf72089": "Recolher aviso da tela de design",
+  "09e745e1fa2f7dcb": "Expandir aviso da tela de design",
+  "2fe00e341924b384": "Redefinir zoom para 100%",
+  "66436aef354487bb": "Ajustar a todos os quadros",
+  "facd03f2be596a6e": ["Abrir ", ["name"], " em uma aba de arquivo"],
+  "ce0014ffb61ece75": "Carregando a tela de design…",
+  "c8dc50fabbe7c433": [
+    "Peça ao agente para criar um design. Uma tela de design reúne arquivos HTML que ficam na pasta ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": "design.canvas"
+    },
+    " dentro da pasta de trabalho desta thread."
+  ],
+  "e15212643abd0471": "Paper na nuvem",
+  "f929ee138c19fad5": "Ativado",
+  "9d1a71fbf7496f32": "Desativado",
+  "a471b8ee6314bb17": "Configurado por você",
+  "9b84f85fc088b44e": [
+    "Conecte-se de ",
+    ["environment"],
+    " ao serviço hospedado do Paper. O Paper Desktop pode ficar fechado."
+  ],
+  "33c80c8b9b190821": "Inicie uma conversa e peça ao agente para usar o Paper. Entre na sua conta pela conversa quando solicitado.",
+  "0a29cfca4cfbdfed": ["Inicie uma conversa e peça ao agente para usar ", ["app"], "."],
+  "42a22305e11bbc3e": "Ferramentas de design",
+  "538d8a4caf440163": "Selecione um ambiente conectado.",
+  "f85b8bd1ffe3aba9": "Esta conexão não tem permissão para gerenciar ferramentas de design.",
+  "c6d7d8bcb7550bc3": "Não foi possível salvar esta ferramenta de design.",
+  "d40042b8be0b2773": ["Ativar ", ["tool"]],
+  "e6abb9f823a8b861": ["Remover ", ["tool"]],
+  "f94b6a64bf78e281": ["Adicionar ", ["tool"]],
+  "56142f101aeb10bc": "Paper Desktop",
+  "05b702a5a9ce5d5c": "Pen",
+  "e6cf602a1782727c": "O Pen configura os agentes de programação compatíveis.",
+  "c90748f47373611b": [
+    "Mantenha o ",
+    ["app"],
+    " aberto com um arquivo de design na máquina do ambiente ",
+    ["environment"],
+    "."
+  ],
+  "b288d918e1bb9b9a": [
+    "Na máquina do ambiente ",
+    ["environment"],
+    ", abra ",
+    ["menu"],
+    " no Pen e ative seu agente."
+  ],
+  "b06e39c3ba8d2474": [
+    "Com um arquivo ",
+    ["extension"],
+    " aberto no Pen, inicie uma thread no ambiente ",
+    ["environment"],
+    " e peça ao agente para usar o Pen."
+  ],
+  "06d3ece653f15dc6": "Documentação",
+  "e41a51bf1326389e": "Leu a tela de design",
+  "2070f7c9787daace": "Tentou ler a tela de design",
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
