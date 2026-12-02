@@ -1,13 +1,13 @@
 import { type EnvironmentId, PeerLinkError, type PeerLinkWakeResult } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
-import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -59,15 +59,9 @@ const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const platform = yield* HostProcess.Platform;
 
-  // One wake at a time per machine: a second asker waits, then finds it answering.
-  const locks = new Map<EnvironmentId, Semaphore.Semaphore>();
-  const lockOf = (environmentId: EnvironmentId) => {
-    const held = locks.get(environmentId);
-    if (held !== undefined) return held;
-    const lock = Semaphore.makeUnsafe(1);
-    locks.set(environmentId, lock);
-    return lock;
-  };
+  // One wake at a time per machine. Whoever asks while it runs gets its outcome, a failure
+  // included: asking again is a person's choice, since each run can spend a start.
+  const running = new Map<EnvironmentId, Deferred.Deferred<PeerLinkWakeResult, PeerLinkError>>();
 
   const answers = (environmentId: EnvironmentId) =>
     links.resolve(environmentId).pipe(
@@ -142,7 +136,6 @@ const make = Effect.gen(function* () {
           message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
         });
       }
-      // Checked before a lock is kept for it: a client names the environment.
       const link = yield* links.get(environmentId);
       if (Option.isNone(link)) {
         return yield* new PeerLinkError({
@@ -150,12 +143,20 @@ const make = Effect.gen(function* () {
           message: "This environment is not linked to the one this thread is on.",
         });
       }
-      return yield* lockOf(environmentId).withPermits(1)(
-        Effect.gen(function* () {
-          if (yield* answers(environmentId)) return { type: "answering" } as const;
-          const command = yield* links.wakeCommand(environmentId);
-          if (Option.isNone(command)) return { type: "no_wake_command" } as const;
-          return yield* run(environmentId, link.value.label, command.value);
+      // Nothing yields between this lookup and the entry below, so one asker starts the wake.
+      const shared = running.get(environmentId);
+      if (shared !== undefined) return yield* Deferred.await(shared);
+      const outcome = Deferred.makeUnsafe<PeerLinkWakeResult, PeerLinkError>();
+      running.set(environmentId, outcome);
+      return yield* Effect.gen(function* (): Effect.fn.Return<PeerLinkWakeResult, PeerLinkError> {
+        if (yield* answers(environmentId)) return { type: "answering" };
+        const command = yield* links.wakeCommand(environmentId);
+        if (Option.isNone(command)) return { type: "no_wake_command" };
+        return yield* run(environmentId, link.value.label, command.value);
+      }).pipe(
+        Effect.onExit((exit) => {
+          running.delete(environmentId);
+          return Deferred.done(outcome, exit);
         }),
       );
     },

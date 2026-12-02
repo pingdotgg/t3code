@@ -94,7 +94,7 @@ it.effect("runs the link's wake command once for readers who open together", () 
       yield* Ref.set(a.b.descriptor, stopped);
 
       const results = yield* Effect.all([a.wake, a.wake], { concurrency: "unbounded" });
-      expect(results.map((result) => result.type).toSorted()).toEqual(["answering", "woken"]);
+      expect(results.map((result) => result.type)).toEqual(["woken", "woken"]);
       expect(yield* Ref.get(a.ran)).toEqual(["fleetctl resume box"]);
       // A wake adds no address: only those the link was made at are asked afterwards.
       expect((yield* a.links.list).map((link) => link.urls)).toEqual([[a.b.url]]);
@@ -167,6 +167,22 @@ it.effect("reports a failed wake command with its last line", () =>
         type: "failed",
         message: "The wake command for Box failed (exit 3): daily start limit reached",
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("readers who open together share one failed wake, and asking again runs it again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const a = yield* setup(() => Effect.succeed(output(1, "", "daily start limit reached\n")));
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Ref.set(a.b.descriptor, stopped);
+
+      const results = yield* Effect.all([a.wake, a.wake], { concurrency: "unbounded" });
+      expect(results.map((result) => result.type)).toEqual(["failed", "failed"]);
+      expect((yield* Ref.get(a.ran)).length).toBe(1);
+      yield* a.wake;
+      expect((yield* Ref.get(a.ran)).length).toBe(2);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
