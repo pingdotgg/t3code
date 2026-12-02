@@ -1694,7 +1694,11 @@ pub(crate) enum EffectSettlement {
 impl Inner {
     /// Runs one effect. An error is the effect's own failure, which its row records; most
     /// effects record their failures on the thread and return `Ok`.
-    pub(crate) async fn run_effect(self: Arc<Self>, effect: Effect) -> EffectSettlement {
+    pub(crate) async fn run_effect(
+        self: Arc<Self>,
+        effect_id: i64,
+        effect: Effect,
+    ) -> EffectSettlement {
         match effect {
             Effect::StartTurn { thread_id, run_id } => {
                 return self.start_turn(thread_id, run_id).await;
@@ -1746,10 +1750,20 @@ impl Inner {
                 thread_id,
                 run_id,
                 message_id,
+                command_id,
                 model_selection,
             } => {
-                self.steer(thread_id, run_id, message_id, model_selection)
-                    .await
+                return EffectSettlement::Settle(
+                    self.steer(
+                        effect_id,
+                        thread_id,
+                        run_id,
+                        message_id,
+                        command_id,
+                        model_selection,
+                    )
+                    .await,
+                );
             }
             Effect::Interrupt { thread_id, run_id } => self.interrupt(thread_id, run_id).await,
             Effect::AbandonStart { thread_id, run_id } => {

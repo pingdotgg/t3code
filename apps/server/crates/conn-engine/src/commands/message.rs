@@ -548,17 +548,13 @@ pub(crate) fn message_dispatch(tx: &mut Tx<'_>, command: Value) -> Outcome {
     let queue_position = match delivery {
         Delivery::Queue { first: true } => {
             // Earlier declined steers stay together in send order, ahead of ordinary messages.
-            // The dispatch receipt survives process restarts and also covers older queued runs.
+            // New declined steers persist `steerFollowUpOfRunId` on the run; the legacy dispatch
+            // receipt lookup covers pre-existing queued runs.
             let mut insert_at = 1;
             let mut leading_steers = c.steer_follow_up_of_run_id.is_some();
             for mut run in queued_runs(tx, &c.thread_id)? {
                 let position = run["queuePosition"].as_u64().unwrap_or(1);
-                if leading_steers
-                    && let Some(message) = run["userMessageId"].as_str()
-                    && tx
-                        .outcome(&format!("command:steer-follow-up:{message}"))?
-                        .is_some_and(|receipt| receipt.refusal.is_none())
-                {
+                if leading_steers && is_declined_steer_run(tx, &run)? {
                     insert_at = position + 1;
                     continue;
                 }
@@ -649,6 +645,9 @@ pub(crate) fn message_dispatch(tx: &mut Tx<'_>, command: Value) -> Outcome {
         && let Some(target) = active_run(tx, &c.thread_id)?
     {
         run["steerWhenReadyRunId"] = target["id"].clone();
+    }
+    if let Some(source) = &c.steer_follow_up_of_run_id {
+        run["steerFollowUpOfRunId"] = json!(source);
     }
     if let Some(source) = &c.restart_continuation_of_run_id {
         run["restartContinuationOfRunId"] = json!(source);
@@ -1039,6 +1038,21 @@ pub(super) fn steer_into(tx: &mut Tx<'_>, c: &MessageDispatch, target: &Value) -
         thread_id: c.thread_id.clone(),
         run_id,
         message_id: c.message_id.clone(),
+        command_id: (!c.command_id.is_empty()).then(|| c.command_id.clone()),
         model_selection: c.model_selection.clone(),
     }])
+}
+
+/// Whether a queued run originated from a declined steer: either recorded directly on the run
+/// (`steerFollowUpOfRunId`) or via the legacy `command:steer-follow-up:{message}` receipt.
+fn is_declined_steer_run(tx: &Tx<'_>, run: &Value) -> StoreResult<bool> {
+    if run["steerFollowUpOfRunId"].is_string() {
+        return Ok(true);
+    }
+    let Some(message) = run["userMessageId"].as_str() else {
+        return Ok(false);
+    };
+    Ok(tx
+        .outcome(&format!("command:steer-follow-up:{message}"))?
+        .is_some_and(|receipt| receipt.refusal.is_none()))
 }

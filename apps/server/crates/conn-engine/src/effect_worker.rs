@@ -70,6 +70,8 @@ pub(crate) struct TestHooks {
     pub(crate) settled: Arc<tokio::sync::Notify>,
     /// The next rollback failure writes fail (`rollback.rs`).
     pub(crate) rollback_result_faults: u32,
+    /// The next `steer` message store read fails (`runner.rs`).
+    pub(crate) steer_read_fault: bool,
 }
 
 /// The wait before settlement try `failures + 1`: 100 ms, doubling, at most 30 s (the
@@ -212,7 +214,7 @@ impl Inner {
         }
         #[cfg(test)]
         let effect_type = effect.effect_type();
-        let settlement = self.clone().run_effect(effect).await;
+        let settlement = self.clone().run_effect(id, effect).await;
         if let crate::engine::EffectSettlement::Settle(outcome) = settlement {
             #[cfg(test)]
             {

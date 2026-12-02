@@ -3088,22 +3088,57 @@ impl Inner {
     /// already ended, the message goes to the queue instead (`EffectWorker.ts` follow-up).
     pub(crate) async fn steer(
         self: Arc<Self>,
+        effect_id: i64,
         thread_id: String,
         run_id: String,
         message_id: String,
+        command_id: Option<String>,
         model_selection: Option<Value>,
-    ) {
+    ) -> Result<(), String> {
+        let (attempt_id, fallback_command_id) =
+            match command_id.as_deref().filter(|id| !id.is_empty()) {
+                Some(cid) => (
+                    cid.to_owned(),
+                    format!("command:steer-follow-up:{message_id}:cmd:{cid}"),
+                ),
+                None => {
+                    let aid = format!("effect:{effect_id}");
+                    let fcid = format!("command:steer-follow-up:{message_id}:{aid}");
+                    (aid, fcid)
+                }
+            };
+        #[cfg(test)]
+        let inject_read_fault = {
+            let mut hooks = lock(&self.worker_hooks);
+            std::mem::take(&mut hooks.steer_read_fault)
+        };
         let (tid, mid) = (thread_id.clone(), message_id.clone());
         let message = self
             .db(move |store| -> Result<Option<Value>, String> {
+                #[cfg(test)]
+                if inject_read_fault {
+                    return Err("store: injected steer message read fault".into());
+                }
                 let tx = store.tx()?;
                 let message = tx.entity(&tid, "messages", &mid);
                 tx.rollback();
                 message
             })
             .await
-            .ok()
-            .flatten();
+            .map_err(|e| {
+                let detail = format!(
+                    "could not read steer message (thread_id={thread_id}, run_id={run_id}, message_id={message_id}, attempt_id={attempt_id}): {e}"
+                );
+                eprintln!("conn-engine: {detail}");
+                detail
+            })?;
+        let Some(message) = message else {
+            let detail = format!(
+                "steer message does not exist (thread_id={thread_id}, run_id={run_id}, message_id={message_id}, attempt_id={attempt_id})"
+            );
+            eprintln!("conn-engine: {detail}");
+            return Err(detail);
+        };
         let live = self.live_thread(&thread_id);
         let target = live.as_ref().and_then(|live| {
             let state = lock(&live.state);
@@ -3113,44 +3148,56 @@ impl Inner {
                 active.provider_turn_id.clone()?,
             ))
         });
-        let delivered = match (live, target, &message) {
-            (Some(live), Some((provider_thread, provider_turn_id)), Some(message)) => live
-                .session
-                .steer_turn(SteerInput {
-                    thread_id: thread_id.as_str().into(),
-                    run_id: run_id.as_str().into(),
-                    provider_thread,
-                    provider_turn_id,
-                    message: TurnMessage {
-                        created_by: from_json(message["createdBy"].clone())
-                            .unwrap_or(conn_contract::OrchestrationV2Actor::User),
-                        creation_source: from_json(message["creationSource"].clone())
-                            .unwrap_or(conn_contract::OrchestrationV2CreationSource::Web),
-                        scheduled_task_id: message["scheduledTaskId"].as_str().map(str::to_owned),
-                        sender_thread_id: message["senderThreadId"].as_str().map(str::to_owned),
-                        message_id: message_id.as_str().into(),
-                        text: provider_text(message),
-                        attachments: from_json(message["attachments"].clone()).unwrap_or_default(),
-                    },
-                    model_selection: model_selection
-                        .as_ref()
-                        .and_then(|s| from_json(s.clone()).ok()),
-                    app_context: self
-                        .app_context(thread_id.clone())
-                        .await
-                        .unwrap_or_default(),
-                })
-                .await
-                .is_ok(),
+        let delivered = match (live, target) {
+            (Some(live), Some((provider_thread, provider_turn_id))) => {
+                match live
+                    .session
+                    .steer_turn(SteerInput {
+                        thread_id: thread_id.as_str().into(),
+                        run_id: run_id.as_str().into(),
+                        provider_thread,
+                        provider_turn_id,
+                        message: TurnMessage {
+                            created_by: from_json(message["createdBy"].clone())
+                                .unwrap_or(conn_contract::OrchestrationV2Actor::User),
+                            creation_source: from_json(message["creationSource"].clone())
+                                .unwrap_or(conn_contract::OrchestrationV2CreationSource::Web),
+                            scheduled_task_id: message["scheduledTaskId"]
+                                .as_str()
+                                .map(str::to_owned),
+                            sender_thread_id: message["senderThreadId"].as_str().map(str::to_owned),
+                            message_id: message_id.as_str().into(),
+                            text: provider_text(&message),
+                            attachments: from_json(message["attachments"].clone())
+                                .unwrap_or_default(),
+                        },
+                        model_selection: model_selection
+                            .as_ref()
+                            .and_then(|s| from_json(s.clone()).ok()),
+                        app_context: self
+                            .app_context(thread_id.clone())
+                            .await
+                            .unwrap_or_default(),
+                    })
+                    .await
+                {
+                    Ok(()) => true,
+                    Err(error) => {
+                        eprintln!(
+                            "conn-engine: steer_turn failed (thread_id={thread_id}, run_id={run_id}, message_id={message_id}, attempt_id={attempt_id}): {error}"
+                        );
+                        false
+                    }
+                }
+            }
             _ => false,
         };
         if delivered {
-            return;
+            return Ok(());
         }
-        let Some(message) = message else { return };
         let mut command = json!({
             "type": "message.dispatch",
-            "commandId": format!("command:steer-follow-up:{message_id}"),
+            "commandId": fallback_command_id,
             "threadId": thread_id,
             "messageId": message_id,
             "text": message["text"],
@@ -3177,9 +3224,14 @@ impl Inner {
                 command[field] = message[field].clone();
             }
         }
-        if let Err(e) = self.dispatch_value(command).await {
-            eprintln!("conn-engine: could not queue a declined steer: {e}");
-        }
+        self.dispatch_value(command).await.map_err(|e| {
+            let detail = format!(
+                "could not queue a declined steer (thread_id={thread_id}, run_id={run_id}, message_id={message_id}, attempt_id={attempt_id}, fallback_command_id={fallback_command_id}): {e}"
+            );
+            eprintln!("conn-engine: {detail}");
+            detail
+        })?;
+        Ok(())
     }
 
     /// `forceStopThread`: ends the provider process without waiting for it, then ends the

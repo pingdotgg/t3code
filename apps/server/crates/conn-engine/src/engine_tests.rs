@@ -25,6 +25,9 @@ mod grok_background_correction;
 #[path = "engine_tests/provider_sessions.rs"]
 mod provider_sessions;
 
+#[path = "engine_tests/steer_fallback.rs"]
+mod steer_fallback;
+
 const ROOT: &str = "/tmp/conn-engine-project";
 
 struct TempDb(PathBuf);

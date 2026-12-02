@@ -101,6 +101,7 @@ fn every_effect_round_trips_under_its_effect_type() {
             thread_id: "t".into(),
             run_id: "r".into(),
             message_id: "m".into(),
+            command_id: None,
             model_selection: None,
         },
         Effect::Interrupt {
@@ -187,6 +188,7 @@ fn steer_receipts_preserve_send_order_and_allow_native_control() {
         thread_id: "t".into(),
         run_id: "r".into(),
         message_id: id.into(),
+        command_id: None,
         model_selection: None,
     };
     enqueue(
@@ -787,6 +789,7 @@ fn shutdown_withheld_turn_starts_do_not_block_same_lane_controls() {
         thread_id: "t2".into(),
         run_id: "r1".into(),
         message_id: "m1".into(),
+        command_id: None,
         model_selection: None,
     };
     enqueue(

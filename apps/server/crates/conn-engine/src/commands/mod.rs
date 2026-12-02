@@ -83,6 +83,8 @@ pub(crate) enum Effect {
         run_id: String,
         message_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        command_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         model_selection: Option<Value>,
     },
     #[serde(rename = "provider-thread.rename")]

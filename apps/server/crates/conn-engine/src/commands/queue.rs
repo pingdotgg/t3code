@@ -455,7 +455,7 @@ pub(super) fn queued_message_promote_to_steer(tx: &mut Tx<'_>, command: Value) -
         return message_dispatch(tx, command);
     }
     let dispatch = MessageDispatch {
-        command_id: String::new(),
+        command_id: c.command_id.clone(),
         thread_id: c.thread_id.clone(),
         message_id,
         text: message["text"].as_str().unwrap_or_default().to_owned(),
@@ -503,7 +503,11 @@ pub(super) fn queued_message_promote_to_steer(tx: &mut Tx<'_>, command: Value) -
     let item_id = format!("turn-item:{}", dispatch.message_id);
     if let Some(mut item) = tx.entity(&c.thread_id, "turnItems", &item_id)? {
         item["inputIntent"] = json!("promoted_queued_to_steer");
-        tx.append(Draft::new(&c.thread_id, "turn-item.updated", item).run(Some(&c.target_run_id)))?;
+        tx.append(
+            Draft::new(&c.thread_id, "turn-item.updated", item)
+                .run(Some(&c.target_run_id))
+                .command(Some(&c.command_id)),
+        )?;
     }
     effects.truncate(1);
     Ok(effects)
