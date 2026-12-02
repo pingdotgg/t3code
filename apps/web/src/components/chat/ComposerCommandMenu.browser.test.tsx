@@ -375,6 +375,14 @@ it.each(["dismisses", "selects", "finds no match"] as const)(
       await act(() => noMatchReply.resolve());
       await vi.waitFor(() => expect(commandDrawer()).toBeNull());
       expect(environment.editor.element().textContent).toBe("See @release unavailable");
+      const settledCalls = calls.length;
+      await insertText(" documentation");
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(environment.editor.element().textContent).toBe(
+        "See @release unavailable documentation",
+      );
+      expect(commandDrawer()).toBeNull();
+      expect(calls).toHaveLength(settledCalls);
     } else {
       await expect.element(noteOption(releaseNote.title)).toBeVisible();
       await expect.element(noteOption(calendarNote.title)).not.toBeInTheDocument();

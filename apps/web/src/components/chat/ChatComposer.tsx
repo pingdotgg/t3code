@@ -1846,7 +1846,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
-    if (
+    if (unmatchedNoteQuery) {
+      noteMentionAnchor.current = null;
+    } else if (
       composerTrigger?.kind === "path" &&
       composerMenuItemsRef.current.some((item) => item.type === "note")
     ) {
