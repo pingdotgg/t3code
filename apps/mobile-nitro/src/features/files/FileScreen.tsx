@@ -1,22 +1,23 @@
-import { msg } from "gt-i18n";
+import { useAtomValue } from "@effect/atom-react";
 import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   filePreviewKind,
   isWorkspaceBrowserPreviewPath,
   isWorkspaceImagePreviewPath,
 } from "@t3tools/shared/filePreview";
 import { fileBasename, isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useMessages } from "../../i18n/messages.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
@@ -28,28 +29,38 @@ import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { useThreadLinkPress } from "../thread/MessageMarkdown.tsx";
+import { AudioFilePreview } from "./AudioFilePreview.tsx";
+import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
+import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { useThreadWorkspace } from "./threadWorkspace.ts";
+import { VideoFilePreview } from "./VideoFilePreview.tsx";
+import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
 
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
-type FileView = "image" | "markdown" | "external" | "text";
+type AssetViewKind = "image" | "pdf" | "video" | "audio" | "epub" | "zip" | "external";
+type FileView = AssetViewKind | "markdown" | "svg" | "text";
 
 function fileView(path: string): FileView {
+  if (/\.svg$/i.test(path)) return "svg";
+  if (isZipFile({ name: path })) return "zip";
   const kind = filePreviewKind({ name: path });
-  if (isWorkspaceImagePreviewPath(path) && !/\.svg$/i.test(path)) return "image";
+  if (isWorkspaceImagePreviewPath(path)) return "image";
+  if (kind === "pdf" || /\.pdf$/i.test(path)) return "pdf";
+  if (kind === "video") return "video";
+  if (kind === "audio") return "audio";
+  if (kind === "epub") return "epub";
   if (kind === "markdown") return "markdown";
-  if (
-    isWorkspaceBrowserPreviewPath(path) ||
-    /\.svg$/i.test(path) ||
-    kind === "video" ||
-    kind === "audio" ||
-    kind === "epub"
-  ) {
-    return "external";
-  }
+  if (isWorkspaceBrowserPreviewPath(path)) return "external";
   return "text";
+}
+
+function isAssetView(view: FileView): view is AssetViewKind {
+  return view !== "text" && view !== "markdown" && view !== "svg";
 }
 
 /** What the server may sign for `path`: video and audio, or files outside the workspace, as media. */
@@ -70,8 +81,8 @@ function workspaceAssetResource(
 }
 
 /**
- * apps/mobile's ThreadFile: a workspace file as highlighted source, rendered Markdown or an image.
- * Documents and media it cannot draw open in Safari from a signed URL.
+ * apps/mobile's ThreadFile: full rich in-app viewer for source, Markdown, CSV/TSV, SVG,
+ * pinch-zoomable images, PDF, Video, Audio, EPUB, and ZIP archives.
  */
 export function ThreadFileScreen() {
   const params = useRoute().params as DetailRoutes["ThreadFile"];
@@ -118,12 +129,12 @@ export function ThreadFileScreen() {
   }
   const view = fileView(params.path);
   const fileProps = { threadRef, cwd, path: params.path, title, subtitle };
-  return view === "image" || view === "external" ? (
+  return isAssetView(view) ? (
     <AssetFile {...fileProps} view={view} />
   ) : (
     <TextFile
       {...fileProps}
-      markdown={view === "markdown"}
+      kind={view}
       {...(params.line === undefined ? {} : { line: params.line })}
     />
   );
@@ -137,8 +148,8 @@ interface FileProps {
   readonly subtitle: string;
 }
 
-/** An image, or a document or media file shown through its signed URL. */
-function AssetFile(props: FileProps & { readonly view: "image" | "external" }) {
+/** A binary, media, archive, or document file shown through its signed URL. */
+function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
   const theme = useTheme();
   const m = useMessages();
   const url = useAssetUrl(
@@ -164,6 +175,16 @@ function AssetFile(props: FileProps & { readonly view: "image" | "external" }) {
       />
       {props.view === "image" ? (
         <FittedImage url={url} />
+      ) : props.view === "pdf" ? (
+        <PdfFilePreview url={url} />
+      ) : props.view === "video" ? (
+        <VideoFilePreview url={url} />
+      ) : props.view === "audio" ? (
+        <AudioFilePreview url={url} />
+      ) : props.view === "epub" ? (
+        <EpubFilePreview url={url} name={props.title} />
+      ) : props.view === "zip" ? (
+        <ZipArchiveView name={props.title} url={url} />
       ) : (
         <ExternalFilePreview
           url={url}
@@ -176,13 +197,15 @@ function AssetFile(props: FileProps & { readonly view: "image" | "external" }) {
   );
 }
 
-/** A text file as highlighted source, or a Markdown file rendered. */
-function TextFile(props: FileProps & { readonly markdown: boolean; readonly line?: number }) {
+/** A text file as highlighted source, Markdown, CSV/TSV table, or SVG vector preview. */
+function TextFile(
+  props: FileProps & { readonly kind: "text" | "markdown" | "svg"; readonly line?: number },
+) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const { threadRef, cwd, path } = props;
-  const [rendered, setRendered] = useState(true);
+  const [rendered, setRendered] = useState(props.line === undefined);
   const [wordWrap, setWordWrap] = useState(false);
   const fileAtom = projectEnvironment.readFile({
     environmentId: threadRef.environmentId,
@@ -190,7 +213,13 @@ function TextFile(props: FileProps & { readonly markdown: boolean; readonly line
   });
   const fileResult = useAtomValue(fileAtom);
   const file = AsyncResult.getOrElse(fileResult, () => null);
-  const showsSource = !props.markdown || !rendered;
+  const delimiter = filePreviewDelimiter({ name: path });
+  const table =
+    file && delimiter
+      ? parseDelimitedPreview(file.contents, delimiter, { inputComplete: !file.truncated })
+      : null;
+  const hasRenderedView = props.kind === "markdown" || props.kind === "svg" || table !== null;
+  const showsSource = !hasRenderedView || !rendered;
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
   const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
   const onLinkPress = useThreadLinkPress(
@@ -209,7 +238,7 @@ function TextFile(props: FileProps & { readonly markdown: boolean; readonly line
       : null;
 
   const menu: MenuItem[] = [
-    ...(props.markdown
+    ...(hasRenderedView
       ? [
           {
             id: "preview",
@@ -267,7 +296,13 @@ function TextFile(props: FileProps & { readonly markdown: boolean; readonly line
       );
     }
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
-    if (props.markdown && rendered) {
+    if (props.kind === "svg" && rendered) {
+      return <SvgFilePreview svg={file.contents} />;
+    }
+    if (table !== null && rendered) {
+      return <DelimitedFilePreview table={table} />;
+    }
+    if (props.kind === "markdown" && rendered) {
       return (
         <ScrollView>
           <ScrollViewContent

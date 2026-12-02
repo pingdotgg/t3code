@@ -65,6 +65,14 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var blockSlotsJson: String = "" {
+    didSet {
+      guard blockSlotsJson != oldValue else { return }
+      view.applyBlockSlotsJSON(blockSlotsJson)
+      NLMarkDirty(layoutNode.ref)
+    }
+  }
+
   func setOnLayoutInvalidated(listener: (any Callback<(), Void>)?) throws {
     layoutListener = listener
   }
@@ -75,6 +83,18 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
 
   func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {
     view.onImagePress = listener.map { listener in { url in listener.callAndForget(url) } }
+  }
+
+  func setOnTaskListItemPress(listener: (any Callback<(Double, Bool, String), Void>)?) throws {
+    view.onTaskListItemPress = listener.map { listener in
+      { index, checked, text in listener.callAndForget(Double(index), checked, text) }
+    }
+  }
+
+  func setOnBlockSlotsLayout(listener: (any Callback<(String), Void>)?) throws {
+    view.onBlockSlotsLayout = listener.map { listener in
+      { layoutJson in listener.callAndForget(layoutJson) }
+    }
   }
 
   func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {

@@ -88,6 +88,8 @@ const Preferences = Schema.Struct({
   connectOnboardingOptOutAccounts: Schema.Array(Schema.String),
   /** apps/mobile's terminal text size, in points. */
   terminalFontSize: Schema.Number,
+  /** The chosen question kind filter on the Workflows Needs-you tab. */
+  workflowQuestionKind: Schema.NullOr(Schema.String),
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -111,6 +113,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
   terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+  workflowQuestionKind: null,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -195,6 +198,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
     ),
     terminalFontSize: normalizeTerminalFontSize(
       fieldOr(Schema.Number, record.terminalFontSize, DEFAULT_PREFERENCES.terminalFontSize),
+    ),
+    workflowQuestionKind: fieldOr(
+      Schema.NullOr(Schema.String),
+      record.workflowQuestionKind,
+      DEFAULT_PREFERENCES.workflowQuestionKind,
     ),
   };
 }

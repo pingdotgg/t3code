@@ -30,6 +30,12 @@ NS_ASSUME_NONNULL_BEGIN
  */
 - (void)applyLinksJSON:(NSString *)json NS_SWIFT_NAME(applyLinksJSON(_:));
 
+/**
+ * Active block slots and their reserved heights in points as JSON (`{"slotId": 120}`).
+ * Empty string clears active block slots.
+ */
+- (void)applyBlockSlotsJSON:(NSString *)json NS_SWIFT_NAME(applyBlockSlotsJSON(_:));
+
 - (CGSize)measuredSizeForWidth:(CGFloat)width NS_SWIFT_NAME(measuredSize(forWidth:));
 
 /**
@@ -49,6 +55,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, copy, nullable) void (^onLinkPress)(NSString *url);
 /** An image tapped; without it, images are not tappable. */
 @property (nonatomic, copy, nullable) void (^onImagePress)(NSString *url);
+/** A GFM task-list checkbox toggled. */
+@property (nonatomic, copy, nullable) void (^onTaskListItemPress)(NSInteger index, BOOL checked, NSString *text);
+/** Emits laid-out block slot frames as JSON (`[{"id":"...","y":0,"height":120}]`). */
+@property (nonatomic, copy, nullable) void (^onBlockSlotsLayout)(NSString *layoutJSON);
 
 @end
 

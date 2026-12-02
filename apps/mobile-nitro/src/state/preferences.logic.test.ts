@@ -68,6 +68,7 @@ describe("decodePreferences", () => {
       threadListSettledShelfExpanded: false,
       connectOnboardingOptOutAccounts: ["user_1"],
       terminalFontSize: 12.5,
+      workflowQuestionKind: "approval",
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

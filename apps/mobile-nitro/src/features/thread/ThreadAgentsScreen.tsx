@@ -6,20 +6,30 @@ import {
   subagentDetailPreview,
   summarizeSubagentStatuses,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { isActiveSubagentStatus, promptTitle } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  deriveWorkflowGroups,
+  isActiveSubagentStatus,
+  projectedSubagentsToRuntime,
+  promptTitle,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   resolveSubagentPillSegment,
   resolveSubagentStopTarget,
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import type { EnvironmentId, OrchestrationV2Subagent, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2Subagent,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -37,6 +47,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
 type Subagent = OrchestrationV2Subagent;
 
@@ -243,6 +254,16 @@ export function ThreadAgentsScreen() {
   }));
   const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(threadRef));
   const subagents = turn?.subagents ?? [];
+  const workflowGroups = useMemo(
+    () =>
+      new Map(
+        deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
+          group.workflow.id,
+          group,
+        ]),
+      ),
+    [m, subagents],
+  );
   const reach = useLinkedThreadReach(threadRef.environmentId, subagents);
   const live = (turn?.liveCount ?? 0) > 0;
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -285,23 +306,84 @@ export function ThreadAgentsScreen() {
             {m(msg("No agents in this turn."))}
           </Text>
         ) : (
-          subagents.map((subagent) => (
-            <AgentRow
-              key={subagent.id}
-              environmentId={threadRef.environmentId}
-              subagent={subagent}
-              target={subagentThreadTarget(
-                subagent,
-                threadRef.environmentId,
-                reach.ownConnection,
-                reach.isLinked,
-              )}
-              nowMs={nowMs}
-              onOpen={open}
-            />
-          ))
+          subagents.map((subagent) => {
+            const group = workflowGroups.get(subagent.id);
+            return group === undefined ? (
+              <AgentRow
+                key={subagent.id}
+                environmentId={threadRef.environmentId}
+                subagent={subagent}
+                target={subagentThreadTarget(
+                  subagent,
+                  threadRef.environmentId,
+                  reach.ownConnection,
+                  reach.isLinked,
+                )}
+                nowMs={nowMs}
+                onOpen={open}
+              />
+            ) : (
+              <ThreadWorkflowGroup
+                key={subagent.id}
+                environmentId={threadRef.environmentId}
+                subagent={subagent}
+                group={group}
+                stopButton={
+                  <StopButton environmentId={threadRef.environmentId} subagent={subagent} />
+                }
+                onOpen={(childThreadId: ThreadId, title: string) =>
+                  open({ environmentId: threadRef.environmentId, threadId: childThreadId }, title)
+                }
+              />
+            );
+          })
         )}
       </ScrollPage>
+    </View>
+  );
+}
+
+/** Inline workflow cards rendered in the thread above the composer when workflows are active in the turn. */
+export function ThreadInlineWorkflowCards(props: { readonly threadRef: ScopedThreadRef }) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const turn = useAtomValue(environmentThreadDetails.turnSubagentsAtom(props.threadRef));
+  const subagents = turn?.subagents ?? [];
+  const workflowEntries = useMemo(() => {
+    const groups = new Map(
+      deriveWorkflowGroups(projectedSubagentsToRuntime(subagents), m).map((group) => [
+        group.workflow.id,
+        group,
+      ]),
+    );
+    return subagents.flatMap((subagent) => {
+      const group = groups.get(subagent.id);
+      return group === undefined ? [] : [{ subagent, group }];
+    });
+  }, [m, subagents]);
+
+  if (workflowEntries.length === 0) return null;
+  return (
+    <View layout={{ paddingLeft: 12, paddingRight: 12 }}>
+      {workflowEntries.map(({ subagent, group }) => (
+        <ThreadWorkflowGroup
+          key={subagent.id}
+          environmentId={props.threadRef.environmentId}
+          subagent={subagent}
+          group={group}
+          stopButton={
+            <StopButton environmentId={props.threadRef.environmentId} subagent={subagent} />
+          }
+          onOpen={(childThreadId: ThreadId, title: string) =>
+            navigation.push("Thread", {
+              environmentId: props.threadRef.environmentId,
+              threadId: childThreadId,
+              title,
+              subtitle: "",
+            })
+          }
+        />
+      ))}
     </View>
   );
 }

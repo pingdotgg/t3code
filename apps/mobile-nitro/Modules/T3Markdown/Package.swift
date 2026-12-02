@@ -50,9 +50,10 @@ let coreSources = [
   "\(enrm)/cpp/highlight/CodeBlockHighlighter.cpp",
   "\(enrm)/cpp/highlight/CodeBlockLanguages.cpp",
 ] + highlightSources
+let enableMath = exists("\(enrm)/ios/vendor/RaTeX.xcframework")
 let reactOnlySources = [
   "EnrichedMarkdown.h", "EnrichedMarkdown.mm", "EnrichedMarkdownText.h", "EnrichedMarkdownText.mm",
-  "include", "input", "turbomodule", "math", "vendor",
+  "include", "input", "turbomodule", "math/ENRMRaTeXBridge.swift", "vendor",
   "internals/EnrichedMarkdownComponentDescriptor.h", "internals/EnrichedMarkdownShadowNode.h",
   "internals/EnrichedMarkdownShadowNode.mm", "internals/EnrichedMarkdownState.h",
   "internals/EnrichedMarkdownTextComponentDescriptor.h", "internals/EnrichedMarkdownTextShadowNode.h",
@@ -75,10 +76,42 @@ let coreHeaderSearchPaths = [
 let coreDefines =
   [
     ("ENRMRKD_USE_UTF8", "1"),
-    ("ENRICHED_MARKDOWN_MATH", "0"),
-    ("ENRICHED_MARKDOWN_VIDEO", "0"),
+    ("ENRICHED_MARKDOWN_MATH", enableMath ? "1" : "0"),
+    ("ENRICHED_MARKDOWN_VIDEO", "1"),
     ("ENRICHED_MARKDOWN_CODE_HIGHLIGHT", "1"),
   ] + highlightLanguages.map { (grammarDefine($0), "1") }
+
+let mathTargets: [Target] = enableMath
+  ? [
+      .binaryTarget(name: "RaTeXFFI", path: "\(enrm)/ios/vendor/RaTeX.xcframework"),
+      .target(
+        name: "ReactNativeEnrichedMarkdownMath",
+        dependencies: ["RaTeXFFI"],
+        path: "\(enrm)/ios",
+        exclude: excludes(in: "\(enrm)/ios", keeping: [
+          "math/ENRMRaTeXBridge.swift",
+          "vendor/DisplayList.swift",
+          "vendor/RaTeXEngine.swift",
+          "vendor/RaTeXFontLoader.swift",
+          "vendor/RaTeXRenderer.swift",
+          "vendor/Fonts",
+        ]),
+        sources: [
+          "math/ENRMRaTeXBridge.swift",
+          "vendor/DisplayList.swift",
+          "vendor/RaTeXEngine.swift",
+          "vendor/RaTeXFontLoader.swift",
+          "vendor/RaTeXRenderer.swift",
+        ],
+        resources: [.copy("vendor/Fonts")],
+        swiftSettings: [
+          .swiftLanguageMode(.v5),
+          .unsafeFlags(["-strict-concurrency=minimal"]),
+        ]
+      ),
+    ]
+  : []
+let coreDependencies: [Target.Dependency] = enableMath ? [.target(name: "ReactNativeEnrichedMarkdownMath")] : []
 
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
@@ -92,7 +125,7 @@ let package = Package(
     .package(path: "../nitro-ui-renderer"),
     .package(path: "../nitro-ui-layout"),
   ],
-  targets: [
+  targets: mathTargets + [
     .target(
       name: "\(name)Cxx",
       dependencies: nitroDependencies,
@@ -104,6 +137,7 @@ let package = Package(
     ),
     .target(
       name: "\(name)Core",
+      dependencies: coreDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: coreSources + [iconResources]) + reactOnlySources,
       sources: coreSources,
@@ -113,7 +147,11 @@ let package = Package(
         + coreDefines.map { .define($0.0, to: $0.1) },
       cxxSettings: coreHeaderSearchPaths.map { .headerSearchPath($0) }
         + coreDefines.map { .define($0.0, to: $0.1) } + cxxSettings,
-      linkerSettings: [.linkedFramework("ImageIO")]
+      linkerSettings: [
+        .linkedFramework("ImageIO"),
+        .linkedFramework("AVKit"),
+        .linkedFramework("AVFoundation"),
+      ]
     ),
     .target(
       name: "\(name)AppleCxx",

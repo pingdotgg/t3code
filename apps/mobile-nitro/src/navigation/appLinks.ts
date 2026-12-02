@@ -7,9 +7,17 @@ import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 export type AppLink =
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
+  | { readonly kind: "workflows" }
+  | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
   | { readonly kind: "new-chat" }
   | { readonly kind: "thread"; readonly environmentId: string; readonly threadId: string }
   | { readonly kind: "thread-review"; readonly environmentId: string; readonly threadId: string }
+  | {
+      readonly kind: "thread-device";
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly deviceKey?: string;
+    }
   | {
       readonly kind: "thread-terminal";
       readonly environmentId: string;
@@ -133,8 +141,21 @@ export function parseAppLink(href: string): AppLink | null {
           ? { kind: "thread-terminal", environmentId, threadId, terminalId }
           : { kind: "thread-terminal", environmentId, threadId };
       }
+      if (segments[3] === "device" && segments.length === 4) {
+        const deviceKey = query.get("deviceKey");
+        return deviceKey
+          ? { kind: "thread-device", environmentId, threadId, deviceKey }
+          : { kind: "thread-device", environmentId, threadId };
+      }
       // Thread sub-pages the trial has no screen for still open the thread.
       return { kind: "thread", environmentId, threadId };
+    }
+    case "workflows": {
+      if (segments.length === 1) return { kind: "workflows" };
+      const environmentId = decode(segments[1]);
+      const runId = decode(segments[2]);
+      if (!environmentId || !runId || segments.length !== 3) return null;
+      return { kind: "workflow-run", environmentId, runId };
     }
     case "pull-requests": {
       const [environmentId, projectId, repository] = segments.slice(1, 4).map(decode);

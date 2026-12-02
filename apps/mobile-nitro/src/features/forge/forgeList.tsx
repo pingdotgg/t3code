@@ -6,17 +6,23 @@ import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
+import { WorkflowsScreen } from "../workflows/WorkflowsScreen.tsx";
 
-type ForgeList = "pulls" | "issues";
+export type ForgeList = "pulls" | "issues" | "workflows";
 
 const forgeListAtom = Atom.make<ForgeList>("pulls").pipe(Atom.keepAlive);
+
+export function selectForgeList(list: ForgeList): void {
+  appAtomRegistry.set(forgeListAtom, list);
+}
 
 const LABELS: Record<ForgeList, string | Msg> = {
   pulls: msg("Pull requests"),
   issues: msg({ context: "screen title, list of issues" })`Issues`,
+  workflows: msg({ context: "navigation tab, durable workflow runs" })`Workflows`,
 };
 
-/** The forge tab's leading title, a dropdown between pull requests and issues like apps/mobile's. */
+/** The forge tab's leading title, a dropdown between pull requests, issues, and workflows. */
 export function useForgeListTitle(list: ForgeList) {
   const m = useMessages();
   return {
@@ -28,13 +34,14 @@ export function useForgeListTitle(list: ForgeList) {
         group: m(msg({ context: "menu section, pull requests or issues" })`List`),
         on: id === list,
       })),
-      onSelect: (id: string) => appAtomRegistry.set(forgeListAtom, id as ForgeList),
+      onSelect: (id: string) => selectForgeList(id as ForgeList),
     },
   };
 }
 
-/** The forge tab root: pull requests or issues, switched from the title menu. */
+/** The forge tab root: pull requests, issues, or workflows, switched from the title menu. */
 export function ForgeListScreen() {
   const list = useAtomValue(forgeListAtom);
+  if (list === "workflows") return <WorkflowsScreen />;
   return list === "pulls" ? <PullRequestsScreen /> : <IssuesScreen />;
 }

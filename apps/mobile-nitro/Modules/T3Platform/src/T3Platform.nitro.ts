@@ -155,4 +155,12 @@ export declare class T3Platform extends HybridObject {
 
   /** A notification whose `deepLink` is this path is not shown while the app is in front. */
   setForegroundSuppressedDeepLink(deepLink: string | undefined): void;
+
+  /**
+   * Streams accelerometer samples in g (gravity included) at ~20 Hz while set; stops the sensor
+   * immediately when cleared (`undefined`). Used for shake detection in DevicePreview.
+   */
+  setAccelerometerListener(
+    listener: ((x: number, y: number, z: number, timestampMs: number) => void) | undefined,
+  ): void;
 }

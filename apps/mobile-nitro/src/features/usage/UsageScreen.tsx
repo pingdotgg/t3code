@@ -34,7 +34,8 @@ import {
   UsageLimitsSection,
   useRefreshLimits,
 } from "./UsageLimits.tsx";
-import { buildChartBars, type UsageChartMetric } from "./usageChartData.ts";
+import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL } from "./usageProviders.ts";
@@ -447,11 +448,18 @@ function ChartCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const colors = useProviderColors();
+  const [scrubIndex, setScrubIndex] = useState<number | null>(null);
   const hasActivity = props.daily.some((period) => period.totalTokens > 0);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
       : formatDayShort(day);
+
+  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const scrubbed =
+    scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
+      ? chartDays[scrubIndex]!
+      : null;
 
   return (
     <View
@@ -460,7 +468,32 @@ function ChartCard(props: {
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
         <View layout={{ flex: 1 }}>
-          <UsageSummary merged={props.merged} metric={props.metric} />
+          {scrubbed !== null ? (
+            <View layout={{ gap: 2 }}>
+              <Text fontSize={14} color={theme.secondary}>
+                {axisLabel(scrubIndex!, scrubbed.day)}
+              </Text>
+              <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
+                {props.metric === "cost" ? formatUsd(scrubbed.total) : formatTokens(scrubbed.total)}
+              </Text>
+              <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+                {scrubbed.values.length > 0
+                  ? scrubbed.values
+                      .map(
+                        (entry) =>
+                          `${PROVIDER_LABEL[entry.provider]} ${
+                            props.metric === "cost"
+                              ? formatUsd(entry.value)
+                              : formatTokens(entry.value)
+                          }`,
+                      )
+                      .join(" · ")
+                  : m(msg("No activity in this window."))}
+              </Text>
+            </View>
+          ) : (
+            <UsageSummary merged={props.merged} metric={props.metric} />
+          )}
         </View>
         {props.progressLabel === null ? null : (
           <Text fontSize={14} color={theme.working} numberOfLines={1} layout={{ maxWidth: 180 }}>
@@ -469,30 +502,13 @@ function ChartCard(props: {
         )}
       </View>
       {hasActivity ? (
-        <View
-          layout={{ height: CHART_HEIGHT, flexDirection: "row", alignItems: "flex-end", gap: 1 }}
-        >
-          {buildChartBars(props.days, props.daily, props.metric, CHART_HEIGHT).map((bar) => (
-            <View
-              key={bar.day}
-              layout={{
-                flex: 1,
-                height: bar.height,
-                flexDirection: "column-reverse",
-                overflow: "hidden",
-              }}
-              style={{ cornerRadius: 2, maskedCorners: ["topLeft", "topRight"] }}
-            >
-              {bar.segments.map((segment) => (
-                <View
-                  key={segment.provider}
-                  layout={{ height: segment.height }}
-                  style={{ background: colors[segment.provider] }}
-                />
-              ))}
-            </View>
-          ))}
-        </View>
+        <UsageDailyChart
+          days={props.days}
+          daily={props.daily}
+          metric={props.metric}
+          height={CHART_HEIGHT}
+          onSelectIndex={setScrubIndex}
+        />
       ) : (
         <View layout={{ height: CHART_HEIGHT, justifyContent: "center", alignItems: "center" }}>
           <Text fontSize={16} color={theme.secondary}>

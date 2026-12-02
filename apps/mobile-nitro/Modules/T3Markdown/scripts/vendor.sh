@@ -10,17 +10,20 @@ tarball="$module/../../../mobile/deps/react-native-enriched-markdown-1.2.0-t3.20
 destination="$module/vendor/enrm"
 stamp="$destination/.tarball"
 icons="$module/../../../mobile/assets"
-fingerprint="$(basename "$tarball") highlight icons"
+fingerprint="$(basename "$tarball") highlight math icons"
 if [[ -f "$stamp" && "$(cat "$stamp")" == "$fingerprint" ]]; then
   exit 0
 fi
 rm -rf "$destination"
 mkdir -p "$destination"
 tar -xzf "$tarball" -C "$destination" --strip-components=1 \
-  package/ios package/cpp package/LICENSE package/vendor-grammars.mjs
+  package/ios package/cpp package/LICENSE package/vendor-grammars.mjs package/vendor-ratex.mjs package/ratex-version.json
 node "$destination/vendor-grammars.mjs" --from-npm \
   --vendor-dir "$destination/cpp/highlight/vendor" \
   --manifest "$destination/cpp/highlight/grammar-versions.json"
+node "$destination/vendor-ratex.mjs" \
+  --manifest "$destination/ratex-version.json" \
+  --output "$destination/ios/vendor"
 mkdir -p "$module/vendor/icons"
 rm -rf "$module/vendor/icons/link-icons" "$module/vendor/icons/file-icons"
 cp -R "$icons/link-icons" "$icons/file-icons" "$module/vendor/icons/"

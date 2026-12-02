@@ -327,11 +327,12 @@ function attachmentResource(attachment: ChatAttachment) {
 function AttachmentImage(props: {
   readonly environmentId: EnvironmentId;
   readonly attachment: ChatAttachment;
+  readonly gallery?: ReadonlyArray<ChatAttachment>;
   readonly width: number;
   readonly height: number;
 }) {
   const theme = useTheme();
-  const open = useOpenAttachment(props.attachment);
+  const open = useOpenAttachment(props.attachment, props.gallery);
   const url = useAssetUrl(props.environmentId, attachmentResource(props.attachment));
   return (
     <Pressable onPress={open}>
@@ -352,10 +353,10 @@ function AttachmentImage(props: {
   );
 }
 
-function useOpenAttachment(attachment: ChatAttachment) {
+function useOpenAttachment(attachment: ChatAttachment, gallery?: ReadonlyArray<ChatAttachment>) {
   const { threadRef } = useActions();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  return () => openAttachment(navigation, threadRef, attachment);
+  return () => openAttachment(navigation, threadRef, attachment, gallery);
 }
 
 function AttachmentFile(props: {
@@ -431,6 +432,7 @@ const UserMessage = memo(function UserMessage(props: {
               key={attachment.id}
               environmentId={threadRef.environmentId}
               attachment={attachment}
+              gallery={images}
               width={180}
               height={140}
             />

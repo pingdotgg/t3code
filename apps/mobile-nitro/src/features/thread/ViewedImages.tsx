@@ -1,17 +1,22 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { rasterizeSvg } from "../../ui/uikit.ts";
+import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
 
 const GAP = 8;
@@ -96,6 +101,7 @@ export function ViewedImages(props: {
   readonly images: ReadonlyArray<{ readonly path: string; readonly pending: boolean }>;
 }) {
   const theme = useTheme();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const { environmentId, threadId } = props.threadRef;
   const thread = useAtomValue(environmentThreadDetails.threadAtom(props.threadRef));
   const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(props.threadRef));
@@ -104,6 +110,15 @@ export function ViewedImages(props: {
   );
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
   const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
+  const resolved = props.images.map((entry) => ({
+    ...entry,
+    asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
+  }));
+  const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
+    entry.asset !== null && !/\.svg$/i.test(entry.path)
+      ? [{ title: fileBasename(entry.path), resource: entry.asset.resource }]
+      : [],
+  );
   return (
     <View
       layout={{
@@ -115,13 +130,42 @@ export function ViewedImages(props: {
         paddingBottom: 8,
       }}
     >
-      {props.images.map(({ path, pending }) => {
-        // The running Read may not have written the file yet, so hold its frame unrequested.
-        const asset = pending ? null : resolveViewedImageAsset(path, { threadId, workspaceRoot });
+      {resolved.map(({ path, pending, asset }) => {
+        const galleryIndex =
+          asset === null
+            ? -1
+            : galleryItems.findIndex(
+                (item) =>
+                  "resource" in item &&
+                  item.resource._tag === asset.resource._tag &&
+                  "path" in item.resource &&
+                  item.resource.path === asset.resource.path,
+              );
         return (
           <View key={path} layout={{ width }}>
             {asset !== null ? (
-              <ViewedImage environmentId={environmentId} asset={asset} width={width} />
+              <Pressable
+                onPress={() => {
+                  if (/\.svg$/i.test(path)) {
+                    navigation.push("ThreadFile", { environmentId, threadId, path });
+                  } else if (galleryItems.length > 1 && galleryIndex >= 0) {
+                    navigation.push("ImagePreview", {
+                      environmentId,
+                      title: fileBasename(path),
+                      items: galleryItems,
+                      initialIndex: galleryIndex,
+                    });
+                  } else {
+                    navigation.push("ImagePreview", {
+                      environmentId,
+                      title: fileBasename(path),
+                      resource: asset.resource,
+                    });
+                  }
+                }}
+              >
+                <ViewedImage environmentId={environmentId} asset={asset} width={width} />
+              </Pressable>
             ) : pending ? (
               <View
                 layout={{

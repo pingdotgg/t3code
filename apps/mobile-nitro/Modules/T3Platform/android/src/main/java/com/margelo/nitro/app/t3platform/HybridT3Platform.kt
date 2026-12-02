@@ -6,6 +6,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -316,6 +320,12 @@ class HybridT3Platform : HybridT3PlatformSpec() {
 
   override fun setForegroundSuppressedDeepLink(deepLink: String?) = Unit
 
+  override fun setAccelerometerListener(
+    listener: Callback<(x: Double, y: Double, z: Double, timestampMs: Double) -> Unit>?,
+  ) {
+    AndroidAccelerometerSignal.setListener(listener)
+  }
+
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
@@ -599,4 +609,44 @@ private object AndroidDeviceSignals {
     }
     return NetworkPath("online", kind)
   }
+}
+
+private object AndroidAccelerometerSignal : SensorEventListener {
+  private val lock = Any()
+  private var listener: Callback<(x: Double, y: Double, z: Double, timestampMs: Double) -> Unit>? = null
+  private var sensorManager: SensorManager? = null
+
+  fun setListener(
+    next: Callback<(x: Double, y: Double, z: Double, timestampMs: Double) -> Unit>?,
+  ) {
+    synchronized(lock) {
+      listener = next
+      if (next == null) {
+        sensorManager?.unregisterListener(this)
+        sensorManager = null
+        return
+      }
+      val manager =
+        sensorManager
+          ?: (AndroidHost.context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager)
+          ?: return
+      val accelerometer = manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+      sensorManager = manager
+      manager.unregisterListener(this)
+      manager.registerListener(this, accelerometer, 50_000)
+    }
+  }
+
+  override fun onSensorChanged(event: SensorEvent) {
+    val active = synchronized(lock) { listener } ?: return
+    val g = SensorManager.GRAVITY_EARTH.toDouble()
+    active.callAndForget(
+      event.values[0].toDouble() / g,
+      event.values[1].toDouble() / g,
+      event.values[2].toDouble() / g,
+      event.timestamp.toDouble() / 1_000_000.0,
+    )
+  }
+
+  override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 }

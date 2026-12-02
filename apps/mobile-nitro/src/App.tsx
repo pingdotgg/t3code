@@ -46,10 +46,12 @@ import { HtmlRenderScreen } from "./features/thread/HtmlRender.tsx";
 import { McpAppScreen } from "./features/thread/McpApp.tsx";
 import { BrowserPreviewScreen } from "./features/browser/BrowserPreviewScreen.tsx";
 import { LocalPreviewScreen } from "./features/browser/LocalPreviewScreen.tsx";
+import { DevicePreviewScreen } from "./features/devices/DevicePreviewScreen.tsx";
 import { ThreadScreen } from "./features/thread/ThreadScreen.tsx";
 import { LinkedThreadScreen } from "./features/thread/LinkedThreadScreen.tsx";
 import { ThreadAgentsScreen } from "./features/thread/ThreadAgentsScreen.tsx";
 import { ThreadBackgroundWorkScreen } from "./features/thread/ThreadBackgroundWorkScreen.tsx";
+import { WorkflowsScreen } from "./features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "./features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "./features/workflows/WorkflowStepScreen.tsx";
 import { ThreadGuestShareScreen } from "./features/thread/ThreadGuestShareScreen.tsx";
@@ -79,6 +81,9 @@ import { sideSafe } from "./ui/sideSafe.tsx";
 
 const SideSafePullRequestDiff = sideSafe(PullRequestDiffScreen);
 const SideSafeThreadReview = sideSafe(ThreadReviewScreen);
+function StandaloneWorkflowsScreen() {
+  return <WorkflowsScreen standalone />;
+}
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
@@ -206,6 +211,11 @@ function detailScreens(m: MessageResolver) {
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <TabStack.Screen
+        name="ThreadDevicePreview"
+        component={DevicePreviewScreen}
+        options={{ title: m(msg({ context: "screen title" })`Devices`), headerShown: false }}
+      />
+      <TabStack.Screen
         name="ThreadLocalPreview"
         component={LocalPreviewScreen}
         options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
@@ -266,6 +276,13 @@ function detailScreens(m: MessageResolver) {
         name="ThreadBackgroundWork"
         component={ThreadBackgroundWorkScreen}
         options={{ title: m(msg("Background work")) }}
+      />
+      <TabStack.Screen
+        name="Workflows"
+        component={StandaloneWorkflowsScreen}
+        options={{
+          title: m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`),
+        }}
       />
       <TabStack.Screen
         name="WorkflowRun"

@@ -17,6 +17,7 @@ interface NativeMarkdownProps extends SharedViewProps {
   markdown?: string;
   styleJson?: string;
   linksJson?: string;
+  blockSlotsJson?: string;
   streaming?: boolean;
 }
 
@@ -33,6 +34,9 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
   linksJson: (view, linksJson) => {
     view.linksJson = linksJson ?? "";
+  },
+  blockSlotsJson: (view, blockSlotsJson) => {
+    view.blockSlotsJson = blockSlotsJson ?? "";
   },
   markdown: (view, markdown) => {
     view.markdown = markdown ?? "";
@@ -74,6 +78,11 @@ export interface MarkdownProps {
   readonly streaming?: boolean;
   /** A link tapped or opened from its menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
+  /** Called when a GFM task-list checkbox is toggled. */
+  readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
+  /** Active native block slots (`{ [slotId]: heightPt }`) and layout callback. */
+  readonly blockSlotsJson?: string;
+  readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
   readonly renderImage?: (image: MarkdownImage) => ReactNode;
 }
@@ -89,7 +98,14 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
     return only?.kind === "image" ? (
       props.renderImage!(only.image)
     ) : (
-      <MarkdownText text={props.text} streaming={props.streaming} onLinkPress={props.onLinkPress} />
+      <MarkdownText
+        text={props.text}
+        streaming={props.streaming}
+        onLinkPress={props.onLinkPress}
+        onTaskListItemPress={props.onTaskListItemPress}
+        blockSlotsJson={props.blockSlotsJson}
+        onBlockSlotsLayout={props.onBlockSlotsLayout}
+      />
     );
   }
   return (
@@ -105,6 +121,9 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             text={part.text}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
+            onTaskListItemPress={props.onTaskListItemPress}
+            blockSlotsJson={props.blockSlotsJson}
+            onBlockSlotsLayout={props.onBlockSlotsLayout}
           />
         ),
       )}
@@ -116,13 +135,18 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
+  readonly onTaskListItemPress?:
+    | ((index: number, checked: boolean, text: string) => void)
+    | undefined;
+  readonly blockSlotsJson?: string | undefined;
+  readonly onBlockSlotsLayout?: ((layoutJson: string) => void) | undefined;
 }) {
   const theme = useTheme();
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m);
   const linksJson = markdownLinksJson(props.text, fileLinkColor(theme));
-  const { onLinkPress } = props;
+  const { onLinkPress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
@@ -133,18 +157,27 @@ const MarkdownText = memo(function MarkdownText(props: {
         // As apps/mobile: an image the renderer draws opens like a link to it.
         view.setOnImagePress(onLinkPress);
       }
+      if (onTaskListItemPress !== undefined) {
+        view.setOnTaskListItemPress(onTaskListItemPress);
+      }
+      if (onBlockSlotsLayout !== undefined) {
+        view.setOnBlockSlotsLayout(onBlockSlotsLayout);
+      }
       return () => {
         view.setOnLayoutInvalidated(undefined);
         view.setOnLinkPress(undefined);
         view.setOnImagePress(undefined);
+        view.setOnTaskListItemPress(undefined);
+        view.setOnBlockSlotsLayout(undefined);
       };
     },
-    [requestLayout, onLinkPress],
+    [requestLayout, onLinkPress, onTaskListItemPress, onBlockSlotsLayout],
   );
   return (
     <NativeMarkdown
       styleJson={styleJson}
       linksJson={linksJson}
+      blockSlotsJson={props.blockSlotsJson ?? ""}
       markdown={props.text}
       streaming={props.streaming ?? false}
       ref={bind}

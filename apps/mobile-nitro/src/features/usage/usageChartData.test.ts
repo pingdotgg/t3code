@@ -2,7 +2,7 @@ import type { UsageProviderKind } from "@t3tools/contracts";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildChartBars } from "./usageChartData.ts";
+import { buildChartBars, buildChartDays } from "./usageChartData.ts";
 
 function day(
   date: string,
@@ -48,5 +48,25 @@ describe("buildChartBars", () => {
 
   it("draws nothing when no period has activity", () => {
     expect(buildChartBars(days, [], "cost", 100).every((bar) => bar.height === 0)).toBe(true);
+  });
+
+  it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {
+    const buckets = buildChartDays(days, daily, "cost");
+    expect(buckets).toEqual([
+      {
+        day: "2026-11-01",
+        total: 4,
+        values: [
+          { provider: "codex", value: 1 },
+          { provider: "claude", value: 3 },
+        ],
+      },
+      { day: "2026-11-02", total: 0, values: [] },
+      {
+        day: "2026-11-03",
+        total: 2,
+        values: [{ provider: "claude", value: 2 }],
+      },
+    ]);
   });
 });

@@ -48,6 +48,7 @@ private constructor(
 ) : HybridT3MarkdownViewSpec(), NativeView, ViewOperations by nativeState {
   private var dirty = false
   private var onLinkPressListener: Callback<(url: String) -> Unit>? = null
+  private var onTaskListItemPressListener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>? = null
 
   override var markdown: String = ""
     set(value) {
@@ -67,6 +68,8 @@ private constructor(
 
   override var linksJson: String = ""
 
+  override var blockSlotsJson: String = ""
+
   override fun setOnLayoutInvalidated(listener: Callback<() -> Unit>?) = Unit
 
   override fun setOnLinkPress(listener: Callback<(url: String) -> Unit>?) {
@@ -75,6 +78,14 @@ private constructor(
   }
 
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) = Unit
+
+  override fun setOnTaskListItemPress(
+    listener: Callback<(index: Double, checked: Boolean, text: String) -> Unit>?,
+  ) {
+    onTaskListItemPressListener = listener
+  }
+
+  override fun setOnBlockSlotsLayout(listener: Callback<(layoutJson: String) -> Unit>?) = Unit
 
   override fun prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) {
     if (markdown.isEmpty()) return

@@ -159,6 +159,12 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly threadId: ThreadId;
     readonly tabId?: string;
   };
+  /** The thread's interactive iOS Simulator / Android Emulator streams. */
+  ThreadDevicePreview: {
+    readonly environmentId: EnvironmentId;
+    readonly threadId: ThreadId;
+    readonly deviceKey?: string;
+  };
   /** An environment's localhost page in this device's webview, through its preview tunnel. */
   ThreadLocalPreview: { readonly environmentId: EnvironmentId; readonly url: string };
   /** apps/mobile's review comment sheet for the line selection the review screen holds. */
@@ -188,7 +194,7 @@ export type DetailRoutes = AddProjectRoutes & {
       readonly sizeBytes: number;
     };
   };
-  /** One image full screen, like apps/mobile's image preview. */
+  /** One image or a multi-image swipe gallery full screen, like apps/mobile's image preview. */
   ImagePreview: {
     readonly environmentId: EnvironmentId;
     readonly title: string;
@@ -196,6 +202,16 @@ export type DetailRoutes = AddProjectRoutes & {
     | { readonly resource: AssetResource }
     /** A web image, such as one a message embeds. */
     | { readonly url: string }
+    /** A multi-image swipeable pinch-to-zoom gallery. */
+    | {
+        readonly items: ReadonlyArray<
+          { readonly title: string } & (
+            | { readonly url: string }
+            | { readonly resource: AssetResource }
+          )
+        >;
+        readonly initialIndex?: number;
+      }
   );
   /** apps/mobile's git overview sheet for the thread's checkout. */
   GitOverview: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -238,6 +254,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly kind: "labels" | "assignee";
     readonly scopes: ReadonlyArray<IssueCandidatesTarget>;
   };
+  /** Standalone Workflows runs list across connected environments. */
+  Workflows: undefined;
   /** apps/mobile's WorkflowRun: one workflow run; `title` names it until the run loads. */
   WorkflowRun: {
     readonly environmentId: EnvironmentId;

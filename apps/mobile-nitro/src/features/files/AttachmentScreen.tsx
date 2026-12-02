@@ -1,6 +1,6 @@
-import { msg } from "gt-i18n";
 import { useAtomValue } from "@effect/atom-react";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -9,13 +9,14 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { formatQueryError } from "../../state/forge.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -23,8 +24,15 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { AudioFilePreview } from "./AudioFilePreview.tsx";
+import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { ExternalFilePreview, FittedImage, urlMenuItems } from "./FilePreviews.tsx";
+import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import { SourceView } from "./SourceView.tsx";
+import { SvgFilePreview } from "./SvgFilePreview.tsx";
+import { VideoFilePreview } from "./VideoFilePreview.tsx";
+import { isZipFile, ZipArchiveView } from "./ZipArchiveView.tsx";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
@@ -41,8 +49,6 @@ async function readAttachmentText(url: string, ranged: boolean, signal: AbortSig
   return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
 }
 
-// The first megabyte of an attachment as text, read once per signed URL. Plain-object keys
-// compare structurally, and the last reader leaving aborts the request.
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>
   Atom.make(
     Effect.tryPromise({
@@ -57,8 +63,8 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 );
 
 /**
- * apps/mobile's AttachmentFileScreen: a message's attached file as source or rendered Markdown, an
- * image full screen, or, for documents it cannot draw, Safari and the share sheet.
+ * apps/mobile's AttachmentFileScreen: full rich in-app previews for attachments
+ * (text/source, Markdown, CSV/TSV, SVG, pinch-zoomable images, PDF, Video, Audio, EPUB, ZIP).
  */
 export function ThreadAttachmentScreen() {
   const theme = useTheme();
@@ -73,11 +79,14 @@ export function ThreadAttachmentScreen() {
     disposition: "inline",
   });
   const kind = filePreviewKind({ name: attachment.name, mimeType: attachment.mimeType });
-  const textual = kind === "text" || kind === "markdown";
+  const isSvg = /\.svg$/i.test(attachment.name) || attachment.mimeType === "image/svg+xml";
+  const isZip = isZipFile({ name: attachment.name, mimeType: attachment.mimeType });
+  const textual = kind === "text" || kind === "markdown" || isSvg;
   const subtitle =
     attachment.sizeBytes > 0
       ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes) }}`)
       : m(msg("Attachment"));
+
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       {textual ? (
@@ -90,8 +99,9 @@ export function ThreadAttachmentScreen() {
           <AttachmentText
             url={url}
             name={attachment.name}
+            mimeType={attachment.mimeType}
             subtitle={subtitle}
-            markdown={kind === "markdown"}
+            kind={isSvg ? "svg" : kind === "markdown" ? "markdown" : "text"}
             ranged={attachment.sizeBytes > 0}
           />
         )
@@ -101,8 +111,18 @@ export function ThreadAttachmentScreen() {
             title={{ text: attachment.name, subtitle }}
             menu={{ title: m(msg("File actions")), items: urlMenuItems(url, m) }}
           />
-          {kind === "image" ? (
+          {isZip ? (
+            <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />
+          ) : kind === "image" ? (
             <FittedImage url={url} />
+          ) : kind === "pdf" || /\.pdf$/i.test(attachment.name) ? (
+            <PdfFilePreview url={url} />
+          ) : kind === "video" ? (
+            <VideoFilePreview url={url} />
+          ) : kind === "audio" ? (
+            <AudioFilePreview url={url} />
+          ) : kind === "epub" ? (
+            <EpubFilePreview url={url} name={attachment.name} />
           ) : (
             <ExternalFilePreview
               url={url}
@@ -120,8 +140,9 @@ export function ThreadAttachmentScreen() {
 function AttachmentText(props: {
   readonly url: string;
   readonly name: string;
+  readonly mimeType: string;
   readonly subtitle: string;
-  readonly markdown: boolean;
+  readonly kind: "text" | "markdown" | "svg";
   readonly ranged: boolean;
 }) {
   const theme = useTheme();
@@ -131,9 +152,16 @@ function AttachmentText(props: {
   const [wordWrap, setWordWrap] = useState(false);
   const result = useAtomValue(attachmentTextAtom({ url: props.url, ranged: props.ranged }));
   const content = AsyncResult.getOrElse(result, () => null);
-  const showsSource = !props.markdown || !rendered;
+  const delimiter = filePreviewDelimiter({ name: props.name, mimeType: props.mimeType });
+  const table =
+    content && delimiter
+      ? parseDelimitedPreview(content.text, delimiter, { inputComplete: !content.truncated })
+      : null;
+  const hasRenderedView = props.kind === "markdown" || props.kind === "svg" || table !== null;
+  const showsSource = !hasRenderedView || !rendered;
+
   const menu: MenuItem[] = [
-    ...(props.markdown
+    ...(hasRenderedView
       ? [
           {
             id: "preview",
@@ -173,6 +201,7 @@ function AttachmentText(props: {
         ]),
     ...urlMenuItems(props.url, m),
   ];
+
   return (
     <View
       layout={{ flex: 1 }}
@@ -193,7 +222,11 @@ function AttachmentText(props: {
         ) : (
           <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />
         )
-      ) : props.markdown && rendered ? (
+      ) : props.kind === "svg" && rendered ? (
+        <SvgFilePreview svg={content.text} />
+      ) : table !== null && rendered ? (
+        <DelimitedFilePreview table={table} />
+      ) : props.kind === "markdown" && rendered ? (
         <ScrollView>
           <ScrollViewContent
             layout={{

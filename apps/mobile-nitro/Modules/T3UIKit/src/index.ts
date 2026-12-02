@@ -26,3 +26,8 @@ export { SwipeActionsView, type SwipeAction } from "./SwipeActionsView.nitro";
 export { SymbolIconView } from "./SymbolIconView.nitro";
 export { WebView, type WebViewSource } from "./WebView.nitro";
 export { TunnelWebView, type TunnelLoadError, type TunnelNavigation } from "./TunnelWebView.nitro";
+export { PdfView } from "./PdfView.nitro";
+export { VideoPlayerView } from "./VideoPlayerView.nitro";
+export { AudioPlayer, type AudioPlayerStatus } from "./AudioPlayer.nitro";
+export { ImageGalleryView } from "./ImageGalleryView.nitro";
+export { UsageChartView } from "./UsageChartView.nitro";

@@ -7,9 +7,11 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.margelo.nitro.core.Callback
@@ -123,6 +125,8 @@ private constructor(
       javaScriptEnabled = this@HybridWebView.javaScriptEnabled
       domStorageEnabled = true
       mediaPlaybackRequiresUserGesture = this@HybridWebView.mediaPlaybackRequiresUserAction
+      mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+      setSupportMultipleWindows(false)
       allowFileAccess = false
       allowContentAccess = false
     }
@@ -174,6 +178,14 @@ private constructor(
             errorResponse.reasonPhrase ?: "HTTP ${errorResponse.statusCode}",
           )
         }
+      }
+
+      override fun onRenderProcessGone(
+        view: WebView,
+        detail: RenderProcessGoneDetail,
+      ): Boolean {
+        mainHandler.post { onTerminateListener?.callAndForget() }
+        return true
       }
     }
   }

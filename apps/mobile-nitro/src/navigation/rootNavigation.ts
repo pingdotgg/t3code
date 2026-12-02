@@ -3,6 +3,7 @@ import type { ComponentRef } from "react";
 import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { t3Platform } from "../platform/native.ts";
+import { selectForgeList } from "../features/forge/forgeList.tsx";
 import type { TabRoutes } from "../routes.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
@@ -102,12 +103,33 @@ export function openAppLink(link: AppLink): void {
     case "usage":
       container.navigate("Tabs", { screen: "UsageTab" });
       return;
+    case "workflows":
+      selectForgeList("workflows");
+      container.navigate("Tabs", { screen: "PullRequests" });
+      return;
+    case "workflow-run": {
+      const params = {
+        environmentId: EnvironmentId.make(link.environmentId),
+        runId: link.runId,
+        title: "Run",
+      };
+      pushInTab(
+        "PullRequests",
+        [{ name: "WorkflowRun", params }],
+        (route) =>
+          route.name === "WorkflowRun" &&
+          routeParams(route).environmentId === link.environmentId &&
+          routeParams(route).runId === link.runId,
+      );
+      return;
+    }
     case "new-chat":
       beginNewChat();
       container.navigate("Tabs", { screen: "Chats", params: { screen: "NewChat" } });
       return;
     case "thread":
     case "thread-review":
+    case "thread-device":
     case "thread-terminal": {
       const thread = threadParams(link.environmentId, link.threadId);
       const review = { environmentId: thread.environmentId, threadId: thread.threadId };
@@ -117,7 +139,12 @@ export function openAppLink(link: AppLink): void {
               name: "ThreadTerminal" as const,
               params: link.terminalId ? { ...review, terminalId: link.terminalId } : review,
             }
-          : { name: "ThreadReview" as const, params: review };
+          : link.kind === "thread-device"
+            ? {
+                name: "ThreadDevicePreview" as const,
+                params: link.deviceKey ? { ...review, deviceKey: link.deviceKey } : review,
+              }
+            : { name: "ThreadReview" as const, params: review };
       const isThread = (route: NavRoute) =>
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;

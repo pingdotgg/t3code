@@ -15,12 +15,18 @@ export declare class T3MarkdownView extends View {
   streaming: boolean;
   /** This document's own link variants (pills, icons) as JSON, tried before the style's. */
   linksJson: string;
+  /** Active block slot heights as JSON (`{ [slotId]: heightPt }`); empty string disables slots. */
+  blockSlotsJson: string;
   /** Called when the content height changed without a prop change, such as an image loading. */
   setOnLayoutInvalidated(listener?: () => void): void;
   /** A link tapped or opened from its menu; without a listener, web links open in Safari. */
   setOnLinkPress(listener?: (url: string) => void): void;
   /** An image the renderer draws itself was tapped. */
   setOnImagePress(listener?: (url: string) => void): void;
+  /** A GFM task-list checkbox was toggled. */
+  setOnTaskListItemPress(listener?: (index: number, checked: boolean, text: string) => void): void;
+  /** Block slot frames as JSON (`[{ id, y, height }]`) whenever laid out slots change. */
+  setOnBlockSlotsLayout(listener?: (layoutJson: string) => void): void;
   /** Pre-parses and pre-lays out a non-streaming document off the scroll critical path. */
   prewarm(markdown: string, styleJson: string, linksJson: string, width: number): void;
 }

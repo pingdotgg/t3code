@@ -9,3 +9,4 @@ android/local.properties
 android/**/build/
 android/**/.cxx/
 src/features/browser/previewStream.generated.ts
+src/features/devices/deviceStream.generated.ts

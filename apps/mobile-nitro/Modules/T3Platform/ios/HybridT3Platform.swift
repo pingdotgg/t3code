@@ -1,3 +1,4 @@
+internal import CoreMotion
 internal import CryptoKit
 internal import Foundation
 internal import Network
@@ -281,6 +282,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     T3AppEvents.shared.setForegroundSuppressedDeepLink(deepLink)
   }
 
+  func setAccelerometerListener(
+    listener: (any Callback<(Double, Double, Double, Double), Void>)?
+  ) throws {
+    AccelerometerSignal.shared.setListener(listener)
+  }
+
   private static func describe(_ status: UNAuthorizationStatus) -> String {
     switch status {
     case .authorized, .provisional, .ephemeral: return "granted"
@@ -450,5 +457,43 @@ private final class DeviceSignals: @unchecked Sendable {
       : path.usesInterfaceType(.cellular)
         ? "cellular" : path.usesInterfaceType(.wiredEthernet) ? "wired" : "other"
     return NetworkPath(status: "online", kind: kind)
+  }
+}
+
+/// Lazy CoreMotion accelerometer stream: allocated and running only while a listener is attached.
+private final class AccelerometerSignal: @unchecked Sendable {
+  static let shared = AccelerometerSignal()
+  private let lock = NSLock()
+  private var manager: CMMotionManager?
+  private var queue: OperationQueue?
+  private var listener: (any Callback<(Double, Double, Double, Double), Void>)?
+
+  func setListener(_ next: (any Callback<(Double, Double, Double, Double), Void>)?) {
+    lock.lock()
+    defer { lock.unlock() }
+    listener = next
+    guard let next else {
+      manager?.stopAccelerometerUpdates()
+      manager = nil
+      queue = nil
+      return
+    }
+    let motion = manager ?? CMMotionManager()
+    guard motion.isAccelerometerAvailable else { return }
+    manager = motion
+    motion.accelerometerUpdateInterval = 0.05
+    let opQueue = queue ?? {
+      let q = OperationQueue()
+      q.name = "t3.platform.accelerometer"
+      q.maxConcurrentOperationCount = 1
+      return q
+    }()
+    queue = opQueue
+    motion.stopAccelerometerUpdates()
+    motion.startAccelerometerUpdates(to: opQueue) { data, _ in
+      guard let data else { return }
+      next.callAndForget(
+        data.acceleration.x, data.acceleration.y, data.acceleration.z, data.timestamp * 1_000)
+    }
   }
 }

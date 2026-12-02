@@ -24,6 +24,17 @@ describe("parseAppLink", () => {
       kind: "settings",
       screen: { name: "Environment", environmentId: "env" },
     });
+    expect(parseAppLink("t3nitro://workflows")).toEqual({ kind: "workflows" });
+    expect(parseAppLink("t3nitro://workflows/env/run")).toEqual({
+      kind: "workflow-run",
+      environmentId: "env",
+      runId: "run",
+    });
+    expect(parseAppLink("t3nitro://threads/env/thread/device")).toEqual({
+      kind: "thread-device",
+      environmentId: "env",
+      threadId: "thread",
+    });
   });
 
   it("fills Add Environment from a pairing link without connecting", () => {
@@ -37,7 +48,7 @@ describe("parseAppLink", () => {
 
   it("ignores the production app's scheme and paths without a screen", () => {
     expect(parseAppLink("t3code://threads/env/thread")).toBeNull();
-    expect(parseAppLink("t3nitro://workflows/env/run")).toBeNull();
+    expect(parseAppLink("t3nitro://unknown/env/run")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
   });
 });

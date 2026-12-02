@@ -1,13 +1,19 @@
 #import "T3NitroMarkdownView.h"
 
+#import "ENRMBlockSlotRevealController.h"
+#import "ENRMBlockSlotSegmentView.h"
 #import "ENRMBlockquoteContainerView.h"
 #import "ENRMCodeBlockContainerView.h"
 #import "ENRMDynamicBlockProps.h"
+#import "ENRMFeatureFlags.h"
 #import "ENRMImageAttachment.h"
 #import "ENRMLinkContextMenus.h"
 #import "ENRMLinkRegexConfig.h"
 #import "ENRMMarkdownParser.h"
+#import "ENRMMarkdownTextView.h"
 #import "ENRMSpoilerTapUtils.h"
+#import "ENRMStreamingEffects.h"
+#import "ENRMStreamingPacer.h"
 #import "ENRMTextInteractionUtils.h"
 #import "ENRMTextRenderer.h"
 #import "ENRMVisibleArea.h"
@@ -24,6 +30,14 @@
 #import "StreamingMarkdownFilter.h"
 #import "StyleConfig.h"
 #import "TableContainerView.h"
+#import "TaskListTapUtils.h"
+#if ENRICHED_MARKDOWN_MATH
+#import "ENRMLatexErrorCoordinator.h"
+#import "ENRMMathContainerView.h"
+#endif
+#if ENRICHED_MARKDOWN_VIDEO
+#import "ENRMVideoContainerView.h"
+#endif
 #import <React/RCTUtils.h>
 #import <os/signpost.h>
 #include <vector>
@@ -191,6 +205,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 @property (nonatomic, strong) NSMutableArray<ENRMCodeBlockContainerView *> *codeBlockPool;
 @property (nonatomic, strong) NSMutableArray<TableContainerView *> *tablePool;
 @property (nonatomic, strong) NSMutableArray<ENRMBlockquoteContainerView *> *blockquotePool;
+#if ENRICHED_MARKDOWN_MATH
+@property (nonatomic, strong) NSMutableArray<ENRMMathContainerView *> *mathPool;
+#endif
 - (BOOL)hasWarmEntryForKey:(NSString *)docKey;
 - (nullable T3MarkdownWarmEntry *)takeWarmEntryForKey:(NSString *)docKey;
 - (void)storeWarmEntry:(T3MarkdownWarmEntry *)entry;
@@ -211,6 +228,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
     _codeBlockPool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
     _tablePool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
     _blockquotePool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
+#if ENRICHED_MARKDOWN_MATH
+    _mathPool = [NSMutableArray arrayWithCapacity:kT3BlockViewPoolLimit];
+#endif
     [[NSNotificationCenter defaultCenter] addObserver:self
                                              selector:@selector(purgePools)
                                                  name:UIApplicationDidReceiveMemoryWarningNotification
@@ -231,6 +251,9 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   [_codeBlockPool removeAllObjects];
   [_tablePool removeAllObjects];
   [_blockquotePool removeAllObjects];
+#if ENRICHED_MARKDOWN_MATH
+  [_mathPool removeAllObjects];
+#endif
 }
 
 - (BOOL)hasWarmEntryForKey:(NSString *)docKey
@@ -257,16 +280,31 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
 
 - (BOOL)poolsCanSupplySegments:(NSArray<ENRMRenderedSegment *> *)segments
 {
-  NSUInteger needText = 0, needCode = 0, needTable = 0, needQuote = 0;
+  NSUInteger needText = 0, needCode = 0, needTable = 0, needQuote = 0, needMath = 0;
   for (ENRMRenderedSegment *segment in segments) {
     switch (segment.kind) {
       case ENRMSegmentKindText: needText++; break;
       case ENRMSegmentKindCodeBlock: needCode++; break;
       case ENRMSegmentKindTable: needTable++; break;
       case ENRMSegmentKindBlockquote: needQuote++; break;
+#if ENRICHED_MARKDOWN_MATH
+      case ENRMSegmentKindMath: needMath++; break;
+#endif
+      case ENRMSegmentKindBlockSlot:
+#if ENRICHED_MARKDOWN_VIDEO
+      case ENRMSegmentKindVideo:
+#endif
+        return NO;
       default: break;
     }
   }
+#if ENRICHED_MARKDOWN_MATH
+  if (_mathPool.count < needMath) {
+    return NO;
+  }
+#else
+  (void)needMath;
+#endif
   return _textViewPool.count >= needText && _codeBlockPool.count >= needCode &&
          _tablePool.count >= needTable && _blockquotePool.count >= needQuote;
 }
@@ -311,6 +349,13 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
       [_blockquotePool addObject:(ENRMBlockquoteContainerView *)view];
     }
   }
+#if ENRICHED_MARKDOWN_MATH
+  else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
+    if (_mathPool.count < kT3BlockViewPoolLimit) {
+      [_mathPool addObject:(ENRMMathContainerView *)view];
+    }
+  }
+#endif
 }
 
 + (nullable instancetype)styleForJSON:(NSString *)json
@@ -437,6 +482,11 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSString *_styleJSON;
   T3MarkdownStyle *_style;
   NSString *_linksJSON;
+  NSString *_blockSlotsJSON;
+  NSSet<NSString *> *_activeBlockSlotIds;
+  NSDictionary<NSString *, NSNumber *> *_blockSlotHeights;
+  ENRMBlockSlotRevealController *_blockSlotReveal;
+  NSString *_lastEmittedBlockSlotsLayoutJSON;
   StyleConfig *_config;
   ENRMDynamicBlockProps *_dynamicBlockProps;
   ENRMLinkContextMenus *_linkMenus;
@@ -444,6 +494,12 @@ static const NSUInteger kT3BlockViewPoolLimit = 3;
   NSMutableArray<UIView *> *_segmentViews;
   NSMutableArray<NSNumber *> *_segmentSignatures;
   ENRMCodeBlockSegment *_pendingCodeBlockSegment;
+  ENRMStreamingPacer *_pacer;
+  NSString *_pacedMarkdown;
+  BOOL _streamEnding;
+#if ENRICHED_MARKDOWN_MATH
+  ENRMLatexErrorCoordinator *_latexErrorCoordinator;
+#endif
   NSWritingDirection _layoutDirection;
   BOOL _recreateSegments;
   BOOL _needsRender;
@@ -565,10 +621,15 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   if (self = [super initWithFrame:frame]) {
     _markdown = @"";
     _linksJSON = @"";
+    _blockSlotsJSON = @"";
     _parser = [[ENRMMarkdownParser alloc] init];
     _flags = [ENRMMd4cFlags defaultFlags];
     _flags.admonitions = NO;
+#if ENRICHED_MARKDOWN_MATH
+    _flags.latexMath = YES;
+#else
     _flags.latexMath = NO;
+#endif
     _flags.preserveWindowsPaths = YES;
     _dynamicBlockProps = [[ENRMDynamicBlockProps alloc] init];
     _dynamicBlockProps.enableLinkPreview = YES;
@@ -594,6 +655,86 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   return self;
 }
 
+- (BOOL)fadesArrivals
+{
+  return _streaming && !ENRMShouldReduceMotion();
+}
+
+- (void)animateBlockViewIfNeeded:(UIView *)view
+{
+  if (![self fadesArrivals]) {
+    return;
+  }
+  view.alpha = 0.0;
+  [UIView animateWithDuration:0.20 animations:^{ view.alpha = 1.0; }];
+}
+
+- (void)configureStreamingEffectsOfTextSegment:(EnrichedMarkdownInternalText *)view
+{
+  ENRMMarkdownTextView *textView = (ENRMMarkdownTextView *)view.textView;
+  if (_streaming || _streamEnding) {
+    [textView.streamingEffects configureType:ENRMStreamingEffectFade
+                                    duration:0.20
+                                      length:0
+                                  startColor:nil
+                                    endColor:nil];
+  } else {
+    [textView.streamingEffects reset];
+  }
+  [textView streamingEffectsChanged];
+}
+
+- (void)animateTextView:(EnrichedMarkdownInternalText *)view fromTailStart:(NSUInteger)tailStart
+{
+  if (!_streaming && !_streamEnding) {
+    return;
+  }
+  ENRMMarkdownTextView *textView = (ENRMMarkdownTextView *)view.textView;
+  ENRMStreamingEffects *effects = textView.streamingEffects;
+  CFTimeInterval now = CACurrentMediaTime();
+  NSString *text = textView.textStorage.string;
+  [effects noteArrivalIn:text from:tailStart to:text.length at:now];
+  if (_streamEnding) {
+    [effects finishAt:now];
+  }
+  [textView streamingEffectsChanged];
+}
+
+- (void)finishStreamingAnimations
+{
+  [_blockSlotReveal cancel];
+  if (_blockSlotReveal != nil) {
+    [_blockSlotReveal applyToSegments:_segmentViews slotViews:@[]];
+  }
+  CFTimeInterval now = CACurrentMediaTime();
+  for (UIView *segment in _segmentViews) {
+    if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+      ENRMMarkdownTextView *textView = (ENRMMarkdownTextView *)((EnrichedMarkdownInternalText *)segment).textView;
+      [textView.streamingEffects finishAt:now];
+      [textView streamingEffectsChanged];
+    } else if ([segment isKindOfClass:[TableContainerView class]]) {
+      [(TableContainerView *)segment finishRowFade];
+      [segment.layer removeAllAnimations];
+      segment.alpha = 1.0;
+    } else {
+      [segment.layer removeAllAnimations];
+      segment.alpha = 1.0;
+    }
+  }
+}
+
+- (void)stepBlockSlotReveal
+{
+  if (_blockSlotReveal != nil) {
+    [_blockSlotReveal applyToSegments:_segmentViews slotViews:@[]];
+  }
+  _segmentLayoutWidth = 0;
+  [self setNeedsLayout];
+  if (self.onContentSizeInvalidated) {
+    self.onContentSizeInvalidated();
+  }
+}
+
 - (void)contentSizeCategoryDidChange:(NSNotification *)notification
 {
   if (_styleJSON.length == 0) {
@@ -617,6 +758,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     text.visibleArea = _visibleArea;
     text.textView.delegate = self;
     T3BindTextTapRecognizer(text, self, @selector(textTapped:));
+    [self configureStreamingEffectsOfTextSegment:text];
   } else if ([view isKindOfClass:[TableContainerView class]]) {
     TableContainerView *table = (TableContainerView *)view;
     if (table.config != _config) {
@@ -647,6 +789,24 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       UIPasteboard.generalPasteboard.string = code;
     };
   }
+#if ENRICHED_MARKDOWN_MATH
+  else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
+    ENRMMathContainerView *math = (ENRMMathContainerView *)view;
+    if (math.config != _config) {
+      math.config = _config;
+    }
+    math.dynamicProps = _dynamicBlockProps;
+  }
+#endif
+#if ENRICHED_MARKDOWN_VIDEO
+  else if ([view isKindOfClass:[ENRMVideoContainerView class]]) {
+    ENRMVideoContainerView *video = (ENRMVideoContainerView *)view;
+    if (video.config != _config) {
+      video.config = _config;
+    }
+    video.dynamicProps = _dynamicBlockProps;
+  }
+#endif
 }
 
 - (void)detachSegmentView:(UIView *)view
@@ -657,6 +817,9 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     text.visibleArea = nil;
     text.textView.delegate = nil;
     T3BindTextTapRecognizer(text, nil, NULL);
+    ENRMMarkdownTextView *textView = (ENRMMarkdownTextView *)text.textView;
+    [textView.streamingEffects reset];
+    [textView streamingEffectsChanged];
   } else if ([view isKindOfClass:[TableContainerView class]]) {
     TableContainerView *table = (TableContainerView *)view;
     table.onLinkPress = nil;
@@ -670,13 +833,29 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     quote.onImagePress = nil;
     quote.onCopyPress = nil;
   }
+#if ENRICHED_MARKDOWN_MATH
+  else if ([view isKindOfClass:[ENRMMathContainerView class]]) {
+    ENRMMathContainerView *math = (ENRMMathContainerView *)view;
+    math.onLatexError = nil;
+  }
+#endif
 }
 
 - (void)stashCurrentSegmentsInWarmCache
 {
-  if (_style == nil || _renderedWasStreaming || _renderedDocKey.length == 0 || _segmentViews.count == 0 ||
-      _segmentLayoutWidth <= 0) {
+  if (_style == nil || _renderedWasStreaming || _activeBlockSlotIds.count > 0 || _renderedDocKey.length == 0 ||
+      _segmentViews.count == 0 || _segmentLayoutWidth <= 0) {
     return;
+  }
+  for (UIView *view in _segmentViews) {
+    if ([view isKindOfClass:[ENRMBlockSlotSegmentView class]]) {
+      return;
+    }
+#if ENRICHED_MARKDOWN_VIDEO
+    if ([view isKindOfClass:[ENRMVideoContainerView class]]) {
+      return;
+    }
+#endif
   }
   T3MarkdownWarmEntry *entry = [[T3MarkdownWarmEntry alloc] init];
   entry.docKey = _renderedDocKey;
@@ -724,6 +903,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                               [view prepareForWidth:preparedWidth];
                             }
                             [strongSelf configureTextView:view withResult:segment.textResult];
+                            [strongSelf animateTextView:view fromTailStart:0];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
@@ -732,8 +912,10 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                               return;
                             }
                             EnrichedMarkdownInternalText *text = (EnrichedMarkdownInternalText *)view;
+                            NSUInteger tailStart = text.textView.textStorage.length;
                             text.config = strongSelf->_config;
                             [strongSelf configureTextView:text withResult:segment.textResult];
+                            [strongSelf animateTextView:text fromTailStart:tailStart];
                           }]];
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindTable
@@ -755,16 +937,52 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             }
                             [strongSelf attachSegmentView:view];
                             [view applyTableNode:segment.tableSegment.tableNode];
+                            [strongSelf animateBlockViewIfNeeded:view];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
                             T3NitroMarkdownView *strongSelf = weakSelf;
                             TableContainerView *table = (TableContainerView *)view;
+                            NSUInteger previousRows = table.rowCount;
+                            NSArray<NSNumber *> *previousWidths = table.shownColumnWidths;
                             if (strongSelf != nil) {
                               table.config = strongSelf->_config;
                             }
                             [table applyTableNode:segment.tableSegment.tableNode];
+                            if (strongSelf != nil && [strongSelf fadesArrivals]) {
+                              [table animateNewRowsFromPreviousCount:previousRows duration:0.20];
+                              [table animateColumnWidthsFrom:previousWidths duration:0.25];
+                            }
                           }]];
+
+#if ENRICHED_MARKDOWN_MATH
+  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindMath
+                          matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
+                            return [view isKindOfClass:[ENRMMathContainerView class]];
+                          }
+                          createView:^UIView *(ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            ENRMMathContainerView *view = nil;
+                            if (strongSelf->_style.mathPool.count > 0) {
+                              view = strongSelf->_style.mathPool.lastObject;
+                              [strongSelf->_style.mathPool removeLastObject];
+                            } else {
+                              view = [[ENRMMathContainerView alloc] initWithConfig:strongSelf->_config];
+                            }
+                            [strongSelf attachSegmentView:view];
+                            [view applyLatex:((ENRMMathSegment *)segment.mathSegment).latex];
+                            [strongSelf animateBlockViewIfNeeded:view];
+                            return view;
+                          }
+                          updateView:^(UIView *view, ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            ENRMMathContainerView *math = (ENRMMathContainerView *)view;
+                            if (strongSelf != nil) {
+                              math.config = strongSelf->_config;
+                            }
+                            [math applyLatex:((ENRMMathSegment *)segment.mathSegment).latex];
+                          }]];
+#endif
 
   [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindCodeBlock
                           matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
@@ -782,6 +1000,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             [strongSelf attachSegmentView:view];
                             view.pending = segment.codeBlockSegment == strongSelf->_pendingCodeBlockSegment;
                             [view applyCodeBlockNode:segment.codeBlockSegment.codeBlockNode];
+                            [strongSelf animateBlockViewIfNeeded:view];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
@@ -820,6 +1039,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             }
                             [view applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                       taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
+                            [strongSelf animateBlockViewIfNeeded:view];
                             return view;
                           }
                           updateView:^(UIView *view, ENRMRenderedSegment *segment) {
@@ -831,6 +1051,55 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                             [quote applyBlockquoteNode:segment.blockquoteSegment.blockquoteNode
                                        taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
                           }]];
+
+  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindBlockSlot
+                          matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
+                            return [view isKindOfClass:[ENRMBlockSlotSegmentView class]];
+                          }
+                          createView:^UIView *(ENRMRenderedSegment *segment) {
+                            ENRMBlockSlotSegmentView *view = [[ENRMBlockSlotSegmentView alloc] init];
+                            view.slotId = segment.blockSlotSegment.slotId;
+                            view.kind = segment.blockSlotSegment.kind;
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            if (strongSelf != nil) {
+                              view.slotHeight = strongSelf->_blockSlotHeights[view.slotId].doubleValue;
+                            }
+                            return view;
+                          }
+                          updateView:^(UIView *view, ENRMRenderedSegment *segment) {
+                            ENRMBlockSlotSegmentView *slotView = (ENRMBlockSlotSegmentView *)view;
+                            slotView.slotId = segment.blockSlotSegment.slotId;
+                            slotView.kind = segment.blockSlotSegment.kind;
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            if (strongSelf != nil) {
+                              slotView.slotHeight = strongSelf->_blockSlotHeights[slotView.slotId].doubleValue;
+                            }
+                          }]];
+
+#if ENRICHED_MARKDOWN_VIDEO
+  [handlers addObject:[ENRMSegmentViewHandler handlerWithKind:ENRMSegmentKindVideo
+                          matchesView:^BOOL(UIView *view, ENRMRenderedSegment *segment) {
+                            return [view isKindOfClass:[ENRMVideoContainerView class]];
+                          }
+                          createView:^UIView *(ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            ENRMVideoContainerView *view =
+                                [[ENRMVideoContainerView alloc] initWithConfig:strongSelf->_config];
+                            [strongSelf attachSegmentView:view];
+                            [view applyVideoNode:segment.videoSegment.videoNode];
+                            [strongSelf animateBlockViewIfNeeded:view];
+                            return view;
+                          }
+                          updateView:^(UIView *view, ENRMRenderedSegment *segment) {
+                            T3NitroMarkdownView *strongSelf = weakSelf;
+                            ENRMVideoContainerView *videoView = (ENRMVideoContainerView *)view;
+                            if (strongSelf != nil) {
+                              videoView.config = strongSelf->_config;
+                            }
+                            [videoView applyVideoNode:segment.videoSegment.videoNode];
+                            [videoView reapplyStyle];
+                          }]];
+#endif
 
   _registry = [[ENRMSegmentViewRegistry alloc] initWithHandlers:handlers];
 }
@@ -874,9 +1143,32 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 }
 
+- (void)emitTaskListItemPress:(NSInteger)index checked:(BOOL)checked text:(NSString *)text
+{
+  if (_onTaskListItemPress) {
+    _onTaskListItemPress(index, checked, text ?: @"");
+  }
+}
+
 - (void)textTapped:(ENRMTapRecognizer *)recognizer
 {
   UITextView *textView = (UITextView *)recognizer.view;
+  if (!_streaming &&
+      handleTaskListTapWithSharedLogic(
+          textView, recognizer, &self->_markdown, self->_config,
+          ^(NSInteger index, BOOL checked, NSString *itemText) {
+            [self emitTaskListItemPress:index checked:checked text:itemText];
+          },
+          ^(NSString *updatedMarkdown) {
+            self->_markdown = [updatedMarkdown copy];
+            [self setNeedsRender];
+            [self renderIfNeeded];
+            if (self.onContentSizeInvalidated) {
+              self.onContentSizeInvalidated();
+            }
+          })) {
+    return;
+  }
   for (UIView *segment in _segmentViews) {
     if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]] &&
         ((EnrichedMarkdownInternalText *)segment).textView == textView) {
@@ -994,12 +1286,58 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 #pragma mark - Props
 
+- (ENRMStreamingPacer *)ensurePacer
+{
+  if (_pacer == nil) {
+    __weak T3NitroMarkdownView *weakSelf = self;
+    _pacer = [[ENRMStreamingPacer alloc]
+        initWithReveal:^(NSString *markdown) {
+          T3NitroMarkdownView *strongSelf = weakSelf;
+          if (strongSelf == nil) {
+            return;
+          }
+          strongSelf->_pacedMarkdown = [markdown copy];
+          [strongSelf setNeedsRender];
+          [strongSelf renderIfNeeded];
+          if (strongSelf.onContentSizeInvalidated) {
+            strongSelf.onContentSizeInvalidated();
+          }
+        }
+        done:^{
+          T3NitroMarkdownView *strongSelf = weakSelf;
+          if (strongSelf == nil) {
+            return;
+          }
+          strongSelf->_streamEnding = YES;
+          strongSelf->_pacedMarkdown = nil;
+          [strongSelf finishStreamingAnimations];
+          [strongSelf setNeedsRender];
+          [strongSelf renderIfNeeded];
+          strongSelf->_streamEnding = NO;
+          if (strongSelf.onContentSizeInvalidated) {
+            strongSelf.onContentSizeInvalidated();
+          }
+        }];
+  }
+  return _pacer;
+}
+
 - (void)setMarkdown:(NSString *)markdown
 {
   if ([_markdown isEqualToString:markdown]) {
     return;
   }
+  BOOL wasStreaming = _streaming;
   _markdown = [markdown copy];
+  if (wasStreaming) {
+    ENRMStreamingPacer *pacer = [self ensurePacer];
+    [pacer updateMarkdown:_markdown streaming:YES smooth:!ENRMShouldReduceMotion()];
+    _pacedMarkdown = [pacer.markdownToRender copy];
+  } else if (_pacer != nil) {
+    [_pacer reset];
+    _pacedMarkdown = nil;
+    _streamEnding = NO;
+  }
   [self setNeedsRender];
 }
 
@@ -1009,7 +1347,73 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     return;
   }
   _streaming = streaming;
+  if (streaming) {
+    ENRMStreamingPacer *pacer = [self ensurePacer];
+    [pacer updateMarkdown:_markdown streaming:YES smooth:!ENRMShouldReduceMotion()];
+    _pacedMarkdown = [pacer.markdownToRender copy];
+    for (UIView *segment in _segmentViews) {
+      if ([segment isKindOfClass:[EnrichedMarkdownInternalText class]]) {
+        [self configureStreamingEffectsOfTextSegment:(EnrichedMarkdownInternalText *)segment];
+      }
+    }
+  } else {
+    if (_pacer != nil) {
+      BOOL endedNow = [_pacer updateMarkdown:_markdown streaming:NO smooth:!ENRMShouldReduceMotion()];
+      if (endedNow) {
+        _pacedMarkdown = nil;
+        _streamEnding = YES;
+        [self finishStreamingAnimations];
+      } else {
+        _pacedMarkdown = [_pacer.markdownToRender copy];
+      }
+    } else {
+      [self finishStreamingAnimations];
+    }
+  }
   [self setNeedsRender];
+}
+
+- (void)applyBlockSlotsJSON:(NSString *)json
+{
+  NSString *nextJSON = json ?: @"";
+  if ([_blockSlotsJSON isEqualToString:nextJSON]) {
+    return;
+  }
+  _blockSlotsJSON = [nextJSON copy];
+  NSMutableSet<NSString *> *ids = [NSMutableSet set];
+  NSMutableDictionary<NSString *, NSNumber *> *heights = [NSMutableDictionary dictionary];
+  if (_blockSlotsJSON.length > 0) {
+    id parsed = T3ParseJSON(_blockSlotsJSON);
+    if ([parsed isKindOfClass:[NSDictionary class]]) {
+      [(NSDictionary *)parsed enumerateKeysAndObjectsUsingBlock:^(id key, id value, BOOL *stop) {
+        if ([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSNumber class]]) {
+          [ids addObject:key];
+          heights[key] = value;
+        }
+      }];
+    }
+  }
+  BOOL idsChanged = ![ids isEqualToSet:(_activeBlockSlotIds ?: [NSSet set])];
+  _activeBlockSlotIds = ids.count > 0 ? [ids copy] : nil;
+  _blockSlotHeights = heights.count > 0 ? [heights copy] : nil;
+  if (_activeBlockSlotIds.count > 0 && _blockSlotReveal == nil) {
+    __weak T3NitroMarkdownView *weakSelf = self;
+    _blockSlotReveal = [[ENRMBlockSlotRevealController alloc] initWithFrameHandler:^{
+      [weakSelf stepBlockSlotReveal];
+    }];
+  }
+  if (_blockSlotReveal != nil) {
+    [_blockSlotReveal keepSlotIds:_activeBlockSlotIds ?: [NSSet set]];
+  }
+  if (idsChanged) {
+    [self setNeedsRender];
+  } else if (_segmentViews.count > 0) {
+    ENRMApplyBlockSlotHeights(_segmentViews, _blockSlotHeights ?: @{});
+    [_blockSlotReveal noteHeights:_blockSlotHeights ?: @{} inSegments:_segmentViews reveal:[self fadesArrivals]];
+    [_blockSlotReveal applyToSegments:_segmentViews slotViews:@[]];
+    _segmentLayoutWidth = 0;
+    [self setNeedsLayout];
+  }
 }
 
 - (void)applyStyleJSON:(NSString *)json
@@ -1075,7 +1479,10 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   os_log_t log = T3MarkdownPerformanceLog();
   os_signpost_id_t signpost = os_signpost_id_make_with_pointer(log, (__bridge const void *)self);
 
-  NSString *docKey = !_streaming ? T3DocumentCacheKey(_markdown, _linksJSON) : nil;
+  NSString *sourceMarkdown = (_streaming || _pacedMarkdown != nil) ? (_pacedMarkdown ?: _markdown) : _markdown;
+  NSString *docKey = (!_streaming && _pacedMarkdown == nil && _activeBlockSlotIds.count == 0)
+                         ? T3DocumentCacheKey(sourceMarkdown, _linksJSON)
+                         : nil;
 
   // Fast path 1: same document already rendered in this view.
   if (docKey != nil && !_recreateSegments && !_renderedWasStreaming &&
@@ -1113,11 +1520,12 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   }
 
   BOOL endsInsideOpenCodeFence = NO;
-  NSString *renderable = _streaming ? ENRMRenderableMarkdownForStreaming(
-                                          _markdown, _flags, ENRMTableStreamingModeProgressive,
-                                          ENRMCodeBlockStreamingModeProgressive, ENRMMediaStreamingModeProgressive,
-                                          /*tables*/ YES, &endsInsideOpenCodeFence, NULL)
-                                    : _markdown;
+  NSString *renderable = (_streaming || _pacedMarkdown != nil)
+                             ? ENRMRenderableMarkdownForStreaming(
+                                   sourceMarkdown, _flags, ENRMTableStreamingModeProgressive,
+                                   ENRMCodeBlockStreamingModeProgressive, ENRMMediaStreamingModeProgressive,
+                                   /*tables*/ YES, &endsInsideOpenCodeFence, NULL)
+                             : sourceMarkdown;
 
   NSArray<ENRMRenderedSegment *> *segments = nil;
   if (docKey != nil && renderable.length > 0) {
@@ -1132,7 +1540,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
                                               isGFM:YES
                                           linkRegex:nil
                                 inlineCodeLinkRegex:_style.inlineCodeLinkRegex
-                                 activeBlockSlotIds:nil
+                                 activeBlockSlotIds:_activeBlockSlotIds
                                      annotateImages:NO];
       os_signpost_interval_end(log, signpost, "Markdown parse");
       if (ast != nil) {
@@ -1193,7 +1601,14 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
   _segmentViews = result.views;
   _segmentSignatures = result.signatures;
   _renderedDocKey = docKey;
-  _renderedWasStreaming = _streaming;
+  _renderedWasStreaming = _streaming || _pacedMarkdown != nil;
+  _streamEnding = NO;
+
+  if (_blockSlotHeights.count > 0) {
+    ENRMApplyBlockSlotHeights(_segmentViews, _blockSlotHeights);
+    [_blockSlotReveal noteHeights:_blockSlotHeights inSegments:_segmentViews reveal:[self fadesArrivals]];
+    [_blockSlotReveal applyToSegments:_segmentViews slotViews:@[]];
+  }
 
   // A just-closed block keeps its view without an update; its pending state still changes.
   [_segmentViews enumerateObjectsUsingBlock:^(UIView *segment, NSUInteger index, BOOL *stop) {
@@ -1223,6 +1638,7 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
   CGFloat y = 0;
   _segmentFrames.resize(_segmentViews.count);
+  NSMutableArray<NSDictionary *> *slotLayout = _onBlockSlotsLayout != nil ? [NSMutableArray array] : nil;
   const NSUInteger lastIndex = _segmentViews.count - 1;
   for (NSUInteger index = 0; index < _segmentViews.count; index++) {
     UIView *segment = _segmentViews[index];
@@ -1241,13 +1657,34 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
       CGFloat overhang = MAX(_config.tableHorizontalOverflow, 0);
       x = -overhang;
       segmentWidth = width + overhang * 2;
-    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+    }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
+      y += _config.mathMarginTop;
+      height = [(ENRMMathContainerView *)segment measureHeight:width];
+    }
+#endif
+    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += _config.codeBlockMarginTop;
       height = [(ENRMCodeBlockContainerView *)segment measureHeight:width];
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += _config.blockquoteMarginTop;
       height = [(ENRMBlockquoteContainerView *)segment measureHeight:width];
+    } else if ([segment isKindOfClass:[ENRMBlockSlotSegmentView class]]) {
+      ENRMBlockSlotSegmentView *slotView = (ENRMBlockSlotSegmentView *)segment;
+      y += ENRMBlockSlotMarginTop(slotView.kind, _config);
+      CGFloat reserved = [slotView measureHeight:width];
+      height = slotView.revealedHeight > 0 ? slotView.revealedHeight : reserved;
+      if (slotLayout != nil && slotView.slotId.length > 0) {
+        [slotLayout addObject:@{@"id" : slotView.slotId, @"y" : @(y), @"height" : @(height)}];
+      }
     }
+#if ENRICHED_MARKDOWN_VIDEO
+    else if ([segment isKindOfClass:[ENRMVideoContainerView class]]) {
+      y += _config.videoMarginTop;
+      height = [(ENRMVideoContainerView *)segment measureHeight:width];
+    }
+#endif
     _segmentFrames[index] = CGRectMake(x, y, segmentWidth, height);
     y += height;
     if (!addBottomMargin) {
@@ -1255,10 +1692,33 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
     }
     if ([segment isKindOfClass:[TableContainerView class]]) {
       y += _config.tableMarginBottom;
-    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+    }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
+      y += _config.mathMarginBottom;
+    }
+#endif
+    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += _config.codeBlockMarginBottom;
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += _config.blockquoteMarginBottom;
+    } else if ([segment isKindOfClass:[ENRMBlockSlotSegmentView class]]) {
+      y += ENRMBlockSlotMarginBottom(((ENRMBlockSlotSegmentView *)segment).kind, _config);
+    }
+#if ENRICHED_MARKDOWN_VIDEO
+    else if ([segment isKindOfClass:[ENRMVideoContainerView class]]) {
+      y += _config.videoMarginBottom;
+    }
+#endif
+  }
+  if (slotLayout != nil) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:slotLayout options:0 error:nil];
+    NSString *json = data != nil ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"[]";
+    if (![_lastEmittedBlockSlotsLayoutJSON isEqualToString:json]) {
+      _lastEmittedBlockSlotsLayoutJSON = json;
+      if (_onBlockSlotsLayout != nil) {
+        _onBlockSlotsLayout(json);
+      }
     }
   }
   _segmentLayoutWidth = width;
@@ -1325,6 +1785,8 @@ static void T3UpdateNestedViewports(UIView *view, ENRMVisibleArea *area, BOOL fo
 
 - (void)dealloc
 {
+  [_pacer reset];
+  [_blockSlotReveal cancel];
   [[NSNotificationCenter defaultCenter] removeObserver:self];
   for (CALayer *layer in _observedLayers) {
     [layer removeObserver:self forKeyPath:@"position" context:kT3MarkdownGeometryContext];
@@ -1620,7 +2082,11 @@ static void T3RunIdleWarmStep(void)
           bgParser = [[ENRMMarkdownParser alloc] init];
           bgFlags = [ENRMMd4cFlags defaultFlags];
           bgFlags.admonitions = NO;
+#if ENRICHED_MARKDOWN_MATH
+          bgFlags.latexMath = YES;
+#else
           bgFlags.latexMath = NO;
+#endif
           bgFlags.preserveWindowsPaths = YES;
         });
         MarkdownASTNode *ast = [bgParser parseMarkdown:mdCopy
@@ -1725,6 +2191,28 @@ static void T3RunIdleWarmStep(void)
                      taskIndexOffset:segment.blockquoteSegment.taskIndexOffset];
       view = quoteView;
     }
+#if ENRICHED_MARKDOWN_MATH
+    else if (segment.kind == ENRMSegmentKindMath && segment.mathSegment != nil) {
+      ENRMMathContainerView *mathView = nil;
+      if (style.mathPool.count > 0) {
+        mathView = style.mathPool.lastObject;
+        [style.mathPool removeLastObject];
+        mathView.config = config;
+      } else {
+        mathView = [[ENRMMathContainerView alloc] initWithConfig:config];
+      }
+      [mathView applyLatex:((ENRMMathSegment *)segment.mathSegment).latex];
+      view = mathView;
+    }
+#endif
+    else if (segment.kind == ENRMSegmentKindBlockSlot) {
+      return nil;
+    }
+#if ENRICHED_MARKDOWN_VIDEO
+    else if (segment.kind == ENRMSegmentKindVideo) {
+      return nil;
+    }
+#endif
     if (view != nil) {
       [views addObject:view];
       [signatures addObject:@(segment.signature)];
@@ -1759,7 +2247,14 @@ static void T3RunIdleWarmStep(void)
       CGFloat overhang = MAX(config.tableHorizontalOverflow, 0);
       x = -overhang;
       segmentWidth = width + overhang * 2;
-    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+    }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
+      y += config.mathMarginTop;
+      height = [(ENRMMathContainerView *)segment measureHeight:width];
+    }
+#endif
+    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += config.codeBlockMarginTop;
       height = [(ENRMCodeBlockContainerView *)segment measureHeight:width];
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
@@ -1775,7 +2270,13 @@ static void T3RunIdleWarmStep(void)
     }
     if ([segment isKindOfClass:[TableContainerView class]]) {
       y += config.tableMarginBottom;
-    } else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
+    }
+#if ENRICHED_MARKDOWN_MATH
+    else if ([segment isKindOfClass:[ENRMMathContainerView class]]) {
+      y += config.mathMarginBottom;
+    }
+#endif
+    else if ([segment isKindOfClass:[ENRMCodeBlockContainerView class]]) {
       y += config.codeBlockMarginBottom;
     } else if ([segment isKindOfClass:[ENRMBlockquoteContainerView class]]) {
       y += config.blockquoteMarginBottom;

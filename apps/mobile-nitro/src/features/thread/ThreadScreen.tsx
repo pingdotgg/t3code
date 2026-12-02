@@ -47,7 +47,7 @@ import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
 import { Composer } from "./Composer.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
-import { ThreadStatusPills } from "./ThreadAgentsScreen.tsx";
+import { ThreadInlineWorkflowCards, ThreadStatusPills } from "./ThreadAgentsScreen.tsx";
 import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
 import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
@@ -63,6 +63,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
+import { useThreadDevicePreviewCount } from "../../state/device.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -259,9 +260,23 @@ export function ThreadScreen() {
     threadId,
     enabled: serverBrowserEnabled,
   });
+  const devicePreviewCount = useThreadDevicePreviewCount(environmentId, threadId);
   const openBrowserPreview = useOpenBrowserPreview(environmentId, threadId);
+  const openDevicePreview = () =>
+    navigation.push("ThreadDevicePreview", { environmentId, threadId });
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
+    ...(devicePreviewCount > 0
+      ? [
+          {
+            id: "devices",
+            title: m(
+              msg`${plural({ count: devicePreviewCount }, { "=1": "View device", other: part`View ${{ count: devicePreviewCount }} devices` })}`,
+            ),
+            systemImage: "iphone",
+          },
+        ]
+      : []),
     ...(browserTabCount > 0
       ? [
           {
@@ -480,7 +495,8 @@ export function ThreadScreen() {
                 actions: {
                   items: headerActions,
                   onSelect: (id) => {
-                    if (id === "browser") openBrowserPreview();
+                    if (id === "devices") openDevicePreview();
+                    else if (id === "browser") openBrowserPreview();
                     else navigation.push("ThreadFiles", { environmentId, threadId });
                   },
                 },
@@ -512,6 +528,7 @@ export function ThreadScreen() {
                 />
               ) : null}
               <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+              <ThreadInlineWorkflowCards threadRef={threadRef} />
               <ThreadStatusPills threadRef={threadRef} queuedCount={runControls.queuedCount} />
               <PendingReviewComments
                 threadRef={threadRef}

@@ -231,6 +231,23 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
       MarginBottom: 12,
     },
     inlineImage: { Size: 20 },
+    video: {
+      MarginTop: 4,
+      MarginBottom: 12,
+      BorderRadius: 10,
+      AspectRatio: 16 / 9,
+      BackgroundColor: codeBackground,
+    },
+    math: {
+      FontSize: BODY_SIZE * 1.15,
+      Color: bodyColor,
+      BackgroundColor: codeBackground,
+      Padding: 12,
+      MarginTop: 4,
+      MarginBottom: 12,
+      TextAlign: "center",
+    },
+    inlineMath: { Color: bodyColor },
     spoiler: {
       Color: theme.secondary,
       ParticleDensity: 8,
