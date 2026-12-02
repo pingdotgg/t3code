@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -37,15 +38,20 @@ export class ProxyConfigError extends Schema.TaggedError<ProxyConfigError>()("Pr
 }
 
 const fail = (problem: string) => Effect.fail(new ProxyConfigError({ problem }));
-const optionalEnv = (name: string) =>
-  Config.String(name).pipe(Config.option, Config.map(Option.getOrUndefined));
 
 /**
  * Reads the CLIProxyAPI provider from `$CODEX_HOME/config.toml` (default `~/.codex`): the one
  * `T3CODE_EVAL_MODEL_PROVIDER` names, else `model_provider` when it is custom, else `vibeproxy`.
  * Credentials stay in memory.
  */
-export const proxyConfig = Effect.fn("proxyConfig")(function* () {
+export const proxyConfig = Effect.fn("proxyConfig")(function* (env?: Record<string, string>) {
+  const configProvider = ConfigProvider.fromEnv({ env, preserveEmptyStrings: true });
+  const optionalEnv = (name: string) =>
+    Config.String(name).pipe(
+      Config.option,
+      Config.map(Option.getOrUndefined),
+      Effect.provideService(ConfigProvider.ConfigProvider, configProvider),
+    );
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const home =
