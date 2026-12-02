@@ -219,6 +219,8 @@ export class GitManager extends Context.Service<
       input: { readonly cwd: string; readonly branch: string },
       options?: {
         readonly refresh?: boolean;
+        /** With refresh, also retry a host failure still in its backoff, for user-started work. */
+        readonly retryFailure?: boolean;
         readonly freshGitState?: boolean;
         readonly confirmTerminal?: boolean;
         /** Also accept a pull request merged inside a fork when the host searched upstream. */
@@ -3618,6 +3620,7 @@ export const make = Effect.gen(function* () {
     branch: string,
     options: {
       readonly refresh: boolean;
+      readonly retryFailure?: boolean | undefined;
       readonly freshGitState: boolean;
       readonly includeHeadRepository?: boolean | undefined;
     },
@@ -3706,10 +3709,9 @@ export const make = Effect.gen(function* () {
       ...(localBranchExists ? {} : { remoteName }),
     });
     if (options.refresh) {
-      const cached = yield* Cache.getOption(prLookupCache, cacheKey).pipe(
-        Effect.orElseSucceed(() => Option.none()),
-      );
-      if (Option.isSome(cached)) yield* Cache.invalidate(prLookupCache, cacheKey);
+      const cached = yield* Effect.exit(Cache.getOption(prLookupCache, cacheKey));
+      if (Exit.isSuccess(cached) ? Option.isSome(cached.value) : options.retryFailure === true)
+        yield* Cache.invalidate(prLookupCache, cacheKey);
     }
     let cached = yield* getPrLookup(cacheKey);
     // Lookup may use a fork instead of the saved upstream; verify the remote actually queried.
@@ -3793,6 +3795,7 @@ export const make = Effect.gen(function* () {
     const freshGitState = refresh || options?.freshGitState === true;
     const pullRequest = yield* lookupBranchPullRequest(cacheCwd, branch, {
       refresh,
+      retryFailure: options?.retryFailure,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
     });

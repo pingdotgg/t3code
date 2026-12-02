@@ -690,6 +690,23 @@ function findExactPhrase(
 // A commit SHA or UUID part: seven or more hex characters with a digit.
 const HEX_ID = /^(?=[a-f]*\d)[0-9a-f]{7,}$/i;
 
+function makeInteriorHexHitCheck(text: string) {
+  // The letters-and-digits run around the hit, kept for later hits in the
+  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
+  // hex dump).
+  let run = { start: 0, end: -1, hex: false };
+  return (index: number, hitEnd: number) => {
+    if (hitEnd > run.end) {
+      let start = index;
+      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
+      let end = hitEnd;
+      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
+      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
+    }
+    return run.hex && run.start < index;
+  };
+}
+
 // Where `token` best sits in `folded`, a fold of `text`: every place it is a
 // whole word, else a word start, else inside a word. Hits past the start of a
 // hex ID do not count ("cafe" in "7cafe52bb8"), though a pasted SHA prefix
@@ -702,19 +719,9 @@ function findMessageToken(
 ): { readonly at: ReadonlyArray<number>; readonly quality: number } | null {
   let quality = 0;
   let at: number[] = [];
-  // The letters-and-digits run around the hit, kept for later hits in the
-  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
-  // hex dump).
-  let run = { start: 0, end: -1, hex: false };
+  const isInteriorHexHit = makeInteriorHexHitCheck(text);
   for (let index = folded.indexOf(token); index !== -1; index = folded.indexOf(token, index + 1)) {
-    if (index + token.length > run.end) {
-      let start = index;
-      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
-      let end = index + token.length;
-      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
-      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
-    }
-    if (run.hex && run.start < index) continue;
+    if (isInteriorHexHit(index, index + token.length)) continue;
     const found = !startsWordAt(text, index)
       ? MID_WORD
       : endsWordAt(text, index + token.length)
@@ -903,6 +910,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   const field = foldSearchField(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
+    const isInteriorHexHit = makeInteriorHexHitCheck(text);
     // A token that opens with punctuation brings its own boundary, as in scoring.
     const ownBoundary = !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!);
     for (let index = field.text.indexOf(token); index !== -1;) {
@@ -910,7 +918,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       const skipped = exact
         ? !startsWordAt(text, index) || !endsWordAt(text, index + token.length)
         : needsWordStart && !ownBoundary && !field.wordStarts[index];
-      if (skipped) {
+      if (skipped || isInteriorHexHit(index, index + token.length)) {
         index = field.text.indexOf(token, index + 1);
         continue;
       }
