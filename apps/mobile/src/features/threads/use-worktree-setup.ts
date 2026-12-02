@@ -11,7 +11,7 @@ export function useWorktreeSetup(input: {
   preparing: boolean;
   hasWorktree: boolean;
   runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
-  followUpSent: boolean;
+  userMessages: Parameters<typeof resolveVisibleWorktreeSetup>[0]["userMessages"];
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
   const [held, setHeld] = useState<{ key: string; snapshot: WorktreeSetupSnapshot } | null>(null);
@@ -37,7 +37,7 @@ export function useWorktreeSetup(input: {
       live: snapshot,
       recorded: null,
       runs: input.runs,
-      followUpSent: input.followUpSent,
+      userMessages: input.userMessages,
     }),
   };
 }

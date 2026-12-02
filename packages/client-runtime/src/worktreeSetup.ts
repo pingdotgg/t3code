@@ -1,11 +1,14 @@
 import type { OrchestrationV2Run, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+type SetupRun = Pick<OrchestrationV2Run, "startedAt" | "status" | "userMessageId" | "requestedAt">;
+
 export function resolveVisibleWorktreeSetup(input: {
   live: WorktreeSetupSnapshot | null;
   recorded: WorktreeSetupSnapshot | null;
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "startedAt">>;
-  followUpSent: boolean;
+  runs: ReadonlyArray<SetupRun>;
+  /** User messages the client shows or has submitted, including optimistic and steering sends. */
+  userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }): WorktreeSetupSnapshot | null {
   const snapshot =
     input.live && (!input.recorded || input.live.sequence >= input.recorded.sequence)
@@ -13,23 +16,40 @@ export function resolveVisibleWorktreeSetup(input: {
       : input.recorded;
   if (!snapshot) return null;
   if (snapshot.phase === "running") return snapshot;
-  if (input.followUpSent && !settledAfterLatestRunStarted(snapshot, input.runs)) return null;
+  const sentAt = new Map(input.userMessages.map((message) => [message.id, message.createdAt]));
+  for (const run of input.runs) {
+    // Queued follow-ups live in the queue, not the transcript.
+    if (run.status === "queued" && !sentAt.has(run.userMessageId)) {
+      sentAt.set(run.userMessageId, DateTime.formatIso(run.requestedAt));
+    }
+  }
+  const latestFollowUp =
+    sentAt.size > 1 ? Math.max(...[...sentAt.values()].map((at) => Date.parse(at))) : null;
+  if (latestFollowUp !== null && !worktreeSetupSettledAfter(snapshot, latestFollowUp)) return null;
   if (snapshot.phase !== "done") return snapshot;
   if (!input.runs.some((run) => run.startedAt !== null)) return snapshot;
   return snapshot.stages.some((stage) => stage.status === "failed") ? snapshot : null;
 }
 
-// Background setup can settle after a follow-up; that result has not been seen yet.
-function settledAfterLatestRunStarted(
+/**
+ * The follow-up turn (index into `userMessagesSentAt`, oldest first) that a handed-off setup
+ * settled in, or -1 when it settled during the first turn.
+ */
+export function worktreeSetupSettledTurn(
   snapshot: WorktreeSetupSnapshot,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "startedAt">>,
-): boolean {
-  if (snapshot.endedAt === null) return false;
-  const endedAt = Date.parse(snapshot.endedAt);
-  const starts = runs.flatMap((run) =>
-    run.startedAt === null ? [] : [DateTime.toEpochMillis(run.startedAt)],
+  userMessagesSentAt: ReadonlyArray<string>,
+): number {
+  return userMessagesSentAt.findLastIndex(
+    (sentAt, turn) => turn > 0 && worktreeSetupSettledAfter(snapshot, sentAt),
   );
-  return starts.length > 0 && starts.every((startedAt) => startedAt < endedAt);
+}
+
+function worktreeSetupSettledAfter(
+  snapshot: WorktreeSetupSnapshot,
+  sentAt: string | number,
+): boolean {
+  const sent = typeof sentAt === "number" ? sentAt : Date.parse(sentAt);
+  return snapshot.endedAt !== null && Date.parse(snapshot.endedAt) > sent;
 }
 
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {

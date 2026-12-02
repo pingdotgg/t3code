@@ -1124,12 +1124,15 @@ function ThreadRouteContent(
         selectedThreadCreation.outcome == null),
     hasWorktree: selectedThread?.worktreePath != null,
     runs: selectedThreadDetail?.runs ?? [],
-    followUpSent:
-      composer.selectedThreadFeed.filter(
-        (entry) => entry.type === "message" && entry.message.role === "user",
-      ).length +
-        composer.selectedThreadQueueCount >
-      1,
+    userMessages: [
+      ...composer.selectedThreadFeed.flatMap((entry) =>
+        entry.type === "message" && entry.message.role === "user" ? [entry.message] : [],
+      ),
+      ...composer.selectedThreadQueuedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
+    ],
   });
   const awaitingBootstrapTurn =
     worktreeSetup !== null
