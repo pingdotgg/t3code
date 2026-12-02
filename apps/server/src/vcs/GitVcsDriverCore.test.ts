@@ -10572,11 +10572,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    const commitWithHooks = (hooks: Record<string, string>, concurrent?: "add" | "commit") =>
+    const commitWithHooks = (
+      hooks: Record<string, string>,
+      concurrent?: "add" | "commit",
+      splitIndex = false,
+    ) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* writeTextFile(cwd, "format[1].txt", "original\n");
         yield* initRepoWithCommit(cwd);
+        if (splitIndex) {
+          yield* git(cwd, ["config", "core.splitIndex", "true"]);
+          yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+          yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
+        }
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
@@ -10657,6 +10666,28 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     const formatExcludedFiles =
       "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
+
+    it.effect("keeps the real split-index base through scratch reconciliation", () =>
+      Effect.gen(function* () {
+        const { cwd, committed } = yield* commitWithHooks(
+          {
+            "pre-commit": formatExcludedFiles,
+            "post-commit":
+              "git rev-parse --shared-index-path > .git/original-index-base\ngit config splitIndex.sharedIndexExpire now",
+          },
+          undefined,
+          true,
+        );
+        assert.isTrue(committed);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const base = (yield* fs.readFileString(path.join(cwd, ".git/original-index-base"))).trim();
+        assert.isNotEmpty(base);
+        assert.isTrue(yield* fs.exists(path.resolve(cwd, base)));
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+      }),
+    );
 
     it.effect("holds the index lock while synchronizing hook edits from a partial commit", () =>
       Effect.gen(function* () {

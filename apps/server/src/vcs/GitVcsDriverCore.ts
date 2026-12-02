@@ -4477,7 +4477,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         runGit(
           "GitVcsDriver.commit.syncSelectedIndex",
           cwd,
-          ["reset", "--quiet", "HEAD", ...paths.args],
+          [
+            // The real index still references its shared base until the scratch index is published.
+            ...(env ? ["-c", "splitIndex.sharedIndexExpire=never"] : []),
+            "reset",
+            "--quiet",
+            "HEAD",
+            ...paths.args,
+          ],
           { stdin: paths.stdin, env },
         );
       if (!created) {
