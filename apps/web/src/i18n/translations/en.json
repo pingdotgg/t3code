@@ -18146,7 +18146,6 @@
   "baae238d32303934": "Not set",
   "7b421fa00833aeca": "Enter a name.",
   "ee817488b5716bc0": "Enter the 1Password account.",
-  "10c3f518f0ce2d86": "The name needs at least one letter or digit.",
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "a6163bffd6001d73": "Add a 1Password provider",
