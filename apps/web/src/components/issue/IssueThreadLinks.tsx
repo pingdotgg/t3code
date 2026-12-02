@@ -189,7 +189,7 @@ export function IssueThreadLinks({
         </SharedTooltipTrigger>
       ) : null}
       {pickerOpen ? (
-        <Dialog open onOpenChange={setPickerOpen}>
+        <Dialog open onOpenChange={(next) => (pending ? undefined : setPickerOpen(next))}>
           <DialogPopup className="max-w-md" finalFocus={triggerRef} showCloseButton={false}>
             <DialogTitle className="sr-only">
               <T>Link issue to a thread</T>

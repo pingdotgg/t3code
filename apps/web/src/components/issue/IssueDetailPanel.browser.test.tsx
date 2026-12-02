@@ -59,18 +59,37 @@ const state = vi.hoisted(() => ({
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
+  linkIssue: vi.fn<() => Promise<AsyncResult.AsyncResult<void, string>>>(),
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   const { issueEnvironment } = await import("~/state/issues");
+  const { threadEnvironment } = await import("~/state/threads");
   return {
     useAtomCommand: ((command, options) =>
       command.label === issueEnvironment.comment.label
         ? state.comment
-        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+        : command.label === threadEnvironment.linkIssue.label
+          ? state.linkIssue
+          : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
+});
+vi.mock(import("~/state/entities"), async (original) => {
+  const threads = [
+    {
+      environmentId: "env-1",
+      id: "thread-1",
+      projectId: "project-1",
+      title: "Alpha thread",
+      archivedAt: null,
+      deletedAt: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      issues: [],
+    },
+  ];
+  return { ...(await original()), useVisibleThreadShells: () => threads as never };
 });
 vi.mock(import("~/state/session"), async (original) => ({
   ...(await original()),
@@ -356,5 +375,29 @@ describe("IssueDetailPanel", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(search).not.toBeInTheDocument();
     await expect.element(linkButton).toHaveFocus();
+  });
+
+  it("keeps the picker open on Escape while linking and restores focus when done", async () => {
+    setComments([]);
+    const pending = Promise.withResolvers<void>();
+    state.linkIssue.mockReturnValueOnce(pending.promise.then(() => AsyncResult.success(undefined)));
+    try {
+      await using screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      const linkButton = screen.getByRole("button", { name: "Link to thread" });
+      await linkButton.click();
+      await page.getByRole("option", { name: "Alpha thread" }).click();
+      const search = page.getByPlaceholder("Search threads or projects...");
+      await expect.element(search).toBeDisabled();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(search).toBeInTheDocument();
+      pending.resolve();
+      await expect.element(search).not.toBeInTheDocument();
+      await expect.element(linkButton).toHaveFocus();
+    } finally {
+      pending.resolve();
+      state.linkIssue.mockReset();
+    }
   });
 });
