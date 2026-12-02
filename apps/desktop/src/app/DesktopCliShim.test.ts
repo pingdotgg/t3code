@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -92,7 +93,7 @@ const insertGate = (
   shim: string,
   gateFifo: string,
   matchLine: (line: string) => boolean,
-  childBoundary?: "before-reset" | "before-ready" | "after-ready" | "after-token",
+  childBoundary?: "before-reset" | "before-ready" | "after-ready" | "after-token" | "forward",
   label = "gate",
 ) => {
   NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
@@ -100,7 +101,12 @@ const insertGate = (
   const index = script.flatMap((line, i) => (matchLine(line) ? [i] : []));
   expect(index).toHaveLength(1);
   const gate = `sh -c 'trap "" INT TERM HUP; if ( : </dev/tty ) 2>/dev/null; then echo tty >&3; else echo no-tty >&3; fi; echo ${label} >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`;
-  if (childBoundary === "before-reset") {
+  if (childBoundary === "forward") {
+    script[index[0]!] = script[index[0]!]!.replace(
+      'kill -"$1" "$cli"',
+      `{ ${gate}; kill -"$1" "$cli"; }`,
+    );
+  } else if (childBoundary === "before-reset") {
     const line = script[index[0]!]!;
     const suffix = " <&9 9<&- &";
     script[index[0]!] = `(${gate}; exec ${line.slice(0, -suffix.length)})${suffix}`;
@@ -189,6 +195,126 @@ describe("renderCliShim", () => {
         expect(events.seen.slice(-2)).toEqual(["stopped go", "unmounted"]);
       } finally {
         for (const pid of [-child.pid!, mounter]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it.skipIf(!hasSetsid).each(["SIGINT", "SIGTERM"] as const)(
+    "keeps the AppImage mounted through real service shutdown after duplicated %s",
+    async (signal) => {
+      const { root, image, shim } = fakeNodeAppImage();
+      const outDir = NodePath.join(root, "bundle");
+      const input = NodeURL.fileURLToPath(
+        new URL("../../../server/src/cli/serviceLauncher.ts", import.meta.url),
+      );
+      const { build } = await import("vite-plus");
+      await build({
+        configFile: false,
+        logLevel: "silent",
+        root: NodePath.dirname(input),
+        ssr: { noExternal: true },
+        build: {
+          ssr: true,
+          outDir,
+          rollupOptions: {
+            input,
+            output: { format: "es", entryFileNames: "service-launcher.mjs" },
+          },
+        },
+      });
+      const home = NodePath.join(root, "home");
+      const version = NodePath.join(home, "runtime/versions/1.0.0");
+      const servicePid = NodePath.join(root, "service.pid");
+      const completed = NodePath.join(root, "completed");
+      writeExecutable(
+        NodePath.join(version, "t3"),
+        `#!${process.execPath}
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(servicePid)}, String(process.pid));
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  console.log("stopping");
+  process.stdin.once("data", () => {
+    fs.writeFileSync(${JSON.stringify(completed)}, "complete");
+    console.log("service-complete");
+    process.exit(0);
+  });
+  process.stdin.resume();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+process.stdin.resume();
+console.log("ready");
+`,
+      );
+      NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.0.0\n");
+      NodeFS.writeFileSync(
+        NodePath.join(home, "runtime/service-state.json"),
+        JSON.stringify({ protocol: 4, activeVersion: "1.0.0" }),
+      );
+      const moduleUrl = NodeURL.pathToFileURL(NodePath.join(outDir, "service-launcher.mjs")).href;
+      // A signal listener used for observation would hide the once-handler regression.
+      NodeFS.writeFileSync(
+        NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs"),
+        `import { runServiceLauncherCli } from ${JSON.stringify(moduleUrl)};
+const emit = process.emit;
+let signals = 0;
+process.emit = function (event, ...args) {
+  const result = Reflect.apply(emit, this, [event, ...args]);
+  if (event === ${JSON.stringify(signal)}) console.log("launcher-signal-" + ++signals);
+  return result;
+};
+await runServiceLauncherCli();
+`,
+      );
+      const forward = NodePath.join(root, "forward");
+      insertGate(shim, forward, (line) => line.startsWith("on_signal()"), "forward");
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      let service: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        await stdout.until((line) => line === "ready");
+        service = Number(NodeFS.readFileSync(servicePid, "utf8"));
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        const secondSignal = Promise.race([
+          stdout.until((line) => line === "launcher-signal-2"),
+          events.until((line) => line === "unmounted"),
+        ]);
+        process.kill(-child.pid!, signal);
+        await stdout.until((line) => line === "stopping");
+        await events.until((line) => line === "gate");
+        NodeFS.writeFileSync(forward, "go\n");
+        const outcome = await secondSignal;
+        let mount: string | undefined;
+        if (outcome === "launcher-signal-2") {
+          process.kill(mounter, "SIGWINCH");
+          mount = await events.until((line) => line === "mounted" || line === "unmounted");
+        }
+        const finishedBeforeRelease = NodeFS.existsSync(completed);
+        child.stdin!.end("go\n");
+        const status = await exited;
+        expect(outcome).toBe("launcher-signal-2");
+        expect(mount).toBe("mounted");
+        expect(finishedBeforeRelease).toBe(false);
+        expect(status).toBe(0);
+        expect(stdout.seen.at(-1)).toBe("service-complete");
+        expect(events.seen.at(-1)).toBe("unmounted");
+      } finally {
+        for (const pid of [-child.pid!, mounter, service]) {
           if (pid === undefined) continue;
           try {
             process.kill(pid, "SIGKILL");

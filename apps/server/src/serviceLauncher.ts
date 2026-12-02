@@ -943,8 +943,8 @@ export class Launcher {
   async run(): Promise<void> {
     const onSigterm = () => void this.stop("SIGTERM");
     const onSigint = () => void this.stop("SIGINT");
-    process.once("SIGTERM", onSigterm);
-    process.once("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+    process.on("SIGINT", onSigint);
     try {
       const lock =
         this.#lockPath === undefined ? undefined : await this.#acquireLock(this.#lockPath);
