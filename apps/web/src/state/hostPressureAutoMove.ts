@@ -10,6 +10,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, HostPressure, ThreadId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
@@ -94,7 +95,20 @@ export function startHostPressureAutoMove(): void {
       });
     }
   };
+  // Also re-check when a heavy thread becomes idle while the pressure reading stays the same.
+  const candidates = Atom.make((get) =>
+    [...get(environmentPresentations.serverConfigsAtom)]
+      .map(([environmentId, config]) =>
+        autoMoveCandidate(config.hostPressure, (threadId) =>
+          get(
+            environmentThreadShells.quietThreadShellAtom(scopeThreadRef(environmentId, threadId)),
+          ),
+        ),
+      )
+      .join("\n"),
+  );
   appAtomRegistry.subscribe(environmentPresentations.serverConfigsAtom, check);
+  appAtomRegistry.subscribe(candidates, check);
   subscribeClientSettings(check);
 }
 
