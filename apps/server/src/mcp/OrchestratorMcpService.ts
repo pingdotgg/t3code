@@ -662,6 +662,29 @@ function delegatedTaskRun(
     : childProjection.runs.find((run) => run.id === spawnTransfer.targetRunId);
 }
 
+/** A live task of this thread started for the same request: the same task text on the same model. */
+function liveDuplicateTask(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  request: { readonly prompt: string; readonly modelSelection: ModelSelection },
+): OrchestrationV2Subagent | undefined {
+  const prompt = request.prompt.trim();
+  return tasks.findLast(
+    (task) =>
+      task.origin === "app_owned" &&
+      isOrchestrationV2WorkActive(task.status) &&
+      // Records from before model selections were stored never match.
+      task.modelSelection?.instanceId === request.modelSelection.instanceId &&
+      task.modelSelection.model === request.modelSelection.model &&
+      task.prompt.trim() === prompt,
+  );
+}
+
+function duplicateTaskNext(next: string | undefined): string {
+  const reused =
+    "This thread already runs this task on this model, so no second child started and this is that task. To run another copy, change the task text. To replace it, `task_cancel` it first.";
+  return next === undefined ? reused : `${reused} ${next}`;
+}
+
 function hasPendingChildRuns(
   childProjection: Pick<OrchestrationV2ThreadProjection, "runs">,
   delegatedRun: OrchestrationV2Run | undefined,
@@ -3151,6 +3174,22 @@ const make = Effect.gen(function* () {
         parent.thread.interactionMode,
         input.interactionMode,
       );
+      // A turn re-run after a restart, or a retry under a new request id, asks again for a task this
+      // thread already runs. The live one answers it; a cancelled or finished task does not.
+      if (!isRetryOfAcceptedDelegation) {
+        const live = liveDuplicateTask(
+          (yield* threadManagement
+            .getThreadRecords(parent.thread.id, ["subagents"])
+            .pipe(Effect.mapError(threadManagementFailure))).subagents,
+          { prompt: taskPrompt(input), modelSelection: target.modelSelection },
+        );
+        if (live !== undefined) {
+          const existing = yield* input.mode === "wait"
+            ? awaitTask(scope, live.id, live.id, input.timeoutMs)
+            : readTask(scope, live.id, false, true);
+          return { ...existing, next: duplicateTaskNext(existing.next) };
+        }
+      }
       let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
       // The commit a git project's new worktree starts from, which a linked machine would need too.
       let baseCommitSha: string | undefined;
