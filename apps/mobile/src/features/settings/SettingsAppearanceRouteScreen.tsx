@@ -24,7 +24,7 @@ export function SettingsAppearanceRouteScreen() {
   const savePreferences = useAtomCommand(saveMobilePreferences);
 
   return (
-    <SettingsScreen title={gt("Appearance")}>
+    <SettingsScreen title={gt`Appearance`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -35,12 +35,10 @@ export function SettingsAppearanceRouteScreen() {
         }}
       >
         <ThemeAppearanceSection />
-        <SettingsSection title={gt("Composer")}>
+        <SettingsSection title={gt`Composer`}>
           <SettingsSwitchRow
-            label={gt("Usage limits")}
-            subtitle={gt(
-              "Show a five-hour usage meter under the model name when the composer is expanded.",
-            )}
+            label={gt`Usage limits`}
+            subtitle={gt`Show a five-hour usage meter under the model name when the composer is expanded.`}
             disabled={!AsyncResult.isSuccess(preferences)}
             value={
               AsyncResult.isSuccess(preferences) &&
