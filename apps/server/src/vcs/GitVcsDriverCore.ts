@@ -4307,11 +4307,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }).pipe(Effect.asVoid);
     if (selection) {
       // --only runs hooks on a temporary index, so a hook's `git add` never reaches the real one.
+      // The commit is already recorded, so a failed sync must not report the commit as failed.
       yield* runGit(
         "GitVcsDriver.commit.syncSelectedIndex",
         cwd,
         ["reset", "--quiet", "HEAD", ...selection.args],
         { stdin: selection.stdin },
+      ).pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("committed, but could not sync the selected paths in the index", {
+            cause,
+          }),
+        ),
       );
     }
     const commitSha = yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
