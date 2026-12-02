@@ -3,8 +3,6 @@ import type { ReactNode } from "react";
 
 import { useMessages } from "gt-react";
 
-import { cn } from "~/lib/utils";
-
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import {
   ComposerBanner,
@@ -57,55 +55,47 @@ function ThreadNowLine({
   );
 }
 
-/**
- * The sync status, last at the end of the timeline. It comes and goes within a second or two, so
- * it takes no height: it sits in the gap above the composer instead of moving the whole chat by a
- * line each time it shows and hides.
- */
-export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase }) {
+function ThreadSyncLine({ phase }: { readonly phase: ThreadSyncPhase }) {
   const m = useMessages();
   return (
-    <div className="relative h-0">
-      <ComposerBanner.Root
-        detached
-        className={cn(
-          FADE_IN,
-          "absolute inset-x-0 top-0 mx-auto w-full max-w-(--chat-content-max-width)",
-        )}
-        role={phase === "failed" ? "alert" : "status"}
-        data-composer-sync-status={phase}
-      >
-        <ComposerBanner.Row>
-          <ComposerBanner.Icon>
-            {phase === "failed" ? <CircleAlertIcon /> : <RefreshCwIcon />}
-          </ComposerBanner.Icon>
-          <ComposerBanner.Content>
-            <span className={composerBannerTitleClassName}>{threadSyncLabel(phase, m)}</span>
-          </ComposerBanner.Content>
-        </ComposerBanner.Row>
-      </ComposerBanner.Root>
-    </div>
+    <ComposerBanner.Root
+      className={FADE_IN}
+      role={phase === "failed" ? "alert" : "status"}
+      data-composer-sync-status={phase}
+    >
+      <ComposerBanner.Row>
+        <ComposerBanner.Icon>
+          {phase === "failed" ? <CircleAlertIcon /> : <RefreshCwIcon />}
+        </ComposerBanner.Icon>
+        <ComposerBanner.Content>
+          <span className={composerBannerTitleClassName}>{threadSyncLabel(phase, m)}</span>
+        </ComposerBanner.Content>
+      </ComposerBanner.Row>
+    </ComposerBanner.Root>
   );
 }
 
 /**
- * What the thread is doing now, above the composer: what needs you, background work, then the
- * goal.
+ * What the thread is doing now, above the composer: what needs you, background work, the sync
+ * status while messages load, then the goal.
  */
 export function ThreadNow({
   attention,
   work,
+  syncPhase,
   goal,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
+  readonly syncPhase?: ThreadSyncPhase | null;
   readonly goal: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
+      {syncPhase ? <ThreadSyncLine phase={syncPhase} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
     </>
   );
