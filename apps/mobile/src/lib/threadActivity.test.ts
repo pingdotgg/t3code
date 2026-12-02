@@ -1066,6 +1066,99 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("folds trailing blank replies and treats subagent items as real work", () => {
+    const subagent: OrchestrationV2TurnItem = {
+      ...base("item-subagent", "2026-06-20T00:00:02.000Z", 2),
+      type: "subagent",
+      subagentId: NodeId.make("child-agent"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: sourceThreadId,
+      prompt: "Review the diff",
+      result: "Approved",
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:01.500Z"),
+          id: TurnItemId.make("item-plan"),
+          messageId: MessageId.make("message-plan"),
+          text: "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.",
+        },
+        1,
+      ),
+      projected(subagent, 2),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:03.000Z"),
+          id: TurnItemId.make("item-final"),
+          messageId: MessageId.make("message-final"),
+          text: "Both reviewers approved. No changes needed.",
+        },
+        3,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:04.000Z"),
+          id: TurnItemId.make("item-blank"),
+          messageId: MessageId.make("message-blank"),
+          text: "   ",
+        },
+        4,
+      ),
+    ]);
+
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-final",
+    ]);
+  });
+
+  it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {
+    const watchTool: OrchestrationV2TurnItem = {
+      ...base("item-watch", "2026-06-20T00:00:03.000Z", 3),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__watch_pull_request",
+      input: { number: 25632 },
+      output: { watching: true },
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command("2026-06-20T00:00:01.000Z"), 1),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:02.000Z"),
+          id: TurnItemId.make("item-summary"),
+          messageId: MessageId.make("message-summary"),
+          text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
+        },
+        2,
+      ),
+      projected(watchTool, 3),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:04.000Z"),
+          id: TurnItemId.make("item-final"),
+          messageId: MessageId.make("message-final"),
+          text: "Watching #25632. I'll continue when checks arrive.",
+        },
+        4,
+      ),
+    ]);
+
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-summary",
+      "message-final",
+    ]);
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),

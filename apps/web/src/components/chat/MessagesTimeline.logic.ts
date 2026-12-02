@@ -1,5 +1,11 @@
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
+import {
+  isAssistantReplyBlank,
+  selectRetainedTurnFoldAssistantIds,
+  selectTerminalAssistantEntryId,
+  type TurnFoldReplyEntry,
+} from "@t3tools/client-runtime/turn-fold-replies";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
@@ -761,6 +767,7 @@ export function resolveAssistantMessageCopyState({
 
 function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<TimelineEntry>) {
   const lastAssistantMessageIdByResponseKey = new Map<string, string>();
+  const lastNonBlankAssistantMessageIdByResponseKey = new Map<string, string>();
   let nullTurnResponseIndex = 0;
 
   for (const timelineEntry of timelineEntries) {
@@ -780,9 +787,22 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
       ? `turn:${message.runId}`
       : `unkeyed:${nullTurnResponseIndex}`;
     lastAssistantMessageIdByResponseKey.set(responseKey, message.id);
+    if (
+      !isAssistantReplyBlank({
+        text: message.text,
+        hasAttachments: (message.attachments?.length ?? 0) > 0,
+        streaming: message.streaming,
+      })
+    ) {
+      lastNonBlankAssistantMessageIdByResponseKey.set(responseKey, message.id);
+    }
   }
 
-  return new Set(lastAssistantMessageIdByResponseKey.values());
+  const terminalIds = new Set<string>();
+  for (const [responseKey, fallbackId] of lastAssistantMessageIdByResponseKey) {
+    terminalIds.add(lastNonBlankAssistantMessageIdByResponseKey.get(responseKey) ?? fallbackId);
+  }
+  return terminalIds;
 }
 
 interface TurnFold {
@@ -1086,6 +1106,114 @@ function itemizedFailedRunIds(
   );
 }
 
+function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry {
+  if (entry.kind === "message" && entry.message.role === "assistant") {
+    return {
+      kind: "assistant",
+      id: entry.id,
+      text: entry.message.text,
+      phase:
+        entry.projectedItem?.item.type === "assistant_message"
+          ? entry.projectedItem.item.phase
+          : undefined,
+      hasAttachments: (entry.message.attachments?.length ?? 0) > 0,
+      streaming: entry.message.streaming,
+    };
+  }
+  if (entry.kind === "work") {
+    if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
+    if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
+    const item = entry.entry.projectedItem?.item;
+    if (item?.type === "user_input_request" || item?.type === "approval_request") {
+      return { kind: "interactive-pause" };
+    }
+    if (item?.type === "dynamic_tool") {
+      return { kind: "tool", toolName: item.toolName ?? undefined };
+    }
+    if (
+      item?.type === "proposed_plan" ||
+      item?.type === "todo_list" ||
+      workLogEntryIsToolLike(entry.entry)
+    ) {
+      return { kind: "tool" };
+    }
+    return { kind: "other" };
+  }
+  if (entry.kind === "event") {
+    const itemType = entry.projectedItem.item.type;
+    if (
+      itemType === "secret_request" ||
+      itemType === "link_request" ||
+      itemType === "feedback_request" ||
+      itemType === "handoff_request"
+    ) {
+      return { kind: "interactive-pause" };
+    }
+    if (itemType === "subagent") {
+      return { kind: "tool" };
+    }
+  }
+  if (entry.kind === "html-render" || entry.kind === "mcp-app") {
+    return { kind: "tool" };
+  }
+  return { kind: "other" };
+}
+
+function deriveFoldRetainedAssistantEntryIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlySet<string> {
+  const promptIndexByRunId = new Map<RunId, number>();
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const runId = responseBoundaryRunId(entry);
+      if (runId !== null && !promptIndexByRunId.has(runId)) promptIndexByRunId.set(runId, index);
+    }
+  }
+  const entriesByRunId = new Map<RunId, { entries: TurnFoldReplyEntry[]; hasStreaming: boolean }>();
+  let runlessKey: RunId | null = null;
+  let responseKey: RunId | null = null;
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (timelineEntryStartsResponse(entry)) {
+      const boundaryRunId = responseBoundaryRunId(entry);
+      runlessKey = boundaryRunId == null ? RunId.make(`runless:${entry.id}`) : null;
+      responseKey = boundaryRunId ?? runlessKey;
+      continue;
+    }
+    if (entry.kind === "message" && timelineEntryIsSteer(entry)) {
+      const steerRunId = entry.message.runId ?? responseKey;
+      const group = steerRunId === null ? undefined : entriesByRunId.get(steerRunId);
+      if (group !== undefined && group.entries.length > 0) {
+        group.entries.push({ kind: "steer" });
+      }
+      continue;
+    }
+    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
+    if (!ownRunId) continue;
+    const runId =
+      responseKey !== null && (promptIndexByRunId.get(ownRunId) ?? -1) > index
+        ? responseKey
+        : ownRunId;
+    let group = entriesByRunId.get(runId);
+    if (!group) {
+      group = { entries: [], hasStreaming: false };
+      entriesByRunId.set(runId, group);
+    }
+    if (entry.kind === "message" && entry.message.streaming) {
+      group.hasStreaming = true;
+    }
+    group.entries.push(timelineEntryToTurnFoldReplyEntry(entry));
+  }
+  const retained = new Set<string>();
+  for (const group of entriesByRunId.values()) {
+    if (group.hasStreaming) continue;
+    const terminalId = selectTerminalAssistantEntryId(group.entries);
+    for (const id of selectRetainedTurnFoldAssistantIds(group.entries, terminalId)) {
+      retained.add(id);
+    }
+  }
+  return retained;
+}
+
 function deriveTurnFolds(input: {
   timelineEntries: ReadonlyArray<TimelineEntry>;
   terminalAssistantMessageIds: ReadonlySet<string>;
@@ -1094,6 +1222,7 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
+  foldRetainedAssistantEntryIds?: ReadonlySet<string>;
   resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
@@ -1211,6 +1340,13 @@ function deriveTurnFolds(input: {
     const terminalEntryIndex = group.terminalEntry
       ? group.entries.findIndex((entry) => entry.id === group.terminalEntry?.id)
       : group.entries.length;
+    const terminalHasContent =
+      group.terminalEntry !== null &&
+      !isAssistantReplyBlank({
+        text: group.terminalEntry.message.text,
+        hasAttachments: (group.terminalEntry.message.attachments?.length ?? 0) > 0,
+        streaming: group.terminalEntry.message.streaming,
+      });
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
     for (const [index, entry] of group.entries.entries()) {
@@ -1222,14 +1358,29 @@ function deriveTurnFolds(input: {
         entry.kind === "work" &&
         entry.entry.toolLifecycleStatus !== "inProgress" &&
         !workEntryDisplayIndicatesToolFailure(entry.entry);
-      if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
+      const isFoldableTrailingBlankAssistant =
+        terminalHasContent &&
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        isAssistantReplyBlank({
+          text: entry.message.text,
+          hasAttachments: (entry.message.attachments?.length ?? 0) > 0,
+          streaming: entry.message.streaming,
+        });
+      if (
+        !isCompaction &&
+        index > terminalEntryIndex &&
+        !isFoldableTrailingActivity &&
+        !isFoldableTrailingBlankAssistant
+      ) {
         continue;
       }
       if (
         entry.id === visibleCompactionId ||
         timelineEntryIsPersistentResourceCard(entry) ||
         input.liveSubagentEntryIds.has(entry.id) ||
-        input.retainedAssistantReplyEntryIds.has(entry.id)
+        input.retainedAssistantReplyEntryIds.has(entry.id) ||
+        input.foldRetainedAssistantEntryIds?.has(entry.id) === true
       ) {
         continue;
       }
@@ -1578,6 +1729,7 @@ function timelineRowEntries(
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
+    const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
         return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
@@ -1588,7 +1740,7 @@ function timelineRowEntries(
         message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
-        (terminalIds.has(message.id) &&
+        ((terminalIds.has(message.id) || foldRetainedIds.has(entry.id)) &&
           index < answeringFrom &&
           (answeringRunId === null || message.runId !== answeringRunId))
       );
@@ -1631,6 +1783,7 @@ function deriveTimelineTurnFolds(
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: retainedAssistantReplyEntryIds(timelineEntries),
+    foldRetainedAssistantEntryIds: deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
     resolve: m,
   });
 }
@@ -1722,6 +1875,7 @@ export function deriveMessagesTimelineRows(
           runlessWorkActive,
           liveSubagentEntryIds,
           retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
+          foldRetainedAssistantEntryIds: deriveFoldRetainedAssistantEntryIds(input.timelineEntries),
           resolve,
         });
   const timelineEntryById = new Map(timelineEntries.map((entry) => [entry.id, entry]));
