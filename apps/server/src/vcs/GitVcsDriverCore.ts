@@ -2376,6 +2376,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
+  const lastRefSnapshotByCwd = new Map<string, string>();
   const readRefSnapshot: GitVcsDriver.GitVcsDriver["Service"]["readRefSnapshot"] = Effect.fn(
     "GitVcsDriver.readRefSnapshot",
   )(
@@ -2387,7 +2388,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.timeoutOption(5_000),
         Effect.map(Option.getOrNull),
       );
-      return worktrees === null ? null : `${localRefs}\0${worktrees.stamp}`;
+      if (worktrees === null) return null;
+      const snapshot = `${localRefs}\0${worktrees.stamp}`;
+      // Clients reload the branch list when this changes, so a coalesced pre-change list must not answer.
+      if (lastRefSnapshotByCwd.get(cwd) !== snapshot) {
+        lastRefSnapshotByCwd.delete(cwd);
+        lastRefSnapshotByCwd.set(cwd, snapshot);
+        if (lastRefSnapshotByCwd.size > REPOSITORY_PATHS_CACHE_CAPACITY) {
+          const oldestCwd = lastRefSnapshotByCwd.keys().next().value;
+          if (oldestCwd !== undefined) lastRefSnapshotByCwd.delete(oldestCwd);
+        }
+        yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
+      }
+      return snapshot;
     },
     Effect.orElseSucceed(() => null),
   );

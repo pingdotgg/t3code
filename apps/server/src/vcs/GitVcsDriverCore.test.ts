@@ -2502,6 +2502,24 @@ it.effect("lists external worktree paths even within the ref snapshot refresh wi
   }).pipe(Effect.provide(layerTest), Effect.scoped),
 );
 
+it.effect("a changed ref snapshot refreshes the ref list within its refresh window", () =>
+  Effect.gen(function* () {
+    const cwd = yield* makeTmpDir();
+    yield* initRepoWithCommit(cwd);
+    yield* git(cwd, ["branch", "old-feature"]);
+    const driver = yield* GitVcsDriver.GitVcsDriver;
+    const hasOldFeature = driver
+      .listRefs({ cwd, refresh: true })
+      .pipe(Effect.map((list) => list.refs.some((ref) => ref.name === "old-feature")));
+    yield* driver.readRefSnapshot(cwd);
+    assert.isTrue(yield* hasOldFeature);
+
+    yield* git(cwd, ["branch", "-d", "old-feature"]);
+    yield* driver.readRefSnapshot(cwd);
+    assert.isFalse(yield* hasOldFeature);
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
 it.effect("marks the current branch when worktree metadata is unavailable", () =>
   Effect.scoped(
     Effect.gen(function* () {
