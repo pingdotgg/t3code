@@ -16,17 +16,30 @@ import { markAsClipboardEdit } from "../composer-undo-grouping";
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-export function captureComposerAttachmentInsertion(editor: Editor) {
+export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
   const order = nextInsertionOrder++;
+  const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
   let lost = false;
-  // Switching threads swaps the draft without a transaction, so positions only map through
-  // edits to the document they were captured in.
   let doc = editor.state.doc;
-  const isTrackedDoc = (other: typeof doc) => other === doc || other.eq(doc);
+  // Switching threads swaps the draft without a transaction, so positions follow only this
+  // draft's edits and carry across a swap back through its unchanged Markdown.
+  const followDraft = (current: typeof doc) => {
+    if (readDraftKey() !== draftKey) return false;
+    if (current === doc) return true;
+    const before = serializeEditorDoc(doc);
+    const after = serializeEditorDoc(current);
+    const carry = (pos: number) =>
+      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+    lost ||= before.value !== after.value;
+    from = carry(from);
+    to = carry(to);
+    doc = current;
+    return true;
+  };
   const track = ({ transaction, appendedTransactions }: EditorEvents["transaction"]) => {
     for (const tr of [transaction, ...appendedTransactions]) {
-      if (!isTrackedDoc(tr.before)) continue;
+      if (!followDraft(tr.before)) continue;
       doc = tr.doc;
       // Stay before text typed at the paste point, but after an earlier capture's references.
       const insertion: { order: number; from: number; end: number } | undefined =
@@ -53,8 +66,8 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
   return {
     insert: (references: ReadonlyArray<ComposerContextReference>): boolean => {
       dispose();
-      if (lost || editor.isDestroyed || references.length === 0) return false;
-      if (!isTrackedDoc(editor.state.doc)) return false;
+      if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
+      if (lost || references.length === 0) return false;
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
