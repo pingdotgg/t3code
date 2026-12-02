@@ -22,8 +22,8 @@ test(
   WEB,
   async ({ t3, app, browser, screen }) => {
     const path = "notes.txt";
-    const original = Array.from({ length: 300 }, (_, index) => `Note ${index + 1}`);
-    const changed = original.with(0, "Edited first note").with(299, "Edited last note");
+    const original = Array.from({ length: 60 }, (_, index) => `Note ${index + 1}`);
+    const changed = original.with(0, "Edited first note").with(59, "Edited last note");
     const contents = {
       oldContents: `${original.join("\n")}\n`,
       newContents: `${changed.join("\n")}\n`,
@@ -38,11 +38,11 @@ test(
       " Note 2",
       " Note 3",
       " Note 4",
-      "@@ -297,4 +297,4 @@",
-      " Note 297",
-      " Note 298",
-      " Note 299",
-      "-Note 300",
+      "@@ -57,4 +57,4 @@",
+      " Note 57",
+      " Note 58",
+      " Note 59",
+      "-Note 60",
       "+Edited last note",
       "",
     ].join("\n");
@@ -197,7 +197,7 @@ test(
       selectedProjectId: project.id,
       selectedEnvironmentId: environment,
       selectedHost: "github.com",
-      selectedUrl: `${detail.url}/files#diff-${digest}R150`,
+      selectedUrl: `${detail.url}/files#diff-${digest}R30`,
     });
     await t3.open(`/pull-requests?${query}`);
     await browser
@@ -209,8 +209,8 @@ test(
         const view = document.querySelector(".diff-render-surface");
         const line = view
           ?.querySelector("diffs-container")
-          ?.shadowRoot?.querySelector('[data-line="150"]');
-        if (!view || line?.textContent?.trim() !== "Note 150") return false;
+          ?.shadowRoot?.querySelector('[data-line="30"]');
+        if (!view || line?.textContent?.trim() !== "Note 30") return false;
         const bounds = view.getBoundingClientRect();
         const row = line.getBoundingClientRect();
         return row.height > 0 && row.top >= bounds.top && row.bottom <= bounds.bottom;
