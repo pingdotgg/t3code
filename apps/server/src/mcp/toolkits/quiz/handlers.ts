@@ -1,12 +1,14 @@
 import { OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import {
   type CardPurpose,
   cardAnswerVerdictLength,
   cardAnswerId,
   cardReplyProblem,
   foldCardReply,
+  type CardTerm,
   parseCardAnswer,
   quizCardProblem,
   readQuestionCard,
@@ -14,9 +16,20 @@ import {
   withoutCardAnswerTag,
   withoutShownParagraphs,
   openLessonCardItemId,
+  lessonCardAnswers,
+  type LessonCard,
+  MAX_REPLY,
+  statesAnswer,
+  withTermMeanings,
 } from "@t3tools/shared/quizCard";
-import { lessonCardFromToolItem } from "@t3tools/shared/toolOutput";
+import {
+  compactDynamicToolOutput,
+  htmlRenderFromToolItem,
+  lessonCardFromToolItem,
+} from "@t3tools/shared/toolOutput";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 
+import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { loadCaller, readThread } from "../../threadAccess.ts";
 import { QuizToolkit } from "./tools.ts";
@@ -116,28 +129,46 @@ const readShownTutor = readThread(undefined, ["messages"]).pipe(
 const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: {
   readonly reply: string;
   readonly purpose: CardPurpose | undefined;
-  readonly answers?: ReadonlyArray<string>;
+  readonly answers: ReadonlyArray<string>;
+  readonly blankAnswers?: ReadonlyArray<string>;
+  readonly quiz?: { readonly question: string; readonly wrongOptions: ReadonlyArray<string> };
   readonly verdict: string | undefined;
 }) {
   const check = Effect.gen(function* () {
     const shown = yield* readShownTutor;
     if (shown === undefined) return { shown, problem: undefined };
     let unknownNumber: { answer: number; tolerance: number } | undefined;
-    if (
+    let checksExplainBack = false;
+    const skipped =
       shown.answeredCardText !== undefined &&
-      parseCardAnswer(shown.answeredCardText)?.kind === "skipped" &&
-      shown.answeredCardId !== undefined
-    ) {
+      parseCardAnswer(shown.answeredCardText)?.kind === "skipped";
+    const unkeyed = input.purpose === undefined && input.answers.length === 0;
+    if (shown.answeredCardId !== undefined && (skipped || unkeyed)) {
       const { caller, threads } = yield* loadCaller();
       if (caller !== undefined) {
         const result = yield* threads.getTurnItem({
           threadId: caller.id,
           itemId: TurnItemId.make(shown.answeredCardId),
         });
-        const card =
-          result.item?.type === "dynamic_tool" ? lessonCardFromToolItem(result.item) : undefined;
-        if (card !== undefined && "number" in card && card.number !== undefined)
+        const item = result.item?.type === "dynamic_tool" ? result.item : undefined;
+        const card = item === undefined ? undefined : lessonCardFromToolItem(item);
+        if (skipped && card !== undefined && "number" in card && card.number !== undefined)
           unknownNumber = { answer: card.number.answer, tolerance: card.number.tolerance };
+        const purpose = (item?.input as { readonly purpose?: unknown } | null)?.purpose;
+        if (!skipped && purpose === "explain-back" && caller.activeRunId) {
+          const records = yield* threads.getProjectThreadRecords(
+            { projectId: caller.projectId, threadId: caller.id },
+            ["turnItems"],
+            { runIds: [caller.activeRunId] },
+          );
+          checksExplainBack = !records.turnItems.some(
+            (turnItem) =>
+              turnItem.type === "dynamic_tool" &&
+              resolveT3McpToolId(turnItem.toolName) === "knowledge_map_mark_done" &&
+              turnItem.status === "completed" &&
+              !compactDynamicToolOutput(turnItem.output)?.isError,
+          );
+        }
       }
     }
     const problemInput = {
@@ -147,6 +178,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
       visibleSinceAnswer: shown.visibleSinceAnswer,
+      checksExplainBack,
       ...(unknownNumber === undefined ? {} : { unknownNumber }),
     };
     return {
@@ -167,19 +199,153 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
 
 // A verdict already shown as text isn't repeated on the card.
 const shownReply = (
-  input: { readonly reply: string; readonly source: string; readonly verdict?: string | undefined },
+  input: {
+    readonly reply: string;
+    readonly source: string;
+    readonly verdict?: string | undefined;
+    readonly terms: ReadonlyArray<CardTerm>;
+  },
   shown: { readonly visibleSinceAnswer: boolean; readonly text: string } | undefined,
-) =>
-  foldCardReply(
-    withoutShownParagraphs(input.reply, shown?.text ?? ""),
-    input.source,
-    shown?.visibleSinceAnswer ? undefined : input.verdict,
+  card: LessonCard,
+) => {
+  const fold = (reply: string) =>
+    foldCardReply(reply, input.source, shown?.visibleSinceAnswer ? undefined : input.verdict);
+  const reply = withoutShownParagraphs(input.reply, shown?.text ?? "");
+  const withMeanings = fold(
+    withTermMeanings({
+      reply,
+      terms: input.terms,
+      around: [shown?.text ?? "", input.verdict ?? "", card.question].join("\n"),
+      answers: lessonCardAnswers(card),
+    }),
   );
+  // Clients drop a card whose reply is over the cap, so a long card goes without the meanings.
+  return withMeanings.length > MAX_REPLY ? fold(reply) : withMeanings;
+};
 
 const skippedCardNotice = (shown: { readonly skippedCardId: string | undefined } | undefined) =>
   shown?.skippedCardId === undefined
     ? undefined
     : "An older open card was closed as skipped by the learner's free message. Do not point back to that card; re-ask it as a new card if it is still needed.";
+
+const pictureAnswers = (
+  card: ReturnType<typeof readQuestionCard> | ReturnType<typeof readQuizCard>,
+) => {
+  if (card === undefined) return [];
+  const numbers =
+    card.question
+      .match(/-?(?:\d+(?:\.\d*)?|\.\d+)/gu)
+      ?.filter((number) => number.replace(/^-/u, "").length >= 2) ?? [];
+  return [...lessonCardAnswers(card), ...numbers];
+};
+
+const THEME_BOOTSTRAP_SCRIPT =
+  /<script>\(function\(\)\{var s=document\.getElementById\("t3-theme"\)[\s\S]*?<\/script>/u;
+
+const UNREADABLE_PICTURE_CONTENT =
+  /<(?:script|canvas|img|image|object|embed|iframe|video)\b|url\(\s*['"]?(?!#)/iu;
+
+const statesShortAnswer = (text: string, answer: string) => {
+  const wanted = answer.trim().replace(/[−–]/gu, "-");
+  return (
+    wanted.length > 0 &&
+    wanted.length < 3 &&
+    new RegExp(
+      `(?<![\\p{L}\\p{N}_])${wanted.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`,
+      "iu",
+    ).test(text.replace(/[−–]/gu, "-"))
+  );
+};
+
+const stripHtmlText = (html: string) =>
+  html
+    .replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, " ")
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/&nbsp;|&#160;/giu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+
+const statesNumber = (text: string, value: string) => {
+  if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(value)) return false;
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}_])${value.replace(/[.-]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`,
+    "u",
+  ).test(text.replace(/[−–]/gu, "-"));
+};
+
+const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
+  card: ReturnType<typeof readQuestionCard> | ReturnType<typeof readQuizCard>,
+) {
+  const context = yield* loadCaller();
+  const runId = context.caller?.activeRunId;
+  if (card === undefined || context.caller === undefined) return false;
+  if (runId === null || runId === undefined) return false;
+  const htmlRender = yield* Effect.serviceOption(HtmlRender.HtmlRender).pipe(
+    Effect.map(Option.getOrUndefined),
+  );
+  if (htmlRender === undefined) return false;
+  const records = yield* context.threads
+    .getProjectThreadRecords(
+      { projectId: context.caller.projectId, threadId: context.caller.id },
+      ["turnItems"],
+      { runIds: [runId] },
+    )
+    .pipe(Effect.orElseSucceed(() => undefined));
+  if (records === undefined) return false;
+  // undefined = a picture this check can't read (an animation, or one still being drawn).
+  const pictures = records.turnItems.flatMap((item) => {
+    if (item.type !== "dynamic_tool") return [];
+    const tool = resolveT3McpToolId(item.toolName);
+    if (tool === "animation_render") return [undefined];
+    if (tool !== "html_render") return [];
+    if (item.status !== "completed") return [undefined];
+    const reference = htmlRenderFromToolItem(item);
+    return reference?.forCard === undefined ? [reference] : [];
+  });
+  if (pictures.length === 0) return true;
+  let checked = true;
+  for (const picture of pictures) {
+    if (picture === undefined) {
+      checked = false;
+      continue;
+    }
+    const html = yield* htmlRender
+      .readPublished(picture.attachmentId)
+      .pipe(Effect.orElseSucceed(() => undefined));
+    // Script-, canvas- and image-drawn labels never reach the markup this check reads; publish
+    // adds a theme bootstrap script to every page, and SVG markers use url(#id), neither draws text.
+    if (
+      html === undefined ||
+      UNREADABLE_PICTURE_CONTENT.test(html.replace(THEME_BOOTSTRAP_SCRIPT, ""))
+    ) {
+      checked = false;
+      continue;
+    }
+    const text = stripHtmlText(html);
+    // Single digits are axis ticks and step numbers far more often than the answer.
+    const answer = pictureAnswers(card).find(
+      (candidate) =>
+        statesAnswer(html, candidate) ||
+        (candidate.replace(/^-/u, "").length >= 2 && statesNumber(text, candidate)),
+    );
+    // Too short to refuse on (ticks, step numbers, symbols), but not proven absent either.
+    if (
+      answer === undefined &&
+      lessonCardAnswers(card).some((candidate) => statesShortAnswer(text, candidate))
+    ) {
+      checked = false;
+      continue;
+    }
+    if (answer !== undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This card is refused because an earlier picture shows its answer or one of its numbers. Ask something the picture does not show.",
+      });
+    }
+  }
+  return checked;
+});
 
 const handlers = {
   quiz_card: McpToolAccess.readsAsCaller((input) =>
@@ -200,10 +366,19 @@ const handlers = {
         reply: input.reply,
         purpose: input.purpose,
         verdict: input.verdict,
-        answers: [input.answer],
+        answers: lessonCardAnswers(card),
+        quiz: {
+          question: card.question,
+          wrongOptions: card.wrongOptions.map((wrong) => wrong.option),
+        },
       });
+      const picturesChecked = yield* checkEarlierPictures(card);
       return {
-        quizCard: { ...card, reply: shownReply(input, shown) },
+        quizCard: {
+          ...card,
+          reply: shownReply(input, shown, card),
+          ...(picturesChecked === true ? { picturesChecked: true as const } : {}),
+        },
         message: [QUIZ_CARD_SHOWN, skippedCardNotice(shown)].filter(Boolean).join("\n"),
       };
     }),
@@ -223,19 +398,16 @@ const handlers = {
         reply: input.reply,
         purpose: input.purpose,
         verdict: input.verdict,
-        ...(input.number === undefined
-          ? {}
-          : {
-              answers: [
-                String(input.number.answer),
-                ...(input.number.unit === undefined
-                  ? []
-                  : [`${input.number.answer} ${input.number.unit}`]),
-              ],
-            }),
+        answers: lessonCardAnswers(card),
+        blankAnswers: card.blanks?.flatMap((blank) => blank.answers) ?? [],
       });
+      const picturesChecked = yield* checkEarlierPictures(card);
       return {
-        questionCard: { ...card, reply: shownReply(input, shown) },
+        questionCard: {
+          ...card,
+          reply: shownReply(input, shown, card),
+          ...(picturesChecked === true ? { picturesChecked: true as const } : {}),
+        },
         message: [QUESTION_CARD_SHOWN, skippedCardNotice(shown)].filter(Boolean).join("\n"),
       };
     }),

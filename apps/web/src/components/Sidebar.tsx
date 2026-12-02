@@ -214,6 +214,7 @@ import {
   shouldCreateNewThreadInCurrentProject,
   resolveScopedNewThreadProjectRef,
   shouldNavigateAfterThreadPark,
+  sidebarEmptyListNotice,
   sidebarListItemId,
   sidebarThreadKeyAtY,
   sortInboxThreadsByReturn,
@@ -3196,6 +3197,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     canCreateLesson &&
     lessonEnvironment !== undefined &&
     supportsLessons(lessonEnvironment);
+  const emptyListNotice = sidebarEmptyListNotice({
+    hasProjects: projects.length > 0,
+    lessonsOnly,
+    scopedProjectNames: scopedProjectGroups.map((project) => project.displayName),
+    settledCount,
+    scopeIsLearning:
+      scopedProjectGroups.length > 0 &&
+      scopedProjectGroups.every((group) =>
+        group.memberProjectRefs.some((ref) =>
+          learningProjectKeys.has(`${ref.environmentId}:${ref.projectId}`),
+        ),
+      ),
+    canStartLesson: showNewLesson,
+  });
 
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
@@ -3583,9 +3598,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             workingThreads.length +
             snoozedThreads.length ===
             0 &&
-          (settledCount === 0 || scopedProjectGroups.length > 0) ? (
+          emptyListNotice !== null ? (
             <div className="flex flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
-              {projects.length === 0 ? (
+              {emptyListNotice.kind === "no-projects" ? (
                 <>
                   <span>
                     <T>No projects yet</T>
@@ -3599,10 +3614,50 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     <T>Add project</T>
                   </button>
                 </>
-              ) : scopedProjectGroups.length > 0 ? (
+              ) : emptyListNotice.kind === "no-lessons" ? (
+                <>
+                  <span>{emptyListNotice.message}</span>
+                  {emptyListNotice.offerSettings ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void router.navigate({
+                          to: "/settings/threads",
+                          hash: "learning-project",
+                          ...(scopedProjectGroups.length === 1
+                            ? {
+                                search: {
+                                  project: getSidebarProjectSettingsKey(
+                                    scopedProjectGroups[0]!,
+                                    projectGroupingSettings,
+                                    projects,
+                                  ),
+                                },
+                              }
+                            : {}),
+                        })
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <T>Open Settings</T>
+                    </button>
+                  ) : null}
+                  {showNewLesson ? (
+                    <button
+                      type="button"
+                      onClick={handleNewLesson}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <T>New lesson</T>
+                    </button>
+                  ) : null}
+                </>
+              ) : emptyListNotice.kind === "no-active-lessons" ? (
+                <T>No active lessons</T>
+              ) : emptyListNotice.kind === "project" ? (
                 <>
                   <span>
-                    {settledCount > 0
+                    {emptyListNotice.hasSettled
                       ? scopedProjectGroups.length > 1
                         ? gt("No active threads in these projects")
                         : gt("No active threads in {project}", {

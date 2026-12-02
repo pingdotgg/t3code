@@ -812,6 +812,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     scope: "project-defaults",
   },
   {
+    id: "learning-project",
+    title: msg("Learning project"),
+    to: "/settings/threads",
+    scope: "project",
+    searchTerms: [msg("lessons lesson filter learning study course")],
+  },
+  {
     id: "thread-notifications",
     title: msg("Thread notifications"),
     to: "/settings/general",

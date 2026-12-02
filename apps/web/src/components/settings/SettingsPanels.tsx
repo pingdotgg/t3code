@@ -2145,7 +2145,7 @@ export function ThreadsSettingsPanel() {
             <SettingsRow
               serverScoped
               settingKeys={["learningProject"]}
-              title={gt("Learning project")}
+              {...setting("learning-project")}
               description={gt(
                 "Chats here count as lessons: they never auto-settle, and the sidebar's Lessons filter shows them.",
               )}

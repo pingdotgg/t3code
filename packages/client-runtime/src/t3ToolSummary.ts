@@ -157,6 +157,38 @@ export function summarizeT3ToolCalls(
   );
   let label: string;
   switch (action) {
+    case "quiz-card": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Asked {count} quiz} other {Asked {count} quizzes}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to ask {count} quiz} other {Tried to ask {count} quizzes}}",
+              { count },
+            ),
+          );
+      break;
+    }
+    case "question-card": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg("{count, plural, one {Asked {count} question} other {Asked {count} questions}}", {
+              count,
+            }),
+          )
+        : resolve(
+            msg(
+              "{count, plural, one {Tried to ask {count} question} other {Tried to ask {count} questions}}",
+              { count },
+            ),
+          );
+      break;
+    }
     case "delegate": {
       const count = countEntities(entityIds("taskId"));
       label = done

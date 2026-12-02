@@ -514,8 +514,11 @@ jobs:
         if: inputs.platform == 'linux'
         shell: bash
         run: |
+          # Fork: OminaX box VM images have these; skip apt so a mirror outage cannot stall the build (REL-95).
+          if ! dpkg -s libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 >/dev/null 2>&1; then
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          fi
           if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
               sudo apt-get install -y imagemagick
           fi
