@@ -13,8 +13,8 @@ const ReviewCommentSelectionSchema = Schema.Struct({
 type ReviewCommentSelection = typeof ReviewCommentSelectionSchema.Type;
 
 const ReviewCommentSurroundingSchema = Schema.Struct({
-  before: Schema.Array(Schema.String),
-  after: Schema.Array(Schema.String),
+  before: Schema.mutable(Schema.Array(Schema.String)),
+  after: Schema.mutable(Schema.Array(Schema.String)),
 });
 
 export const ReviewCommentContextSchema = Schema.Struct({
@@ -270,7 +270,7 @@ function findDiffReviewOccurrences(
   needle: ReadonlyArray<string>,
 ): number[] {
   const fallback = Array.from({ length: needle.length }, () => 0);
-  for (let index = 1, length = 0; index < needle.length; ) {
+  for (let index = 1, length = 0; index < needle.length;) {
     if (needle[index] === needle[length]) {
       length += 1;
       fallback[index] = length;
@@ -282,7 +282,7 @@ function findDiffReviewOccurrences(
     }
   }
   const occurrences: number[] = [];
-  for (let index = 0, matched = 0; index < rows.length; ) {
+  for (let index = 0, matched = 0; index < rows.length;) {
     if (rows[index] === needle[matched]) {
       index += 1;
       matched += 1;
