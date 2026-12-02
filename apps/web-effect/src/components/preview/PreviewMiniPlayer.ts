@@ -145,7 +145,7 @@ export const PreviewMiniPlayer = Html.component({
                     threadId: h.props.threadId,
                     tabId: h.props.tabId,
                     snapshot: null,
-                    command: { id: 0, action: null },
+                    command: null,
                   }).pipe(Mount.map(() => Component.noop)),
                 )
             : h.div
@@ -155,7 +155,7 @@ export const PreviewMiniPlayer = Html.component({
                   StreamServerBrowser({
                     threadId: h.props.threadId,
                     tabId: h.props.tabId,
-                    command: { id: 0, action: null },
+                    command: null,
                     inputLabel: m(msg("Browser page")),
                   }).pipe(
                     Mount.map((event) => PreviewMiniPlayerMessage.ReportedBrowser({ event })),

@@ -62,7 +62,7 @@ import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Icons } from "../Icons.ts";
 import * as DesktopPreviewHost from "../desktop/preview/DesktopPreviewHost.ts";
 import { hostsNatively } from "../desktop/preview/DesktopPreviewHost.ts";
-import { HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
+import { HostedBrowserEvent, HostedBrowserPage } from "../desktop/preview/hostedBrowserPage.ts";
 import { makeAnnotationVoice } from "../desktop/speech/annotationVoice.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { PanelIcons } from "../panel/panelIcons.ts";
@@ -80,6 +80,12 @@ import {
   previewAnnotationScreenshot,
 } from "./previewAnnotation.ts";
 import { normalizePreviewUrl, snapshotTitle, snapshotUrl } from "./previewUrl.ts";
+
+/** The fields that ask the page for `action`; its mount runs it once and reports `HandledCommand`. */
+const command = (model: { readonly commandSeq: number }, action: BrowserAction) => ({
+  commandSeq: model.commandSeq + 1,
+  command: { seq: model.commandSeq + 1, action },
+});
 
 export const PreviewSurfaceProps = Schema.Struct({
   threadId: ThreadId,
@@ -213,7 +219,10 @@ export const PreviewSurfaceModel = Schema.Struct({
   ),
   /** The URL field while the user edits it; null shows the page's own URL. */
   urlDraft: Schema.NullOr(Schema.String),
-  command: ServerBrowserCommand,
+  /** The chrome's ask of the page, until its mount reports it handled. */
+  command: Schema.NullOr(ServerBrowserCommand),
+  /** The last `seq` given to a command. */
+  commandSeq: Schema.Number,
   control: Schema.NullOr(Control),
   hostSetup: Schema.NullOr(
     Schema.Struct({ need: Schema.Literals(["sandbox", "libraries"]), command: Schema.String }),
@@ -278,6 +287,8 @@ export const PreviewSurfaceMessage = UiSchema.TaggedEnum({
   PressedSaveDownload: {},
   PressedFloat: {},
   FailedPreviewCommand: { message: Schema.String },
+  HandledBrowserCommand: { seq: Schema.Number },
+  FailedBrowserCommand: { seq: Schema.Number, message: Schema.String },
   ReceivedServers: { servers: Schema.Array(DiscoveredLocalServer) },
   ReceivedDesktopHosted: { hosted: Schema.Boolean },
   RequestedOpenTooltip: { id: Schema.String },
@@ -382,7 +393,8 @@ export const PreviewSurfaceNoDeps = Html.component({
 }).make({
   init: () => ({
     urlDraft: null,
-    command: { id: 0, action: null },
+    command: null,
+    commandSeq: 0,
     control: null,
     hostSetup: null,
     refused: false,
@@ -411,31 +423,28 @@ export const PreviewSurfaceNoDeps = Html.component({
       if (url === null) return $.evolve({ urlDraft: null });
       return $.evolve({
         urlDraft: null,
-        command: (command) => ({ id: command.id + 1, action: BrowserAction.Navigate({ url }) }),
+        ...command($.model, BrowserAction.Navigate({ url })),
       });
     },
     PressedUrlKey: ($, { key }) => (key === "Escape" ? $.evolve({ urlDraft: null }) : $),
     PressedBack: ($) =>
       $.evolve({
-        command: (c) => ({ id: c.id + 1, action: BrowserAction.History({ delta: -1 }) }),
+        ...command($.model, BrowserAction.History({ delta: -1 })),
       }),
-    PressedForward: ($) =>
-      $.evolve({ command: (c) => ({ id: c.id + 1, action: BrowserAction.History({ delta: 1 }) }) }),
+    PressedForward: ($) => $.evolve({ ...command($.model, BrowserAction.History({ delta: 1 })) }),
     PressedReload: ($) =>
       $.evolve({
-        command: (c) => ({ id: c.id + 1, action: BrowserAction.Reload({ ignoreCache: false }) }),
+        ...command($.model, BrowserAction.Reload({ ignoreCache: false })),
       }),
-    PressedStop: ($) =>
-      $.evolve({ command: (c) => ({ id: c.id + 1, action: BrowserAction.StopLoading() }) }),
+    PressedStop: ($) => $.evolve({ ...command($.model, BrowserAction.StopLoading()) }),
     PressedToggleControl: ($) =>
       $.evolve({
-        command: (c) => ({
-          id: c.id + 1,
-          action:
-            $.model.control?.controller === "you"
-              ? BrowserAction.ReleaseControl()
-              : BrowserAction.TakeControl(),
-        }),
+        ...command(
+          $.model,
+          $.model.control?.controller === "you"
+            ? BrowserAction.ReleaseControl()
+            : BrowserAction.TakeControl(),
+        ),
       }),
     ToggledDeviceToolbar: ($) => {
       const open = !$.model.deviceToolbarOpen;
@@ -580,10 +589,7 @@ export const PreviewSurfaceNoDeps = Html.component({
     UpdatedPrompt: ($, { value }) => $.evolve({ promptText: value }),
     PressedAnswerDialog: ($, { accept }) =>
       $.evolve({
-        command: (c) => ({
-          id: c.id + 1,
-          action: BrowserAction.AnswerDialog({ accept, promptText: $.model.promptText }),
-        }),
+        ...command($.model, BrowserAction.AnswerDialog({ accept, promptText: $.model.promptText })),
       }),
     ReportedBrowser: ($, { event }) =>
       ServerBrowserEvent.match(event, {
@@ -606,6 +612,8 @@ export const PreviewSurfaceNoDeps = Html.component({
         NeededHostSetup: (hostSetup) => $.evolve({ hostSetup }),
         RefusedAccess: () => $.evolve({ refused: true }),
         PaintedFirstFrame: () => $.model,
+        HandledCommand: ({ seq }) =>
+          $.model.command?.seq === seq ? $.evolve({ command: null }) : $.model,
       }),
     PressedTryAgain: ($) =>
       $.evolve({ refused: false, hostSetup: null, attempt: (n) => n + 1, control: null }),
@@ -617,12 +625,16 @@ export const PreviewSurfaceNoDeps = Html.component({
     PressedFloat: ($) =>
       $.emit(PreviewSurfaceEvents.RequestedFloat({ tabId: $.props.snapshot.tabId })),
     FailedPreviewCommand: ($, { message }) => $.evolve({ error: message }),
+    HandledBrowserCommand: ($, { seq }) =>
+      $.model.command?.seq === seq ? $.evolve({ command: null }) : $,
+    FailedBrowserCommand: ($, { seq, message }) =>
+      $.evolve({ error: message, ...($.model.command?.seq === seq ? { command: null } : {}) }),
     ReceivedServers: ($, { servers }) => $.evolve({ servers }),
     ReceivedDesktopHosted: ($, { hosted }) => $.evolve({ desktopHosted: hosted }),
     PressedServer: ($, { url }) =>
       $.evolve({
         urlDraft: null,
-        command: (command) => ({ id: command.id + 1, action: BrowserAction.Navigate({ url }) }),
+        ...command($.model, BrowserAction.Navigate({ url })),
       }),
     PressedPick: ($) => {
       const target = { threadId: $.props.threadId, tabId: $.props.snapshot.tabId };
@@ -1101,7 +1113,12 @@ export const PreviewSurfaceNoDeps = Html.component({
                           command: model.command,
                         }).pipe(
                           Mount.map((event) =>
-                            PreviewSurfaceMessage.FailedPreviewCommand({ message: event.message }),
+                            HostedBrowserEvent.match(event, {
+                              FailedCommand: ({ seq, message }) =>
+                                PreviewSurfaceMessage.FailedBrowserCommand({ seq, message }),
+                              HandledCommand: ({ seq }) =>
+                                PreviewSurfaceMessage.HandledBrowserCommand({ seq }),
+                            }),
                           ),
                         ),
                       )

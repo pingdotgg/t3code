@@ -37,6 +37,7 @@ export const ServerBrowserEvent = UiSchema.TaggedEnum({
   NeededHostSetup: { need: Schema.Literals(["sandbox", "libraries"]), command: Schema.String },
   RefusedAccess: {},
   PaintedFirstFrame: {},
+  HandledCommand: { seq: Schema.Number },
 });
 export type ServerBrowserEvent = typeof ServerBrowserEvent.Type;
 
@@ -53,11 +54,11 @@ export const BrowserAction = UiSchema.TaggedEnum({
 });
 export type BrowserAction = typeof BrowserAction.Type;
 
-/** A new `id` sends `action` once; the mount ignores a repeated id. */
-export const ServerBrowserCommand = Schema.Struct({
-  id: Schema.Number,
-  action: Schema.NullOr(BrowserAction),
-});
+/**
+ * The chrome's pending ask of the page. A mount runs a new `seq` once and reports
+ * `HandledCommand`; one already pending when it mounts belonged to an earlier page and is dropped.
+ */
+export const ServerBrowserCommand = Schema.Struct({ seq: Schema.Number, action: BrowserAction });
 export type ServerBrowserCommand = typeof ServerBrowserCommand.Type;
 
 const toStreamInput = (action: BrowserAction): PreviewStreamInput => {
@@ -115,7 +116,7 @@ export const StreamServerBrowser = Mount.makeStream(
     args: {
       threadId: ThreadId,
       tabId: Schema.String,
-      command: ServerBrowserCommand,
+      command: Schema.NullOr(ServerBrowserCommand),
       /** The page input's accessible name, translated by the caller. */
       inputLabel: Schema.String,
     },
@@ -371,13 +372,17 @@ export const StreamServerBrowser = Mount.makeStream(
               (observer) => Effect.sync(() => observer.disconnect()),
             );
 
-            let commandId = initial.command.id;
+            let appliedSeq = initial.command?.seq ?? 0;
+            if (initial.command !== null) {
+              report(ServerBrowserEvent.HandledCommand({ seq: initial.command.seq }));
+            }
             yield* Stream.runForEach(changes, (next) =>
               Effect.sync(() => {
                 input.setAttribute("aria-label", next.inputLabel);
-                if (next.command.id === commandId) return;
-                commandId = next.command.id;
-                if (next.command.action !== null) send(toStreamInput(next.command.action));
+                if (next.command === null || next.command.seq === appliedSeq) return;
+                appliedSeq = next.command.seq;
+                send(toStreamInput(next.command.action));
+                report(ServerBrowserEvent.HandledCommand({ seq: next.command.seq }));
               }),
             ).pipe(Effect.forkScoped);
           }),

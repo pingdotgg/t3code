@@ -4,7 +4,6 @@ import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -33,6 +32,8 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
   },
   /** Add to chat: the selected output, its line numbers taken when the item was picked. */
   AddedSelectionToChat: { lineStart: Schema.Number, lineEnd: Schema.Number, text: Schema.String },
+  /** The mount took `menuAction`: ran it, or dropped one an earlier surface's menu asked for. */
+  HandledMenuAction: { seq: Schema.Number },
 });
 export type GhosttyTerminalEvent = typeof GhosttyTerminalEvent.Type;
 
@@ -91,8 +92,8 @@ const URL_LINK = /^https?:\/\//u;
 /**
  * Hosts apps/web's Ghostty surface on the element. The mount attaches to the PTY itself and
  * feeds output straight to the canvas, so output never passes through the component's Model;
- * typed input, replies and resizes go back to the PTY in order. A new `attempt` re-attaches,
- * restarting a stopped shell.
+ * typed input, replies and resizes go back to the PTY in order. The drawer restarts a stopped
+ * shell by keying the element anew.
  */
 export const MountGhosttyTerminal = Mount.makeStream(
   "MountGhosttyTerminal",
@@ -102,14 +103,11 @@ export const MountGhosttyTerminal = Mount.makeStream(
       terminalId: Schema.String,
       cwd: Schema.String,
       theme: Schema.Literals(["dark", "light"]),
-      attempt: Schema.Number,
       locale: Schema.String,
       fontFamily: Schema.String,
       fontSize: Schema.Number,
-      /** The menu item last picked for this terminal; a new `nonce` runs it once. */
-      menuAction: Schema.NullOr(
-        Schema.Struct({ action: TerminalMenuAction, nonce: Schema.Number }),
-      ),
+      /** A picked menu item the mount has not reported handled; it runs once per `seq`. */
+      menuAction: Schema.NullOr(Schema.Struct({ action: TerminalMenuAction, seq: Schema.Number })),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
@@ -136,7 +134,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             // Each menu supersedes the last one's pending actions; an action already given
             // when the terminal mounts belongs to an earlier surface.
             let menuGeneration = 0;
-            let appliedNonce = initial.menuAction?.nonce ?? 0;
+            let appliedSeq = initial.menuAction?.seq ?? 0;
 
             // Keystrokes, pastes and terminal replies reach the PTY in the order they were made.
             yield* Stream.fromQueue(input).pipe(
@@ -384,10 +382,12 @@ export const MountGhosttyTerminal = Mount.makeStream(
               }
             };
 
-            let attempt = initial.attempt;
             let scheme = initial.theme;
             let font = `${initial.fontFamily}:${initial.fontSize}`;
-            let attached = yield* Effect.forkScoped(attach);
+            yield* Effect.forkScoped(attach);
+            if (initial.menuAction !== null) {
+              report(GhosttyTerminalEvent.HandledMenuAction({ seq: initial.menuAction.seq }));
+            }
             surface.focus();
             yield* Stream.runForEach(changes, (next) =>
               Effect.gen(function* () {
@@ -403,14 +403,10 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   );
                 }
                 const menuAction = next.menuAction;
-                if (menuAction !== null && menuAction.nonce !== appliedNonce) {
-                  appliedNonce = menuAction.nonce;
+                if (menuAction !== null && menuAction.seq !== appliedSeq) {
+                  appliedSeq = menuAction.seq;
                   yield* Effect.forkScoped(runMenuAction(menuAction.action, menuGeneration));
-                }
-                if (next.attempt !== attempt) {
-                  attempt = next.attempt;
-                  yield* Fiber.interrupt(attached);
-                  attached = yield* Effect.forkScoped(attach);
+                  report(GhosttyTerminalEvent.HandledMenuAction({ seq: menuAction.seq }));
                 }
               }),
             ).pipe(Effect.forkScoped);

@@ -544,71 +544,66 @@ const CITATION_HIGHLIGHT_MS = 3000;
 
 /**
  * apps/web AssistantCitationSource: once the cited response renders, scrolls its quoted passage
- * into view and highlights it for a moment. Each new `nonce` reveals it again. Mounted on a
- * hidden child of the timeline's scroller.
+ * into view and highlights it for a moment, then reports `Revealed`, so the view stops placing it
+ * and a remount never reveals the quote again. Mounted on a hidden child of the timeline's
+ * scroller.
  */
-export const RevealCitation = Mount.make(
+export const RevealCitation = Mount.makeStream(
   "RevealCitation",
-  { args: { href: Schema.String, nonce: Schema.Number } },
-  (node: HTMLElement, initial, changes) =>
-    Effect.gen(function* () {
-      const viewport = node.parentElement;
-      const api = highlightApi();
-      if (viewport === null) return Component.noop;
-      let observer: MutationObserver | null = null;
-      let timer = 0;
-      const stop = () => {
-        observer?.disconnect();
-        observer = null;
-        window.clearTimeout(timer);
-        api?.registry.delete(CITATION_HIGHLIGHT);
-      };
-      const reveal = (href: string) => {
-        const citation = parseAssistantCitationHref(href);
-        if (citation === null) return true;
-        const source = [
-          ...viewport.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
-        ].find((element) => element.dataset.assistantCitationSource === citation.messageId);
-        if (source === undefined) return false;
-        const range = resolveAssistantCitationRange(source, citation);
-        const rect = (range ?? source).getBoundingClientRect();
-        if (rect.height <= 0) return false;
-        const box = viewport.getBoundingClientRect();
-        viewport.scrollTop += rect.top - box.top - Math.min(120, viewport.clientHeight / 3);
-        if (range !== null && api !== null) {
-          api.registry.set(CITATION_HIGHLIGHT, api.make([range]));
-          timer = window.setTimeout(
-            () => api.registry.delete(CITATION_HIGHLIGHT),
-            CITATION_HIGHLIGHT_MS,
-          );
-        }
-        return true;
-      };
-      // The list renders the cited row after its jump lands, so wait for it to appear.
-      const start = (href: string) => {
-        stop();
-        if (href === "" || reveal(href)) return;
-        observer = new MutationObserver(() => {
-          if (reveal(href)) {
-            observer?.disconnect();
-            observer = null;
+  { args: { href: Schema.String } },
+  (node: HTMLElement, initial) =>
+    Stream.callback<"Revealed">((events) =>
+      Effect.gen(function* () {
+        const viewport = node.parentElement;
+        const api = highlightApi();
+        if (viewport === null) return;
+        let observer: MutationObserver | null = null;
+        const stop = () => {
+          observer?.disconnect();
+          observer = null;
+        };
+        const reveal = (href: string) => {
+          const citation = parseAssistantCitationHref(href);
+          if (citation === null) return true;
+          const source = [
+            ...viewport.querySelectorAll<HTMLElement>("[data-assistant-citation-source]"),
+          ].find((element) => element.dataset.assistantCitationSource === citation.messageId);
+          if (source === undefined) return false;
+          const range = resolveAssistantCitationRange(source, citation);
+          const rect = (range ?? source).getBoundingClientRect();
+          if (rect.height <= 0) return false;
+          const box = viewport.getBoundingClientRect();
+          viewport.scrollTop += rect.top - box.top - Math.min(120, viewport.clientHeight / 3);
+          // The highlight outlives this mount, which ends as soon as it reports.
+          if (range !== null && api !== null) {
+            api.registry.set(CITATION_HIGHLIGHT, api.make([range]));
+            window.setTimeout(() => api.registry.delete(CITATION_HIGHLIGHT), CITATION_HIGHLIGHT_MS);
           }
-        });
-        observer.observe(viewport, { subtree: true, childList: true, characterData: true });
-      };
-      yield* Effect.acquireRelease(
-        Effect.sync(() => requestAnimationFrame(() => start(initial.href))),
-        (frame) =>
-          Effect.sync(() => {
-            cancelAnimationFrame(frame);
-            stop();
-          }),
-      );
-      yield* Stream.runForEach(changes, (next) =>
-        Effect.sync(() => requestAnimationFrame(() => start(next.href))),
-      );
-      return Component.noop;
-    }),
+          Queue.offerUnsafe(events, "Revealed");
+          return true;
+        };
+        // The list renders the cited row after its jump lands, so wait for it to appear.
+        const start = (href: string) => {
+          stop();
+          if (href === "" || reveal(href)) return;
+          observer = new MutationObserver(() => {
+            if (reveal(href)) {
+              observer?.disconnect();
+              observer = null;
+            }
+          });
+          observer.observe(viewport, { subtree: true, childList: true, characterData: true });
+        };
+        yield* Effect.acquireRelease(
+          Effect.sync(() => requestAnimationFrame(() => start(initial.href))),
+          (frame) =>
+            Effect.sync(() => {
+              cancelAnimationFrame(frame);
+              stop();
+            }),
+        );
+      }),
+    ),
 );
 
 /** apps/web forwardWheelToTimeline: a wheel over the minimap scrolls the timeline beside it. */

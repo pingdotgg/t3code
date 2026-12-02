@@ -181,12 +181,15 @@ const OfficePreviewModel = Schema.Struct({
     playing: Schema.Boolean,
     failed: Schema.Boolean,
   }),
-  request: Schema.NullOr(WorkerRequest),
-  requestId: Schema.Number,
+  /** A request for the worker, until its mount reports it posted. */
+  request: Schema.NullOr(Schema.Struct({ seq: Schema.Number, body: WorkerRequest })),
+  /** The last `seq` given to a request. */
+  requestSeq: Schema.Number,
 });
 type OfficePreviewModel = typeof OfficePreviewModel.Type;
 
 const OfficePreviewMessage = UiSchema.TaggedEnum({
+  PostedWorkerRequest: { seq: Schema.Number },
   LoadedFile: { sizeBytes: Schema.Number },
   Failed: { message: Schema.String },
   RequestedPassword: { incorrect: Schema.Boolean },
@@ -370,8 +373,8 @@ const MountOfficeWorker = Mount.makeStream(
       url: Schema.String,
       kind: OfficeKind,
       locale: Schema.String,
-      request: Schema.NullOr(WorkerRequest),
-      requestId: Schema.Number,
+      /** Posted once per `seq`; one pending when the worker opens belonged to an earlier one. */
+      request: Schema.NullOr(Schema.Struct({ seq: Schema.Number, body: WorkerRequest })),
     },
   },
   (_node: HTMLDivElement, initial, changes) =>
@@ -383,21 +386,25 @@ const MountOfficeWorker = Mount.makeStream(
           ),
           (opened) => Effect.sync(opened.close),
         );
-        let lastRequestId = initial.requestId;
+        let postedSeq = initial.request?.seq ?? 0;
+        if (initial.request !== null) {
+          Queue.offerUnsafe(queue, OfficePreviewMessage.PostedWorkerRequest({ seq: postedSeq }));
+        }
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
-            if (args.requestId === lastRequestId || args.request === null) return;
-            lastRequestId = args.requestId;
-            worker.post(args.request);
+            if (args.request === null || args.request.seq === postedSeq) return;
+            postedSeq = args.request.seq;
+            worker.post(args.request.body);
+            Queue.offerUnsafe(queue, OfficePreviewMessage.PostedWorkerRequest({ seq: postedSeq }));
           }),
         ).pipe(Effect.forkScoped);
       }),
     ),
 );
 
-const send = (model: OfficePreviewModel, request: WorkerRequest) => ({
-  request,
-  requestId: model.requestId + 1,
+const send = (model: OfficePreviewModel, body: WorkerRequest) => ({
+  request: { seq: model.requestSeq + 1, body },
+  requestSeq: model.requestSeq + 1,
 });
 
 /** Requests a sheet's row page unless it is the first (sent with the sheet) or cached. */
@@ -448,9 +455,11 @@ export const OfficePreview = Html.component({
       zoom: 1,
       narration: { chapter: -1, toggles: 0, playing: false, failed: false },
       request: null,
-      requestId: 0,
+      requestSeq: 0,
     }),
   update: {
+    PostedWorkerRequest: ($, { seq }) =>
+      $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
     LoadedFile: ($, { sizeBytes }) => $.evolve({ sizeBytes }),
     Failed: ($, { message }) => $.evolve({ error: message }),
     RequestedPassword: ($, { incorrect }) => $.evolve({ incorrectPassword: incorrect }),
@@ -553,7 +562,6 @@ export const OfficePreview = Html.component({
           kind: props.kind,
           locale,
           request: model.request,
-          requestId: model.requestId,
         }),
       );
 

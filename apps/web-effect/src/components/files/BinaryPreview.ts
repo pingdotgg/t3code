@@ -81,6 +81,12 @@ export const BinaryPreviewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
 });
 
+/** What the view asks of the worker: post a request, or drop the entry it is reading. */
+const WorkerAsk = UiSchema.TaggedEnum({
+  Post: { request: WorkerRequest },
+  DismissEntry: {},
+});
+
 const BinaryPreviewModel = Schema.Struct({
   sizeBytes: Schema.NullOr(Schema.Number),
   archive: Schema.NullOr(Schema.Array(ArchiveEntry)),
@@ -94,14 +100,16 @@ const BinaryPreviewModel = Schema.Struct({
   busy: Schema.Boolean,
   incorrectPassword: Schema.NullOr(Schema.Boolean),
   error: Schema.NullOr(PreviewFailure),
-  request: Schema.NullOr(WorkerRequest),
-  requestId: Schema.Number,
-  dismissedEntries: Schema.Number,
+  /** An ask of the worker, until its mount reports it handled. */
+  workerAsk: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ask: WorkerAsk })),
+  /** The last `seq` given to an ask. */
+  workerSeq: Schema.Number,
   attempt: Schema.Number,
 });
 type BinaryPreviewModel = typeof BinaryPreviewModel.Type;
 
 const BinaryPreviewMessage = UiSchema.TaggedEnum({
+  HandledWorkerAsk: { seq: Schema.Number },
   LoadedFile: { sizeBytes: Schema.Number },
   RequestedPassword: { incorrect: Schema.Boolean },
   FailedPreview: { failure: PreviewFailure },
@@ -133,9 +141,8 @@ const initialModel = (attempt: number): BinaryPreviewModel => ({
   busy: true,
   incorrectPassword: null,
   error: null,
-  request: null,
-  requestId: 0,
-  dismissedEntries: 0,
+  workerAsk: null,
+  workerSeq: 0,
   attempt,
 });
 
@@ -316,9 +323,8 @@ const MountBinaryWorker = Mount.makeStream(
       url: Schema.String,
       name: Schema.String,
       kind: Schema.Literals(["archive", "sqlite"]),
-      request: Schema.NullOr(WorkerRequest),
-      requestId: Schema.Number,
-      dismissedEntries: Schema.Number,
+      /** Acted on once per `seq`; one pending when the worker opens belonged to an earlier one. */
+      ask: Schema.NullOr(Schema.Struct({ seq: Schema.Number, ask: WorkerAsk })),
       entryOpen: Schema.Boolean,
     },
   },
@@ -331,29 +337,35 @@ const MountBinaryWorker = Mount.makeStream(
           ),
           (opened) => Effect.sync(opened.close),
         );
-        let lastRequestId = initial.requestId;
-        let lastDismissed = initial.dismissedEntries;
+        let handledSeq = initial.ask?.seq ?? 0;
+        if (initial.ask !== null) {
+          Queue.offerUnsafe(queue, BinaryPreviewMessage.HandledWorkerAsk({ seq: handledSeq }));
+        }
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
-            if (args.dismissedEntries !== lastDismissed) {
-              lastDismissed = args.dismissedEntries;
-              worker.dismissEntry();
-            }
             if (!args.entryOpen) worker.closeEntry();
-            if (args.requestId === lastRequestId || args.request === null) return;
-            lastRequestId = args.requestId;
-            worker.post(args.request);
+            if (args.ask === null || args.ask.seq === handledSeq) return;
+            handledSeq = args.ask.seq;
+            WorkerAsk.match(args.ask.ask, {
+              Post: ({ request }) => worker.post(request),
+              DismissEntry: () => worker.dismissEntry(),
+            });
+            Queue.offerUnsafe(queue, BinaryPreviewMessage.HandledWorkerAsk({ seq: handledSeq }));
           }),
         ).pipe(Effect.forkScoped);
       }),
     ),
 );
 
+const askWorker = (model: BinaryPreviewModel, ask: typeof WorkerAsk.Type) => ({
+  workerAsk: { seq: model.workerSeq + 1, ask },
+  workerSeq: model.workerSeq + 1,
+});
+
 const send = (model: BinaryPreviewModel, request: WorkerRequest) => ({
   busy: true,
   error: null,
-  request,
-  requestId: model.requestId + 1,
+  ...askWorker(model, WorkerAsk.Post({ request })),
 });
 
 const errorText = (m: M, failure: PreviewFailure) =>
@@ -436,6 +448,8 @@ export const BinaryPreview = Html.component({
 }).make({
   init: ($) => $.set(initialModel(0)),
   update: {
+    HandledWorkerAsk: ($, { seq }) =>
+      $.model.workerAsk?.seq === seq ? $.evolve({ workerAsk: null }) : $,
     LoadedFile: ($, { sizeBytes }) => $.evolve({ sizeBytes }),
     RequestedPassword: ($, { incorrect }) =>
       $.evolve({ busy: false, incorrectPassword: incorrect }),
@@ -462,7 +476,7 @@ export const BinaryPreview = Html.component({
             entry: null,
             selectedPath: null,
             ...($.model.busy
-              ? { busy: false, dismissedEntries: $.model.dismissedEntries + 1 }
+              ? { busy: false, ...askWorker($.model, WorkerAsk.DismissEntry()) }
               : {}),
           })
         : $.evolve({
@@ -828,9 +842,7 @@ export const BinaryPreview = Html.component({
             url: props.url,
             name: props.name,
             kind: props.kind,
-            request: model.request,
-            requestId: model.requestId,
-            dismissedEntries: model.dismissedEntries,
+            ask: model.workerAsk,
             entryOpen: model.selectedPath !== null,
           }),
         ),

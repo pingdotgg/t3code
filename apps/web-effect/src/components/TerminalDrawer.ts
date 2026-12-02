@@ -59,7 +59,7 @@ const SessionState = Schema.Struct({
   status: Schema.Literals(["connecting", "running", "exited", "error"]),
   exitCode: Schema.NullOr(Schema.Number),
   label: Schema.String,
-  /** Bumped by Restart; the pane's mount re-attaches, restarting a stopped shell. */
+  /** Bumped by Restart, which keys the pane's surface anew and so starts a stopped shell again. */
   attempt: Schema.Number,
 });
 type SessionState = typeof SessionState.Type;
@@ -131,14 +131,16 @@ export const TerminalDrawerModel = Schema.Struct({
       hasSelection: Schema.Boolean,
     }),
   ),
-  /** The last picked menu item, which the terminal's mount runs once per `nonce`. */
+  /** A picked menu item, until the terminal's mount reports it handled. */
   menuAction: Schema.NullOr(
     Schema.Struct({
       terminalId: Schema.String,
       action: TerminalMenuAction,
-      nonce: Schema.Number,
+      seq: Schema.Number,
     }),
   ),
+  /** The last `seq` given to a menu action. */
+  menuSeq: Schema.Number,
 });
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
 
@@ -322,6 +324,7 @@ export const TerminalDrawer = Html.component({
         tooltip: null,
         menu: null,
         menuAction: null,
+        menuSeq: 0,
       };
     },
     update: {
@@ -331,6 +334,8 @@ export const TerminalDrawer = Html.component({
       ReportedTerminal: ($, { terminalId, event }) => {
         const session = $.model.sessions[terminalId] ?? connecting(0);
         return GhosttyTerminalEvent.match(event, {
+          HandledMenuAction: ({ seq }) =>
+            $.model.menuAction?.seq === seq ? $.evolve({ menuAction: null }) : $,
           ChangedStatus: ({ status, exitCode }) =>
             $.evolve({
               sessions: (prev) => ({ ...prev, [terminalId]: { ...session, status, exitCode } }),
@@ -379,11 +384,8 @@ export const TerminalDrawer = Html.component({
         if (menu === null || !isMenuAction(value)) return $.evolve({ menu: null });
         return $.evolve({
           menu: null,
-          menuAction: {
-            terminalId: menu.terminalId,
-            action: value,
-            nonce: ($.model.menuAction?.nonce ?? 0) + 1,
-          },
+          menuAction: { terminalId: menu.terminalId, action: value, seq: $.model.menuSeq + 1 },
+          menuSeq: $.model.menuSeq + 1,
         });
       },
       FocusedPane: ($, { terminalId }) =>
@@ -775,7 +777,8 @@ export const TerminalDrawer = Html.component({
             .children(
               // The surface owns this element's children: canvas, hidden input and scrollbar.
               h.div
-                .key(`surface:${terminalId}`)
+                // Restart keys a new surface, whose mount attaches again.
+                .key(`surface:${terminalId}:${session?.attempt ?? 0}`)
                 .class("relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background")
                 .onMount(
                   MountGhosttyTerminal({
@@ -783,13 +786,12 @@ export const TerminalDrawer = Html.component({
                     terminalId,
                     cwd: props.cwd,
                     theme,
-                    attempt: session?.attempt ?? 0,
                     locale: h.reads.i18n.locale,
                     fontFamily: model.fontFamily,
                     fontSize: model.fontSize,
                     menuAction:
                       model.menuAction?.terminalId === terminalId
-                        ? { action: model.menuAction.action, nonce: model.menuAction.nonce }
+                        ? { action: model.menuAction.action, seq: model.menuAction.seq }
                         : null,
                   }).pipe(
                     Mount.map((event) =>

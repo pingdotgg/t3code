@@ -227,14 +227,15 @@ export const ThreadViewModel = Schema.Struct({
   timestampFormat: TimestampFormat,
   /**
    * apps/web's citation request: the quote the location's hash names in this thread, while its
-   * turns load ("loading") and once the timeline jumped to it ("revealed"). Each one is new.
+   * turns load ("loading"), once the timeline jumped to it ("revealed") and once it was highlighted
+   * ("shown"). Each one is new.
    */
   citationReveal: Schema.NullOr(
     Schema.Struct({
       href: Schema.String,
       messageId: Schema.String,
       nonce: Schema.Number,
-      state: Schema.Literals(["pending", "loading", "revealed"]),
+      state: Schema.Literals(["pending", "loading", "revealed", "shown"]),
     }),
   ),
   /** Whether this machine moves thread workspaces for this session, and its scratch folder. */
@@ -908,6 +909,11 @@ const ThreadViewBase = Html.component({
           Find: () => $.evolve({ findOpen: true }),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
+      // Once shown, the quote is not revealed again when the timeline remounts.
+      RevealedCitation: ($, { nonce }) =>
+        $.model.citationReveal?.nonce === nonce && $.model.citationReveal.state === "revealed"
+          ? $.evolve({ citationReveal: { ...$.model.citationReveal, state: "shown" } })
+          : $,
       HandledPanelRequest: ($, { seq }) =>
         $.model.panelRequest?.seq === seq ? $.evolve({ panelRequest: null }) : $,
       HandledComposerRequest: ($, { seq }) =>
@@ -1537,7 +1543,8 @@ const ThreadViewBase = Html.component({
       const findActive = find.active;
       const findMatch = find.match;
       const citedRowId =
-        model.citationReveal?.state === "revealed" && snapshot !== null
+        (model.citationReveal?.state === "revealed" || model.citationReveal?.state === "shown") &&
+        snapshot !== null
           ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
           : null;
       const findSearching = findActive && find.total === 0 && findAwaitsServer(model);
@@ -1760,10 +1767,13 @@ const ThreadViewBase = Html.component({
                         .key("reveal-citation")
                         .attr("hidden", "")
                         .onMount(
-                          RevealCitation({
-                            href: model.citationReveal.href,
-                            nonce: model.citationReveal.nonce,
-                          }),
+                          RevealCitation({ href: model.citationReveal.href }).pipe(
+                            Mount.map(() =>
+                              ThreadViewMessage.RevealedCitation({
+                                nonce: model.citationReveal?.nonce ?? 0,
+                              }),
+                            ),
+                          ),
                         ),
                     h.div
                       .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
@@ -2234,7 +2244,8 @@ function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
 function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: M) {
   const request = step.model.citationReveal;
   const snapshot = step.model.snapshot;
-  if (request === null || request.state === "revealed" || snapshot === null) return step;
+  if (request === null || request.state === "revealed" || request.state === "shown") return step;
+  if (snapshot === null) return step;
   const { parentLink, parentThreadId } = snapshot.meta;
   const citation = parseAssistantCitationHref(request.href);
   if (citation !== null && parentLink === "sideChat" && parentThreadId !== null) {

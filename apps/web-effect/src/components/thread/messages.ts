@@ -112,6 +112,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedOpenChanges: {},
   /** The right panel or the composer acted on the ask with this `seq`. */
   HandledPanelRequest: { seq: Schema.Number },
+  /** The cited quote was scrolled to and highlighted. */
+  RevealedCitation: { nonce: Schema.Number },
   HandledComposerRequest: { seq: Schema.Number },
   ReceivedFavicon: { url: Schema.NullOr(Schema.String) },
   ReceivedParentTitle: { title: Schema.String },
