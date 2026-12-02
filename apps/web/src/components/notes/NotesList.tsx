@@ -13,6 +13,8 @@ import {
   type IssueState,
   type ThreadIssueKey,
 } from "@t3tools/contracts";
+import { groupBy } from "effect/Array";
+import { Atom } from "effect/reactivity";
 import {
   ChevronRightIcon,
   CircleCheckIcon,
@@ -22,7 +24,7 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { msg, useGT } from "gt-react";
-import { memo, useId, useRef, useState } from "react";
+import { memo, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { encodeNoteDragPayload } from "~/components/chat/composerMentionDrag";
@@ -36,19 +38,29 @@ import {
   type NoteSaveAttempt,
 } from "~/components/issue/noteCapture.logic";
 import {
+  EMPTY_NOTE_SELECTION,
   NOTE_ACTION_DEADLINE_MS,
+  isNoteSelected,
   noteChipRefFromEntry,
+  selectedNotes,
   settleWithin,
+  startThreadWithNotes,
+  toggleNoteSelection,
+  type NoteSelection,
 } from "~/components/issue/noteSelection.logic";
 import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logic";
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
 import { Button } from "~/components/ui/button";
+import { Checkbox } from "~/components/ui/checkbox";
 import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
+import { addComposerDraftNoteContexts } from "~/composerDraftStore";
+import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { m } from "~/i18n/messages";
-import { NOTE_DRAG_MIME } from "~/lib/noteContext";
+import { resolveThreadActionProjectRef } from "~/lib/chatThreadActions";
+import { NOTE_DRAG_MIME, noteContextId, type NoteChipRef } from "~/lib/noteContext";
 import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useQuietThreadShells } from "~/state/entities";
@@ -65,6 +77,7 @@ import {
   NOTE_OPEN_STATE,
   type NoteListActionState,
 } from "./noteListActions.logic";
+import { NotesBulkBar } from "./NotesBulkBar";
 import {
   NotesEmptyState,
   NotesErrorState,
@@ -77,6 +90,7 @@ import { isSelectedNote, type NotesSearch } from "./notesSearch.logic";
 
 /** Paging is out of scope: each environment lists its newest notes up to this many. */
 const NOTES_LIST_LIMIT = 200;
+const NO_NOTES: ReadonlyArray<EnvironmentIssueEntry> = [];
 
 export function useNotesListing(q: string | undefined) {
   const { environments } = useEnvironments();
@@ -218,16 +232,22 @@ function NoteStateGlyph({ state }: { readonly state: IssueState }) {
 const NotesListRow = memo(function NotesListRow({
   note,
   selected,
+  checked,
+  selectionBusy,
   threadTitle,
   changing,
   onSelect,
+  onToggle,
   onStateChange,
 }: {
   readonly note: EnvironmentIssueEntry;
   readonly selected: boolean;
+  readonly checked: boolean;
+  readonly selectionBusy: boolean;
   readonly threadTitle: string | undefined;
   readonly changing: boolean;
   readonly onSelect: (note: EnvironmentIssueEntry) => void;
+  readonly onToggle: (note: NoteChipRef) => void;
   readonly onStateChange: (note: EnvironmentIssueEntry, state: NoteListActionState) => void;
 }) {
   const gt = useGT();
@@ -310,7 +330,17 @@ const NotesListRow = memo(function NotesListRow({
             {gt("Reopen")}
           </Button>
         </div>
-      ) : null}
+      ) : chip === null ? null : (
+        <div className="me-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6">
+          <Checkbox
+            variant="contrast"
+            aria-label={gt("Select {title}", { title: note.title })}
+            checked={checked}
+            disabled={changing || selectionBusy}
+            onCheckedChange={() => onToggle(chip)}
+          />
+        </div>
+      )}
     </li>
   );
 });
@@ -460,11 +490,13 @@ function NotesGroupedList({
   rows,
   search,
   now,
+  notice,
   onSelect,
 }: {
   readonly rows: ReadonlyArray<EnvironmentIssueEntry>;
   readonly search: NotesSearch;
   readonly now: Date;
+  readonly notice: ReactNode;
   readonly onSelect: (note: EnvironmentIssueEntry) => void;
 }) {
   const gt = useGT();
@@ -477,7 +509,16 @@ function NotesGroupedList({
     changes: new Map<string, NoteStateChange>(),
   }));
   const inFlight = useRef(new Set<string>());
+  const bulkInFlight = useRef<ReadonlySet<string> | null>(null);
+  const [bulkTargets, setBulkTargets] = useState<ReadonlySet<string> | null>(null);
+  const listKey = search.q ?? "";
+  const [selection, setSelection] = useState<NoteSelection>(() => ({
+    ...EMPTY_NOTE_SELECTION,
+    listKey,
+  }));
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
+  const threadContext = useHandleNewThread();
+  if (selection.listKey !== listKey) setSelection({ ...EMPTY_NOTE_SELECTION, listKey });
   if (writes.changes.size > 0 && writes.rows !== rows) {
     const serverStates = new Map(rows.map((note) => [noteRowKey(note), note.state.name]));
     const changes = new Map(
@@ -489,15 +530,18 @@ function NotesGroupedList({
     setWrites({ rows, changes });
   }
 
-  const changeState = async (note: EnvironmentIssueEntry, name: NoteListActionState) => {
+  const writeState = async (
+    note: EnvironmentIssueEntry,
+    name: NoteListActionState,
+    { optimistic }: { readonly optimistic: boolean },
+  ) => {
     const key = noteRowKey(note);
-    if (inFlight.current.has(key)) return;
     inFlight.current.add(key);
     const state: IssueState = { name, category: name === NOTE_DONE_STATE ? "closed" : "open" };
     setWrites(({ changes }) => ({
       rows,
       changes: new Map(changes).set(key, {
-        state,
+        state: optimistic ? state : note.state,
         pending: true,
         previous: changes.get(key)?.state,
       }),
@@ -516,7 +560,21 @@ function NotesGroupedList({
       else next.set(key, { state: shown, pending: false });
       return { rows: lastRows, changes: next };
     });
+    return description;
+  };
+  const changeState = async (note: EnvironmentIssueEntry, name: NoteListActionState) => {
+    const chip = noteChipRefFromEntry(note);
+    const key = noteRowKey(note);
+    if (inFlight.current.has(key) || bulkInFlight.current?.has(key)) return;
+    const description = await writeState(note, name, { optimistic: true });
     if (description === null) {
+      if (name === NOTE_DONE_STATE && chip !== null) {
+        setSelection((current) =>
+          isNoteSelected(current, current.listKey, chip)
+            ? toggleNoteSelection(current, current.listKey, chip)
+            : current,
+        );
+      }
       refreshIssueLists(note.environmentId);
       return;
     }
@@ -536,25 +594,161 @@ function NotesGroupedList({
           const change = writes.changes.get(noteRowKey(note));
           return change ? { ...note, state: change.state } : note;
         });
+  const groups = groupNotesByDay(displayed, { now });
+  const openNotes = new Map<
+    string,
+    { readonly chip: NoteChipRef; readonly note: EnvironmentIssueEntry }
+  >();
+  if (selection.ids.size > 0) {
+    for (const group of groups) {
+      for (const { rows: repositoryRows } of group.open) {
+        for (const note of repositoryRows) {
+          const chip = noteChipRefFromEntry(note);
+          if (chip === null) continue;
+          const id = noteContextId(chip);
+          if (selection.ids.has(id) && !openNotes.has(id)) openNotes.set(id, { chip, note });
+        }
+      }
+    }
+  }
+  const picked = selectedNotes(
+    selection,
+    listKey,
+    [...openNotes.values()].map(({ chip }) => chip),
+  );
+  const pickedRows = picked.flatMap((chip) => openNotes.get(noteContextId(chip))?.note ?? []);
+  const canWritePicked = useAtomValue(
+    Atom.make((get) =>
+      pickedRows.every((note) => get(issueEnvironment.setState.permissionAtom(note.environmentId))),
+    ),
+  );
+  const canMarkDone =
+    canWritePicked && pickedRows.every((note) => !writes.changes.get(noteRowKey(note))?.pending);
+
+  const onToggle = useStableCallback((note: NoteChipRef) => {
+    if (bulkInFlight.current) return;
+    setSelection((current) => toggleNoteSelection(current, listKey, note));
+  });
+  const startBulkAction = async (
+    action: "thread" | "done",
+    expectedSelection: NoteSelection,
+    retry: (action: "thread" | "done", expectedSelection: NoteSelection) => Promise<void>,
+  ): Promise<void> => {
+    if (selection !== expectedSelection || picked.length === 0 || bulkInFlight.current) return;
+    if (
+      action === "done" &&
+      (!canMarkDone || pickedRows.some((note) => inFlight.current.has(noteRowKey(note))))
+    )
+      return;
+    const targets = new Set(pickedRows.map(noteRowKey));
+    bulkInFlight.current = targets;
+    setBulkTargets(targets);
+    if (action === "thread") {
+      const outcome = await startThreadWithNotes({
+        notes: picked,
+        projectRef: resolveThreadActionProjectRef({
+          ...threadContext,
+          activeThread: threadContext.activeThread ?? undefined,
+        }),
+        newThread: (projectRef, options) => threadContext.handleNewThread(projectRef, options),
+        addNotes: (draftId, notes) => addComposerDraftNoteContexts(draftId, notes),
+      });
+      bulkInFlight.current = null;
+      setBulkTargets(null);
+      if (outcome.status === "started") {
+        setSelection((current) =>
+          current === selection ? { ...EMPTY_NOTE_SELECTION, listKey } : current,
+        );
+      } else if (outcome.status !== "no-notes") {
+        toastManager.add({
+          type: "error",
+          title: m(msg("Could not start a thread")),
+          description:
+            outcome.status === "failed"
+              ? readableFailure(outcome.error, m(msg("The request failed.")))
+              : outcome.status === "timed-out"
+                ? m(msg("The server did not answer."))
+                : outcome.status === "mixed-environments"
+                  ? m(msg("These notes are on different machines. Select notes from one machine."))
+                  : m(msg("Pick a project first.")),
+          ...(outcome.status === "mixed-environments"
+            ? {}
+            : {
+                actionProps: {
+                  children: m(msg("Retry")),
+                  onClick: () => void retry("thread", selection),
+                },
+              }),
+        });
+      }
+      return;
+    }
+    const environmentResults = await Promise.all(
+      Object.values(groupBy(pickedRows, (note) => note.environmentId)).map(async (notes) => {
+        const results: Array<{ note: EnvironmentIssueEntry; description: string | null }> = [];
+        // The command queues writes per environment, so each deadline starts at its own turn.
+        for (const note of notes) {
+          const description = await writeState(note, NOTE_DONE_STATE, { optimistic: false });
+          results.push({ note, description });
+        }
+        return results;
+      }),
+    );
+    const environments = new Set<EnvironmentId>();
+    const failedIds = new Set<string>();
+    let failure: string | null = null;
+    for (const { note, description } of environmentResults.flat()) {
+      if (description === null) {
+        environments.add(note.environmentId);
+      } else {
+        const chip = noteChipRefFromEntry(note);
+        if (chip !== null) failedIds.add(noteContextId(chip));
+        if (failure === null) failure = description;
+      }
+    }
+    const remaining = { listKey, ids: failedIds };
+    setSelection((current) => (current === selection ? remaining : current));
+    bulkInFlight.current = null;
+    setBulkTargets(null);
+    for (const environmentId of environments) refreshIssueLists(environmentId);
+    if (failure !== null) {
+      toastManager.add({
+        type: "error",
+        title: m(msg("The state could not be changed")),
+        description: failure,
+        actionProps: {
+          children: m(msg("Retry")),
+          onClick: () => void retry("done", remaining),
+        },
+      });
+    }
+  };
+  const runStableBulkAction = useStableCallback(startBulkAction);
+  const runBulkAction = (action: "thread" | "done", expectedSelection: NoteSelection) =>
+    runStableBulkAction(action, expectedSelection, runBulkAction);
 
   const renderRow = (note: EnvironmentIssueEntry) => {
     const key = noteRowKey(note);
+    const chip = noteChipRefFromEntry(note);
     return (
       <NotesListRow
         key={key}
         note={note}
         selected={isSelectedNote(search, note)}
+        checked={chip !== null && isNoteSelected(selection, listKey, chip)}
+        selectionBusy={bulkTargets !== null}
         threadTitle={threads.get(linkKey(note.environmentId, note))?.title}
-        changing={writes.changes.get(key)?.pending ?? false}
+        changing={bulkTargets?.has(key) === true || writes.changes.get(key)?.pending === true}
         onSelect={onSelect}
+        onToggle={onToggle}
         onStateChange={onStateChange}
       />
     );
   };
 
-  return (
+  const content = (
     <div className="flex flex-col gap-2 pb-4">
-      {groupNotesByDay(displayed, { now }).map((group) => {
+      {groups.map((group) => {
         const label = dayLabel(group.day);
         const dayExpanded = expanded.has(group.day.date);
         const doneListId = `${doneId}-${group.day.date}`;
@@ -622,6 +816,26 @@ function NotesGroupedList({
       })}
     </div>
   );
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {notice}
+        {groups.length > 0 ? content : null}
+      </div>
+      {picked.length > 0 ? (
+        <NotesBulkBar
+          count={picked.length}
+          busy={bulkTargets !== null}
+          canMarkDone={canMarkDone}
+          onStartThread={() => void runBulkAction("thread", selection)}
+          onMarkDone={() => void runBulkAction("done", selection)}
+          onClear={() => {
+            if (!bulkInFlight.current) setSelection({ ...EMPTY_NOTE_SELECTION, listKey });
+          }}
+        />
+      ) : null}
+    </>
+  );
 }
 
 export function NotesList({
@@ -642,6 +856,10 @@ export function NotesList({
   const gt = useGT();
   const firstFolderError = listing.folderErrors[0];
   const staleMessage = listing.error ?? firstFolderError?.message ?? null;
+  const showGroups =
+    listing.available &&
+    listing.rows.length > 0 &&
+    (listing.answered || (!listing.isPending && listing.error === null));
   const body = !listing.available ? (
     <NotesUnavailableState />
   ) : !listing.answered && listing.isPending ? (
@@ -666,20 +884,15 @@ export function NotesList({
     <NotesNoMatchState query={listing.query} onClear={() => onQueryChange(undefined)} />
   ) : listing.rows.length === 0 ? (
     <NotesEmptyState environmentId={listing.firstEnvironmentId} onOpenSetting={onOpenSetting} />
-  ) : (
-    <>
-      {staleMessage === null ? null : (
-        <NotesStaleNotice
-          message={staleMessage}
-          refreshing={listing.isPending}
-          onRetry={listing.retry}
-        />
-      )}
-      <NotesGroupedList rows={listing.rows} search={search} now={now} onSelect={onSelect} />
-    </>
+  ) : staleMessage === null ? null : (
+    <NotesStaleNotice
+      message={staleMessage}
+      refreshing={listing.isPending}
+      onRetry={listing.retry}
+    />
   );
   return (
-    <div className="flex min-h-0 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {listing.available ? (
         <div className="shrink-0 px-2 pb-2">
           <PullRequestSearchInput
@@ -694,7 +907,13 @@ export function NotesList({
           />
         </div>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto">{body}</div>
+      <NotesGroupedList
+        rows={showGroups ? listing.rows : NO_NOTES}
+        search={search}
+        now={now}
+        notice={body}
+        onSelect={onSelect}
+      />
     </div>
   );
 }
