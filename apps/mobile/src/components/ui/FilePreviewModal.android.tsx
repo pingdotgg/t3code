@@ -128,7 +128,7 @@ function DocumentPreview(props: {
   );
 }
 
-type ImagePreviewProps = {
+type ImagePreviewProps = Pick<FilePreviewViewerProps, "onAttachImage"> & {
   readonly source: FilePreviewImages;
   readonly onRequestClose: () => void;
 };
@@ -149,6 +149,7 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   const insets = useSafeAreaInsets();
   const mediaActions = useMediaActions(source?.actionsSource, props.onRequestClose, {
     getSaveImageSignal: props.getSaveImageSignal,
+    onAttachImage: props.onAttachImage,
   });
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
@@ -211,7 +212,13 @@ function AndroidFilePreview(props: FilePreviewViewerProps) {
   const images = source.images.filter((image) => !image.failed);
   const gallery = { ...source, images, selectedIndex: images.indexOf(selected) };
   if (selected.actionsSource)
-    return <ImagePreview source={gallery} onRequestClose={props.onRequestClose} />;
+    return (
+      <ImagePreview
+        source={gallery}
+        onRequestClose={props.onRequestClose}
+        onAttachImage={props.onAttachImage}
+      />
+    );
   return (
     <ImageViewing
       {...imageViewingProps(gallery)}

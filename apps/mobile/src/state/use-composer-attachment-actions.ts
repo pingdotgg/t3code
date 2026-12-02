@@ -23,6 +23,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import type { AttachPreviewImage } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
   readonly draftKey: string | null;
@@ -131,6 +132,26 @@ export function useComposerAttachmentActions(props: {
       }
     });
   };
+  const onAttachPreviewImage: AttachPreviewImage = async (loadImage) => {
+    const key = props.draftKey;
+    if (!key || props.locked) return;
+    const insertion = captureComposerDraftInsertion(key);
+    await withDraftOperation(key, async (signal) => {
+      const file = await loadImage(signal);
+      if (!file) return;
+      if (signal.aborted) {
+        file.dispose();
+        return;
+      }
+      const result = await convertPastedImagesToAttachments({
+        uris: [file.uri],
+        names: [file.name],
+      }).finally(file.dispose);
+      const rejected = await append(key, signal, result.attachments, insertion);
+      if (!signal.aborted)
+        report(m(msg("Could not attach photo or video")), result.error, rejected);
+    });
+  };
   const onNativePasteText = async (paste: ComposerTextPaste) => {
     const key = props.draftKey;
     if (!key || props.locked) return;
@@ -162,5 +183,11 @@ export function useComposerAttachmentActions(props: {
       }
     });
   };
-  return { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText };
+  return {
+    onPickDraftMedia,
+    onPickDraftFiles,
+    onNativePasteImages,
+    onNativePasteText,
+    onAttachPreviewImage,
+  };
 }
