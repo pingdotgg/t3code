@@ -127,6 +127,9 @@ it("closes a hovered row's description tooltip when the pointer leaves the menu"
 
   await userEvent.hover(screen.getByText("Outside"));
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.hover(screen.getByText("/command-2", { exact: true }));
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 2`));
 });
 
 it("keeps descriptions closed when slash search results arrive after focus leaves", async () => {
