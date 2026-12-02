@@ -219,7 +219,8 @@ import {
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
-import { useComposerBottomInset } from "../../components/ComposerSurface";
+import { COMPOSER_EASES_HEIGHT, useComposerBottomInset } from "../../components/ComposerSurface";
+import { FeedLift } from "../../components/FeedLift";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -382,19 +383,6 @@ function ColumnWidth(props: { readonly width: number | null; readonly children: 
     <WorkspaceSettledContentWidthContext value={props.width ?? inherited}>
       {props.children}
     </WorkspaceSettledContentWidthContext>
-  );
-}
-
-/** Android raises the feed with the composer's growing editor; other platforms leave it as is. */
-function FeedLift(props: {
-  readonly style: ReturnType<typeof useAnimatedStyle>;
-  readonly children: React.ReactNode;
-}) {
-  if (Platform.OS !== "android") return <>{props.children}</>;
-  return (
-    <View style={{ flex: 1, overflow: "hidden" }}>
-      <Animated.View style={[{ flex: 1 }, props.style]}>{props.children}</Animated.View>
-    </View>
   );
 }
 const USAGE_LIMITS_PANEL_GAP = 12;
@@ -1171,7 +1159,7 @@ function ThreadDetailBody(
     setIsAtEnd(atEnd);
   };
   const onComposerLayout = (event: LayoutChangeEvent) => {
-    if (Platform.OS === "android") {
+    if (COMPOSER_EASES_HEIGHT) {
       // Layout events trail the animation; the inset base is measured fresh once it is still.
       if (!composerResizingOnJs.current) runOnUI(updateInsetBase)();
       return;
@@ -1807,8 +1795,8 @@ function ThreadDetailBody(
                 list's bottom inset, so any padding above the pill/composer
                 pushes the resting content floor up by the same amount. */}
               <Animated.View
-                ref={Platform.OS === "android" ? composerOverlayRef : undefined}
-                collapsable={Platform.OS === "android" ? false : undefined}
+                ref={COMPOSER_EASES_HEIGHT ? composerOverlayRef : undefined}
+                collapsable={COMPOSER_EASES_HEIGHT ? false : undefined}
                 onLayout={handleComposerOverlayLayout}
                 className="w-full"
               >

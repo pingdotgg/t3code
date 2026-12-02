@@ -27,6 +27,9 @@ import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { GlassSurface } from "./ui/GlassSurface";
 
+/** Whether the composer eases its own height, so the screen has to follow it on the UI thread. */
+export const COMPOSER_EASES_HEIGHT = Platform.OS === "android";
+
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
 // iOS puts line-height slack above glyphs. DM Sans's lowercase midline is
 // descender (0.31em) + half x-height (0.504em) above the line bottom.
@@ -196,8 +199,8 @@ export function useThreadComposerEditor(text: ScaledTextRole, value: string, foc
   return useCompactComposerEditor(
     text,
     value,
-    focused && (Platform.OS === "ios" || Platform.OS === "android"),
-    Platform.OS === "android",
+    focused && (Platform.OS === "ios" || COMPOSER_EASES_HEIGHT),
+    COMPOSER_EASES_HEIGHT,
   );
 }
 
