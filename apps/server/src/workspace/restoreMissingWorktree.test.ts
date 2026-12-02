@@ -203,10 +203,10 @@ it.effect("runs setup again when a task folder's own folder is recreated", () =>
     });
     yield* restore.restore(thread);
     assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
-    assert.equal((yield* restore.takeRecreated(thread.id))?.worktreePath, worktreePath);
+    assert.equal((yield* restore.takeRecreated(thread))?.worktreePath, worktreePath);
 
     yield* restore.restore(thread);
-    assert.isUndefined(yield* restore.takeRecreated(thread.id));
+    assert.isUndefined(yield* restore.takeRecreated(thread));
   }).pipe(Effect.provide(layerWithRealTaskFolders)),
 );
 
@@ -228,6 +228,6 @@ it.effect("leaves setup alone when only a plain task folder's repository is recr
     });
     yield* restore.restore(thread);
     assert.isTrue(yield* fs.exists(path.join(api, ".git")));
-    assert.isUndefined(yield* restore.takeRecreated(thread.id));
+    assert.isUndefined(yield* restore.takeRecreated(thread));
   }).pipe(Effect.provide(layerWithRealTaskFolders)),
 );

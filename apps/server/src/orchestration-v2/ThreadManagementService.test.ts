@@ -128,6 +128,7 @@ const makeLayer = (options?: {
     options?.worktreeRestore ??
     Layer.succeed(ThreadWorktreeRestore, {
       takeRecreated: () => Effect.undefined,
+      restoreLeased: () => Effect.void,
       restore: () => Effect.void,
     });
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
@@ -340,6 +341,7 @@ it.effect.each([
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
         takeRecreated: () => Effect.undefined,
+        restoreLeased: () => Effect.void,
         restore: () =>
           Effect.fail(
             new WorktreeRecreateError({
