@@ -138,9 +138,14 @@ function gitHubProviderFailure(
       return {
         reason: "rate-limited",
         ...(error.retryAt === undefined ? {} : { retryAt: error.retryAt }),
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
       };
     case "SourceControlRateLimitPausedError":
-      return { reason: "rate-limited", retryAt: error.retryAt };
+      return {
+        reason: "rate-limited",
+        retryAt: error.retryAt,
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
+      };
     case "GitHubApiResponseError":
       return {
         reason:

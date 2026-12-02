@@ -528,8 +528,10 @@ function withRateLimitBackoff(
             effect.pipe(
               Effect.provideService(SourceControlRateLimit.Interactive, allowPaused),
               Effect.tap(() => limits.recordSuccess({ ...key, lease })),
+              // A resource-scoped limit is already paused where its quota is spent; a host-wide
+              // pause here would also block the host's other quotas.
               Effect.tapError((error) =>
-                error.reason === "rate-limited"
+                error.reason === "rate-limited" && error.resource === undefined
                   ? limits.recordRateLimit({
                       ...key,
                       lease,

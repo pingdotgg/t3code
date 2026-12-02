@@ -146,12 +146,18 @@ describe("GitHubGraphQlAuth", () => {
     },
   );
 
-  it.effect("pauses the host on a RATE_LIMITED answer sent with HTTP 200", () => {
+  it.effect("pauses only the GraphQL quota on a RATE_LIMITED answer sent with HTTP 200", () => {
     const reset = Math.floor(NOW / 1000) + 600;
     const { layer, requests } = harness(() =>
       json(
         { data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] },
-        { headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) } },
+        {
+          headers: {
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(reset),
+          },
+        },
       ),
     );
     return Effect.gen(function* () {
@@ -159,11 +165,12 @@ describe("GitHubGraphQlAuth", () => {
       const first = yield* Effect.flip(readStats("github.com"));
       expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: reset * 1000 });
       const api = yield* GitHubRest.GitHubRest;
-      const rest = yield* Effect.flip(
-        api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),
-      );
-      expect(rest).toMatchObject({ _tag: "SourceControlRateLimitPausedError" });
-      expect(requests).toHaveLength(1);
+      yield* api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" });
+      expect(requests).toHaveLength(2);
+      expect(yield* Effect.flip(readStats("github.com"))).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+      });
+      expect(requests).toHaveLength(2);
     }).pipe(Effect.provide(layer));
   });
 

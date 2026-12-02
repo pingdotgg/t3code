@@ -567,16 +567,23 @@ describe("GitHubRest", () => {
   });
 
   it.effect("pauses the host on an abuse-detection 403 that never says rate limit", () => {
-    const { layer, requests } = harness(() =>
-      json(
-        {
-          message: "You have triggered an abuse detection mechanism. Please wait before retrying.",
-          documentation_url:
-            "https://docs.github.com/rest/overview/resources-in-the-rest-api#abuse-rate-limits",
-        },
-        { status: 403, headers: { "retry-after": "60", "x-ratelimit-remaining": "4878" } },
-      ),
-    );
+    const abuse = {
+      message: "You have triggered an abuse detection mechanism. Please wait before retrying.",
+      documentation_url:
+        "https://docs.github.com/rest/overview/resources-in-the-rest-api#abuse-rate-limits",
+    };
+    let call = 0;
+    const { layer, requests } = harness(() => {
+      call += 1;
+      if (call === 2) return json({ ok: true });
+      return json(abuse, {
+        status: 403,
+        headers:
+          call === 1
+            ? { "retry-after": "60", "x-ratelimit-remaining": "4878" }
+            : { "x-ratelimit-remaining": "4878" },
+      });
+    });
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const api = yield* GitHubRest.GitHubRest;
@@ -587,6 +594,15 @@ describe("GitHubRest", () => {
       });
       expect((yield* Effect.flip(api.rest(read)))._tag).toBe("SourceControlRateLimitPausedError");
       expect(requests).toHaveLength(1);
+      // A success after the pause lapses resets the host's backoff, so the next limit without
+      // Retry-After starts again at the first step.
+      yield* TestClock.adjust("61 seconds");
+      yield* api.rest(read);
+      expect((yield* Effect.flip(api.rest(read)))._tag).toBe("GitHubApiRateLimitError");
+      expect(yield* Effect.flip(api.rest(read))).toMatchObject({
+        _tag: "SourceControlRateLimitPausedError",
+        retryAt: NOW + 91_000,
+      });
     }).pipe(Effect.provide(layer));
   });
 
