@@ -678,7 +678,7 @@ const CASES: ReadonlyArray<readonly [string, (run: Run) => Effect.Effect<void, K
             [
               429,
               "unreachable",
-              `${provider.name} says Kin is asking too often (429); try again in 30 seconds.`,
+              `${provider.name} says Avalon Flow is asking too often (429); try again in 30 seconds.`,
             ],
             [500, "unreachable", `${provider.name} answered with an error (HTTP 500).`],
           ] as const) {

@@ -185,10 +185,10 @@ const encodeJson = Schema.encodeSync(Json);
 const NOTHING = "Nothing was posted.";
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
-const missing = (message = "Kin record not found.") =>
+const missing = (message = "Avalon Flow record not found.") =>
   new KinChatError({ reason: "not_found", message });
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 const isChatError = Schema.is(KinChatError);
 const guarded =
   (label: string) =>

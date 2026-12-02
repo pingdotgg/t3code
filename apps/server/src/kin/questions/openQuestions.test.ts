@@ -695,7 +695,7 @@ it.effect("no card is raised about what is set aside, but its owner may be asked
       assert.isFalse(refused.ok);
       assert.match(
         String(refused.value.message),
-        /^C-8 Invented C-8 and everything under it is set aside until 2026-11-19, by Finance \(finance\) on Rhea Rao \(owner\)'s word \(2026-11-15\)\. Kin won't ask about it before then\.$/,
+        /^C-8 Invented C-8 and everything under it is set aside until 2026-11-19, by Finance \(finance\) on Rhea Rao \(owner\)'s word \(2026-11-15\)\. Avalon Flow won't ask about it before then\.$/,
       );
       // Rhea's own message about it: she may be asked.
       yield* wake(
@@ -2943,7 +2943,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       ).pipe(sql.withTransaction);
       assert.strictEqual(
         (yield* Effect.flip(approveOlder)).message,
-        "Kin couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
+        "Avalon Flow couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
       );
       assert.deepInclude(yield* questionRow(sql, "q-older-terms"), {
         state: "open",
@@ -2958,7 +2958,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
         WHERE question_id = 'q-older-terms'`;
       assert.strictEqual(
         (yield* Effect.flip(approveOlder)).message,
-        "Kin couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
+        "Avalon Flow couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
       );
       assert.deepInclude(yield* questionRow(sql, "q-older-terms"), { state: "open", answer: null });
       assert.lengthOf(yield* approvedDocs, docsBefore);
@@ -5345,7 +5345,7 @@ it.effect("a question asked for someone away is in their chat at once, then is r
       assert.lengthOf(yield* team.answeredWakes, 0);
       // Rhea is told once that it ran past its day; raised again, as a restore does, Kin adds nothing.
       const runOut =
-        "Dev Malhotra hasn't answered “Does the shoot move to Friday?” by its day; Kin asked Dev Malhotra once more.";
+        "Dev Malhotra hasn't answered “Does the shoot move to Friday?” by its day; Avalon Flow asked Dev Malhotra once more.";
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [runOut]);
       yield* sql`UPDATE kin_questions SET raised_at = NULL, act_at = ${raiseAt}
         WHERE question_id = ${asked.questionId}`;
@@ -5446,9 +5446,9 @@ it.effect("a question asked for someone that nobody answers lapses, and its chat
         ["open", "lapsed"],
       );
       assert.deepStrictEqual((yield* kinLines(devChat)).toSorted(), [
-        "Arjun Nair isn't signed in to Kin, so “Is the call sheet final?”, asked on Mon 16 Nov, lapsed without an answer.",
-        "Meera Shah isn't signed in to Kin, so a question asked for this chat, asked on Mon 16 Nov, lapsed without an answer.",
-        "Zoya Sheikh hasn't answered “Did the client approve the quote?” by its day; Kin asked Zoya Sheikh once more.",
+        "Arjun Nair isn't signed in to Avalon Flow, so “Is the call sheet final?”, asked on Mon 16 Nov, lapsed without an answer.",
+        "Meera Shah isn't signed in to Avalon Flow, so a question asked for this chat, asked on Mon 16 Nov, lapsed without an answer.",
+        "Zoya Sheikh hasn't answered “Did the client approve the quote?” by its day; Avalon Flow asked Zoya Sheikh once more.",
       ]);
       assert.deepStrictEqual(yield* outcomeOf(toArjun.questionId), {
         closed: true,

@@ -1,4 +1,5 @@
 {
+  "714fc58594f960e9": [["seconds"], " с"],
   "58340a699c9ec941": "Боковой чат",
   "ee478f4526b4ca8f": "Тред",
   "e059497cb4d3306a": ["Тред на ", ["machine"]],
@@ -3162,7 +3163,6 @@
   "3f4c4394275ba960": ["Ожидает шага ", ["step"]],
   "96e261ec462ae465": "Завершён",
   "8ba17ef39c0af4ea": "Завершён досрочно",
-  "714fc58594f960e9": [["seconds"], " с"],
   "b153ba11b13829e6": [
     "Подтвердите это устройство на ",
     ["host"],
@@ -3439,14 +3439,14 @@
   "03c79ea75d707c8e": "Move read chats to Settled",
   "9fda38fbef5287ff": "Unread chats and chats that need you always stay up.",
   "46a3cb1659e2cf5f": "Couldn't save that.",
-  "b2948df4057124cc": "No server with Kin",
-  "16f7f2f7368f324d": "Connect to a server that runs Kin to see your chats.",
+  "2ad60a7ffd421057": "No server with Avalon Flow",
+  "c8bb98458a26ec17": "Connect to a server that runs Avalon Flow to see your chats.",
   "72cc77d395f94972": "Connect a server",
   "2864b930e1d7b44d": "Not connected to this chat's server",
   "9b7f3d6379d14dc5": "Connect to the server this chat is on to open it.",
-  "0322a2522da95569": "Signed out of Kin here",
-  "19029f9f1e73c5bd": "Connect again to the server that runs Kin.",
-  "727fea3d8ee6b527": "You're not in Kin on this server yet",
+  "eab1f3cd4a0e52ee": "Signed out of Avalon Flow here",
+  "2bb06dd3d3479188": "Connect again to the server that runs Avalon Flow.",
+  "e07943976aad365a": "You're not in Avalon Flow on this server yet",
   "a440c661bbdd5d67": "Ask whoever runs it to add you, then come back.",
   "94bf1f38fc8b649e": [["host"], " не подтвердил сообщение в течение 60 секунд."],
   "43f8b64a91308514": "URL Git",
@@ -13898,7 +13898,13 @@
     ]
   ],
   "e91952ce5869d80c": "сейчас",
-  "851f15eec2ea8e4e": ["Добро пожаловать в ", { "i": 1, "v": "v" }],
+  "851f15eec2ea8e4e": [
+    "Добро пожаловать в ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "85e54785ad23f0a9": [
     "Настройка",
     " ",
@@ -13948,9 +13954,15 @@
   "2e2db5059c528f47": "Обзор",
   "53d6f3510e1d2505": "Перенесите свои проекты",
   "9a104df0a71d6dd8": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " может прочитать историю сеансов ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     ", чтобы найти папки, в которых вы работали, и их git-remote."
   ],
   "f38cfff76578bff1": "Найти мои проекты",

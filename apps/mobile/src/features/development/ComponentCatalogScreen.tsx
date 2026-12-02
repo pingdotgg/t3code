@@ -95,7 +95,7 @@ export function ComponentCatalogScreen() {
             { value: "controls", label: "Controls" },
             { value: "forms", label: "Forms" },
             { value: "feedback", label: "Feedback" },
-            { value: "kin", label: "Kin" },
+            { value: "kin", label: "Avalon Flow" },
           ]}
           selected={page}
           onSelect={setPage}

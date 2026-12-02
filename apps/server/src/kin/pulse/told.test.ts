@@ -204,7 +204,7 @@ it.effect.each([
     if (row.sending === true)
       assert.strictEqual(
         body,
-        `Kin is holding 1 mail from ${address} until you say whether it is Harbor Bank's alert address.`,
+        `Avalon Flow is holding 1 mail from ${address} until you say whether it is Harbor Bank's alert address.`,
       );
     const messageId = yield* leadWakeup({
       orgId,

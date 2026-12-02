@@ -3405,7 +3405,7 @@ it.effect.each([
       } else if (outcome === "owner refused") {
         const refused = {
           changed: false,
-          problems: [{ message: "Workflow definitions are disabled on Kin hosts." }],
+          problems: [{ message: "Workflow definitions are disabled on Avalon Flow hosts." }],
         };
         assert.deepEqual(yield* save, refused);
         assert.deepEqual(yield* remove, refused);

@@ -117,7 +117,7 @@ export const receiptsList = Effect.fn("KinReceipts.list")(function* (orgId: KinO
     ),
   );
   const made = yield* listDef(orgId, RECEIPTS);
-  if (made === undefined) return yield* invalid("Kin couldn't make the receipts list.");
+  if (made === undefined) return yield* invalid("Avalon Flow couldn't make the receipts list.");
   return made;
 });
 
@@ -139,7 +139,7 @@ const numberReceipt = Effect.fn("KinReceipts.number")(function* (
     const fresh = yield* Numbers.issue(orgId, writer, key);
     return {
       ...fresh,
-      problem: `Kin couldn't keep ${noted} from the payment's note (${adopted.problem}), so it gave ${fresh.number}.`,
+      problem: `Avalon Flow couldn't keep ${noted} from the payment's note (${adopted.problem}), so it gave ${fresh.number}.`,
     };
   }
   return { ...(yield* Numbers.issue(orgId, writer, key)), problem: undefined };

@@ -1,4 +1,5 @@
 {
+  "714fc58594f960e9": [["seconds"], "초"],
   "58340a699c9ec941": "사이드 채팅",
   "ee478f4526b4ca8f": "스레드",
   "e059497cb4d3306a": [["machine"], "의 스레드"],
@@ -2277,7 +2278,6 @@
   "3f4c4394275ba960": [["step"], " 대기 중"],
   "96e261ec462ae465": "완료",
   "8ba17ef39c0af4ea": "조기 종료",
-  "714fc58594f960e9": [["seconds"], "초"],
   "b153ba11b13829e6": [
     ["host"],
     "에서 이 기기를 승인하세요. 코드 ",
@@ -2524,14 +2524,14 @@
   "03c79ea75d707c8e": "Move read chats to Settled",
   "9fda38fbef5287ff": "Unread chats and chats that need you always stay up.",
   "46a3cb1659e2cf5f": "Couldn't save that.",
-  "b2948df4057124cc": "No server with Kin",
-  "16f7f2f7368f324d": "Connect to a server that runs Kin to see your chats.",
+  "2ad60a7ffd421057": "No server with Avalon Flow",
+  "c8bb98458a26ec17": "Connect to a server that runs Avalon Flow to see your chats.",
   "72cc77d395f94972": "Connect a server",
   "2864b930e1d7b44d": "Not connected to this chat's server",
   "9b7f3d6379d14dc5": "Connect to the server this chat is on to open it.",
-  "0322a2522da95569": "Signed out of Kin here",
-  "19029f9f1e73c5bd": "Connect again to the server that runs Kin.",
-  "727fea3d8ee6b527": "You're not in Kin on this server yet",
+  "eab1f3cd4a0e52ee": "Signed out of Avalon Flow here",
+  "2bb06dd3d3479188": "Connect again to the server that runs Avalon Flow.",
+  "e07943976aad365a": "You're not in Avalon Flow on this server yet",
   "a440c661bbdd5d67": "Ask whoever runs it to add you, then come back.",
   "94bf1f38fc8b649e": [["host"], "이(가) 60초 안에 메시지를 확인하지 않았습니다."],
   "43f8b64a91308514": "Git URL",
@@ -12195,7 +12195,13 @@
     ]
   ],
   "e91952ce5869d80c": "지금",
-  "851f15eec2ea8e4e": [{ "i": 1, "v": "v" }, "에 오신 것을 환영합니다"],
+  "851f15eec2ea8e4e": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "에 오신 것을 환영합니다"
+  ],
   "85e54785ad23f0a9": [
     {
       "t": "span",
@@ -12240,9 +12246,15 @@
   "2e2db5059c528f47": "둘러보기",
   "53d6f3510e1d2505": "프로젝트 가져오기",
   "9a104df0a71d6dd8": [
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     "는 ",
-    { "i": 2, "v": "v" },
+    {
+      "i": 2,
+      "v": "v"
+    },
     " 세션 기록을 읽어 작업한 폴더와 해당 git 원격 저장소를 찾을 수 있습니다."
   ],
   "f38cfff76578bff1": "내 프로젝트 찾기",

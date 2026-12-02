@@ -281,7 +281,7 @@ describe("kin.audit RPCs", () => {
           ),
         ),
       );
-      if (Option.isNone(kin.services)) return assert.fail("Kin services missing");
+      if (Option.isNone(kin.services)) return assert.fail("Avalon Flow services missing");
       const services = kin.services.value;
       const handlersFor = (scopes: AuthenticatedSession["scopes"], kinServices = kin.services) =>
         makeKinRetiredApprovalHandlers(

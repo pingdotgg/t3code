@@ -344,11 +344,11 @@ it.effect(
       const history = yield* versionsOf(growth);
       assert.deepStrictEqual(history.map((one) => one.summary).slice(-2), [
         "Edited on its page",
-        "Kept your own lines; Kin's part is now separate",
+        "Kept your own lines; Avalon Flow's part is now separate",
       ]);
       assert.include(history.at(-2)!.body, "Finds and wins customers");
       assert.deepStrictEqual(closed, [
-        { widgetId, text: "Growth now has Kin's part and yours; nothing to choose." },
+        { widgetId, text: "Growth now has Avalon Flow's part and yours; nothing to choose." },
       ]);
       // A second start changes nothing, even after a new whole text lands.
       yield* wroteWhole(chief, `${chiefKin}\n\n`);

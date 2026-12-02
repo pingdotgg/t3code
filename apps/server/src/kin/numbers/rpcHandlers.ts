@@ -18,11 +18,17 @@ export const makeKinNumbersHandlers = Effect.fn("makeKinNumbersHandlers")(functi
   const resolve = Effect.fn("KinNumbers.rpc.resolve")(function* (orgId: KinOrgId) {
     const services = Option.flatMap(kin, (entry) => entry.services);
     if (Option.isNone(services))
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const identity = Context.get(services.value, KinIdentity);
     const caller = (yield* identity.resolve(session)).find((person) => person.orgId === orgId);
     if (caller === undefined)
-      return yield* new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+      return yield* new KinChatError({
+        reason: "not_found",
+        message: "Avalon Flow couldn't find that.",
+      });
     return { caller, numbers: Context.get(services.value, KinNumbers) };
   });
   const owned = Effect.fn("KinNumbers.rpc.owned")(function* <A, E, R>(
@@ -30,7 +36,10 @@ export const makeKinNumbersHandlers = Effect.fn("makeKinNumbersHandlers")(functi
   ) {
     const services = Option.flatMap(kin, (entry) => entry.services);
     if (Option.isNone(services))
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const people = yield* Context.get(services.value, KinIdentity).resolve(session);
     return yield* run(people).pipe(Effect.provideContext(services.value));
   });

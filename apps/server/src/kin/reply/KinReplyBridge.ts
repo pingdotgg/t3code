@@ -261,10 +261,10 @@ const failedNotices: Record<
  */
 const heldNotice = (lead: string, cause: KinTroubleCause, ownerOnly: boolean, told: boolean) =>
   ownerOnly
-    ? `${couldnt(lead, cause)}. Kin is keeping this and will run it as soon as it can.`
+    ? `${couldnt(lead, cause)}. Avalon Flow is keeping this and will run it as soon as it can.`
     : told
-      ? `${lead} is unavailable right now. Kin has told the owner, and will run this as soon as it can.`
-      : `${lead} is unavailable right now. Kin will run this as soon as it can.`;
+      ? `${lead} is unavailable right now. Avalon Flow has told the owner, and will run this as soon as it can.`
+      : `${lead} is unavailable right now. Avalon Flow will run this as soon as it can.`;
 
 type UpdateInput = {
   readonly orgId: KinOrgId;
@@ -366,9 +366,9 @@ type Ending =
 type Outcome = "held" | "posted" | "note" | "empty" | "withheld" | "dropped";
 
 const WITHHELD_ANY =
-  "Kin couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Kin.";
+  "Avalon Flow couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Avalon Flow.";
 const UPDATE_WITHHELD_ANY =
-  "Not shown, for a reason Kin didn't give; your message stays as it was posted. Don't try the same update again.";
+  "Not shown, for a reason Avalon Flow didn't give; your message stays as it was posted. Don't try the same update again.";
 type Withheld = {
   readonly _tag: "withheld";
   readonly reason: KinChatError["reason"] | "wake-up ended" | "past_its_day";
@@ -2067,7 +2067,10 @@ const make = Effect.gen(function* () {
           AND r.agent_turns > 0 AND r.last_speaker <> ${agentId}) AS "answeredByAnother"
       FROM kin_chats c WHERE c.org_id = ${orgId} AND c.chat_id = ${chatId}`;
     if (state === undefined)
-      return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+      return yield* new KinChatError({
+        reason: "not_found",
+        message: "Avalon Flow record not found.",
+      });
     if (state.alreadyNoticed === 1) return;
     if (refusal?.auxiliary === true && refusal.reason !== "not_allowed" && state.deletedReply !== 1)
       return;
@@ -2099,7 +2102,7 @@ const make = Effect.gen(function* () {
     if (state.deletedReply === 1)
       return yield* explain(`someone deleted it while ${leadName} was still writing.`, plainId);
     if (refusal.reason === "unavailable")
-      return yield* explain("Kin couldn't save it just now. Send your message again.");
+      return yield* explain("Avalon Flow couldn't save it just now. Send your message again.");
     if (state.answeredByAnother === 1)
       return yield* explain("another agent had already answered here.", plainId);
     if (refusal.private === true && refusal.auxiliary !== true)

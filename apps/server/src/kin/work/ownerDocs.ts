@@ -891,7 +891,10 @@ export const makeDocsStream = Effect.fn("KinDocs.makeStream")(function* (
     for (const tick of ticks) changes.push(...(yield* throughProjects(tick)));
     if (changes.length === 0) return [];
     if ((yield* reader(people, input.orgId)) !== team)
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     // A doc's own change goes out whatever it shows; one its project moved, only if that showed
     // or hid it.
     const keyed = new Map<string, { seq: number; moved: boolean }>();

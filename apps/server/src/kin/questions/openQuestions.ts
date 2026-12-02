@@ -390,8 +390,8 @@ const UNTAKEN_WHY: Record<Exclude<Untaken, "none">, string> = {
 /** What Kin won't do with the default, and the rule that says so; only a repeating task's says what comes next. */
 const untakenNote = (label: string | null, why: Untaken) =>
   why === "none" || label === null
-    ? "Kin won't take any answer on its own: no default was set."
-    : `Kin won't take “${label}” on its own: ${UNTAKEN_WHY[why]}.`;
+    ? "Avalon Flow won't take any answer on its own: no default was set."
+    : `Avalon Flow won't take “${label}” on its own: ${UNTAKEN_WHY[why]}.`;
 
 /** Stores a planned question with the card that asks it; a retry stores nothing more. */
 export const recordAsk = Effect.fn("KinQuestions.recordAsk")(function* (
@@ -973,7 +973,7 @@ const wakeAsker = Effect.fn("KinQuestions.wakeAsker")(function* (
 });
 const notSentBack = new KinChatError({
   reason: "conflict",
-  message: "Kin couldn't send that answer back just now, so nothing changed. Try again.",
+  message: "Avalon Flow couldn't send that answer back just now, so nothing changed. Try again.",
 });
 
 /** The person wrote in a chat where an agent's text question waits: that is its answer. */
@@ -2095,7 +2095,7 @@ const raise = Effect.fn("KinQuestions.raise")(function* (
         messageId: KinMessageId.make(`kin-asked-again:${row.questionId}`),
         audience: "chat",
         body: oneLine(
-          `${who} hasn't answered “${row.question}” by its day; Kin asked ${who} once more.`,
+          `${who} hasn't answered “${row.question}” by its day; Avalon Flow asked ${who} once more.`,
           600,
         ),
       })
@@ -2136,7 +2136,7 @@ const lapsedNotice = (input: {
   const what =
     input.question === null ? "a question asked for this chat" : shortQuote(input.question);
   return input.unsigned
-    ? `${input.who} isn't signed in to Kin, so ${what}, asked on ${input.asked}, lapsed without an answer.`
+    ? `${input.who} isn't signed in to Avalon Flow, so ${what}, asked on ${input.asked}, lapsed without an answer.`
     : `${input.who} didn't answer ${what}, asked on ${input.asked}. It has lapsed.`;
 };
 
@@ -2220,7 +2220,7 @@ const lapseAsked = Effect.fn("KinQuestions.lapseAsked")(function* (
 });
 const notLapsedNow = new KinChatError({
   reason: "conflict",
-  message: "Kin couldn't tell the asker that question lapsed just now.",
+  message: "Avalon Flow couldn't tell the asker that question lapsed just now.",
 });
 
 const personName = Effect.fn("KinQuestions.personName")(function* (

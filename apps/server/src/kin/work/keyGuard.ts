@@ -20,7 +20,7 @@ const holdsMoney = (list: string, money: ListMoney) =>
 const KEY_REFUSED = new KinChatError({
   reason: "not_allowed",
   message:
-    "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Kin.",
+    "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Avalon Flow.",
 });
 
 /** An invoice in its open, unnumbered draft state: what `draft_invoice` makes. */

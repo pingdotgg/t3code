@@ -636,7 +636,7 @@ const recordPaymentEntry = define({
     if (!(yield* invoicesHold(ctx.tap.orgId, plan)))
       return yield* stale(
         paymentUnbound(plan)
-          ? `this card for ${plan.bankKey} was made before Kin sealed which invoices it pays; ask for a fresh one`
+          ? `this card for ${plan.bankKey} was made before Avalon Flow sealed which invoices it pays; ask for a fresh one`
           : `${plan.bankKey} or an invoice on this card changed since this was offered`,
         `payment_seen:${plan.bankKey}`,
       );
@@ -1237,7 +1237,7 @@ const correctPaymentEntry = define({
     // Never tapped on figures it didn't state: drawn afresh, it states them.
     if (plan.was === undefined || plan.now === undefined)
       return yield* stale(
-        `this card for ${plan.key} was made before Kin stated its figures; ask for a fresh one`,
+        `this card for ${plan.key} was made before Avalon Flow stated its figures; ask for a fresh one`,
       );
     const why = yield* correctionStale(ctx.tap.orgId, plan.proposalId);
     if (why !== undefined) return yield* stale(why);
@@ -1515,14 +1515,17 @@ const MailInput = Schema.Struct({ connectionAskId: Schema.String });
 /** The sent-mail tick a Confirm on a mail that may have gone needs (`send.mayHaveGone`). */
 const MailTap = Schema.Struct({ checkedSent: Schema.optionalKey(KinSendTry) });
 const isMailTap = Schema.is(MailTap);
-const MAIL_REFUSAL = "Only the owner or a co-owner confirms what Kin sends, so nothing was sent.";
+const MAIL_REFUSAL =
+  "Only the owner or a co-owner confirms what Avalon Flow sends, so nothing was sent.";
 /** The connection's Confirm imports much of Kin, so it is read at the call: at load, a cycle. */
 const connectionsNow = Effect.promise(() => import("../connections/ConnectionsService.ts")).pipe(
   Effect.flatMap((module) => Effect.serviceOption(module.KinConnections)),
   Effect.flatMap(
     Option.match({
       onNone: () =>
-        Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+        Effect.fail(
+          new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+        ),
       onSome: Effect.succeed,
     }),
   ),
@@ -1584,12 +1587,13 @@ const mailEntry = <K extends MailPlan["kind"]>(name: "mail.send" | "mail.cancel"
         now: ctx.tap.now,
         ...(checked === undefined ? {} : { checkedSent: checked }),
       });
-      if (asked === undefined) return yield* refuse("Kin couldn't find what this card sends.");
+      if (asked === undefined)
+        return yield* refuse("Avalon Flow couldn't find what this card sends.");
       // A refusal that writes (a void file, an account moved) stands: the card says it went stale.
       if (asked._tag === "stale") return { title: "Not sent", text: asked.reason };
       if (asked._tag === "declined")
         return { title: "Not sent", text: "You cancelled it, so nothing was sent." };
-      return { title: "Confirmed", text: "Kin is sending it now." };
+      return { title: "Confirmed", text: "Avalon Flow is sending it now." };
     }),
   });
 const mailSendEntry = mailEntry("mail.send", "mail_send");

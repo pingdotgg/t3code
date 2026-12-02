@@ -88,7 +88,7 @@ export const layer = Layer.effect(
             role: "help",
             submenu: [
               {
-                label: "Open Your Team's Kin in the Browser",
+                label: "Open Your Team's Avalon Flow in the Browser",
                 click: run(shell.openHostInBrowser),
               },
             ],

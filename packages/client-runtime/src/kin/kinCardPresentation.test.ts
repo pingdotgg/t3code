@@ -1411,9 +1411,9 @@ describe("choice cards", () => {
     expect(
       kinSendEditFailure(new KinChatError({ reason: "unavailable", message: signedOut })),
     ).toBe(signedOut);
-    expect(refusal("unavailable", "Kin couldn't read mail_send's definition.").text).not.toContain(
-      "mail_send",
-    );
+    expect(
+      refusal("unavailable", "Avalon Flow couldn't read mail_send's definition.").text,
+    ).not.toContain("mail_send");
     expect(refusal("widget_changed", "This receipt was already answered.").kind).toBe("stale");
     expect(refusal("not_allowed", "Chat operation not allowed.").text).not.toContain("Chat");
   });
@@ -1833,12 +1833,12 @@ describe("reminder and scheduled task cards", () => {
           lastRun: {
             at: "2026-11-10T02:30:00.000Z",
             status: "running",
-            note: "Kin's computer ran out of space",
+            note: "Avalon Flow's computer ran out of space",
           },
         }),
         zone,
       )!.lines,
-    ).toContain("Waiting to run: Kin's computer ran out of space.");
+    ).toContain("Waiting to run: Avalon Flow's computer ran out of space.");
 
     const paused = kinScheduledTaskCardView(
       scheduled({ status: "paused", nextRunAt: null }),

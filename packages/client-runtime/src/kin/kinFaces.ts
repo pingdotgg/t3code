@@ -91,7 +91,7 @@ export const KIN_FACE_DOZE_AFTER_MS = 3 * 60_000;
 
 // The line's words come from the host's fixed table ("Checking my notes", "Making a doc").
 const TOOLS =
-  /^(?:checking (?:kin's computer|github|connected apps|which repos)|running|sending)\b/iu;
+  /^(?:checking (?:(?:kin|avalon flow)'s computer|github|connected apps|which repos)|running|sending)\b/iu;
 const READS = /^(?:checking|reading|looking|searching|catching up|reviewing)\b/iu;
 const WRITES =
   /^(?:writing|drafting|making|editing|drawing|putting|noting|commenting|adding|updating|answering)\b/iu;

@@ -15,8 +15,14 @@ import { KinServer, type Services } from "../KinServer.ts";
 import { type FilesActor, KinFiles } from "./KinFiles.ts";
 
 const group = RpcGroup.make(...KinFilesRpcs);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
-const missing = new KinChatError({ reason: "not_found", message: "Kin couldn't find that file." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
+const missing = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow couldn't find that file.",
+});
 const isKinChatError = Schema.is(KinChatError);
 const asKinError = (error: unknown) => (isKinChatError(error) ? error : unavailable);
 

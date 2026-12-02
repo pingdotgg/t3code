@@ -231,7 +231,7 @@ describe("kinMailRuleState: the state → sentence table", () => {
         label: "Won't run",
         tone: "error",
         detail:
-          "This mail rule was changed outside Kin, so it won't run. Remove it and set it up again.",
+          "This mail rule was changed outside Avalon Flow, so it won't run. Remove it and set it up again.",
         needsLead: false,
       },
     ],
@@ -681,13 +681,13 @@ describe("kinMailRulesRead: loading, empty, error and an older server", () => {
         Cause.fail(
           new KinChatError({
             reason: "unavailable",
-            message: "Kin couldn't load or save mail rules. Try again.",
+            message: "Avalon Flow couldn't load or save mail rules. Try again.",
           }),
         ),
       ),
       {
         _tag: "failed",
-        text: "Couldn't load mail rules. Kin isn't answering right now. Try again in a moment.",
+        text: "Couldn't load mail rules. Avalon Flow isn't answering right now. Try again in a moment.",
       },
     ],
     [
@@ -812,7 +812,7 @@ describe("kinMailRuleHistoryRows: what matched, when, and what happened", () => 
         holdReason: "wording_changed" as const,
         runOutcome: "held" as const,
       },
-      "Held: the rule was changed outside Kin",
+      "Held: the rule was changed outside Avalon Flow",
       "attention",
     ],
     [
@@ -885,7 +885,7 @@ describe("kinMailRuleHistoryRows: what matched, when, and what happened", () => 
       }),
     ).toEqual({
       key: "arr_gap01JDCXF",
-      title: "Kin couldn't see mail between 24 Nov, 09:42 and 26 Nov, 10:42",
+      title: "Avalon Flow couldn't see mail between 24 Nov, 09:42 and 26 Nov, 10:42",
       detail: null,
       tone: "attention",
     });
@@ -974,9 +974,9 @@ describe("kinMailRuleRunNowAnswer", () => {
       kinMailRuleRunNowAnswer({
         status: "not_yet",
         arrivalId: "arr_01JDCXG1",
-        message: "Kin can't run mail rules yet. Nothing ran.",
+        message: "Avalon Flow can't run mail rules yet. Nothing ran.",
       }),
-    ).toEqual({ text: "Kin can't run mail rules yet. Nothing ran.", ran: false });
+    ).toEqual({ text: "Avalon Flow can't run mail rules yet. Nothing ran.", ran: false });
     expect(
       kinMailRuleRunNowAnswer({
         status: "no_match",
@@ -1522,7 +1522,7 @@ describe("createKinMailRuleCardActions: a tap posts once, through the card's act
   it.each([
     [
       "widget_changed",
-      "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+      "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
       { kind: "stale", holding: true },
     ],
     [

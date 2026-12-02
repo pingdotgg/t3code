@@ -748,7 +748,7 @@ describe("recipe documents", () => {
             {
               reason: "not_allowed",
               message:
-                "Words from a person's coding agent can't issue or void an entry: the person issues or voids it in Kin.",
+                "Words from a person's coding agent can't issue or void an entry: the person issues or voids it in Avalon Flow.",
             },
           );
         assert.deepStrictEqual(yield* state, before);
@@ -1175,7 +1175,7 @@ describe("recipe documents", () => {
           told(
             "INV/26-27/008",
             "INV-4",
-            "Kin can't tell its amount from a document: tell your agent its amount, and it records it.",
+            "Avalon Flow can't tell its amount from a document: tell your agent its amount, and it records it.",
           ),
         ].map((body) => ["lead-chat", body]),
       );
@@ -1388,7 +1388,7 @@ describe("recipe documents", () => {
       yield* own(starter.replace("      total: total\n", "").replace(/^amount: .*\n/m, ""));
       assert.match(
         (yield* issueIt("INV-1").pipe(Effect.flip)).message,
-        /^INV-1 wasn't issued: The invoice recipe doesn't say which of its figures is the amount its document asks for, so Kin can't issue with it\. Change the recipe \(writeRecipe\) to declare it/,
+        /^INV-1 wasn't issued: The invoice recipe doesn't say which of its figures is the amount its document asks for, so Avalon Flow can't issue with it\. Change the recipe \(writeRecipe\) to declare it/,
       );
       // Whatever a list says about amounts, an issued entry carries one.
       yield* sql`UPDATE kin_registers
@@ -2034,7 +2034,7 @@ describe("recipe documents", () => {
           recipe: "invoice",
           clientRequestId: "legacy-workshop",
         }).pipe(Effect.flip);
-        assert.match(rejected.message, /invoice needs client, and Kin has no/i);
+        assert.match(rejected.message, /invoice needs client, and Avalon Flow has no/i);
         const own = (yield* records.get(orgId, "INV-1"))!;
         const sql = yield* SqlClient.SqlClient;
         yield* sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.phone', '+1 555 111 2222')
@@ -2526,7 +2526,7 @@ describe("receipts", () => {
   );
 
   const paymentWarning =
-    "No bank statement or alert shows this money yet. This rests on what Kin was told.";
+    "No bank statement or alert shows this money yet. This rests on what Avalon Flow was told.";
   it.effect.each([paymentWarning, "The bank shows this payment."] as const)(
     "keeps the payment warning separate from the note: %s",
     (note) =>
@@ -3361,7 +3361,7 @@ describe("receipts", () => {
             },
           ],
         }).pipe(Effect.flip);
-        assert.match(forged.message, /Kin writes a receipt's payment, invoice and number/);
+        assert.match(forged.message, /Avalon Flow writes a receipt's payment, invoice and number/);
         const plain = yield* LeadWork.create(scope, {
           sourceEventId: asked,
           records: [{ list: "receipts", title: "Received in full", amount: "9,99,999" }],
@@ -3374,7 +3374,7 @@ describe("receipts", () => {
         ])
           assert.match(
             (yield* records.update(orgId, owner, plainKey, patch).pipe(Effect.flip)).message,
-            /Kin writes a receipt's payment/,
+            /Avalon Flow writes a receipt's payment/,
           );
         // A row tied by hand before this rule isn't the payment's receipt either.
         yield* sql`UPDATE kin_records SET fields_json = json_set(fields_json, '$.payment',

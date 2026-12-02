@@ -852,7 +852,7 @@ describe("The Deals switch", () => {
     await expect
       .element(
         page.getByText(
-          "Shows the Deals tab, deals on client and project pages and in search, and Kin's deal nudges. Nothing is deleted, and you can turn it back on at any time.",
+          "Shows the Deals tab, deals on client and project pages and in search, and Avalon Flow's deal nudges. Nothing is deleted, and you can turn it back on at any time.",
         ),
       )
       .toBeVisible();
@@ -978,7 +978,7 @@ describe("Settings › Sections", () => {
     await userEvent.click(page.getByRole("button", { name: "Save name" }));
     await expect.element(page.getByRole("switch", { name: "Patients" })).toBeVisible();
     await expect.element(page.getByText("Patients, one patient")).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Use Kin's name" }));
+    await userEvent.click(page.getByRole("button", { name: "Use Avalon Flow's name" }));
     await expect.element(page.getByRole("switch", { name: "Clients", exact: true })).toBeVisible();
   });
 

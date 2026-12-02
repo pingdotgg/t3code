@@ -567,15 +567,17 @@ const runDefine = Effect.fnUntraced(function* (lead: Lead, input: typeof DefineI
           : []),
         ...(watched.check === undefined
           ? []
-          : [`Kin will warn about each entry whose ${checkText(watched.fields, watched.check)}.`]),
+          : [
+              `Avalon Flow will warn about each entry whose ${checkText(watched.fields, watched.check)}.`,
+            ]),
         ...(reminder === undefined
           ? []
-          : [`Kin will remind whoever holds an entry on its ${reminder} day.`]),
+          : [`Avalon Flow will remind whoever holds an entry on its ${reminder} day.`]),
         ...(proposal._tag === "extend" && proposal.unwatch?.includes("check") === true
-          ? ["Kin will stop warning about its entries."]
+          ? ["Avalon Flow will stop warning about its entries."]
           : []),
         ...(proposal._tag === "extend" && proposal.unwatch?.includes("remindOn") === true && !onDue
-          ? ["Kin will stop reminding on its entries' date."]
+          ? ["Avalon Flow will stop reminding on its entries' date."]
           : []),
       ].join("\n"),
       yes: proposal._tag === "new" ? "Create it" : "Add them",

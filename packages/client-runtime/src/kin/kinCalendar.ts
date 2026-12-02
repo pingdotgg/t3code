@@ -296,7 +296,7 @@ export function kinCalendarNotice(
     const where = stuck.company
       ? connectionsInSettings
         ? "under Settings → Connections"
-        : "in Kin on your computer, under Settings → Connections"
+        : "in Avalon Flow on your computer, under Settings → Connections"
       : "under Your mailboxes";
     return withCap(
       stuck.status === "signed_out"

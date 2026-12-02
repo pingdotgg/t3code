@@ -529,7 +529,7 @@ export const newExpense = Effect.fn("KinMoneyAnswers.rpc.newExpense")(function* 
   yield* countryFirst(input.orgId);
   const sql = yield* SqlClient.SqlClient;
   const def = yield* presetList(input.orgId, "expenses", yield* Clock.currentTimeMillis);
-  if (def === undefined) return yield* invalid("Kin couldn't make the Expenses list.");
+  if (def === undefined) return yield* invalid("Avalon Flow couldn't make the Expenses list.");
   const paidWith = def.fields.find((field) => field.key === "paidWith")?.choices ?? [];
   const fields = {
     ...(input.vendor === undefined ? {} : { vendor: input.vendor }),

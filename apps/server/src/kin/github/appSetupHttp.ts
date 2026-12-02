@@ -24,7 +24,7 @@ const gone = () =>
   html(
     setupHtml(
       "This set-up link has run out",
-      "<p>It was used already or is over an hour old. Start again from Kin's Settings → Connections → GitHub.</p>",
+      "<p>It was used already or is over an hour old. Start again from Avalon Flow's Settings → Connections → GitHub.</p>",
     ),
     404,
   );
@@ -49,8 +49,8 @@ const respond = Effect.fn("KinGitHubAppSetup.respond")(
       Effect.as(
         html(
           setupHtml(
-            "Kin couldn't finish setting up the App",
-            "<p>Something went wrong on Kin's side. Start again from Kin's Settings → Connections → GitHub; if GitHub already made the App, delete it in GitHub's Developer settings first.</p>",
+            "Avalon Flow couldn't finish setting up the App",
+            "<p>Something went wrong on Avalon Flow's side. Start again from its Settings → Connections → GitHub; if GitHub already made the App, delete it in GitHub's Developer settings first.</p>",
           ),
           500,
         ),

@@ -533,7 +533,7 @@ it.effect(
         // A teammate still can't answer it.
         assert.strictEqual(
           yield* refusal(tap(ctx, arjunId, again!, "Leave them as they are")),
-          "Kin record not found.",
+          "Avalon Flow record not found.",
         );
         // It runs out a second time: a third card, under a key of its own.
         yield* runOut(ctx);
@@ -799,7 +799,7 @@ it.effect(
         });
         assert.strictEqual(
           yield* refusal(tap(ctx, meeraId, owners!, "Give them to Meera")),
-          "Kin record not found.",
+          "Avalon Flow record not found.",
         );
         assert.deepStrictEqual(
           yield* holders(ctx),

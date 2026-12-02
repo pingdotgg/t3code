@@ -58,7 +58,7 @@ const noneFor =
     );
 const noMemory = new KinChatError({
   reason: "not_allowed",
-  message: "Only the owner or a co-owner can read what Kin remembers.",
+  message: "Only the owner or a co-owner can read what Avalon Flow remembers.",
 });
 const docChanged = (key: string) =>
   new KinChatError({
@@ -307,7 +307,7 @@ export const readDoc = Effect.fn("KinTasksKeyReads.readDoc")(function* (
   if (doc.bodyKind === "file")
     return yield* new KinChatError({
       reason: "invalid_state",
-      message: `${doc.key} is a file, not text, so it has nothing to read here. Open it in Kin.`,
+      message: `${doc.key} is a file, not text, so it has nothing to read here. Open it in Avalon Flow.`,
     });
   const page = input.page ?? 1;
   if (page > 1 && input.version !== doc.version.version) return yield* docChanged(doc.key);

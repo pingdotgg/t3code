@@ -68,8 +68,8 @@ export type UndoReport = {
   }>;
 };
 
-const PAID_IN_KIN = "a payment recorded in Kin is on it";
-const numberedIn = (number: string) => `Kin issued it ${number}, which stays in its series`;
+const PAID_IN_KIN = "a payment recorded in Avalon Flow is on it";
+const numberedIn = (number: string) => `Avalon Flow issued it ${number}, which stays in its series`;
 
 /**
  * Entries of `ids` holding a number Kin issued or adopted itself, not one the import kept: the
@@ -339,7 +339,7 @@ const decide = Effect.fn("KinImport.undoPlan")(function* (
 });
 
 export const IMPORT_BUSY =
-  "Kin is importing or undoing a file for this company now. Wait for it to finish, then try again.";
+  "Avalon Flow is importing or undoing a file for this company now. Wait for it to finish, then try again.";
 /** An unfinished apply's row is held this long past its last chunk (`$.beat`); past it, its host stopped. */
 const IMPORT_LEASE_MS = 60_000;
 export const beating = (beat: number | undefined, now: number) =>

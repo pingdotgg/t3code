@@ -32,7 +32,10 @@ import type { PersonIdentity } from "./KinIdentity.ts";
 import { KinRefreshObserver } from "./KinRefreshHub.ts";
 import { roomReadable, teammatesIn } from "./memberAccess.ts";
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow couldn't find that.",
+});
 const notAllowed = new KinChatError({
   reason: "not_allowed",
   message: "Chat operation not allowed.",
@@ -45,7 +48,10 @@ const full = new KinChatError({
   reason: "invalid_state",
   message: "This chat has three pins. Unpin one first.",
 });
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const isKinChatError = Schema.is(KinChatError);
 
 type People = ReadonlyArray<PersonIdentity>;

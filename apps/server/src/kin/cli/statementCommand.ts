@@ -26,14 +26,14 @@ const rereadCommand = Command.make("reread", {
   ...authLocationFlags,
   org: Flag.String("org").pipe(
     Flag.withSchema(KinOrgId),
-    Flag.withDescription("The Kin organisation the statement belongs to."),
+    Flag.withDescription("The Avalon Flow organisation the statement belongs to."),
     Flag.withDefault(KinOrgId.make("kin-default")),
   ),
   statement: Flag.String("statement").pipe(
     Flag.withDescription("The statement's id (st_…), as kin_bank_statements has it."),
   ),
   apply: Flag.Boolean("apply").pipe(
-    Flag.withDescription("Do it. Without it, Kin only reports where the statement stands."),
+    Flag.withDescription("Do it. Without it, Avalon Flow only reports where the statement stands."),
     Flag.withDefault(false),
   ),
 }).pipe(
@@ -46,7 +46,7 @@ const rereadCommand = Command.make("reread", {
         const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
         if (!kin.enabled)
           return yield* fail(
-            "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+            "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the server does.",
           );
         const logLevel = yield* GlobalFlag.LogLevel;
         const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
@@ -64,14 +64,14 @@ const rereadCommand = Command.make("reread", {
           const state = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
           if (Option.isNone(state))
             return yield* fail(
-              `No running Kin server uses ${config.baseDir}. Start it, then retry.`,
+              `No running Avalon Flow server uses ${config.baseDir}. Start it, then retry.`,
             );
           const client = yield* openRemote(
             state.value.origin,
             group,
-            "Kin statement CLI",
+            "Avalon Flow CLI",
             new KinStatementCliError({
-              message: `Could not reach Kin's server at ${state.value.origin}. Check that it's running.`,
+              message: `Could not reach Avalon Flow's server at ${state.value.origin}. Check that it's running.`,
             }),
           );
           return yield* client["kin.work.statementReread"]({
@@ -81,9 +81,9 @@ const rereadCommand = Command.make("reread", {
         }).pipe(Effect.scoped, Effect.provide(remoteLayer(config)));
         yield* Console.log(
           result.status === "needs_password"
-            ? "Locked, and no password is kept for its account: Kin posted a password card in its chat. When the owner opens it there, the agent is told."
+            ? "Locked, and no password is kept for its account: Avalon Flow posted a password card in its chat. When the owner opens it there, the agent is told."
             : result.status === "unreadable"
-              ? "Kin couldn't read the file again; nothing changed."
+              ? "Avalon Flow couldn't read the file again; nothing changed."
               : `Read again; its agent was told in its chat. ${yield* standing}`,
         );
       },
@@ -97,6 +97,6 @@ const rereadCommand = Command.make("reread", {
 );
 
 export const statementCommand = Command.make("statement").pipe(
-  Command.withDescription("Bank and card statements Kin was sent."),
+  Command.withDescription("Bank and card statements Avalon Flow was sent."),
   Command.withSubcommands([rereadCommand]),
 );

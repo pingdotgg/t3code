@@ -304,7 +304,7 @@ function kinDocWhen(at: string, now: Date): string {
 }
 
 const actorName = (actor: KinWorkActor, names: KinWorkNames, you: string) =>
-  actor._tag === "system" ? "Kin" : kinWorkName(actor, names, you);
+  actor._tag === "system" ? "Avalon Flow" : kinWorkName(actor, names, you);
 
 const VERB: Record<KinDocVersion["kind"], string> = {
   created: "Written",
@@ -708,7 +708,7 @@ export const KIN_WHAT_WE_SELL = {
   title: "What we sell",
   pinned: "Pinned",
   empty: {
-    title: "Tell Kin what you sell",
+    title: "Tell Avalon Flow what you sell",
     detail:
       "Your agents read this before they answer a customer, judge a prospect or plan a deal. Start from what you already have.",
   },

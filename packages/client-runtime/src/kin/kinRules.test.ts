@@ -401,7 +401,11 @@ describe("createKinRulesEditor", () => {
 
 describe("kinRulesProblem", () => {
   it.each([
-    [new KinChatError({ reason: "disabled", message: "Kin is disabled." }), "disabled", false],
+    [
+      new KinChatError({ reason: "disabled", message: "Avalon Flow is disabled." }),
+      "disabled",
+      false,
+    ],
     [new KinChatError({ reason: "unavailable", message: "Down." }), "unavailable", true],
     [
       new EnvironmentAuthorizationError({
@@ -425,7 +429,7 @@ describe("kinRulesProblem", () => {
 
   it("says the host's own sentence for a device to pair again", () => {
     const said =
-      "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.";
+      "This device was signed in before Avalon Flow recorded how devices were paired; pair it again to see or change standing rules.";
     expect(
       kinRulesProblem(
         new KinMemoryRulesPairAgain({ message: said }),

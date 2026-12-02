@@ -334,7 +334,7 @@ it.effect(
       );
       assert.equal(
         yield* refusal([{ id: "list:expenses", on: true }]),
-        "Expenses has its place in Kin already, so it can't be a section of its own.",
+        "Expenses has its place in Avalon Flow already, so it can't be a section of its own.",
       );
       assert.equal(
         yield* refusal([

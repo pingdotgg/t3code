@@ -63,7 +63,7 @@ export function KinInviteScreen({ route }: StaticScreenProps<KinInviteParams>) {
             <EmptyState
               variant="plain"
               title="This link doesn't open anything"
-              detail="Add a teammate from Team in your Kin chats."
+              detail="Add a teammate from Team in your Avalon Flow chats."
             />
           </ScreenScrollView>
         </ScreenContent>

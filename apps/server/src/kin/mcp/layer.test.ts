@@ -2843,7 +2843,7 @@ it.effect.each([true, false])(
           expect
             .soft(yield* refused())
             .toBe(
-              "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+              "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
             );
           yield* sql`UPDATE kin_widgets SET state_json = ${card.state} WHERE widget_id = ${card.widgetId}`;
           // The sealed plan is what the tap compares with: an edit to it turns nothing on.
@@ -2857,7 +2857,7 @@ it.effect.each([true, false])(
             expect
               .soft(yield* refused(), path)
               .toBe(
-                "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+                "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
               );
             yield* sql`UPDATE kin_card_plans SET plan_json = json_set(plan_json, ${path}, json_extract(${card.plan}, ${path}))
               WHERE widget_id = ${card.widgetId}`;

@@ -86,7 +86,7 @@ export const announceToServer = Effect.fn("kin.cli.announce")(function* (
     const client = yield* openRemote(
       state.value.origin,
       group,
-      "Kin CLI",
+      "Avalon Flow CLI",
       new KinAnnounceError({ message: "unreachable" }),
     );
     for (const change of changes) yield* client["kin.refreshes.announce"](change);
@@ -103,7 +103,7 @@ export const announceToServer = Effect.fn("kin.cli.announce")(function* (
     ),
     Effect.catchCause(() =>
       Console.error(
-        "Saved. Kin's running server couldn't be told, so screens already open show it once they are opened again.",
+        "Saved. Avalon Flow's running server couldn't be told, so screens already open show it once they are opened again.",
       ),
     ),
   );

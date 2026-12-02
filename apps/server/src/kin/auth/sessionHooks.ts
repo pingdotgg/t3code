@@ -38,7 +38,7 @@ export class SessionHooks extends Context.Reference<{
       Effect.fail(
         new PersistenceSqlError({
           operation: "ProofKeySessions.recordRepair",
-          detail: "Kin is disabled",
+          detail: "Avalon Flow is disabled",
         }),
       ),
     wrap: () => (store) => store,

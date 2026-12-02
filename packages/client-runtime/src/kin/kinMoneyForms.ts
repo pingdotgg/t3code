@@ -45,7 +45,7 @@ export const KIN_MONEY_FORMS = {
     linesDetail: "What is billed, one row each: quantity times rate.",
     beforeTax: (total: string) => `The lines come to ${total} before tax.`,
     gstRate: "GST rate (%)",
-    gstHint: "Kin charges CGST and SGST, or IGST, by the client's state.",
+    gstHint: "Avalon Flow charges CGST and SGST, or IGST, by the client's state.",
     noGstin: "No GST is charged: Company details has no GSTIN yet.",
     tax: (name: string, rate: string, included: boolean) =>
       included
@@ -62,7 +62,7 @@ export const KIN_MONEY_FORMS = {
     noProject: "No project",
     save: "Save draft",
     savedWithout: (key: string, problems: ReadonlyArray<string>) =>
-      `Saved as draft ${key}. Kin couldn't make the PDF. ${problems.join(" ")}`,
+      `Saved as draft ${key}. Avalon Flow couldn't make the PDF. ${problems.join(" ")}`,
     openDraft: (key: string) => `Open ${key}`,
     tryAgain: KIN_RETRY,
   },

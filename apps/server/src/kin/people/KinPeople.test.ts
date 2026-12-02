@@ -1598,7 +1598,7 @@ it.effect("linked devices notify the owner only in Team and preserve the teammat
         chat_id: ownerChat.chatId,
         message_id: `device-linked-owner:${linked.sessionId}`,
         silent: 1,
-        body: "Quill Maple linked a new device to Kin. If that's unexpected, remove their access in Settings → Team.",
+        body: "Quill Maple linked a new device to Avalon Flow. If that's unexpected, remove their access in Settings → Team.",
       },
     ];
     assert.deepStrictEqual(yield* ownerNotices, expectedOwnerNotices);

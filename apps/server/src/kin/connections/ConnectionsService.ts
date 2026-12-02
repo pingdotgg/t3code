@@ -299,7 +299,7 @@ export const MAILBOX_MOVED = {
 } as const;
 const MOVE_MAIL_ONLY = "Only a Google or Microsoft mailbox can move. Nothing changed.";
 export const MOVE_ADDRESS_TWICE = (address: string) =>
-  `${address} is connected twice in Kin. Disconnect the other one first. Nothing changed.`;
+  `${address} is connected twice in Avalon Flow. Disconnect the other one first. Nothing changed.`;
 /** Kin keeps no record of who signed a company mailbox in, so only the owner takes one. */
 export const MOVE_OWNER_ONLY =
   "Only the owner makes a company mailbox their own. If this is your personal account, remove it here and connect it again under Your mailboxes. Nothing changed.";
@@ -355,11 +355,11 @@ const readAccount = (row: ConnectionRow) => ({
 
 const fail = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
-const notFound = fail("not_found", "Kin couldn't find that connection.");
+const notFound = fail("not_found", "Avalon Flow couldn't find that connection.");
 const notOwner = fail("not_allowed", "Only the owner or a co-owner manages connections.");
 const isChatError = Schema.is(KinChatError);
 const isGatewayError = Schema.is(KinGatewayError);
-const unavailable = fail("unavailable", "Kin is unavailable.");
+const unavailable = fail("unavailable", "Avalon Flow is unavailable.");
 const invalidCalendarWindow = fail("invalid_state", "Choose a calendar range of up to 125 days.");
 const calendarSignInExpired = fail("unavailable", "Calendar sign-in expired.");
 // Kin's own refusals pass through; anything else is logged and answered in one plain line.
@@ -428,7 +428,7 @@ const decodeAfter = Schema.decodeOption(
 const afterOf = (result: string | null) =>
   result === null ? null : Option.getOrNull(Option.map(decodeAfter(result), (one) => one.after));
 export const NOT_CHECKED =
-  "An earlier try at this mail may already have gone, so nothing was sent. Check the account's sent mail, tick that you checked it on the card, then confirm. If the card has no such box, open it in an up-to-date Kin.";
+  "An earlier try at this mail may already have gone, so nothing was sent. Check the account's sent mail, tick that you checked it on the card, then confirm. If the card has no such box, open it in an up-to-date Avalon Flow.";
 /** A Confirm refused for a missing or outdated sent-mail tick. */
 export const isNotChecked = (error: unknown) =>
   isChatError(error) && error.reason === "conflict" && error.message === NOT_CHECKED;
@@ -634,7 +634,7 @@ const askBlocked = Effect.fnUntraced(function* (
   connection: ConnectionRow | undefined,
 ) {
   if (prepared === undefined)
-    return "Kin can no longer read what this card was for, so nothing was sent.";
+    return "Avalon Flow can no longer read what this card was for, so nothing was sent.";
   if (connection === undefined || connection.pausedAt !== null)
     return "The connection is removed or paused, so nothing was sent.";
   if (!signedInAsShown(row, connection)) return accountMoved(connection, prepared._tag === "email");
@@ -757,7 +757,8 @@ export const confirmRefusal = Effect.fn("KinConnections.confirmRefusal")(functio
 ) {
   const level = yield* ownerLevel(orgId, KinPersonId.make(personId));
   const own = connection?.personId ?? null;
-  if (own === null) return level ? null : "Only the owner or a co-owner confirms what Kin sends.";
+  if (own === null)
+    return level ? null : "Only the owner or a co-owner confirms what Avalon Flow sends.";
   if (own !== personId) return OWN_CONFIRM_ONLY;
   const sql = yield* SqlClient.SqlClient;
   const present = yield* sql`SELECT 1 FROM kin_people WHERE org_id = ${orgId}
@@ -1670,7 +1671,7 @@ const make = Effect.gen(function* () {
                       : Effect.fail(
                           fail(
                             "invalid_state",
-                            `${row.accountLabel ?? "That account"} is already connected in Kin, or this mailbox already is. Nothing changed.`,
+                            `${row.accountLabel ?? "That account"} is already connected in Avalon Flow, or this mailbox already is. Nothing changed.`,
                           ),
                         ),
                   ),
@@ -2671,7 +2672,7 @@ const make = Effect.gen(function* () {
     )
       return yield* fail(
         "invalid_state",
-        "That answer didn't come from the sign-in Kin opened. Start it again.",
+        "That answer didn't come from the sign-in Avalon Flow opened. Start it again.",
       );
     const tokens = yield* OAuth.exchange(http, {
       server: entry.plan.server,
@@ -3544,7 +3545,7 @@ const make = Effect.gen(function* () {
       )
         return yield* fail(
           "not_allowed",
-          "Kin can no longer read this mailbox. Nothing was saved.",
+          "Avalon Flow can no longer read this mailbox. Nothing was saved.",
         );
       const reads = yield* readable(orgId, current);
       if (
@@ -3615,7 +3616,7 @@ const make = Effect.gen(function* () {
         if (current.person !== asker.person || current.company !== asker.company)
           return yield* fail(
             "not_allowed",
-            "Kin can no longer read this mailbox. Nothing was saved.",
+            "Avalon Flow can no longer read this mailbox. Nothing was saved.",
           );
         const again = yield* retry;
         if (again !== undefined) return answer(again);
@@ -3730,7 +3731,9 @@ const make = Effect.gen(function* () {
     )
       return yield* askFor(turn, row, tool, args, entry);
     const definition = yield* decodeTool(tool.acceptedJson ?? tool.definitionJson).pipe(
-      Effect.mapError(() => fail("unavailable", `Kin couldn't read ${tool.name}'s definition.`)),
+      Effect.mapError(() =>
+        fail("unavailable", `Avalon Flow couldn't read ${tool.name}'s definition.`),
+      ),
     );
     const started = yield* Clock.currentTimeMillis;
     const result = yield* (
@@ -3746,7 +3749,7 @@ const make = Effect.gen(function* () {
         refusedReason:
           provider === undefined
             ? result.failure.message
-            : "Kin couldn't save that mail attachment.",
+            : "Avalon Flow couldn't save that mail attachment.",
         durationMs,
       });
       return yield* provider !== undefined && isChatError(result.failure)
@@ -4204,7 +4207,7 @@ const make = Effect.gen(function* () {
           entry,
           fail(
             "unavailable",
-            `${row.label} was signed in before Kin could send. The owner can sign in again in Settings to allow sending.`,
+            `${row.label} was signed in before Avalon Flow could send. The owner can sign in again in Settings to allow sending.`,
           ),
         );
     }
@@ -4668,7 +4671,9 @@ const make = Effect.gen(function* () {
             askOnCard(input.orgId, input.widgetId).pipe(
               Effect.flatMap((asked) =>
                 Effect.fail(
-                  asked === undefined ? error : fail("not_found", "Kin couldn't find that card."),
+                  asked === undefined
+                    ? error
+                    : fail("not_found", "Avalon Flow couldn't find that card."),
                 ),
               ),
             ),
@@ -4682,7 +4687,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const [ask] = yield* sql<AskRow>`${askRow(sql, input.orgId)}
           AND k.widget_id = ${input.widgetId}`;
-        if (ask === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+        if (ask === undefined)
+          return yield* fail("not_found", "Avalon Flow couldn't find that card.");
         if (ask.state !== "open")
           return yield* new KinChatError({
             reason: "widget_changed",
@@ -4933,12 +4939,14 @@ const make = Effect.gen(function* () {
     cards: EditCards,
   ) {
     const person = people.find((one) => one.orgId === input.orgId);
-    if (person === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+    if (person === undefined)
+      return yield* fail("not_found", "Avalon Flow couldn't find that card.");
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const [row] = yield* sql<AskRow>`${askRow(sql, input.orgId)}
           AND k.widget_id = ${input.widgetId}`;
-        if (row === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+        if (row === undefined)
+          return yield* fail("not_found", "Avalon Flow couldn't find that card.");
         const prepared = Option.getOrUndefined(decodePrepared(row.payload));
         const mailbox = yield* connectionEverById(input.orgId, row.connectionId).pipe(provideSql);
         const asked = yield* askOnCard(input.orgId, input.widgetId);
@@ -4950,7 +4958,7 @@ const make = Effect.gen(function* () {
         if (refused !== null)
           return yield* asked === undefined
             ? fail("not_allowed", refused)
-            : fail("not_found", "Kin couldn't find that card.");
+            : fail("not_found", "Avalon Flow couldn't find that card.");
         if (prepared?._tag !== "email")
           return yield* fail("invalid_state", "Only a mail's words can be changed on its card.");
         const edited = editedMail(prepared, input);
@@ -4983,7 +4991,8 @@ const make = Effect.gen(function* () {
         }>`SELECT chat_id AS "chatId", revision, closed_at AS "closedAt",
             updated_at AS "updatedAt", state_json AS state, awaiting_json AS awaiting
           FROM kin_widgets WHERE org_id = ${input.orgId} AND widget_id = ${input.widgetId}`;
-        if (widget === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+        if (widget === undefined)
+          return yield* fail("not_found", "Avalon Flow couldn't find that card.");
         if (widget.revision !== input.revision)
           return yield* cardChanged("This card changed or was answered. Look at it again.");
         // What the Confirm below refuses, refused before any card moves. An ask's card waits on
@@ -5182,12 +5191,14 @@ const make = Effect.gen(function* () {
     cards: SaveCards,
   ) {
     const person = people.find((one) => one.orgId === input.orgId);
-    if (person === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+    if (person === undefined)
+      return yield* fail("not_found", "Avalon Flow couldn't find that card.");
     return yield* sql.withTransaction(
       Effect.gen(function* () {
         const [row] = yield* sql<AskRow>`${askRow(sql, input.orgId)}
           AND k.widget_id = ${input.widgetId}`;
-        if (row === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+        if (row === undefined)
+          return yield* fail("not_found", "Avalon Flow couldn't find that card.");
         const prepared = Option.getOrUndefined(decodePrepared(row.payload));
         // Who may save is who may Confirm: as `confirmRefusal` says, waited on, and able to tap.
         const mailbox = yield* connectionEverById(input.orgId, row.connectionId).pipe(provideSql);
@@ -5201,10 +5212,10 @@ const make = Effect.gen(function* () {
             ? fail(
                 "not_allowed",
                 mailbox?.personId != null
-                  ? "Only the person whose mailbox this is changes what Kin sends from it."
-                  : "Only the owner or a co-owner changes what Kin sends.",
+                  ? "Only the person whose mailbox this is changes what Avalon Flow sends from it."
+                  : "Only the owner or a co-owner changes what Avalon Flow sends.",
               )
-            : fail("not_found", "Kin couldn't find that card.");
+            : fail("not_found", "Avalon Flow couldn't find that card.");
         if (prepared?._tag !== "email")
           return yield* fail("invalid_state", "Only a mail's words can be changed on its card.");
         if (row.state !== "open") return yield* cardChanged(ALREADY);
@@ -5217,7 +5228,8 @@ const make = Effect.gen(function* () {
         }>`SELECT revision, closed_at AS "closedAt", updated_at AS "updatedAt",
             state_json AS state, awaiting_json AS awaiting
           FROM kin_widgets WHERE org_id = ${input.orgId} AND widget_id = ${input.widgetId}`;
-        if (widget === undefined) return yield* fail("not_found", "Kin couldn't find that card.");
+        if (widget === undefined)
+          return yield* fail("not_found", "Avalon Flow couldn't find that card.");
         if (widget.revision !== input.revision)
           return yield* cardChanged("This card changed or was answered. Look at it again.");
         // An ask's card waits on the owners: whoever may Confirm it may change its words.
@@ -5549,13 +5561,13 @@ const make = Effect.gen(function* () {
           connection ?? (yield* connectionEverById(orgId, row.connectionId).pipe(provideSql));
         const refused =
           row.decidedBy === null
-            ? "Only the owner or a co-owner confirms what Kin sends."
+            ? "Only the owner or a co-owner confirms what Avalon Flow sends."
             : yield* confirmRefusal(orgId, mailbox, row.decidedBy, prepared).pipe(provideSql);
         if (refused !== null)
           return yield* stop(
             mailbox?.personId != null
               ? OWN_CONFIRM_ONLY
-              : "Only the owner or a co-owner confirms what Kin sends, so nothing was sent.",
+              : "Only the owner or a co-owner confirms what Avalon Flow sends, so nothing was sent.",
             false,
           );
         if (
@@ -5588,7 +5600,10 @@ const make = Effect.gen(function* () {
             ? yield* decodeTool(tool.acceptedJson ?? tool.definitionJson).pipe(Effect.option)
             : Option.none();
         if (prepared._tag === "call" && Option.isNone(definition))
-          return yield* stop(`Kin couldn't read ${row.toolName}, so nothing was sent.`, false);
+          return yield* stop(
+            `Avalon Flow couldn't read ${row.toolName}, so nothing was sent.`,
+            false,
+          );
         yield* sql`UPDATE kin_connection_asks SET dispatched_at = ${yield* Clock.currentTimeMillis}
           WHERE org_id = ${orgId} AND ask_id = ${askId} AND state = 'sending'
             AND dispatched_at IS NULL`;
@@ -5712,12 +5727,12 @@ const make = Effect.gen(function* () {
           ? sent.failure
           : failure;
       const message =
-        isChatError(said) || isGatewayError(said) ? said.message : "Kin couldn't send it.";
+        isChatError(said) || isGatewayError(said) ? said.message : "Avalon Flow couldn't send it.";
       if (prepared._tag === "email" && (yield* superseded(orgId, askId)))
         return yield* finish(
           true,
           "failed",
-          `${ended === "not_sent" ? "Kin couldn't send it." : message} ${REPLACED_SINCE}`,
+          `${ended === "not_sent" ? "Avalon Flow couldn't send it." : message} ${REPLACED_SINCE}`,
           null,
         );
       // A change here since explains only a request that never left; one that left keeps its answer.
@@ -6000,15 +6015,15 @@ const make = Effect.gen(function* () {
         const reason =
           prepared?._tag === "eventDelete"
             ? row.dispatchedAt === null
-              ? "Kin restarted before deleting this event, so nothing was deleted."
-              : "Kin restarted while deleting this event, so it may or may not be deleted. Check the calendar before asking to delete it again."
+              ? "Avalon Flow restarted before deleting this event, so nothing was deleted."
+              : "Avalon Flow restarted while deleting this event, so it may or may not be deleted. Check the calendar before asking to delete it again."
             : row.dispatchedAt === null
               ? email
-                ? "Kin restarted before sending this, so nothing was sent. The same mail is below to confirm again."
-                : "Kin restarted before sending this, so nothing was sent."
+                ? "Avalon Flow restarted before sending this, so nothing was sent. The same mail is below to confirm again."
+                : "Avalon Flow restarted before sending this, so nothing was sent."
               : email
-                ? `Kin restarted while sending this. ${UNKNOWN_DELIVERY} Check the account's sent mail before you confirm the same mail below.`
-                : `Kin restarted while sending this. ${UNKNOWN_DELIVERY} Check before sending again.`;
+                ? `Avalon Flow restarted while sending this. ${UNKNOWN_DELIVERY} Check the account's sent mail before you confirm the same mail below.`
+                : `Avalon Flow restarted while sending this. ${UNKNOWN_DELIVERY} Check before sending again.`;
         const [moved] = yield* sql<{ askId: string }>`UPDATE kin_connection_asks
             SET state = 'failed', reason = ${reason}, done_at = ${now}, owes_card = ${email ? 1 : 0},
               result_json = ${row.dispatchedAt === null ? null : toJson(MAY_HAVE_GONE)}
@@ -6130,7 +6145,7 @@ const make = Effect.gen(function* () {
           entry,
           fail(
             "not_found",
-            `Kin can connect ${SERVICES.map((entry) => entry.service).join(", ")}; custom is any other MCP server.`,
+            `Avalon Flow can connect ${SERVICES.map((entry) => entry.service).join(", ")}; custom is any other MCP server.`,
           ),
         );
       const connected = (yield* liveConnections(turn.orgId).pipe(provideSql)).some(

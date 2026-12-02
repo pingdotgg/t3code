@@ -103,7 +103,7 @@ export function KinScreenState(props: {
   switch (state._tag) {
     case "loading":
       if (props.loading !== undefined) return props.loading;
-      return <KinLoading label="Loading Kin" onRetry={props.onRetry} />;
+      return <KinLoading label="Loading Avalon Flow" onRetry={props.onRetry} />;
     case "offline":
       return <KinInboxOfflineState />;
     case "noHost":
@@ -243,11 +243,11 @@ export function KinOfflineState(props: {
   return (
     <EmptyState
       variant="plain"
-      title={status === "failed" ? "Couldn't reconnect to Kin" : KIN_HOST_OFFLINE}
+      title={status === "failed" ? "Couldn't reconnect to Avalon Flow" : KIN_HOST_OFFLINE}
       detail={
         teammate
           ? `${props.resource} when you're back online.`
-          : `${props.resource} when the Kin environment reconnects.`
+          : `${props.resource} when Avalon Flow reconnects.`
       }
       {...(reconnect === null
         ? {}

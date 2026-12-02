@@ -50,9 +50,9 @@ export const KIN_SOCIAL_COPY = {
   saveFile: "Save the file",
   postPicture: (name: string) => `Picture for this post: ${name}`,
   accountsFor: (label: string) =>
-    `In Kin, these become the accounts for ${label}, and its posts can only go to them.`,
+    `In Avalon Flow, these become the accounts for ${label}, and its posts can only go to them.`,
   openSignedIn: "Open it on the phone or computer signed in to the account.",
-  forwardLink: "Kin doesn't message your client. Forward the link yourself.",
+  forwardLink: "Avalon Flow doesn't message your client. Forward the link yourself.",
   title: "Social accounts",
   intro:
     "Your company's accounts and each client's, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.",
@@ -64,7 +64,7 @@ export const KIN_SOCIAL_COPY = {
   keyLabel: "Profile key",
   keyPlaceholder: "Paste the key",
   keyHint: (service: string) =>
-    `${service} is the posting service Kin uses. Keep the key to this one profile, so it can't reach anyone else's accounts. ${KIN_KEY_KEPT}`,
+    `${service} is the posting service Avalon Flow uses. Keep the key to this one profile, so it can't reach anyone else's accounts. ${KIN_KEY_KEPT}`,
   openService: (service: string) => `Open ${service}`,
   check: "Check the key",
   checking: "Checking…",
@@ -79,7 +79,7 @@ export const KIN_SOCIAL_COPY = {
   reconnect: "New key",
   refresh: "Check again",
   remove: "Remove",
-  removeTitle: (label: string) => `Remove ${label}'s accounts from Kin?`,
+  removeTitle: (label: string) => `Remove ${label}'s accounts from Avalon Flow?`,
   removeDetail:
     "Drafts and posts waiting for Confirm are dropped. Posts already scheduled stay scheduled at the service; cancel them there if you need to.",
   link: "Send a connect link",
@@ -91,7 +91,7 @@ export const KIN_SOCIAL_COPY = {
   copy: "Copy link",
   copied: "Copied",
   share: "Share",
-  noClients: "Add the client in Kin first; each client's accounts connect on their own.",
+  noClients: "Add the client in Avalon Flow first; each client's accounts connect on their own.",
   loadFailed: "Couldn't load your social accounts",
   loading: "Loading…",
   empty: "Nothing connected yet. Social can still draft, and hands you ready-to-post packs.",
@@ -449,7 +449,7 @@ export function kinSocialPackView(widget: KinWidget): KinSocialPackView | null {
         ? null
         : pack.reminderId === null
           ? null
-          : `Kin reminds you at ${pack.when}.`,
+          : `Avalon Flow reminds you at ${pack.when}.`,
     posted: pack.posted !== null,
   };
 }

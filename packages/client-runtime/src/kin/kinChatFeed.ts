@@ -82,7 +82,7 @@ export function kinChatScreenState(
   }
   const loaded = chat === null ? null : Option.getOrNull(AsyncResult.value(chat));
   if (host.probe._tag === "error" && loaded === null) {
-    return { _tag: "error", message: "Couldn't reach Kin.", retry: "orgs" };
+    return { _tag: "error", message: "Couldn't reach Avalon Flow.", retry: "orgs" };
   }
   const offline = kinHostLink(host) === "offline";
   if (chat === null || chat._tag === "Initial") {
@@ -93,7 +93,7 @@ export function kinChatScreenState(
     const error = Cause.squash(chat.cause);
     if (isAuthorizationError(error)) return { _tag: "unauthorized" };
     const text = error instanceof Error && error.message.length > 0 ? error.message : null;
-    message = text ?? "Kin didn't answer.";
+    message = text ?? "Avalon Flow didn't answer.";
   }
   if (loaded !== null) {
     const { value } = loaded;
@@ -111,7 +111,7 @@ export function kinChatScreenState(
   }
   if (offline) return { _tag: "offline" };
   if (!host.connected) return { _tag: "loading" };
-  return { _tag: "error", message: message ?? "Kin didn't answer.", retry: "chat" };
+  return { _tag: "error", message: message ?? "Avalon Flow didn't answer.", retry: "chat" };
 }
 
 /** Why a chat can't be shown, in words: never the host's reason code. */
@@ -127,8 +127,8 @@ export function kinChatGoneCopy(reason: "left" | KinChatClosedReason): {
       };
     case "disabled":
       return {
-        title: "Kin is turned off on this server",
-        detail: "Ask whoever runs Kin here to turn it back on, then come back.",
+        title: "Avalon Flow is turned off on this server",
+        detail: "Ask whoever runs Avalon Flow here to turn it back on, then come back.",
       };
     case "limit":
       return {
@@ -144,7 +144,7 @@ export function kinChatGoneCopy(reason: "left" | KinChatClosedReason): {
     default:
       return {
         title: "This chat isn't available",
-        detail: "Kin couldn't open this chat. Go back to your chats and open it again.",
+        detail: "Avalon Flow couldn't open this chat. Go back to your chats and open it again.",
       };
   }
 }
@@ -314,7 +314,7 @@ function kinAuthorLabel(message: KinMessage, viewer: KinFeedViewer): string {
   if (author._tag === "agent") return viewer.agentNames.get(author.agentId) ?? "Agent";
   if (author._tag === "human")
     return viewer.memberNames?.get(author.memberId) ?? ROLE_LABELS[message.authorRole];
-  return "Kin";
+  return "Avalon Flow";
 }
 
 /**
@@ -425,7 +425,7 @@ const healedRetry = (message: KinMessage) =>
 const RETRY_HINT = /\s*Send your message again[^.]*\.\s*$/;
 // The host's reason for a reply it withheld unexpectedly says nothing the owner can act on but Retry.
 const WITHHELD_UNEXPECTED =
-  /'s reply couldn't be posted: Kin couldn't post it for a reason it didn't expect[\s\S]*$/;
+  /'s reply couldn't be posted: (?:Kin|Avalon Flow) couldn't post it for a reason it didn't expect[\s\S]*$/;
 const noticeText = (body: string) =>
   body.replace(RETRY_HINT, "").replace(WITHHELD_UNEXPECTED, "'s reply didn't arrive.");
 
@@ -1413,7 +1413,7 @@ export const KIN_CHAT_COPY = {
   earlierFailed: "Couldn't load earlier messages.",
   empty: "Everyone in this chat reads what you write here.",
   emptyDirect: "It reads every message here.",
-  awayHolds: (away: string) => `${away}. Kin holds what can wait until then.`,
+  awayHolds: (away: string) => `${away}. Avalon Flow holds what can wait until then.`,
   unseen: (count: number) =>
     `${count} new ${count === 1 ? "message" : "messages"}. Scroll to the latest.`,
   suggestion: "Suggestion, not sent yet",

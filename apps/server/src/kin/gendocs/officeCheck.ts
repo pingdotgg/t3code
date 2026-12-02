@@ -131,7 +131,7 @@ const contentTypes = async (read: Source, part: string) => {
   await read({
     open: (tag) => {
       if (tag.uri !== CONTENT_TYPES)
-        refuse(`has <${tag.name}>, which Kin doesn't read there (in ${part})`);
+        refuse(`has <${tag.name}>, which Avalon Flow doesn't read there (in ${part})`);
       const type = plain(tag, "ContentType") ?? "";
       if (ACTIVE_TYPE.test(type)) refuse(`declares ${type}, which runs, embeds or fetches content`);
       const [map, key] =
@@ -180,7 +180,7 @@ const relationshipsProblem = (read: Source, part: string) =>
   read({
     open: (tag) => {
       if (tag.uri !== RELATIONSHIPS)
-        refuse(`has <${tag.name}>, which Kin doesn't read there (in ${part})`);
+        refuse(`has <${tag.name}>, which Avalon Flow doesn't read there (in ${part})`);
       if (tag.local !== "Relationship") return;
       const type = plain(tag, "Type") ?? "";
       const kindName = type.split("/").at(-1) ?? type;
@@ -194,7 +194,8 @@ const relationshipsProblem = (read: Source, part: string) =>
           );
         return;
       }
-      if (mode !== "external") refuse(`has ${withArticle(kindName)} relationship Kin can't read`);
+      if (mode !== "external")
+        refuse(`has ${withArticle(kindName)} relationship Avalon Flow can't read`);
       if (!HYPERLINK.test(type)) refuse(`links ${withArticle(kindName)} from outside the file`);
       const problem = linkProblem(target);
       if (problem !== undefined) refuse(`has ${problem}`);
@@ -257,7 +258,7 @@ const LINK_FLAG_SWITCHES = new Set(["\\m", "\\n"]);
  */
 const hyperlinkProblem = (instruction: string, nested: boolean): string | undefined => {
   if (!/^\s*"?HYPERLINK\b/i.test(instruction)) return undefined;
-  const unreadable = "a hyperlink field whose address Kin can't read";
+  const unreadable = "a hyperlink field whose address Avalon Flow can't read";
   if (nested) return "a hyperlink field whose address another field writes";
   const tokens = fieldTokens(instruction);
   if (tokens === undefined || tokens[0]?.text.toUpperCase() !== "HYPERLINK") return unreadable;
@@ -326,14 +327,14 @@ const formulaProblem = (formula: string): string | undefined => {
       text === undefined ? "''" : `"${texts.push(text.replaceAll('""', '"')) - 1}"`,
     )
     .toUpperCase();
-  if (/["']/.test(bare.replace(/"\d+"|''/g, ""))) return "a formula Kin can't read";
+  if (/["']/.test(bare.replace(/"\d+"|''/g, ""))) return "a formula Avalon Flow can't read";
   if (bare.includes("|")) return "a formula that talks to another program";
   if (bare.includes("_XLUDF.")) return "a formula that calls an add-in";
   const call = FETCHING_FUNCTIONS.exec(bare);
   if (call !== null) return `a formula that calls ${call[1]}, which fetches or runs content`;
   for (const match of bare.matchAll(/(?:^|[^A-Z0-9_.])(?:_XL[A-Z]+\.)*HYPERLINK\s*\(\s*/g)) {
     const target = /^"(\d+)"\s*[,)]/.exec(bare.slice(match.index + match[0].length));
-    if (target === null) return "a HYPERLINK formula whose address Kin can't see";
+    if (target === null) return "a HYPERLINK formula whose address Avalon Flow can't see";
     const address = texts[Number(target[1])]!.trim();
     const problem = IN_WORKBOOK.test(address) ? undefined : linkProblem(address);
     if (problem !== undefined) return `${problem} in a formula`;
@@ -465,7 +466,7 @@ export const officeProblem = async (
       const type = typeOf(entry.name) ?? "";
       if (SVG_TYPE.test(type) || entry.name.toLowerCase().endsWith(".svg")) {
         if (entry.size > SVG_BYTES)
-          refuse(`has ${entry.name}, which is too large for Kin to check`);
+          refuse(`has ${entry.name}, which is too large for Avalon Flow to check`);
         const chunks: Array<string> = [];
         await zip.stream(entry, (text) => chunks.push(text));
         const problem = svgProblem(chunks.join(""));
@@ -476,6 +477,6 @@ export const officeProblem = async (
     return undefined;
   } catch (error) {
     if (error instanceof Refusal) return error.reason;
-    return "has a ZIP Kin couldn't read";
+    return "has a ZIP Avalon Flow couldn't read";
   }
 };

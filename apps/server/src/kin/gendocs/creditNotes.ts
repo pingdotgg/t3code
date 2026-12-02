@@ -188,7 +188,7 @@ const issue = Effect.fn("KinCreditNotes.issue")(function* (
         );
       const issued = yield* Numbers.issue(orgId, by, note.key);
       if (issued.number === null)
-        return yield* invalid("Kin couldn't issue the credit note. Try again.");
+        return yield* invalid("Avalon Flow couldn't issue the credit note. Try again.");
       yield* records.pay(orgId, by, invoice.key, {
         amount,
         paidOn: dayIn(yield* Clock.currentTimeMillis, yield* ownerZone(orgId)),

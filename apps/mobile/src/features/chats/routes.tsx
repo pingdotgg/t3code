@@ -89,13 +89,13 @@ export const KIN_SCREENS = {
       path: "kin",
       alias: ["kin/:environmentId/:orgId/numbers", "kin/:environmentId/:orgId/numbers/:number"],
     },
-    options: pageRoute({ title: "Kin" }),
+    options: pageRoute({ title: "Avalon Flow" }),
   }),
   // A Settings page: the name puts it in the Settings tab, beside the list on wide layouts.
   SettingsKin: createNativeStackScreen({
     screen: KinSettingsScreen,
     linking: "settings/kin",
-    options: pageRoute({ title: "Kin", itemStyle: "standard" }),
+    options: pageRoute({ title: "Avalon Flow", itemStyle: "standard" }),
   }),
   KinThisPhone: createNativeStackScreen({
     screen: KinThisPhoneScreen,
@@ -204,7 +204,7 @@ export const KIN_SCREENS = {
   KinWatchLog: createNativeStackScreen({
     screen: KinWatchLogScreen,
     linking: "kin/:environmentId/:orgId/watches",
-    options: pageRoute({ title: "What Kin checked" }),
+    options: pageRoute({ title: "What Avalon Flow checked" }),
   }),
   KinCompany: createNativeStackScreen({
     screen: KinCompanyScreen,
@@ -222,7 +222,7 @@ export const KIN_SCREENS = {
   KinHost: createNativeStackScreen({
     screen: KinHostScreen,
     linking: "kin/:environmentId/:orgId/host",
-    options: pageRoute({ title: "Kin's computer" }),
+    options: pageRoute({ title: "Avalon Flow's computer" }),
   }),
   KinConnections: createNativeStackScreen({
     screen: KinConnectionsScreen,

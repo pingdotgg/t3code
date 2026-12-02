@@ -28,7 +28,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Kin decides owner authority with KinAccess, which includes co-owners, never by comparing with the owner's id.",
+        "Avalon Flow decides owner authority with KinAccess, which includes co-owners, never by comparing with the owner's id.",
     },
     schema: [],
   },

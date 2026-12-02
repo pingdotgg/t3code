@@ -46,8 +46,8 @@ export const quietShown = (plan: QuietPlan) =>
         label: "Keep going",
         line:
           plan.ask === 1
-            ? "It keeps working; Kin asks again if it stays quiet for an hour"
-            : "It keeps working; Kin doesn't ask again",
+            ? "It keeps working; Avalon Flow asks again if it stays quiet for an hour"
+            : "It keeps working; Avalon Flow doesn't ask again",
       }
     : { label: "Stop", line: "It stops; what it had done so far stays" };
 
@@ -218,7 +218,10 @@ export const runQuiet = Effect.fn("KinQuietRun.run")(function* (tap: ActionTap, 
     return { title: "Kept going", text: `${lead.name} keeps working on it.` };
   const stop = yield* Effect.serviceOption(KinStop);
   if (Option.isNone(stop))
-    return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    return yield* new KinChatError({
+      reason: "unavailable",
+      message: "Avalon Flow is unavailable.",
+    });
   yield* sql.afterCommit(stop.value.stopAsked(orgId, KinWakeupId.make(plan.wakeupId), personId));
   return stopped;
 });

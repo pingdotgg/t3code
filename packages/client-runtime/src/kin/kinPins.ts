@@ -93,7 +93,7 @@ const figures = new Intl.NumberFormat("en", { maximumFractionDigits: 3 });
 
 export const kinPinView = (pin: KinChatPin, now: Date, names: KinPinZones): KinPinView => {
   if (pin._tag === "gone")
-    return { title: "No longer in Kin", line: null, tone: "muted", opens: null };
+    return { title: "No longer in Avalon Flow", line: null, tone: "muted", opens: null };
   if (pin._tag === "hidden")
     return { title: "A pin you can't open", line: null, tone: "muted", opens: null };
 

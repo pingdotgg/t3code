@@ -498,12 +498,12 @@ const measureLines = Effect.fn("KinWeekly.measureLines")(function* (
     ...(counts.due === 0
       ? []
       : [
-          `Things Kin said it would do: ${counts.due} came due, ${counts.kept} on time, ${counts.late} late, ${counts.missed} missed.`,
+          `Things Avalon Flow said it would do: ${counts.due} came due, ${counts.kept} on time, ${counts.late} late, ${counts.missed} missed.`,
         ]),
   ];
 });
 
-export const WEEK_FIGURES_TITLE = "The week, from Kin's records";
+export const WEEK_FIGURES_TITLE = "The week, from Avalon Flow's records";
 
 /**
  * The week's figures as Kin writes them into the weekly brief's page, one titled section the
@@ -553,7 +553,7 @@ export const weeklyFigures = Effect.fn("KinWeekly.figures")(function* (input: {
     ),
     block("Coming up", week.meetings.comingUp),
     block(
-      "How Kin did",
+      "How Avalon Flow did",
       input.chatId === undefined
         ? []
         : yield* measureLines(input.orgId, input.chatId, input.now).pipe(

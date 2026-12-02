@@ -6,7 +6,7 @@ import * as KinEnabled from "./KinEnabled.ts";
 const refuse = Effect.fn("KinWorkflowDefinitions.refuse")(() =>
   Effect.succeed({
     changed: false,
-    problems: [{ message: "Workflow definitions are disabled on Kin hosts." }],
+    problems: [{ message: "Workflow definitions are disabled on Avalon Flow hosts." }],
   }),
 );
 

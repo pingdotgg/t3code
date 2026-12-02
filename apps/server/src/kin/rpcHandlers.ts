@@ -62,9 +62,9 @@ const refusal = (message: string) =>
   new EnvironmentAuthorizationError({ message, ...authScopeRequiredResponse(AuthKinChatScope) });
 const refused = refusal("Only the owner or a co-owner can do that.");
 const ownerOnly = refusal("Only the owner can do that.");
-const unavailable = refusal("Kin is unavailable.");
+const unavailable = refusal("Avalon Flow is unavailable.");
 // Says nothing of the payload's shape: who may not make the call never gets this far.
-const unreadable = refusal("Kin couldn't read that request.");
+const unreadable = refusal("Avalon Flow couldn't read that request.");
 
 /**
  * The socket's group with Kin's payloads passed through undecoded: the RPC server would turn a

@@ -591,7 +591,7 @@ export type PaymentInput = {
   readonly originKey: string;
 };
 export const CREDIT_NOTE_TAP =
-  "Kin issues and voids a credit note only on the owner's own tap on its page; offer the owner that there.";
+  "Avalon Flow issues and voids a credit note only on the owner's own tap on its page; offer the owner that there.";
 export const CREDIT_NOTE_VOID =
   "A void credit note can't be brought back. Make a new one from the invoice.";
 
@@ -731,7 +731,7 @@ export const takeBackBlocked = Effect.fn("KinRecords.takeBackBlocked")(function*
 export const paidWhileOwed = (key: string, owed: string, paid: string) =>
   `Nothing was changed: ${key} still has ${owed} owed. Put money received to the owner with payment_record; their tap on its card marks it ${paid}.`;
 export const REPAID_IS_THE_OWNERS =
-  "Nothing was changed: an agent doesn't mark an expense repaid. The owner marks it on the mark-repaid card when Kin has matched the bank debit, or on the expense in Money.";
+  "Nothing was changed: an agent doesn't mark an expense repaid. The owner marks it on the mark-repaid card when Avalon Flow has matched the bank debit, or on the expense in Money.";
 /** Whether these fields newly say a partner was paid back. */
 const marksRepaid = (
   before: Parameters<typeof fundingOf>[0],
@@ -783,11 +783,11 @@ const sameTax = (a: FieldValue | null | undefined, b: FieldValue | null | undefi
 const INVOICE_AMOUNT_ON_A_CARD =
   "An issued invoice's amount changes on a card: money_propose invoice_amount.";
 const NUMBERS_ARE_ISSUED =
-  "Kin gives this list's entries their numbers when they are issued, so nothing else sets one. Issue the entry instead; an invoice numbered elsewhere keeps that number in its notes.";
+  "Avalon Flow gives this list's entries their numbers when they are issued, so nothing else sets one. Issue the entry instead; an invoice numbered elsewhere keeps that number in its notes.";
 /** A receipt's payment, invoice and number are Kin's own (`gendocs/receipts.ts` writes them). */
 const RECEIPT_TIES = ["payment", "invoice", "number"];
 const RECEIPT_TIES_ARE_KINS =
-  "Kin writes a receipt's payment, invoice and number itself: make the receipt from its payment, or set an advance against an invoice, instead. Nothing changed.";
+  "Avalon Flow writes a receipt's payment, invoice and number itself: make the receipt from its payment, or set an advance against an invoice, instead. Nothing changed.";
 const actorIdOf = (writer: Writer) =>
   writer.actor._tag === "agent"
     ? writer.actor.agentId
@@ -2611,7 +2611,7 @@ const make = Effect.gen(function* () {
                 WHERE org_id = ${orgId} AND record_id = ${row.recordId} LIMIT 1`).length > 0);
           if (tied)
             return yield* invalid(
-              `${row.key} is a receipt Kin numbered or tied to a payment, so its amount stays what was received. Void it and make a new one instead.`,
+              `${row.key} is a receipt Avalon Flow numbered or tied to a payment, so its amount stays what was received. Void it and make a new one instead.`,
             );
         }
         if (

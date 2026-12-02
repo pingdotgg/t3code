@@ -179,7 +179,7 @@ export const layer = Layer.effect(
       const release = TYPST_RELEASES[`${platform}-${yield* HostProcess.Architecture}`];
       if (release === undefined)
         return yield* unavailable(
-          `Kin has no Typst build for ${platform} on this processor, so it can't make PDFs here.`,
+          `Avalon Flow has no Typst build for ${platform} on this processor, so it can't make PDFs here.`,
         );
       if (yield* installed(release.sha256)) return binary;
       yield* Effect.logInfo("Kin is fetching Typst for documents", { version: TYPST_VERSION });
@@ -206,7 +206,7 @@ export const layer = Layer.effect(
       const sum = yield* sha256(bytes);
       if (sum !== release.sha256)
         return yield* unavailable(
-          "Typst's download didn't match its pinned checksum, so Kin didn't use it.",
+          "Typst's download didn't match its pinned checksum, so Avalon Flow didn't use it.",
         );
       yield* fs.makeDirectory(toolsRoot(baseDir), { recursive: true });
       const scratch = yield* fs.makeTempDirectory({
@@ -225,7 +225,9 @@ export const layer = Layer.effect(
             );
         const problem = tarProblem(yield* list("-tJf"), yield* list("-tvJf"), root);
         if (problem !== undefined)
-          return yield* unavailable(`Typst's archive holds ${problem}, so Kin didn't use it.`);
+          return yield* unavailable(
+            `Typst's archive holds ${problem}, so Avalon Flow didn't use it.`,
+          );
         const unpacked = yield* runner.run({
           command: "tar",
           args: ["-xJf", archive, "-C", scratch, "--no-same-owner", "--no-same-permissions"],
@@ -233,7 +235,7 @@ export const layer = Layer.effect(
         });
         if (unpacked.code !== 0)
           return yield* unavailable(
-            `Kin couldn't unpack Typst: ${unpacked.stderr.trim().slice(0, 200) || "tar failed"}. The host needs tar with xz.`,
+            `Avalon Flow couldn't unpack Typst: ${unpacked.stderr.trim().slice(0, 200) || "tar failed"}. The host needs tar with xz.`,
           );
         // What tar made, looked at before anything in it runs: no links, and within the cap.
         let size = 0;
@@ -247,10 +249,14 @@ export const layer = Layer.effect(
               Effect.orElseSucceed(() => false),
             )
           )
-            return yield* unavailable("Typst's archive unpacked a link, so Kin didn't use it.");
+            return yield* unavailable(
+              "Typst's archive unpacked a link, so Avalon Flow didn't use it.",
+            );
           size += Number((yield* fs.stat(at)).size);
           if (size > MAX_UNPACKED_BYTES)
-            return yield* unavailable("Typst unpacked larger than expected, so Kin didn't use it.");
+            return yield* unavailable(
+              "Typst unpacked larger than expected, so Avalon Flow didn't use it.",
+            );
         }
         const unpackedBinary = path.join(scratch, `typst-${release.target}`, "typst");
         const info = yield* fs.stat(unpackedBinary);
@@ -262,7 +268,7 @@ export const layer = Layer.effect(
           timeout: "30 seconds",
         });
         if (!version.stdout.includes(TYPST_VERSION))
-          return yield* unavailable("The Typst Kin fetched doesn't run on this host.");
+          return yield* unavailable("The Typst Avalon Flow fetched doesn't run on this host.");
         yield* fs.remove(directory!, { recursive: true, force: true });
         yield* fs.rename(path.dirname(unpackedBinary), directory!);
         yield* fs.writeFileString(
@@ -285,7 +291,7 @@ export const layer = Layer.effect(
             Effect.andThen(
               Effect.fail(
                 unavailable(
-                  "Kin couldn't fetch Typst, which it renders documents with. Try again in a minute.",
+                  "Avalon Flow couldn't fetch Typst, which it renders documents with. Try again in a minute.",
                 ),
               ),
             ),

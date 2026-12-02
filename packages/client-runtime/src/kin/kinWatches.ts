@@ -66,7 +66,7 @@ export function kinWatchAbout(watch: Pick<KinWatchLine, "kind" | "about">): stri
 }
 
 const stoppedBy = (by: KinWatchActor | null) =>
-  by === null || by.you ? "You" : (by.name ?? (by.kind === "code" ? "Kin" : "Someone"));
+  by === null || by.you ? "You" : (by.name ?? (by.kind === "code" ? "Avalon Flow" : "Someone"));
 
 /** The buttons a watch line offers, in order. */
 export type KinWatchAction = "look" | "stop" | "again";
@@ -91,20 +91,20 @@ export function kinWatchLine(
       return null;
     const text =
       watch.state === "closed"
-        ? `Kin stopped watching: ${watch.closedHow ?? "it no longer applies"}`
-        : `${stoppedBy(watch.closedBy)} stopped Kin watching this`;
+        ? `Avalon Flow stopped watching: ${watch.closedHow ?? "it no longer applies"}`
+        : `${stoppedBy(watch.closedBy)} stopped Avalon Flow watching this`;
     return { text, actions: ["again"] };
   }
-  if (watch.looking) return { text: "Kin is looking now", actions: ["stop"] };
+  if (watch.looking) return { text: "Avalon Flow is looking now", actions: ["stop"] };
   if (watch.aside !== null)
     return {
       text:
         watch.aside.until === null
-          ? "Kin will look again after the hold is lifted"
-          : `Kin will look again after the hold ends on ${formatKinWhen(ms(watch.aside.until), "date", { zone: zoneOf(words), locale: words.locale })}`,
+          ? "Avalon Flow will look again after the hold is lifted"
+          : `Avalon Flow will look again after the hold ends on ${formatKinWhen(ms(watch.aside.until), "date", { zone: zoneOf(words), locale: words.locale })}`,
       actions: ["stop"],
     };
-  const about = `Kin is ${kinWatchAbout(watch)}`;
+  const about = `Avalon Flow is ${kinWatchAbout(watch)}`;
   const next = watch.nextLookAt === null ? "" : ` · next look about ${time(watch.nextLookAt)}`;
   const actions: ReadonlyArray<KinWatchAction> = ["look", "stop"];
   switch (watch.lastOutcome) {
@@ -135,8 +135,9 @@ export function kinWatchLine(
   }
 }
 
-export const KIN_WATCH_LOG_TITLE = "What Kin checked";
-export const KIN_WATCH_LOG_INTRO = "Kin checks unfinished work every 45 minutes, day and night.";
+export const KIN_WATCH_LOG_TITLE = "What Avalon Flow checked";
+export const KIN_WATCH_LOG_INTRO =
+  "Avalon Flow checks unfinished work every 45 minutes, day and night.";
 
 /** The line's buttons, the log's paging, and what a failed tap or read says. */
 export const KIN_WATCH_COPY = {
@@ -144,16 +145,16 @@ export const KIN_WATCH_COPY = {
   stop: "Stop watching",
   again: "Watch again",
   failed: {
-    look: "Couldn't ask Kin to look.",
+    look: "Couldn't ask Avalon Flow to look.",
     stop: "Couldn't stop watching.",
     again: "Couldn't start watching again.",
   },
   earlier: "Earlier",
   /** Under the last earlier day the host has. */
   noEarlier: "Nothing earlier.",
-  unreadable: "Couldn't load what Kin checked.",
+  unreadable: "Couldn't load what Avalon Flow checked.",
   /** Over a list kept from an earlier answer, while Kin's computer doesn't answer. */
-  noAnswer: (time: string) => `Kin's computer didn't answer. This list is from ${time}.`,
+  noAnswer: (time: string) => `Avalon Flow's computer didn't answer. This list is from ${time}.`,
 } as const;
 
 /** Whether a log row was a look that waited on the Daily limit, and from when. */
@@ -210,7 +211,7 @@ export function kinWatchLogDaySummary(rows: ReadonlyArray<KinWatchLogRow>): {
     else if (row.look.did === "nothing_new") nothing += 1;
     else did += 1;
   const parts = [
-    did === 0 ? null : did === 1 ? "1 thing Kin did" : `${did} things Kin did`,
+    did === 0 ? null : did === 1 ? "1 thing Avalon Flow did" : `${did} things Avalon Flow did`,
     nothing === 0
       ? null
       : nothing === 1
@@ -292,7 +293,7 @@ export function kinWatchLogLines(
 /** The log's line where the Daily limit stopped the checks that need a model. */
 export function kinWatchLimitLine(at: number, words: KinWatchWords = {}): string {
   const time = formatKinWhen(at, "time", { zone: zoneOf(words), locale: words.locale });
-  return `From ${time} Kin only did the checks that need no model: today's daily limit was reached.`;
+  return `From ${time} Avalon Flow only did the checks that need no model: today's daily limit was reached.`;
 }
 
 /** Today's line before any look; "nothing" only when no watch and no follow-up is shown either. */
@@ -305,8 +306,8 @@ export function kinWatchEmptyLine(
     log.rows.length === 0 && log.watching === 0 && log.earlier === null && viewer.followUps === 0;
   if (!none) return kinWatchNothingToday(log.nextLookAt, words);
   return viewer.ownerLevel
-    ? "Kin isn't checking anything yet. Follow-ups an agent promises show here too."
-    : "Kin isn't checking anything of yours yet. Follow-ups an agent promises show here too.";
+    ? "Avalon Flow isn't checking anything yet. Follow-ups an agent promises show here too."
+    : "Avalon Flow isn't checking anything of yours yet. Follow-ups an agent promises show here too.";
 }
 
 export const KIN_FOLLOW_UP_COPY = {
@@ -352,7 +353,7 @@ export function kinFollowUpView(
     itemId: followUp.itemId,
     title: followUp.title.trim() === "" ? KIN_FOLLOW_UP_COPY.hidden : followUp.title,
     lines: [
-      `${when} ${followUp.agent?.name ?? "Kin"} ${KIN_FOLLOW_UP_ON_DUE[followUp.onDue]}.`,
+      `${when} ${followUp.agent?.name ?? "Avalon Flow"} ${KIN_FOLLOW_UP_ON_DUE[followUp.onDue]}.`,
       ...(asked === null ? [] : [asked]),
     ],
     stop: reader.ownerLevel || mine,

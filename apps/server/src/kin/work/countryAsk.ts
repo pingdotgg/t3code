@@ -37,7 +37,10 @@ import { COUNTRY_CURRENCIES, countryCurrency } from "./countryCurrency.ts";
 import { theOwner } from "./ownerWork.ts";
 import { iso, workFailure } from "./recordRows.ts";
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow record not found.",
+});
 const decodeState = Schema.decodeUnknownEffect(KinCountryCardState);
 const countryNames = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
 const clientMessageId = (round: 1 | 2, personId: string) => `kin-country-ask:${round}:${personId}`;

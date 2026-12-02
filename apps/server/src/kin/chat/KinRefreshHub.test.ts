@@ -444,7 +444,10 @@ describe("KinRefreshHub", () => {
   it.effect("a member whose own connections read fails hears nothing of anyone's change", () => {
     let readFails = false;
     let mailbox: KinMyMailbox["mailbox"] = null;
-    const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    const unavailable = new KinChatError({
+      reason: "unavailable",
+      message: "Avalon Flow is unavailable.",
+    });
     const connections = Layer.mock(KinConnections)({
       mine: (_people, { orgId }) =>
         Effect.suspend(() =>

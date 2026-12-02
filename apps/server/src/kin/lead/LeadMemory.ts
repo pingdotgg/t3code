@@ -304,7 +304,8 @@ const denied = () =>
   new KinChatError({ reason: "not_allowed", message: "Agent operation is not allowed." });
 /** A request the lead can fix: the message says what to change. */
 const invalid = (message: string) => new KinChatError({ reason: "not_allowed", message });
-const missing = () => new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const missing = () =>
+  new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 const SECRET_REFUSAL =
   "That holds an actual password, key or token, which is never saved. Save where it is kept instead.";
 // The one refusal for anything a shared turn may not save, so it never tells what it can't see.
@@ -355,7 +356,7 @@ const WRITE_REFUSALS: Readonly<Record<string, string>> = {
   "Supersession requires the same source and kind":
     "Not saved: the item it would replace is closed, of another kind or came from somewhere else, so that item still stands. Update it instead, or save this as a new item; then your reply says the old one still stands beside it.",
 };
-const UNAVAILABLE = "Kin memory is unavailable.";
+const UNAVAILABLE = "Avalon Flow memory is unavailable.";
 const WRITE_UNAVAILABLE =
   "Not saved: Kin memory is unavailable right now, and nothing retries this on its own. Your reply opens by saying it isn't saved because memory isn't working just now; never say it is noted, kept or kept in mind, or that you will save it later, unless you set a reminder to try again.";
 const WRITE_DENIED =

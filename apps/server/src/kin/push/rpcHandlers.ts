@@ -15,7 +15,7 @@ import { KinPushSender } from "./KinPushSender.ts";
 
 const group = RpcGroup.make(...KinPushRpcs);
 const disabled = Effect.fail(
-  new KinPushError({ reason: "disabled", message: "Kin is not running on this host." }),
+  new KinPushError({ reason: "disabled", message: "Avalon Flow is not running on this host." }),
 );
 
 export const makeKinPushHandlers = Effect.fn("makeKinPushHandlers")(function* (

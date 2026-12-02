@@ -739,7 +739,7 @@ it.live(
         for (const [quote, sourceEventId, refusal] of [
           ["The demo client prefers PDF reports", "fixture-event", "isn't in the message"],
           ["Invented teammate note", "fixture-event", "isn't in the message"],
-          ["Invented teammate note", "member-event", "Kin record not found."],
+          ["Invented teammate note", "member-event", "Avalon Flow record not found."],
         ] as const)
           assert.include(yield* refusedQuote({ ...input, quote, sourceEventId }), refusal);
         const quoted = { ...input, quote: "The demo client wants every report as a PDF" };

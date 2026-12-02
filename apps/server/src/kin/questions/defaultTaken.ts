@@ -512,7 +512,7 @@ const tellReopened = Effect.fn("KinDefaultTaken.tellReopened")(function* (
     orgId,
     personId: KinPersonId.make(row.ownerId),
     agentId: KinAgentId.make(undo.agentId),
-    body: `${row.key} ${row.title} is open again: ${person?.name ?? "someone"} undid a default Kin had taken.`,
+    body: `${row.key} ${row.title} is open again: ${person?.name ?? "someone"} undid a default Avalon Flow had taken.`,
     key: NodeCrypto.createHash("sha256")
       .update(`${orgId}\0${undo.questionId}\0reopened`)
       .digest("hex")
@@ -577,7 +577,7 @@ export const runTaken = Effect.fn("KinDefaultTaken.run")(function* (
   if (plan.kind === "keep_default")
     return { title: "Kept", text: `${quoted(plan.label, 60)} stands.` };
   if (row.rev !== plan.rev) return undone(`${it ?? "It"} changed since`);
-  if (patch === undefined) return undone(`Kin can't put ${it ?? "it"} back on its own`);
+  if (patch === undefined) return undone(`Avalon Flow can't put ${it ?? "it"} back on its own`);
   const writer: Writer = mayChange
     ? {
         actor: { _tag: "person", personId },

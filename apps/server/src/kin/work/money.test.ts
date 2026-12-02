@@ -724,7 +724,7 @@ describe("lists through the tools", () => {
       for (const [input, message] of [
         [
           bookings,
-          "Kin reminds and warns only for a list shown as a section: pass section true as well.",
+          "Avalon Flow reminds and warns only for a list shown as a section: pass section true as well.",
         ],
         [
           { ...bookings, dock: true },
@@ -736,7 +736,7 @@ describe("lists through the tools", () => {
         ],
         [
           { sourceEventId: asked, template: "expenses" as const, section: true },
-          "Expenses has its place in Kin already, so it can't be a section of its own.",
+          "Expenses has its place in Avalon Flow already, so it can't be a section of its own.",
         ],
       ] as const)
         assert.include(yield* Effect.flip(LeadMoney.define(scope, input)), { message });
@@ -798,7 +798,7 @@ describe("lists through the tools", () => {
         "Counted (yes or no)",
         "Format (one of: In person, Online)",
         "Bookings will show as a section of its own, and in the phone's dock.",
-        "Kin will remind whoever holds an entry on its Booked for day.",
+        "Avalon Flow will remind whoever holds an entry on its Booked for day.",
       ]);
       assert.deepStrictEqual(yield* listSections, []);
       const yes = yield* turn(2, "Yes");
@@ -840,7 +840,7 @@ describe("lists through the tools", () => {
       for (const [input, message] of [
         [
           { check },
-          "Kin reminds and warns only for a list shown as a section: pass section true as well.",
+          "Avalon Flow reminds and warns only for a list shown as a section: pass section true as well.",
         ],
         [
           { check: { field: "Shelf", below: 3 }, section: true },
@@ -865,7 +865,7 @@ describe("lists through the tools", () => {
       });
       assert.includeMembers(yield* detail(change.proposal!), [
         "Stock will show as a section of its own.",
-        "Kin will warn about each entry whose On hand is below Reorder point.",
+        "Avalon Flow will warn about each entry whose On hand is below Reorder point.",
       ]);
       assert.isUndefined((yield* listDef(orgId, "stock"))?.check);
       const sure = yield* turn(6, "Yes");
@@ -885,7 +885,10 @@ describe("lists through the tools", () => {
         list: "stock",
         check: null,
       });
-      assert.include(yield* detail(unwatch.proposal!), "Kin will stop warning about its entries.");
+      assert.include(
+        yield* detail(unwatch.proposal!),
+        "Avalon Flow will stop warning about its entries.",
+      );
       const fine = yield* turn(8, "Yes");
       yield* LeadMoney.define(scope, { sourceEventId: fine, proposal: unwatch.proposal! });
       assert.isUndefined((yield* listDef(orgId, "stock"))?.check);
@@ -915,7 +918,7 @@ describe("lists through the tools", () => {
       });
       assert.include(
         yield* detail(proposed.proposal!),
-        "Kin will remind whoever holds an entry on its Booking date day.",
+        "Avalon Flow will remind whoever holds an entry on its Booking date day.",
       );
       const yes = yield* turn(2, "Yes");
       yield* LeadMoney.define(scope, { sourceEventId: yes, proposal: proposed.proposal! });
@@ -950,7 +953,7 @@ describe("lists through the tools", () => {
       });
       assert.include(
         yield* detail(unwatch.proposal!),
-        "Kin will stop reminding on its entries' date.",
+        "Avalon Flow will stop reminding on its entries' date.",
       );
       const sure = yield* turn(5, "Yes");
       yield* LeadMoney.define(scope, { sourceEventId: sure, proposal: unwatch.proposal! });
@@ -965,7 +968,7 @@ describe("lists through the tools", () => {
         remindOn: "due",
       });
       assert.deepStrictEqual(yield* detail(due.proposal!), [
-        "Kin will remind whoever holds an entry on its due day.",
+        "Avalon Flow will remind whoever holds an entry on its due day.",
       ]);
 
       // A new entry has no prior delivery in the pulse ledger.
@@ -1044,7 +1047,7 @@ describe("lists through the tools", () => {
         {
           reason: "invalid_state",
           message:
-            "Kin reminds and warns only for a list shown as a section: pass section true as well.",
+            "Avalon Flow reminds and warns only for a list shown as a section: pass section true as well.",
         },
       );
 
@@ -2338,7 +2341,7 @@ describe("invoices", () => {
           ),
         );
       const warning =
-        "No bank statement or alert shows this money yet. This rests on what Kin was told.";
+        "No bank statement or alert shows this money yet. This rests on what Avalon Flow was told.";
       const sentence =
         "The card tells the owner that no bank statement or alert shows this money yet.";
       const exact = yield* claim("40,000");
@@ -2425,7 +2428,7 @@ describe("invoices", () => {
         `Invoice: ${String((yield* LeadWork.get(scope, { key: "INV-1" })).fields?.number)}, Invented October retainer`,
         "Already received on it: ₹0.00 of ₹1,00,000.00",
         "Still owed after: ₹60,000.00",
-        "No bank statement or alert shows this money yet. This rests on what Kin was told.",
+        "No bank statement or alert shows this money yet. This rests on what Avalon Flow was told.",
         "Agent's note: Invented Acme said it paid.",
       ]);
       assert.include(
@@ -6403,7 +6406,7 @@ describe("the company profile", () => {
         const invalid = yield* answerCountryCard([meera], choose("XX")).pipe(Effect.flip);
         assert.strictEqual(
           invalid.message,
-          "Country: XX isn't a country Kin knows. Write its two-letter code, like GB, US or IN.",
+          "Country: XX isn't a country Avalon Flow knows. Write its two-letter code, like GB, US or IN.",
         );
         assert.deepStrictEqual(yield* cards, open);
         yield* OwnerMoney.setCompanyProfile([rhea], {
@@ -6740,7 +6743,7 @@ describe("the company profile", () => {
       const unknown = OwnerMoney.setCompanyProfile(people, { orgId, rev: 0, country: "XX" });
       assert.strictEqual(
         (yield* Effect.flip(unknown)).message,
-        "Country: XX isn't a country Kin knows. Write its two-letter code, like GB, US or IN.",
+        "Country: XX isn't a country Avalon Flow knows. Write its two-letter code, like GB, US or IN.",
       );
       assert.isTrue(yield* countryNeeded(orgId));
       // Japan has no row of its own in Kin's regions: its yen, a calendar year and no tax.
@@ -7991,7 +7994,7 @@ describe("money answers", () => {
           partnerPersonId: KinPersonId.make("meera"),
           values: [inr(6_000)],
           ...shared,
-          source: "recorded in Kin",
+          source: "recorded in Avalon Flow",
           line: "2 expenses paid personally, since 2 Oct",
           behind: {
             _tag: "entries",
@@ -8011,7 +8014,7 @@ describe("money answers", () => {
           partnerPersonId: KinPersonId.make("zoya"),
           values: [inr(-3_000)],
           ...shared,
-          source: "recorded in Kin",
+          source: "recorded in Avalon Flow",
           line: "holds ₹3,000.00: a refund received personally",
           behind: {
             _tag: "entries",
@@ -8134,7 +8137,7 @@ describe("money answers", () => {
           asOf: null,
           basis: "bank",
           source: "bank",
-          line: "No total: Kin can't tell whether HDFC Bank ••4821 is an account a statement already has",
+          line: "No total: Avalon Flow can't tell whether HDFC Bank ••4821 is an account a statement already has",
           parts: [
             { label: "HDFC Bank Account", values: [inr(10_000)] },
             { label: "HDFC Bank ••4821", values: [inr(12_000)] },
@@ -9071,7 +9074,7 @@ describe("money answers", () => {
         );
         assert.strictEqual(
           KinRecords.REPAID_IS_THE_OWNERS,
-          "Nothing was changed: an agent doesn't mark an expense repaid. The owner marks it on the mark-repaid card when Kin has matched the bank debit, or on the expense in Money.",
+          "Nothing was changed: an agent doesn't mark an expense repaid. The owner marks it on the mark-repaid card when Avalon Flow has matched the bank debit, or on the expense in Money.",
         );
 
         // After the turn reads a statement: nothing changes, and a new one waits to be kept.

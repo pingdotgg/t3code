@@ -772,7 +772,7 @@ describe("kin_picture", () => {
           });
         assert.include(yield* Effect.flip(point(1)), {
           reason: "not_found",
-          message: "Kin record not found.",
+          message: "Avalon Flow record not found.",
         });
         assert.deepStrictEqual(
           (yield* point(2)).refs?.map((ref) => [ref.key, ref.version, ref.title]),

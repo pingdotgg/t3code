@@ -1174,7 +1174,7 @@ it.effect(
         failureOf(yield* sendFloor({ ...post, replyTo: KinMessageId.make("foreign-message") })),
         {
           reason: "not_found",
-          message: "Kin record not found.",
+          message: "Avalon Flow record not found.",
         },
       );
       for (const corrupt of [
@@ -1356,7 +1356,7 @@ it.effect(
             floorGrant: foreignGrant.token,
           }),
         ),
-        { reason: "not_found", message: "Kin record not found." },
+        { reason: "not_found", message: "Avalon Flow record not found." },
       );
       yield* sql`UPDATE kin_floor_grants SET agent_id = ${agentId}, chat_id = ${chat.chatId} WHERE org_id = ${person.orgId} AND token = ${fresh.token}`;
       assert.isFalse((yield* sendFloor({ ...post, floorGrant: fresh.token }))._tag === "Failure");

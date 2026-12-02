@@ -7,8 +7,11 @@ describe("kinRecommendationProblem", () => {
   it.each([
     [
       "the host's reason when Kin may already suggest it",
-      new KinChatError({ reason: "invalid_state", message: "Kin may already suggest this again." }),
-      "Kin may already suggest this again.",
+      new KinChatError({
+        reason: "invalid_state",
+        message: "Avalon Flow may already suggest this again.",
+      }),
+      "Avalon Flow may already suggest this again.",
     ],
     [
       "gone when the row isn't there",

@@ -434,7 +434,10 @@ describe("a list by its definition", () => {
         check: { field: "onHand", below: "reorder" },
         remindOn: "bookedFor",
       }),
-    ).toEqual(["Kin warns when On hand is below Reorder point", "Kin reminds on Booked for"]);
+    ).toEqual([
+      "Avalon Flow warns when On hand is below Reorder point",
+      "Avalon Flow reminds on Booked for",
+    ]);
     expect(
       kinListWatches({
         fields,
@@ -442,7 +445,10 @@ describe("a list by its definition", () => {
         remindOn: "date",
         dateLabel: "Booking date" as never,
       }),
-    ).toEqual(["Kin warns when On hand is above 500", "Kin reminds on Booking date"]);
+    ).toEqual([
+      "Avalon Flow warns when On hand is above 500",
+      "Avalon Flow reminds on Booking date",
+    ]);
     // An older host sends neither: nothing is watched as far as this screen can say.
     expect(kinListWatches({ fields })).toEqual([]);
 

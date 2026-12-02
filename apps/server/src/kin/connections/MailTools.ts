@@ -58,7 +58,7 @@ export const vendorAnswer = Effect.fn("KinMail.answer")(function* (
   if (response.status === 429)
     return yield* failure(
       "unreachable",
-      `${name} says Kin is asking too often (429); ${tryAgain(response.headers["retry-after"])}.`,
+      `${name} says Avalon Flow is asking too often (429); ${tryAgain(response.headers["retry-after"])}.`,
     );
   if (response.status === 202 || response.status === 204) return undefined;
   if (response.status !== 200 && response.status !== 201)
@@ -79,15 +79,17 @@ export const vendorAnswer = Effect.fn("KinMail.answer")(function* (
       },
     );
     return yield* decodeJson(Buffer.concat(chunks.chunks, chunks.bytes).toString("utf8")).pipe(
-      Effect.mapError(() => failure("protocol", `${name} sent an answer Kin couldn't read.`)),
+      Effect.mapError(() =>
+        failure("protocol", `${name} sent an answer Avalon Flow couldn't read.`),
+      ),
     );
   }
   return (yield* response.json.pipe(
-    Effect.mapError(() => failure("protocol", `${name} sent an answer Kin couldn't read.`)),
+    Effect.mapError(() => failure("protocol", `${name} sent an answer Avalon Flow couldn't read.`)),
   )) as unknown;
 });
 export const unreached = (vendor: Pick<MailVendor, "name">) =>
-  failure("unreachable", `Kin couldn't reach ${vendor.name}.`);
+  failure("unreachable", `Avalon Flow couldn't reach ${vendor.name}.`);
 /** Whether a call failed because the vendor answered this status. */
 export const answeredWith = (error: KinGatewayError, status: number) =>
   error.message.includes(`(${status})`) || error.message.includes(`(HTTP ${status})`);
@@ -139,12 +141,12 @@ export const attachmentBytes = Effect.fn("KinMail.attachmentBytes")(function* (
     encoded.length % 4 === 1 ||
     !(encoding === "base64" ? /^[A-Za-z0-9+/]*={0,2}$/ : /^[A-Za-z0-9_-]*={0,2}$/).test(encoded)
   )
-    return yield* failure("protocol", "Kin couldn't read that mail attachment.");
+    return yield* failure("protocol", "Avalon Flow couldn't read that mail attachment.");
   const size = Math.floor((encoded.replace(/=+$/, "").length * 3) / 4);
   const problem = checkMailFile({ ...file, bytes: size });
   if (problem !== undefined) return yield* problem;
   if (file.bytes !== null && size !== file.bytes)
-    return yield* failure("protocol", "Kin couldn't read that mail attachment.");
+    return yield* failure("protocol", "Avalon Flow couldn't read that mail attachment.");
   return Buffer.from(encoded, encoding);
 });
 export const mailDate = (date: string | null, fallback: number | null = null) => {
@@ -573,7 +575,7 @@ const replyTarget = Effect.fn("KinMail.replyTarget")(function* (
     ? last.to
     : [last.replyTo[0] ?? last.fromAddress].flatMap((one) => one ?? []);
   if (to.length === 0)
-    return yield* failure("protocol", "Kin couldn't tell who to reply to in that thread.");
+    return yield* failure("protocol", "Avalon Flow couldn't tell who to reply to in that thread.");
   const subject = messages[0]!.subject.replace(LINE_BREAK, " ").trim();
   const references = [last.references, last.messageId].filter((one) => one !== null);
   const who = (last.from ?? "").replace(/[\r\n]+/g, " ").trim();

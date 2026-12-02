@@ -55,28 +55,28 @@ describe("the watch line", () => {
       "open, nothing new",
       {},
       now,
-      "Kin is watching for the payment · looked 14:10, nothing new · next look about 14:55",
+      "Avalon Flow is watching for the payment · looked 14:10, nothing new · next look about 14:55",
       ["look", "stop"],
     ],
     [
       "looked on another day",
       { lookedAt: at("23:40", "2026-11-23"), nextLookAt: at("09:10", "2026-11-26") },
       now,
-      "Kin is watching for the payment · looked Mon 23:40, nothing new · next look about Thu 09:10",
+      "Avalon Flow is watching for the payment · looked Mon 23:40, nothing new · next look about Thu 09:10",
       ["look", "stop"],
     ],
     [
       "never looked yet",
       { lookedAt: null, lastOutcome: null, lastLine: null },
       now,
-      "Kin is watching for the payment · next look about 14:55",
+      "Avalon Flow is watching for the payment · next look about 14:55",
       ["look", "stop"],
     ],
     [
       "a code problem",
       { kind: "task_out", lastOutcome: "problem", lastLine: "the work failed" },
       now,
-      "Kin is watching this work · 14:10: the work failed · next look about 14:55",
+      "Avalon Flow is watching this work · 14:10: the work failed · next look about 14:55",
       ["look", "stop"],
     ],
     [
@@ -86,29 +86,29 @@ describe("the watch line", () => {
         lastLine: "no mail account that gets bank alerts is connected",
       },
       now,
-      "Kin is watching for the payment · can't check yet: no mail account that gets bank alerts is connected",
+      "Avalon Flow is watching for the payment · can't check yet: no mail account that gets bank alerts is connected",
       ["look", "stop"],
     ],
     [
       "the daily limit",
       { lastOutcome: "skipped_limit" },
       now,
-      "Kin is watching for the payment · next look after today's daily limit resets",
+      "Avalon Flow is watching for the payment · next look after today's daily limit resets",
       ["look", "stop"],
     ],
-    ["looking", { looking: true }, now, "Kin is looking now", ["stop"]],
+    ["looking", { looking: true }, now, "Avalon Flow is looking now", ["stop"]],
     [
       "set aside to a day",
       { aside: { until: at("00:00", "2026-12-04") } },
       now,
-      "Kin will look again after the hold ends on 4 Dec",
+      "Avalon Flow will look again after the hold ends on 4 Dec",
       ["stop"],
     ],
     [
       "set aside until lifted",
       { aside: { until: null } },
       now,
-      "Kin will look again after the hold is lifted",
+      "Avalon Flow will look again after the hold is lifted",
       ["stop"],
     ],
     [
@@ -120,7 +120,7 @@ describe("the watch line", () => {
         closedBy: { kind: "code", name: null, you: false },
       },
       now,
-      "Kin stopped watching: INV-11 was paid on 25 Nov",
+      "Avalon Flow stopped watching: INV-11 was paid on 25 Nov",
       ["again"],
     ],
     [
@@ -131,7 +131,7 @@ describe("the watch line", () => {
         closedBy: { kind: "person", name: "Rhea", you: true },
       },
       now,
-      "You stopped Kin watching this",
+      "You stopped Avalon Flow watching this",
       ["again"],
     ],
     [
@@ -142,7 +142,7 @@ describe("the watch line", () => {
         closedBy: { kind: "person", name: "Arjun", you: false },
       },
       now,
-      "Arjun stopped Kin watching this",
+      "Arjun stopped Avalon Flow watching this",
       ["again"],
     ],
     [
@@ -265,11 +265,11 @@ describe("the log", () => {
 
   it("says the limit, and each empty state", () => {
     expect([KIN_WATCH_LOG_TITLE, KIN_WATCH_LOG_INTRO]).toEqual([
-      "What Kin checked",
-      "Kin checks unfinished work every 45 minutes, day and night.",
+      "What Avalon Flow checked",
+      "Avalon Flow checks unfinished work every 45 minutes, day and night.",
     ]);
     expect(kinWatchLimitLine(Date.parse(at("18:20")), words)).toBe(
-      "From 18:20 Kin only did the checks that need no model: today's daily limit was reached.",
+      "From 18:20 Avalon Flow only did the checks that need no model: today's daily limit was reached.",
     );
     const waited = (time: string) =>
       ({ _tag: "look", look: look(time, { outcome: "skipped_limit" }) }) as const;
@@ -279,10 +279,10 @@ describe("the log", () => {
     expect(kinWatchLimitFrom([{ _tag: "look", look: look("18:50") }])).toBeNull();
     const empty = { rows: [], earlier: null, nextLookAt: null, watching: 0 };
     expect(kinWatchEmptyLine(empty, { ownerLevel: true, followUps: 0 })).toBe(
-      "Kin isn't checking anything yet. Follow-ups an agent promises show here too.",
+      "Avalon Flow isn't checking anything yet. Follow-ups an agent promises show here too.",
     );
     expect(kinWatchEmptyLine(empty, { ownerLevel: false, followUps: 0 })).toBe(
-      "Kin isn't checking anything of yours yet. Follow-ups an agent promises show here too.",
+      "Avalon Flow isn't checking anything of yours yet. Follow-ups an agent promises show here too.",
     );
     expect(kinWatchEmptyLine(empty, { ownerLevel: false, followUps: 1 })).toBe(
       "No checks yet today.",
@@ -306,7 +306,7 @@ describe("the log", () => {
         { _tag: "folded", folded },
         { _tag: "look", look: look("09:00") },
       ]),
-    ).toEqual({ line: "2 things Kin did · 31 checks, nothing new", quiet: false });
+    ).toEqual({ line: "2 things Avalon Flow did · 31 checks, nothing new", quiet: false });
     expect(kinWatchLogDaySummary([{ _tag: "folded", folded }])).toEqual({
       line: "30 checks, nothing new",
       quiet: true,
@@ -380,7 +380,7 @@ describe("a follow-up", () => {
     ).toMatchObject({
       title: "A follow-up you can't see the details of",
       lines: [
-        "Waiting for Money to be switched back on. Kin will chase it.",
+        "Waiting for Money to be switched back on. Avalon Flow will chase it.",
         "Asked by someone who has left.",
       ],
     });

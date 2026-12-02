@@ -643,7 +643,7 @@ export const bankFiguresShown = (
           asOf: null,
           basis: "bank" as const,
           source: "bank",
-          line: `No total: Kin can't tell whether ${figures.unsure.join(" or ")} is an account a statement already has`,
+          line: `No total: Avalon Flow can't tell whether ${figures.unsure.join(" or ")} is an account a statement already has`,
           parts: figures.withheld.map((one) => ({ label: one.label, values: values(one.minor) })),
           ...list,
           tone: "look" as const,
@@ -675,11 +675,11 @@ export const bankFiguresShown = (
         : [
             {
               name: "cash.moved_since",
-              label: `Recorded in Kin since ${since}`,
+              label: `Recorded in Avalon Flow since ${since}`,
               values: values(moved.received - moved.spent),
               asOf: iso(cash.asOf),
               basis: "recorded" as const,
-              source: "recorded in Kin",
+              source: "recorded in Avalon Flow",
               parts: movedParts,
               behind: entriesBehind(moved.entries),
             },
@@ -693,7 +693,7 @@ export const bankFiguresShown = (
               values: values(estimate),
               asOf: iso(cash.asOf),
               basis: "estimate" as const,
-              line: `The bank balance plus what Kin recorded since ${since}`,
+              line: `The bank balance plus what Avalon Flow recorded since ${since}`,
               parts: [{ label, values: values(balance.minor) }, ...movedParts],
               tone: "look" as const,
             },
@@ -740,7 +740,7 @@ export const partnerFiguresShown = (
           values,
           asOf: iso(asOf),
           basis: "recorded" as const,
-          source: "recorded in Kin",
+          source: "recorded in Avalon Flow",
           line,
           behind: entriesBehind(
             entries.map((one) => ({

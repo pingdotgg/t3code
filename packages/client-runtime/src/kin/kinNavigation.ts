@@ -149,7 +149,7 @@ export const KIN_SETTINGS_PAGE_TITLES: Readonly<Record<KinSettingsPage, string>>
   memory: "Memory",
   rules: KIN_RULES_COPY.title,
   company: "Company details",
-  host: "Kin's computer",
+  host: "Avalon Flow's computer",
   recommendations: "Recommendations",
 };
 
@@ -276,16 +276,16 @@ export function kinPhoneSettingsRows(input: {
 
 /** Where the phone says what moved off it, written once so web and phone can both show it. */
 export const KIN_SET_UP_ON_COMPUTER = {
-  line: "Connections, memory, the daily limit, brand and templates, and an agent's character and model are set up in Kin on your computer.",
+  line: "Connections, memory, the daily limit, brand and templates, and an agent's character and model are set up in Avalon Flow on your computer.",
   agents:
-    "The model new agents start on, and agents on other providers, are set up in Kin on your computer.",
+    "The model new agents start on, and agents on other providers, are set up in Avalon Flow on your computer.",
   checkInAdd:
-    "New check-ins, what one is for, and removing one are set up in Kin on your computer.",
-  githubApp: "Kin's GitHub App is created in Kin on your computer.",
+    "New check-ins, what one is for, and removing one are set up in Avalon Flow on your computer.",
+  githubApp: "The GitHub App is created in Avalon Flow on your computer.",
 } as const;
 
 /** The phone's Notifications row opens the system's page for Kin; the row says so first. */
-export const KIN_NOTIFICATIONS_OPENS = "Opens Kin's page in your phone's Settings.";
+export const KIN_NOTIFICATIONS_OPENS = "Opens Avalon Flow's page in your phone's Settings.";
 
 /** Who is in the Team room, said plainly on its details page; the company chat holds everyone. */
 export const KIN_TEAM_ROOM_TEAMMATES = {

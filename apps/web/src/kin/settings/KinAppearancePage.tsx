@@ -17,7 +17,7 @@ const APPEARANCE_MODES: ReadonlyArray<{
 export function KinAppearancePage() {
   const { appearanceMode, setAppearanceMode } = useTheme();
   return (
-    <KinSettingsPage purpose="How Kin looks on this browser. Your other devices keep their own.">
+    <KinSettingsPage purpose="How Avalon Flow looks on this browser. Your other devices keep their own.">
       <KinSettingsSection>
         <KinSettingsRow
           title="Theme"

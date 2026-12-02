@@ -547,7 +547,7 @@ const runRead = Effect.fnUntraced(function* (lead: Lead, input: typeof ReadInput
           yield* notePasswordCard(
             lead.orgId,
             widgetId,
-            "Kin stopped trying passwords from the chat for this file for now. Type it here; it still opens.",
+            "Avalon Flow stopped trying passwords from the chat for this file for now. Type it here; it still opens.",
           );
       }),
     );

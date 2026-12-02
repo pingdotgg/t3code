@@ -208,7 +208,7 @@ export const refusedChoice = Effect.fn("KinCardAnswers.refused")(function* (
         Effect.mapError((cause) =>
           isChatError(cause)
             ? cause
-            : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+            : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
         ),
       ),
   );
@@ -368,7 +368,7 @@ const saveDecision = Effect.fn("KinCardAnswers.saveDecision")(function* (
   const decision =
     card === undefined || sections === undefined
       ? card
-      : { ...card, title: "How Kin is set up for the company", body: sections };
+      : { ...card, title: "How Avalon Flow is set up for the company", body: sections };
   if (decision !== undefined)
     yield* sql.afterCommit(afterTap(memory.value.recordDecision(input.orgId, decision), scope));
 });

@@ -82,7 +82,7 @@ export function KinUpdateScreen(props: {
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <NativeStackScreenOptions options={{ headerTitle: undefined }} />
-      <AppBar title="Kin" />
+      <AppBar title="Avalon Flow" />
       <ScreenContent surface="screen">
         <ScreenScrollView
           className="flex-1"

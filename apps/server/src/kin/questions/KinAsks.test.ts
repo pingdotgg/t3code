@@ -1171,7 +1171,7 @@ it.effect(
       assert.isNotNull(widget.closedAt);
       assert.deepStrictEqual(decode(widget.state).outcome, {
         title: "Nothing was done",
-        text: "Kin's deferred work is stopped, so nothing was done.",
+        text: "Avalon Flow's deferred work is stopped, so nothing was done.",
       });
       assert.deepStrictEqual(
         yield* sql`SELECT state FROM kin_deferral_runs WHERE org_id = ${orgId} AND item_id = ${itemId}`,

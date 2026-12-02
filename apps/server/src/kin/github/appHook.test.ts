@@ -301,7 +301,7 @@ describe("GitHub's deliveries to Kin's webhook", () => {
           { status: 200, body: "OK" },
         ],
         [
-          "a repo Kin doesn't watch",
+          "a repo Avalon Flow doesn't watch",
           delivery(pullEvent(4, "ambermill/old-fork"), {
             ...good,
             "x-hub-signature-256": sign(secret, pullEvent(4, "ambermill/old-fork")),

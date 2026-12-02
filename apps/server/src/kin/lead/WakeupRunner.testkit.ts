@@ -110,7 +110,7 @@ export const selection = {
 };
 const project = {
   id: ProjectId.make("kin:org"),
-  title: "Kin · Org",
+  title: "Avalon Flow · Org",
   workspaceRoot: "/private/tmp",
   repositoryIdentity: null,
   faviconPath: null,

@@ -516,7 +516,7 @@ describe("rows", () => {
     });
     const rows = messageRows([agentMessage(1), page], viewer, new Set());
     const row = rows.find((one) => "message" in one && one.message.seq === 3);
-    expect(row).toMatchObject({ type: "message", authorLabel: "Kin" });
+    expect(row).toMatchObject({ type: "message", authorLabel: "Avalon Flow" });
     expect(kinMessageLayout(page)).toBe("page");
     expect(kinPageHead(page, "Zoya")?.greeting).toBe("Good morning, Zoya");
     expect(kinPageView(page.body, true).sections.map((section) => section.title)).toEqual([
@@ -710,7 +710,7 @@ describe("rows", () => {
     // An unexpected withheld reply reads as one short line beside Retry.
     const withheld = {
       ...notice(6, "kin-no-reply:w1"),
-      body: "Tech lead's reply couldn't be posted: Kin couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Kin.",
+      body: "Tech lead's reply couldn't be posted: Avalon Flow couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Avalon Flow.",
     };
     expect(systemRows([asked, withheld])).toMatchObject([
       { text: "Tech lead's reply didn't arrive.", retry: "Is the deploy green?" },
@@ -1777,12 +1777,12 @@ describe("kinChatScreenState", () => {
 
   it("keeps the loaded feed when its stream fails, with the error above it", () => {
     const loaded = synced(feed(all.slice(0, 3)));
-    const failed = AsyncResult.failure(Cause.fail(new Error("Kin went away")), {
+    const failed = AsyncResult.failure(Cause.fail(new Error("Avalon Flow went away")), {
       previousSuccess: Option.some(loaded),
     });
     expect(kinChatScreenState(host(true), failed)).toMatchObject({
       _tag: "ready",
-      error: "Kin went away",
+      error: "Avalon Flow went away",
     });
     expect(kinChatScreenState(host(false), failed)).toMatchObject({ _tag: "ready", error: null });
     expect(kinChatScreenState(host(true), synced(feed([])))).toMatchObject({ error: null });

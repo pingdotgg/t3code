@@ -38,7 +38,7 @@ class RateFetchError extends Schema.TaggedError<RateFetchError>()("RateFetchErro
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `Kin couldn't fetch the reference rates (${this.failure}).`;
+    return `Avalon Flow couldn't fetch the reference rates (${this.failure}).`;
   }
 }
 

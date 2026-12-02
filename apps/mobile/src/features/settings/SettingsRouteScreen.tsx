@@ -323,7 +323,7 @@ function useKinSettingsRows(): SettingsListRow[] {
   const host = useKinHost();
   if (host._tag !== "host") return [];
   // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-  return [{ id: "SettingsKin", icon: "bubble.left", label: "Kin", target: "SettingsKin" }];
+  return [{ id: "SettingsKin", icon: "bubble.left", label: "Avalon Flow", target: "SettingsKin" }];
 }
 
 function useOverflowRows(): SettingsListRow[] {

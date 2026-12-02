@@ -126,7 +126,10 @@ const decodeCreate = Schema.decodeEffect(KinChatsCreateGroupInput);
 const decodeRename = Schema.decodeEffect(KinGroupRenameInput);
 const decodeChatId = Schema.decodeEffect(KinChatId);
 const decodeMemberId = Schema.decodeEffect(KinMemberId);
-const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow record not found.",
+});
 const ownerOnly = new KinChatError({
   reason: "not_allowed",
   message: "Only the person who made a group can change it.",

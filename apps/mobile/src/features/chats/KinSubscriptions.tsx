@@ -255,7 +255,7 @@ export function KinSubscriptionsScreen({ route }: StaticScreenProps<KinSubscript
         <EmptyState
           variant="plain"
           title="This link doesn't open Subscriptions"
-          detail="Open Money from Kin."
+          detail="Open Money from Avalon Flow."
         />
       </Frame>
     );

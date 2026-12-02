@@ -7,7 +7,7 @@ export type OfflineCounts = {
 };
 
 export const offlineCatchUpWords = (from: string, to: string, counts: OfflineCounts) => {
-  const opening = `Kin was offline from ${from} to ${to}.`;
+  const opening = `Avalon Flow was offline from ${from} to ${to}.`;
   const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
   const skipped = [
     [counts.older ?? 0, "older message"],

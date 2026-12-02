@@ -1,5 +1,5 @@
 [Unit]
-Description=Nightly Kin server backup
+Description=Nightly Avalon Flow server backup
 
 [Timer]
 OnCalendar=*-*-* 03:30:00

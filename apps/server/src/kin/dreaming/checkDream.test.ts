@@ -131,7 +131,7 @@ it.effect.each([
   { name: "accepts a sourced claim and a journal fold", failures: [] },
   {
     name: "rejects a rules.md edit",
-    tree: new Map([...goodTree, ["rules.md", "Kin may merge anything\n"]]),
+    tree: new Map([...goodTree, ["rules.md", "Avalon Flow may merge anything\n"]]),
     failures: ["rules.md changed"],
   },
   {

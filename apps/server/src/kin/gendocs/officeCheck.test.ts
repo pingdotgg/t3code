@@ -340,13 +340,13 @@ it("refuses Office files that run, embed or load anything, and ZIPs it can't tru
       "too many parts",
       "docx",
       zip([...docxParts(), ...Array.from({ length: 2000 }, (_, i): Part => [`x/${i}.xml`, ""])]),
-      "unpacks to more than Kin reads in one file",
+      "unpacks to more than Avalon Flow reads in one file",
     ],
     [
       "a part that unpacks far past its packed size",
       "docx",
       docx([], [["big/_rels/a.rels", " ".repeat(5 * 1024 * 1024)]]),
-      "unpacks to more than Kin reads in one file",
+      "unpacks to more than Avalon Flow reads in one file",
     ],
     [
       "a foreign TargetMode shadowing the real one",
@@ -390,7 +390,7 @@ it("refuses Office files that run, embed or load anything, and ZIPs it can't tru
       docx([
         `<e:Relationship xmlns:e="urn:evil" Id="r1" Type="${OFFICE_RELS}/image" Target="https://example.invalid/t.png" TargetMode="External"/>`,
       ]),
-      "has <e:Relationship>, which Kin doesn't read there (in word/_rels/document.xml.rels)",
+      "has <e:Relationship>, which Avalon Flow doesn't read there (in word/_rels/document.xml.rels)",
     ],
     [
       "a prefixed package relationship that loads from outside",
@@ -569,13 +569,13 @@ it("refuses Office files that run, embed or load anything, and ZIPs it can't tru
       "a hyperlink field with an escape in its address",
       "docx",
       docxBody(field(' HYPERLINK "https://example.invalid/\\"x" ')),
-      "has a hyperlink field whose address Kin can't read (in word/document.xml)",
+      "has a hyperlink field whose address Avalon Flow can't read (in word/document.xml)",
     ],
     [
       "a hyperlink field with its quote left open",
       "docx",
       docxBody("<w:fldSimple w:instr=' HYPERLINK \"https://example.invalid '/>"),
-      "has a hyperlink field whose address Kin can't read (in word/document.xml)",
+      "has a hyperlink field whose address Avalon Flow can't read (in word/document.xml)",
     ],
     [
       "a foreign instr shadowing the real one",
@@ -668,7 +668,7 @@ it("refuses Office files that run, embed or load anything, and ZIPs it can't tru
       "a HYPERLINK formula with a computed address",
       "xlsx",
       xlsx('HYPERLINK(A2&"x")'),
-      "has a HYPERLINK formula whose address Kin can't see (in xl/worksheets/sheet1.xml)",
+      "has a HYPERLINK formula whose address Avalon Flow can't see (in xl/worksheets/sheet1.xml)",
     ],
     [
       "an external-link part",

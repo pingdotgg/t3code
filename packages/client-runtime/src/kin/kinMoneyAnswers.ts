@@ -60,10 +60,10 @@ const KIN_CASH = {
   alertOnly:
     "This is the available balance in the newest bank alert mail. No confirmed statement covers this account yet.",
   apart: (label: string) =>
-    `Kin can't tell this apart from another ${label}. Upload the missing month's statement so the two link up.`,
+    `Avalon Flow can't tell this apart from another ${label}. Upload the missing month's statement so the two link up.`,
   withheld: "No total: two accounts look the same.",
   total: (accounts: number) => (accounts === 1 ? "Balance" : `Total of ${accounts} accounts`),
-  recorded: (day: string) => `Recorded in Kin since ${day} (account not known)`,
+  recorded: (day: string) => `Recorded in Avalon Flow since ${day} (account not known)`,
   in: "In",
   out: "Out",
   estimate: "Estimate now",
@@ -103,7 +103,7 @@ export const KIN_OUTLOOK = {
       : `${count} overdue invoices aren't counted as coming in.`,
   pastDue: "Past due, counted as going out",
   more: (count: number) => `${count} more`,
-  short: "Some bills repeat more often than Kin looks ahead, so going out may be short.",
+  short: "Some bills repeat more often than Avalon Flow looks ahead, so going out may be short.",
   runway: "Runway",
   runwayMonths: (tenths: number, currency: string) =>
     `About ${(tenths / 10).toFixed(1)} months of ${currency} cash at the last three months' pace.`,
@@ -204,7 +204,7 @@ export const KIN_QUOTES = {
   makeInvoice: "Make invoice",
   makingInvoice: "Making the invoice…",
   invoiceMade: (key: string) => `Invoice ${key} made from this quote, with the same lines.`,
-  invoiceProblems: "The draft invoice stands, but Kin couldn't make its PDF:",
+  invoiceProblems: "The draft invoice stands, but Avalon Flow couldn't make its PDF:",
   openInvoice: "Open invoice",
   invoicedAs: (key: string) => `Invoiced as ${key}.`,
   send: "Mark sent",

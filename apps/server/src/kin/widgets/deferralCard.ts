@@ -122,7 +122,10 @@ export const applyDeferralTap = Effect.fn("KinDeferralCard.apply")(function* (
   if (run === undefined || run.dueAt !== dueAt || run.state !== "asked") return yield* changed;
   const snapshot = yield* decodeSnapshot(run.snapshot).pipe(Effect.mapError(() => changed));
   if (committed === undefined)
-    return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    return yield* new KinChatError({
+      reason: "unavailable",
+      message: "Avalon Flow is unavailable.",
+    });
   // The tap answers the card as drawn, on work that is still that work; otherwise the card is
   // drawn again from the item as it is now, and that redraw commits with the refusal.
   const item = Option.getOrUndefined(committed);
@@ -180,7 +183,8 @@ export const applyDeferralTap = Effect.fn("KinDeferralCard.apply")(function* (
           KinEventQueueUnknownEvent: () => Effect.succeed(false),
         }),
       );
-      if (!started) return yield* invalid("Kin couldn't start it now. Ask your agent in the chat.");
+      if (!started)
+        return yield* invalid("Avalon Flow couldn't start it now. Ask your agent in the chat.");
       return;
     }
     case "monday": {

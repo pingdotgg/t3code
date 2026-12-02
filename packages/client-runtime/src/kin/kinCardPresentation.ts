@@ -693,7 +693,7 @@ export const KIN_CARD_COPY = {
   allowHostDetail:
     "The visual asked for this itself; nobody checked the host. Once allowed, every visual in this workspace can load from it and send it anything a visual shows. Allow only a host you trust. You can remove it later under Team.",
   saveFileFailed: "Couldn't save this file",
-  svgUnsafe: (error: string) => `Kin couldn't save this SVG safely: ${error}.`,
+  svgUnsafe: (error: string) => `Avalon Flow couldn't save this SVG safely: ${error}.`,
   visualFailed: "Couldn't load this visual.",
   visualGone: "This visual is no longer available.",
   visualAllowAll: "Allow for every visual",

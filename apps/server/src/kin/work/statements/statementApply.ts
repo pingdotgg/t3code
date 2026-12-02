@@ -71,13 +71,13 @@ const invalid = (message: string) => new KinChatError({ reason: "invalid_state",
 const changed = new KinChatError({
   reason: "conflict",
   message:
-    "Something changed since this card was made, so nothing was applied. Ask Kin to read the statement again.",
+    "Something changed since this card was made, so nothing was applied. Ask Avalon Flow to read the statement again.",
 });
 /** What moved on one entry since its card was made, in the words Confirm refuses with. */
 const changedOn = (what: string) =>
   new KinChatError({
     reason: "conflict",
-    message: `Nothing was applied: ${what} since this card was made. Ask Kin to read the statement again.`,
+    message: `Nothing was applied: ${what} since this card was made. Ask Avalon Flow to read the statement again.`,
   });
 const Prior = Schema.Struct({
   bank: Schema.Struct({ state: Schema.String, category: Schema.NullOr(Schema.String) }),

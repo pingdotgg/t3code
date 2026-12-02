@@ -88,19 +88,22 @@ const DISK_STEP = Duration.seconds(30);
 /** Rows read at a time while passing over what a viewer can't see. */
 const PAGE = 200;
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin couldn't find that file." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow couldn't find that file.",
+});
 const refused = (message: string) => new KinChatError({ reason: "not_allowed", message });
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 export const ASK_OWNER =
-  "Only a person can let more people see a file, from their own Kin app. Ask the owner to do it.";
+  "Only a person can let more people see a file, from their own Avalon Flow app. Ask the owner to do it.";
 export const OUTSIDE_FILES =
   "This turn read text from outside the company, so it can only read files now: it can't move, rename, delete, restore or share one. Say what you'd do; a person can.";
-const OWNERS_ONLY = "Only the owner or a co-owner can do that, from their own Kin app.";
+const OWNERS_ONLY = "Only the owner or a co-owner can do that, from their own Avalon Flow app.";
 /** Money and From mail, and every folder under their roles: the owners' by rule, wherever they go. */
 export const ownersRole = (role: string) =>
   role === "money" || role.startsWith("money.") || role === "mail";
 export const OWNERS_ALWAYS = "Money and From mail stay the owners' only, wherever they are.";
-const DOC_IN_DOCS = "Rename, delete or bring back a Kin document in Docs for now.";
+const DOC_IN_DOCS = "Rename, delete or bring back an Avalon Flow document in Docs for now.";
 const TOP = "The top of Files can't be changed.";
 
 // A key's own name is its person's to read; Files names it for no one, so nothing leaks it.
@@ -151,16 +154,16 @@ const isOwnTap = (actor: FilesActor) => actor._tag === "person" && actor.ownTap;
 export type DiskFailure = { readonly _tag: "DiskFailure"; readonly code: string | undefined };
 export const diskMessage = (failure: DiskFailure, done = "nothing was changed") =>
   failure.code === "ENOSPC"
-    ? `Kin's computer is out of space, so ${done}. Free some space and try again.`
+    ? `Avalon Flow's computer is out of space, so ${done}. Free some space and try again.`
     : failure.code === "EACCES" || failure.code === "EPERM" || failure.code === "EROFS"
-      ? `Kin can't write in that folder on its computer, so ${done}.`
+      ? `Avalon Flow can't write in that folder on its computer, so ${done}.`
       : failure.code === "TIMEOUT"
-        ? "Kin's computer didn't finish in time, so this may not have happened. Files checks again and will say."
+        ? "Avalon Flow's computer didn't finish in time, so this may not have happened. Files checks again and will say."
         : failure.code === "LINK"
-          ? `A folder on Kin's computer points outside Files, so ${done}. The owner can see it in Files' check.`
+          ? `A folder on Avalon Flow's computer points outside Files, so ${done}. The owner can see it in Files' check.`
           : failure.code === "EEXIST"
-            ? `Something of that name is already on Kin's computer there, so ${done}.`
-            : `Kin couldn't change that on its computer, so ${done}.`;
+            ? `Something of that name is already on Avalon Flow's computer there, so ${done}.`
+            : `Avalon Flow couldn't change that on its computer, so ${done}.`;
 // A step a tap gave up on, or a sweep that was stopped, still finishes on disk; the layer waits
 // for these before it lets go of the folders, so nothing is written after they are gone.
 const inFlight = new Set<Promise<unknown>>();
@@ -2840,7 +2843,7 @@ export function build(
               const copy = yield* copyOf(orgId, step.beforeSha);
               if (copy === undefined)
                 return yield* invalid(
-                  "Kin kept no copy of what was there, so this can't be undone.",
+                  "Avalon Flow kept no copy of what was there, so this can't be undone.",
                 );
               yield* planWrite(draft, actor, undoId, chain, copy.path);
               break;

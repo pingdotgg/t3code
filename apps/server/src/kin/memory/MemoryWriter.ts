@@ -79,7 +79,7 @@ export const RESTART_JOURNAL_LINE =
   "Kin restarted during this turn; what was noted before the restart may not have been saved.";
 const FINISHED_KEPT = 1_000;
 const RESTART_OWNER_NOTICE =
-  "Kin restarted while an agent was working, so something it said it saved may not have been kept. If it matters, tell it again.";
+  "Avalon Flow restarted while an agent was working, so something it said it saved may not have been kept. If it matters, tell it again.";
 
 export interface WakeupContext extends JournalContext {
   readonly orgId: KinOrgId;
@@ -1471,7 +1471,7 @@ const make = Effect.gen(function* () {
             head,
             yield* filesAt(orgId, writer, head),
             new Map([["rules.md", bytes]]),
-            "Update standing rules in Kin\n",
+            "Update standing rules in Avalon Flow\n",
             author,
           );
           const { book: result } = yield* memory.readRulesBook(orgId, commit);

@@ -43,14 +43,14 @@ const ownerOf = Effect.fn("kin.import.owner")(function* (
   const [person] = fallback;
   if (fallback.length !== 1 || person === undefined || !(yield* isOrgOwner(orgId, person)))
     return yield* new KinImportCliError({
-      message: `Kin can't tell who owns ${orgId}. Pass --person with the owner's person id.`,
+      message: `Avalon Flow can't tell who owns ${orgId}. Pass --person with the owner's person id.`,
     });
   return person;
 });
 
 type Counts = KinImport.ImportReport["entries"];
 const counts = (name: string, one: Counts, matchedBy = "name") =>
-  `${name}: ${one.create} new, ${one.unchanged} imported before, ${one.matched} matched by ${matchedBy}, ${one.changed} changed in Kin since (left alone), ${one.problems} with problems`;
+  `${name}: ${one.create} new, ${one.unchanged} imported before, ${one.matched} matched by ${matchedBy}, ${one.changed} changed in Avalon Flow since (left alone), ${one.problems} with problems`;
 
 const describeImport = (report: KinImport.ImportReport) =>
   [
@@ -68,10 +68,12 @@ const describeImport = (report: KinImport.ImportReport) =>
     ...(report.fileProblems === 0
       ? []
       : [`Rows that don't fit the file format: ${report.fileProblems} with problems`]),
-    ...(report.filled === 0 ? [] : [`Fills on records Kin already had: ${report.filled}.`]),
+    ...(report.filled === 0 ? [] : [`Fills on records Avalon Flow already had: ${report.filled}.`]),
     ...(report.voided === 0
       ? []
-      : [`Entries Kin already had ${report.applied ? "voided" : "to void"}: ${report.voided}.`]),
+      : [
+          `Entries Avalon Flow already had ${report.applied ? "voided" : "to void"}: ${report.voided}.`,
+        ]),
     ...report.money.map(
       (one) =>
         `Money in ${one.list}: ${one.entries} entries, ${formatMoney(one.total)}, ${formatMoney(one.paid)} paid`,
@@ -80,7 +82,7 @@ const describeImport = (report: KinImport.ImportReport) =>
       (one) =>
         `Open in ${one.list} from before ${report.asOf}: ${one.open}${one.oldest === null ? "" : `, oldest ${one.oldest}`}`,
     ),
-    ...report.changed.map((one) => `Changed in Kin since: ${one.key} (${one.source})`),
+    ...report.changed.map((one) => `Changed in Avalon Flow since: ${one.key} (${one.source})`),
     ...report.clientMatches.map((one) =>
       one.made === null
         ? `Client ${one.source} (${one.name}) is ${one.key}, matched by name.`
@@ -136,7 +138,7 @@ export const importCommand = Command.make("import", {
     Flag.optional,
   ),
   apply: Flag.Boolean("apply").pipe(
-    Flag.withDescription("Do it. Without it, Kin only reports what it would do."),
+    Flag.withDescription("Do it. Without it, Avalon Flow only reports what it would do."),
     Flag.withDefault(false),
   ),
   includeChanged: Flag.Boolean("include-changed").pipe(
@@ -151,7 +153,7 @@ export const importCommand = Command.make("import", {
   ),
   person: Flag.String("person").pipe(
     Flag.withSchema(KinPersonId),
-    Flag.withDescription("The owner's person id, when Kin can't tell it from the org."),
+    Flag.withDescription("The owner's person id, when Avalon Flow can't tell it from the org."),
     Flag.optional,
   ),
   json: Flag.Boolean("json").pipe(
@@ -160,7 +162,7 @@ export const importCommand = Command.make("import", {
   ),
 }).pipe(
   Command.withDescription(
-    "Move records from another system into this host's Kin, or undo an import. Plans unless --apply is given; a rerun adds only what is new.",
+    "Move records from another system into this host's Avalon Flow, or undo an import. Plans unless --apply is given; a rerun adds only what is new.",
   ),
   Command.withHandler(
     Effect.fn("kin.import.run")(
@@ -168,7 +170,8 @@ export const importCommand = Command.make("import", {
         const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
         if (!kin.enabled)
           return yield* new KinImportCliError({
-            message: "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+            message:
+              "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the server does.",
           });
         if (Option.isSome(flags.file) === Option.isSome(flags.undo))
           return yield* new KinImportCliError({

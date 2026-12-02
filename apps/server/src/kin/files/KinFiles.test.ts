@@ -114,7 +114,7 @@ describe("KinFiles", () => {
       // Every one reads the same as a file that doesn't exist: never "not allowed".
       assert.deepStrictEqual(
         reasons.map((error) => [error.reason, error.message]),
-        reasons.map(() => ["not_found", "Kin couldn't find that file."]),
+        reasons.map(() => ["not_found", "Avalon Flow couldn't find that file."]),
       );
       assert.deepStrictEqual((yield* files.search(orgId, member, "Harbourline")).hits, []);
       assert.lengthOf((yield* files.search(orgId, owner, "harbourline")).hits, 1);
@@ -154,7 +154,7 @@ describe("KinFiles", () => {
       for (const actor of [agent, key, system, ownerByApiKey, member, teamAgent])
         assert.strictEqual(
           (yield* failure(files.emptyTrash(orgId, actor, 1))).message,
-          "Only the owner or a co-owner can do that, from their own Kin app.",
+          "Only the owner or a co-owner can do that, from their own Avalon Flow app.",
         );
       // The confirm names the count; a different count changes nothing.
       assert.strictEqual(
@@ -487,15 +487,18 @@ describe("KinFiles", () => {
       // Something already on disk where the folder would go: refused, and no row is written.
       NodeFS.writeFileSync(onDisk("Company", "Board"), "not a folder");
       const refused = yield* failure(files.makeFolder(orgId, owner, company, "Board"));
-      assert.match(refused.message, /already on Kin's computer there, so nothing was changed/);
+      assert.match(
+        refused.message,
+        /already on Avalon Flow's computer there, so nothing was changed/,
+      );
       assert.lengthOf(yield* sql`SELECT 1 FROM kin_files WHERE name = 'Board'`, 0);
       // Each disk failure is said plainly.
       assert.deepStrictEqual(
         ["ENOSPC", "EACCES", "TIMEOUT"].map((code) => diskMessage({ _tag: "DiskFailure", code })),
         [
-          "Kin's computer is out of space, so nothing was changed. Free some space and try again.",
-          "Kin can't write in that folder on its computer, so nothing was changed.",
-          "Kin's computer didn't finish in time, so this may not have happened. Files checks again and will say.",
+          "Avalon Flow's computer is out of space, so nothing was changed. Free some space and try again.",
+          "Avalon Flow can't write in that folder on its computer, so nothing was changed.",
+          "Avalon Flow's computer didn't finish in time, so this may not have happened. Files checks again and will say.",
         ],
       );
       // Behind Kin's back: a file gone, one changed, one Kin never made.

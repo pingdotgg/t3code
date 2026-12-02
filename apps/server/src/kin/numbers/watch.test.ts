@@ -576,8 +576,8 @@ it.effect(
         ],
       });
       assert.deepStrictEqual(counted.proposed, [
-        'Watch "Open deals": speak up below 5; Kin counts Deals in open or waiting, higher is better',
-        'Watch "Money in": no limit; Kin works out money received from its own records',
+        'Watch "Open deals": speak up below 5; Avalon Flow counts Deals in open or waiting, higher is better',
+        'Watch "Money in": no limit; Avalon Flow works out money received from its own records',
       ]);
     }).pipe(Effect.provide(layer)),
 );

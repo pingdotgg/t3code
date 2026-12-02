@@ -104,7 +104,7 @@ export const layer = Layer.effect(
       const release =
         GH_RELEASES[`${yield* HostProcess.Platform}-${yield* HostProcess.Architecture}`];
       if (release === undefined)
-        return yield* unavailable("Kin has no GitHub CLI build for this host.");
+        return yield* unavailable("Avalon Flow has no GitHub CLI build for this host.");
       if (yield* installed(release.sha256)) return binary;
       yield* Effect.logInfo("Kin is fetching the GitHub CLI", { version: GH_VERSION });
       const response = yield* http.get(
@@ -130,7 +130,7 @@ export const layer = Layer.effect(
       }
       if ((yield* sha256(bytes)) !== release.sha256)
         return yield* unavailable(
-          "The GitHub CLI download didn't match its pinned checksum, so Kin didn't use it.",
+          "The GitHub CLI download didn't match its pinned checksum, so Avalon Flow didn't use it.",
         );
       yield* fs.makeDirectory(path.dirname(directory), { recursive: true });
       const scratch = yield* fs.makeTempDirectory({
@@ -150,7 +150,7 @@ export const layer = Layer.effect(
         const line = listed.stdout.trim();
         if (listed.code !== 0 || line.split("\n").length !== 1 || !line.startsWith("-"))
           return yield* unavailable(
-            "The GitHub CLI archive isn't as expected, so Kin didn't use it.",
+            "The GitHub CLI archive isn't as expected, so Avalon Flow didn't use it.",
           );
         const unpacked = yield* runner.run({
           command: "tar",
@@ -159,14 +159,14 @@ export const layer = Layer.effect(
         });
         if (unpacked.code !== 0)
           return yield* unavailable(
-            `Kin couldn't unpack the GitHub CLI: ${unpacked.stderr.trim().slice(0, 200) || "tar failed"}.`,
+            `Avalon Flow couldn't unpack the GitHub CLI: ${unpacked.stderr.trim().slice(0, 200) || "tar failed"}.`,
           );
         const program = path.join(scratch, member);
         if ((yield* fs.stat(program)).type !== "File")
           return yield* unavailable("The GitHub CLI archive held no program.");
         yield* fs.chmod(program, 0o755);
         if (!(yield* versionOf(program)).includes(`gh version ${GH_VERSION}`))
-          return yield* unavailable("The GitHub CLI Kin fetched doesn't run on this host.");
+          return yield* unavailable("The GitHub CLI Avalon Flow fetched doesn't run on this host.");
         yield* fs.remove(directory, { recursive: true, force: true });
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.rename(program, binary);
@@ -190,7 +190,7 @@ export const layer = Layer.effect(
               ? Effect.fail(cause)
               : Effect.fail(
                   unavailable(
-                    "Kin couldn't fetch the GitHub CLI (2.81 or newer), which it signs in with.",
+                    "Avalon Flow couldn't fetch the GitHub CLI (2.81 or newer), which it signs in with.",
                   ),
                 );
           }),

@@ -347,7 +347,7 @@ export const typedRates = Effect.fn("KinCompanyProfile.typedRates")(function* (o
 
 /** What an agent reads instead of a currency, country, year or tax while the country waits. */
 export const COUNTRY_NEEDED =
-  "This company's country isn't chosen yet, so Kin knows no currency or tax for it. An owner chooses it in Settings, Company details.";
+  "This company's country isn't chosen yet, so Avalon Flow knows no currency or tax for it. An owner chooses it in Settings, Company details.";
 
 /**
  * The profile as an agent reads it: `shown` drops what only Kin's default says (a currency, a year,
@@ -504,7 +504,7 @@ const followCountry = (data: KinCompanyProfileData, patch: ProfilePatch, pending
 export const unknownCountry = (country: string) =>
   new KinChatError({
     reason: "invalid_state",
-    message: `Country: ${country} isn't a country Kin knows. Write its two-letter code, like GB, US or IN.`,
+    message: `Country: ${country} isn't a country Avalon Flow knows. Write its two-letter code, like GB, US or IN.`,
   });
 
 /** Only the fields given change. A `rev` other than the stored one is refused unless nothing would change. */

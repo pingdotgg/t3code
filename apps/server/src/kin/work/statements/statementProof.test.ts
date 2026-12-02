@@ -295,7 +295,10 @@ describe("what the file itself proves", () => {
     const unbalanced = prove(rows(null), 100_000, 150_000);
     assert.deepStrictEqual(
       [unbalanced.check.status, unbalanced.check.line.split(".")[0]],
-      ["unchecked", "Page 2 could not be checked against the file: it has no text Kin can read"],
+      [
+        "unchecked",
+        "Page 2 could not be checked against the file: it has no text Avalon Flow can read",
+      ],
     );
     assert.deepStrictEqual(rows(null).gaps, [2]);
     // No rows at all prove nothing, though the opening and closing agree.
@@ -313,7 +316,10 @@ describe("what the file itself proves", () => {
     );
     assert.deepStrictEqual(
       [none.check.status, none.check.line.split(".")[0]],
-      ["unchecked", "Page 1 could not be checked against the file: it has no text Kin can read"],
+      [
+        "unchecked",
+        "Page 1 could not be checked against the file: it has no text Avalon Flow can read",
+      ],
     );
     // A page with no text between two printed balances that run on across it is covered.
     const across = (balance: string | undefined) =>
@@ -503,7 +509,7 @@ describe("what the file itself proves", () => {
       pages: [{ page: 1, rows: [row(0, "2026-04-02", 2, "credit", null)] }],
     });
     assert.deepStrictEqual(huge.check.status, "off");
-    assert.include(huge.check.line, "past what Kin can add up exactly");
+    assert.include(huge.check.line, "past what Avalon Flow can add up exactly");
   });
 });
 

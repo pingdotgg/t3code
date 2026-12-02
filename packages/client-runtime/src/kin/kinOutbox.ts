@@ -101,7 +101,7 @@ const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 const refusalReasons: Partial<Record<KinChatError["reason"], string>> = {
   not_found: "this chat is gone",
   not_allowed: "you can't post here",
-  disabled: "Kin is turned off on this server",
+  disabled: "Avalon Flow is turned off on this server",
   invalid_state: "the chat can't take it",
   limit: "over the limit",
 };

@@ -12,12 +12,14 @@ import { KinMemoryChanges } from "./MemoryChanges.ts";
 const group = RpcGroup.make(...KinMemoryRpcs);
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 const defect = (cause: unknown) =>
   Effect.logWarning("Kin RPC defect.", cause).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 

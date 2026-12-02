@@ -6,7 +6,7 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex" />
     <meta name="color-scheme" content="light dark" />
-    <title>Kin sign-in</title>
+    <title>Avalon Flow sign-in</title>
     <style>
       body {
         font-family: system-ui, sans-serif;
@@ -98,22 +98,30 @@
           };
         };
         if (!kept.get("state")) {
-          show("Nothing to finish", "This page only finishes a sign-in started in Kin.", false);
+          show(
+            "Nothing to finish",
+            "This page only finishes a sign-in started in Avalon Flow.",
+            false,
+          );
         } else if (scheme) {
           show(
-            "Returning to Kin…",
-            "If Kin doesn't open, copy this address and paste it in Kin's sign-in sheet.",
+            "Returning to Avalon Flow…",
+            "If Avalon Flow doesn't open, copy this address and paste it in its sign-in sheet.",
             true,
           );
           location.replace(scheme + "://kin-oauth?" + kept.toString());
         } else if (window.opener) {
           window.opener.postMessage({ type: "kin-sign-in", response: response }, "*");
-          show("Signed in", "You can close this window and go back to Kin.", false);
+          show("Signed in", "You can close this window and go back to Avalon Flow.", false);
           setTimeout(function () {
             window.close();
           }, 500);
         } else {
-          show("Copy back to Kin", "Copy this address and paste it in Kin's sign-in sheet.", true);
+          show(
+            "Copy back to Avalon Flow",
+            "Copy this address and paste it in Avalon Flow's sign-in sheet.",
+            true,
+          );
         }
       })();
     </script>

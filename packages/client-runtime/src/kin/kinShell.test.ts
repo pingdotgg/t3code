@@ -25,6 +25,8 @@ import {
 } from "./kinShell.ts";
 import { kinListCanOpenToTeam } from "./kinLists.ts";
 
+import { KIN_SOCIAL_COPY } from "./kinSocial.ts";
+
 const defaults: KinShell = {
   rev: 0,
   sections: [
@@ -565,4 +567,14 @@ describe("a company's own lists as sections", () => {
       [false, false, "money", false],
     ]);
   });
+});
+
+it("uses the Social sentences without inventing a singular for a renamed Clients section", () => {
+  const shell: KinShell = { rev: 7, sections: [{ id: "clients", on: true, name: "Patients" }] };
+  expect(kinSectionNamed(shell, KIN_SOCIAL_COPY.forwardLink)).toBe(
+    "Avalon Flow doesn't message them. Forward the link yourself.",
+  );
+  expect(kinSectionNamed(shell, KIN_SOCIAL_COPY.noClients)).toBe(
+    "Add them in Patients first; each one's accounts connect on their own.",
+  );
 });

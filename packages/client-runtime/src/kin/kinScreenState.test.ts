@@ -156,7 +156,7 @@ describe("kinInboxScreenState", () => {
   it("names a transient probe failure plainly", () => {
     expect(
       kinInboxScreenState(host({ _tag: "error", message: "timeout", transient: true }), null),
-    ).toEqual({ _tag: "error", message: "Couldn't reach Kin.", retry: "orgs" });
+    ).toEqual({ _tag: "error", message: "Couldn't reach Avalon Flow.", retry: "orgs" });
   });
 
   it("a load says it's taking long after ten seconds", () => {

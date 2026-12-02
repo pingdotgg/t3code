@@ -284,7 +284,7 @@ export const make = leadTool("KinDocuments.make", (lead, input: DocumentInput) =
     yield* admitted(lead, "kin_document", input);
     if (yield* isOrgPaused(lead.orgId))
       return yield* denied(
-        "Kin is paused by the owner, so nothing new is made until they resume it.",
+        "Avalon Flow is paused by the owner, so nothing new is made until they resume it.",
       );
     const requester = yield* requesterOf(lead, input.sourceEventId);
     const quoted = input.from === undefined ? undefined : yield* fromQuote(lead, input, requester);
@@ -557,7 +557,7 @@ export const receipt = leadTool("KinDocuments.receipt", (lead, input: typeof Rec
     yield* admitted(lead, "kin_receipt", input);
     if (yield* isOrgPaused(lead.orgId))
       return yield* denied(
-        "Kin is paused by the owner, so nothing new is made until they resume it.",
+        "Avalon Flow is paused by the owner, so nothing new is made until they resume it.",
       );
     const requester = yield* requesterOf(lead, input.sourceEventId);
     let request: ReceiptRequest;

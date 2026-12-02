@@ -404,7 +404,10 @@ function kinSendView(send: KinSendCard, now: Date, confirmId: string | null): Ki
           : send.outcome.state === "sent"
             ? { tone: "ok", text: send.action === "event" ? "Saved and invitations sent" : "Sent" }
             : // Kin's reason says what happened, including "may or may not have gone".
-              { tone: "error", text: send.outcome.reason ?? "Not sent: Kin couldn't send it." },
+              {
+                tone: "error",
+                text: send.outcome.reason ?? "Not sent: Avalon Flow couldn't send it.",
+              },
     edit:
       send.action === "email" || send.action === "reply"
         ? {

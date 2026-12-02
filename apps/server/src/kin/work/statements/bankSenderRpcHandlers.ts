@@ -12,7 +12,10 @@ import * as BankSenders from "./bankSenders.ts";
 
 const group = RpcGroup.make(...KinBankSenderRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const notFound = new KinChatError({ reason: "not_found", message: "No such org here." });
 
 export const makeKinBankSenderHandlers = Effect.fn("makeKinBankSenderHandlers")(function* (

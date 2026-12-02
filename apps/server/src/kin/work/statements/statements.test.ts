@@ -2573,7 +2573,7 @@ describe("bank statement safety", () => {
         });
         assert.deepStrictEqual(yield* refusal(confirm), [
           "conflict",
-          `Nothing was applied: the amount of ${second.key} changed since this card was made. Ask Kin to read the statement again.`,
+          `Nothing was applied: the amount of ${second.key} changed since this card was made. Ask Avalon Flow to read the statement again.`,
         ]);
         // Paid by someone else now, or put back as it was: the card still showed another entry.
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
@@ -2759,7 +2759,7 @@ describe("bank statement safety", () => {
           [refused.reason, refused.message],
           [
             "conflict",
-            `Nothing was applied: ${lamp.key} is now a partner's to be paid back since this card was made. Ask Kin to read the statement again.`,
+            `Nothing was applied: ${lamp.key} is now a partner's to be paid back since this card was made. Ask Avalon Flow to read the statement again.`,
           ],
         );
         yield* records.update(orgId, owner, lamp.key, { fields: { fundedBy: null } });

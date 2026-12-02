@@ -121,7 +121,7 @@ export const startOfferings = Effect.fn("KinOfferings.start")(function* (
               title: OFFERINGS_TITLE,
               body: body ?? OFFERINGS_OUTLINE,
               owner: yield* keeper(orgId, owner),
-              summary: body === undefined ? "Kin's outline" : (start.summary ?? "Created"),
+              summary: body === undefined ? "Avalon Flow's outline" : (start.summary ?? "Created"),
               kind: "other",
               company: true,
               originKey: OFFERINGS_ORIGIN,

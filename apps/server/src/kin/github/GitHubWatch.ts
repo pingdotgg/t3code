@@ -215,12 +215,12 @@ export const ghApiLayer = Layer.effect(
 /** The plain words for a failed look, and how to fix it. */
 const problemOf = (answer: ApiAnswer) => {
   if (answer.status === 401 || /bad credentials|HTTP 401/i.test(answer.text))
-    return "GitHub signed Kin out. Reconnect GitHub in Settings → Connections.";
+    return "GitHub signed Avalon Flow out. Reconnect GitHub in Settings → Connections.";
   if (answer.status === 403 || answer.status === 404)
     return "This GitHub login can't read notifications. Reconnect GitHub, or use a token with the repo and notifications scopes.";
   if (answer.status === 0)
-    return "Kin couldn't reach GitHub just now. It tries again in a few minutes.";
-  return `GitHub answered ${answer.status}. Kin tries again in a few minutes.`;
+    return "Avalon Flow couldn't reach GitHub just now. It tries again in a few minutes.";
+  return `GitHub answered ${answer.status}. Avalon Flow tries again in a few minutes.`;
 };
 
 const Login = Schema.Struct({ login: Schema.String, type: Schema.optional(Schema.String) });
@@ -729,7 +729,7 @@ export const readDiff = (
         const cut = pieceEnd(text, DIFF_CAP);
         const note =
           at.canReadOn === false
-            ? "…[Kin only shows the first part of this diff here.]"
+            ? "…[Avalon Flow only shows the first part of this diff here.]"
             : diffGoesOn(text.length - cut, cut);
         return `${text.slice(0, cut)}\n${note}`;
       }
@@ -2020,7 +2020,7 @@ const ownerReview = Effect.fn("KinGitHubWatch.review")(
       Effect.succeed<Sent>({
         _tag: "refused",
         reason: "unavailable",
-        message: "Kin couldn't read its repo list.",
+        message: "Avalon Flow couldn't read its repo list.",
       }),
   }),
 );
@@ -2104,10 +2104,10 @@ const decodePostedComment = Schema.decodeUnknownOption(
 // Words under eval: change them only with the triage cases.
 const COMMENT_SEND = {
   notCompany: "That repo isn't the company's. Nothing was posted.",
-  app: (repo: string) => `Kin's GitHub App isn't installed on ${repo}. Nothing was posted.`,
+  app: (repo: string) => `Avalon Flow's GitHub App isn't installed on ${repo}. Nothing was posted.`,
   disconnected: "GitHub isn't connected. The owner connects it in Settings, Connections.",
   rejected: (status: number) => `GitHub didn't post the comment (HTTP ${status}).`,
-  unavailable: "Kin couldn't read its repo list. Nothing was posted.",
+  unavailable: "Avalon Flow couldn't read its repo list. Nothing was posted.",
 };
 
 type SentIssueComment =
@@ -2254,7 +2254,7 @@ export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(f
   if (!head)
     return yield* new KinChatError({
       reason: "unavailable",
-      message: "Kin couldn't read the pull request's head. Nothing was posted.",
+      message: "Avalon Flow couldn't read the pull request's head. Nothing was posted.",
     });
   const author = pull?.user?.login;
   const inside =

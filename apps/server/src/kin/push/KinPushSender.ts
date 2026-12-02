@@ -480,7 +480,11 @@ const make = Effect.gen(function* () {
       FROM kin_chats c WHERE c.org_id = ${orgId} AND c.chat_id = ${chatId}`;
     const people = row !== undefined && kinIsPeopleChat({ kind: row.kind, teamId: row.team_id });
     const direct = row?.kind === "direct" || people;
-    return { direct, people, name: row?.title ?? (direct ? (row?.agent ?? "Kin") : "Group") };
+    return {
+      direct,
+      people,
+      name: row?.title ?? (direct ? (row?.agent ?? "Avalon Flow") : "Group"),
+    };
   });
 
   /**
@@ -714,7 +718,7 @@ const make = Effect.gen(function* () {
     const author =
       sender === undefined
         ? row.author_name
-        : `${sender.name.split(" ")[0] ?? sender.name}, via ${row.author_name ?? "Kin"}`;
+        : `${sender.name.split(" ")[0] ?? sender.name}, via ${row.author_name ?? "Avalon Flow"}`;
     const fromPerson = row.author_kind === "human" || sender !== undefined;
     const kind = (answers: boolean) =>
       fromPerson
@@ -1496,7 +1500,7 @@ const make = Effect.gen(function* () {
           Effect.fail(
             new KinPushError({
               reason: "unavailable",
-              message: "Kin couldn't check notifications.",
+              message: "Avalon Flow couldn't check notifications.",
             }),
           ),
         ),

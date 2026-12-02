@@ -116,7 +116,7 @@ export const readStored = Effect.fn("KinStatements.readStored")(function* (
 
 const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const NO_BALANCES =
-  "Each row is printed on its page, but the statement prints no running balance beside its rows, so Kin couldn't prove each one.";
+  "Each row is printed on its page, but the statement prints no running balance beside its rows, so Avalon Flow couldn't prove each one.";
 
 /**
  * Kin's own table read of a PDF, tied to the pages' text as a lead's rows are: proven when every

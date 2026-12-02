@@ -405,7 +405,7 @@ export const writeRecipe = leadTool("KinAgentFiles.writeRecipe", (lead, input: D
       docOrigin: (file) => `recipe-sample:${name}:${file.extension}`,
       title: (file) =>
         `${accepted?.recipe.title ?? name} sample${file.extension === "png" ? " · page 1" : ""}`,
-      summary: `The ${name} recipe's sample, with invented data, as Kin renders it now`,
+      summary: `The ${name} recipe's sample, with invented data, as Avalon Flow renders it now`,
       sensitive,
     });
     return answer({

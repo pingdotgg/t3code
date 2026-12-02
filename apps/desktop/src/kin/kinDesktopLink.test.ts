@@ -49,7 +49,11 @@ describe("readKinDesktopLink", () => {
       ["a device token in the query moves to the fragment", `${HOST}/pair?token=PAIRCODE`, PAIR],
       ["a device link with two tokens", `${HOST}/pair?token=A#token=B`, "NotALink"],
       ["a device link with more in it", `${HOST}/pair?token=PAIRCODE&next=x`, "NotALink"],
-      ["join link inside a message", `Hi Arjun, here's Kin: ${INVITE} see you there`, INVITE],
+      [
+        "join link inside a message",
+        `Hi Arjun, here's Avalon Flow: ${INVITE} see you there`,
+        INVITE,
+      ],
       ["join link wrapped for the app", buildKinJoinAppLink(APP_SCHEME, INVITE), INVITE],
       ["link for another device", PAIR, PAIR],
       ["device link wrapped for the app", buildPairingAppLink(PAIR), PAIR],

@@ -36,7 +36,7 @@ export const KIN_CHECK_INS = {
   days: "Days",
   pipeline: "Add the pipeline to Monday's numbers",
   pipelineDetail:
-    "Three lines Kin counts: what's open, last week's wins and losses, and late follow-ups.",
+    "Three lines Avalon Flow counts: what's open, last week's wins and losses, and late follow-ups.",
   failed: "Couldn't change the check-in.",
   unreadable: "Couldn't load check-ins.",
   newTitle: "Check-in",
@@ -132,7 +132,7 @@ export function kinCheckInProblem(draft: KinCheckInDraft): string | null {
 /** A person's own briefs, under You in Settings: the seeded check-ins they receive. */
 export const KIN_BRIEFS = {
   title: "Briefs",
-  detail: "When Kin sends you the day's briefs.",
+  detail: "When Avalon Flow sends you the day's briefs.",
   /** A brief that can't be turned off, where the others have their switch. */
   alwaysOn: "Always on",
   titles: {

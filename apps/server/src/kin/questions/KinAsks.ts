@@ -184,7 +184,10 @@ const columns = `org_id AS "orgId", json_extract(request_key, '$[0]') AS source,
   chat_name AS "chatName", buttons_json AS buttons, protected, ending, answer_json AS answer,
   client_action_id AS "clientActionId"`;
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow record not found.",
+});
 const OUTSIDE_ESCALATION =
   "This came from a turn that read outside text, so it goes only to someone already in the chat it came from. Nothing was asked.";
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
@@ -193,7 +196,10 @@ const changed = new KinChatError({
   reason: "widget_changed",
   message: "This card changed or was answered. Look at it again.",
 });
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 /** A tap or revise from a revision the host has since replaced. */
 const revisedSince = new KinChatError({
   reason: "widget_changed",
@@ -697,7 +703,9 @@ const make = Effect.gen(function* () {
     // Only Kin's own card names an agent to tell, and only the one whose chat holds the card.
     const tell = "tellOnAnswer" in input ? input.tellOnAnswer : undefined;
     if (tell !== undefined && (!kin || tell !== agentId))
-      return yield* invalid("Only the agent whose chat holds Kin's own card is told its answer.");
+      return yield* invalid(
+        "Only the agent whose chat holds Avalon Flow's own card is told its answer.",
+      );
     const { outside, privatePerson } =
       input.source === "agent"
         ? yield* agentSource(input)

@@ -83,7 +83,7 @@ export const inAskTurn = Effect.fn("KinAskTool.inTurn")(function* <A, E, R>(
       Effect.mapError((error) =>
         isChatError(error)
           ? error
-          : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+          : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
       ),
       Effect.provideContext(services),
     ),

@@ -201,11 +201,15 @@ function SidebarBrandMark({
   onBackdrop: boolean;
   product?: string;
 }) {
-  // Kin is its own name: no T3 mark before it, and it takes the brand's own colour.
-  const ownName = product === "Kin";
+  // Branding makes the default product the own name too, so the home link takes this branch.
+  const ownName = product === "Avalon Flow";
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      {ownName ? null : <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />}
+      <T3Wordmark
+        aria-hidden={ownName || undefined}
+        aria-label={ownName ? undefined : "T3"}
+        className="h-[1cap] w-auto shrink-0"
+      />
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",

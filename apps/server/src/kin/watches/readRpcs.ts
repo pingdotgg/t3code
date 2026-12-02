@@ -285,6 +285,9 @@ export const one = Effect.fn("KinWatches.one")(function* (
   const [row] = yield* sql<Row>`SELECT ${columns(sql)} FROM ${joins(sql)}
     WHERE w.org_id = ${orgId} AND w.watch_id = ${watchId} AND ${watchSeen(sql, reader)}`;
   if (row === undefined)
-    return yield* new KinChatError({ reason: "not_found", message: "Kin isn't watching that." });
+    return yield* new KinChatError({
+      reason: "not_found",
+      message: "Avalon Flow isn't watching that.",
+    });
   return watchOf(row, reader);
 });

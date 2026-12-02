@@ -71,7 +71,8 @@ export const characterCommand = Command.make("character", {
         const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
         if (!kin.enabled)
           return yield* new KinCharacterCliError({
-            message: "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+            message:
+              "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the server does.",
           });
         if (Option.isSome(flags.file) && Option.isNone(flags.agent))
           return yield* new KinCharacterCliError({ message: "--file needs --agent <agent id>." });

@@ -20,7 +20,10 @@ import { KinRefreshObserver } from "../chat/KinRefreshHub.ts";
 
 type HostsError = KinChatError | PersistenceSqlError;
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin organization not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow organization not found.",
+});
 const notAllowed = new KinChatError({
   reason: "not_allowed",
   message: "Only the owner or a co-owner can choose where visuals may load from.",

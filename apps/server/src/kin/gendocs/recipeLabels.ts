@@ -28,7 +28,7 @@ export const sampleInputs = (
   sample: string | undefined,
 ): Readonly<Record<string, Value>> | string => {
   if (sample === undefined)
-    return "it has no sample.json: invented values for every input, so Kin can render it";
+    return "it has no sample.json: invented values for every input, so Avalon Flow can render it";
   let parsed: unknown;
   try {
     parsed = JSON.parse(sample);
@@ -86,7 +86,7 @@ export const renderSample: (
         ? undefined
         : declaredFigures(change.recipe, computed.data);
     if (figures !== undefined && "error" in figures)
-      return `Kin can't read its amount from its sample: ${figures.error}`;
+      return `Avalon Flow can't read its amount from its sample: ${figures.error}`;
     const rendered = yield* renderer.render({
       orgId,
       recipe: change.recipe,

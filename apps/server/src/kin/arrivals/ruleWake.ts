@@ -330,7 +330,7 @@ const flush = Effect.fn("KinMailRules.flush")(function* (rule: WakeRule, at: num
     yield* notice(
       rule,
       `batch:${day}`,
-      `Kin grouped ${largestBatch.total} emails from ${largestBatch.sender} into one mail rule run. Each email is in the rule’s history in Settings → Connections.`,
+      `Avalon Flow grouped ${largestBatch.total} emails from ${largestBatch.sender} into one mail rule run. Each email is in the rule’s history in Settings → Connections.`,
       at,
     );
   }
@@ -379,7 +379,7 @@ export const reportRuleWordingChanged = Effect.fn("KinMailRules.reportChanged")(
   yield* notice(
     { orgId: pulse.orgId, ruleId: pulse.rule.ruleId, chatId: pulse.chatId },
     `changed:${pulse.eventId}`,
-    `The mail rule on ${mailbox.label} was changed outside Kin, so it won't run. Remove it in Settings → Connections, then ask here for it again.`,
+    `The mail rule on ${mailbox.label} was changed outside Avalon Flow, so it won't run. Remove it in Settings → Connections, then ask here for it again.`,
     at,
   );
 });

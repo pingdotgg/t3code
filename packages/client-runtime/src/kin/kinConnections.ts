@@ -41,14 +41,14 @@ import { kinSettingSetAll, kinSettingSpread } from "./kinSettingsSpread.ts";
  * form's check, and the add and remove flows. Web and mobile only draw what this returns.
  */
 /** How a pasted key or secret is kept, said the same way under every key field. */
-export const KIN_KEY_KEPT = "Kin stores it and never shows it again.";
+export const KIN_KEY_KEPT = "Avalon Flow stores it and never shows it again.";
 
 export const KIN_CONNECTIONS_COPY = {
   describedChanged: "What the service says it does changed too.",
   inputsChanged: "What it takes changed too.",
   title: "Connections",
   purpose: "What your agents can look things up in, and what they may do there.",
-  noKin: "Connect to your Kin to manage its connections.",
+  noKin: "Connect to your Avalon Flow to manage its connections.",
   github: "GitHub",
   rowDetail: "Outside services your agents can read from.",
   intro:
@@ -76,7 +76,7 @@ export const KIN_CONNECTIONS_COPY = {
   signIn: "Sign in",
   signInAgain: "Sign in again",
   signInTo: (label: string) => `Sign in to ${label}`,
-  signInOpens: (host: string) => `Opens ${host} to sign in. Kin never sees your password.`,
+  signInOpens: (host: string) => `Opens ${host} to sign in. Avalon Flow never sees your password.`,
   waiting: "Waiting for you to sign in…",
   waitingDetail: (host: string) =>
     `Finish signing in at ${host}. This page updates when you're back.`,
@@ -142,16 +142,16 @@ export const KIN_CONNECTIONS_COPY = {
   resume: "Resume",
   pausedDetail: "Paused. Agents can't use it until you resume it.",
   rename: "Rename",
-  renameTitle: (mail: boolean) => (mail ? "Name in Kin" : "Rename service"),
-  renameHint: "Shown in Kin instead of the address. The address doesn't change.",
+  renameTitle: (mail: boolean) => (mail ? "Name in Avalon Flow" : "Rename service"),
+  renameHint: "Shown in Avalon Flow instead of the address. The address doesn't change.",
   replaceKey: "Replace key",
   replaceKeyTitle: "Replace the key",
-  replaceKeyDetail: "Kin checks the new key right away. The old one is forgotten.",
+  replaceKeyDetail: "Avalon Flow checks the new key right away. The old one is forgotten.",
   save: "Save",
   remove: "Remove connection",
   removeTitle: (label: string) => `Remove ${label}?`,
   removeDetail:
-    "Agents stop using it at once and Kin deletes its key. To use it again, add it again.",
+    "Agents stop using it at once and Avalon Flow deletes its key. To use it again, add it again.",
   removeConfirm: "Remove",
 } as const;
 
@@ -174,7 +174,8 @@ function kinConnectionErrorText(message: string): string {
 
 /** Why an owner action on a connection failed, from the command's result. */
 function kinConnectionProblem(error: unknown, doing: string): string {
-  if (isChatError(error) && error.reason === "disabled") return "Kin is turned off on this server.";
+  if (isChatError(error) && error.reason === "disabled")
+    return "Avalon Flow is turned off on this server.";
   // The service's own failure, passed on by the host, says what to fix there.
   if (
     isChatError(error) &&
@@ -248,7 +249,7 @@ export function kinConnectionStatus(connection: KinConnection): KinConnectionSta
     return {
       tone: "error",
       label: "Can't connect",
-      detail: kinConnectionErrorText(connection.lastError ?? "Kin couldn't reach it."),
+      detail: kinConnectionErrorText(connection.lastError ?? "Avalon Flow couldn't reach it."),
     };
   const changed = connection.changedTools;
   const instructions =
@@ -279,7 +280,7 @@ export function kinConnectionStatus(connection: KinConnection): KinConnectionSta
       connection.readTools === 0
         ? "Turn on the tools agents may use."
         : (connection.sendAs?.length ?? 0) > 0 && connection.needsSignInToSend !== true
-          ? "Kin reads it, and sends only after you confirm."
+          ? "Avalon Flow reads it, and sends only after you confirm."
           : `Agents can use ${kinCount(connection.readTools, "tool", "tools")}.`,
   };
 }
@@ -485,7 +486,7 @@ export const KIN_OWNER_CLIENT_SETUP: Readonly<
     detail:
       "Google needs a sign-in client from your company's Google Cloud. It takes about ten minutes, on a computer, and you do it once. If your company already has a Google sign-in client for a mail app, you can use it instead: add the address below to its Authorized redirect URIs and paste its client ID and secret.",
     steps: [
-      "In Google Cloud console (console.cloud.google.com), signed in to the company account, create a project named Kin.",
+      "In Google Cloud console (console.cloud.google.com), signed in to the company account, create a project named Avalon Flow.",
       "In APIs & Services → Library, turn on the Gmail API and the Google Calendar API.",
       "In Google Auth Platform → Branding, fill in the app name, and under Audience choose Internal.",
       "In Clients → Create client, choose Web application, and under Authorized redirect URIs add exactly this address:",
@@ -501,10 +502,10 @@ export const KIN_OWNER_CLIENT_SETUP: Readonly<
   microsoft: {
     title: "Set up Microsoft once",
     detail:
-      "Microsoft needs Kin registered as an app. It takes about ten minutes, on a computer, and you do it once; every work, school or outlook.com account then signs in with it. If your organization asks an admin to approve new apps, the admin approves Kin the first time. An app your company already has with a Web redirect and a client secret works too: add the address below to its Web redirect URIs and paste its application ID and secret.",
+      "Microsoft needs Avalon Flow registered as an app. It takes about ten minutes, on a computer, and you do it once; every work, school or outlook.com account then signs in with it. If your organization asks an admin to approve new apps, the admin approves Avalon Flow the first time. An app your company already has with a Web redirect and a client secret works too: add the address below to its Web redirect URIs and paste its application ID and secret.",
     steps: [
       "On a computer, open entra.microsoft.com, sign in with your work account, and go to App registrations → New registration.",
-      "Name it Kin. Under Supported account types, choose Accounts in any organizational directory and personal Microsoft accounts.",
+      "Name it Avalon Flow. Under Supported account types, choose Accounts in any organizational directory and personal Microsoft accounts.",
       "Under Redirect URI, choose Public client/native (mobile & desktop) and paste exactly this address, then Register:",
       "Open Authentication, turn on Allow public client flows, and save.",
       "On Overview, copy the Application (client) ID and paste it below. No secret is needed.",
@@ -844,7 +845,7 @@ export const KIN_MAIL_COPY = {
   signInDetail: "Renew it if the service asks you to.",
   accountSection: (mail: boolean) => (mail ? "Account" : "Service"),
   keyDetail: "Kept out of sight. Replace it when the service gives you a new one.",
-  keyHint: `Kin checks it right away. ${KIN_KEY_KEPT}`,
+  keyHint: `Avalon Flow checks it right away. ${KIN_KEY_KEPT}`,
   hide: "Hide",
   show: "Show",
   turnOn: (count: number) => `Turn on (${count})`,
@@ -872,7 +873,7 @@ export const KIN_MAIL_COPY = {
   addServiceTitle: "Add a service",
   removeAccountTitle: (address: string) => `Remove ${address}?`,
   removeAccountDetail:
-    "Agents stop using it at once and Kin forgets its sign-in. To use it again, add it again.",
+    "Agents stop using it at once and Avalon Flow forgets its sign-in. To use it again, add it again.",
 } as const;
 
 export const KIN_MAIL_PERMISSIONS: ReadonlyArray<{
@@ -999,12 +1000,12 @@ export function kinUseRow(
  */
 export const KIN_MY_MAILBOX_COPY = {
   title: "Your mailboxes",
-  none: "Connect your own Google or Microsoft mail, and Kin drafts your follow-ups from it. Nothing is sent until you tap Confirm, and only you see what is in it.",
+  none: "Connect your own Google or Microsoft mail, and Avalon Flow drafts your follow-ups from it. Nothing is sent until you tap Confirm, and only you see what is in it.",
   connected: (address: string) =>
-    `Connected as ${address}. Kin drafts your follow-ups from it; only you confirm what goes.`,
+    `Connected as ${address}. Avalon Flow drafts your follow-ups from it; only you confirm what goes.`,
   needsSignIn: (address: string) =>
-    `${address} needs signing in again before Kin can draft or send from it.`,
-  several: "Kin drafts your follow-ups from these; only you confirm what goes from each.",
+    `${address} needs signing in again before Avalon Flow can draft or send from it.`,
+  several: "Avalon Flow drafts your follow-ups from these; only you confirm what goes from each.",
   connect: (label: string) => `Connect ${label}`,
   /** On the web the row already names the provider. */
   connectShort: "Connect",
@@ -1012,7 +1013,7 @@ export const KIN_MY_MAILBOX_COPY = {
   notReady: (label: string, options?: { readonly connectionsInSettings?: boolean }) =>
     `${label} isn't set up for this company yet. The owner sets it up once ${
       options?.connectionsInSettings === false
-        ? "in Kin on a computer, under Settings → Connections"
+        ? "in Avalon Flow on a computer, under Settings → Connections"
         : "in Connections"
     }.`,
   signInAgain: "Sign in again",
@@ -1020,7 +1021,7 @@ export const KIN_MY_MAILBOX_COPY = {
   loadFailed: "Couldn't load your mailbox",
   teammatesTitle: "Teammates' mailboxes",
   teammatesFooter:
-    "Which address each person connected. Kin never shows you what is in it or sends from it for you.",
+    "Which address each person connected. Avalon Flow never shows you what is in it or sends from it for you.",
   teammateNeedsSignIn: "Needs signing in again",
   /** Whose a connected mailbox is, said beside it. */
   companys: "Company account",
@@ -1029,15 +1030,15 @@ export const KIN_MY_MAILBOX_COPY = {
   /** Said to a co-owner where the owner has the move (`kinTakesMailbox`). */
   takeAsCoOwner:
     "Only the owner can make a company mailbox their own. If this is your personal account, remove it here and connect it again under Your mailboxes.",
-  makeMineRow: "Kin stops watching it for the company. Your sign-in stays.",
+  makeMineRow: "Avalon Flow stops watching it for the company. Your sign-in stays.",
   makeMineTitle: (address: string) => `Make ${address} your own mailbox?`,
   makeMineDetail:
-    "Kin will stop watching this mailbox for the company, and no bank alert is read from it. From now on your agents read it only when working for you alone: in your own chats with them, and when Kin prepares something for you. Never in anyone else's turn or in a shared or group chat. Only you confirm what goes from it. Cards waiting to send from it close unsent. Notes, tasks and drafts Kin already made from its mail stay the company's.",
+    "Avalon Flow will stop watching this mailbox for the company, and no bank alert is read from it. From now on your agents read it only when working for you alone: in your own chats with them, and when Avalon Flow prepares something for you. Never in anyone else's turn or in a shared or group chat. Only you confirm what goes from it. Cards waiting to send from it close unsent. Notes, tasks and drafts Avalon Flow already made from its mail stay the company's.",
   makeMineAction: "Make it mine",
   makeCompanys: "Make this the company's mailbox",
   makeCompanysTitle: (address: string) => `Make ${address} the company's mailbox?`,
   makeCompanysDetail:
-    "Kin starts watching it for the company now. Mail that came while it was yours won't be flagged, but the company's agents can still read that mail, and everything else in it, when asked. What goes from it needs an owner's or co-owner's Confirm. Cards waiting to send from it close unsent. What you sent from it stays yours.",
+    "Avalon Flow starts watching it for the company now. Mail that came while it was yours won't be flagged, but the company's agents can still read that mail, and everything else in it, when asked. What goes from it needs an owner's or co-owner's Confirm. Cards waiting to send from it close unsent. What you sent from it stays yours.",
   makeCompanysAction: "Make it the company's",
   moving: "move this mailbox",
 } as const;
@@ -1046,8 +1047,8 @@ export const KIN_MY_MAILBOX_COPY = {
 export const kinOwnMailboxReads = (kind: KinPersonAccess | null | undefined, count: number) => {
   const [these, them] = count === 1 ? ["it", "it"] : ["these", "them"];
   return kind === "owner"
-    ? `Your agents read ${these} only when working for you alone: in your own chats with them, and when Kin prepares something for you. Never in anyone else's turn or a shared or group chat, and Kin never watches ${them} for the company.`
-    : `Agents read ${these} only in your own direct chat with them. Never in anyone else's turn or a shared or group chat, and Kin never watches ${them} for the company.`;
+    ? `Your agents read ${these} only when working for you alone: in your own chats with them, and when Avalon Flow prepares something for you. Never in anyone else's turn or a shared or group chat, and Avalon Flow never watches ${them} for the company.`
+    : `Agents read ${these} only in your own direct chat with them. Never in anyone else's turn or a shared or group chat, and Avalon Flow never watches ${them} for the company.`;
 };
 
 /** Kin keeps no record of who signed a company mailbox in, so only the owner takes one. */
@@ -1097,7 +1098,7 @@ export const KIN_CONNECTIONS_LIST = {
   githubDetail: "Code and pull requests",
   socialDetail: "Posts agents draft for you",
   picturesDetail: "Pictures agents make for you",
-  stale: (time: string) => `Kin's computer hasn't answered since ${time}`,
+  stale: (time: string) => `Avalon Flow's computer hasn't answered since ${time}`,
   staleDetail:
     "This is the last list it sent. Nothing here is lost; changes wait until it answers.",
 } as const;
@@ -1172,7 +1173,7 @@ export const kinHeldSince = (result: AsyncResult.AsyncResult<unknown, unknown>):
 
 /** A mail account's own page: its name in Kin, a stopped sign-in, and signing in again. */
 export const KIN_ACCOUNT_PAGE = {
-  nameTitle: "Name in Kin",
+  nameTitle: "Name in Avalon Flow",
   addName: "Add a name",
   stoppedTitle: "Sign-in stopped working",
   stoppedDetail:

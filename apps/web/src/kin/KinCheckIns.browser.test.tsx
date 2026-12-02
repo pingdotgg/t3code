@@ -46,7 +46,7 @@ describe("the weekly brief's sheet", () => {
     await expect
       .element(
         page.getByText(
-          "Three lines Kin counts: what's open, last week's wins and losses, and late follow-ups.",
+          "Three lines Avalon Flow counts: what's open, last week's wins and losses, and late follow-ups.",
         ),
       )
       .toBeVisible();

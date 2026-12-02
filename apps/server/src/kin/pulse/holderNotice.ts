@@ -185,7 +185,7 @@ export const promisedLine = (input: {
   readonly holder: string;
   readonly day: string;
 }) =>
-  `${input.key} ${input.title}, which ${input.holder} promised you by ${input.day}, is late. Kin has told ${input.holder}.`;
+  `${input.key} ${input.title}, which ${input.holder} promised you by ${input.day}, is late. Avalon Flow has told ${input.holder}.`;
 
 /**
  * Posts Kin's notice of one late `fact` to the person it was promised to, as `tellHolder` posts a

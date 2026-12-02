@@ -252,7 +252,7 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
     } as const satisfies KinReminderCard;
     const widgetId = KinWidgetId.make(kinReminderWidgetId(orgId, itemId, fireAt));
     const reminder = `Reminder: ${title}.${lateNote(fireAt, now, input.clock)}`;
-    const fallbackBody = `${reminder} (${input.leadName ?? "Your agent"} couldn't write this one, so Kin sent it.)`;
+    const fallbackBody = `${reminder} (${input.leadName ?? "Your agent"} couldn't write this one, so Avalon Flow sent it.)`;
     if (input.inChat !== undefined) {
       const { chatId, askedBy, moved, bare, owner } = input.inChat;
       const state = { ...card, ...(askedBy === undefined ? {} : { askedBy }) };

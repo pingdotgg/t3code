@@ -1,6 +1,6 @@
 # Hourly clear of old temporary files (clean-temp.sh). Installed by setup.sh and update.sh.
 [Unit]
-Description=Clear old Kin temporary files
+Description=Clear old Avalon Flow temporary files
 # Nothing to run before the first build.
 ConditionPathExists=%h/kin-current/ops/kin/host/clean-temp.sh
 

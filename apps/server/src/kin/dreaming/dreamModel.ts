@@ -16,9 +16,9 @@ export const modelChangeNotice = (
   const runs = isDreamDriver(driverOf(settings, current));
   if (!runs)
     return ran
-      ? `Kin's nightly memory update stops while ${name} runs on ${model}: it needs a Claude model. Switch ${name} back to a Claude model and it starts again that night.`
+      ? `Avalon Flow's nightly memory update stops while ${name} runs on ${model}: it needs a Claude model. Switch ${name} back to a Claude model and it starts again that night.`
       : undefined;
   return ran
-    ? `Kin's nightly memory update now runs on ${model}, the model ${name} uses.`
-    : `Kin's nightly memory update starts again tonight on ${model}, the model ${name} uses.`;
+    ? `Avalon Flow's nightly memory update now runs on ${model}, the model ${name} uses.`
+    : `Avalon Flow's nightly memory update starts again tonight on ${model}, the model ${name} uses.`;
 };

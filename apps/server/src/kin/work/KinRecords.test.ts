@@ -5923,7 +5923,7 @@ it.effect("a member without Money finds no bill suggestion, by any word, closed 
             amount: { minor: 425075, currency: "INR" },
             confirmed: false,
             sensitive: true,
-            notes: "Read by Kin from a photo Zoya added.",
+            notes: "Read by Avalon Flow from a photo Zoya added.",
             fields: { vendor: "Inkspot Cloud" },
             ...extra,
           },

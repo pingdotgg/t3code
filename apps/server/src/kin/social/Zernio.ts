@@ -78,7 +78,10 @@ const call = Effect.fn("KinZernio.call")(function* (
     .execute(request)
     .pipe(
       Effect.mapError(() =>
-        fail("unavailable", "Kin couldn't reach Zernio. Nothing is known to have changed there."),
+        fail(
+          "unavailable",
+          "Avalon Flow couldn't reach Zernio. Nothing is known to have changed there.",
+        ),
       ),
     );
   const body: unknown = yield* response.json.pipe(Effect.orElseSucceed(() => null));
@@ -96,7 +99,10 @@ const call = Effect.fn("KinZernio.call")(function* (
   if (status === 409)
     return yield* fail("conflict", `Zernio says this is already in hand.${said(body)}`);
   if (status === 429)
-    return yield* fail("rate_limit", "Zernio says Kin is asking too often. Try again in a minute.");
+    return yield* fail(
+      "rate_limit",
+      "Zernio says Avalon Flow is asking too often. Try again in a minute.",
+    );
   if (status === 400 || status === 422)
     return yield* fail(
       field(body, "type") === "platform_error" ? "platform" : "invalid",
@@ -299,7 +305,11 @@ export const zernio: SocialProvider = {
           HttpClientRequest.setBody(HttpBody.uint8Array(file.bytes, file.mimeType)),
         ),
       )
-      .pipe(Effect.mapError(() => fail("unavailable", "Kin couldn't upload the file to Zernio.")));
+      .pipe(
+        Effect.mapError(() =>
+          fail("unavailable", "Avalon Flow couldn't upload the file to Zernio."),
+        ),
+      );
     if (put.status < 200 || put.status >= 300)
       return yield* fail("unavailable", `Zernio's storage refused the file (HTTP ${put.status}).`);
     return { url: publicUrl };

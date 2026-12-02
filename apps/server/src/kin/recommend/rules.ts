@@ -202,7 +202,7 @@ export const dailyLimit = Effect.fn("KinRecommendRules.dailyLimit")(function* (c
         rule: DAILY_LIMIT,
         subject,
         weight: count,
-        noticed: `Kin told you on ${count} of the last ${LIMIT_WINDOW_DAYS} days that the daily limit was reached. It is ${from.label} now.`,
+        noticed: `Avalon Flow told you on ${count} of the last ${LIMIT_WINDOW_DAYS} days that the daily limit was reached. It is ${from.label} now.`,
         ask: `Raise the daily limit from ${from.label} to ${next.label}?`,
         gives: `Your agents could then do up to ${timesWord(next.times / from.times)} as much each day, which can cost you more. Nothing is raised unless you tap.`,
         change: {

@@ -725,7 +725,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.strictEqual(asked.value.untaken, "none");
       assert.strictEqual(
         asked.value.note,
-        "Kin won't take any answer on its own: no default was set.",
+        "Avalon Flow won't take any answer on its own: no default was set.",
       );
       const drawn = yield* kin.widget(asked.value.widgetId);
       const line = `Mark ${row.key} “Set up the appointments API” done`;
@@ -2609,8 +2609,8 @@ it.effect("a default Kin couldn't undo, or on a task changed since, waits for it
       assert.deepStrictEqual(
         asked.map((one) => one.note),
         [
-          "Kin won't take “Mark W-1 done” on its own: its task repeats. It stays as it is until they answer; say so, and set nothing to take it later.",
-          "Kin won't take “Mark W-2 done” on its own: its task was handed back.",
+          "Avalon Flow won't take “Mark W-1 done” on its own: its task repeats. It stays as it is until they answer; say so, and set nothing to take it later.",
+          "Avalon Flow won't take “Mark W-2 done” on its own: its task was handed back.",
           undefined,
           undefined,
         ],
@@ -3019,7 +3019,7 @@ it.effect("whoever holds a task a default closed hears once that an Undo reopene
       assert.deepStrictEqual((yield* events("finance")).slice(financeLater), [
         { key: `question-undone:${devAsk.question}`, tag: "deferral.due" },
       ]);
-      const told = `${devs.key} Print the Apex badges is open again: Rhea Rao undid a default Kin had taken.`;
+      const told = `${devs.key} Print the Apex badges is open again: Rhea Rao undid a default Avalon Flow had taken.`;
       assert.deepStrictEqual(yield* reopenedFor("dev"), [{ body: told }]);
       const [held] = yield* sql<{ delivered: number | null }>`SELECT delivered_at AS delivered
         FROM kin_held_posts WHERE org_id = ${orgId} AND person_id = 'dev'
@@ -3406,7 +3406,7 @@ it.effect(
         assert.deepStrictEqual(fact?.actor, { _tag: "agent", agentId: KinAgentId.make("finance") });
         assert.strictEqual(
           fact?.consequence,
-          `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Kin can't tell which it pays: TW/004 (${newest.key}) ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 1 more. Nothing is recorded until an owner or co-owner picks one.`,
+          `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Avalon Flow can't tell which it pays: TW/004 (${newest.key}) ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 1 more. Nothing is recorded until an owner or co-owner picks one.`,
         );
         assert.isUndefined(
           yield* kin.fact({ _tag: "people", people: [kin.person("zoya").personId] }),
@@ -3415,7 +3415,7 @@ it.effect(
         const state = card(widget);
         assert.strictEqual(
           state.detail?.split("\n\n")[0],
-          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Kin has no recent rate close to the one it implies, so Kin won't guess.`,
+          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so Avalon Flow won't guess.`,
         );
         assert.deepStrictEqual(
           state.options.map(({ label, action }) => [label, action?.line]),
@@ -3448,7 +3448,7 @@ it.effect("the fact counts every eligible invoice and names one with no number",
 
       assert.strictEqual(
         (yield* kin.fact())?.consequence,
-        `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Kin can't tell which it pays: ${newest.key} ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 2 more. Nothing is recorded until an owner or co-owner picks one.`,
+        `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Avalon Flow can't tell which it pays: ${newest.key} ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 2 more. Nothing is recorded until an owner or co-owner picks one.`,
       );
       const state = card(yield* kin.ask());
       assert.deepStrictEqual(
@@ -3873,11 +3873,11 @@ it.effect.each(["part", "split", "declined", "edited"] as const)(
         assert.strictEqual(fact?.key, kin.factKey);
         assert.strictEqual(
           fact?.consequence,
-          `${bank.key}, ₹${answer === "part" ? "600" : "2,400"} received 15 Nov, names Tidewater Freight, and Kin can't tell which of Tidewater Freight's open invoices it pays: ${[first, second, invoice].map((row) => `${row.title} (${row.key}) (₹1,000 owed)`).join("; ")}. Nothing is recorded until an owner or co-owner chooses.`,
+          `${bank.key}, ₹${answer === "part" ? "600" : "2,400"} received 15 Nov, names Tidewater Freight, and Avalon Flow can't tell which of Tidewater Freight's open invoices it pays: ${[first, second, invoice].map((row) => `${row.title} (${row.key}) (₹1,000 owed)`).join("; ")}. Nothing is recorded until an owner or co-owner chooses.`,
         );
         assert.strictEqual(
           state.detail?.split("\n")[0],
-          `${bank.key}: ₹${answer === "part" ? "600" : "2,400"}.00 received 15 Nov from Tidewater Freight. It names no invoice; each option says what Kin will record.`,
+          `${bank.key}: ₹${answer === "part" ? "600" : "2,400"}.00 received 15 Nov from Tidewater Freight. It names no invoice; each option says what Avalon Flow will record.`,
         );
         assert.deepStrictEqual(
           state.options.map(({ label }) => label),

@@ -40,7 +40,7 @@ export const pr: WatchKind = {
           about: `PR #${ref.number} for ${card.title}`.slice(0, 200),
           closesWhen: "it is merged or closed",
           agentId: agent === undefined ? null : KinAgentId.make(agent),
-          why: "a task Kin handed out opened it",
+          why: "a task Avalon Flow handed out opened it",
         });
       }
     }

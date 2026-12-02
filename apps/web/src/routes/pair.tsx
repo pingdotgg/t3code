@@ -61,7 +61,7 @@ function KinAccessEndedGate(props: { readonly children: React.ReactNode }) {
   if (!ended || pairAnyway) return props.children;
   return (
     <StandalonePage>
-      <StandalonePageHeader context="Kin" title={copy.title} description={copy.detail} />
+      <StandalonePageHeader context="Avalon Flow" title={copy.title} description={copy.detail} />
       <Button variant="ghost" size="sm" className="mt-6" onClick={() => setPairAnyway(true)}>
         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated */}
         {"Pair with a token instead"}

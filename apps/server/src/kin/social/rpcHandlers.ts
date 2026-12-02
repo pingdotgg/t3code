@@ -12,7 +12,7 @@ import { KinSocial } from "./SocialService.ts";
 const group = RpcGroup.make(...KinSocialRpcs);
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 
 /** Thin transport: the session's people, then one owner-checked social call. */

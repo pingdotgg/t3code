@@ -81,7 +81,7 @@ const runOnHost = Effect.fn("kin.lead.runOnHost")(
     const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
     if (!kin.enabled)
       return yield* new KinLeadCliError({
-        message: "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+        message: "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the server does.",
       });
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });
@@ -169,7 +169,7 @@ const createCommand = Command.make("create", {
   ),
   person: Flag.String("person").pipe(
     Flag.withSchema(KinPersonId),
-    Flag.withDescription("The Kin owner's person id, instead of --session."),
+    Flag.withDescription("The Avalon Flow owner's person id, instead of --session."),
     Flag.optional,
   ),
   name: Flag.String("name").pipe(
@@ -302,11 +302,11 @@ const charterCommand = Command.make("charter", {
 );
 
 export const kinCommand = Command.make("kin").pipe(
-  Command.withDescription("Kin host operator commands. Needs KIN_ENABLED=true."),
+  Command.withDescription("Avalon Flow host operator commands. Needs KIN_ENABLED=true."),
   Command.withSubcommands([
     Command.make("lead").pipe(
       Command.withDescription(
-        "Create, list and retire this host's Kin agents, and set their charters and characters.",
+        "Create, list and retire this host's Avalon Flow agents, and set their charters and characters.",
       ),
       Command.withSubcommands([
         createCommand,

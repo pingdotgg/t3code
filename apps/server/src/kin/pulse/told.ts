@@ -326,7 +326,7 @@ export const settleCheckInTold = Effect.fn("KinPulse.settleCheckInTold")(functio
       const waitingLine =
         fact.sense === BANK_SENDER_WAITING
           ? new RegExp(
-              `Kin is holding [0-9]+ mails? from ${RegExp.escape(fact.subject.key)} until you say whether it is `,
+              `Avalon Flow is holding [0-9]+ mails? from ${RegExp.escape(fact.subject.key)} until you say whether it is `,
             )
           : undefined;
       const automatedBankLine =

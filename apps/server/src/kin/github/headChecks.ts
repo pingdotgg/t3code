@@ -126,7 +126,7 @@ export const checksLine = (checks: HeadChecks, headSha: string, showNames: boole
     case "none":
       return `${at} none ran on this change.`;
     case "unavailable":
-      return `${at} Kin couldn't read them.`;
+      return `${at} Avalon Flow couldn't read them.`;
   }
 };
 

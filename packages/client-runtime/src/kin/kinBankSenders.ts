@@ -55,11 +55,11 @@ export const KIN_BANK_SENDERS = {
   title: "Bank alert addresses",
   /** The heading once there are any, with how many. */
   titleCount: (count: number) => `Bank alert addresses · ${count}`,
-  description: "Addresses whose bank alert emails Kin counts as Bank transactions.",
+  description: "Addresses whose bank alert emails Avalon Flow counts as Bank transactions.",
   loading: "Loading bank alert addresses",
   loadFailed: "Couldn't load bank alert addresses.",
   empty:
-    "No bank alert addresses yet. Kin asks in chat when it notices a bank's alerts, or you can add one here.",
+    "No bank alert addresses yet. Avalon Flow asks in chat when it notices a bank's alerts, or you can add one here.",
   add: "Add address",
   addTitle: "Add bank alert address",
   addDescription:
@@ -81,7 +81,7 @@ export const KIN_BANK_SENDERS = {
     const name = ownerName?.trim() || "the owner";
     return asked
       ? `Waiting for ${name} to answer in chat`
-      : `Kin will ask ${name} about this address in chat`;
+      : `Avalon Flow will ask ${name} about this address in chat`;
   },
   accounts: (endings: ReadonlyArray<string>) =>
     endings.length === 1 ? `Account ending ${endings[0]}` : `Accounts ending ${endings.join(", ")}`,
@@ -96,12 +96,12 @@ export const KIN_BANK_SENDERS = {
   declinedOn: (date: string) => `Declined on ${date}`,
   firstSeen: (date: string) => `First seen ${date}`,
   addReplaces: (bankName: string, endings: ReadonlyArray<string>) =>
-    `Kin already counts this address as ${bankName}'s for ${endingsPhrase(endings)}, and adding it here replaces that with the bank name and endings below.`,
+    `Avalon Flow already counts this address as ${bankName}'s for ${endingsPhrase(endings)}, and adding it here replaces that with the bank name and endings below.`,
   addWaiting: (ownerName: string | null, asked: boolean) => {
     const name = ownerName?.trim() || "the owner";
     return asked
       ? `This address is waiting for ${name}'s answer in chat, and adding it here counts its alerts now.`
-      : `Kin will ask ${name} about this address in chat; adding it here counts its alerts now.`;
+      : `Avalon Flow will ask ${name} about this address in chat; adding it here counts its alerts now.`;
   },
   carriedOver: "Carried over from earlier alerts",
   addressLabel: "Alert email address",

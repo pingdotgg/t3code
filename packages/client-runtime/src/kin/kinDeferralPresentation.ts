@@ -23,8 +23,8 @@ export const KIN_STALE_CARD_TEXT = "This card changed. Check it again.";
 export const KIN_SENT_CARD_TEXT = "Sent. Your agent will update this card.";
 export const KIN_CHANGE_SENT_TEXT = "Sent. Your agent will ask what to change.";
 export const KIN_SEND_FAILED_TEXT = "Couldn't send that.";
-const KIN_UNDONE_TEXT = "Undone. Kin won't act on this.";
-export const KIN_UNDO_TOO_LATE_TEXT = "Too late to undo: Kin already acted on this.";
+const KIN_UNDONE_TEXT = "Undone. Avalon Flow won't act on this.";
+export const KIN_UNDO_TOO_LATE_TEXT = "Too late to undo: Avalon Flow already acted on this.";
 /** Start now hands the work to an agent whose turn may still wait (on the day's budget, say). */
 const kinAskedToStart = (agent: string | null | undefined) =>
   `Asked ${agent ?? "your agent"} to start it.`;
@@ -451,7 +451,7 @@ export function kinActionFailureNotice(
         return { kind: "error", text: KIN_ASKER_ONLY_REFUSAL };
       return {
         kind: "error",
-        text: "Kin didn't take that answer. Tell your agent in the chat instead.",
+        text: "Avalon Flow didn't take that answer. Tell your agent in the chat instead.",
       };
     case "invalid_state":
       return {

@@ -75,7 +75,7 @@ const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** Whether a sum of minor units is still a number Kin keeps exactly. */
 export const isExact = (value: bigint) => value <= SAFE && value >= -SAFE;
 export const TOO_LARGE =
-  "Its figures run past what Kin can add up exactly, so Kin couldn't check them. Send a shorter period.";
+  "Its figures run past what Avalon Flow can add up exactly, so it couldn't check them. Send a shorter period.";
 export type TableResult =
   | { readonly _tag: "read"; readonly statement: Statement }
   | { readonly _tag: "no_table"; readonly reason: string };
@@ -270,7 +270,7 @@ export const currencyIn = (text: string, home: string, proposed?: string): Curre
     return recordable(code)
       ? { currency: code }
       : {
-          refused: `The statement's amounts are in ${code.slice(0, 3)}, which Kin can't record exactly.`,
+          refused: `The statement's amounts are in ${code.slice(0, 3)}, which Avalon Flow can't record exactly.`,
         };
   }
   const named = found.size === 0 && fitting.length === 0 ? regionNamedIn(text) : undefined;
@@ -598,7 +598,8 @@ export const readTable = (lines: ReadonlyArray<Line>, given: StatementReading): 
   if (header === undefined)
     return {
       _tag: "no_table",
-      reason: "Kin found no table with a date, a description and an amount column in this file.",
+      reason:
+        "Avalon Flow found no table with a date, a description and an amount column in this file.",
     };
   // The statement's own dates decide their order where any can only be read one way.
   const dateCells = lines
@@ -683,7 +684,10 @@ export const readTable = (lines: ReadonlyArray<Line>, given: StatementReading): 
     });
   }
   if (drafts.length === 0)
-    return { _tag: "no_table", reason: "Kin found the table's columns but no transactions in it." };
+    return {
+      _tag: "no_table",
+      reason: "Avalon Flow found the table's columns but no transactions in it.",
+    };
   const rows = settleDirections(drafts, facts.kind, facts.openingMinor);
   return {
     _tag: "read",
@@ -795,7 +799,7 @@ export const checkBalances = (
   if (start === null || end === null)
     return {
       status: "unchecked",
-      line: "The statement gives no balances, so Kin couldn't check its totals.",
+      line: "The statement gives no balances, so Avalon Flow couldn't check its totals.",
     };
   const credits = total(
     rows.filter((row) => row.direction === "credit"),

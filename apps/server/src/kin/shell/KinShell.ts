@@ -230,7 +230,7 @@ export const listSectionsRefusal = Effect.fn("KinShell.listSectionsRefusal")(fun
     const list = defined.find((one) => one.id === id && one.archivedAt === null);
     if (list === undefined) return `There is no list ${id} to show as a section.`;
     if (listSectionRefused(list))
-      return `${list.name} has its place in Kin already, so it can't be a section of its own.`;
+      return `${list.name} has its place in Avalon Flow already, so it can't be a section of its own.`;
   }
   return dockRefusal(sections, held);
 });
@@ -380,7 +380,7 @@ export const set = Effect.fn("KinShell.set")(function* (
           Effect.fail(
             new KinChatError({
               reason: "unavailable",
-              message: "Kin couldn't save this company's sections.",
+              message: "Avalon Flow couldn't save this company's sections.",
             }),
           ),
         SchemaError: () =>

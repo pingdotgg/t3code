@@ -172,7 +172,7 @@ export const coverageOf = Effect.fn("KinMoneyInCheck.coverage")(function* (
     );
     if (approvedOn > input.from && !replayedEarlier)
       covered.push(
-        `Kin reads ${bank}'s alerts only from ${shortDay(approvedOn)}, when they were approved; earlier days are not checked.`,
+        `Avalon Flow reads ${bank}'s alerts only from ${shortDay(approvedOn)}, when they were approved; earlier days are not checked.`,
       );
   }
   for (const [bank, one] of unread)
@@ -190,7 +190,7 @@ export const coverageOf = Effect.fn("KinMoneyInCheck.coverage")(function* (
     ORDER BY first, last`;
   for (const gap of gaps)
     covered.push(
-      `Kin couldn't read the company mailbox ${onRange(gap.first, gap.last, zone)}; alerts sent then haven't been looked at.`,
+      `Avalon Flow couldn't read the company mailbox ${onRange(gap.first, gap.last, zone)}; alerts sent then haven't been looked at.`,
     );
 
   const candidates = new Map(
@@ -205,7 +205,7 @@ export const coverageOf = Effect.fn("KinMoneyInCheck.coverage")(function* (
     if (bank === undefined) continue;
     const count = rows.reduce((acc, row) => acc + row.count, 0);
     covered.push(
-      `Kin is holding ${count} mail${count === 1 ? "" : "s"} from ${address} until you say whether it is ${bank}'s alert address.`,
+      `Avalon Flow is holding ${count} mail${count === 1 ? "" : "s"} from ${address} until you say whether it is ${bank}'s alert address.`,
     );
   }
   return { seen, covered, statements: relevantStatements };

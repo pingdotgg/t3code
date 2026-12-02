@@ -394,7 +394,7 @@ describe("kinRefusedActionAlert", () => {
       new KinChatError({ reason: "not_allowed", message: "No." }),
       {
         title: "That wasn't done",
-        message: "Kin didn't take that answer. Tell your agent in the chat instead.",
+        message: "Avalon Flow didn't take that answer. Tell your agent in the chat instead.",
       },
     ],
     [

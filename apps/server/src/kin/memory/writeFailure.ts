@@ -12,80 +12,88 @@ import {
 
 export const MEMORY_WRITE_FAILURE_WORDS = {
   checkout:
-    "Kin couldn't open the copy of memory on this server. Ask whoever looks after Kin to check it.",
+    "Avalon Flow couldn't open the copy of memory on this server. Ask whoever looks after Avalon Flow to check it.",
   setup:
-    "Kin couldn't save memory changes because memory isn't set up to accept them here. Ask whoever looks after Kin to check it.",
-  purge: "Kin couldn't save memory changes while older information was being removed from memory.",
-  changed: "Kin couldn't save a memory update because memory changed while Kin was working on it.",
+    "Avalon Flow couldn't save memory changes because memory isn't set up to accept them here. Ask whoever looks after Avalon Flow to check it.",
+  purge:
+    "Avalon Flow couldn't save memory changes while older information was being removed from memory.",
+  changed:
+    "Avalon Flow couldn't save a memory update because memory changed while it was working on it.",
   remote:
-    "Kin couldn't send the memory changes to the online copy. What is already saved on this server goes up with the next memory change; if this stays, ask whoever looks after Kin to check the memory repository's access.",
+    "Avalon Flow couldn't send the memory changes to the online copy. What is already saved on this server goes up with the next memory change; if this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
   review:
-    "GitHub didn't accept Kin's memory changes. They are kept on this server; ask whoever looks after Kin to check the memory repository's rules on GitHub.",
+    "GitHub didn't accept Avalon Flow's memory changes. They are kept on this server; ask whoever looks after Avalon Flow to check the memory repository's rules on GitHub.",
   "direct-push-refused":
     "Memory is saved here, but the repository refused to publish it; ask the host administrator to check write access and branch protection.",
   "online-conflict":
-    "Kin couldn't combine the memory changes made on GitHub with the ones saved here, so both are kept apart. Ask whoever looks after Kin to settle the two in the memory repository.",
+    "Avalon Flow couldn't combine the memory changes made on GitHub with the ones saved here, so both are kept apart. Ask whoever looks after Avalon Flow to settle the two in the memory repository.",
   "review-needed":
-    "GitHub requires a review before it accepts Kin's memory changes. Check the memory repository's review rules on GitHub; Kin tries again once the rules change or the server restarts.",
-  secret: "Kin didn't save a memory update because it may contain a password or key.",
+    "GitHub requires a review before it accepts Avalon Flow's memory changes. Check the memory repository's review rules on GitHub; Avalon Flow tries again once the rules change or the server restarts.",
+  secret: "Avalon Flow didn't save a memory update because it may contain a password or key.",
   scanner:
-    "Kin didn't save a memory update because the check for passwords and keys couldn't finish, and it saves nothing unchecked. If this stays, ask whoever looks after Kin to check it.",
-  note: "Kin couldn't save a memory update because a memory note couldn't be read.",
-  journal: "Kin couldn't save a journal entry because its date or time zone couldn't be read.",
+    "Avalon Flow didn't save a memory update because the check for passwords and keys couldn't finish, and it saves nothing unchecked. If this stays, ask whoever looks after Avalon Flow to check it.",
+  note: "Avalon Flow couldn't save a memory update because a memory note couldn't be read.",
+  journal:
+    "Avalon Flow couldn't save a journal entry because its date or time zone couldn't be read.",
   storage:
-    "Kin couldn't read or write what a memory update needed. Ask whoever looks after Kin to check it.",
-  refused: "Kin couldn't save a memory update because the changes didn't meet memory's rules.",
-  context: "Kin couldn't tell which turn the memory update belonged to.",
+    "Avalon Flow couldn't read or write what a memory update needed. Ask whoever looks after Avalon Flow to check it.",
+  refused:
+    "Avalon Flow couldn't save a memory update because the changes didn't meet memory's rules.",
+  context: "Avalon Flow couldn't tell which turn the memory update belonged to.",
   "file-name":
-    "Kin couldn't save a memory update because its file name is reserved or contains unsupported characters.",
-  "index-folder": "Kin found a folder for the memory index where a file should be.",
-  hidden: "Kin couldn't save a memory update in a hidden file or folder.",
-  "file-shape": "Kin couldn't save the file in a folder that only holds notes and journal entries.",
-  "unsafe-location": "Kin couldn't save a memory update because it pointed to an unsafe location.",
-  "journal-method": "Kin used the wrong way to add a journal entry.",
+    "Avalon Flow couldn't save a memory update because its file name is reserved or contains unsupported characters.",
+  "index-folder": "Avalon Flow found a folder for the memory index where a file should be.",
+  hidden: "Avalon Flow couldn't save a memory update in a hidden file or folder.",
+  "file-shape":
+    "Avalon Flow couldn't save the file in a folder that only holds notes and journal entries.",
+  "unsafe-location":
+    "Avalon Flow couldn't save a memory update because it pointed to an unsafe location.",
+  "journal-method": "Avalon Flow used the wrong way to add a journal entry.",
   "source-outside-turn":
-    "Kin couldn't save a note because its source was outside the material for this turn.",
-  "wrong-folder": "Kin tried to save a memory note in the wrong folder for its type.",
+    "Avalon Flow couldn't save a note because its source was outside the material for this turn.",
+  "wrong-folder": "Avalon Flow tried to save a memory note in the wrong folder for its type.",
   "unreadable-existing-note":
-    "Kin couldn't update a note because the existing note couldn't be read.",
-  "note-type-changed": "Kin couldn't change the type of a note already saved.",
+    "Avalon Flow couldn't update a note because the existing note couldn't be read.",
+  "note-type-changed": "Avalon Flow couldn't change the type of a note already saved.",
   "share-owner-only":
-    "Kin kept a memory note private because only the owner can share it with the team.",
+    "Avalon Flow kept a memory note private because only the owner can share it with the team.",
   "different-source-or-type":
-    "Kin couldn't replace an older note because the new note needs the same source and type.",
+    "Avalon Flow couldn't replace an older note because the new note needs the same source and type.",
   "unrelated-notes":
-    "Kin couldn't save a note that referred to unrelated notes as covering the same subject.",
-  "different-item": "Kin couldn't save a memory note in another note's place.",
+    "Avalon Flow couldn't save a note that referred to unrelated notes as covering the same subject.",
+  "different-item": "Avalon Flow couldn't save a memory note in another note's place.",
   "quote-missing":
-    "Kin couldn't save a note about what someone said because it needed an exact quote.",
-  "quote-too-long": "Kin couldn't save a note because its quote was too long.",
-  "quote-no-words": "Kin couldn't save a quote because its source had no words to quote.",
-  "quote-not-said": "Kin couldn't save a note because its quote wasn't in the source.",
+    "Avalon Flow couldn't save a note about what someone said because it needed an exact quote.",
+  "quote-too-long": "Avalon Flow couldn't save a note because its quote was too long.",
+  "quote-no-words": "Avalon Flow couldn't save a quote because its source had no words to quote.",
+  "quote-not-said": "Avalon Flow couldn't save a note because its quote wasn't in the source.",
   "quote-too-short":
-    "Kin couldn't save a note because its quote was too short to show where it came from.",
+    "Avalon Flow couldn't save a note because its quote was too short to show where it came from.",
   "retry-different":
-    "Kin couldn't save a memory update again because the retry differed from the original.",
-  "dream-location": "Kin couldn't use the temporary location for the nightly update.",
+    "Avalon Flow couldn't save a memory update again because the retry differed from the original.",
+  "dream-location": "Avalon Flow couldn't use the temporary location for the nightly update.",
   "index-generated":
-    "Kin builds the memory index automatically, so the nightly update couldn't write it directly.",
-  "undo-target": "Kin couldn't identify the change to undo in memory.",
+    "Avalon Flow builds the memory index automatically, so the nightly update couldn't write it directly.",
+  "undo-target": "Avalon Flow couldn't identify the change to undo in memory.",
   "purged-history":
-    "Kin dropped a pending memory update because memory history was rewritten. If it mattered, tell the agent again.",
+    "Avalon Flow dropped a pending memory update because memory history was rewritten. If it mattered, tell the agent again.",
   "off-github":
-    "Kin couldn't open a review for the memory update because the online copy isn't on GitHub.",
+    "Avalon Flow couldn't open a review for the memory update because the online copy isn't on GitHub.",
   "dream-base":
-    "Kin couldn't finish the nightly memory update because the earlier version it read is gone.",
+    "Avalon Flow couldn't finish the nightly memory update because the earlier version it read is gone.",
   "dream-remote":
-    "Kin couldn't send the nightly memory update to the online copy. Nothing Kin already remembered was lost, and tonight it reads the same days again; if this stays, ask whoever looks after Kin to check the memory repository's access.",
+    "Avalon Flow couldn't send the nightly memory update to the online copy. Nothing Avalon Flow already remembered was lost, and tonight it reads the same days again. If this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
   "dream-changed":
-    "Kin couldn't save the nightly memory update because memory changed while it ran.",
-  "missing-note": "Kin couldn't find the memory note it needed to update.",
-  "note-conflict": "Kin couldn't save a memory update because it conflicted with an existing note.",
-  "unknown-source-person": "Kin couldn't save a note because it couldn't identify who said it.",
+    "Avalon Flow couldn't save the nightly memory update because memory changed while it ran.",
+  "missing-note": "Avalon Flow couldn't find the memory note it needed to update.",
+  "note-conflict":
+    "Avalon Flow couldn't save a memory update because it conflicted with an existing note.",
+  "unknown-source-person":
+    "Avalon Flow couldn't save a note because it couldn't identify who said it.",
   "missing-history":
-    "Kin couldn't save an update because part of memory is missing from this server. Ask whoever looks after Kin to check it.",
+    "Avalon Flow couldn't save an update because part of memory is missing from this server. Ask whoever looks after Avalon Flow to check it.",
   "unexpected-online-copy":
-    "Kin couldn't open memory for an update because it got an unexpected result from the online copy. Ask whoever looks after Kin to check it.",
+    "Avalon Flow couldn't open memory for an update because it got an unexpected result from the online copy. Ask whoever looks after Avalon Flow to check it.",
 } as const;
 
 export type MemoryWriteFailure = keyof typeof MEMORY_WRITE_FAILURE_WORDS;
@@ -115,6 +123,8 @@ const rejectionReasons: Readonly<Record<string, MemoryWriteFailure>> = {
   "INDEX.md must be a file": "index-folder",
   "Hidden paths are not allowed in Kin's unowned folders": "hidden",
   "Kin's unowned folders only hold item and journal files": "file-shape",
+  "Hidden paths are not allowed in Avalon Flow's unowned folders": "hidden",
+  "Avalon Flow's unowned folders only hold item and journal files": "file-shape",
   "Symlink or invalid ancestor": "unsafe-location",
   "Use appendJournal for journal additions": "journal-method",
   "Source is not in the current batch": "source-outside-turn",
@@ -215,18 +225,19 @@ export const savedSilentMemoryWriteFailure = (failure: string) =>
   isSilent(writeError(legacyFailure(failure)));
 
 export const MEMORY_WRITE_OPERATION_WORDS = {
-  "stage-note": "Kin couldn't prepare a note from an agent's turn.",
-  "stage-journal": "Kin couldn't prepare a journal entry from an agent's turn.",
-  undo: "Kin couldn't undo a memory change.",
-  sharing: "Kin couldn't change who can read a memory note.",
-  forget: "Kin couldn't put away a memory note.",
-  restore: "Kin couldn't bring back a memory note.",
-  "wake-up": "Kin couldn't finish saving to memory what an agent's turn left.",
-  "dream-cleanup": "Kin couldn't remove a temporary copy left by the nightly memory update.",
-  "spent-notes": "Kin couldn't put away memory notes that are no longer current.",
-  "retired-sharing": "Kin couldn't finish changing who can read retired memory notes.",
-  "deleted-quotes": "Kin couldn't finish removing quotes of deleted messages from memory.",
-  decision: "Kin couldn't save a decision to memory.",
+  "stage-note": "Avalon Flow couldn't prepare a note from an agent's turn.",
+  "stage-journal": "Avalon Flow couldn't prepare a journal entry from an agent's turn.",
+  undo: "Avalon Flow couldn't undo a memory change.",
+  sharing: "Avalon Flow couldn't change who can read a memory note.",
+  forget: "Avalon Flow couldn't put away a memory note.",
+  restore: "Avalon Flow couldn't bring back a memory note.",
+  "wake-up": "Avalon Flow couldn't finish saving to memory what an agent's turn left.",
+  "dream-cleanup":
+    "Avalon Flow couldn't remove a temporary copy left by the nightly memory update.",
+  "spent-notes": "Avalon Flow couldn't put away memory notes that are no longer current.",
+  "retired-sharing": "Avalon Flow couldn't finish changing who can read retired memory notes.",
+  "deleted-quotes": "Avalon Flow couldn't finish removing quotes of deleted messages from memory.",
+  decision: "Avalon Flow couldn't save a decision to memory.",
   "online-copy": "Memory is saved on this server, but the online copy is behind.",
 } as const;
 

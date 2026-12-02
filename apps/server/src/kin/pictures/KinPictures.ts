@@ -92,12 +92,12 @@ export const GENERATE_SENTENCES = {
     `This month's ${limit} generated pictures are used. An owner or co-owner can raise the limit in ${WHERE}; it resets on ${resetsOn}.`,
   refused:
     "The picture service refused this description, so nothing was made or counted. Tell the person; don't send it again.",
-  key_rejected: `The picture service turned down Kin's key. Nothing was counted. An owner or co-owner can check it in ${WHERE}.`,
+  key_rejected: `The picture service turned down Avalon Flow's key. Nothing was counted. An owner or co-owner can check it in ${WHERE}.`,
   not_working:
     "The picture service isn't working right now, so nothing was made or counted; the owner can check it in Settings.",
   unavailable:
     "The picture service didn't take this request, so nothing was made and nothing was counted. Try again in a few minutes.",
-  lost: "The picture service may have made this picture, but Kin didn't get it back, so nothing was posted and it is counted. Try again in a few minutes.",
+  lost: "The picture service may have made this picture, but Avalon Flow didn't get it back, so nothing was posted and it is counted. Try again in a few minutes.",
 } as const;
 
 /** What a made generation returned, kept on its count row so a retry returns it again. */
@@ -114,7 +114,8 @@ const decodeMade = Schema.decodeUnknownOption(MadeJson);
 const encodeMade = Schema.encodeSync(MadeJson);
 const stillMaking = new KinChatError({
   reason: "unavailable",
-  message: "Kin is still making this picture, so nothing new was made. Try again in a minute.",
+  message:
+    "Avalon Flow is still making this picture, so nothing new was made. Try again in a minute.",
 });
 
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
@@ -125,7 +126,7 @@ const notAllowed = new KinChatError({
 });
 const unavailable = new KinChatError({
   reason: "unavailable",
-  message: "Kin couldn't save the picture settings. Try again in a minute.",
+  message: "Avalon Flow couldn't save the picture settings. Try again in a minute.",
 });
 
 /** The vendor's size nearest in shape; a tie goes to the larger. */
@@ -231,7 +232,7 @@ const noteOf = (input: {
       ? null
       : `Made at ${size.width}×${size.height}, the picture service's nearest size to ${request.size} (${wanted.width}×${wanted.height}).`,
     held.take < request.count
-      ? `Only ${held.take} of this month's ${held.limit} pictures were left, so Kin made ${made}.`
+      ? `Only ${held.take} of this month's ${held.limit} pictures were left, so Avalon Flow made ${made}.`
       : made < request.count
         ? `The picture service made ${made} of the ${request.count} asked for; ${made === counted ? "only those were counted" : `the ${counted} it sent are counted`}.`
         : null,
@@ -507,8 +508,8 @@ const make = Effect.fn("KinPictures.make")(function* (vendor: KinImageVendor) {
         ),
         audience: "owner",
         body: full
-          ? `Kin has made all ${limit} of this month's generated pictures, so new ones stop until ${until}. You can raise the limit or choose No limit in ${WHERE}.`
-          : `Kin has made ${count} of this month's ${limit} generated pictures. At ${limit}, new ones stop until ${until}. You can raise the limit or choose No limit in ${WHERE}.`,
+          ? `Avalon Flow has made all ${limit} of this month's generated pictures, so new ones stop until ${until}. You can raise the limit or choose No limit in ${WHERE}.`
+          : `Avalon Flow has made ${count} of this month's ${limit} generated pictures. At ${limit}, new ones stop until ${until}. You can raise the limit or choose No limit in ${WHERE}.`,
       });
     }).pipe(
       sql.withTransaction,
@@ -635,7 +636,7 @@ const make = Effect.fn("KinPictures.make")(function* (vendor: KinImageVendor) {
               new KinChatError({
                 reason: "unavailable",
                 message:
-                  "Kin couldn't count this picture. Nothing was made; try again in a minute.",
+                  "Avalon Flow couldn't count this picture. Nothing was made; try again in a minute.",
               }),
             ),
           ),

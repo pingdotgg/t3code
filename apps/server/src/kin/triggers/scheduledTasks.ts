@@ -438,7 +438,7 @@ const make = Effect.gen(function* () {
           else yield* notice(orgId, chatId, fire.fireId, `Skipped "${title}": ${why}`, now);
           yield* consume;
         });
-        if (paused) return yield* skip("Kin is paused.");
+        if (paused) return yield* skip("Avalon Flow is paused.");
         if (lead === undefined) return yield* skip("there is no agent to run it.");
         if (!admitted) return yield* skip("today's budget is used up.");
         if (row.checkIn === 1 && confirmed && outside !== undefined) {

@@ -28,7 +28,10 @@ const invite = {
   createdAt: "2026-11-25T10:00:00.000Z",
   expiresAt: "2026-12-02T10:00:00.000Z",
 };
-const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow record not found.",
+});
 const client = {
   "kin.people.listInvites": vi.fn(({ orgId }: { readonly orgId: string }) =>
     orgId === "nope" ? Effect.fail(notFound) : Effect.succeed({ invites: [invite] }),
@@ -75,7 +78,7 @@ it.effect("describes the command and each subcommand in --help", () =>
     // CI forces colour, which puts escape codes between help's columns.
     const help = NodeUtil.stripVTControlCharacters((yield* TestConsole.logLines).join("\n"));
     for (const line of [
-      "Invite people to this host's Kin",
+      "Invite people to this host's Avalon Flow",
       "invites          List the org's invites",
       "revoke-invite    Revoke an invite",
       "invite           Create an invite and print its link",

@@ -84,10 +84,10 @@ describe("KinNav in a narrow window", () => {
     const sheetShown = () => sheet()?.checkVisibility() ?? false;
 
     await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    const nav = page.getByRole("navigation", { name: "Kin" });
+    const nav = page.getByRole("navigation", { name: "Avalon Flow" });
     await expect.element(nav).toBeVisible();
     expect(sheet()?.contains(nav.element())).toBe(true);
-    expect(document.querySelectorAll('nav[aria-label="Kin"]')).toHaveLength(1);
+    expect(document.querySelectorAll('nav[aria-label="Avalon Flow"]')).toHaveLength(1);
     expect(
       [...nav.element().querySelectorAll("[data-kin-destination]")].map((link) =>
         link.getAttribute("data-kin-destination"),
@@ -119,7 +119,7 @@ describe("KinNav in a narrow window", () => {
       { router: placesPath("docs") },
     );
     await userEvent.click(screen.getByRole("button", { name: "Toggle Sidebar" }));
-    const nav = page.getByRole("navigation", { name: "Kin" });
+    const nav = page.getByRole("navigation", { name: "Avalon Flow" });
     await expect.element(nav).toBeVisible();
     await expect.element(nav.getByLabelText("3 need you")).toBeVisible();
     await userEvent.click(nav.getByRole("link", { name: /Clients/ }));

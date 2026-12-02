@@ -153,7 +153,7 @@ const runWaited = Effect.fn("KinFactCards.runWaited")(function* (
   const told = `Told ${holder}`;
   const unreached = {
     title: `Couldn't reach ${holder}`,
-    text: `Kin couldn't reach ${holder} to pass this on.`,
+    text: `Avalon Flow couldn't reach ${holder} to pass this on.`,
   };
   switch (plan.answer) {
     case "done": {
@@ -180,7 +180,7 @@ const runWaited = Effect.fn("KinFactCards.runWaited")(function* (
         ? { title: told, text: `${plan.key} is back with ${holder}.` }
         : {
             title: unreached.title,
-            text: `${plan.key} is back with ${holder}, but Kin couldn't reach ${holder} to say so.`,
+            text: `${plan.key} is back with ${holder}, but Avalon Flow couldn't reach ${holder} to say so.`,
           };
     }
     case "by": {
@@ -219,7 +219,7 @@ const runWaited = Effect.fn("KinFactCards.runWaited")(function* (
       if (held === "gone") return notWaiting;
       if (held === "in_hand") return inHand;
       // The answer outlasts the hold: the owner reading the task sees who said it isn't theirs.
-      const body = `${plan.personName} answered Kin's card: ${plan.key} doesn't wait on ${plan.personName}.`;
+      const body = `${plan.personName} answered Avalon Flow's card: ${plan.key} doesn't wait on ${plan.personName}.`;
       yield* insertComment({
         orgId: tap.orgId,
         key: plan.key,
@@ -272,7 +272,10 @@ const runStall = Effect.fn("KinFactCards.runStall")(function* (
     });
     if (held === "gone") return nothingDone(`${plan.key} moved on`);
     if (held === "in_hand") return nothingDone(`${plan.key} is already in hand`);
-    return { title: "Noted", text: `Kin asks again on ${plan.day} if ${plan.key} hasn't moved.` };
+    return {
+      title: "Noted",
+      text: `Avalon Flow asks again on ${plan.day} if ${plan.key} hasn't moved.`,
+    };
   }
   // As the holder marks it done on their own task, under the same rule as their screens.
   const own = yield* ownerLevel(tap.orgId, tap.personId);

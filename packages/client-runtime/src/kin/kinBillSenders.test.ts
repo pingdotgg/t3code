@@ -190,7 +190,7 @@ describe("adding a billing sender", () => {
     expect(kinBillSenderConfirm("approve", address)).toEqual({
       title: "Read bills from bills@harborpower.example?",
       detail:
-        "Kin will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Kin held from it in the last 30 days.",
+        "Avalon Flow will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Avalon Flow held from it in the last 30 days.",
       action: "Approve",
       destructive: false,
     });
@@ -280,22 +280,26 @@ describe("reading an approved sender's bills since a day", () => {
 
   const INK = "billing@inkspot.example";
   it.each([
-    [{ queued: 0, older: false }, `Kin found no new mail from ${INK} since 1 Oct.`, false],
-    [{ queued: 1, older: false }, `Kin is reading 1 mail from ${INK} since 1 Oct.`, false],
-    [{ queued: 12, older: false }, `Kin is reading 12 mails from ${INK} since 1 Oct.`, false],
+    [{ queued: 0, older: false }, `Avalon Flow found no new mail from ${INK} since 1 Oct.`, false],
+    [{ queued: 1, older: false }, `Avalon Flow is reading 1 mail from ${INK} since 1 Oct.`, false],
+    [
+      { queued: 12, older: false },
+      `Avalon Flow is reading 12 mails from ${INK} since 1 Oct.`,
+      false,
+    ],
     [
       { queued: 200, older: true },
-      `Kin is reading 200 mails from ${INK} since 1 Oct. There are older mails. Run this again to read the next 200.`,
+      `Avalon Flow is reading 200 mails from ${INK} since 1 Oct. There are older mails. Run this again to read the next 200.`,
       true,
     ],
     [
       { queued: 0, older: false, stopped: true as const },
-      `Kin is reading 0 mails from ${INK} since 1 Oct. Kin stopped looking after 20 seconds. Run this again to continue.`,
+      `Avalon Flow is reading 0 mails from ${INK} since 1 Oct. Avalon Flow stopped looking after 20 seconds. Run this again to continue.`,
       true,
     ],
     [
       { queued: 1, older: true, stopped: true as const },
-      `Kin is reading 1 mail from ${INK} since 1 Oct. There are older mails. Run this again to read the next 200. Gmail asked Kin to wait before looking further: run this again in a few minutes.`,
+      `Avalon Flow is reading 1 mail from ${INK} since 1 Oct. There are older mails. Run this again to read the next 200. Gmail asked Avalon Flow to wait before looking further: run this again in a few minutes.`,
       true,
     ],
   ])("%j shows the host's sentence whole", (counts, text, again) => {

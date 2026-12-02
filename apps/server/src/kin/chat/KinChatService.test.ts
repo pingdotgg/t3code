@@ -1081,7 +1081,7 @@ describe("KinChatService", () => {
                 error.message,
               ]),
             ),
-          ["KinChatError", "not_found", "Kin couldn't find one of those files."],
+          ["KinChatError", "not_found", "Avalon Flow couldn't find one of those files."],
         );
     }).pipe(Effect.provide(filesOnLayer)),
   );
@@ -4476,7 +4476,7 @@ describe("KinChatService", () => {
               {
                 chatId: chat.chatId,
                 clientMessageId: `kin-shell:${changeId}`,
-                question: "Change how Kin is set up for this company?",
+                question: "Change how Avalon Flow is set up for this company?",
                 detail: on ? "Turn on Deals" : "Turn off Deals",
                 options: [
                   { label: "Confirm", kind: "yes" as const },

@@ -11,7 +11,7 @@ import { kinMoneyInShown, type KinMoneyInCheckView } from "./kinMoneyInCheck.ts"
 
 const TITLE = "Money in, 1 Nov to 28 Nov, against the bank";
 const MATCHED = "BNK-2, ₹47,200.00 received 10 Nov; INV-1: ₹47,200.00 recorded as received 10 Nov.";
-const BANK_ONLY = "BNK-3, ₹18,500.00 received 17 Nov: Kin can't tell what it is.";
+const BANK_ONLY = "BNK-3, ₹18,500.00 received 17 Nov: Avalon Flow can't tell what it is.";
 
 const line = (
   id: string,
@@ -36,7 +36,7 @@ const card = (overrides: Partial<KinMoneyInCheckCard> = {}): KinMoneyInCheckCard
   covered: [],
   // The host puts bank-only lines after matches; the card shows matches first either way.
   lines: [line("bank:BNK-3", "bankOnly", BANK_ONLY), line("bank:BNK-2", "matched", MATCHED)],
-  text: `${TITLE}\n1 matches.\n${MATCHED}\n1 is at the bank and not in Kin.\n${BANK_ONLY}`,
+  text: `${TITLE}\n1 matches.\n${MATCHED}\n1 is at the bank and not in Avalon Flow.\n${BANK_ONLY}`,
   ...overrides,
 });
 
@@ -64,7 +64,7 @@ describe("kinMoneyInCheckView", () => {
     expect(check).toMatchObject({ title: TITLE, changes: null, superseded: false });
     expect(check.rows).toEqual([
       { key: "bank:BNK-2", heading: "Matches", text: MATCHED },
-      { key: "bank:BNK-3", heading: "At the bank, not in Kin", text: BANK_ONLY },
+      { key: "bank:BNK-3", heading: "At the bank, not in Avalon Flow", text: BANK_ONLY },
     ]);
     expect(check.accessibilityLabel).toContain(BANK_ONLY);
     expect(JSON.stringify(check)).not.toContain("NEFT");
@@ -89,7 +89,7 @@ describe("kinMoneyInCheckView", () => {
     const check = view(card({ lines }));
     const folded = kinMoneyInShown(check, false);
     expect(folded.rows).toHaveLength(10);
-    expect(folded.rows[0]?.heading).toBe("At the bank, not in Kin");
+    expect(folded.rows[0]?.heading).toBe("At the bank, not in Avalon Flow");
     expect(folded.toggle).toBe("Show all 100");
     const open = kinMoneyInShown(check, true);
     expect(open.rows).toHaveLength(100);
@@ -106,7 +106,7 @@ describe("kinMoneyInCheckView", () => {
       rows: [
         { heading: null, text: "1 matches." },
         { heading: null, text: MATCHED },
-        { heading: null, text: "1 is at the bank and not in Kin." },
+        { heading: null, text: "1 is at the bank and not in Avalon Flow." },
         { heading: null, text: BANK_ONLY },
       ],
     });

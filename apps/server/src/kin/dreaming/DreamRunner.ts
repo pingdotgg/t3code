@@ -463,7 +463,7 @@ const make = Effect.gen(function* () {
       failures,
     });
     const paused = isOrgPaused(orgId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    const pausedFailure = "Kin was paused during the dream";
+    const pausedFailure = "Avalon Flow was paused during the dream";
     if (Option.isNone(writer)) return failed(["The memory writer is not available"]);
     yield* retireSpent(orgId, writer.value);
     const base = yield* writer.value.dreamBase(orgId);

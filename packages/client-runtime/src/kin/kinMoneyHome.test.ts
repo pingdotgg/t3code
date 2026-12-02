@@ -73,11 +73,11 @@ const balance = (over: Partial<KinNamedFigure> = {}): KinNamedFigure => ({
 });
 const moved: KinNamedFigure = {
   name: "cash.moved_since",
-  label: "Recorded in Kin since 1 Dec",
+  label: "Recorded in Avalon Flow since 1 Dec",
   values: [inr(1_200_000)],
   asOf: base.asOf,
   basis: "recorded",
-  source: "recorded in Kin",
+  source: "recorded in Avalon Flow",
   parts: [
     { label: "Money in", values: [inr(1_200_000)] },
     { label: "Money out", values: [inr(0)] },
@@ -97,7 +97,7 @@ describe("kinBankHero", () => {
           basis: "bank",
           large: true,
           source: "HDFC Account ••4821 · bank alert, today 2:20 PM",
-          since: "Since then: ₹12,000 in, recorded in Kin",
+          since: "Since then: ₹12,000 in, recorded in Avalon Flow",
         },
       ],
     });
@@ -118,14 +118,14 @@ describe("kinBankHero", () => {
       ]);
     const refund = cashWithExpense(10_000);
     expect(kinBankHero(refund, now)).toMatchObject({
-      figures: [{ since: "Since then: ₹100 refunded, recorded in Kin" }],
+      figures: [{ since: "Since then: ₹100 refunded, recorded in Avalon Flow" }],
     });
     expect(kinBankDetail(refund, now).recorded[0]?.rows[0]).toMatchObject({
       label: "Refunded",
       amount: "+₹100.00",
     });
     expect(kinBankHero(cashWithExpense(-10_000), now)).toMatchObject({
-      figures: [{ since: "Since then: ₹100 out, recorded in Kin" }],
+      figures: [{ since: "Since then: ₹100 out, recorded in Avalon Flow" }],
     });
   });
 
@@ -147,7 +147,7 @@ describe("kinBankHero", () => {
     expect(figure.state === "read" && figure.figures[0]).toMatchObject({
       amount: "about ₹4,08,120",
       basis: "estimate",
-      source: "The bank said ₹3,96,120.00 on Oct 31. Since then Kin recorded ₹12,000 in.",
+      source: "The bank said ₹3,96,120.00 on Oct 31. Since then Avalon Flow recorded ₹12,000 in.",
       since: null,
     });
     // The same statement with no estimate from the host stays the bank's figure, labelled so.
@@ -177,7 +177,7 @@ describe("kinBankHero", () => {
       label: "INR accounts",
       values: [],
       asOf: null,
-      line: "No total: Kin can't tell whether ICICI ••1100 is an account a statement already has",
+      line: "No total: Avalon Flow can't tell whether ICICI ••1100 is an account a statement already has",
       tone: "look",
     });
     expect(kinBankHero(withFigures([withheld]), now)).toMatchObject({
@@ -230,7 +230,7 @@ describe("kinBankHero", () => {
           basis: "bank",
           large: true,
           source: "HDFC Account ••4821 · bank alert, today 2:20 PM",
-          since: "Since Oct 31: ₹12,000 in, recorded in Kin",
+          since: "Since Oct 31: ₹12,000 in, recorded in Avalon Flow",
         },
       ],
     });
@@ -398,7 +398,7 @@ describe("kinRecentView", () => {
       },
       now,
     );
-    expect(view).toMatchObject({ title: "Recorded in Kin", all: null });
+    expect(view).toMatchObject({ title: "Recorded in Avalon Flow", all: null });
     expect(kinRecentView(base, now)).toBeNull();
   });
 });
@@ -623,16 +623,16 @@ describe("kinRatesLine", () => {
         zone,
       ),
     ).toBe(
-      "ECB reference rates, updated yesterday · the last fetch failed, Kin tries again each day · your own for USD",
+      "ECB reference rates, updated yesterday · the last fetch failed, Avalon Flow tries again each day · your own for USD",
     );
   });
 
   it("says plainly when the host never fetched, and what happens next", () => {
     expect(kinRatesLine({ rates: [], autoRates: true }, now, zone)).toBe(
-      "Not fetched yet. Kin fetches the ECB's rates each day and uses them once it has them",
+      "Not fetched yet. Avalon Flow fetches the ECB's rates each day and uses them once it has them",
     );
     expect(kinRatesLine(fetched(null, "2026-12-01T15:10:00.000Z"), now, zone)).toBe(
-      "Kin couldn't fetch the ECB's rates yet and tries again each day",
+      "Avalon Flow couldn't fetch the ECB's rates yet and tries again each day",
     );
     expect(kinRatesLine({ rates: [], autoRates: false }, now, zone)).toBe(
       "Reference rates are off, so only rates you set are used",
@@ -642,7 +642,7 @@ describe("kinRatesLine", () => {
   it("with none set by hand, says Kin uses the reference rates, and 'no rates' only when there are none", () => {
     const reference = [{ currency: "EUR", rate: "0.0108", asOf: "2026-11-30" }];
     expect(kinNoOwnRatesLine({ referenceRates: reference } as never)).toBe(
-      "None. Kin uses the reference rates.",
+      "None. Avalon Flow uses the reference rates.",
     );
     expect(kinNoOwnRatesLine({})).toBe("No rates yet, so no foreign amount shows an estimate.");
     expect(kinNoOwnRatesLine({ referenceRates: [] })).toBe(

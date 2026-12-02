@@ -100,7 +100,7 @@ describe("kinAgentFaceState", () => {
     [row("working", "Making a doc"), false, "writing"],
     [row("working", "Updating a record"), false, "writing"],
     [row("working", "Setting a reminder"), false, "tool"],
-    [row("working", "Checking Kin's computer"), false, "tool"],
+    [row("working", "Checking Avalon Flow's computer"), false, "tool"],
     [row("working", "Issuing an invoice"), false, "tool"],
     [row("working", "Asking you to connect an app"), false, "waiting"],
     [row("working", "Working…"), false, "thinking"],

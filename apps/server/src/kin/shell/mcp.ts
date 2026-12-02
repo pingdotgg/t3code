@@ -84,7 +84,7 @@ const runPropose = Effect.fnUntraced(function* (
     {
       chatId: chat.chatId,
       clientMessageId: `kin-shell:${changeId}`,
-      question: "Change how Kin is set up for this company?",
+      question: "Change how Avalon Flow is set up for this company?",
       detail: lines.join("\n"),
       yes: "Confirm",
       no: "Cancel",
@@ -154,7 +154,10 @@ export const proposeHandler = McpToolAccess.actsAsCaller(
     Effect.mapError((error) =>
       isKinChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin couldn't do that right now." }),
+        : new KinChatError({
+            reason: "unavailable",
+            message: "Avalon Flow couldn't do that right now.",
+          }),
     ),
   ),
 );

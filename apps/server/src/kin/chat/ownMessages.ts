@@ -309,7 +309,7 @@ const told = Effect.fnUntraced(function* (
   const repo = yield* KinChatRepository;
   const message = yield* repo
     .getMessage({ orgId, messageId })
-    .pipe(Effect.mapError(() => refuse("Kin is unavailable.")));
+    .pipe(Effect.mapError(() => refuse("Avalon Flow is unavailable.")));
   if (Option.isNone(hub) || Option.isNone(message)) return message;
   yield* sql.afterCommit(
     hub.value.publish({ type: "message.changed", orgId, message: message.value }),
