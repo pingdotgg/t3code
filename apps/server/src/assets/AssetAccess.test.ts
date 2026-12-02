@@ -1223,6 +1223,7 @@ describe("AssetAccess", () => {
         let openCallIndex = 0;
         let swapFirstOpenToSecret = false;
         let forgeSecretBirthtime = false;
+        let mismatchLstatBirthtime = false;
         const secretLstat = yield* Effect.promise(() => native.lstat(secretPath, { bigint: true }));
 
         const wrapHandleStat = (handle: NodeFSP.FileHandle): NodeFSP.FileHandle => {
@@ -1255,6 +1256,7 @@ describe("AssetAccess", () => {
           if (targetPath === canonicalPath && typeof info.ino === "bigint") {
             return Object.assign(Object.create(Object.getPrototypeOf(info)), info, {
               dev: backingDev,
+              ...(mismatchLstatBirthtime ? { birthtimeNs: info.birthtimeNs + 1n } : {}),
               ...(forgeSecretBirthtime ? { birthtimeNs: secretLstat.birthtimeNs } : {}),
             });
           }
@@ -1323,6 +1325,14 @@ describe("AssetAccess", () => {
         expect(new Uint8Array(yield* Effect.promise(() => response.arrayBuffer()))).toEqual(
           screenshotPng,
         );
+
+        mismatchLstatBirthtime = true;
+        expect(
+          yield* resolveAsset(token, name).pipe(
+            Effect.provideService(HostProcess.Platform, "win32"),
+          ),
+        ).toBeNull();
+        mismatchLstatBirthtime = false;
 
         // Atomic replacement invalidates the signed URL even under the filter driver.
         yield* fs.writeFile(replacementPath, screenshotPng);
