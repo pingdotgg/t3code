@@ -4500,12 +4500,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       } else {
         yield* withLockedCommitIndex(cwd, (env) =>
           Effect.gen(function* () {
-            const currentHead = yield* runGitStdout("GitVcsDriver.commit.checkHead", cwd, [
+            const currentHead = (yield* runGitStdout("GitVcsDriver.commit.checkHead", cwd, [
               "rev-parse",
               "--verify",
               "HEAD",
-            ]);
-            if (currentHead.trim() !== commitSha) return yield* resetIndex(selection, env);
+            ])).trim();
+            let advancedPaths: string[] = [];
+            if (currentHead !== commitSha) {
+              const ancestry = yield* executeGit(
+                "GitVcsDriver.commit.checkAncestry",
+                cwd,
+                ["merge-base", "--is-ancestor", commitSha, currentHead],
+                { allowNonZeroExit: true },
+              );
+              if (ancestry.exitCode !== 0) return yield* resetIndex(selection, env);
+              const advanced = yield* executeGit(
+                "GitVcsDriver.commit.advancedPaths",
+                cwd,
+                [...diff, ...names, commitSha, currentHead, "--"],
+                output,
+              );
+              if (advanced.stdoutTruncated) return yield* resetIndex(selection, env);
+              advancedPaths = splitNullSeparatedGitStdoutPaths(advanced);
+            }
             const staged = yield* executeGit(
               "GitVcsDriver.commit.stagedPaths",
               cwd,
@@ -4513,9 +4530,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               { ...output, env },
             );
             if (staged.stdoutTruncated) return yield* resetIndex(selection, env);
-            const excluded = new Set(
-              splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
-            );
+            const excluded = new Set([
+              ...splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
+              ...advancedPaths,
+            ]);
             const excludedDirectories = new Set(
               [...excluded].flatMap((file) => [...gitPathParents(file)]),
             );

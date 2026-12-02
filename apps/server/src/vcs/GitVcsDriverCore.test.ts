@@ -10681,6 +10681,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(concurrentExit, 0);
         assert.equal(yield* git(cwd, ["show", "HEAD:a.txt"]), "concurrent edit");
         assert.equal(yield* git(cwd, ["show", ":a.txt"]), "concurrent edit");
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
       }),
     );
 
