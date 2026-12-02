@@ -28,6 +28,9 @@ it("the same check in another worktree, at another commit, through heavy-slot or
     "bun precheck.ts --base #",
   );
   expect(commandKey("bun test a.test.ts")).not.toBe(commandKey("bun test b.test.ts"));
+  const chained = (last: string) =>
+    `cd ~/repo && export A=1 && pnpm install --frozen-lockfile && pnpm ${last}`;
+  expect(commandKey(chained("test"))).not.toBe(commandKey(chained("lint")));
 });
 
 it("a command is sized to its peak with headroom, within the platform's range, and to the most where it was cramped or killed", () => {
@@ -65,6 +68,9 @@ it("a command gets the most it needed in its last runs, an unseen one what it as
     memoryRequestMiB: 13312,
   });
   expect(sizes.sizeFor("bun run check", asked).memoryMiB).toBe(16384);
+  sizes.observe("bun lint", used(1, 1000), 0);
+  sizes.observe("bun lint", null, 124);
+  expect(sizes.sizeFor("bun lint", asked)).toMatchObject(ceiling);
 
   const restarted = makeCopySizes(path, { floor, ceiling });
   expect(restarted.sizeFor("bun test", asked).memoryMiB).toBe(13312);

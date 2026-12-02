@@ -31,5 +31,5 @@ it("a copy asks for its size within the template's range, and a base's copy for 
   expect(sizeOptions(size(4, 13000), ceiling, false)).toEqual({ cpuCount: 4, memoryMB: 13056 });
   expect(sizeOptions(size(2, 4096), ceiling, false)).toEqual({ cpuCount: 2, memoryMB: 8192 });
   expect(sizeOptions(size(32, 65536), ceiling, false)).toEqual({ cpuCount: 8, memoryMB: 16384 });
-  expect(sizeOptions(size(8, 16384), ceiling, true)).toEqual({ cpuCount: 8 });
+  expect(sizeOptions(size(8, 16384), ceiling, true)).toEqual({ cpuCount: 8, memoryMB: 8192 });
 });

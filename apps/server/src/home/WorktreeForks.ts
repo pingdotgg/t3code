@@ -926,7 +926,9 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
   /** Off the job's path: the copy's samples outlive it, and a failed read only skips one lesson. */
   const learnSize = (job: CopyJob, sandboxId: string, exited: Exited) => {
     const { sizes, sandboxes } = job.lane;
-    if (sizes === null || sandboxes.sizing === null || exited.timedOut) return Effect.void;
+    if (sizes === null || sandboxes.sizing === null) return Effect.void;
+    if (exited.timedOut)
+      return Effect.sync(() => sizes.observe(job.command, null, exited.exitCode));
     const { usage } = sandboxes.sizing;
     return Effect.tryPromise({
       try: () => usage(sandboxId),

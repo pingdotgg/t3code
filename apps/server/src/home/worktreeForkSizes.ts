@@ -41,11 +41,9 @@ export const commandKey = (command: string) =>
     .replace(/[^\s'"]*\/([^\s'"/]+)/g, "$1")
     .replace(/[0-9a-f]{7,}/g, "#")
     .replace(/\d+/g, "#")
-    .split(" ")
-    .filter((word) => word !== "")
-    .slice(0, 8)
-    .join(" ")
-    .slice(0, 200);
+    .replace(/ +/g, " ")
+    .trim()
+    .slice(0, 400);
 
 const clamp = (fit: CopyFit, floor: CopyFit, ceiling: CopyFit): CopyFit => ({
   cpu: Math.min(ceiling.cpu, Math.max(floor.cpu, fit.cpu)),
@@ -117,10 +115,12 @@ export const makeCopySizes = (
       );
       return { ...fit, cpuRequest: fit.cpu, memoryRequestMiB: fit.memoryMiB };
     },
-    observe: (command: string, usage: CopyUsage, exitCode: number) => {
-      if (usage.samples < MIN_SAMPLES && exitCode !== KILLED) return;
+    /** `usage` null is a copy that ran out of time, which may have been too small for it. */
+    observe: (command: string, usage: CopyUsage | null, exitCode: number) => {
+      if (usage !== null && usage.samples < MIN_SAMPLES && exitCode !== KILLED) return;
       const key = commandKey(command);
-      const fit = fitOf(usage, exitCode, sizing.floor, sizing.ceiling);
+      const fit =
+        usage === null ? sizing.ceiling : fitOf(usage, exitCode, sizing.floor, sizing.ceiling);
       const fits = [...(seen.get(key) ?? []), fit].slice(-KEPT_FITS);
       // Re-inserted, so the map's order stays least recently seen first.
       seen.delete(key);

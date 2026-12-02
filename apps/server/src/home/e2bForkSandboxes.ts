@@ -55,7 +55,8 @@ const refusedSize = (error: unknown) =>
 /** What `Sandbox.create` asks for a copy of `size` on a template resizable up to `ceiling`. */
 export const sizeOptions = (size: SandboxSize, ceiling: CopyFit, forImage: boolean) =>
   forImage
-    ? { cpuCount: ceiling.cpu }
+    ? // A fixed image refuses the floor's memory, so its base gets converted.
+      { cpuCount: ceiling.cpu, memoryMB: FLOOR.memoryMiB }
     : {
         cpuCount: Math.min(ceiling.cpu, Math.max(1, size.cpu)),
         memoryMB: Math.min(
@@ -226,20 +227,18 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
       const snapshotId = await takeSnapshot(sandboxId, name, timeoutMs);
       fresh.set(bare(snapshotId), Date.now());
       if (!convert) return snapshotId;
+      // A base left fixed still serves every copy at full size; a failed build must not cost it.
+      const converted = await Template.build(Template().fromTemplate(snapshotId), `${name}-r`, {
+        apiKey: platform.apiKey,
+        cpuCount: FLOOR.cpu,
+        maxCpuCount: resizable.cpu,
+        memoryMB: FLOOR.memoryMiB,
+        maxMemoryMB: resizable.memoryMiB,
+      }).catch(() => null);
+      if (converted === null) return snapshotId;
       // The template keeps its own copy of the disk, so the snapshot can go.
-      const { templateId } = await Template.build(
-        Template().fromTemplate(snapshotId),
-        `${name}-r`,
-        {
-          apiKey: platform.apiKey,
-          cpuCount: FLOOR.cpu,
-          maxCpuCount: resizable.cpu,
-          memoryMB: FLOOR.memoryMiB,
-          maxMemoryMB: resizable.memoryMiB,
-        },
-      );
       await e2b.Sandbox.deleteSnapshot(snapshotId).catch(() => undefined);
-      return templateId;
+      return converted.templateId;
     },
     // False is E2B's answer for a snapshot already gone. One a sandbox still runs from is refused,
     // and pruneImages deletes it once that sandbox has ended.
