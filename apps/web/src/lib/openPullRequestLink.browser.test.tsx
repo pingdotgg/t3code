@@ -38,7 +38,10 @@ import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useDeferredChangeRequestLinkOpen, useOpenChangeRequestLink } from "./openPullRequestLink";
+import {
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -98,8 +101,9 @@ function DeferredThreadLink({
   label: string;
   onStart: (isCurrent: () => boolean) => void;
 }) {
-  const start = useDeferredChangeRequestLinkOpen(threadRef);
-  return <button onClick={() => onStart(start())}>{label}</button>;
+  return (
+    <button onClick={() => onStart(startDeferredChangeRequestLinkOpen(threadRef))}>{label}</button>
+  );
 }
 
 function setup() {

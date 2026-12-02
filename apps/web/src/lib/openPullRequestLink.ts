@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { msg } from "gt-react";
 
@@ -18,7 +18,7 @@ import { useOpenLink } from "../browser/useOpenLink";
 import { useClientSettings } from "../hooks/useSettings";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
-import { PULL_REQUESTS_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
+import { PULL_REQUESTS_PANEL_REF, rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import {
   selectThreadBranchBaseRef,
   selectThreadDiffPanelSelection,
@@ -261,30 +261,27 @@ export function useOpenChangeRequestLink(
 }
 
 let latestDeferredLinkOpen = 0;
-const startDeferredLinkOpen = () => ++latestDeferredLinkOpen;
+
+// A side chat's panel actions land on its host thread's panel, so watch the host.
+function panelUnchangedSinceNow(panel: ScopedThreadRef): () => boolean {
+  const host = rightPanelHostRef(panel);
+  const revision = useRightPanelStore.getState().getUserActionRevision(host);
+  return () =>
+    rightPanelHostRef(panel) === host &&
+    useRightPanelStore.getState().getUserActionRevision(host) === revision;
+}
 
 /**
  * Starts a link open that waits on a lookup. The returned check is false once the user has started
  * another such open, opened, closed or navigated somewhere else, so a slow lookup cannot take over
  * a newer destination.
  */
-export function useDeferredChangeRequestLinkOpen(
-  threadRef?: ScopedThreadRef,
-  panelRef?: ScopedThreadRef,
-): () => () => boolean {
-  const router = useRouter();
-  return () => {
-    const open = startDeferredLinkOpen();
-    const panel = panelRef ?? threadRef;
-    const panelRevision =
-      panel === undefined ? null : useRightPanelStore.getState().getUserActionRevision(panel);
-    const location = router.state.location.href;
-    return () =>
-      open === latestDeferredLinkOpen &&
-      router.state.location.href === location &&
-      (panel === undefined ||
-        useRightPanelStore.getState().getUserActionRevision(panel) === panelRevision);
-  };
+export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () => boolean {
+  const open = ++latestDeferredLinkOpen;
+  const isPanelUnchanged = panel === undefined ? () => true : panelUnchangedSinceNow(panel);
+  const location = window.location.href;
+  return () =>
+    open === latestDeferredLinkOpen && window.location.href === location && isPanelUnchanged();
 }
 
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {
