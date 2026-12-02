@@ -1130,6 +1130,14 @@ function withoutSupersededBlankReplies(
   return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
 
+/** The run of a card that never folds but is still work between two replies. */
+function timelineEntryCardRunId(entry: TimelineEntry): RunId | null | undefined {
+  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
+    return entry.runId;
+  }
+  return entry.kind === "proposed-plan" ? entry.proposedPlan.runId : undefined;
+}
+
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
     if (isBlankSettledReply(entry.message)) return null;
@@ -1153,11 +1161,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
     if (item?.type === "dynamic_tool") {
       return { kind: "tool", toolName: item.toolName ?? undefined };
     }
-    if (
-      item?.type === "proposed_plan" ||
-      item?.type === "todo_list" ||
-      workLogEntryIsToolLike(entry.entry)
-    ) {
+    if (item?.type === "todo_list" || workLogEntryIsToolLike(entry.entry)) {
       return { kind: "tool" };
     }
     return { kind: "other" };
@@ -1176,10 +1180,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
       return { kind: "tool" };
     }
   }
-  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
-    return { kind: "tool" };
-  }
-  return { kind: "other" };
+  return timelineEntryCardRunId(entry) === undefined ? { kind: "other" } : { kind: "tool" };
 }
 
 interface TurnGroup {
@@ -1279,14 +1280,15 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
 function deriveFoldRetainedAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
-  // Result cards never fold, but they are work between two replies.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
-    (entry, runlessKey, responseKey) =>
-      timelineEntryFoldRunId(entry, runlessKey) ??
-      (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message"
-        ? (entry.runId ?? responseKey)
-        : null),
+    (entry, runlessKey, responseKey) => {
+      const cardRunId = timelineEntryCardRunId(entry);
+      return (
+        timelineEntryFoldRunId(entry, runlessKey) ??
+        (cardRunId === undefined ? null : (cardRunId ?? responseKey))
+      );
+    },
   );
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {
