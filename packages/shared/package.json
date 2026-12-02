@@ -339,6 +339,10 @@
       "types": "./src/threadLinks.ts",
       "import": "./src/threadLinks.ts"
     },
+    "./threadStatus": {
+      "types": "./src/threadStatus.ts",
+      "import": "./src/threadStatus.ts"
+    },
     "./composerContextReferences": {
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"

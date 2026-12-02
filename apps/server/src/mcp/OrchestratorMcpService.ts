@@ -116,6 +116,7 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { readThreadStatus } from "../orchestration-v2/ThreadStatusReader.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
@@ -1066,6 +1067,17 @@ function threadBackgroundWork(
   };
 }
 
+function threadBrief(
+  thread: Pick<OrchestrationV2ThreadShell, "brief">,
+): Pick<OrchestratorMcpThreadListItem, "brief"> {
+  const brief = thread.brief;
+  return brief == null
+    ? {}
+    : {
+        brief: { goal: brief.goal, next: brief.next, updatedAt: brief.updatedAt },
+      };
+}
+
 function threadPullRequests(
   links: OrchestrationV2ThreadShell["pullRequests"],
   includeLinks = true,
@@ -1149,6 +1161,7 @@ export function listItemFromShell(
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    ...threadBrief(shell),
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -1226,6 +1239,7 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
+    ...threadBrief(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -1555,17 +1569,31 @@ export const readThreadPage = Effect.fn("OrchestratorMcp.readThreadPage")(functi
     { concurrency: 1 },
   );
   const messagesByThreadId = new Map(sourceMessages);
-  const thread = threadDetail(
-    scope,
-    target,
-    runCount,
-    timeline.totalItems,
-    shell,
-    yield* Clock.currentTimeMillis,
+  const nowMs = yield* Clock.currentTimeMillis;
+  const firstPage =
     input.afterPosition === undefined &&
-      input.itemId === undefined &&
-      (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
-  );
+    input.itemId === undefined &&
+    (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
+  // The status digest answers "where is it" without the reader paging the transcript for it.
+  const status = firstPage
+    ? yield* readThreadStatus(threadManagement, input.threadId, {
+        nowMs,
+        link: (threadId, title) => threadLinkFor(scope, threadId, title),
+        // The page itself carries the newest messages.
+        shellOnly: true,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("orchestrator-mcp.thread-status-failed", {
+            threadId: input.threadId,
+            error,
+          }).pipe(Effect.as(null)),
+        ),
+      )
+    : null;
+  const thread = {
+    ...threadDetail(scope, target, runCount, timeline.totalItems, shell, nowMs, firstPage),
+    ...(status === null ? {} : { statusDigest: status.text }),
+  };
   const recentRuns = target.runs
     .toSorted((left, right) => right.ordinal - left.ordinal)
     .slice(0, input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT)

@@ -16,6 +16,7 @@ import {
 } from "../ChatView.logic";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useDeadlinePassed, useNowAfter } from "../../hooks/useDeadline";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import type { usePendingThreadRequests } from "./usePendingThreadRequests";
 import {
   AuthOrchestrationOperateScope,
@@ -76,6 +77,7 @@ import {
 import {
   backgroundWorkNowItem,
   childInputNowItem,
+  briefNowItem,
   goalNowItem,
   runStopNowItem,
 } from "./ThreadActivityBanners";
@@ -612,6 +614,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     sendInFlightRef.current = false;
   };
   const sendStandaloneCommandStable = useStableCallback(sendStandaloneCommand);
+  const briefNowMs = Date.parse(`${useNowMinute()}:00.000Z`);
+  const briefNow =
+    activeThread && activeThreadShell
+      ? briefNowItem(
+          { threadId: activeThread.id, shell: activeThreadShell.source, nowMs: briefNowMs },
+          messages,
+        )
+      : null;
   const activeGoal = activeThreadShell?.goal ?? null;
   const goalNow =
     activeThread && activeGoal !== null
@@ -774,6 +784,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     workNow: runStop?.state === "stopping" ? runStopNow : backgroundWorkNow,
     childInputNow,
     goalNow,
+    briefNow,
     handleSwitchCheckoutToThread,
     handleSwitchCheckoutToThreadStable,
     isRestoringThreadBranch,

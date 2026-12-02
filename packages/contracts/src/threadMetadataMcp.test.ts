@@ -20,3 +20,18 @@ describe("ThreadMetadataMcpUpdateInput", () => {
     );
   });
 });
+
+describe("ThreadMetadataMcpUpdateInput brief", () => {
+  it("takes a one-line goal and next step only with the brief action", () => {
+    assert.deepInclude(decodeUpdate({ action: "brief", goal: "Ship #12", next: "Wait for CI" }), {
+      goal: "Ship #12",
+      next: "Wait for CI",
+    });
+    assert.equal(decodeUpdate({ action: "brief", goal: "Ship #12", next: null }).next, null);
+    assert.throws(() => decodeUpdate({ action: "brief" }));
+    assert.throws(() => decodeUpdate({ action: "brief", goal: "Ship\nit" }));
+    assert.throws(() => decodeUpdate({ action: "brief", goal: "x".repeat(281) }));
+    assert.throws(() => decodeUpdate({ action: "rename", title: "New", goal: "Ship #12" }));
+    assert.throws(() => decodeUpdate({ action: "regenerate_title", next: "Wait" }));
+  });
+});

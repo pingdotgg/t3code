@@ -80,6 +80,13 @@ function metadataCommand(input: {
         threadId: input.threadId,
         regenerateTitle: true,
       };
+    case "brief":
+      return {
+        type: "thread.metadata.update",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        brief: { goal: input.update.goal!, next: input.update.next ?? null },
+      };
   }
 }
 
@@ -89,7 +96,7 @@ export function resultFromThread(input: {
   readonly sequence: number;
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "updatedAt"
+    "id" | "title" | "titleRegeneration" | "linkedPullRequest" | "brief" | "updatedAt"
   >;
 }): ThreadMetadataMcpUpdateResult {
   return {
@@ -106,6 +113,14 @@ export function resultFromThread(input: {
             startedAt: DateTime.formatIso(input.thread.titleRegeneration.startedAt),
           },
     linkedPullRequest: input.thread.linkedPullRequest ?? null,
+    ...(input.action === "brief"
+      ? {
+          brief:
+            input.thread.brief == null
+              ? null
+              : { goal: input.thread.brief.goal, next: input.thread.brief.next },
+        }
+      : {}),
     updatedAt: DateTime.formatIso(input.thread.updatedAt),
   };
 }

@@ -14,11 +14,13 @@ import {
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { formatThreadStatus, threadStatusDigest } from "@t3tools/shared/threadStatus";
 import * as DateTime from "effect/DateTime";
 import { msg, T, Var } from "gt-react";
 import {
   CircleDashedIcon,
   CircleStopIcon,
+  CompassIcon,
   GitBranchIcon,
   MessageCircleIcon,
   ShieldQuestionIcon,
@@ -147,6 +149,46 @@ export function goalNowItem(
         </InlineButton>
       </>
     ),
+  };
+}
+
+/**
+ * The goal and next step the agent keeps, from T3's own records: the answer to "where are we"
+ * without a message. The popover holds the whole status, PRs and checks included.
+ */
+export function briefNowItem(
+  input: {
+    readonly threadId: ThreadId;
+    readonly shell: EnvironmentThreadShell["source"];
+    readonly nowMs: number;
+  },
+  resolve: MessageResolver = m,
+): ThreadNowItem | null {
+  const digest = threadStatusDigest({ shell: input.shell, nowMs: input.nowMs });
+  if (input.shell.brief == null) return null;
+  const headline = digest.next ?? digest.goal;
+  if (headline === null) return null;
+  return {
+    id: `brief:${input.threadId}`,
+    icon: <CompassIcon />,
+    title: (
+      <Popover>
+        <PopoverTrigger openOnHover render={<InlineButton />}>
+          {headline}
+        </PopoverTrigger>
+        <PopoverPopup
+          side="top"
+          width="md"
+          padding="compact"
+          aria-label={resolve(msg("Thread status"))}
+        >
+          <p className="whitespace-pre-wrap wrap-anywhere text-sm" data-thread-status="true">
+            {formatThreadStatus(digest)}
+          </p>
+        </PopoverPopup>
+      </Popover>
+    ),
+    ...(digest.next !== null && digest.goal !== null ? { description: digest.goal } : {}),
   };
 }
 

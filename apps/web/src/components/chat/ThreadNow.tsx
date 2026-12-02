@@ -81,23 +81,27 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
 
 /**
  * What the thread is doing now, at the end of the timeline: what needs you, background work,
- * then the goal.
+ * then the goal and the agent's brief.
  */
 export function ThreadNow({
   attention,
   work,
   goal,
+  brief = null,
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly goal: ThreadNowItem | null;
+  /** The goal and next step the agent keeps; its popover holds T3's whole status. */
+  readonly brief?: ThreadNowItem | null;
 }): ReactNode {
   return (
     <>
       {attention ? <ThreadNowLine item={attention} announce /> : null}
       {work ? <ThreadNowLine item={work} /> : null}
       {goal ? <ThreadNowLine item={goal} /> : null}
+      {brief ? <ThreadNowLine item={brief} /> : null}
     </>
   );
 }

@@ -688,6 +688,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterV2Error
   >;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  /** T3's own notes for this turn: linked threads' state, state after a compaction, who owns what. */
+  readonly threadNotes?: ReadonlyArray<{ readonly key: string; readonly text: string }>;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }
@@ -2278,10 +2280,10 @@ export const layer: Layer.Layer<
           }),
         );
         yield* touchMcpCredential;
-        const appContext = yield* McpAppModelContext.forProvider(
-          mcpAppModelContext,
-          input.run.threadId,
-        );
+        const appContext = [
+          ...(yield* McpAppModelContext.forProvider(mcpAppModelContext, input.run.threadId)),
+          ...(input.threadNotes ?? []),
+        ];
         const turnInput = {
           appThread: input.appThread,
           threadId: input.run.threadId,

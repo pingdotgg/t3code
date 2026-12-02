@@ -28,6 +28,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -86,7 +87,9 @@ import {
   knownProviderFailureMessage,
   makeProviderFailure,
 } from "@t3tools/provider-core/server/failure";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
+import { threadContextNotes } from "./ThreadContextNotes.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
@@ -2832,6 +2835,22 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      // A failed read costs the agent only these notes, never its turn.
+      const identity = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
+      const threadNotes = yield* threadContextNotes(projectionStore, {
+        environmentId: Option.isSome(identity) ? yield* identity.value.getEnvironmentId : null,
+        thread: projection.thread,
+        run: runningRun,
+        runs: projection.runs,
+        message: { text: message.text, records: message.context?.records ?? [] },
+        nowMs: yield* Clock.currentTimeMillis,
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("provider-turn.thread-notes-failed", { runId: run.id, error }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      );
       // The loaded thread's notes join restartNote after carriesPendingContext was decided.
       const deliverySession =
         carriesPendingContext || restartNote !== ""
@@ -2879,6 +2898,7 @@ export const layer: Layer.Layer<
             }),
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
+        ...(threadNotes.length === 0 ? {} : { threadNotes }),
         message: {
           messageId: message.id,
           text: userText,

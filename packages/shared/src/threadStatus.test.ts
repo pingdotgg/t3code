@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
+
+import {
+  formatThreadStatus,
+  isCheckCommand,
+  lastMessageLine,
+  threadStatusDigest,
+  threadStatusState,
+  threadStatusSummary,
+  type ThreadStatusShell,
+} from "./threadStatus.ts";
+
+const NOW = Date.parse("2026-12-02T12:00:00.000Z");
+
+const shell = (overrides: Partial<ThreadStatusShell> = {}): ThreadStatusShell => ({
+  title: "Fix the sync stall",
+  status: "completed",
+  activityRunStatus: null,
+  pendingRuntimeRequest: null,
+  pendingBackgroundTasks: [],
+  pullRequests: [],
+  goal: null,
+  brief: null,
+  ...overrides,
+});
+
+const pullRequest = (
+  number: number,
+  snapshot: Partial<{
+    state: "open" | "closed" | "merged";
+    checksState: "passing" | "failing" | "pending";
+    reviewDecision: "approved" | "changes-requested" | "review-required";
+  }>,
+) =>
+  ({
+    host: "github.com",
+    repository: "acme/app",
+    number,
+    url: `https://github.com/acme/app/pull/${number}`,
+    source: "agent",
+    linkedAt: "2026-12-02T10:00:00.000Z",
+    stack: null,
+    snapshot: {
+      state: snapshot.state ?? "open",
+      title: `PR ${number}`,
+      headBranch: `branch-${number}`,
+      baseBranch: "main",
+      isDraft: false,
+      updatedAt: "2026-12-02T11:00:00.000Z",
+      syncedAt: "2026-12-02T11:00:00.000Z",
+      ...(snapshot.checksState === undefined ? {} : { checksState: snapshot.checksState }),
+      ...(snapshot.reviewDecision === undefined ? {} : { reviewDecision: snapshot.reviewDecision }),
+    },
+  }) as NonNullable<ThreadStatusShell["pullRequests"]>[number];
+
+describe("threadStatusDigest", () => {
+  it("answers a status poll from the brief, pull requests, children and background work", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({
+        status: "running",
+        activityRunStatus: "running",
+        brief: {
+          goal: "Sync never stalls on a slow owner",
+          next: "Land #12 once checks pass",
+          updatedAt: new Date(NOW - 5 * 60_000).toISOString(),
+        },
+        pullRequests: [
+          pullRequest(11, { state: "merged" }),
+          pullRequest(12, { checksState: "failing", reviewDecision: "changes-requested" }),
+        ],
+        pendingBackgroundTasks: [
+          { taskId: "t1", kind: "command", description: "vitest run", awaited: true },
+        ],
+      }),
+      children: [
+        {
+          shell: shell({
+            title: "Verify #12",
+            status: "running",
+            activityRunStatus: "running",
+            brief: {
+              goal: "Verify #12",
+              next: "Reproduce the stall on main",
+              updatedAt: new Date(NOW).toISOString(),
+            },
+          }),
+        },
+        { shell: shell({ title: "Docs pass" }), lastLine: "Docs updated." },
+        { shell: shell({ title: "Bench", status: "failed" }) },
+      ],
+      extras: {
+        lastCheck: { command: "vp test run src/sync.test.ts", exitCode: 1 },
+        lastLine: "Waiting on CI.",
+      },
+    });
+
+    expect(digest.state).toBe("working");
+    expect(threadStatusSummary(digest)).toBe(
+      "Next: Land #12 once checks pass · #12 open, checks failing, changes requested · #11 merged · 1 of 3 subagents running, 1 failed · 1 background",
+    );
+    expect(digest.children).toMatchObject({ running: 1, done: 1, failed: 1 });
+    expect(formatThreadStatus(digest)).toBe(
+      [
+        "Fix the sync stall: working",
+        "Goal: Sync never stalls on a slow owner",
+        "Next: Land #12 once checks pass (set 5m ago)",
+        "PRs: #12 open, checks failing, changes requested; #11 merged",
+        "Subagents: 1 running, 1 done, 1 failed",
+        "- Bench: failed",
+        "- Verify #12: working. Reproduce the stall on main",
+        "- Docs pass: idle. Docs updated.",
+        "Background: vitest run",
+        "Last check: vp test run src/sync.test.ts → exit 1",
+        "Last said: Waiting on CI.",
+      ].join("\n"),
+    );
+  });
+
+  it("reads a thread whose turn ended while its subagents run as waiting, not idle", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell(),
+      children: [{ shell: shell({ status: "running", activityRunStatus: "running" }) }],
+    });
+    expect(digest.state).toBe("waiting");
+  });
+
+  it("puts a blocking question first", () => {
+    expect(
+      threadStatusState(
+        shell({
+          status: "running",
+          activityRunStatus: "running",
+          pendingRuntimeRequest: {
+            id: "request:1",
+            kind: "user_input",
+            createdAt: DateTime.makeUnsafe(NOW),
+          } as unknown as ThreadStatusShell["pendingRuntimeRequest"],
+        }),
+      ),
+    ).toBe("needs_you");
+  });
+
+  it("falls back to the provider goal when the agent set no brief", () => {
+    const digest = threadStatusDigest({
+      nowMs: NOW,
+      shell: shell({ goal: { objective: "Ship the importer", status: "active" } }),
+    });
+    expect(digest.goal).toBe("Ship the importer");
+    expect(digest.next).toBeNull();
+  });
+});
+
+describe("lastMessageLine", () => {
+  it("takes the last prose line and skips fences and markup", () => {
+    expect(
+      lastMessageLine("## Done\n\n- PR opened\n```\nlog\n```\n\n**Next:** wait for CI\n"),
+    ).toBe("Next: wait for CI");
+    expect(lastMessageLine("   \n")).toBeNull();
+  });
+});
+
+describe("isCheckCommand", () => {
+  it.each([
+    ["vp test run src/a.test.ts", true],
+    ["bun run test:changed", true],
+    ["./verify", true],
+    ["bun scripts/verify/precheck.ts", true],
+    ["cargo test --locked", true],
+    ["pnpm -r typecheck", true],
+    ["git status", false],
+    ["cat test.txt", false],
+    ["ls tests-output", false],
+  ])("%s → %s", (command, expected) => {
+    expect(isCheckCommand(command)).toBe(expected);
+  });
+});
