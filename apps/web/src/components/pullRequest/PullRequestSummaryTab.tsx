@@ -576,15 +576,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   );
   const isQuietItem = (item: PullRequestConversationItem) =>
     isPullRequestConversationItemQuiet(item, openThreadReviewUrls);
-  const hasQuietItems = talkItems.some(isQuietItem);
-  const primaryCommentCount =
+  const primaryConversationCount =
     conversation.changeRequests.length +
-    openThreads.reduce((count, thread) => count + thread.comments.length, 0) +
-    talkItems.reduce(
-      (count, item) =>
-        count + (isQuietItem(item) ? 0 : pullRequestConversationItemComments(item).length),
-      0,
-    );
+    openThreads.length +
+    talkItems.filter((item) => !isQuietItem(item)).length;
   // Open threads lead, and share the mounting budget only with primary (non-folded) conversations.
   const pagedOpenThreads = openThreads.slice(0, shownConversations);
   const linkedOpenThread = openThreads.find((thread) =>
@@ -1369,11 +1364,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           title={gt("Conversation")}
           revealCount={linked?.url === detail.url ? linked.count : 0}
           count={
-            activityPending || activityError
+            activityPending || activityError || primaryConversationCount === 0
               ? undefined
-              : !hasQuietItems && filteredOutCount === 0
-                ? Math.max(detail.commentCount, primaryCommentCount)
-                : primaryCommentCount
+              : primaryConversationCount
           }
           meta={conversationMeta}
           actions={

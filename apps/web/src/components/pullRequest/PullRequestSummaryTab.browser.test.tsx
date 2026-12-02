@@ -766,10 +766,9 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
   };
   try {
     await using screen = await render(value);
-    // Heading counts only the 1 primary (human) comment, not the folded bot review or resolved thread.
+    // Heading counts primary conversations (1 human note), not folded entries.
     const heading = screen.container.querySelector('section[aria-label="Conversation"] button')!;
-    expect(heading.textContent).toContain("Conversation");
-    expect(heading.textContent).toContain("1");
+    expect(heading.textContent).toBe("Conversation1");
     await expect
       .element(screen.getByText("Human note stays visible", { exact: true }))
       .toBeVisible();
@@ -782,6 +781,17 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
     await expect
       .element(screen.getByText("connectionManager.ts:42", { exact: true }))
       .toBeVisible();
+
+    // When only folded entries exist, the heading omits the count (never "Conversation 0").
+    await screen.rerender(
+      tab({
+        ...value,
+        comments: value.comments.filter((comment) => comment.id !== "human-note"),
+      }),
+    );
+    expect(
+      screen.container.querySelector('section[aria-label="Conversation"] button')!.textContent,
+    ).toBe("Conversation");
   } finally {
     localStorage.removeItem("t3code:pull-request-comment-filter:v1");
   }
