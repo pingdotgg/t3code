@@ -38,7 +38,10 @@ import { ToastProvider } from "../components/ui/toast";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { ISSUES_PANEL_REF, useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
-import { useOpenChangeRequestLink } from "./openPullRequestLink";
+import {
+  startDeferredChangeRequestLinkOpen,
+  useOpenChangeRequestLink,
+} from "./openPullRequestLink";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = scopeThreadRef(environmentId, ThreadId.make("thread"));
@@ -88,6 +91,18 @@ function ThreadPullRequestLink() {
     <a href={pullRequestUrl} onClick={(event) => open(event, pullRequestUrl)}>
       Pull request
     </a>
+  );
+}
+
+function DeferredThreadLink({
+  label,
+  onStart,
+}: {
+  label: string;
+  onStart: (isCurrent: () => boolean) => void;
+}) {
+  return (
+    <button onClick={() => onStart(startDeferredChangeRequestLinkOpen(threadRef))}>{label}</button>
   );
 }
 
@@ -216,4 +231,50 @@ it("opens a thread's pull request beside it when its project is a folder with no
     surfaces: [{ kind: "pull-request", projectId: "project", number: 86 }],
   });
   expect(state.openLink).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["nothing else happens", async () => {}, true],
+  [
+    "a newer slow link starts",
+    () => page.getByRole("button", { name: "Newer slow reference" }).click(),
+    false,
+  ],
+  ["a newer pull request link opens", () => page.getByRole("link").click(), false],
+  ["the panel closes", () => act(() => useRightPanelStore.getState().close(threadRef)), false],
+] as const)("lets a slow link open only when %s", async (_case, newer, expected) => {
+  setup();
+  let isCurrent = () => true;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+      <DeferredThreadLink label="Newer slow reference" onStart={() => {}} />
+      <ThreadPullRequestLink />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("button", { name: "Slow reference", exact: true }).click();
+  await newer();
+  expect(isCurrent()).toBe(expected);
+});
+
+it("lets a slow link clicked after a slow commit link open when the commit resolves first", async () => {
+  setup();
+  const commitLookup = Promise.withResolvers<unknown>();
+  state.preview.mockReturnValue(commitLookup.promise);
+  let isCurrent = () => false;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  await screen.getByRole("button", { name: "Slow reference" }).click();
+  await act(async () =>
+    commitLookup.resolve(
+      AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] }),
+    ),
+  );
+  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
+  expect(isCurrent()).toBe(true);
 });
