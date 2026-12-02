@@ -71,6 +71,7 @@ it("lands a surface added after an await where its open asked, past other opens 
 
   using _timers = fakeTimers();
   vi.advanceTimersByTime(30_000);
+  openLayoutSurfaceAt(threadRef, { kind: "pane", paneId: state.chatPaneId }, () => {});
   useRightPanelStore.getState().open(threadRef, "diff");
   openLayoutSurfaceAt(threadRef, { kind: "below" }, () =>
     useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true),
@@ -80,14 +81,4 @@ it("lands a surface added after an await where its open asked, past other opens 
   expect(paneOf("diff")).toBe(sidePaneId);
   expect([state.chatPaneId, sidePaneId]).not.toContain(paneOf(THREAD_TERMINAL_SURFACE_ID));
   expect(paneOf("file:src/late.ts")).toBe(state.chatPaneId);
-});
-
-it("drops a placement its open did not use instead of moving a later open", async () => {
-  using state = setup();
-  await using _screen = await render(<SurfaceSync />);
-  const sidePaneId = openSidePane(state.chatPaneId);
-  openLayoutSurfaceAt(threadRef, { kind: "pane", paneId: state.chatPaneId }, () => {});
-  useRightPanelStore.getState().open(threadRef, "diff");
-
-  expect(paneOf("diff")).toBe(sidePaneId);
 });
