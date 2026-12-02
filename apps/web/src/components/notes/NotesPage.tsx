@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import type { RepositoryIdentity } from "@t3tools/contracts";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { NotebookPenIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 
 import { openNoteCapture } from "~/components/issue/NoteCaptureDialog";
+import { defaultNoteRepository } from "~/components/issue/noteCapture.logic";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { Button } from "~/components/ui/button";
@@ -15,26 +17,14 @@ import { isElectron } from "~/env";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { useProjects } from "~/state/entities";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
+import { NoteEditorPane } from "./NoteEditorPane";
 import { NotesList, useNotesListing } from "./NotesList";
-import { isSelectedNote, noteLinkOptions } from "./notesSearch.logic";
+import { noteLinkOptions } from "./notesSearch.logic";
 
-function NotePane({
-  note,
-  loading,
-}: {
-  readonly note: EnvironmentIssueEntry | undefined;
-  readonly loading: boolean;
-}) {
-  if (note !== undefined) {
-    return (
-      <article className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 px-6 py-6">
-        <h2 className="text-base font-medium break-words text-foreground">{note.title}</h2>
-      </article>
-    );
-  }
-  if (loading) return null;
+function NoNoteSelected({ onNewNote }: { readonly onNewNote: () => void }) {
   return (
     <Empty>
       <EmptyMedia variant="icon">
@@ -45,8 +35,15 @@ function NotePane({
           <T>Select a note</T>
         </EmptyTitle>
       </EmptyHeader>
+      <Button size="sm" variant="outline" onClick={onNewNote}>
+        <T>New note</T>
+      </Button>
     </Empty>
   );
+}
+
+function sortedUnique(values: Iterable<string>) {
+  return [...new Set(values)].toSorted((left, right) => left.localeCompare(right));
 }
 
 export function NotesPage() {
@@ -57,7 +54,18 @@ export function NotesPage() {
   const nowMinute = useNowMinute();
   const now = new Date(`${nowMinute}:00Z`);
   const listing = useNotesListing(search.q);
-  const selected = listing.rows.find((row) => isSelectedNote(search, row));
+  const projects = useProjects();
+  const repositoryOptions = sortedUnique([
+    ...listing.rows.flatMap((row) => (row.repository === undefined ? [] : [row.repository])),
+    ...projects
+      .map((project) =>
+        defaultNoteRepository(project.repositoryIdentity as RepositoryIdentity | null | undefined),
+      )
+      .filter((repository) => repository.length > 0),
+  ]);
+  const labelOptions = sortedUnique(
+    listing.rows.flatMap((row) => row.labels.map((label) => label.name)),
+  );
   const captureShortcut = shortcutLabelForCommand(keybindings, "notes.capture");
 
   const setQuery = (q: string | undefined) =>
@@ -67,6 +75,12 @@ export function NotesPage() {
     void navigate({ ...link, search: { ...link.search, q: search.q }, replace: true });
   };
   const openNotesSetting = () => void navigate({ to: "/settings/source-control" });
+  const clearSelection = () =>
+    void navigate({
+      to: "/notes",
+      search: { q: search.q, environmentId: undefined, projectId: undefined, key: undefined },
+      replace: true,
+    });
 
   return (
     <SidebarInset
@@ -109,8 +123,23 @@ export function NotesPage() {
               onOpenSetting={openNotesSetting}
             />
           </div>
-          <div className="hidden min-h-0 min-w-0 flex-1 overflow-y-auto md:flex">
-            <NotePane note={selected} loading={!listing.answered && listing.isPending} />
+          <div className="hidden min-h-0 min-w-0 flex-1 md:flex">
+            {search.environmentId !== undefined &&
+            search.projectId !== undefined &&
+            search.key !== undefined ? (
+              <NoteEditorPane
+                key={JSON.stringify([search.environmentId, search.projectId, search.key])}
+                environmentId={search.environmentId}
+                projectId={search.projectId}
+                noteKey={search.key}
+                now={now}
+                repositoryOptions={repositoryOptions}
+                labelOptions={labelOptions}
+                onClose={clearSelection}
+              />
+            ) : (
+              <NoNoteSelected onNewNote={openNoteCapture} />
+            )}
           </div>
         </div>
       </div>

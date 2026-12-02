@@ -131,6 +131,17 @@ vi.mock(import("~/state/issues"), async (original) => {
   };
 });
 
+vi.mock(import("./NoteEditorPane"), () => ({
+  NoteEditorPane: ((props: { noteKey: string; onClose: () => void }) => (
+    <>
+      <article>{props.noteKey}</article>
+      <button type="button" onClick={props.onClose}>
+        Back to notes
+      </button>
+    </>
+  )) as never,
+}));
+
 import { openCommandPalette } from "~/commandPaletteBus";
 import { CommandPalette } from "~/components/CommandPalette";
 import { NotesPage } from "./NotesPage";
@@ -386,7 +397,7 @@ describe("NotesPage list", () => {
     });
     await expect.element(rowFor("Call the bank")).toHaveAttribute("aria-current", "true");
     expect(rowFor("Ship the release notes").element().getAttribute("aria-current")).toBeNull();
-    await expect.element(screen.getByRole("article")).toHaveTextContent("Call the bank");
+    await expect.element(screen.getByRole("article")).toHaveTextContent(callBank.key);
   });
 
   it("selects the note the URL names when the page opens", async () => {
@@ -396,17 +407,40 @@ describe("NotesPage list", () => {
 
     await expect.element(rowFor("Ship the release notes")).toHaveAttribute("aria-current", "true");
     expect(rowFor("Call the bank").element().getAttribute("aria-current")).toBeNull();
-    await expect.element(screen.getByRole("article")).toHaveTextContent("Ship the release notes");
+    await expect.element(screen.getByRole("article")).toHaveTextContent(shipRelease.key);
   });
 
-  it("asks to select a note while none is named, or the named one is not listed", async () => {
+  it("hands a named note the list does not show to the pane, which says it is gone", async () => {
     await using notes = await setup({ environmentId, projectId, key: "2026-12-01-gone" });
+    notes.show(notesPage([callBank]));
+    await using screen = await notes.render();
+
+    await expect.element(screen.getByRole("article")).toHaveTextContent("2026-12-01-gone");
+    expect(screen.getByText("Select a note").query()).toBeNull();
+    expect(rowFor("Call the bank").element().getAttribute("aria-current")).toBeNull();
+
+    await act(() =>
+      (screen.getByRole("button", { name: "Back to notes" }).element() as HTMLElement).click(),
+    );
+    expect(state.navigate).toHaveBeenLastCalledWith({
+      to: "/notes",
+      search: { q: undefined, environmentId: undefined, projectId: undefined, key: undefined },
+      replace: true,
+    });
+  });
+
+  it("asks to select a note while none is named, with the New note action", async () => {
+    await using notes = await setup();
     notes.show(notesPage([callBank]));
     await using screen = await notes.render();
 
     await expect.element(screen.getByText("Select a note")).toBeVisible();
     expect(screen.getByRole("article").query()).toBeNull();
-    expect(rowFor("Call the bank").element().getAttribute("aria-current")).toBeNull();
+
+    await act(() =>
+      (screen.getByRole("button", { name: "New note" }).nth(1).element() as HTMLElement).click(),
+    );
+    expect(state.openCapture).toHaveBeenCalledOnce();
   });
 
   it("lists every note of each environment, newest created, with the search as the query", async () => {
@@ -461,7 +495,7 @@ describe("NotesPage list", () => {
     await using screen = await notes.render();
 
     await act(() =>
-      (screen.getByRole("button", { name: "New note" }).element() as HTMLElement).click(),
+      (screen.getByRole("button", { name: "New note" }).nth(0).element() as HTMLElement).click(),
     );
     expect(state.openCapture).toHaveBeenCalledOnce();
   });
