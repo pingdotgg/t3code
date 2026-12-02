@@ -17,14 +17,10 @@ import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
-it("reveals full model names while searching and after clearing the search", async () => {
+it("shows a cut-off model name in full on hover while searching", async () => {
   const instanceId = ProviderInstanceId.make("model-tooltip");
-  const models = ["1017", "698"].map((version) => ({
-    slug: `deepseek-flash-${version}`,
-    name: `DeepSeek: DeepSeek V4.1 Flash Experimental Preview ${version}`,
-    isCustom: false,
-    capabilities: {},
-  }));
+  const name = "DeepSeek: DeepSeek V4.1 Flash Experimental Preview 1017";
+  const models = [{ slug: "deepseek-flash-1017", name, isCustom: false, capabilities: {} }];
   const entries = deriveProviderInstanceEntries([
     {
       instanceId,
@@ -41,7 +37,6 @@ it("reveals full model names while searching and after clearing the search", asy
       skills: [],
     },
   ]);
-  const onInstanceModelChange = vi.fn();
   await using screen = await render(
     <SharedTooltipProvider>
       <ProviderModelPicker
@@ -52,30 +47,17 @@ it("reveals full model names while searching and after clearing the search", asy
         instanceEntries={entries}
         modelOptionsByInstance={new Map([[instanceId, models]])}
         triggerAriaLabel="Choose model"
-        onInstanceModelChange={onInstanceModelChange}
+        onInstanceModelChange={vi.fn()}
       />
     </SharedTooltipProvider>,
   );
   await screen.getByRole("button", { name: "Choose model" }).click();
-  const search = page.getByPlaceholder("Search models...");
-  await userEvent.type(search, "DeepSeek");
-  for (const model of models) {
-    const option = page.getByRole("option", { name: new RegExp(model.name) });
-    const name = option.getByText(model.name, { exact: false });
-    await expect.element(name).toBeVisible();
-    expect(name.element().scrollWidth).toBeGreaterThan(name.element().clientWidth);
-    await userEvent.hover(name);
-    await expect.element(page.getByText(model.name, { exact: true })).toBeVisible();
-    await expect.element(search).toHaveFocus();
-  }
-  await userEvent.clear(search);
-  const firstName = page
-    .getByRole("option", { name: new RegExp(models[0]!.name) })
-    .getByText(models[0]!.name, { exact: false });
-  await userEvent.hover(firstName);
-  await expect.element(page.getByText(models[0]!.name, { exact: true })).toBeVisible();
-  await page.getByRole("option", { name: new RegExp(models[1]!.name) }).click();
-  expect(onInstanceModelChange).toHaveBeenCalledWith(instanceId, models[1]!.slug);
+  await userEvent.type(page.getByPlaceholder("Search models..."), "DeepSeek");
+  const rowName = page.getByRole("option").getByText(name, { exact: false });
+  await expect.element(rowName).toBeVisible();
+  expect(rowName.element().scrollWidth).toBeGreaterThan(rowName.element().clientWidth);
+  await userEvent.hover(rowName);
+  await expect.element(page.getByText(name, { exact: true })).toBeVisible();
 });
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {

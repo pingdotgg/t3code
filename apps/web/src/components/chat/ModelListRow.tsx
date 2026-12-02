@@ -10,7 +10,7 @@ import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SharedTooltipTrigger, useSharedTooltip } from "../ui/shared-tooltip";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -41,6 +41,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
     name: props.name,
     subProvider: props.subProvider,
   });
+  // Lets the pointer pass through to the rows the popup covers.
+  const nameTooltip = useSharedTooltip({
+    render: () => modelName,
+    contentKey: modelName,
+    className: "pointer-events-none",
+  });
 
   const row = (
     <ComboboxItem
@@ -69,15 +75,20 @@ export const ModelListRow = memo(function ModelListRow(props: {
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <SharedTooltipTrigger
-          render={<div className="min-w-0 truncate text-sm font-normal leading-snug" />}
-          label={modelName}
-          className="pointer-events-none"
+        <div
+          className="min-w-0 truncate text-sm font-normal leading-snug"
+          // Names the row in full on hover only when it is cut off.
+          onPointerEnter={(event) => {
+            const name = event.currentTarget;
+            if (name.scrollWidth > name.clientWidth) nameTooltip?.onPointerEnter(event);
+          }}
+          onPointerLeave={nameTooltip?.onPointerLeave}
+          onPointerDown={nameTooltip?.onPointerDown}
         >
           {modelName}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
-        </SharedTooltipTrigger>
+        </div>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
