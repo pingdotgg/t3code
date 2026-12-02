@@ -72,6 +72,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.scheduledTasksSubscribe
   | typeof WS_METHODS.botsSubscribe
+  | typeof WS_METHODS.botProceduresSubscribe
   | typeof WS_METHODS.teamsSubscribe
   | typeof WS_METHODS.pipelinesSubscribe
   | typeof WS_METHODS.workflowsSubscribe

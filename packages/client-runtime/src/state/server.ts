@@ -1674,6 +1674,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:pipelines:live",
       tag: WS_METHODS.pipelinesSubscribe,
     }),
+    botProceduresLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-procedures:live",
+      tag: WS_METHODS.botProceduresSubscribe,
+    }),
     bot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:bots:get",
       tag: WS_METHODS.botsGet,
@@ -2018,6 +2022,18 @@ export function createServerEnvironmentAtoms<R, E>(
     exportBots: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:bots:export",
       tag: WS_METHODS.botsExport,
+    }),
+    saveBotProcedure: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-procedures:save",
+      tag: WS_METHODS.botProceduresSave,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    undoBotProcedure: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-procedures:undo",
+      tag: WS_METHODS.botProceduresUndo,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
     }),
     upsertTeam: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:teams:upsert",

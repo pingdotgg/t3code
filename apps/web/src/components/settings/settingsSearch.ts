@@ -574,6 +574,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-save-procedure",
+    title: msg("Save run as procedure"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta skill routine reusable undo procedure save run")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

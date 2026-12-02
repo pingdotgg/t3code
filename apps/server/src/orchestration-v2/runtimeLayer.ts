@@ -38,6 +38,7 @@ import * as BotStore from "../bots/BotStore.ts";
 import * as BotService from "../bots/BotService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
 import * as PipelineService from "../bots/PipelineService.ts";
+import * as ProcedureService from "../bots/ProcedureService.ts";
 import * as PipelineStore from "../bots/PipelineStore.ts";
 import * as TeamService from "../bots/TeamService.ts";
 import * as TeamStore from "../bots/TeamStore.ts";
@@ -391,6 +392,9 @@ const layerPipelineServiceProvided = PipelineService.layer.pipe(
     ),
   ),
 );
+const layerProcedureServiceProvided = ProcedureService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided)),
+);
 // The provider registry is ambient (provideMerge'd at the server layer), so
 // it propagates here as a requirement instead of being provided explicitly.
 const layerBotImportProvided = BotImportService.layer.pipe(
@@ -498,6 +502,7 @@ export const layerProduction = Layer.mergeAll(
   layerPipelineStoreProvided,
   layerTeamServiceProvided,
   layerPipelineServiceProvided,
+  layerProcedureServiceProvided,
   layerBotServiceProvided,
   layerBotImportProvided,
   layerWorkflowsProvided,

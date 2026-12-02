@@ -38,4 +38,10 @@ describe("BotsPage", () => {
     });
     expect(document.body.textContent).not.toContain("Bot profile");
   });
+
+  it("does not render the procedures panel while the lab is off", async () => {
+    await using screen = await render(<BotsPage />);
+    await expect.element(screen.getByText("No bots yet")).toBeVisible();
+    expect(document.body.textContent).not.toContain("Saved procedures");
+  });
 });

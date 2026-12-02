@@ -498,6 +498,16 @@ import {
   TeamMutationResult,
   TeamUpsertInput,
 } from "./bot.ts";
+import {
+  BotProcedureListInput,
+  BotProcedureListResult,
+  BotProcedureSaveInput,
+  BotProcedureSaveResult,
+  BotProcedureUndoInput,
+  BotProcedureUndoResult,
+  BotProcedureError,
+} from "./botProcedure.ts";
+
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -721,6 +731,10 @@ export const WS_METHODS = {
   pipelinesUpsert: "pipelines.upsert",
   pipelinesDelete: "pipelines.delete",
   pipelinesRun: "pipelines.run",
+  botProceduresList: "botProcedures.list",
+  botProceduresSubscribe: "botProcedures.subscribe",
+  botProceduresSave: "botProcedures.save",
+  botProceduresUndo: "botProcedures.undo",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2600,6 +2614,31 @@ const WsBotsExportRpc = Rpc.make(WS_METHODS.botsExport, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotProceduresListRpc = Rpc.make(WS_METHODS.botProceduresList, {
+  payload: BotProcedureListInput,
+  success: BotProcedureListResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
+const WsBotProceduresSubscribeRpc = Rpc.make(WS_METHODS.botProceduresSubscribe, {
+  payload: BotProcedureListInput,
+  success: BotProcedureListResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotProceduresSaveRpc = Rpc.make(WS_METHODS.botProceduresSave, {
+  payload: BotProcedureSaveInput,
+  success: BotProcedureSaveResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
+const WsBotProceduresUndoRpc = Rpc.make(WS_METHODS.botProceduresUndo, {
+  payload: BotProcedureUndoInput,
+  success: BotProcedureUndoResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamsSubscribeRpc = Rpc.make(WS_METHODS.teamsSubscribe, {
   payload: TeamListInput,
   success: TeamListResult,
@@ -2778,6 +2817,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsImportScanRpc,
   WsBotsImportApplyRpc,
   WsBotsExportRpc,
+  WsBotProceduresListRpc,
+  WsBotProceduresSubscribeRpc,
+  WsBotProceduresSaveRpc,
+  WsBotProceduresUndoRpc,
   WsTeamsSubscribeRpc,
   WsTeamsUpsertRpc,
   WsTeamsDeleteRpc,

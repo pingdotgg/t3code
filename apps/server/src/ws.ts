@@ -130,6 +130,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as ProcedureService from "./bots/ProcedureService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as TelegramNotifier from "./notifications/TelegramNotifier.ts";
@@ -1405,6 +1406,7 @@ export const layerWsRpc = (
       const botImport = yield* BotImportService.BotImportService;
       const teams = yield* TeamService.TeamService;
       const pipelines = yield* PipelineService.PipelineService;
+      const procedures = yield* ProcedureService.ProcedureService;
       const workflows = yield* Workflows.Workflows;
       const telegramNotifier = yield* TelegramNotifier.TelegramNotifier;
       const telegramRemoteControl = yield* TelegramRemoteControl.TelegramRemoteControl;
@@ -2343,6 +2345,16 @@ export const layerWsRpc = (
         [WS_METHODS.botsRemoveSkill]: (input) =>
           Effect.annotateCurrentSpan({ "bot.id": input.id }).pipe(
             Effect.andThen(bots.removeSkill(input)),
+          ),
+        [WS_METHODS.botProceduresList]: (input) => procedures.list(input),
+        [WS_METHODS.botProceduresSubscribe]: (input) => procedures.subscribeList(input),
+        [WS_METHODS.botProceduresSave]: (input) =>
+          Effect.annotateCurrentSpan({ "bot.id": input.botId }).pipe(
+            Effect.andThen(procedures.save(input)),
+          ),
+        [WS_METHODS.botProceduresUndo]: (input) =>
+          Effect.annotateCurrentSpan({ "procedure.id": input.procedureId }).pipe(
+            Effect.andThen(procedures.undo(input)),
           ),
         [WS_METHODS.teamsSubscribe]: (input) => teams.subscribeList(input),
         [WS_METHODS.teamsUpsert]: (input) => teams.upsert(input),

@@ -555,3 +555,10 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+it("botSaveProcedureEnabled defaults off and decodes in patches", () => {
+  expect(decodeServerSettings({}).botSaveProcedureEnabled).toBe(false);
+  expect(decodeServerSettingsPatch({ botSaveProcedureEnabled: true }).botSaveProcedureEnabled).toBe(
+    true,
+  );
+});
