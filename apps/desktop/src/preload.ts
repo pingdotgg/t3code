@@ -13,6 +13,7 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { makeSshLinkRoutesBridge } from "./sshLinkRoutes/preloadBridge.ts";
 
 const SNAP_SHOT_EVENT_TYPES = new Set([
   "requested",
@@ -384,6 +385,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       };
     },
   },
+  sshLinkRoutes: makeSshLinkRoutesBridge(ipcRenderer),
   appActivation: {
     setReady: (ready) =>
       ipcRenderer.invoke(IpcChannels.DESKTOP_APP_ACTIVATION_READY_CHANNEL, ready),

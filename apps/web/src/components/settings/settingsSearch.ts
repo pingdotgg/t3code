@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
 import { decodeMsg, msg, useMessages } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { SSH_LINK_ROUTES_SEARCH_ITEM } from "../../sshLinkRoutes/sshLinkRoutesSearchItem";
 import type { MessageResolver } from "../../i18n/messages";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
@@ -1424,6 +1425,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
     desktopOnly: true,
   },
+  SSH_LINK_ROUTES_SEARCH_ITEM,
   {
     id: "network-access",
     title: msg("Network access"),
