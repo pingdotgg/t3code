@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { FileContents } from "@pierre/diffs";
+import { normalizeLineBreaks, type FileContents } from "@pierre/diffs";
 import { Editor, type EditorFactory, type EditorOptions, type Marker } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { type EnvironmentId, type WorkflowDefinitionProblem } from "@t3tools/contracts";
@@ -15,7 +15,7 @@ import { createPortal } from "react-dom";
 
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useTheme } from "../../hooks/useTheme";
-import { resolveDiffThemeName } from "../../lib/diffRendering";
+import { useDiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { isMacPlatform } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
@@ -114,6 +114,7 @@ function Surface({
   readonly actions: HTMLElement | null;
 }) {
   const { resolvedTheme } = useTheme();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const gt = useGT();
   const canSave = useAtomValue(
     serverEnvironment.saveWorkflowDefinition.permissionAtom(environmentId),
@@ -153,7 +154,10 @@ function Surface({
   }, []);
   const [seenRevision, setSeenRevision] = useState(revision);
   const editorRef = useRef<DefinitionEditor | null>(null);
-  const dirty = edited !== null && edited !== baseline;
+  // The editor can emit uniform line endings when Undo restores text from a mixed-ending file.
+  const normalizedBaseline = normalizeLineBreaks(baseline);
+  const matchesBaseline = (text: string) => normalizeLineBreaks(text) === normalizedBaseline;
+  const dirty = edited !== null && !matchesBaseline(edited);
   const adopt = () => {
     setBaseline(source);
     setShown(fileOf(path, source, revision));
@@ -217,12 +221,9 @@ function Surface({
     shouldBlockFn: async () =>
       dirty &&
       !released.current &&
-      !(await (requestConfirmDialog(
-        gt("Leave without saving? Your changes to this file are lost."),
-        {
-          variant: "destructive",
-        },
-      ) ?? Promise.resolve(false))),
+      !(await (requestConfirmDialog(gt`Leave without saving? Your changes to this file are lost.`, {
+        variant: "destructive",
+      }) ?? Promise.resolve(false))),
     enableBeforeUnload: () => dirty && !released.current,
   });
 
@@ -241,13 +242,13 @@ function Surface({
     },
   };
   const status = offline
-    ? gt("Not connected")
+    ? gt`Not connected`
     : saving
-      ? gt("Checking…")
+      ? gt`Checking…`
       : dirty
-        ? gt("Unsaved changes")
+        ? gt`Unsaved changes`
         : savedOnce && problems.length === 0
-          ? gt("Saved and running")
+          ? gt`Saved and running`
           : null;
 
   return (
@@ -257,7 +258,7 @@ function Surface({
         : createPortal(
             <>
               <span className="shrink-0 text-xs text-muted-foreground" role="status">
-                {canSave || offline ? status : gt("Read-only")}
+                {canSave || offline ? status : gt`Read-only`}
               </span>
               {canSave && onDelete !== undefined ? (
                 <Button
@@ -293,7 +294,7 @@ function Surface({
       ) : null}
       {onDisk.length > 0 && problems.length === 0 ? (
         <ProblemList
-          title={gt("The file on disk does not load. The last version that did keeps running.")}
+          title={gt`The file on disk does not load. The last version that did keeps running.`}
           problems={onDisk}
         />
       ) : null}
@@ -301,14 +302,14 @@ function Surface({
         <ProblemList
           title={
             written
-              ? gt("Saved, but it does not run yet.")
-              : gt("Not saved. Nothing changed on the server.")
+              ? gt`Saved, but it does not run yet.`
+              : gt`Not saved. Nothing changed on the server.`
           }
           problems={problems}
         />
       ) : null}
       {failure === null ? null : (
-        <ProblemList title={gt("Could not save")} problems={[{ message: failure }]} />
+        <ProblemList title={gt`Could not save`} problems={[{ message: failure }]} />
       )}
       <EditProvider createEditor={createEditor}>
         <Virtualizer
@@ -320,11 +321,16 @@ function Surface({
             // A draft stays editable while the permission is briefly unknown, so it is not lost.
             edit={editable && (canSave || dirty)}
             editorOptions={editorOptions}
-            onEditChange={({ file }) => setEdited(file.contents)}
+            onEditChange={({ file }) => {
+              // Undoing every edit over a change on disk leaves nothing of the person's own, so
+              // the editor takes up the file as it is now.
+              if (stale && !saving && matchesBaseline(file.contents)) adopt();
+              else setEdited(file.contents);
+            }}
             options={{
               disableFileHeader: true,
               overflow: "scroll",
-              theme: resolveDiffThemeName(resolvedTheme),
+              theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
               themeType: resolvedTheme,
               onPostRender: (_container, instance, phase) => onPostRender(instance.file, phase),
@@ -388,16 +394,14 @@ export default function WorkflowDefinitionEditor({
     if (away !== null) {
       return (
         <WorkflowsEmpty
-          title={gt("{name} is not connected", { name: away })}
-          description={gt(
-            "Its workflows show again when it reconnects. Pick another environment to see its runs.",
-          )}
+          title={gt`${{ name: away }} is not connected`}
+          description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
         />
       );
     }
     if (query.error) {
       return (
-        <WorkflowsEmpty title={gt("Could not read the workflow files")} description={query.error} />
+        <WorkflowsEmpty title={gt`Could not read the workflow files`} description={query.error} />
       );
     }
     return (
@@ -419,7 +423,7 @@ export default function WorkflowDefinitionEditor({
   };
   const removeFile = async (target: string) => {
     const confirmed = await (requestConfirmDialog(
-      gt("Delete {file}? The workflows it defines can no longer be started.", { file: target }),
+      gt`Delete ${{ file: target }}? The workflows it defines can no longer be started.`,
       { variant: "destructive" },
     ) ?? Promise.resolve(false));
     if (!confirmed) return false;
@@ -447,14 +451,12 @@ export default function WorkflowDefinitionEditor({
     <>
       {away === null ? null : (
         <div role="status" className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">
-          {gt("{name} is not connected. What you write here stays, and saves once it is back.", {
-            name: away,
-          })}
+          {gt`${{ name: away }} is not connected. What you write here stays, and saves once it is back.`}
         </div>
       )}
       {query.error === null || away !== null ? null : (
         <ProblemList
-          title={gt("Could not read the workflow files")}
+          title={gt`Could not read the workflow files`}
           problems={[{ message: query.error }]}
         />
       )}
@@ -463,9 +465,9 @@ export default function WorkflowDefinitionEditor({
           title={
             refused !== null
               ? refused.deleted
-                ? gt("Deleted, but what runs has not caught up yet.")
-                : gt("Not deleted. Nothing changed on the server.")
-              : gt("These files do not fit together. What ran before keeps running.")
+                ? gt`Deleted, but what runs has not caught up yet.`
+                : gt`Not deleted. Nothing changed on the server.`
+              : gt`These files do not fit together. What ran before keeps running.`
           }
           problems={refused !== null ? refused.problems : problems}
         />
@@ -529,7 +531,7 @@ export default function WorkflowDefinitionEditor({
                 <Input
                   autoFocus
                   size="sm"
-                  aria-label={gt("File name")}
+                  aria-label={gt`File name`}
                   placeholder="release.ts"
                   value={naming}
                   onChange={(event) => setNaming(event.target.value)}
@@ -564,7 +566,7 @@ export default function WorkflowDefinitionEditor({
                       <span className="block truncate font-mono text-sm">{candidate.name}</span>
                       <span className="block truncate text-xs text-muted-foreground">
                         {candidate.workflows.length === 0
-                          ? gt("Defines no workflows")
+                          ? gt`Defines no workflows`
                           : candidate.workflows.map((tag) => tag.replace(/@\d+$/, "")).join(", ")}
                       </span>
                     </span>
