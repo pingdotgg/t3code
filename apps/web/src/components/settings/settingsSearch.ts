@@ -514,6 +514,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "decision-cards",
+    title: msg("Decision cards"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta labs decision cards approvals choices assistant messages")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",

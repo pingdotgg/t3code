@@ -55,6 +55,15 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("decision cards setting", () => {
+  it("defaults decisionCardsEnabled to false and accepts patches", () => {
+    expect(decodeClientSettings({}).decisionCardsEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ decisionCardsEnabled: true })).toEqual({
+      decisionCardsEnabled: true,
+    });
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

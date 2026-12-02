@@ -666,6 +666,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./decision-cards": {
+      "types": "./src/decisionCards.ts",
+      "default": "./src/decisionCards.ts"
     }
   },
   "scripts": {

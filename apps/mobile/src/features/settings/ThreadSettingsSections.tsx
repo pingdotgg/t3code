@@ -35,6 +35,10 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const decisionCardsEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -54,6 +58,19 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt("Decision cards")}
+            subtitle={gt(
+              "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+            )}
+            value={decisionCardsEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ decisionCardsEnabled: value });
+            }}
+          />
+        </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"
