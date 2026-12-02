@@ -84,9 +84,11 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const pullRequests = yield* PullRequestService.PullRequestService;
   const random = yield* SecureRandom.SecureRandom;
-  // The latest call per thread and pull request. A start whose host read is overtaken by a
-  // later call must not register its watch, or it would undo a stop that already returned.
-  const latestCalls = new Map<string, symbol>();
+  // Calls are ordered as they arrive. A start must not register its watch after a later stop
+  // for the same thread and pull request, or it would undo a stop that already returned.
+  let lastCall = 0;
+  const inFlight = new Set<number>();
+  const stoppedBy = new Map<string, number>();
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -108,19 +110,22 @@ const make = Effect.gen(function* () {
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
+    const call = ++lastCall;
+    inFlight.add(call);
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        inFlight.delete(call);
+        const oldest = Math.min(...inFlight);
+        for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
+      }),
+    );
     const thread = yield* requireThread(input.threadId);
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
       .pipe(Effect.mapError((cause) => new PullRequestWatchFailedError({ cause })));
     const target = yield* resolveTarget(input.target, project);
     const callKey = `${thread.id}\u0000${threadPullRequestKeyOf(target)}`;
-    const call = Symbol();
-    latestCalls.set(callKey, call);
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        if (latestCalls.get(callKey) === call) latestCalls.delete(callKey);
-      }),
-    );
+    if (!watching) stoppedBy.set(callKey, Math.max(stoppedBy.get(callKey) ?? 0, call));
     const watchedLink = (shell: OrchestrationV2ThreadShell) =>
       threadPullRequestsOf(shell).find(
         (link) => link.source !== "stack-dismissed" && threadPullRequestKeysEqual(link, target),
@@ -164,10 +169,10 @@ const make = Effect.gen(function* () {
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
-      if (latestCalls.get(callKey) !== call) {
-        const current = yield* requireThread(thread.id);
-        return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
-      }
+    }
+    if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
+      const current = yield* requireThread(thread.id);
+      return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
