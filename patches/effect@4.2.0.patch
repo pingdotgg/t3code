@@ -1,5 +1,5 @@
 diff --git a/dist/ai/McpSchema.d.ts b/dist/ai/McpSchema.d.ts
-index f5e7ced..d7b6560 100644
+index dd71126..82587bf 100644
 --- a/dist/ai/McpSchema.d.ts
 +++ b/dist/ai/McpSchema.d.ts
 @@ -941,6 +941,52 @@ export declare const HEADER_MISMATCH_ERROR_CODE: -32020;
@@ -205,7 +205,7 @@ index f5e7ced..d7b6560 100644
      /**
       * The name of the argument.
 diff --git a/dist/ai/McpSchema.js b/dist/ai/McpSchema.js
-index bff6370..0a6962c 100644
+index 1683844..3817cca 100644
 --- a/dist/ai/McpSchema.js
 +++ b/dist/ai/McpSchema.js
 @@ -586,6 +586,52 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020;
@@ -381,7 +381,7 @@ index bff6370..0a6962c 100644
  // =============================================================================
  /**
 diff --git a/dist/ai/McpServer.d.ts b/dist/ai/McpServer.d.ts
-index 5a676a7..49d0793 100644
+index 9c393a2..e8ba6b9 100644
 --- a/dist/ai/McpServer.d.ts
 +++ b/dist/ai/McpServer.d.ts
 @@ -17,6 +17,7 @@ import * as Context from "../Context.ts";
@@ -409,7 +409,7 @@ index 5a676a7..49d0793 100644
  /**
   * Request metadata passed to MCP middleware.
   *
-@@ -1426,6 +1428,265 @@ export declare const skill: {
+@@ -1557,6 +1559,265 @@ export declare const skill: {
       */
      (options: SkillOptions): Layer.Layer<never, Cause.IllegalArgumentError, McpServer>;
  };
@@ -676,7 +676,7 @@ index 5a676a7..49d0793 100644
   * Registers an MCP prompt from an Effect program.
   *
 diff --git a/dist/ai/McpServer.js b/dist/ai/McpServer.js
-index 6c3f978..c41ef36 100644
+index 0af0081..877b229 100644
 --- a/dist/ai/McpServer.js
 +++ b/dist/ai/McpServer.js
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.js";
@@ -704,7 +704,7 @@ index 6c3f978..c41ef36 100644
  import * as InternalStructuredOutput from "./internal/structured-output.js";
  import * as McpSchema from "./McpSchema.js";
  import { CallToolResult, ElicitationDeclined, EnabledWhen, GetPromptResult, InternalError, InvalidParams, InvalidRequest, isParam, McpRequestContext, McpServerClient, McpServerClientMiddleware, MethodNotFound, Prompt, Resource, ResourceTemplate, ServerNotificationRpcs, TextContent, Tool as McpTool, ToolJson } from "./McpSchema.js";
-@@ -414,6 +418,9 @@ const notFound = (method, target) => {
+@@ -420,6 +424,9 @@ const notFound = (method, target) => {
        return new McpCore.SkillNotFound({
          uri: target
        });
@@ -714,7 +714,7 @@ index 6c3f978..c41ef36 100644
    }
  };
  const isHidden = error => error instanceof Hidden;
-@@ -2643,6 +2650,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
+@@ -2852,6 +2859,155 @@ const registerSkillFiles = /*#__PURE__*/Effect.fnUntraced(function* (options) {
   * @since 4.1.1
   */
  export const skill = (skillOrOptions, registration) => Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)));
@@ -745,7 +745,7 @@ index 6c3f978..c41ef36 100644
 +    return yield* Effect.die(new Cause.IllegalArgumentError(`Event ${name}: give it poll, stream or both`));
 +  }
 +  const registry = yield* McpServer;
-+  const { core, globalMiddleware } = internalState.get(registry);
++  const { core, globalMiddleware } = serverState(registry);
 +  const services = yield* Effect.context();
 +  const annotations = options.annotations ?? Context.empty();
 +  const { invoke, visible } = makeInvoke(services, globalMiddleware);
@@ -871,7 +871,7 @@ index 6c3f978..c41ef36 100644
   * Registers an MCP prompt from an Effect program.
   *
 diff --git a/dist/ai/internal/mcpCore.js b/dist/ai/internal/mcpCore.js
-index 4c416a8..50d2d34 100644
+index 707b99c..7c53a64 100644
 --- a/dist/ai/internal/mcpCore.js
 +++ b/dist/ai/internal/mcpCore.js
 @@ -75,6 +75,15 @@ export const ClientNotification = /*#__PURE__*/Data.taggedEnum();
@@ -890,7 +890,7 @@ index 4c416a8..50d2d34 100644
  // Whether one skill directory contains the other, or both are the same.
  const skillsOverlap = (a, b) => {
    const rootA = a.slice(0, -"/SKILL.md".length);
-@@ -90,6 +99,7 @@ export const make = /*#__PURE__*/Effect.sync(() => {
+@@ -91,6 +100,7 @@ export const make = /*#__PURE__*/Effect.sync(() => {
    const resourceTemplateRegistrations = [];
    const promptRegistrations = new Map();
    const skillRegistrations = new Map();
@@ -898,7 +898,7 @@ index 4c416a8..50d2d34 100644
    const skillFiles = new Set();
    const completionRegistrations = new Map();
    const filterList = (registrations, invocation) => Effect.map(Effect.filter(Arr.filter(registrations, entry => entry.isVisible(invocation.protocol)), entry => entry.visible === undefined ? Effect.succeed(true) : entry.visible(invocation)), entries => entries.map(entry => entry.descriptor));
-@@ -234,11 +244,22 @@ export const make = /*#__PURE__*/Effect.sync(() => {
+@@ -259,11 +269,22 @@ export const make = /*#__PURE__*/Effect.sync(() => {
        return Array.from(children.values()).sort((a, b) => a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : 0);
      })
    };
@@ -913,7 +913,7 @@ index 4c416a8..50d2d34 100644
 +    })
 +  };
    const registrationPresence = Effect.sync(() => ({
-     tools: registrations.size > 0,
+     tools: registrations.size > 0 || toolSources.length > 0,
      resources: resourceRegistrations.length > 0 || resourceTemplateRegistrations.length > 0,
      prompts: promptRegistrations.size > 0,
 -    skills: skillRegistrations.size > 0
@@ -922,7 +922,7 @@ index 4c416a8..50d2d34 100644
    }));
    return {
      tools,
-@@ -246,6 +267,7 @@ export const make = /*#__PURE__*/Effect.sync(() => {
+@@ -271,6 +292,7 @@ export const make = /*#__PURE__*/Effect.sync(() => {
      prompts,
      completions,
      skills,
@@ -1209,7 +1209,7 @@ index 0000000..d875046
 +    }
 +}, Effect.scoped);
 diff --git a/dist/ai/internal/mcpProtocol/v2026_07_28.js b/dist/ai/internal/mcpProtocol/v2026_07_28.js
-index af1ceed..ea29279 100644
+index 6bbcdad..c9279c2 100644
 --- a/dist/ai/internal/mcpProtocol/v2026_07_28.js
 +++ b/dist/ai/internal/mcpProtocol/v2026_07_28.js
 @@ -17,6 +17,7 @@ import * as Schema from "../../../Schema.js";
@@ -1280,7 +1280,7 @@ index af1ceed..ea29279 100644
    const requireSkills = method => McpSkills.requireSkills(core, method).pipe(Effect.catch(error => failWithHttpStatus(404, error)));
    const getInvocation = PublicMcpSchema.McpRequestContext.useSync(McpProtocol.invocationFromRequestContext);
    const getInputInvocation = Effect.fnUntraced(function* (request) {
-@@ -592,6 +620,97 @@ export const makeHandlers = (core, _lifecycle, context) => {
+@@ -586,6 +614,97 @@ export const makeHandlers = (core, _lifecycle, context) => {
        }, context.serverInfo);
        return yield* decodeReadResourceDirectoryResult(result);
      }, Effect.mapError(projectError)),
@@ -1378,7 +1378,7 @@ index af1ceed..ea29279 100644
      "notifications/cancelled": Effect.fnUntraced(function* (_request) {
        return yield* Effect.void;
      })
-@@ -613,10 +732,10 @@ const runtime = {
+@@ -607,10 +726,10 @@ const runtime = {
  export const protocol = /*#__PURE__*/McpProtocol.make({
    protocolVersion: McpSchema.protocolVersion,
    runtime,
@@ -1392,10 +1392,10 @@ index af1ceed..ea29279 100644
    makeHandlers,
    toReverseClient: () => ({
 diff --git a/dist/ai/internal/mcpRuntime.js b/dist/ai/internal/mcpRuntime.js
-index 88238ff..721ff28 100644
+index dbcee29..38da875 100644
 --- a/dist/ai/internal/mcpRuntime.js
 +++ b/dist/ai/internal/mcpRuntime.js
-@@ -39,6 +39,10 @@ const routingNameKey = method => {
+@@ -41,6 +41,10 @@ const routingNameKey = method => {
    switch (method) {
      case "tools/call":
      case "prompts/get":
@@ -1406,7 +1406,7 @@ index 88238ff..721ff28 100644
        return "name";
      case "resources/read":
        return "uri";
-@@ -178,7 +182,10 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols) {
+@@ -197,7 +201,10 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
        if (nameKey !== undefined) {
          const name = asRecord(inputRecord?.params)?.[nameKey];
          const header = headers[MCP_NAME_HEADER];
@@ -1418,16 +1418,16 @@ index 88238ff..721ff28 100644
            return headerMismatch("Mcp-Name header does not match request parameters");
          }
        }
-@@ -340,7 +347,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols) {
-       return {
-         _tag: "Accepted",
-         acknowledge: !isRequest || !hasId,
--        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen"
-+        // A push subscription stays open until cancelled, so it is never a plain response.
-+        isSubscription: Predicate.hasProperty(input, "method") && (input.method === "subscriptions/listen" || input.method === "events/stream")
-       };
-     },
+@@ -378,7 +385,8 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols, maxSess
+           message: `Method not found: ${input.method}`
+         }), id);
+       }
+-      return accept(!isRequest || !hasId, Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen", admission.binding === undefined ? undefined : headers[MCP_SESSION_ID_HEADER], isInitialize && isRequest && hasId && admission.protocol?.runtime._tag !== "Stateless");
++      return accept(!isRequest || !hasId, // A push subscription stays open until cancelled, so it is never a plain response.
++      Predicate.hasProperty(input, "method") && (input.method === "subscriptions/listen" || input.method === "events/stream"), admission.binding === undefined ? undefined : headers[MCP_SESSION_ID_HEADER], isInitialize && isRequest && hasId && admission.protocol?.runtime._tag !== "Stateless");
+     })),
      effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
+     disconnect: clientId => stateful?.disconnect(clientId),
 diff --git a/dist/ai/internal/mcpWebhooks.d.ts b/dist/ai/internal/mcpWebhooks.d.ts
 new file mode 100644
 index 0000000..cb0ff5c
@@ -1898,7 +1898,7 @@ index 0000000..4e2871a
 +  make
 +};
 diff --git a/src/ai/McpSchema.ts b/src/ai/McpSchema.ts
-index ba6c830..1e58fb9 100644
+index 79f496c..d550485 100644
 --- a/src/ai/McpSchema.ts
 +++ b/src/ai/McpSchema.ts
 @@ -740,6 +740,57 @@ export const HEADER_MISMATCH_ERROR_CODE = -32020 as const
@@ -2112,7 +2112,7 @@ index ba6c830..1e58fb9 100644
  // Prompts
  // =============================================================================
 diff --git a/src/ai/McpServer.ts b/src/ai/McpServer.ts
-index d80028c..48f66e3 100644
+index 4ceeaae..16e0e2a 100644
 --- a/src/ai/McpServer.ts
 +++ b/src/ai/McpServer.ts
 @@ -16,6 +16,8 @@ import * as Cause from "../Cause.ts"
@@ -2140,7 +2140,7 @@ index d80028c..48f66e3 100644
  import * as InternalStructuredOutput from "./internal/structured-output.ts"
  import type * as McpProtocol from "./McpProtocol.ts"
  import * as McpSchema from "./McpSchema.ts"
-@@ -345,6 +349,9 @@ export type MiddlewareMethod =
+@@ -349,6 +353,9 @@ export type MiddlewareMethod =
    | "skills/list"
    | "skills/get"
    | "resources/directory/read"
@@ -2150,7 +2150,7 @@ index d80028c..48f66e3 100644
  
  /**
   * Request metadata passed to MCP middleware.
-@@ -820,7 +827,14 @@ const internalError = new InternalError({ message: "Internal error" })
+@@ -830,7 +837,14 @@ const internalError = new InternalError({ message: "Internal error" })
  const rejectWith = (error: McpErrorBase) =>
    Effect.fail(new McpCore.RequestRejected({ code: error.code, message: error.message, data: error.data, error }))
  
@@ -2166,7 +2166,7 @@ index d80028c..48f66e3 100644
  
  type ListMethod = Exclude<MiddlewareMethod, CallMethod>
  
-@@ -830,6 +844,8 @@ interface NotFoundErrors {
+@@ -840,6 +854,8 @@ interface NotFoundErrors {
    readonly "prompts/get": McpCore.PromptNotFound
    readonly "completion/complete": InvalidParams
    readonly "skills/get": McpCore.SkillNotFound
@@ -2175,7 +2175,7 @@ index d80028c..48f66e3 100644
  }
  
  const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod] => {
-@@ -844,6 +860,9 @@ const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod
+@@ -854,6 +870,9 @@ const notFound = (method: CallMethod, target: string): NotFoundErrors[CallMethod
        return new InvalidParams({ message: "Unknown completion reference or argument" })
      case "skills/get":
        return new McpCore.SkillNotFound({ uri: target })
@@ -2185,7 +2185,7 @@ index d80028c..48f66e3 100644
    }
  }
  
-@@ -4291,6 +4310,404 @@ export const skill: {
+@@ -4611,6 +4630,404 @@ export const skill: {
  } = (skillOrOptions: Skill.Skill | SkillOptions, registration?: SkillRegistration) =>
    Layer.effectDiscard(registerSkillFiles(toSkillOptions(skillOrOptions, registration)))
  
@@ -2365,7 +2365,7 @@ index d80028c..48f66e3 100644
 +      return yield* Effect.die(new Cause.IllegalArgumentError(`Event ${name}: give it poll, stream or both`))
 +    }
 +    const registry = yield* McpServer
-+    const { core, globalMiddleware } = internalState.get(registry)!
++    const { core, globalMiddleware } = serverState(registry)
 +    const services = yield* Effect.context<never>()
 +    const annotations = options.annotations ?? Context.empty()
 +    const { invoke, visible } = makeInvoke(services, globalMiddleware)
@@ -2591,7 +2591,7 @@ index d80028c..48f66e3 100644
   * Registers an MCP prompt from an Effect program.
   *
 diff --git a/src/ai/internal/mcpCore.ts b/src/ai/internal/mcpCore.ts
-index 643982d..d705160 100644
+index 869129c..569406d 100644
 --- a/src/ai/internal/mcpCore.ts
 +++ b/src/ai/internal/mcpCore.ts
 @@ -8,6 +8,8 @@ import * as Data from "../../Data.ts"
@@ -2603,7 +2603,7 @@ index 643982d..d705160 100644
  
  /**
   * @internal
-@@ -330,6 +332,123 @@ export interface SkillRegistration {
+@@ -345,6 +347,123 @@ export interface SkillRegistration {
    readonly directory: (uri: string) => ReadonlyArray<DirectoryChild> | undefined
  }
  
@@ -2727,7 +2727,7 @@ index 643982d..d705160 100644
  /**
   * @internal
   */
-@@ -507,11 +626,13 @@ export interface McpCore {
+@@ -522,11 +641,13 @@ export interface McpCore {
    readonly prompts: Prompts
    readonly completions: Completions
    readonly skills: Skills
@@ -2741,7 +2741,7 @@ index 643982d..d705160 100644
    }>
  }
  
-@@ -523,6 +644,12 @@ export interface McpCore {
+@@ -538,6 +659,12 @@ export interface McpCore {
   */
  export type Visible = (invocation: McpInvocation) => Effect.Effect<boolean, RequestRejected>
  
@@ -2754,7 +2754,7 @@ index 643982d..d705160 100644
  // Whether one skill directory contains the other, or both are the same.
  const skillsOverlap = (a: string, b: string): boolean => {
    const rootA = a.slice(0, -"/SKILL.md".length)
-@@ -539,6 +666,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
+@@ -555,6 +682,7 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
    const resourceTemplateRegistrations: Array<ResourceTemplateRegistration> = []
    const promptRegistrations = new Map<string, PromptRegistration>()
    const skillRegistrations = new Map<string, SkillRegistration>()
@@ -2762,7 +2762,7 @@ index 643982d..d705160 100644
    const skillFiles = new Set<string>()
    const completionRegistrations = new Map<
      string,
-@@ -717,12 +845,28 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
+@@ -766,12 +894,28 @@ export const make: Effect.Effect<McpCore> = Effect.sync(() => {
      })
    }
  
@@ -2782,7 +2782,7 @@ index 643982d..d705160 100644
 +  }
 +
    const registrationPresence = Effect.sync(() => ({
-     tools: registrations.size > 0,
+     tools: registrations.size > 0 || toolSources.length > 0,
      resources: resourceRegistrations.length > 0 || resourceTemplateRegistrations.length > 0,
      prompts: promptRegistrations.size > 0,
 -    skills: skillRegistrations.size > 0
@@ -3114,20 +3114,8 @@ index 0000000..54b2ca8
 +    }
 +  }
 +}, Effect.scoped)
-diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
-index 5393651..f40915b 100644
---- a/src/ai/internal/mcpProtocol.ts
-+++ b/src/ai/internal/mcpProtocol.ts
-@@ -484,6 +484,7 @@ export interface HandlerInstallationContext {
-     readonly resources: boolean
-     readonly prompts: boolean
-     readonly skills: boolean
-+    readonly events: boolean
-   }>
- }
- 
 diff --git a/src/ai/internal/mcpProtocol/v2026_07_28.ts b/src/ai/internal/mcpProtocol/v2026_07_28.ts
-index a701ec8..8e4b36a 100644
+index 71c736d..ed953f1 100644
 --- a/src/ai/internal/mcpProtocol/v2026_07_28.ts
 +++ b/src/ai/internal/mcpProtocol/v2026_07_28.ts
 @@ -22,6 +22,7 @@ import type * as Types from "../../../Types.ts"
@@ -3209,7 +3197,7 @@ index a701ec8..8e4b36a 100644
    const requireSkills = (method: string) =>
      McpSkills.requireSkills(core, method).pipe(
        Effect.catch((error) => failWithHttpStatus(404, error))
-@@ -728,6 +767,121 @@ export const makeHandlers = (
+@@ -724,6 +763,121 @@ export const makeHandlers = (
        const result = yield* projectCompleteResult({ ...cacheHint("skills"), resources }, context.serverInfo)
        return yield* decodeReadResourceDirectoryResult(result)
      }, Effect.mapError(projectError)),
@@ -3331,7 +3319,7 @@ index a701ec8..8e4b36a 100644
      "notifications/cancelled": Effect.fnUntraced(function*(
        _request: typeof McpSchema.CancelledNotification.payloadSchema.Type
      ) {
-@@ -751,10 +905,10 @@ const runtime = {
+@@ -747,10 +901,10 @@ const runtime = {
  export const protocol = McpProtocol.make({
    protocolVersion: McpSchema.protocolVersion,
    runtime,
@@ -3344,11 +3332,23 @@ index a701ec8..8e4b36a 100644
    handlerRpcs,
    makeHandlers,
    toReverseClient: () => ({
+diff --git a/src/ai/internal/mcpProtocol.ts b/src/ai/internal/mcpProtocol.ts
+index 92303da..cf7e2d2 100644
+--- a/src/ai/internal/mcpProtocol.ts
++++ b/src/ai/internal/mcpProtocol.ts
+@@ -523,6 +523,7 @@ export interface HandlerInstallationContext {
+     readonly resources: boolean
+     readonly prompts: boolean
+     readonly skills: boolean
++    readonly events: boolean
+   }>
+ }
+ 
 diff --git a/src/ai/internal/mcpRuntime.ts b/src/ai/internal/mcpRuntime.ts
-index 9d4c96e..0afe3ed 100644
+index 434cd12..35ba308 100644
 --- a/src/ai/internal/mcpRuntime.ts
 +++ b/src/ai/internal/mcpRuntime.ts
-@@ -53,6 +53,10 @@ const routingNameKey = (method: string): "name" | "uri" | undefined => {
+@@ -54,6 +54,10 @@ const routingNameKey = (method: string): "name" | "uri" | undefined => {
    switch (method) {
      case "tools/call":
      case "prompts/get":
@@ -3359,7 +3359,7 @@ index 9d4c96e..0afe3ed 100644
        return "name"
      case "resources/read":
        return "uri"
-@@ -319,7 +323,13 @@ export const make = Effect.fnUntraced(function*(
+@@ -348,7 +352,13 @@ export const make = Effect.fnUntraced(function*(
        if (nameKey !== undefined) {
          const name = asRecord(inputRecord?.params)?.[nameKey]
          const header = headers[MCP_NAME_HEADER]
@@ -3374,17 +3374,17 @@ index 9d4c96e..0afe3ed 100644
            return headerMismatch("Mcp-Name header does not match request parameters")
          }
        }
-@@ -479,7 +489,9 @@ export const make = Effect.fnUntraced(function*(
-       return {
-         _tag: "Accepted",
-         acknowledge: !isRequest || !hasId,
--        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen"
-+        // A push subscription stays open until cancelled, so it is never a plain response.
-+        isSubscription: Predicate.hasProperty(input, "method") &&
-+          (input.method === "subscriptions/listen" || input.method === "events/stream")
-       }
-     },
-     effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
+@@ -561,7 +571,9 @@ export const make = Effect.fnUntraced(function*(
+           }
+           return accept(
+             !isRequest || !hasId,
+-            Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen",
++            // A push subscription stays open until cancelled, so it is never a plain response.
++            Predicate.hasProperty(input, "method") &&
++              (input.method === "subscriptions/listen" || input.method === "events/stream"),
+             admission.binding === undefined ? undefined : headers[MCP_SESSION_ID_HEADER],
+             isInitialize && isRequest && hasId && admission.protocol?.runtime._tag !== "Stateless"
+           )
 diff --git a/src/ai/internal/mcpWebhooks.ts b/src/ai/internal/mcpWebhooks.ts
 new file mode 100644
 index 0000000..5b53d08
