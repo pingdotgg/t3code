@@ -48,13 +48,13 @@ function PdfDocumentPreview(props: {
       >
         <SheetHeader
           presentation="inline"
-          title={props.source.name ?? gt("PDF")}
+          title={props.source.name ?? gt`PDF`}
           onClose={props.onRequestClose}
           actions={
             save
               ? [
                   {
-                    accessibilityLabel: gt("Save or share"),
+                    accessibilityLabel: gt`Save or share`,
                     icon: "square.and.arrow.up",
                     disabled: save.disabled,
                     loading: media.sharing,
@@ -82,8 +82,8 @@ function DocumentPreview(props: {
     if (props.onOpenError) props.onOpenError(error);
     else
       Dialog.alert(
-        gt("Could not open document"),
-        gt("A compatible viewer must be installed. Check your connection and try again."),
+        gt`Could not open document`,
+        gt`A compatible viewer must be installed. Check your connection and try again.`,
       );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the attachment in an external viewer and aborts the open on cleanup
@@ -117,10 +117,10 @@ function DocumentPreview(props: {
             <T>Opening document…</T>
           </Text>
           <Text className="text-foreground-muted" numberOfLines={2}>
-            {name ?? gt("Document")}
+            {name ?? gt`Document`}
           </Text>
           <View className="items-end">
-            <Button label={gt("Cancel")} tone="text" onPress={props.onRequestClose} />
+            <Button label={gt`Cancel`} tone="text" onPress={props.onRequestClose} />
           </View>
         </View>
       </View>
@@ -153,9 +153,9 @@ function ImagePreviewPageHeader(header: { readonly imageIndex: number }) {
   return (
     <View className="bg-black/70" style={{ paddingTop: insets.top }}>
       <MediaPreviewHeader
-        title={source?.name ?? gt("Image")}
+        title={source?.name ?? gt`Image`}
         media={mediaActions}
-        closeAccessibilityLabel={gt("Close image")}
+        closeAccessibilityLabel={gt`Close image`}
         onClose={props.onRequestClose}
       />
     </View>

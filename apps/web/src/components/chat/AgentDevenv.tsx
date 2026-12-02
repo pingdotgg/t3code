@@ -1,3 +1,4 @@
+import { useGT } from "gt-react";
 import type { OrchestrationV2AgentDevenv } from "@t3tools/contracts";
 
 import { DevenvIcon } from "../Icons";
@@ -9,14 +10,9 @@ import {
   THREAD_DETAILS_PANEL_LOCKED_ROW_CLASS,
 } from "./threadDetailsPanelStyles";
 
-function describeAgentDevenv(devenv: OrchestrationV2AgentDevenv) {
-  return devenv.name
-    ? `The agent process runs in devenv with DEVSHELL_NAME=${devenv.name}`
-    : "The agent process runs in devenv";
-}
-
 /** The thread's own agent process, as a thread details row. */
 export function AgentDevenvRow({ devenv }: { devenv: OrchestrationV2AgentDevenv }) {
+  const gt = useGT();
   return (
     <Tooltip>
       <TooltipTrigger
@@ -30,10 +26,14 @@ export function AgentDevenvRow({ devenv }: { devenv: OrchestrationV2AgentDevenv 
       >
         <DevenvIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
         <span className={`min-w-0 truncate ${THREAD_DETAILS_PANEL_LABEL_CLASS}`}>
-          {devenv.name ? `devenv · ${devenv.name}` : "devenv"}
+          {devenv.name ? gt`devenv · ${{ name: devenv.name }}` : "devenv"}
         </span>
       </TooltipTrigger>
-      <TooltipPopup side="left">{describeAgentDevenv(devenv)}</TooltipPopup>
+      <TooltipPopup side="left">
+        {devenv.name
+          ? gt`The agent process runs in devenv with DEVSHELL_NAME=${{ name: devenv.name }}`
+          : gt`The agent process runs in devenv`}
+      </TooltipPopup>
     </Tooltip>
   );
 }

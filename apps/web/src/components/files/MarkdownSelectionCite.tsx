@@ -171,7 +171,7 @@ export function MarkdownSelectionCite(props: {
             commentInputRef.current?.focus({ preventScroll: true });
             return false;
           }}
-          aria-label={gt("Edit citation comment")}
+          aria-label={gt`Edit citation comment`}
           width="md"
           padding="compact"
         >
@@ -214,7 +214,7 @@ export function MarkdownSelectionCite(props: {
       type="button"
       size="xs"
       variant="glass"
-      aria-label={gt("Cite selection in composer")}
+      aria-label={gt`Cite selection in composer`}
       className="fixed z-50 max-w-[calc(100vw-1rem)]"
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
@@ -239,7 +239,7 @@ export function MarkdownSelectionCite(props: {
       }}
     >
       <QuoteIcon aria-hidden="true" className="size-3.5" />
-      {gt("Cite", { $context: "verb, button that quotes the selected text" })}
+      {gt({ context: "verb, button that quotes the selected text" })`Cite`}
     </Button>,
     document.body,
   );

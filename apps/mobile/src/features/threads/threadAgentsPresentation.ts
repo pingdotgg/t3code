@@ -98,19 +98,19 @@ function rowStatusLabel(
   switch (status) {
     case "pending":
     case "running":
-      return resolve(msg("Working", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":
-      return resolve(msg("Waiting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Waiting`);
     case "idle":
-      return resolve(msg("Idle", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Idle`);
     case "completed":
-      return resolve(msg("Completed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Completed`);
     case "failed":
-      return resolve(msg("Failed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Failed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Cancelled`);
     case "interrupted":
-      return resolve(msg("Interrupted", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Interrupted`);
   }
 }
 
@@ -169,7 +169,7 @@ export function workflowRail(
       title:
         items.length === 0
           ? resolve(msg("Agents"))
-          : resolve(msg("Other", { $context: "group of agents outside any workflow phase" })),
+          : resolve(msg({ context: "group of agents outside any workflow phase" })`Other`),
       members: group.unphasedMembers,
     });
   }

@@ -46,11 +46,11 @@ export function usePendingTaskListActions(
     if (pendingTask.kind === "draft") {
       Dialog.alert(
         m(msg("Discard draft?")),
-        m(msg("“{title}” will be removed.", { title: pendingTask.title })),
+        m(msg`“${{ title: pendingTask.title }}” will be removed.`),
         [
           { text: m(msg("Cancel")), style: "cancel" },
           {
-            text: m(msg("Discard", { $context: "verb, discards a draft" })),
+            text: m(msg({ context: "verb, discards a draft" })`Discard`),
             style: "destructive",
             onPress: () => {
               void withThreadDismissal(
@@ -71,14 +71,12 @@ export function usePendingTaskListActions(
     Dialog.alert(
       m(msg("Delete pending task?")),
       m(
-        msg("“{title}” has not been sent yet and will be removed from the outbox.", {
-          title: pendingTask.title,
-        }),
+        msg`“${{ title: pendingTask.title }}” has not been sent yet and will be removed from the outbox.`,
       ),
       [
         { text: m(msg("Cancel")), style: "cancel" },
         {
-          text: m(msg("Delete", { $context: "verb, deletes a pending task" })),
+          text: m(msg({ context: "verb, deletes a pending task" })`Delete`),
           style: "destructive",
           onPress: () => {
             // Hold delivery from confirmation so reconnects cannot send a task during removal.

@@ -1,3 +1,4 @@
+import { msg, T, useGT } from "gt-react-native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -6,6 +7,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { m } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
@@ -16,6 +18,7 @@ export function UsagePauseCard({
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
 }) {
+  const gt = useGT();
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,22 +34,24 @@ export function UsagePauseCard({
     setPending(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : "Could not cancel automatic continuation.");
+      setError(
+        cause instanceof Error ? cause.message : m(msg("Could not cancel automatic continuation.")),
+      );
     }
   }
   return (
     <View className="mx-3 mb-2 gap-1 rounded-xl border border-warning-foreground/25 bg-screen p-3">
       <Text className="text-sm text-warning-foreground">
         {pause.resumeAt === null
-          ? "Paused at your usage threshold. No reset time is known; continue when you're ready."
-          : `Paused at your usage threshold. Continues automatically ${new Date(
-              pause.resumeAt,
-            ).toLocaleString(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            })}.`}
+          ? gt`Paused at your usage threshold. No reset time is known; continue when you're ready.`
+          : gt`Paused at your usage threshold. Continues automatically ${{
+              time: new Date(pause.resumeAt).toLocaleString(undefined, {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+            }}.`}
       </Text>
       {pause.resumeAt === null ? null : (
         // The margins cancel the 44pt touch height so the link sits 8pt under the text.
@@ -66,7 +71,7 @@ export function UsagePauseCard({
                   : "text-sm font-t3-medium text-primary"
               }
             >
-              Don't continue automatically
+              <T>Don't continue automatically</T>
             </Text>
           </Pressable>
         </View>

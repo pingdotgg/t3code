@@ -58,7 +58,7 @@ export function MarkdownQuoteChip(props: {
     <ContextChip kind={props.kind} contentEditable={false} data-markdown-quote-chip="true">
       <Popover>
         <PopoverTrigger
-          aria-label={gt("{label}. Show details", { label: props.accessibleLabel })}
+          aria-label={gt`${{ label: props.accessibleLabel }}. Show details`}
           render={
             <button
               type="button"
@@ -99,7 +99,7 @@ export function MarkdownQuoteChip(props: {
         }}
       >
         <PopoverTrigger
-          aria-label={record.text ? gt("Edit citation comment") : gt("Add comment to citation")}
+          aria-label={record.text ? gt`Edit citation comment` : gt`Add comment to citation`}
           render={<ContextChipAction />}
         >
           <PencilIcon aria-hidden="true" />
@@ -120,7 +120,7 @@ export function MarkdownQuoteChip(props: {
               }
               return false;
             }}
-            aria-label={gt("Edit citation comment")}
+            aria-label={gt`Edit citation comment`}
             width="md"
             padding="compact"
             onPointerDown={(event) => event.stopPropagation()}

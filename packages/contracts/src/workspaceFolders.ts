@@ -12,6 +12,8 @@ export const WorkspaceFolder = Schema.Struct({
   state: WorkspaceFolderState,
   /** Found inside the project folder by the server, not added by someone. */
   discovered: Schema.optional(Schema.Boolean),
+  /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
+  hasCommits: Schema.optional(Schema.Boolean),
 });
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
 

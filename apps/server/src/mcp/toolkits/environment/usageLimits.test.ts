@@ -20,6 +20,7 @@ import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementSer
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as EnvironmentHandlers from "./handlers.ts";
@@ -94,6 +95,7 @@ function usageLimitsLayer(services: {
         Layer.mock(Settings.ServerSettingsService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)(services.registry),
         Layer.mock(UsageLimitSources.UsageLimitSources)(services.hubs),
+        Layer.mock(HostResources.HostResources)({}),
       ),
     ),
   );

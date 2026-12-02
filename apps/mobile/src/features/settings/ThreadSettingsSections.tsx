@@ -47,7 +47,7 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
 
   return (
-    <SettingsScreen title={gt("Labs")}>
+    <SettingsScreen title={gt`Labs`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -56,22 +56,18 @@ export function SettingsLabsRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <MachineBetaSection
-          title={gt("Linked environments")}
+          title={gt`Linked environments`}
           icon="link"
           capability="peerLinks"
           setting="linkedEnvironmentsEnabled"
-          description={gt(
-            "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
-          )}
+          description={gt`Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.`}
         />
         <MachineBetaSection
-          title={gt("Fast worktree checkout")}
+          title={gt`Fast worktree checkout`}
           icon="bolt.circle"
           capability="fastWorktreeCheckout"
           setting="fastWorktreeCheckout"
-          description={gt(
-            "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
-          )}
+          description={gt`On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.`}
         />
         <AgentFeedbackSection />
       </ScrollView>
@@ -82,36 +78,37 @@ export function SettingsLabsRouteScreen() {
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
 
 const USAGE_WINDOW_KINDS = [
-  { kind: "session", label: "Session windows" },
-  { kind: "weekly", label: "Weekly windows" },
-  { kind: "monthly", label: "Monthly windows" },
-  { kind: "other", label: "Other windows" },
+  { kind: "session", label: msg("Session windows") },
+  { kind: "weekly", label: msg("Weekly windows") },
+  { kind: "monthly", label: msg("Monthly windows") },
+  { kind: "other", label: msg("Other windows") },
 ] as const;
 
 const USAGE_PAUSE_AGGREGATIONS = [
   {
     value: "pooled",
-    label: "Pooled across accounts",
-    description: "Combine each provider's accounts into one remaining amount.",
+    label: msg("Pooled across accounts"),
+    description: msg("Combine each provider's accounts into one remaining amount."),
   },
   {
     value: "perAccount",
-    label: "Each account",
-    description: "Pause when any one account reaches the threshold.",
+    label: msg("Each account"),
+    description: msg("Pause when any one account reaches the threshold."),
   },
 ] as const;
 
 const USAGE_PAUSE_MODES = [
   {
     value: "rules",
-    label: "Use settings",
-    description: "Pause at the remaining amount, windows, and accounts set here.",
+    label: msg("Use settings"),
+    description: msg("Pause at the remaining amount, windows, and accounts set here."),
   },
   {
     value: "script",
-    label: "Use a script",
-    description:
+    label: msg("Use a script"),
+    description: msg(
       "Your JavaScript sees every usage window and running agent and picks which to stop.",
+    ),
   },
 ] as const;
 
@@ -120,6 +117,7 @@ function UsagePauseScriptField(props: {
   readonly disabled: boolean;
   readonly onSave: (script: string) => void;
 }) {
+  const gt = useGT();
   const draft = useRef<string | null>(null);
   const save = () => {
     const text = draft.current;
@@ -133,12 +131,14 @@ function UsagePauseScriptField(props: {
   return (
     <View className="gap-2 px-4 py-3">
       <Text className="text-sm text-foreground-muted">
-        JavaScript function body, run on the server. Errors are written to the server log and stop
-        nothing.
+        <T>
+          JavaScript function body, run on the server. Errors are written to the server log and stop
+          nothing.
+        </T>
       </Text>
       <AppTextInput
         key={props.script}
-        accessibilityLabel="Usage pause script"
+        accessibilityLabel={gt`Usage pause script`}
         defaultValue={props.script}
         onChangeText={(text) => {
           draft.current = text;
@@ -164,6 +164,7 @@ export function AutoSettleSettingsRows(props: {
   readonly pending: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
@@ -231,7 +232,7 @@ export function AutoSettleSettingsRows(props: {
   );
   const pauseFilters = [
     {
-      title: "Watched providers",
+      title: gt`Watched providers`,
       selected: pause.drivers as readonly string[],
       options: pauseChoices.drivers.map((driver) => ({
         value: driver as string,
@@ -243,7 +244,7 @@ export function AutoSettleSettingsRows(props: {
         }),
     },
     {
-      title: "Watched accounts",
+      title: gt`Watched accounts`,
       selected: pause.accountIds,
       options: pauseChoices.accounts.map((account) => ({
         value: account.id,
@@ -255,31 +256,27 @@ export function AutoSettleSettingsRows(props: {
   return (
     <View className="gap-6">
       {!projectSelected ? (
-        <SettingsSection title={gt("Usage limits")}>
+        <SettingsSection title={gt`Usage limits`}>
           <SettingsSwitchRow
             icon="clock"
-            label={gt("Resume after usage limits")}
-            subtitle={gt(
-              "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
-            )}
+            label={gt`Resume after usage limits`}
+            subtitle={gt`Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.`}
             value={uniformMobileSetting(displayTargets, "autoResumeLimitedThreads")}
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
           />
           <SettingsSwitchRow
             icon="clock"
-            label={gt("Snooze until limits reset")}
-            subtitle={gt(
-              "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
-            )}
+            label={gt`Snooze until limits reset`}
+            subtitle={gt`Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.`}
             value={uniformMobileSetting(displayTargets, "snoozeLimitedThreads")}
             disabled={disabledFor("snoozeLimitedThreads")}
             onValueChange={(value) => writeToAll({ snoozeLimitedThreads: value })}
           />
           <SettingsSwitchRow
             icon="pause"
-            label="Pause agents at a usage threshold"
-            subtitle="Stop running agents when a usage limit drops to a set amount remaining, then continue them when it resets. You can cancel the continuation in each thread."
+            label={gt`Pause agents at a usage threshold`}
+            subtitle={gt`Stop running agents when a usage limit drops to a set amount remaining, then continue them when it resets. You can cancel the continuation in each thread.`}
             value={pauseEnabled}
             disabled={pauseDisabled}
             onValueChange={(enabled) => writePause({ enabled })}
@@ -288,8 +285,8 @@ export function AutoSettleSettingsRows(props: {
             ? USAGE_PAUSE_MODES.map((choice) => (
                 <ListChoiceRow
                   key={choice.value}
-                  label={choice.label}
-                  description={choice.description}
+                  label={m(choice.label)}
+                  description={m(choice.description)}
                   selected={pause.mode === choice.value}
                   separated
                   disabled={pauseDisabled}
@@ -314,10 +311,10 @@ export function AutoSettleSettingsRows(props: {
             <View className="flex-row items-center gap-4 px-4 py-4 android:min-h-14 android:py-3">
               <View className="w-[22px] android:w-6" />
               <Text className="flex-1 text-foreground text-lg android:text-base">
-                Remaining usage
+                <T>Remaining usage</T>
               </Text>
               <NumberField
-                label="Remaining usage"
+                label={gt`Remaining usage`}
                 min={1}
                 max={99}
                 formatValue={(value) => `${value}%`}
@@ -330,13 +327,13 @@ export function AutoSettleSettingsRows(props: {
         </SettingsSection>
       ) : null}
       {!projectSelected && pause.enabled && pause.mode === "rules" ? (
-        <SettingsSection title="Usage threshold">
+        <SettingsSection title={gt`Usage threshold`}>
           {USAGE_WINDOW_KINDS.map(({ kind, label }) => {
             const on = pause.windowKinds.includes(kind);
             return (
               <SettingsSwitchRow
                 key={kind}
-                label={label}
+                label={m(label)}
                 value={on}
                 // At least one window must stay watched.
                 disabled={pauseDisabled || (on && pause.windowKinds.length === 1)}
@@ -359,8 +356,8 @@ export function AutoSettleSettingsRows(props: {
           {USAGE_PAUSE_AGGREGATIONS.map((choice) => (
             <ListChoiceRow
               key={choice.value}
-              label={choice.label}
-              description={choice.description}
+              label={m(choice.label)}
+              description={m(choice.description)}
               selected={pause.aggregation === choice.value}
               separated
               disabled={pauseDisabled}
@@ -394,17 +391,17 @@ export function AutoSettleSettingsRows(props: {
             ),
           )
         : null}
-      <SettingsSection title={gt("Auto-settle")}>
+      <SettingsSection title={gt`Auto-settle`}>
         <SettingsSwitchRow
           icon="arrow.triangle.branch"
-          label={gt("Auto-settle merged threads")}
+          label={gt`Auto-settle merged threads`}
           value={referenceSettings.sidebarAutoSettleOnMerge}
           disabled={disabledFor("sidebarAutoSettleOnMerge")}
           onValueChange={(value) => writeToAll({ sidebarAutoSettleOnMerge: value })}
         />
         <SettingsSwitchRow
           icon="clock"
-          label={gt("Auto-settle inactive threads")}
+          label={gt`Auto-settle inactive threads`}
           value={afterDays !== null}
           disabled={disabledFor("sidebarAutoSettleAfterDays")}
           onValueChange={(value) =>
@@ -426,7 +423,7 @@ export function AutoSettleSettingsRows(props: {
         ) : null}
       </SettingsSection>
       {!props.pending && mismatches.length > 0 ? (
-        <SettingsSection title={gt("Across environments")}>
+        <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">
             <Text className="text-base text-foreground">
               <T>Auto-settle defaults differ</T>
@@ -435,7 +432,7 @@ export function AutoSettleSettingsRows(props: {
               {mismatches.map((mismatch) => mismatch.label).join(", ")}
             </Text>
             <Button
-              label={gt("Apply auto-settle defaults")}
+              label={gt`Apply auto-settle defaults`}
               tone="secondary"
               disabled={disabledFor("sidebarAutoSettleOnMerge", "sidebarAutoSettleAfterDays")}
               onPress={() => writeToAll(autoSettlePatch)}
@@ -456,10 +453,10 @@ export function WorkingSectionSettings() {
 
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Sidebar")}>
+      <SettingsSection title={gt`Sidebar`}>
         <SettingsSwitchRow
           icon="bolt.circle"
-          label={gt("Working section")}
+          label={gt`Working section`}
           value={workingShelfEnabled}
           onValueChange={(value) => {
             void savePreferences({ workingShelfEnabled: value });
@@ -485,11 +482,11 @@ export function NewThreadSettingsSection() {
     AsyncResult.isSuccess(preferences) && preferences.value.useLastProjectForNewThreads !== false;
 
   return (
-    <SettingsSection title={gt("New threads")}>
+    <SettingsSection title={gt`New threads`}>
       <SettingsSwitchRow
         icon="square.and.pencil"
-        label={gt("Use last project")}
-        subtitle={gt("Start new threads in the last project you used on this device.")}
+        label={gt`Use last project`}
+        subtitle={gt`Start new threads in the last project you used on this device.`}
         value={useLastProject}
         onValueChange={(value) => {
           void savePreferences({ useLastProjectForNewThreads: value });
@@ -546,11 +543,11 @@ function AgentFeedbackSection() {
             key={environment.environmentId}
             title={
               supported.length === 1
-                ? gt("Beta: Agent feedback")
-                : gt("Beta: Agent feedback · {label}", { label: environment.label })
+                ? gt`Beta: Agent feedback`
+                : gt`Beta: Agent feedback · ${{ label: environment.label }}`
             }
             {...(managed
-              ? { footer: gt("Managed by {organization}.", { organization: policy?.organization }) }
+              ? { footer: gt`Managed by ${{ organization: policy?.organization }}.` }
               : {})}
           >
             {AGENT_FEEDBACK_CHOICES.map((choice, index) => (
@@ -612,7 +609,7 @@ function MachineBetaSection({
   if (supported.length === 0) return null;
   return (
     <View className="gap-3">
-      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+      <SettingsSection title={gt`Beta: ${{ feature: title }}`}>
         {supported.map((environment) => {
           const policy = environment.serverConfig?.managedPolicy;
           const managed = isManagedSettingPath(policy, setting);
@@ -623,9 +620,7 @@ function MachineBetaSection({
               label={environment.label}
               {...(managed
                 ? {
-                    subtitle: gt("Managed by {organization}.", {
-                      organization: policy?.organization,
-                    }),
+                    subtitle: gt`Managed by ${{ organization: policy?.organization }}.`,
                   }
                 : {})}
               value={environment.serverConfig?.settings[setting] === true}
