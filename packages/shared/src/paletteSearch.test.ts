@@ -1147,6 +1147,9 @@ describe("scoreMessageMatch", () => {
       ["résumés draft", '"resume draft"', null, []],
       ["résumés", '"resume"', null, []],
       ["résumés", "resume", { quality: 0.8, offset: 0 }, [[0, 7]]],
+      ["ré́́́sume draft", '"resume draft"', { quality: 1.25, offset: 0 }, [[0, 16]]],
+      // The server's index keeps this mark, so search does not read through it either.
+      ["a᪰bc draft", '"abc draft"', null, []],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
       expect(findSearchTokenRanges(text, query), `${query} in ${text}`).toEqual(

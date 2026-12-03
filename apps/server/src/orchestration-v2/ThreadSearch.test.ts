@@ -1254,6 +1254,48 @@ it.effect.each([true, false])(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.each([true, false])(
+  "ThreadSearch reads accents stored inside words as their letters (indexed: %s)",
+  (indexed) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project:inner-accents");
+      const short = ThreadId.make("thread:inner-accent-short");
+      const resume = ThreadId.make("thread:inner-accent-resume");
+      const marks = ThreadId.make("thread:inner-accent-marks");
+      const kept = ThreadId.make("thread:inner-accent-kept");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(short, project),
+          message(short, "inner-accent-short", "user", "Then a\u0301n install"),
+          thread(resume, project),
+          message(resume, "inner-accent-resume", "user", "re\u0301sume\u0301 draft"),
+          thread(marks, project),
+          message(marks, "inner-accent-marks", "user", "re\u0301\u0301\u0301\u0301sume draft"),
+          // SQLite's index keeps this mark, so search never reads through it.
+          thread(kept, project),
+          message(kept, "inner-accent-kept", "user", "a\u1ab0bc draft"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      if (!indexed) {
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
+        yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
+        yield* sql`DROP TABLE orchestration_v2_message_search`;
+      }
+      const threadIds = (query: string) =>
+        search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));
+      assert.deepEqual(yield* threadIds('"an install"'), [short]);
+      assert.deepEqual(new Set(yield* threadIds('"resume draft"')), new Set([resume, marks]));
+      assert.deepEqual(yield* threadIds('"abc draft"'), []);
+    }).pipe(Effect.provide(layerTest)),
+);
+
 // A two-character CJK word is too short for the index, so it scans even with the index.
 it.effect.each([true, false])(
   "ThreadSearch finds a curly apostrophe for a straight one and back (indexed: %s)",
