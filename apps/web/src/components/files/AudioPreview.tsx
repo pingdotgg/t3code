@@ -105,9 +105,13 @@ function AudioChip(props: AudioPreviewProps) {
       };
   });
   const loading = !props.failed && !ready;
-  const open = props.onOpen ?? (props.failed ? props.onRetry : undefined);
+  const source = props.failed && !props.onOpen ? props.href : undefined;
+  const openSource = source
+    ? () => void window.open(source, "_blank", "noopener,noreferrer")
+    : undefined;
+  const open = props.onOpen ?? openSource ?? (props.failed ? props.onRetry : undefined);
   const actionLabel = props.failed
-    ? props.onOpen
+    ? props.onOpen || source
       ? gt`Audio unavailable. Open ${{ name: props.name }}`
       : gt`Audio unavailable. Retry ${{ name: props.name }}`
     : loading
@@ -140,8 +144,13 @@ function AudioChip(props: AudioPreviewProps) {
         className="ml-0 [&_svg]:size-[1em]"
         aria-label={actionLabel}
         disabled={loading}
-        onClick={() => {
+        onClick={(event) => {
           if (props.failed) {
+            // An embed inside a Markdown link must not also follow the authored link.
+            if (source) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
             open?.();
             return;
           }
@@ -158,11 +167,16 @@ function AudioChip(props: AudioPreviewProps) {
         {loading && props.src ? <Spinner aria-hidden /> : <Icon aria-hidden />}
       </ContextChipAction>
       <ContextChipLabel className={props.variant === "bubble" ? "flex-1" : "max-w-72"}>
-        {props.failed && !props.onOpen && props.href ? (
+        {source ? (
           <a
-            href={props.href}
+            href={source}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              openSource?.();
+            }}
             className="block max-w-full truncate rounded-sm focus-visible:outline-2 focus-visible:outline-foreground"
             aria-label={gt`Open ${{ name: props.name }}`}
           >
