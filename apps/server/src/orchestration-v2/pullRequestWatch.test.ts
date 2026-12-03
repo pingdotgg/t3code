@@ -335,7 +335,7 @@ describe("evaluatePullRequestWatch", () => {
     const remarks = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
       report.changes.filter((change) => change.kind === "remarks");
 
-    const partial = evaluatePullRequestWatch(watch(), green, { topLevel: [a] });
+    const partial = evaluatePullRequestWatch(watch(), green, { only: "top-level", remarks: [a] });
     assert.deepEqual(remarks(partial), [{ kind: "remarks", remarks: [a] }]);
     assert.equal(partial.next.topLevelRemarkCursor?.through, a.createdAt);
 
@@ -343,8 +343,32 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(remarks(complete), [{ kind: "remarks", remarks: [c, b] }]);
     assert.isUndefined(complete.next.topLevelRemarkCursor);
 
-    const again = evaluatePullRequestWatch(complete.next, green, { topLevel: [a, b] });
+    const again = evaluatePullRequestWatch(complete.next, green, {
+      only: "top-level",
+      remarks: [a, b],
+    });
     assert.deepEqual(remarks(again), []);
+  });
+
+  it("reports top-level remarks an inline-only read could not show once the full list returns", () => {
+    const green = detail({ checks: [check("test", "success")] });
+    const remarks = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
+      report.changes.filter((change) => change.kind === "remarks");
+    const omitted = {
+      ...remark("reviewer", "2026-10-02T12:01:00Z"),
+      kind: "issue-comment" as const,
+    };
+    const inline = remark("reviewer", "2026-10-02T12:03:00Z");
+
+    const partial = evaluatePullRequestWatch(watch(), green, { only: "inline", remarks: [inline] });
+    assert.deepEqual(remarks(partial), [{ kind: "remarks", remarks: [inline] }]);
+
+    const complete = evaluatePullRequestWatch(partial.next, green, [omitted, inline]);
+    assert.deepEqual(remarks(complete), [{ kind: "remarks", remarks: [omitted] }]);
+    assert.deepEqual(
+      remarks(evaluatePullRequestWatch(complete.next, green, [omitted, inline])),
+      [],
+    );
   });
 
   it("reports a failure once the head SHA appears after a baseline without one", () => {

@@ -52,10 +52,12 @@ function isReviewAcknowledgement(remark: PullRequestComment): boolean {
 }
 
 type RemarkCursor = NonNullable<ThreadPullRequestWatch["topLevelRemarkCursor"]>;
-type WatchRemarks =
-  | ReadonlyArray<PullRequestComment>
-  | { readonly topLevel: ReadonlyArray<PullRequestComment> }
-  | null;
+/** One list was read in full while the other was cut short or failed. */
+export interface PartialRemarks {
+  readonly only: "top-level" | "inline";
+  readonly remarks: ReadonlyArray<PullRequestComment>;
+}
+type WatchRemarks = ReadonlyArray<PullRequestComment> | PartialRemarks | null;
 
 const remarkTime = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
 
@@ -68,6 +70,12 @@ function advanceRemarkCursor(cursor: RemarkCursor, fresh: ReadonlyArray<PullRequ
     through: latest === through ? cursor.through : remarkTime(atLatest[0]!),
     ids: [...(latest === through ? cursor.ids : []), ...atLatest.map((remark) => remark.id)],
   };
+}
+
+function laterRemarkCursor(left: RemarkCursor, right: RemarkCursor): RemarkCursor {
+  const difference = Date.parse(left.through) - Date.parse(right.through);
+  if (difference !== 0) return difference > 0 ? left : right;
+  return { through: left.through, ids: [...new Set([...left.ids, ...right.ids])] };
 }
 
 export function evaluatePullRequestWatch(
@@ -249,8 +257,8 @@ export function evaluatePullRequestWatch(
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const cursor = { through: watch.remarksThrough, ids: watch.remarkIds };
   const topLevelCursor = watch.topLevelRemarkCursor ?? cursor;
-  const topLevelOnly = remarks !== null && "topLevel" in remarks;
-  const entries = topLevelOnly ? remarks.topLevel : (remarks ?? []);
+  const only = remarks !== null && "only" in remarks ? remarks.only : undefined;
+  const entries = remarks === null ? [] : "only" in remarks ? remarks.remarks : remarks;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
   const fresh = entries.filter((remark) => {
     const seen = remark.kind === "review-comment" ? cursor : topLevelCursor;
@@ -263,11 +271,20 @@ export function evaluatePullRequestWatch(
   });
   const actionable = fresh.filter((remark) => !isReviewAcknowledgement(remark));
   if (actionable.length > 0) changes.push({ kind: "remarks", remarks: actionable });
-  const advanced = advanceRemarkCursor(topLevelCursor, fresh);
-  const completeRead = remarks !== null && !topLevelOnly;
-  const nextCursor = completeRead ? advanced : cursor;
+  // While one list is incomplete, remarksThrough tracks inline remarks and topLevelRemarkCursor
+  // the rest, so neither list's progress can skip remarks the other list has not shown yet.
+  const completeRead = remarks !== null && only === undefined;
+  const nextCursor = completeRead
+    ? advanceRemarkCursor(laterRemarkCursor(cursor, topLevelCursor), fresh)
+    : only === "inline"
+      ? advanceRemarkCursor(cursor, fresh)
+      : cursor;
   const topLevelRemarkCursor =
-    topLevelOnly && fresh.length > 0 ? advanced : watch.topLevelRemarkCursor;
+    only === "top-level"
+      ? advanceRemarkCursor(topLevelCursor, fresh)
+      : only === "inline"
+        ? topLevelCursor
+        : watch.topLevelRemarkCursor;
 
   // Like a failed check, a conflict or rebase a push did not resolve is news for the new head.
   const toldConflict = !headMoved && watch.conflicting;

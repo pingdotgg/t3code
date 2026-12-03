@@ -7788,8 +7788,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const threadsTruncated = mode === "thread list truncated" || mode === "both lists truncated";
       const canReadTopLevel = mode === "thread list truncated";
       let recovering = false;
-      let activityReads = 0;
-      let detailReads = 0;
       let pagesRead = 0;
       const reactor = yield* PullRequestWatchReactor.make.pipe(
         Effect.provide(
@@ -7797,18 +7795,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(PullRequestService.PullRequestService)({
-              detail: (input) =>
-                Effect.sync(() => {
-                  if (input.projectId === projectId) detailReads += 1;
-                  return detail;
-                }),
+              detail: () => Effect.succeed(detail),
               ...(threadsTruncated && {
                 invalidate: () => Effect.void,
                 watchFingerprint: () => Effect.succeed({ status: "steady", remarks: "steady" }),
               }),
-              activity: (input) => {
-                if (input.projectId === projectId) activityReads += 1;
-                return Effect.succeed({
+              activity: () =>
+                Effect.succeed({
                   comments:
                     mode === "single page"
                       ? [remark]
@@ -7834,8 +7827,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                           },
                         ],
                   commits: [],
-                });
-              },
+                }),
               threadComments: (input) => {
                 pagesRead += 1;
                 assert.equal(input.threadId, "review-thread");
@@ -7880,15 +7872,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         } else {
           assert.deepEqual(messages, []);
         }
-        if (threadsTruncated) {
-          yield* TestClock.adjust("2 minutes");
-          yield* reactor.sweep;
-          assert.equal(activityReads, 1);
-          assert.equal(detailReads, 1);
-          yield* TestClock.adjust("28 minutes");
-        } else {
-          yield* TestClock.adjust("1 millis");
-        }
+        yield* TestClock.adjust("1 millis");
         recovering = true;
       }
       yield* reactor.sweep;

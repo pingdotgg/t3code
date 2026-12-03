@@ -49,6 +49,7 @@ import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
   evaluatePullRequestWatch,
+  type PartialRemarks,
   PULL_REQUEST_WATCH_NO_CHECKS_MS,
   pullRequestWatchEndMessage,
   pullRequestWatchMessage,
@@ -98,7 +99,7 @@ interface LastRead {
   readonly at: number;
   readonly fingerprint: string;
   readonly inFlight: boolean;
-  readonly remarksRead: boolean;
+  readonly remarksComplete: boolean;
   readonly watches: ReadonlySet<string>;
   readonly status: string | null;
   readonly remarks: string | null;
@@ -189,14 +190,14 @@ function planRead(
   if (fingerprint === null) {
     const read =
       last.inFlight ||
-      !last.remarksRead ||
+      !last.remarksComplete ||
       last.fingerprint !== group.fingerprint ||
       now - last.at >= QUIET_REREAD_MS;
     return { detail: read || checksDue, activity: read };
   }
   const activity =
     last.remarks !== fingerprint.remarks ||
-    !last.remarksRead ||
+    !last.remarksComplete ||
     now - last.at >= FINGERPRINT_REREAD_MS;
   return {
     detail:
@@ -395,12 +396,11 @@ export const make = Effect.gen(function* () {
     ) {
       if (activity.reviewThreadsTruncated === true) {
         threadTails.delete(key);
+        if (activity.topLevelCommentsTruncated !== false) return null;
         return {
-          topLevel:
-            activity.topLevelCommentsTruncated === false
-              ? activity.comments.filter((comment) => comment.kind !== "review-comment")
-              : [],
-        };
+          only: "top-level",
+          remarks: activity.comments.filter((comment) => comment.kind !== "review-comment"),
+        } satisfies PartialRemarks;
       }
       // Older providers can report truncation without saying which list is incomplete.
       if (activity.commentsTruncated && activity.reviewThreadsTruncated === undefined) return null;
@@ -466,7 +466,12 @@ export const make = Effect.gen(function* () {
         visibleThrough,
         tails,
       });
-      return remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      remarks.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+      if (activity.topLevelCommentsTruncated !== true) return remarks;
+      return {
+        only: "inline",
+        remarks: remarks.filter((remark) => remark.kind === "review-comment"),
+      } satisfies PartialRemarks;
     },
     Effect.catch((error) =>
       Effect.logWarning("pull request watch comment pagination failed", { error }).pipe(
@@ -735,7 +740,7 @@ export const make = Effect.gen(function* () {
       ? activityRead.value
       : Option.none<PullRequestActivity>();
 
-    // A known partial list uses the regular fingerprint cadence. Failed reads retry on the next pass.
+    // Never advance the remark watermark past comments an incomplete read could have missed.
     const remarks = Option.isSome(activity)
       ? yield* readRemarks(
           group.key,
@@ -754,7 +759,11 @@ export const make = Effect.gen(function* () {
       inFlight:
         detail.mergeability === "unknown" ||
         detail.checks.some((check) => check.status === "pending"),
-      remarksRead: plan.activity ? remarks !== null : (last?.remarksRead ?? false),
+      // A thread list cut short is read again next pass. A top-level list past the host's page
+      // limit stays cut short, so its reads keep the regular cadence.
+      remarksComplete: plan.activity
+        ? remarks !== null && !("only" in remarks && remarks.only === "top-level")
+        : (last?.remarksComplete ?? false),
       watches: new Set(group.targets.map(watchKey)),
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
