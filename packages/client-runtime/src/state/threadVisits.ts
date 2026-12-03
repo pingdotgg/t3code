@@ -236,7 +236,9 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
-        if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
+        // A lost open goes out once the new session starts: leaving the
+        // thread before the throttle ends would drop it.
+        if (retryPending && !openPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
             VISIT_DISPATCH_THROTTLE_MS - elapsed,

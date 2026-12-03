@@ -139,7 +139,7 @@ it("sends a palette pick's open with its query, once", () => {
   expect(takePickedThreadQuery(environmentId, t.ref.threadId)).toBeUndefined();
 });
 
-it("retries a palette pick's open with its query after reconnect", async () => {
+it("retries a palette pick's open with its query at once on reconnect", async () => {
   using t = setup("thread-palette-pick-retry", {
     updatedAt: at(10),
     lastVisitedAt: at(0),
@@ -154,7 +154,7 @@ it("retries a palette pick's open with its query after reconnect", async () => {
 
   t.setOnline(true);
   t.reconnect();
-  await vi.advanceTimersByTimeAsync(VISIT_DISPATCH_THROTTLE_MS);
+  await vi.advanceTimersByTimeAsync(0);
   expect(t.visits).toEqual([
     { threadId: t.ref.threadId, visitedAt: at(10), opened: true, searchQuery: "notes" },
   ]);
