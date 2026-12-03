@@ -252,6 +252,7 @@ export const PreviewMiniPlayer = Html.component({
                         tabId: h.props.tabId,
                         command: null,
                         inputLabel: m(msg("Browser page")),
+                        followSize: false,
                       }).pipe(
                         Mount.map((event) => PreviewMiniPlayerMessage.ReportedBrowser({ event })),
                       ),

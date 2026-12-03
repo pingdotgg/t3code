@@ -107,6 +107,11 @@ export const StreamServerBrowser = Mount.makeStream(
       command: Schema.NullOr(ServerBrowserCommand),
       /** The page input's accessible name, translated by the caller. */
       inputLabel: Schema.String,
+      /**
+       * Whether the page takes this surface's size while it has control (apps/web's
+       * `followSize`). The floating preview shows the page at the panel's size, scaled down.
+       */
+      followSize: Schema.optional(Schema.Boolean),
     },
   },
   (node: HTMLDivElement, initial, changes) =>
@@ -203,7 +208,7 @@ export const StreamServerBrowser = Mount.makeStream(
                       onControl: (value) => {
                         const wasYou = controller === "you";
                         controller = value.controller;
-                        if (controller === "you" && !wasYou)
+                        if (controller === "you" && !wasYou && initial.followSize !== false)
                           next.send({ type: "resize", ...size() });
                         if (controller !== "you") input.blur();
                         report(
@@ -352,6 +357,7 @@ export const StreamServerBrowser = Mount.makeStream(
                 const observer = new ResizeObserver(() => {
                   const next = size();
                   const key = `${next.width}x${next.height}`;
+                  if (initial.followSize === false) return;
                   if (next.width < 1 || next.height < 1 || key === last) return;
                   last = key;
                   send({ type: "resize", ...next });
