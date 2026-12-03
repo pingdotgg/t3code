@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
+  AcpRegistryOperationError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
@@ -18,6 +19,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import * as Schema from "effect/Schema";
 import { useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useGT } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -36,6 +38,8 @@ interface AcpSessionProject {
   readonly title: string;
   readonly workspaceRoot: string;
 }
+
+const isAcpRegistryOperationError = Schema.is(AcpRegistryOperationError);
 
 function needsImport(session: AcpRegistrySession) {
   return session.importedThreadId === null || session.nativeHistoryPending === true;
@@ -255,6 +259,18 @@ function InstanceSessionManagement(
         title: result.value.imported ? gt`ACP session imported` : gt`ACP session already imported`,
       });
       return;
+    }
+    const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : undefined;
+    const threadId = isAcpRegistryOperationError(error) ? error.threadId : undefined;
+    if (threadId !== undefined) {
+      // The thread now owns the native session; only its history copy needs a retry.
+      setSessions((current) =>
+        current.map((candidate) =>
+          candidate.sessionId === session.sessionId
+            ? { ...candidate, importedThreadId: threadId, nativeHistoryPending: true }
+            : candidate,
+        ),
+      );
     }
     reportFailure(gt`Could not import ACP session`, result);
   };
