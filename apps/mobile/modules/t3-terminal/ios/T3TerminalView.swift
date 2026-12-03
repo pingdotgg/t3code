@@ -450,7 +450,10 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         return
       }
 
-      terminalViewport.scroll(rows: -verticalSteps)
+      let location = gesture.location(in: terminalViewport)
+      if let input = terminalViewport.scrollInput(rows: -verticalSteps, at: location) {
+        emitInput(input)
+      }
       gesture.setTranslation(.zero, in: terminalViewport)
     default:
       pendingVerticalScrollPoints = 0

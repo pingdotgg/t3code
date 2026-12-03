@@ -18,6 +18,8 @@ final class VTTerminalViewport: UIView {
   private var state: GhosttyRenderState?
   private var iterator: GhosttyRenderStateRowIterator?
   private var cells: GhosttyRenderStateRowCells?
+  private var mouseEncoder: GhosttyMouseEncoder?
+  private var mouseEvent: GhosttyMouseEvent?
   private var grid = CGSize.zero
   private var gridScale: CGFloat = 0
   private var cellSize = CGSize(width: 1, height: 1)
@@ -37,7 +39,9 @@ final class VTTerminalViewport: UIView {
     guard ghostty_terminal_new(nil, &terminal, 1, 1) == GHOSTTY_SUCCESS,
       ghostty_render_state_new(nil, &state) == GHOSTTY_SUCCESS,
       ghostty_render_state_row_iterator_new(nil, &iterator) == GHOSTTY_SUCCESS,
-      ghostty_render_state_row_cells_new(nil, &cells) == GHOSTTY_SUCCESS
+      ghostty_render_state_row_cells_new(nil, &cells) == GHOSTTY_SUCCESS,
+      ghostty_mouse_encoder_new(nil, &mouseEncoder) == GHOSTTY_SUCCESS,
+      ghostty_mouse_event_new(nil, &mouseEvent) == GHOSTTY_SUCCESS
     else {
       reset()
       return false
@@ -49,6 +53,9 @@ final class VTTerminalViewport: UIView {
     // cells. The Ghostty app defaults it on.
     var graphemeClusters = GhosttyTerminalModeConfig(mode: ghostty_mode_new(2027, false), value: true)
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &graphemeClusters)
+    // Swipes on the alternate screen become cursor keys (pagers like less), as in Ghostty.
+    var alternateScroll = GhosttyTerminalModeConfig(mode: ghostty_mode_new(1007, false), value: true)
+    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &alternateScroll)
     var scrollback = 10_000_000
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollback)
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_USERDATA, Unmanaged.passUnretained(self).toOpaque())
@@ -65,10 +72,14 @@ final class VTTerminalViewport: UIView {
   }
 
   func reset() {
+    if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
+    if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
     if let cells { ghostty_render_state_row_cells_free(cells) }
     if let iterator { ghostty_render_state_row_iterator_free(iterator) }
     if let state { ghostty_render_state_free(state) }
     if let terminal { ghostty_terminal_free(terminal) }
+    mouseEvent = nil
+    mouseEncoder = nil
     cells = nil
     iterator = nil
     state = nil
@@ -92,6 +103,67 @@ final class VTTerminalViewport: UIView {
     scroll.value.delta = rows
     ghostty_terminal_scroll_viewport(terminal, scroll)
     setNeedsDisplay()
+  }
+
+  /// Routes a swipe like a wheel: wheel reports when the app tracks the mouse, cursor keys on
+  /// the alternate screen (no scrollback; DEC 1007, as Ghostty does), otherwise history.
+  /// Returns input for the PTY, or nil after scrolling the viewport.
+  func scrollInput(rows: Int, at point: CGPoint) -> String? {
+    guard terminal != nil, rows != 0 else { return nil }
+    if terminalFlag(GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING), let report = wheelReport(up: rows < 0, at: point) {
+      return String(repeating: report, count: abs(rows))
+    }
+    if isAlternateScreen, modeEnabled(1007) {
+      let applicationCursor = modeEnabled(1)
+      let key = rows < 0 ? (applicationCursor ? "\u{1B}OA" : "\u{1B}[A") : (applicationCursor ? "\u{1B}OB" : "\u{1B}[B")
+      return String(repeating: key, count: abs(rows))
+    }
+    scroll(rows: rows)
+    return nil
+  }
+
+  private var isAlternateScreen: Bool {
+    var screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY
+    return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen) == GHOSTTY_SUCCESS
+      && screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE
+  }
+
+  private func terminalFlag(_ data: GhosttyTerminalData) -> Bool {
+    var value = false
+    return ghostty_terminal_get(terminal, data, &value) == GHOSTTY_SUCCESS && value
+  }
+
+  private func modeEnabled(_ mode: UInt16) -> Bool {
+    var config = GhosttyTerminalModeConfig(mode: ghostty_mode_new(mode, false), value: false)
+    return ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &config) == GHOSTTY_SUCCESS && config.value
+  }
+
+  private func wheelReport(up: Bool, at point: CGPoint) -> String? {
+    guard let terminal, let mouseEncoder, let mouseEvent, grid.width > 0, grid.height > 0 else { return nil }
+    let scale = max(gridScale, 1)
+    ghostty_mouse_encoder_set_from_terminal(mouseEncoder, terminal)
+    var size = GhosttyMouseEncoderSize()
+    size.size = MemoryLayout<GhosttyMouseEncoderSize>.size
+    size.cell_width = UInt32((cellSize.width * scale).rounded())
+    size.cell_height = UInt32((cellSize.height * scale).rounded())
+    size.screen_width = size.cell_width * UInt32(grid.width)
+    size.screen_height = size.cell_height * UInt32(grid.height)
+    ghostty_mouse_encoder_set(mouseEncoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size)
+    ghostty_mouse_event_set_action(mouseEvent, GHOSTTY_MOUSE_ACTION_PRESS)
+    ghostty_mouse_event_set_button(mouseEvent, up ? GHOSTTY_MOUSE_BUTTON_FOUR : GHOSTTY_MOUSE_BUTTON_FIVE)
+    ghostty_mouse_event_set_mods(mouseEvent, 0)
+    let maxX = Float(size.screen_width) - 1
+    let maxY = Float(size.screen_height) - 1
+    ghostty_mouse_event_set_position(
+      mouseEvent,
+      GhosttyMousePosition(
+        x: min(max(Float(point.x * scale), 0), maxX), y: min(max(Float(point.y * scale), 0), maxY)))
+    var bytes = [UInt8](repeating: 0, count: 64)
+    var written = 0
+    guard ghostty_mouse_encoder_encode(mouseEncoder, mouseEvent, &bytes, bytes.count, &written) == GHOSTTY_SUCCESS,
+      written > 0
+    else { return nil }
+    return String(bytes: bytes.prefix(written), encoding: .utf8)
   }
 
   func scrollToBottom() {
