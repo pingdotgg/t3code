@@ -26,6 +26,7 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   serverConfig: { shellThreadFamilies: false },
   familyLookupFails: false,
+  worktreeManaged: true as boolean | undefined,
   scopes: new Map<string, Set<string>>(),
   threads: [] as {
     environmentId: EnvironmentId;
@@ -89,20 +90,28 @@ vi.mock("../state/use-atom-command", () => ({
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   useAtomQueryRunner: (family: unknown) => async (environmentId: string) =>
-    family === "threadFamily"
-      ? state.familyLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
-        : AsyncResult.success({ threads: state.familyThreads })
-      : state.sessionLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-        : AsyncResult.success({
-            authenticated: true,
-            scopes: [...(state.scopes.get(environmentId) ?? [])],
-            auth: { serverUpdateScope: "environment:maintain" },
-          }),
+    family === "worktreeThreadIds"
+      ? AsyncResult.success({
+          threadIds: [state.threads[0]!.id],
+          ...(state.worktreeManaged === undefined ? {} : { managed: state.worktreeManaged }),
+        })
+      : family === "threadFamily"
+        ? state.familyLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
+          : AsyncResult.success({ threads: state.familyThreads })
+        : state.sessionLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+          : AsyncResult.success({
+              authenticated: true,
+              scopes: [...(state.scopes.get(environmentId) ?? [])],
+              auth: { serverUpdateScope: "environment:maintain" },
+            }),
 }));
 vi.mock("../state/orchestration", () => ({
-  orchestrationEnvironment: { threadFamily: "threadFamily" },
+  orchestrationEnvironment: {
+    threadFamily: "threadFamily",
+    worktreeThreadIds: "worktreeThreadIds",
+  },
 }));
 vi.mock("../state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/server")>();
@@ -265,6 +274,7 @@ const operations = [
 beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
+  state.worktreeManaged = true;
   state.familyThreads = [];
   state.scopes = new Map([
     [primary, new Set([AuthOrchestrationOperateScope])],
@@ -433,6 +443,7 @@ describe("thread action permissions", () => {
   });
 
   it("offers to delete the worktree that only its side chats share", async () => {
+    state.serverConfig.shellThreadFamilies = true;
     state.scopes
       .get(secondary)!
       .add(AuthOrchestrationOperateScope)
@@ -458,6 +469,27 @@ describe("thread action permissions", () => {
     ]);
   });
 
+  it.each([
+    { reason: "that T3 did not make", shellThreadFamilies: true, managed: false },
+    {
+      reason: "when the server cannot say whether T3 made it",
+      shellThreadFamilies: true,
+      managed: undefined,
+    },
+    { reason: "when the server has no worktree lookup", shellThreadFamilies: false, managed: true },
+  ])("keeps a worktree $reason without asking", async ({ shellThreadFamilies, managed }) => {
+    state.serverConfig.shellThreadFamilies = shellThreadFamilies;
+    state.worktreeManaged = managed;
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/home/me/project-wt";
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+  });
+
   it("clears the drafts of the side chats deleted with it", async () => {
     state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
     const parent = state.threads[0]!;
@@ -481,6 +513,7 @@ describe("thread action permissions", () => {
   });
 
   it("does not request worktree removal after its grant is revoked during delete", async () => {
+    state.serverConfig.shellThreadFamilies = true;
     state.scopes
       .get(secondary)!
       .add(AuthOrchestrationOperateScope)
