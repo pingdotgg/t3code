@@ -36,11 +36,32 @@ const botIdsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+const botReportsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) =>
+    get(environmentThreadShells.threadShellsAtom)
+      .filter((thread) => thread.environmentId === environmentId && thread.botId)
+      .map(
+        (thread) =>
+          `${thread.id}:${thread.botReport?.reportedAt ?? ""}:${thread.archivedAt === null ? "" : "a"}:${thread.settledOverride ?? ""}`,
+      )
+      .toSorted()
+      .join(","),
+  ),
+);
+
 const forkBotsEnvironment = createForkBotsEnvironmentAtoms(
   connectionAtomRuntime,
   serverEnvironment.settingsValueAtom,
   botIdsKeyAtom,
+  botReportsKeyAtom,
 );
+
+/** Every item the environment's bots report for the user, fetched while the queue is shown. */
+export function useForkBotQueue(environmentId: EnvironmentId | null) {
+  return useEnvironmentQuery(
+    environmentId === null ? null : forkBotsEnvironment.queue({ environmentId, input: {} }),
+  );
+}
 
 const botsListAtom = (environmentId: EnvironmentId) =>
   forkBotsEnvironment.list({ environmentId, input: {} });

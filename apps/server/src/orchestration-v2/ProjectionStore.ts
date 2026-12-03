@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import { forkBotShellReport } from "@t3tools/contracts"; // fork: bots
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -2097,7 +2098,9 @@ export function threadShellFromProjection(
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
     ...(projection.thread.botId ? { botId: projection.thread.botId } : {}), // fork: bots
-    ...(projection.thread.botReport ? { botReport: projection.thread.botReport } : {}), // fork: bots
+    ...(projection.thread.botReport
+      ? { botReport: forkBotShellReport(projection.thread.botReport) }
+      : {}), // fork: bots
     lastVisitedAt: projection.thread.lastVisitedAt,
     opens: projection.thread.opens ?? null,
     titleRegeneration: projection.thread.titleRegeneration ?? null,
@@ -2410,7 +2413,9 @@ function shellFromState(input: {
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
     ...(input.state.thread.botId ? { botId: input.state.thread.botId } : {}), // fork: bots
-    ...(input.state.thread.botReport ? { botReport: input.state.thread.botReport } : {}), // fork: bots
+    ...(input.state.thread.botReport
+      ? { botReport: forkBotShellReport(input.state.thread.botReport) }
+      : {}), // fork: bots
     lastVisitedAt: input.state.thread.lastVisitedAt,
     opens: input.state.thread.opens ?? null,
     titleRegeneration: input.state.thread.titleRegeneration ?? null,

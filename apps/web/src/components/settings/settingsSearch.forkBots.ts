@@ -31,6 +31,12 @@ export const FORK_BOTS_SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "fork-bot-queue",
+    title: msg({ context: "decisions and acts the bots wait on" })`Your queue`,
+    to: "/settings/bots",
+    searchTerms: [msg("bots asks owed decide do due items waiting on me")],
+  },
+  {
     id: "fork-bots-map",
     title: msg("Bots map"),
     to: "/settings/bots",

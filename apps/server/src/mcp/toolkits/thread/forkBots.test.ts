@@ -199,3 +199,25 @@ it.effect("t3_bot_status keeps owed apart from asks, and refuses due with nothin
     expect(dispatched).toHaveLength(1);
   }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
 });
+
+it.effect("t3_bot_status takes the queue as items, and needs items or asks", () => {
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
+  return Effect.gen(function* () {
+    const items = [
+      { id: "ARC-1", kind: "decide", summary: "Approve the queue view", due: "2026-12-05" },
+      { id: "ARC-2", kind: "do", summary: "Reply to the venue" },
+    ];
+    const reported = yield* reportStatus({ items, status: "Two for you" });
+    expect(reported.isError).toBe(false);
+    const neither = yield* reportStatus({ status: "Nothing" });
+    expect(declaredFailure(neither)).toMatchObject({
+      message: "Send `items`, or `asks` with the number of decisions waiting on the user.",
+    });
+    const tooLong = yield* Effect.flip(
+      reportStatus({ items: [{ id: "X", kind: "do", summary: "x".repeat(121) }], status: "" }),
+    );
+    expect(tooLong).toBeInstanceOf(McpSchema.InvalidParams);
+    expect(dispatched).toMatchObject([{ type: "thread.bot.report", threadId, items }]);
+    expect(dispatched).toHaveLength(1);
+  }).pipe(Effect.provide(withServer(dispatched, "needs-you")));
+});

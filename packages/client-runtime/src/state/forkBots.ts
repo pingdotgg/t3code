@@ -9,6 +9,8 @@ export function createForkBotsEnvironmentAtoms<R, E>(
   settingsValueAtom: (environmentId: EnvironmentId) => Atom.Atom<ServerSettings | null>,
   /** The environment's assigned bot ids, sorted and joined, so a newly written bot file is fetched. */
   botIdsKeyAtom: (environmentId: EnvironmentId) => Atom.Atom<string>,
+  /** Changes whenever a bot thread reports, is archived, or is settled, so the queue refetches. */
+  botReportsKeyAtom: (environmentId: EnvironmentId) => Atom.Atom<string>,
 ) {
   const refreshKeyAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -21,6 +23,11 @@ export function createForkBotsEnvironmentAtoms<R, E>(
       label: "environment-data:fork-bots:list",
       tag: WS_METHODS.forkBotsList,
       refreshTrigger: ({ environmentId }) => refreshKeyAtom(environmentId),
+    }),
+    queue: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:fork-bots:queue",
+      tag: WS_METHODS.forkBotQueue,
+      refreshTrigger: ({ environmentId }) => botReportsKeyAtom(environmentId),
     }),
   };
 }

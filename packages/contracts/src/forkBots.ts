@@ -57,6 +57,35 @@ export type ForkBotInboxMessage = typeof ForkBotInboxMessage.Type;
 /** The longest status line a bot keeps; the server cuts a longer one. */
 const FORK_BOT_STATUS_MAX_LENGTH = 80;
 
+/** How many queue items one report keeps, and how long each summary may be. */
+const FORK_BOT_MAX_ITEMS = 30;
+const FORK_BOT_ITEM_SUMMARY_MAX_LENGTH = 120;
+const DUE_SOON_MS = 48 * 60 * 60 * 1_000;
+
+/** An ISO date (`2026-12-05`) or date-time. */
+const ForkBotItemDue = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/),
+  Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Not a real date"),
+);
+
+const DAY_MS = 24 * 60 * 60 * 1_000;
+
+/** When an item falls due: a bare date runs to the end of the day it names. */
+export function forkBotItemDueMs(due: string): number {
+  const ms = Date.parse(due);
+  return /^\d{4}-\d{2}-\d{2}$/.test(due) ? ms + DAY_MS - 1 : ms;
+}
+
+/** One thing in the user's queue: a decision only they can make, or an act only they can do. */
+export const ForkBotItem = Schema.Struct({
+  /** The bot's own handle for it, shown on the row, e.g. "ARC-1". */
+  id: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  kind: Schema.Literals(["decide", "do"]),
+  summary: TrimmedNonEmptyString.check(Schema.isMaxLength(FORK_BOT_ITEM_SUMMARY_MAX_LENGTH)),
+  due: Schema.optional(ForkBotItemDue),
+});
+export type ForkBotItem = typeof ForkBotItem.Type;
+
 /** What a bot said at the end of its last run: a note on its door, not the record. */
 export const ForkBotReport = Schema.Struct({
   /** Open questions or decisions waiting on the user. */
@@ -67,19 +96,33 @@ export const ForkBotReport = Schema.Struct({
   status: Schema.String,
   /** An ask or owed item is due within 48 hours. */
   due: Schema.Boolean,
+  /** The queue itself; when present, `asks`, `owed` and `due` are read from it. */
+  items: Schema.optional(Schema.Array(ForkBotItem).check(Schema.isMaxLength(FORK_BOT_MAX_ITEMS))),
   reportedAt: IsoDateTime,
 });
 export type ForkBotReport = typeof ForkBotReport.Type;
 
-/** A bot's report as stored: the status flattened to one line and cut to fit. */
+/** A bot's report as stored: the status flattened to one line and cut to fit, counts read from items. */
 export function forkBotReport(
-  input: Pick<ForkBotReport, "asks" | "owed" | "status" | "due">,
+  input: Pick<ForkBotReport, "asks" | "owed" | "status" | "due" | "items">,
   now: DateTime.Utc,
 ): ForkBotReport {
   const line = Array.from(input.status.replace(/\s+/g, " ").trim());
+  const { items } = input;
+  const nowMs = DateTime.toEpochMillis(now);
+  const counts =
+    items === undefined
+      ? { asks: input.asks, owed: input.owed, due: input.due }
+      : {
+          asks: items.filter((item) => item.kind === "decide").length,
+          owed: items.filter((item) => item.kind === "do").length,
+          due: items.some(
+            (item) => item.due !== undefined && forkBotItemDueMs(item.due) - nowMs <= DUE_SOON_MS,
+          ),
+        };
   return {
-    asks: input.asks,
-    ...(input.owed ? { owed: input.owed } : {}),
+    asks: counts.asks,
+    ...(counts.owed ? { owed: counts.owed } : {}),
     status:
       line.length > FORK_BOT_STATUS_MAX_LENGTH
         ? `${line
@@ -87,10 +130,29 @@ export function forkBotReport(
             .join("")
             .trimEnd()}…`
         : line.join(""),
-    due: input.due,
+    due: counts.due,
+    ...(items === undefined ? {} : { items }),
     reportedAt: DateTime.formatIso(now),
   };
 }
+
+/** A report as every client's thread list carries it: the counts, never the queue's items. */
+export function forkBotShellReport(report: ForkBotReport): ForkBotReport {
+  if (report.items === undefined) return report;
+  const { items: _items, ...counts } = report;
+  return counts;
+}
+
+/** One queue item and the bot thread that reported it. */
+export const ForkBotQueueEntry = Schema.Struct({
+  threadId: TrimmedNonEmptyString,
+  botId: TrimmedNonEmptyString,
+  item: ForkBotItem,
+});
+export type ForkBotQueueEntry = typeof ForkBotQueueEntry.Type;
+
+export const ForkBotQueueResult = Schema.Struct({ entries: Schema.Array(ForkBotQueueEntry) });
+export type ForkBotQueueResult = typeof ForkBotQueueResult.Type;
 
 /** The inbox after one `thread.bot.inbox` command: delivered messages out, a new one in once. */
 export function forkBotInbox(
