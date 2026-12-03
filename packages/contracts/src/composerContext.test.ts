@@ -112,6 +112,33 @@ const knownRecords: Record<(typeof COMPOSER_CONTEXT_KINDS)[number], Record<strin
     threadId: "thread-1",
     title: "Fix login flow",
   },
+  environment: {
+    ...base,
+    kind: "environment",
+    label: "vps",
+    environmentId: "environment-vps",
+  },
+  response: {
+    ...base,
+    kind: "response",
+    label: "Reviewer (search) finished",
+    citation: {
+      version: 1,
+      environmentId: "environment-1",
+      threadId: "thread-1",
+      messageId: "message-1",
+      text: "Reviewer (search) finished and returned blocked on one finding.",
+      start: 0,
+      end: 63,
+      prefix: "",
+      suffix: " I read its report",
+    },
+    itemId: "turn-item-1",
+    subagents: [
+      { threadId: "thread-2", title: "review pr 412 (search)" },
+      { threadId: "thread-3", title: "review pr 413", environmentId: "environment-2" },
+    ],
+  },
 };
 
 describe("ComposerContextRecord", () => {
@@ -150,6 +177,28 @@ describe("ComposerContextRecord", () => {
       }).records,
     ).toEqual([{ ...knownRecords.skill, contextId: "ctx_skill" }]);
   });
+
+  it("preserves leading and trailing whitespace in review comment and mention paths", () => {
+    const encodeContext = Schema.encodeUnknownSync(Schema.toCodecJson(OrchestrationMessageContext));
+    const records = [
+      {
+        ...knownRecords["review-comment"],
+        contextId: "ctx_1",
+        sectionId: "file:trailing.txt ",
+        filePath: " leading.txt",
+      },
+      { ...knownRecords.mention, contextId: "ctx_2", path: "trailing.txt " },
+    ];
+
+    const decoded = decodeContext({ version: 1, records });
+
+    expect(decoded.records).toEqual(records);
+    expect(decodeContext(encodeContext(decoded)).records).toEqual(records);
+    expect(Option.isNone(decodeRecord({ ...knownRecords["review-comment"], filePath: "" }))).toBe(
+      true,
+    );
+    expect(Option.isNone(decodeRecord({ ...knownRecords.mention, path: "" }))).toBe(true);
+  });
 });
 
 describe("OrchestrationMessageContext", () => {
@@ -178,7 +227,11 @@ describe("OrchestrationMessageContext", () => {
   });
 
   it("sends a message without the records the wire cannot carry", () => {
-    const wire = Schema.encodeUnknownSync(Schema.toCodecJson(OrchestrationMessageContext))({
+    const encodeOrchestrationMessageContext = Schema.encodeUnknownSync(
+      Schema.toCodecJson(OrchestrationMessageContext),
+    );
+
+    const wire = encodeOrchestrationMessageContext({
       version: 1,
       records: [
         decodeContext({ version: 1, records: [knownRecords.terminal] }).records[0],

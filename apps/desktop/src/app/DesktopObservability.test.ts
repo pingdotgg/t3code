@@ -6,6 +6,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -281,6 +282,101 @@ describe("DesktopObservability", () => {
     ),
   );
 
+  it.effect("startup prunes only canonical rotation suffixes", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-rotating-prune-test-",
+      });
+      const filePath = `${directory}/server-child.log`;
+      const retained = ["1", "3", "04", "4.0", "4e0", "0x4", "+4", "notes"];
+      for (const suffix of [...retained, "4", "50"]) {
+        yield* fileSystem.writeFileString(`${filePath}.${suffix}`, suffix);
+      }
+
+      yield* DesktopObservability.makeRotatingLogFileWriter({ filePath, maxFiles: 3 });
+
+      assert.deepEqual(
+        (yield* fileSystem.readDirectory(directory)).sort(),
+        retained.map((suffix) => `server-child.log.${suffix}`).sort(),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps earlier backups while the active log cannot be renamed", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-rotating-locked-test-",
+      });
+      const filePath = `${directory}/server-child.log`;
+      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
+      yield* fileSystem.writeFileString(`${filePath}.2`, "oldest");
+      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
+        filePath,
+        maxBytes: 4,
+        maxFiles: 2,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          rename: (source, target) =>
+            source === filePath
+              ? Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "rename",
+                    pathOrDescriptor: source,
+                  }),
+                )
+              : fileSystem.rename(source, target),
+        }),
+      );
+
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        yield* writer.writeText("12345\n");
+      }
+
+      assert.deepEqual(
+        [
+          yield* fileSystem.readFileString(`${filePath}.1`),
+          yield* fileSystem.readFileString(`${filePath}.2`),
+        ],
+        ["previous", "oldest"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a log left staged by an interrupted rotation as a backup", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-rotating-staged-test-",
+      });
+      const filePath = `${directory}/server-child.log`;
+      yield* fileSystem.writeFileString(filePath, "active");
+      yield* fileSystem.writeFileString(`${filePath}.rotating`, "staged");
+      yield* fileSystem.writeFileString(`${filePath}.1`, "previous");
+      const writer = yield* DesktopObservability.makeRotatingLogFileWriter({
+        filePath,
+        maxBytes: 8,
+        maxFiles: 3,
+      });
+
+      yield* writer.writeText("12345\n");
+
+      assert.deepEqual(
+        [
+          yield* fileSystem.readFileString(`${filePath}.1`),
+          yield* fileSystem.readFileString(`${filePath}.2`),
+          yield* fileSystem.readFileString(`${filePath}.3`),
+          yield* fileSystem.exists(`${filePath}.rotating`),
+        ],
+        ["active", "staged", "previous", false],
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("stops every export when the OpenTelemetry SDK is disabled", () => {
     const requests: Array<ExportedRequest> = [];
     return Effect.gen(function* () {
@@ -337,6 +433,38 @@ describe("DesktopObservability", () => {
         body,
         `"key":"service.version","value":{"stringValue":"${desktopPackageJson.version}"}`,
       );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.mergeAll(NodeServices.layer, layerCollector(requests), layerEmptyEnv)),
+    );
+  });
+
+  it.effect("describes the Node runtime and the desktop mode under semantic or t3code keys", () => {
+    const requests: Array<ExportedRequest> = [];
+    return Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-desktop-observability-test-",
+      });
+      const layerEnvironment = layerEnvironmentFor(baseDir);
+      yield* writeObservabilitySettings(layerEnvironment, {
+        otlpLogsUrl: "https://settings.example.com/v1/logs",
+      });
+
+      yield* Effect.scoped(
+        Effect.logInfo("desktop resource under test").pipe(
+          Effect.provide(DesktopObservability.layer.pipe(Layer.provideMerge(layerEnvironment))),
+        ),
+      );
+
+      const body = requests.map((request) => request.body).join("\n");
+      assert.include(body, '"key":"process.runtime.name","value":{"stringValue":"nodejs"}');
+      assert.include(
+        body,
+        `"key":"process.runtime.version","value":{"stringValue":"${process.versions.node}"}`,
+      );
+      assert.include(body, '"key":"t3code.desktop.mode","value":{"stringValue":"development"}');
+      assert.notInclude(body, "service.mode");
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.mergeAll(NodeServices.layer, layerCollector(requests), layerEmptyEnv)),

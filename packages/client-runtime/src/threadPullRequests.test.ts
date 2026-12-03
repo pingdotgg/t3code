@@ -5,17 +5,21 @@ import {
 } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { foldSearchQuery, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
+
 import {
   legacyThreadPullRequestKey,
+  pullRequestListLines,
   threadPullRequestSearchTerms,
   resolveThreadCurrentPullRequest,
   resolveThreadPullRequestChains,
   resolveThreadPullRequestBadge,
   threadPullRequestKeysEqual,
+  visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
-// Match Hermes: these ES2023 array methods are absent on mobile, and this module runs in
-// the home thread list on every launch.
+// Remove ES2023 array methods to match Hermes on mobile.
 beforeEach(() => {
   const methods = ["toSorted", "toReversed", "toSpliced"] as const;
   const descriptors = methods.map((method) =>
@@ -105,6 +109,55 @@ describe("threadPullRequestKeysEqual", () => {
 });
 
 describe("resolveThreadCurrentPullRequest", () => {
+  it("selects the same terminal link as stable sorting across input orders", () => {
+    const dates = ["invalid", "1969-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"];
+    for (let offset = 0; offset < dates.length; offset++) {
+      const links = Array.from({ length: 12 }, (_, index) =>
+        link(index + 1, {
+          snapshot: snapshot({
+            state: "merged",
+            updatedAt: dates[(index + offset) % dates.length]!,
+          }),
+        }),
+      );
+      for (const input of [links, [...links].sort((left, right) => right.number - left.number)]) {
+        const expected = [...input].sort(
+          (left, right) =>
+            (Date.parse(right.snapshot?.updatedAt ?? right.linkedAt) || 0) -
+            (Date.parse(left.snapshot?.updatedAt ?? left.linkedAt) || 0),
+        )[0];
+        expect(resolveThreadCurrentPullRequest(input)).toEqual({ kind: "single", link: expected });
+      }
+    }
+  });
+
+  it("preserves input order when open chains have equal link dates", () => {
+    const linkedAt = "2026-01-01T00:00:00.000Z";
+    const current = resolveThreadCurrentPullRequest([
+      link(3, { linkedAt }),
+      link(1, { linkedAt }),
+      link(2, { linkedAt }),
+    ]);
+    expect(current?.kind === "stack" ? current.open.map((entry) => entry.number) : null).toEqual([
+      3, 1, 2,
+    ]);
+  });
+
+  it("keeps the first terminal link on ties and treats invalid update dates as zero", () => {
+    const first = link(3, { snapshot: snapshot({ state: "merged", updatedAt: "invalid" }) });
+    const second = link(1, {
+      snapshot: snapshot({ state: "closed", updatedAt: "1970-01-01T00:00:00.000Z" }),
+    });
+    expect(resolveThreadCurrentPullRequest([first, second])).toEqual({
+      kind: "single",
+      link: first,
+    });
+    expect(resolveThreadCurrentPullRequest([second, first])).toEqual({
+      kind: "single",
+      link: second,
+    });
+  });
+
   it("prefers the single open link over terminal ones", () => {
     const current = resolveThreadCurrentPullRequest([
       link(1, { snapshot: snapshot({ state: "merged" }) }),
@@ -140,14 +193,6 @@ describe("resolveThreadCurrentPullRequest", () => {
     const current = resolveThreadCurrentPullRequest([link(1), link(2)]);
     expect(current).toMatchObject({ kind: "stack", top: { number: 2 } });
   });
-
-  it("falls back to the most recently updated terminal link", () => {
-    const current = resolveThreadCurrentPullRequest([
-      link(1, { snapshot: snapshot({ state: "merged", updatedAt: "2026-01-03T00:00:00.000Z" }) }),
-      link(2, { snapshot: snapshot({ state: "closed", updatedAt: "2026-01-02T00:00:00.000Z" }) }),
-    ]);
-    expect(current).toMatchObject({ kind: "single", link: { number: 1 } });
-  });
 });
 
 describe("resolveThreadPullRequestChains", () => {
@@ -177,7 +222,6 @@ describe("resolveThreadPullRequestChains", () => {
     expect(
       chains.map((chain) => [chain.layers.map((layer) => layer.number), chain.depths]),
     ).toEqual([
-      // #6 and #1 both build on #5; #3 and #2 both build on #1.
       [
         [5, 6, 1, 3, 2],
         [0, 1, 1, 2, 2],
@@ -192,7 +236,6 @@ describe("resolveThreadPullRequestChains", () => {
   });
 
   it("points at the highest layer of a branched stack, not the last sibling listed", () => {
-    // #1 → #2 → #3, and #4 also builds on #1.
     const branched = (state: ThreadPullRequestSnapshot["state"]) => [
       link(1, { snapshot: snapshot({ state, headBranch: "a" }) }),
       link(2, { snapshot: snapshot({ state, headBranch: "b", baseBranch: "a" }) }),
@@ -417,6 +460,116 @@ describe("chain selection and badge state", () => {
   });
 });
 
+describe("threadSearchPullRequests", () => {
+  const branchPullRequest = {
+    projectId: ProjectId.make("project"),
+    repository: "PingDotGG/T3Code",
+    number: 42,
+    url: "https://github.com/pingdotgg/t3code/pull/42",
+  };
+
+  it("drops a branch PR that duplicates a titled link", () => {
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [
+          link(42, {
+            source: "created",
+            snapshot: snapshot({ title: "Fix login crash" }),
+          }),
+        ],
+      }),
+    ).toEqual([
+      {
+        number: 42,
+        title: "Fix login crash",
+        references: ["pingdotgg/t3code#42", "https://github.com/pingdotgg/t3code/pull/42"],
+      },
+    ]);
+  });
+
+  it("keeps a branch PR whose repository and number match a link on another host", () => {
+    for (const source of ["manual", "stack-dismissed"] as const) {
+      expect(
+        threadSearchPullRequests({
+          branchPullRequest,
+          pullRequests: [
+            link(42, {
+              host: "gitlab.com",
+              source,
+              url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/42",
+            }),
+          ],
+        }).flatMap((entry) => entry.references),
+      ).toContain(branchPullRequest.url);
+    }
+  });
+
+  it("keeps a branch PR the links do not include", () => {
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(7, { snapshot: snapshot({ title: "Other change" }) })],
+      }).map((entry) => [entry.number, entry.title]),
+    ).toEqual([
+      [42, null],
+      [7, "Other change"],
+    ]);
+  });
+
+  it("drops a branch PR the user unlinked", () => {
+    expect(
+      threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { source: "stack-dismissed" }), link(7)],
+      }).map((entry) => entry.number),
+    ).toEqual([7]);
+  });
+
+  it("drops a branch PR the user unlinked through a comment or files-tab link", () => {
+    for (const url of [
+      "https://github.com/pingdotgg/t3code/pull/42#issuecomment-42",
+      "https://github.com/pingdotgg/t3code/pull/42/files#r123",
+    ]) {
+      expect(
+        threadSearchPullRequests({
+          branchPullRequest,
+          pullRequests: [link(42, { source: "stack-dismissed", url })],
+        }),
+      ).toEqual([]);
+    }
+  });
+
+  it.each(["#issuecomment-42", "/files#r123"])(
+    "keeps the branch PR search title and references when linked through %s",
+    (suffix) => {
+      const url = `${branchPullRequest.url}${suffix}`;
+      const pullRequests = threadSearchPullRequests({
+        branchPullRequest,
+        pullRequests: [link(42, { url, snapshot: snapshot({ title: "Fix auth" }) })],
+      });
+      const subject = { title: "Unrelated", activityAt: null, pullRequests };
+      expect(scoreThreadSearch(foldSearchQuery("#42"), subject, 0)?.explain?.()?.text).toBe(
+        "#42 Fix auth",
+      );
+      expect(pullRequests).toEqual([
+        {
+          number: 42,
+          title: "Fix auth",
+          references: ["pingdotgg/t3code#42", url, branchPullRequest.url],
+        },
+      ]);
+      expect(
+        scoreThreadSearch(
+          foldSearchQuery(`${branchPullRequest.url}/files`),
+          subject,
+          0,
+        )?.explain?.()?.field,
+      ).toBe("reference");
+    },
+  );
+});
+
 describe("threadPullRequestSearchTerms", () => {
   it("includes completed and unsynced links but excludes dismissed links", () => {
     const terms = threadPullRequestSearchTerms({
@@ -446,4 +599,66 @@ it("searches the legacy projection when old environments decode to an empty link
   expect(
     threadPullRequestSearchTerms({ pullRequests: [link(34)], linkedPullRequest }),
   ).not.toContain("#12");
+});
+
+describe("pullRequestListLines and derived caching", () => {
+  it("orders chains by latest layer update, preserves ties, and treats invalid timestamps as zero", () => {
+    const base = link(1, {
+      snapshot: snapshot({
+        headBranch: "a",
+        baseBranch: "main",
+        updatedAt: "2026-01-01T00:00:00.000Z",
+      }),
+    });
+    const top = link(2, {
+      snapshot: snapshot({
+        headBranch: "b",
+        baseBranch: "a",
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      }),
+    });
+    const tiedFirst = link(3, {
+      snapshot: snapshot({ headBranch: "c", updatedAt: "2026-02-01T00:00:00.000Z" }),
+    });
+    const tiedSecond = link(4, {
+      snapshot: snapshot({ headBranch: "d", updatedAt: "2026-02-01T00:00:00.000Z" }),
+    });
+    const invalid = link(5, {
+      snapshot: snapshot({ headBranch: "e", updatedAt: "invalid" }),
+    });
+    const chains = resolveThreadPullRequestChains([invalid, tiedFirst, base, top, tiedSecond]);
+    const lines = pullRequestListLines(chains);
+
+    expect(lines.map((line) => [line.link.number, line.depth, line.stack])).toEqual([
+      [1, 0, { kind: "derived", size: 2 }],
+      [2, 1, null],
+      [3, 0, null],
+      [4, 0, null],
+      [5, 0, null],
+    ]);
+  });
+
+  it("reuses cached derived results for the same immutable links array", () => {
+    const links = [
+      link(1, { snapshot: snapshot({ headBranch: "a", baseBranch: "main" }) }),
+      link(2, { snapshot: snapshot({ headBranch: "b", baseBranch: "a" }) }),
+      link(3, { source: "stack-dismissed" }),
+    ];
+
+    const undismissed = links.slice(0, 2);
+    expect(visibleThreadPullRequests(undismissed)).toBe(undismissed);
+    const chains = resolveThreadPullRequestChains(links);
+    expect(resolveThreadPullRequestChains(links)).toBe(chains);
+    expect(pullRequestListLines(chains)).toBe(pullRequestListLines(chains));
+    expect(resolveThreadCurrentPullRequest(links)).toBe(resolveThreadCurrentPullRequest(links));
+    expect(resolveThreadPullRequestBadge(links)).toBe(resolveThreadPullRequestBadge(links));
+
+    const updated = [...links.slice(0, 2), link(4)];
+    expect(resolveThreadPullRequestChains(updated)).not.toBe(chains);
+    expect(resolveThreadPullRequestBadge(updated)).toEqual({
+      kind: "pull-request",
+      others: 2,
+      state: "open",
+    });
+  });
 });

@@ -9,16 +9,27 @@ import { compactMetricAttributes, outcomeFromExit } from "./Attributes.ts";
 
 export const rpcRequestsTotal = Metric.counter("t3_rpc_requests_total", {
   description: "Total RPC requests handled by the websocket RPC server.",
+  incremental: true,
 });
 
 export const rpcRequestDuration = Metric.timer("t3_rpc_request_duration", {
   description: "RPC request handling duration.",
 });
 
+export const orchestrationCommandsTotal = Metric.counter("t3_orchestration_commands_total", {
+  description: "Total orchestration commands dispatched, by outcome.",
+  incremental: true,
+});
+
+export const orchestrationCommandDuration = Metric.timer("t3_orchestration_command_duration", {
+  description: "Orchestration command handling duration, excluding thread dispatch lock wait.",
+});
+
 export const orchestrationEffectClaimsTotal = Metric.counter(
   "t3_orchestration_effect_claims_total",
   {
     description: "Total completed orchestration effect outbox claim attempts by result.",
+    incremental: true,
   },
 );
 
@@ -27,12 +38,25 @@ export const orchestrationEffectQueueWait = Metric.timer("t3_orchestration_effec
     "Time from an orchestration effect's temporal availability until claim, including same-thread blocking.",
 });
 
+// A failed batch (transport errors and 408/429/500/502/503/504 after 3 retries) is dropped with
+// every push for the next 60 s, logged only at Debug. Incremental exports it as a monotonic counter.
+export const otlpExportAttemptFailuresTotal = Metric.counter(
+  "t3_otlp_export_attempt_failures_total",
+  {
+    description:
+      "Failed OTLP export attempts by signal and reason. Retries count too, so a dropped batch counts up to four.",
+    incremental: true,
+  },
+);
+
 export const providerSessionsTotal = Metric.counter("t3_provider_sessions_total", {
   description: "Total provider session lifecycle operations.",
+  incremental: true,
 });
 
 export const providerTurnsTotal = Metric.counter("t3_provider_turns_total", {
   description: "Total provider turn lifecycle operations.",
+  incremental: true,
 });
 
 export const providerTurnDuration = Metric.timer("t3_provider_turn_duration", {
@@ -65,6 +89,7 @@ export const serverEventLoopDelayMax = Metric.gauge("t3_server_event_loop_delay_
 
 export const runsTotal = Metric.counter("t3_runs_total", {
   description: "Runs that finished, by outcome. A later rollback does not count again.",
+  incremental: true,
 });
 
 export const runDuration = Metric.timer("t3_run_duration", {
@@ -77,6 +102,7 @@ export const runQueueWait = Metric.timer("t3_run_queue_wait", {
 
 export const gitCommandsTotal = Metric.counter("t3_git_commands_total", {
   description: "Total git commands executed by the server runtime.",
+  incremental: true,
 });
 
 export const gitCommandDuration = Metric.timer("t3_git_command_duration", {
@@ -85,14 +111,12 @@ export const gitCommandDuration = Metric.timer("t3_git_command_duration", {
 
 export const terminalSessionsTotal = Metric.counter("t3_terminal_sessions_total", {
   description: "Total terminal sessions started.",
-});
-
-export const terminalRestartsTotal = Metric.counter("t3_terminal_restarts_total", {
-  description: "Total terminal restart requests handled.",
+  incremental: true,
 });
 
 export const webhookDeliveriesTotal = Metric.counter("t3_webhook_deliveries_total", {
   description: "Webhook requests handled, by outcome and source.",
+  incremental: true,
 });
 
 export const webhookDeliveryDuration = Metric.timer("t3_webhook_delivery_duration", {
@@ -106,14 +130,17 @@ export const webhookHeldDelay = Metric.timer("t3_webhook_held_delay", {
 
 export const webhookRunsTotal = Metric.counter("t3_webhook_runs_total", {
   description: "Runs started from webhook deliveries, by outcome.",
+  incremental: true,
 });
 
 export const secretRequestsTotal = Metric.counter("t3_secret_requests_total", {
   description: "Secrets agents asked users for, by how each request ended.",
+  incremental: true,
 });
 
 export const secretRefsConsumedTotal = Metric.counter("t3_secret_refs_consumed_total", {
   description: "Secret refs tools tried to use, by result.",
+  incremental: true,
 });
 
 export const metricAttributes = (
@@ -171,8 +198,7 @@ const recordMetrics =
     }
   });
 
-// Durations come from the monotonic clock, so wall-clock corrections cannot skew them, and
-// metrics are recorded in an exit finalizer, so interrupted work is counted as "interrupt".
+// Monotonic timing ignores clock corrections; exit finalizers count interruptions.
 const withMetricsImpl = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
   options: WithMetricsOptions,
@@ -187,3 +213,14 @@ export const withMetrics: {
   ): <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   <A, E, R>(effect: Effect.Effect<A, E, R>, options: WithMetricsOptions): Effect.Effect<A, E, R>;
 } = dual(2, withMetricsImpl);
+
+// Shaped as an `Effect.fn` combinator: the command is the instrumented function's argument.
+export const withCommandMetrics = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  command: { readonly type: string },
+): Effect.Effect<A, E, R> =>
+  withMetrics(effect, {
+    counter: orchestrationCommandsTotal,
+    timer: orchestrationCommandDuration,
+    attributes: { commandType: command.type },
+  });

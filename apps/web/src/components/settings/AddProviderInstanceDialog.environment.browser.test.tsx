@@ -50,8 +50,6 @@ vi.mock(import("../ui/toast"), async (original) => {
   const actual = await original();
   return { ...actual, toastManager: { ...actual.toastManager, add: actions.toast } };
 });
-// The registry search and the sign-in step talk to the environment over RPC; these
-// stand-ins expose the choices a user makes there.
 vi.mock(import("./AcpRegistrySearchStep"), async (original) => ({
   ...(await original()),
   AcpRegistrySearchStep: ((props: {
@@ -116,6 +114,10 @@ function button(label: string) {
   return found!;
 }
 const click = (label: string) => act(async () => button(label).click());
+const radio = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (element) => element.textContent?.trim() === label,
+  );
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
   expect(found, selector).not.toBeNull();
@@ -168,11 +170,52 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
+  it("includes the explicitly added default accent color when creating a provider", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use Kilo Code");
+    await act(async () =>
+      document
+        .querySelector<HTMLButtonElement>('button[aria-label="Add accent color for Kilo Code"]')!
+        .click(),
+    );
+    await click("Add color");
+    await click("Continue to sign-in");
+
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "acpRegistry_kilo_code",
+      instance: expect.objectContaining({ accentColor: "#2563eb" }),
+    });
+  });
+
+  it("keeps fx and the ACP Registry under Show more", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    expect(radio("Codex")).toBeDefined();
+    expect(radio("fx")).toBeUndefined();
+    expect(document.body.textContent).not.toContain("Use Kilo Code");
+
+    await click("Show more");
+    button("Use Kilo Code");
+    await act(async () => radio("fx")!.click());
+    await click("Next");
+    await click("Next");
+    await click("Add instance");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "fx",
+      instance: { driver: "fx", enabled: true, displayName: "fx" },
+    });
+  });
+
   it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
     setup();
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
     await using _screen = await render(dialog());
+    await click("Show more");
     await click("Use Kilo Code");
 
     expect(document.body.textContent).toContain("v4.2.0 · binary");
@@ -204,6 +247,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
   it("creates a local command in the selected environment without a sign-in step", async () => {
     setup();
     await using _screen = await render(dialog());
+    await click("Show more");
     await click("Use local command");
     await click("Next");
     expect(document.body.textContent).toContain("Executable is required.");
@@ -252,7 +296,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await using screen = await prepareCodexInstance();
     const save = button("Add instance");
     actions.canManageProviders = false;
-    // The rendered button is still enabled; the click must recheck the live grant.
+    // Click before React renders the revoked grant.
     await act(async () => save.click());
 
     expect(settingsHooks.mutate).not.toHaveBeenCalled();
@@ -260,5 +304,52 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).not.toHaveBeenCalled();
     await screen.rerender(dialog());
     expect(button("Add instance").disabled).toBe(true);
+  });
+
+  it("advances the identity step on Enter only when the instance ID is valid", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Configure manually");
+
+    await userEvent.fill(input("#add-provider-instance-id"), "bad id!");
+    await userEvent.keyboard("{Enter}");
+    expect(document.querySelector("#add-provider-instance-id-error")?.textContent).toBeTruthy();
+    expect(button("Next")).toBeDefined();
+
+    await userEvent.fill(input("#add-provider-instance-id"), "codex_work");
+    await userEvent.keyboard("{Enter}");
+    expect(button("Add instance")).toBeDefined();
+  });
+
+  it("submits the ACP registry identity step on Enter", async () => {
+    setup();
+    const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
+    settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
+    await using _screen = await render(dialog());
+    await click("Show more");
+    await click("Use Kilo Code");
+
+    await act(async () => input("#add-provider-label").focus());
+    await userEvent.keyboard("{Enter}");
+    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+    expect(settingsHooks.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ operation: "create", instanceId: "acpRegistry_kilo_code" }),
+    );
+    await act(async () => mutation.resolve({ _tag: "Success", value: {} }));
+  });
+
+  it("derives a fallback instance ID for non-Latin labels and advances to Config", async () => {
+    setup();
+    settingsHooks.read.mockReturnValue({
+      providerInstances: { codex: { driver: "codex", enabled: true } },
+    });
+    await using _screen = await render(dialog());
+    await click("Configure manually");
+    await type("#add-provider-label", "Работа");
+
+    expect(input("#add-provider-instance-id").value).toBe("codex_2");
+    await click("Next");
+    expect(document.querySelector("#add-provider-instance-id-error")).toBeNull();
+    expect(button("Add instance")).toBeDefined();
   });
 });

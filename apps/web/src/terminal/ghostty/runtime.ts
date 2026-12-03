@@ -10,12 +10,16 @@ interface TypeField {
 }
 
 interface TypeLayout {
+  readonly kind: "struct" | "union" | "enum";
   readonly size: number;
   readonly align: number;
   readonly fields: Readonly<Record<string, TypeField>>;
 }
 
 type TypeLayouts = Readonly<Record<string, TypeLayout>>;
+
+const TERMINAL_OPT_USERDATA = 1;
+const TERMINAL_OPT_WRITE_PTY = 2;
 
 const textDecoder = new TextDecoder();
 
@@ -24,6 +28,7 @@ export class GhosttyRuntime {
   readonly layouts: TypeLayouts;
   private readonly exports: WebAssembly.Exports;
   private memoryView: DataView;
+  private memoryU8: Uint8Array;
   private readonly ptyWriters = new Map<number, (data: string) => void>();
   private nextPtyWriterId = 1;
   private writePtyFunctionIndex = 0;
@@ -36,11 +41,15 @@ export class GhosttyRuntime {
     }
     this.memory = memory;
     this.memoryView = new DataView(memory.buffer);
+    this.memoryU8 = new Uint8Array(memory.buffer);
     const jsonPointer = this.call("ghostty_type_json");
     const bytes = new Uint8Array(memory.buffer);
     let end = jsonPointer;
     while (end < bytes.length && bytes[end] !== 0) end += 1;
-    this.layouts = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as TypeLayouts;
+    const schema = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as {
+      readonly types: TypeLayouts;
+    };
+    this.layouts = schema.types;
   }
 
   static async load(): Promise<GhosttyRuntime> {
@@ -68,11 +77,15 @@ export class GhosttyRuntime {
   }
 
   call(name: string, ...args: Array<number | bigint>): number {
+    return this.fn(name)(...args);
+  }
+
+  fn(name: string): WasmFunction {
     const fn = this.exports[name];
     if (typeof fn !== "function") {
       throw new Error(`libghostty-vt export is unavailable: ${name}`);
     }
-    return (fn as WasmFunction)(...args);
+    return fn as WasmFunction;
   }
 
   layout(name: string): TypeLayout {
@@ -82,21 +95,20 @@ export class GhosttyRuntime {
   }
 
   alloc(size: number): number {
-    const pointer = this.call("ghostty_wasm_alloc_u8_array", size);
+    const pointer = this.call("ghostty_wasm_alloc", size);
     if (pointer === 0) throw new Error(`libghostty-vt failed to allocate ${size} bytes`);
     new Uint8Array(this.memory.buffer, pointer, size).fill(0);
     return pointer;
   }
 
   free(pointer: number, size: number): void {
-    if (pointer !== 0) this.call("ghostty_wasm_free_u8_array", pointer, size);
+    if (pointer !== 0) this.call("ghostty_wasm_free", pointer, size);
   }
 
   allocOpaque(): number {
     const pointer = this.call("ghostty_wasm_alloc_opaque");
     if (pointer === 0) throw new Error("libghostty-vt failed to allocate an opaque pointer");
-    // The slot is uninitialized until a *_new call writes it; zero it so dispose
-    // paths that run after a partial initialization never free a garbage pointer.
+    // Zero before *_new so partial-initialization cleanup cannot free a garbage pointer.
     new DataView(this.memory.buffer).setUint32(pointer, 0, true);
     return pointer;
   }
@@ -115,35 +127,53 @@ export class GhosttyRuntime {
     }
     const id = this.nextPtyWriterId++;
     this.ptyWriters.set(id, writer);
-    this.call("ghostty_terminal_set", terminal, 0, id);
-    this.call("ghostty_terminal_set", terminal, 1, this.writePtyFunctionIndex);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_USERDATA, id);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_WRITE_PTY, this.writePtyFunctionIndex);
     return id;
   }
 
   detachPtyWriter(terminal: number, id: number): void {
-    this.call("ghostty_terminal_set", terminal, 1, 0);
-    this.call("ghostty_terminal_set", terminal, 0, 0);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_WRITE_PTY, 0);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_USERDATA, 0);
     this.ptyWriters.delete(id);
   }
 
   view(pointer: number, size?: number): DataView {
-    return new DataView(this.memory.buffer, pointer, size);
+    return new DataView(this.memoryDataView().buffer, pointer, size);
   }
 
   bytes(pointer: number, size: number): Uint8Array {
-    return new Uint8Array(this.memory.buffer, pointer, size);
+    return new Uint8Array(this.memoryDataView().buffer, pointer, size);
   }
 
   memoryDataView(): DataView {
-    if (this.memoryView.buffer !== this.memory.buffer) {
-      this.memoryView = new DataView(this.memory.buffer);
-    }
+    this.refreshMemoryViews();
     return this.memoryView;
   }
 
-  setField(pointer: number, structName: string, fieldName: string, value: number): void {
+  memoryBytes(): Uint8Array {
+    this.refreshMemoryViews();
+    return this.memoryU8;
+  }
+
+  private refreshMemoryViews(): void {
+    // Growing memory detaches the old buffer. Reading `memory.buffer` costs far more than this check.
+    if (this.memoryU8.byteLength === 0) {
+      this.memoryView = new DataView(this.memory.buffer);
+      this.memoryU8 = new Uint8Array(this.memory.buffer);
+    }
+  }
+
+  // Enum-typed fields name their enum; every libghostty-vt enum is a 32-bit integer.
+  private scalarType(structName: string, fieldName: string): { offset: number; type: string } {
     const field = this.layout(structName).fields[fieldName];
     if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
+    const type = this.layouts[field.type]?.kind === "enum" ? "u32" : field.type;
+    return { offset: field.offset, type };
+  }
+
+  setField(pointer: number, structName: string, fieldName: string, value: number): void {
+    const field = this.scalarType(structName, fieldName);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
     switch (field.type) {
@@ -170,8 +200,7 @@ export class GhosttyRuntime {
   }
 
   readField(pointer: number, structName: string, fieldName: string): number {
-    const field = this.layout(structName).fields[fieldName];
-    if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
+    const field = this.scalarType(structName, fieldName);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
     switch (field.type) {
@@ -212,9 +241,7 @@ export class GhosttyRuntime {
       throw new Error("libghostty-vt did not expose its callback table");
     }
     const index = table.length;
-    // grow-then-set instead of grow(1, fn): WebKit stores a grow init value
-    // with broken type information and every later call_indirect through the
-    // entry traps with a signature mismatch. table.set canonicalizes correctly.
+    // WebKit grow(1, fn) stores broken type info and traps on call_indirect; table.set canonicalizes it.
     table.grow(1);
     table.set(index, trampoline);
     this.writePtyFunctionIndex = index;

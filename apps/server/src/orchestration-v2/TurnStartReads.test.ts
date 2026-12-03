@@ -9,6 +9,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2AppThread,
@@ -16,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -23,10 +25,13 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerDatabase = Layer.mergeAll(
   SqlitePersistence.layerMemory,
-  ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+  ),
 );
 
-it.effect.each(["sqlite", "memory"] as const)(
+it.effect.each(["sqlite"] as const)(
   "loads startup state without obsolete transcript payloads in %s",
   (storage) =>
     Effect.gen(function* () {
@@ -322,6 +327,24 @@ it.effect.each(["sqlite", "memory"] as const)(
         yield* sql`UPDATE orchestration_v2_projection_turn_items
           SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
       }
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-result"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, id: resultId, status: "cancelled" },
+      });
+      assert.isTrue(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-request"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, status: "cancelled" },
+      });
+      assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       for (const text of ["/compact", " \t/COMPACT\n", "\u00a0/compact\u3000"]) {
         yield* store.apply({
           id: EventId.make("compact-input"),
@@ -351,6 +374,37 @@ it.effect.each(["sqlite", "memory"] as const)(
         (yield* store.getTurnStartContext(threadId, runId)).messages.map((m) => m.id),
         marker.id,
       );
+      const originalId = MessageId.make("unsent-original");
+      yield* store.apply({
+        id: EventId.make("unsent-original-event"),
+        type: "message.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...message, id: originalId, runId: oldRunId, text: "Original request" },
+      });
+      yield* putRun({
+        ...run,
+        id: oldRunId,
+        ordinal: 1,
+        status: "interrupted",
+        userMessageId: originalId,
+      });
+      const retryId = RunId.make("unsent-retry");
+      yield* putRun({ ...run, ordinal: 3, manualContinuationOfRunId: retryId });
+      yield* putRun({
+        ...run,
+        id: retryId,
+        ordinal: 2,
+        status: "interrupted",
+        manualContinuationOfRunId: oldRunId,
+      });
+      assert.equal(
+        (yield* store.getTurnStartContext(threadId, runId)).messages.find(
+          (m) => m.id === originalId,
+        )?.text,
+        "Original request",
+      );
       const other = ThreadId.make("other");
       yield* putThread({ ...thread, id: other });
       assert.deepEqual((yield* store.getTurnStartContext(other, runId)).messages, []);
@@ -360,18 +414,82 @@ it.effect.each(["sqlite", "memory"] as const)(
         yield* store.getTurnStartContext(ThreadId.make("missing"), runId).pipe(Effect.flip),
         ProjectionStore.ProjectionStoreThreadNotFoundError,
       );
-    }).pipe(
-      Effect.provide(
-        storage === "sqlite"
-          ? layerDatabase
-          : Layer.merge(SqlitePersistence.layerMemory, ProjectionStore.layerMemory),
-      ),
-    ),
+      const file = {
+        type: "file" as const,
+        id: "message-file",
+        name: "notes.pdf",
+        mimeType: "application/pdf",
+        sizeBytes: 12,
+      };
+      yield* store.apply({
+        id: EventId.make("attachment:message-event"),
+        type: "message.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...message, attachments: [file] },
+      });
+      yield* store.apply({
+        id: EventId.make("attachment:question-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:question"),
+          type: "user_input_request",
+          requestId: RuntimeRequestId.make("attachment:request"),
+          questions: [],
+          questionAnswer: {
+            requestId: "attachment:request",
+            answers: { document: ["See document"], image: ["See image"] },
+            attachmentsByQuestionId: {
+              document: [{ ...file, id: "answer-document" }],
+              image: [
+                {
+                  type: "image",
+                  id: "answer-image",
+                  name: "photo.png",
+                  mimeType: "image/png",
+                  sizeBytes: 8,
+                },
+              ],
+            },
+          },
+        },
+      });
+      const recordingId = "thread-completion-reads-0b9f6c1e-3c1d-4f7a-9d2e-5a6b7c8d9e0f-webm";
+      yield* store.apply({
+        id: EventId.make("attachment:recording-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:recording"),
+          type: "dynamic_tool",
+          toolName: "mcp__t3-code__preview_recording_stop",
+          input: {},
+          output: [
+            { type: "text", text: JSON.stringify({ id: recordingId, mimeType: "video/webm" }) },
+          ],
+        },
+      });
+      assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
+        "answer-document",
+        "answer-image",
+        "attachment:old",
+        "message-file",
+        recordingId,
+      ]);
+    }).pipe(Effect.provide(layerDatabase)),
 );
 
-it.effect.each(["sqlite", "memory"] as const)(
-  "counts a native fork's inherited history as conversation for its first /compact in %s",
-  (storage) =>
+it.effect(
+  "counts a native fork's inherited history as conversation for its first /compact in sqlite",
+  () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -507,11 +625,5 @@ it.effect.each(["sqlite", "memory"] as const)(
       yield* userMessage(forkId, forkRunId, "/compact");
 
       assert.isTrue((yield* store.getTurnStartContext(forkId, forkRunId)).hasConversation);
-    }).pipe(
-      Effect.provide(
-        storage === "sqlite"
-          ? layerDatabase
-          : Layer.merge(SqlitePersistence.layerMemory, ProjectionStore.layerMemory),
-      ),
-    ),
+    }).pipe(Effect.provide(layerDatabase)),
 );

@@ -6,9 +6,8 @@ import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
   orderWebThreadLineageRows,
-  relatedThreadIds,
   resolveMergeBackTargetThreadId,
-  walkThreadRelationships,
+  selectLatestSubagentsByChildThread,
   threadRelationshipRowStatus,
 } from "./threadRelationships.ts";
 
@@ -61,6 +60,40 @@ describe("thread relationships", () => {
     ).toBeNull();
   });
 
+  it.each(["fork", "subagent"] as const)(
+    "keeps the parent edge of an opened %s omitted from the shell",
+    (relationshipToParent) => {
+      const parent = ThreadId.make("parent");
+      const child = ThreadId.make("omitted-child");
+      const projection = {
+        thread: {
+          id: child,
+          forkedFrom:
+            relationshipToParent === "fork"
+              ? { type: "run", threadId: parent, runId: "source-run" }
+              : null,
+          lineage: { rootThreadId: parent, parentThreadId: parent, relationshipToParent },
+        },
+        subagents: [],
+        contextTransfers: [],
+      } as never;
+      const graph = deriveThreadRelationshipGraph({ threads: [], projection });
+      expect(immediateThreadRelationships(graph, child)).toEqual([
+        expect.objectContaining({
+          threadId: parent,
+          edge: expect.objectContaining({
+            sourceThreadId: parent,
+            targetThreadId: child,
+            kind: relationshipToParent,
+          }),
+        }),
+      ]);
+      expect(resolveMergeBackTargetThreadId(projection)).toBe(
+        relationshipToParent === "fork" ? parent : null,
+      );
+    },
+  );
+
   it("keeps an older activity run visible over a newer cancelled run", () => {
     const parent = ThreadId.make("thread-parent");
     const child = ThreadId.make("thread-child");
@@ -112,14 +145,6 @@ describe("thread relationships", () => {
     });
 
     expect(graph.nodes.get(missing)?.missing).toBe(true);
-    expect(relatedThreadIds(graph, root)).toEqual([child]);
-    expect(relatedThreadIds(graph, child)).toEqual([root, missing]);
-    expect(
-      walkThreadRelationships(graph, root).map(({ threadId, depth }) => [threadId, depth]),
-    ).toEqual([
-      [child, 1],
-      [missing, 2],
-    ]);
     expect(immediateThreadRelationships(graph, root).map(({ threadId }) => threadId)).toEqual([
       child,
     ]);
@@ -413,5 +438,98 @@ describe("web thread lineage ordering", () => {
         },
       }),
     ).toEqual([dated, missingTransfer, undated]);
+  });
+
+  it("prefers a newer pending follow-up over a completed task, but keeps a running task over a queued follow-up stamped later", () => {
+    const childA = ThreadId.make("thread-child-followup");
+    const childB = ThreadId.make("thread-child-running");
+    const earlier = DateTime.makeUnsafe("2026-06-01T10:00:00.000Z");
+    const later = DateTime.makeUnsafe("2026-06-01T10:05:00.000Z");
+
+    const selected = selectLatestSubagentsByChildThread([
+      {
+        id: "pending-after-completed",
+        childThreadId: childA,
+        status: "pending",
+        startedAt: null,
+        updatedAt: later,
+      },
+      {
+        id: "completed-older",
+        childThreadId: childA,
+        status: "completed",
+        startedAt: earlier,
+        updatedAt: earlier,
+      },
+      {
+        id: "queued-behind-running",
+        childThreadId: childB,
+        status: "pending",
+        startedAt: later,
+        updatedAt: later,
+      },
+      {
+        id: "still-running",
+        childThreadId: childB,
+        status: "running",
+        startedAt: earlier,
+        updatedAt: earlier,
+      },
+    ]);
+
+    expect(selected.get(childA)?.id).toBe("pending-after-completed");
+    expect(selected.get(childB)?.id).toBe("still-running");
+
+    const graph = deriveThreadRelationshipGraph({
+      threads: [],
+      projection: {
+        thread: {
+          id: current,
+          forkedFrom: null,
+          lineage: { rootThreadId: current, parentThreadId: null, relationshipToParent: null },
+        },
+        subagents: [
+          {
+            childThreadId: childA,
+            status: "pending",
+            startedAt: null,
+            updatedAt: later,
+          },
+          {
+            childThreadId: childA,
+            status: "completed",
+            startedAt: earlier,
+            updatedAt: earlier,
+          },
+          {
+            childThreadId: childB,
+            status: "pending",
+            startedAt: later,
+            updatedAt: later,
+          },
+          {
+            childThreadId: childB,
+            status: "running",
+            startedAt: earlier,
+            updatedAt: earlier,
+          },
+        ],
+        contextTransfers: [],
+      } as never,
+    });
+    expect(graph.edges).toEqual([
+      {
+        sourceThreadId: current,
+        targetThreadId: childA,
+        kind: "subagent",
+        status: "pending",
+      },
+      {
+        sourceThreadId: current,
+        targetThreadId: childB,
+        kind: "subagent",
+        status: "running",
+      },
+    ]);
   });
 });

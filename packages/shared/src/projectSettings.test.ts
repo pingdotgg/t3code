@@ -30,6 +30,9 @@ describe("resolveSendEnvMode", () => {
 
   it.each(["local", "worktree"] as const)("preserves %s for git repositories", (mode) => {
     expect(resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: true })).toBe(mode);
+    expect(
+      resolveSendEnvMode({ requestedEnvMode: mode, isGitRepo: false, tracksGitRepositories: true }),
+    ).toBe(mode);
   });
 });
 
@@ -117,6 +120,51 @@ describe("resolveProjectSettings", () => {
     const resolved = resolveProjectSettings(settings, projectId);
     expect(resolved.settings.defaultModelSelection).toBeNull();
     expect(resolved.sources.defaultModelSelection).toBe("environment");
+  });
+
+  // regression: #17556 a hidden project default silently became the catalog's first model
+  it.each([
+    ["hidden", ["gpt-5.6-terra", "gpt-5.6-sol"], [], "gpt-6.1-sol", "environment"],
+    ["visible", ["gpt-5.6-terra"], [], "gpt-5.6-sol", "project"],
+    ["custom", ["gpt-5.6-sol"], ["gpt-5.6-sol"], "gpt-5.6-sol", "project"],
+  ] as const)(
+    "resolves a %s project default model against the environment default",
+    (_visibility, hiddenModels, customModels, expectedModel, expectedSource) => {
+      const codex = ProviderInstanceId.make("codex");
+      const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+        defaultModelSelection: createModelSelection(codex, "gpt-6.1-sol"),
+        providerInstances: {
+          [codex]: { driver: ProviderDriverKind.make("codex"), config: { customModels } },
+        },
+        providerModelPreferences: { [codex]: { hiddenModels, modelOrder: [] } },
+        projectSettingsOverrides: {
+          [projectId]: { defaultModelSelection: createModelSelection(codex, "gpt-5.6-sol") },
+        },
+      });
+      const resolved = resolveProjectSettings(settings, projectId);
+      expect(resolved.settings.defaultModelSelection?.model).toBe(expectedModel);
+      expect(resolved.sources.defaultModelSelection).toBe(expectedSource);
+      expect(resolved.overrides.defaultModelSelection?.model).toBe("gpt-5.6-sol");
+    },
+  );
+
+  it("resolves a project default on an instance named constructor without model preferences", () => {
+    const instanceId = ProviderInstanceId.make("constructor");
+    const selection = createModelSelection(instanceId, "gpt-5.4");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerModelPreferences: {
+        [ProviderInstanceId.make("codex")]: { hiddenModels: ["gpt-x"], modelOrder: [] },
+      },
+      providerInstances: {
+        ...DEFAULT_SERVER_SETTINGS.providerInstances,
+        [instanceId]: { driver: ProviderDriverKind.make("codex"), enabled: true },
+      },
+      projectSettingsOverrides: { [projectId]: { defaultModelSelection: selection } },
+    };
+    const resolved = resolveProjectSettings(settings, projectId);
+    expect(resolved.settings.defaultModelSelection).toEqual(selection);
+    expect(resolved.sources.defaultModelSelection).toBe("project");
   });
 
   it("moves text generation off an instance the project turned off", () => {
@@ -244,6 +292,16 @@ describe("resolveNewThreadEnvMode", () => {
       "worktree",
     );
     expect(resolveNewThreadEnvMode({ ...newProject, newProjectsRoot: undefined })).toBe("worktree");
+  });
+
+  it("treats a backslash in a POSIX projects root as part of a folder name", () => {
+    const posixRoot = { ...newProject, newProjectsRoot: "/tmp/t3\\demo/projects" };
+    expect(
+      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/t3\\demo/projects/child" }),
+    ).toBe("local");
+    expect(
+      resolveNewThreadEnvMode({ ...posixRoot, workspaceRoot: "/tmp/t3\\demo/projects/a/nested" }),
+    ).toBe("worktree");
   });
 
   it("lets a project override, or a t3.json the environment defers to, keep worktree mode", () => {
@@ -411,4 +469,22 @@ describe("resolveWorktreeCleanup", () => {
         .worktreeAfterDays,
     ).toBe(8);
   });
+});
+
+it("keeps project speech vocabulary on its originating project and clears it to inherit", () => {
+  const words = [{ term: "Effect", aliases: ["a fact"] }];
+  const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+    projectSettingsOverrides: { [projectId]: { speechProjectCustomWords: words } },
+  });
+  expect(resolveProjectSettings(settings, projectId).settings.speechProjectCustomWords).toEqual(
+    words,
+  );
+  expect(
+    resolveProjectSettings(settings, otherProjectId).settings.speechProjectCustomWords,
+  ).toEqual([]);
+  const cleared = clearProjectSettingsOverrides(settings, projectId, ["speechProjectCustomWords"]);
+  const restored = applyServerSettingsPatch(settings, {
+    projectSettingsOverrides: { [projectId]: cleared },
+  });
+  expect(resolveProjectSettings(restored, projectId).settings.speechProjectCustomWords).toEqual([]);
 });

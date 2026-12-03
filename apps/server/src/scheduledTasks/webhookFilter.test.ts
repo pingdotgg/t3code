@@ -16,6 +16,28 @@ const issueComment: WebhookRequest = {
 };
 
 describe("findFailedWebhookFilter", () => {
+  it("matches exists on wildcard object values", () => {
+    assert.isNull(
+      findFailedWebhookFilter([{ path: "body.issue.labels[]", op: "exists" }], issueComment),
+    );
+    assert.isNull(
+      findFailedWebhookFilter([{ path: "body.issues[].labels", op: "exists" }], {
+        ...issueComment,
+        bodyText: JSON.stringify({ issues: [{ labels: [] }] }),
+      }),
+    );
+  });
+
+  it("rejects exists when wildcard values are all null or missing", () => {
+    assert.deepEqual(
+      findFailedWebhookFilter([{ path: "body.issues[].labels", op: "exists" }], {
+        ...issueComment,
+        bodyText: JSON.stringify({ issues: [{ labels: null }, {}] }),
+      }),
+      { index: 0, path: "body.issues[].labels" },
+    );
+  });
+
   it("matches a wildcard path when any element matches", () => {
     assert.isNull(
       findFailedWebhookFilter(
@@ -67,6 +89,12 @@ describe("findFailedWebhookFilter", () => {
         issueComment,
       ),
     );
+    assert.isNull(
+      findFailedWebhookFilter(
+        [{ path: "body.issue.assignees[].login", op: "notEquals", value: "anyone" }],
+        { ...issueComment, bodyText: JSON.stringify({ issue: { assignees: null } }) },
+      ),
+    );
     assert.deepEqual(
       findFailedWebhookFilter([{ path: "body.issue.number[].x", op: "exists" }], issueComment),
       { index: 0, path: "body.issue.number[].x" },
@@ -90,6 +118,29 @@ describe("findFailedWebhookFilter", () => {
         issueComment,
       ),
       { index: 0, path: "body.issue.labels" },
+    );
+  });
+
+  it("treats [] inside a property name as literal text, not a wildcard", () => {
+    const request: WebhookRequest = {
+      ...issueComment,
+      bodyText: JSON.stringify({ "marker[]suffix": { labels: ["bug"] } }),
+    };
+    assert.deepEqual(
+      findFailedWebhookFilter(
+        [{ path: "body.marker[]suffix.labels", op: "equals", value: "bug" }],
+        request,
+      ),
+      { index: 0, path: "body.marker[]suffix.labels" },
+    );
+    assert.isNull(
+      findFailedWebhookFilter([{ path: "body.marker[]suffix.labels", op: "exists" }], request),
+    );
+    assert.isNull(
+      findFailedWebhookFilter(
+        [{ path: "body.marker[]suffix.labels[]", op: "equals", value: "bug" }],
+        request,
+      ),
     );
   });
 });

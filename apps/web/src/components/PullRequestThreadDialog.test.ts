@@ -37,6 +37,18 @@ vi.mock("react", async (importOriginal) => ({
   useRef: (current: unknown) => ({ current }),
   useEffect: () => {},
 }));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  // GT's testing entry renders the English source with no provider and no React.
+  const sourceGT = await (await import("gt-react/testing")).getGT();
+  return {
+    ...gt,
+    useGT: () => sourceGT,
+    useMessages: () => gt.mFallback,
+    T: ({ children }: { children: ReactNode }) => children,
+    Var: ({ children }: { children: ReactNode }) => children,
+  };
+});
 vi.mock("@tanstack/react-pacer", () => ({
   useDebouncedValue: (value: unknown) => [value, { state: { isPending: false } }],
 }));
@@ -50,13 +62,13 @@ vi.mock("~/state/session", () => ({
       ? state.canOperate
       : scope === AuthSourceControlWriteScope && state.canWriteSourceControl,
 }));
-vi.mock("~/lib/sourceControlActions", async () => {
+vi.mock("~/state/sourceControlActions", async () => {
   const { usePreparePullRequestThreadAction } = await vi.importActual<
     typeof import("~/state/sourceControlActions")
   >("~/state/sourceControlActions");
   return {
     readCachedPullRequestResolution: () => null,
-    usePullRequestResolution: () => ({
+    usePullRequestResolutionState: () => ({
       data: { pullRequest: { number: 123, title: "Pull request", state: "open" } },
     }),
     usePreparePullRequestThreadAction,

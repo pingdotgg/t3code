@@ -7,10 +7,16 @@ import {
   buildProviderOptionSelectionsFromDescriptors,
   createModelCapabilities,
   createModelSelection,
+  draftModelPickMatchesThread,
+  DEFAULT_VARIANT_CHOICE_ID,
   getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
+  getModelSelectionStringOptionValue,
   readCustomModelEntries,
   modelSelectionsEqual,
+  pickModelSelection,
+  withImplicitFastModeDefault,
 } from "./model.ts";
 
 const codexCaps: ModelCapabilities = createModelCapabilities({
@@ -33,33 +39,6 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
   ],
 });
 
-const claudeCaps: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [
-    {
-      id: "effort",
-      label: "Reasoning",
-      type: "select",
-      options: [
-        { id: "medium", label: "Medium" },
-        { id: "high", label: "High", isDefault: true },
-        { id: "ultrathink", label: "Ultrathink" },
-      ],
-      currentValue: "high",
-      promptInjectedValues: ["ultrathink"],
-    },
-    {
-      id: "contextWindow",
-      label: "Context Window",
-      type: "select",
-      options: [
-        { id: "200k", label: "200k" },
-        { id: "1m", label: "1M", isDefault: true },
-      ],
-      currentValue: "1m",
-    },
-  ],
-});
-
 describe("descriptor helpers", () => {
   it("builds dispatch options only from explicit selections", () => {
     const descriptors = getProviderOptionDescriptors({
@@ -75,6 +54,32 @@ describe("descriptor helpers", () => {
         { id: "fastMode", value: true },
       ]),
     ).toEqual([{ id: "fastMode", value: true }]);
+  });
+
+  it("dispatches an old Ultracode effort as Extra High with the Ultracode toggle", () => {
+    const legacy = [{ id: "effort", value: "ultracode" }];
+    const descriptors = getProviderOptionDescriptors({
+      caps: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "effort",
+            label: "Reasoning",
+            type: "select",
+            options: [
+              { id: "high", label: "High", isDefault: true },
+              { id: "xhigh", label: "Extra High" },
+            ],
+          },
+          { id: "ultracode", label: "Ultracode", type: "boolean" },
+        ],
+      }),
+      selections: legacy,
+    });
+
+    expect(buildExplicitProviderOptionSelectionsFromDescriptors(descriptors, legacy)).toEqual([
+      { id: "effort", value: "xhigh" },
+      { id: "ultracode", value: true },
+    ]);
   });
 
   it("compares complete model selections independent of option ordering", () => {
@@ -98,6 +103,71 @@ describe("descriptor helpers", () => {
       }),
     ).toBe(false);
     expect(modelSelectionsEqual(left, { ...reordered, model: "gpt-5.5" })).toBe(false);
+  });
+
+  it("treats reordered repeated option ids as a change when the first value differs", () => {
+    const left = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "low" },
+      { id: "reasoningEffort", value: "high" },
+    ]);
+    const right = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.6", [
+      { id: "reasoningEffort", value: "high" },
+      { id: "reasoningEffort", value: "low" },
+    ]);
+
+    expect(getModelSelectionStringOptionValue(left, "reasoningEffort")).toBe("low");
+    expect(getModelSelectionStringOptionValue(right, "reasoningEffort")).toBe("high");
+    expect(modelSelectionsEqual(left, right)).toBe(false);
+  });
+
+  it("ignores order between distinct option ids that collate equally", () => {
+    const composed = { id: "caf\u00e9", value: "a" };
+    const decomposed = { id: "cafe\u0301", value: "b" };
+    const codex = ProviderInstanceId.make("codex");
+
+    expect(
+      modelSelectionsEqual(
+        createModelSelection(codex, "gpt-5.6", [composed, decomposed]),
+        createModelSelection(codex, "gpt-5.6", [decomposed, composed]),
+      ),
+    ).toBe(true);
+  });
+
+  it("does not match a draft fast pick against a thread whose first fastMode is off", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const thread = createModelSelection(codex, "gpt-5.6", [
+      { id: "fastMode", value: false },
+      { id: "fastMode", value: true },
+    ]);
+
+    expect(
+      draftModelPickMatchesThread(
+        createModelSelection(codex, "gpt-5.6", [{ id: "fastMode", value: true }]),
+        thread,
+      ),
+    ).toBe(false);
+    expect(draftModelPickMatchesThread(createModelSelection(codex, "gpt-5.6"), thread)).toBe(true);
+  });
+
+  it("keeps the options when the current model is picked again", () => {
+    const codex = ProviderInstanceId.make("codex");
+    const current = createModelSelection(codex, "gpt-5.4", [
+      { id: "reasoningEffort", value: "high" },
+    ]);
+
+    expect(pickModelSelection(current, codex, "gpt-5.4")).toBe(current);
+    expect(pickModelSelection(current, codex, "gpt-5.5")).toEqual({
+      instanceId: "codex",
+      model: "gpt-5.5",
+    });
+    expect(pickModelSelection(current, ProviderInstanceId.make("codex_work"), "gpt-5.4")).toEqual({
+      instanceId: "codex_work",
+      model: "gpt-5.4",
+    });
+    expect(pickModelSelection(null, codex, "gpt-5.4")).toEqual({
+      instanceId: "codex",
+      model: "gpt-5.4",
+    });
   });
 });
 
@@ -220,11 +290,43 @@ describe("provider-reported option display", () => {
     ).toBe("Unknown");
   });
 
+  it("shows the catalog's Default choice while no variant is chosen", () => {
+    const withDefault = {
+      ...descriptor,
+      options: [{ id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" }, ...descriptor.options],
+      currentValue: DEFAULT_VARIANT_CHOICE_ID,
+    };
+    expect(getProviderOptionCurrentValue(withDefault, selection)).toBe(DEFAULT_VARIANT_CHOICE_ID);
+    expect(getProviderOptionCurrentLabel(withDefault, selection)).toBe("Default");
+    expect(
+      getProviderOptionCurrentLabel(withDefault, selection, {
+        ...reported,
+        options: [{ id: "variant", value: "thinking" }],
+      }),
+    ).toBe("Thinking");
+  });
+
   it.each([
     { ...selection, model: "other" },
     { ...selection, instanceId: ProviderInstanceId.make("other") },
     { ...selection, options: [{ id: "variant", value: "none" }] },
   ])("ignores reports after changing the model, instance, or option: %j", (selected) => {
     expect(getProviderOptionCurrentLabel(descriptor, selected, reported)).toBe("Unknown");
+  });
+});
+
+describe("withImplicitFastModeDefault", () => {
+  // regression: #2981 a remembered Fast mode choice must survive the implicit default on new chats
+  it("injects fastMode false only when the model exposes fastMode and no selection exists", () => {
+    const caps = createModelCapabilities({
+      optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean", currentValue: true }],
+    });
+
+    expect(withImplicitFastModeDefault(caps, undefined)).toEqual([
+      { id: "fastMode", value: false },
+    ]);
+    expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
+      { id: "fastMode", value: true },
+    ]);
   });
 });

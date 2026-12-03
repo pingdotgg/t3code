@@ -336,6 +336,89 @@ describe("toStack", () => {
 });
 
 describe("toDiff", () => {
+  it.each(["+", "-", " "])("marks unterminated ordinary %j lines", (origin) => {
+    const { patch } = GitCafePullRequestJson.toDiff(
+      decodeDiff({
+        items: [
+          {
+            path: "file.ts",
+            status: "modified",
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: origin === "+" ? 0 : 1,
+                newStart: 1,
+                newLines: origin === "-" ? 0 : 1,
+                lines: [{ origin, content: "value" }],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.isTrue(patch.endsWith(`${origin}value\n\\ No newline at end of file\n`));
+  });
+
+  it.each([
+    ["+", ">"],
+    ["-", "<"],
+    [" ", "="],
+  ])("emits one marker for an explicit %s/%s EOF pair", (origin, marker) => {
+    const { patch } = GitCafePullRequestJson.toDiff(
+      decodeDiff({
+        items: [
+          {
+            path: "file.ts",
+            status: "modified",
+            hunks: [
+              {
+                oldStart: 1,
+                oldLines: origin === "+" ? 0 : 1,
+                newStart: 1,
+                newLines: origin === "-" ? 0 : 1,
+                lines: [
+                  { origin, content: "value" },
+                  { origin: marker, content: "\n" },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    assert.strictEqual(patch.split("\\ No newline at end of file").length - 1, 1);
+  });
+
+  it.each([false, true])("preserves rename metadata for changed=%s", (changed) => {
+    const { patch } = GitCafePullRequestJson.toDiff(
+      decodeDiff({
+        items: [
+          {
+            path: "after.ts",
+            oldPath: "before.ts",
+            status: "renamed",
+            hunks: changed
+              ? [
+                  {
+                    oldStart: 1,
+                    oldLines: 1,
+                    newStart: 1,
+                    newLines: 1,
+                    lines: [
+                      { origin: "-", content: "before\n" },
+                      { origin: "+", content: "after\n" },
+                    ],
+                  },
+                ]
+              : [],
+          },
+        ],
+      }),
+    );
+    assert.include(patch, changed ? "similarity index 0%\n" : "similarity index 100%\n");
+    assert.include(patch, "rename from before.ts\nrename to after.ts\n");
+  });
+
   it("converts numeric hunk coordinates into a unified patch", () => {
     const diff = decodeDiff({
       items: [
@@ -405,6 +488,22 @@ describe("toDiff", () => {
     );
     assert.include(patch, 'diff --git "a/two\\nlines\\tname.ts" "b/two\\nlines\\tname.ts"');
     assert.notInclude(patch, "two\nlines");
+  });
+
+  it("keeps a trailing space that distinguishes two file names", () => {
+    const diff = decodeDiff({
+      items: [
+        { path: "report.txt", status: "added" },
+        { path: "report.txt ", oldPath: "old\tname.txt", status: "renamed" },
+      ],
+    });
+    assert.deepStrictEqual(
+      diff.items.map((file) => file.path),
+      ["report.txt", "report.txt "],
+    );
+    const lines = GitCafePullRequestJson.toDiff(diff).patch.split("\n");
+    assert.include(lines, 'diff --git "a/old\\tname.txt" "b/report.txt "');
+    assert.include(lines, 'rename to "report.txt "');
   });
 });
 

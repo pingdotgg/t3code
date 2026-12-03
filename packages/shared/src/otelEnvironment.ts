@@ -138,12 +138,13 @@ const NOT_EXPORTED = "so the signals it configures are not exported";
 
 const endpoint = (name: string) =>
   readOrWarn(name, parseHttpUrl, `${name} is not an http or https URL, ${NOT_EXPORTED}`);
+const decodeOtlpProtocol = Schema.decodeUnknownOption(OtlpProtocol);
 
 // The specification reads enum values case-insensitively.
 const protocol = (name: string) =>
   readOrWarn(
     name,
-    (raw) => Schema.decodeUnknownOption(OtlpProtocol)(raw.toLowerCase()),
+    (raw) => decodeOtlpProtocol(raw.toLowerCase()),
     `${name} is not http/protobuf or http/json, ${NOT_EXPORTED}`,
   );
 
@@ -257,9 +258,7 @@ const sdkFlags = {
     T3CODE_FALSE,
     (value) => `T3CODE_OTEL_SDK_DISABLED=${value} is not a yes or a no and was ignored`,
   ),
-  // The specification: a boolean it defines is true "only by the
-  // case-insensitive string `true`", implementations "MUST NOT" accept other
-  // values as true, and should warn about unrecognized ones.
+  // OTEL booleans are true only for case-insensitive true; warn on unrecognized values.
   spec: flag(
     "OTEL_SDK_DISABLED",
     ["true"],
@@ -319,13 +318,44 @@ export const load: Effect.Effect<OtelEnvironment> = Config.all({
   Effect.orDie,
 );
 
+// Variables CI services set on their runners. `CI=false` or `CI=0` means not CI.
+const CI_VARIABLES = [
+  "CI",
+  "GITHUB_ACTIONS",
+  "GITLAB_CI",
+  "CIRCLECI",
+  "TRAVIS",
+  "BUILDKITE",
+  "JENKINS_URL",
+  "TEAMCITY_VERSION",
+  "TF_BUILD",
+  "BITBUCKET_BUILD_NUMBER",
+  "CODEBUILD_BUILD_ID",
+  "DRONE",
+  "APPVEYOR",
+] as const;
+
+/** CI runs are not installs, so telemetry is off there unless `T3CODE_TELEMETRY_ENABLED` says otherwise. */
+export const isCiEnvironment = (env: Readonly<Record<string, string | undefined>>) =>
+  CI_VARIABLES.some((name) => {
+    const value = env[name]?.trim().toLowerCase();
+    return value !== undefined && value !== "" && value !== "false" && value !== "0";
+  });
+
+/** The cross-tool `DO_NOT_TRACK=1` convention turns off product analytics and relay tracing. */
+export const isDoNotTrackSet = (env: Readonly<Record<string, string | undefined>>) =>
+  T3CODE_TRUE.includes(env.DO_NOT_TRACK?.trim().toLowerCase() ?? "");
+
 export const isRelayTracingEnabled = (env: Readonly<Record<string, string | undefined>>) =>
   Config.all({
     ...sdkFlags,
     telemetry: flag("T3CODE_TELEMETRY_ENABLED", T3CODE_TRUE, T3CODE_FALSE, String),
   }).pipe(
     Effect.map(
-      ({ telemetry, t3, spec }) => telemetry.value !== false && !(t3.value ?? spec.value ?? false),
+      ({ telemetry, t3, spec }) =>
+        (telemetry.value ?? !isCiEnvironment(env)) &&
+        !isDoNotTrackSet(env) &&
+        !(t3.value ?? spec.value ?? false),
     ),
     Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnvRecord(env))),
     Effect.orDie,
@@ -379,11 +409,7 @@ export const resolveSignalEndpoint = (
   });
 };
 
-/**
- * Provide this around Effect's OTLP exporters, which read
- * `OTEL_RESOURCE_ATTRIBUTES` for themselves and die when it does not decode,
- * so they see what `load` accepted instead.
- */
+/** Give OTLP exporters the accepted resource attributes so their own decoding cannot fail. */
 export const layerResourceAttributes = (attributes: Readonly<Record<string, string>>) =>
   ConfigProvider.layerAdd(
     ConfigProvider.fromEnv({

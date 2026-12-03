@@ -1,10 +1,11 @@
 import {
   isOrchestrationV2WorkActive,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+import type { ThreadStructure } from "./models.ts";
 
 export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer";
 
@@ -34,7 +35,7 @@ export interface ThreadRelationshipWalkRow {
 }
 
 export function resolveMergeBackTargetThreadId(
-  projection: Pick<OrchestrationV2ThreadProjection, "thread"> | null,
+  projection: Pick<ThreadStructure, "thread"> | null,
 ): ThreadId | null {
   if (projection?.thread.lineage.relationshipToParent !== "fork") return null;
   return projection.thread.forkedFrom?.type === "run"
@@ -46,9 +47,40 @@ function edgeKey(edge: ThreadRelationshipEdge): string {
   return `${edge.sourceThreadId}\u001f${edge.targetThreadId}\u001f${edge.kind}`;
 }
 
+export function selectLatestSubagentsByChildThread<
+  Subagent extends {
+    readonly childThreadId: ThreadId | null;
+    readonly status: Parameters<typeof isOrchestrationV2WorkActive>[0];
+    readonly startedAt: DateTime.Utc | null;
+    readonly updatedAt: DateTime.Utc;
+  },
+>(subagents: ReadonlyArray<Subagent>): Map<ThreadId, Subagent> {
+  // A queued follow-up is stamped startedAt while still pending; only its status says it waits.
+  const isRunning = (subagent: Subagent) =>
+    subagent.status !== "pending" && isOrchestrationV2WorkActive(subagent.status);
+  const orderMs = (subagent: Subagent) =>
+    DateTime.toEpochMillis(subagent.startedAt ?? subagent.updatedAt);
+  const latestByChildId = new Map<ThreadId, Subagent>();
+  for (const subagent of subagents) {
+    if (subagent.childThreadId === null) continue;
+    const previous = latestByChildId.get(subagent.childThreadId);
+    if (previous === undefined) {
+      latestByChildId.set(subagent.childThreadId, subagent);
+      continue;
+    }
+    const previousRunning = isRunning(previous);
+    const nextRunning = isRunning(subagent);
+    if (previousRunning && !nextRunning) continue;
+    if ((!previousRunning && nextRunning) || orderMs(subagent) >= orderMs(previous)) {
+      latestByChildId.set(subagent.childThreadId, subagent);
+    }
+  }
+  return latestByChildId;
+}
+
 export function deriveThreadRelationshipGraph(input: {
   readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
-  readonly projection: OrchestrationV2ThreadProjection | null;
+  readonly projection: ThreadStructure | null;
 }): ThreadRelationshipGraph {
   const threadsById = new Map<ThreadId, OrchestrationV2ThreadShell>();
   for (const thread of input.threads) {
@@ -80,7 +112,12 @@ export function deriveThreadRelationshipGraph(input: {
     );
   };
 
-  for (const thread of threads) {
+  const selectedThread = input.projection?.thread;
+  const lineageThreads =
+    selectedThread !== undefined && !threadsById.has(selectedThread.id)
+      ? [...threads, { ...selectedThread, activityRunStatus: null, status: null }]
+      : threads;
+  for (const thread of lineageThreads) {
     const parentThreadId =
       thread.forkedFrom?.type === "run"
         ? thread.forkedFrom.threadId
@@ -96,12 +133,12 @@ export function deriveThreadRelationshipGraph(input: {
 
   if (input.projection !== null) {
     const ownerThreadId = input.projection.thread.id;
-    for (const subagent of input.projection.subagents) {
-      if (subagent.childThreadId === null) continue;
-      const child = threadsById.get(subagent.childThreadId);
+    const latestByChildId = selectLatestSubagentsByChildThread(input.projection.subagents);
+    for (const [childThreadId, subagent] of latestByChildId) {
+      const child = threadsById.get(childThreadId);
       addEdge({
         sourceThreadId: ownerThreadId,
-        targetThreadId: subagent.childThreadId,
+        targetThreadId: childThreadId,
         kind: "subagent",
         status:
           child?.activityRunStatus ??
@@ -122,49 +159,6 @@ export function deriveThreadRelationshipGraph(input: {
   }
 
   return { nodes, edges: [...edgesByKey.values()] };
-}
-
-export function relatedThreadIds(
-  graph: ThreadRelationshipGraph,
-  threadId: ThreadId,
-): ReadonlyArray<ThreadId> {
-  const ids = new Set<ThreadId>();
-  for (const edge of graph.edges) {
-    if (edge.sourceThreadId === threadId) ids.add(edge.targetThreadId);
-    if (edge.targetThreadId === threadId) ids.add(edge.sourceThreadId);
-  }
-  return [...ids];
-}
-
-export function walkThreadRelationships(
-  graph: ThreadRelationshipGraph,
-  threadId: ThreadId,
-): ReadonlyArray<ThreadRelationshipWalkRow> {
-  const visited = new Set<ThreadId>([threadId]);
-  const pending: Array<{ readonly threadId: ThreadId; readonly depth: number }> = [
-    { threadId, depth: 0 },
-  ];
-  const rows: ThreadRelationshipWalkRow[] = [];
-
-  for (let index = 0; index < pending.length; index += 1) {
-    const current = pending[index];
-    if (current === undefined) continue;
-    for (const edge of graph.edges) {
-      const relatedId =
-        edge.sourceThreadId === current.threadId
-          ? edge.targetThreadId
-          : edge.targetThreadId === current.threadId
-            ? edge.sourceThreadId
-            : null;
-      if (relatedId === null || visited.has(relatedId)) continue;
-      visited.add(relatedId);
-      const depth = current.depth + 1;
-      rows.push({ threadId: relatedId, fromThreadId: current.threadId, depth, edge });
-      pending.push({ threadId: relatedId, depth });
-    }
-  }
-
-  return rows;
 }
 
 export function immediateThreadRelationships(
@@ -215,11 +209,8 @@ function threadCreatedAtMillis(node: ThreadRelationshipNode | undefined): number
 }
 
 /**
- * Web-specific by design: the panel pins the parent row first and a distinct
- * merge-back target second so their actions stay where the user expects, and
- * only then falls back to newest-created-first. Mobile does not share that
- * exception, so this is not the canonical relationship order and should not be
- * reused as one.
+ * Web pins the parent and distinct merge-back target before newest-created-first ordering.
+ * Mobile does not share this exception; do not reuse it as the canonical relationship order.
  */
 export function orderWebThreadLineageRows(input: {
   readonly graph: ThreadRelationshipGraph;

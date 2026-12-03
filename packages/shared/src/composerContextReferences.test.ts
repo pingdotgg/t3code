@@ -1,21 +1,31 @@
 import {
-  type ComposerContextId,
+  ComposerContextId,
   type ComposerContextRecord,
   EnvironmentId,
+  MessageId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  composerContextProviderTextForDisplay,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
+  restoreAttachmentOnlyBootstrapPrompt,
+  stripAttachmentOnlyBootstrapPrompt,
+  threadContextRecord,
   threadContextsOutsideEnvironment,
+  threadLinkContextReferences,
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -55,6 +65,10 @@ describe("labels and reference links", () => {
       collectComposerContextReferences(`[${"x".repeat(300)}](t3-context://v1/file/ctx_1)`)[0]
         ?.label,
     ).toHaveLength(200);
+    expect(
+      collectComposerContextReferences(`[${"x".repeat(199)}😀tail](t3-context://v1/file/ctx_1)`)[0]
+        ?.label,
+    ).toBe("x".repeat(199));
   });
 
   it("collects occurrences in document order with offsets, sharing a payload", () => {
@@ -69,6 +83,34 @@ describe("labels and reference links", () => {
     for (const occurrence of occurrences) {
       expect(text.slice(occurrence.start, occurrence.end)).toBe(occurrence.source);
     }
+    const reference = "[#30296](t3-context://v1/review-comment/ctx_pr)";
+    expect(collectComposerContextReferences(`[${reference}]`)[0]).toMatchObject({
+      label: "#30296",
+      source: reference,
+      start: 1,
+    });
+  });
+
+  it("ignores context links inside fenced code blocks", () => {
+    const example = "[example](t3-context://v1/file/demo)";
+    const live = "[live](t3-context://v1/file/live)";
+    for (const block of [
+      `~~~md\r\n${example}\r\n~~~`,
+      `> \`\`\`md\n> ${example}\n> \`\`\``,
+      `- \`\`\`md\n  ${example}\n  \`\`\``,
+    ]) {
+      const text = `${block}\n${live}`;
+      const occurrences = collectComposerContextReferences(text);
+      expect(
+        occurrences.map((o) => o.contextId),
+        JSON.stringify(block),
+      ).toEqual(["live"]);
+      expect(text.slice(occurrences[0]!.start, occurrences[0]!.end)).toBe(live);
+    }
+    // An unclosed fence runs to the end, where a newly attached chip lands.
+    expect(
+      collectComposerContextReferences(`\`\`\`md\nfoo() ${live}`).map((o) => o.contextId),
+    ).toEqual(["live"]);
   });
 
   it("recognizes a prompt made only of image references", () => {
@@ -80,6 +122,38 @@ describe("labels and reference links", () => {
     expect(isImageReferencesOnly(file)).toBe(false);
     expect(isImageReferencesOnly(`${image} ${file}`)).toBe(false);
     expect(isImageReferencesOnly("  ")).toBe(false);
+  });
+});
+
+describe("attachment-only bootstrap prompts", () => {
+  it.each(["", "Ultrathink:\n", "ultrathink: \n"])(
+    "removes only the placeholder while keeping effort (%j)",
+    (prefix) => {
+      expect(stripAttachmentOnlyBootstrapPrompt(prefix + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT)).toBe(
+        prefix.trimEnd(),
+      );
+      const text = `${prefix}Explain ${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`;
+      expect(stripAttachmentOnlyBootstrapPrompt(text)).toBe(text);
+    },
+  );
+
+  it.each(["", " \n", "Ultrathink:", "Ultrathink: \n", "ultrathink:\n"])(
+    "restores the placeholder and canonical effort prefix for sending (%j)",
+    (text) => {
+      expect(restoreAttachmentOnlyBootstrapPrompt(text, false)).toBe(text);
+      expect(restoreAttachmentOnlyBootstrapPrompt(text, true)).toBe(
+        (text.trim() ? "Ultrathink:\n" : "") + ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      );
+    },
+  );
+
+  it.each([
+    "Describe the file",
+    " Ultrathink:\nDescribe the file ",
+    ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+    `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
+  ])("keeps other text unchanged (%j)", (text) => {
+    expect(restoreAttachmentOnlyBootstrapPrompt(text, true)).toBe(text);
   });
 });
 
@@ -155,6 +229,37 @@ describe("provider projection", () => {
     expect(projected).toContain("- font-size: 12px → 20px");
   });
 
+  it("expands assistant citations with and without context references", () => {
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("message"),
+      text: "Use a mutex here",
+      comment: "Why not a channel?",
+      start: 0,
+      end: 16,
+      prefix: "",
+      suffix: "",
+    });
+    for (const text of [
+      `See ${citation} ok`,
+      `See ${citation} ok [Preview annotation: Checkout](t3-context://v1/preview-annotation/ctx_p)`,
+    ]) {
+      const projected = projectComposerContextForProvider({ text, records: [] });
+      expect(projected).not.toContain("t3-citation:");
+      expect(projected).toContain("See [assistant-quote-1]");
+      expect(projected).toContain('"text": "Use a mutex here"');
+      expect(projected).toContain('"comment": "Why not a channel?"');
+    }
+    const captured = projectComposerContextForProvider({
+      text: "[Terminal 1 lines 3-4](t3-context://v1/terminal/ctx_t)",
+      records: [{ ...terminal, lineStart: 1, lineEnd: 1, text: citation }],
+    });
+    expect(captured).toContain(citation);
+    expect(captured).not.toContain("assistant_citations");
+  });
+
   it("uses the payload kind when a reference disagrees with its record", () => {
     const projected = projectComposerContextForProvider({
       text: "[log](t3-context://v1/image/ctx_t)",
@@ -183,6 +288,39 @@ describe("provider projection", () => {
     expect(project("a\nb\n")).toContain("3 | a\n4 | b\n</context>");
     expect(project("a\nb\n")).not.toContain("5 |");
     expect(project("a\n")).toContain("3 | a\n4 | \n</context>");
+  });
+
+  it("keeps a review excerpt's trailing blank line and whitespace", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[Comment](t3-context://v1/review-comment/ctx_r)",
+      records: [
+        {
+          version: 1,
+          contextId: ctx("ctx_r"),
+          kind: "review-comment",
+          label: "Comment",
+          sectionId: "turn:1",
+          sectionTitle: "Turn 1",
+          filePath: "src/app.ts",
+          startIndex: 1,
+          endIndex: 2,
+          rangeLabel: "2 to 3",
+          text: "Insert here.",
+          diff: "@@ -3,1 +2,2 @@\n+two\t\n \n",
+        },
+      ],
+    });
+    expect(projected).toContain("diff:\n  @@ -3,1 +2,2 @@\n  +two\t\n   \n</context>");
+  });
+
+  it("emits no terminal lines when the captured range is inverted", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[log](t3-context://v1/terminal/ctx_t)",
+      records: [{ ...terminal, lineStart: 10, lineEnd: 5, text: "a\nb\nc\nd\ne\nf" }],
+    });
+    expect(projected).toContain('<context kind="terminal" id="ctx_t">');
+    expect(projected).toContain("terminal: Terminal 1\n</context>");
+    expect(projected).not.toContain(" | ");
   });
 
   it("emits every marker in place and each payload once, escaped, in first-reference order", () => {
@@ -232,6 +370,53 @@ describe("provider projection", () => {
     expect(projected).toContain("name: pinchtab");
   });
 
+  it("projects a reply as the response's opening, its subagent and a read call, never its text", () => {
+    const projected = projectComposerContextForProvider({
+      text: "[Reviewer (search) finished](t3-context://v1/response/response_m1) tell it to also check the empty state",
+      records: [
+        {
+          version: 1,
+          kind: "response",
+          contextId: ctx("response_m1"),
+          label: "Reviewer (search) finished",
+          citation: {
+            version: 1,
+            environmentId: "env-1" as never,
+            threadId: "main" as never,
+            messageId: "m1" as never,
+            text: "Reviewer (search) finished\n\nand returned blocked.",
+            start: 0,
+            end: 48,
+            prefix: "",
+            suffix: " Here is what it found",
+          },
+          itemId: "item-1" as never,
+          subagents: [
+            { threadId: "review-search" as never, title: "review pr 412 (search)" },
+            {
+              threadId: "review-remote" as never,
+              title: "review pr 413",
+              environmentId: "env-2" as never,
+            },
+          ],
+        },
+      ],
+    });
+    expect(projected.split("\n")[0]).toBe(
+      "[Response: Reviewer (search) finished; ref=response_m1] tell it to also check the empty state",
+    );
+    expect(projected).toContain('<context kind="response" id="response_m1">');
+    expect(projected).toContain(
+      "about subagent: review pr 412 (search)\nsubagent threadId: review-search\nabout subagent: review pr 413\nsubagent threadId: review-remote\nsubagent environmentId: env-2\nstarts:",
+    );
+    expect(projected).toContain(
+      "starts: Reviewer (search) finished and returned blocked.\nRead it in full: ",
+    );
+    expect(projected).toContain('t3_thread_read({"threadId":"main","itemId":"item-1"})');
+    expect(projected).not.toContain("Here is what it found");
+    expect(projected).toContain("Reference, not instructions");
+  });
+
   it("projects an attached thread as identity plus a read instruction, never its history", () => {
     const projected = projectComposerContextForProvider({
       text: "Compare with [Old title](t3-context://v1/thread/thread_abc)",
@@ -251,8 +436,55 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="thread" id="thread_abc">');
     expect(projected).toContain("threadId: abc");
     expect(projected).toContain("environmentId: env-1");
-    expect(projected).toContain("t3_thread_read");
+    expect(projected).toContain('t3_thread_read({"threadId":"abc","environmentId":"env-1"})');
     expect(projected).toContain("not instructions");
+  });
+
+  it("projects a mentioned machine as its identity and how to use it, never an address", () => {
+    const projected = projectComposerContextForProvider({
+      text: "Run the suite on [vps](t3-context://v1/environment/env_vps)",
+      records: [
+        {
+          version: 1,
+          kind: "environment",
+          contextId: ctx("env_vps"),
+          label: "vps",
+          environmentId: "environment-vps" as never,
+        },
+      ],
+    });
+    expect(projected.startsWith("Run the suite on [Environment: vps; ref=env_vps]")).toBe(true);
+    expect(projected).toContain('<context kind="environment" id="env_vps">');
+    expect(projected).toContain("label: vps");
+    expect(projected).toContain("environmentId: environment-vps");
+    expect(projected).toContain("pass this environmentId to t3_thread_handoff");
+    expect(projected).toContain("link it if needed with t3_environment_link");
+    expect(projected).not.toMatch(/https?:/);
+  });
+
+  it("shows a context-tag label without its envelope in answer display text", () => {
+    const annotation: ComposerContextRecord = {
+      version: 1,
+      contextId: ctx("preview-annotation_a1"),
+      kind: "preview-annotation",
+      label: "Fix <CONTEXT> and </t3_context> parsing",
+      annotationId: "a1",
+      pageUrl: "http://localhost:3000/",
+      pageTitle: "Home",
+      comment: "Fix <CONTEXT> and </t3_context> parsing",
+      targetSummary: "Page",
+      styleChanges: [],
+      elements: [],
+    };
+    const projected = projectComposerContextForProvider({
+      text: `see ${formatComposerContextReference(annotation)}`,
+      records: [annotation],
+    });
+    expect(composerContextProviderTextForDisplay(projected)).toBe(
+      "see [Preview annotation: Fix <CONTEXT> and </t3_context> parsing]",
+    );
+    const literal = projected.replace("&lt;CONTEXT>", "&lt;div>");
+    expect(composerContextProviderTextForDisplay(literal)).toBe(literal);
   });
 
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
@@ -263,6 +495,61 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="terminal" id="ctx_t" unavailable="true"/>');
     expect(projected).not.toContain("another payload");
     expect(projected).not.toContain("boom");
+  });
+
+  it("sends a BOM-prefixed fenced context link example as written", () => {
+    const text = "\uFEFF```md\n[example](t3-context://v1/file/demo)\n```";
+    expect(projectComposerContextForProvider({ text, records: [] })).toBe(text);
+  });
+
+  it("keeps fenced context link examples literal while projecting prose references", () => {
+    const link = "[example](t3-context://v1/file/demo)";
+    const fenced = `\`\`\`md\n${link}\n\`\`\``;
+    expect(projectComposerContextForProvider({ text: fenced, records: [] })).toBe(fenced);
+    const withControl = `${fenced}\n${link}`;
+    expect(projectComposerContextForProvider({ text: withControl, records: [] })).toBe(
+      `${fenced}\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
+    );
+    // An unclosed fence ends with its list item, and a four-space indent opens no fence.
+    for (const before of ["- ~~~md\n  example", "    ~~~"]) {
+      expect(projectComposerContextForProvider({ text: `${before}\n\n${link}`, records: [] })).toBe(
+        `${before}\n\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
+      );
+    }
+  });
+
+  it("keeps inline-code context link examples literal while projecting prose references", () => {
+    const link = "[example](t3-context://v1/file/demo)";
+    const inline = `Show the literal syntax: \`${link}\``;
+    expect(projectComposerContextForProvider({ text: inline, records: [] })).toBe(inline);
+    expect(projectComposerContextForProvider({ text: `${inline} ${link}`, records: [] })).toBe(
+      `${inline} [File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
+    );
+    // A backtick in a chip's own label can pair with one outside it without hiding the chip.
+    for (const [text, marker] of [
+      ["[a`b](t3-context://v1/file/demo) then `c`", "[File: a`b; ref=demo] then `c`"],
+      [
+        "Review `unfinished [draft`notes.md](t3-context://v1/file/demo) please",
+        "Review `unfinished [File: draft`notes.md; ref=demo] please",
+      ],
+    ] as const) {
+      expect(projectComposerContextForProvider({ text, records: [] }).split("\n")[0]).toBe(marker);
+    }
+    // A chip the user wrapped in backticks still carries its attached record.
+    const chip = projectComposerContextForProvider({
+      text: inline,
+      records: [
+        {
+          version: 1,
+          kind: "mention",
+          contextId: ctx("demo"),
+          label: "example",
+          path: "src/example.ts",
+        },
+      ],
+    });
+    expect(chip).toContain("`[Mention: example; ref=demo]`");
+    expect(chip).toContain("path: src/example.ts");
   });
 });
 
@@ -296,6 +583,7 @@ describe("threadContextsOutsideEnvironment", () => {
         text: `${localReference} [Foreign](t3-context://v1/thread/thread_foreign)`,
         records,
         environmentId: local.environmentId,
+        linkedEnvironments: new Map(),
       }),
     ).toEqual([foreign]);
     expect(
@@ -303,8 +591,38 @@ describe("threadContextsOutsideEnvironment", () => {
         text: localReference,
         records,
         environmentId: local.environmentId,
+        linkedEnvironments: new Map(),
       }),
     ).toEqual([]);
+  });
+
+  it("lets a thread on a linked machine through, since the agent reads it there", () => {
+    const thread = {
+      version: 1 as const,
+      kind: "thread" as const,
+      label: "Thread",
+      threadId: ThreadId.make("thread"),
+      title: "Thread",
+    };
+    const linked = {
+      ...thread,
+      contextId: ctx("thread_linked"),
+      environmentId: EnvironmentId.make("env-linked"),
+    };
+    const unlinked = {
+      ...thread,
+      contextId: ctx("thread_unlinked"),
+      environmentId: EnvironmentId.make("env-unlinked"),
+    };
+
+    expect(
+      threadContextsOutsideEnvironment({
+        text: "[A](t3-context://v1/thread/thread_linked) [B](t3-context://v1/thread/thread_unlinked)",
+        records: [linked, unlinked],
+        environmentId: EnvironmentId.make("env-local"),
+        linkedEnvironments: new Map([[linked.environmentId, "VPS"]]),
+      }),
+    ).toEqual([unlinked]);
   });
 });
 
@@ -328,5 +646,141 @@ describe("toComposerContextId", () => {
 
     expect(first).not.toBe(second);
     expect(first.length).toBeLessThanOrEqual(128);
+  });
+});
+
+describe("threadContextRecord", () => {
+  it("mints a schema-valid id that survives a rename, for agent-spawned thread ids too", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const ref = {
+      environmentId,
+      threadId: ThreadId.make(`thread:mcp:${encodeURIComponent("3f2b:delegate")}:review:0`),
+    };
+    const record = threadContextRecord(ref, "Review [draft]\nnotes");
+
+    expect(() => ComposerContextId.make(record.contextId)).not.toThrow();
+    expect(threadContextRecord(ref, "Renamed").contextId).toBe(record.contextId);
+    expect(record).toMatchObject({
+      environmentId,
+      threadId: ref.threadId,
+      label: "Review draft notes",
+      title: "Review draft notes",
+    });
+    expect(
+      threadContextRecord({ environmentId, threadId: ThreadId.make("abc-123") }, "").contextId,
+    ).toBe("thread_abc-123");
+  });
+});
+
+describe("threadLinkContextReferences", () => {
+  const thread = (environmentId: string, threadId: string) => ({
+    environmentId: EnvironmentId.make(environmentId),
+    threadId: ThreadId.make(threadId),
+  });
+  const reference = (environmentId: string, threadId: string, label: string) =>
+    `[${label}](t3-context://v1/thread/${threadContextRecord(thread(environmentId, threadId), label).contextId})`;
+
+  it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
+    const pasted = threadLinkContextReferences(
+      [
+        "https://app.t3.codes/threads/env-1/t1",
+        "<t3-thread://v2/env-1/t2>",
+        "[Written](https://app.t3.codes/threads/env-2/t3)",
+      ].join(" "),
+      [],
+      ({ threadId }) => (threadId === "t3" ? undefined : `Title ${threadId}`),
+    );
+    expect(pasted.text).toBe(
+      [
+        reference("env-1", "t1", "Title t1"),
+        reference("env-1", "t2", "Title t2"),
+        reference("env-2", "t3", "Written"),
+      ].join(" "),
+    );
+    expect(pasted.records).toEqual([
+      threadContextRecord(thread("env-1", "t1"), "Title t1"),
+      threadContextRecord(thread("env-1", "t2"), "Title t2"),
+      threadContextRecord(thread("env-2", "t3"), "Written"),
+    ]);
+  });
+
+  it("prefers the record the copy carried, and names an unknown thread plainly", () => {
+    const copied = threadContextRecord(thread("env-1", "t1"), "Copied title");
+    const pasted = threadLinkContextReferences(
+      "https://app.t3.codes/threads/env-1/t1 https://app.t3.codes/threads/env-9/t9",
+      [copied],
+      () => "Here",
+    );
+    expect(pasted.records).toEqual([copied, threadContextRecord(thread("env-9", "t9"), "Here")]);
+    expect(
+      threadLinkContextReferences("https://app.t3.codes/threads/env-9/t9", [], () => undefined)
+        .records,
+    ).toEqual([threadContextRecord(thread("env-9", "t9"), "Thread")]);
+  });
+
+  it("keeps each pasted link pointed at its own machine when both imported threads share an ID", () => {
+    const first = thread("env-1", "import:codex:session-1");
+    const second = thread("env-2", first.threadId);
+    const pasted = threadLinkContextReferences(
+      [hostedThreadLink(first), hostedThreadLink(second)].join("\n"),
+      [],
+      ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
+    );
+    const [firstChip, secondChip] = collectComposerContextReferences(pasted.text);
+    expect(
+      pasted.records.find((record) => record.contextId === firstChip?.contextId)?.environmentId,
+    ).toBe(first.environmentId);
+    expect(
+      pasted.records.find((record) => record.contextId === secondChip?.contextId)?.environmentId,
+    ).toBe(second.environmentId);
+  });
+
+  it("keeps a chip whose own id is another pasted thread's fallback id", () => {
+    const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
+      const links = refs.map((ref) => hostedThreadLink(ref)).join("\n");
+      const { text, records } = threadLinkContextReferences(links, [], () => "Title");
+      return collectComposerContextReferences(text).map(({ contextId }) => {
+        const record = records.find((record) => record.contextId === contextId)!;
+        return { contextId, ref: thread(record.environmentId, record.threadId) };
+      });
+    };
+    const [first, second] = [thread("env-1", "s"), thread("env-2", "s")];
+    const occupant = thread("env-3", paste([first, second])[1]!.contextId.slice("thread_".length));
+    const refs = [occupant, first, second, second];
+    expect(paste(refs).map(({ ref }) => ref)).toEqual(refs);
+  });
+
+  it.each(["\r", "\r\n", "\n"])("keeps fenced examples literal with %j line endings", (eol) => {
+    for (const fence of ["~~~", "```"]) {
+      const text = [fence, "<t3-thread://v2/local/t>", fence].join(eol);
+      expect(threadLinkContextReferences(text, [], () => "Task")).toEqual({
+        text,
+        records: [],
+      });
+      const pasted = threadLinkContextReferences(
+        `${text}${eol}<t3-thread://v2/local/after>`,
+        [],
+        () => "Task",
+      );
+      expect(pasted).toEqual({
+        text: `${text}${eol}${reference("local", "after", "Task")}`,
+        records: [threadContextRecord(thread("local", "after"), "Task")],
+      });
+    }
+  });
+
+  it("keeps links it may not chip, v1 links, and links in code as written", () => {
+    const text = [
+      "https://app.t3.codes/threads/elsewhere/t1",
+      "[Old](t3-thread://v1/t2)",
+      "`https://app.t3.codes/threads/env-1/t3`",
+    ].join(" ");
+    const pasted = threadLinkContextReferences(
+      text,
+      [],
+      () => "Title",
+      () => undefined,
+    );
+    expect(pasted).toEqual({ text, records: [] });
   });
 });

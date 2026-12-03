@@ -1,12 +1,18 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import { trimAsciiWhitespace, type EnvironmentId } from "@t3tools/contracts";
+import { useGT, useMessages, plural, part } from "gt-react";
 import { ChevronDownIcon, GitBranchIcon } from "lucide-react";
-import { useDeferredValue, useState } from "react";
+import { useState } from "react";
 
 import { usePaginatedBranches } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
 import { BranchPicker, BranchPickerRefItem } from "./BranchPicker";
-import { resolveBranchTriggerLabel, sanitizeNewRefName } from "./BranchToolbar.logic";
+import {
+  resolveBranchTriggerLabel,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+} from "./BranchToolbar.logic";
 import { MiddleTruncate } from "./ui/middle-truncate";
 import { Button } from "./ui/button";
 import { ComboboxTrigger } from "./ui/combobox";
@@ -30,14 +36,25 @@ export function WorktreeBaseBranchPicker({
   disabled?: boolean;
   id?: string;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const deferredQuery = useDeferredValue(query.trim());
-  const branches = usePaginatedBranches({
-    environmentId,
-    cwd,
-    query: sanitizeNewRefName(deferredQuery),
+  if (disabled && open) {
+    setOpen(false);
+    setQuery("");
+  }
+  const refreshLocalStatusForPicker = useAtomCommand(vcsEnvironment.refreshLocalStatusForPicker, {
+    reportFailure: false,
   });
+  const branches = usePaginatedBranches(
+    {
+      environmentId,
+      cwd,
+      query: sanitizeNewRefName(query),
+    },
+    messages,
+  );
   const selectedRefQuery = useEnvironmentQuery(
     cwd && value
       ? vcsEnvironment.listRefs({
@@ -49,38 +66,60 @@ export function WorktreeBaseBranchPicker({
   const selectedRef =
     branches.refs.find((branch) => branch.name === value) ??
     selectedRefQuery.data?.refs.find((branch) => branch.name === value);
-  const label = resolveBranchTriggerLabel({
-    activeWorktreePath: null,
-    effectiveEnvMode: "worktree",
-    resolvedActiveBranch: value || null,
-    resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
-    startFromOrigin,
-  });
+  const label = resolveBranchTriggerLabel(
+    {
+      activeWorktreePath: null,
+      effectiveEnvMode: "worktree",
+      resolvedActiveBranch: value || null,
+      resolvedActiveBranchIsRemote: selectedRef ? selectedRef.isRemote === true : null,
+      startFromOrigin,
+    },
+    messages,
+  );
   const branchByName = new Map(branches.refs.map((branch) => [branch.name, branch]));
   const items = [...branchByName.keys()];
+  const normalizedQuery = trimAsciiWhitespace(query).toLowerCase();
+  const filteredItems = items.filter((itemValue) =>
+    shouldIncludeBranchPickerItem({
+      itemValue,
+      normalizedQuery,
+      createBranchItemValue: null,
+      checkoutPullRequestItemValue: null,
+    }),
+  );
   const hasNextPage = branches.data?.nextCursor != null;
+  const shown = branches.refs.length;
+  const total = branches.data?.totalCount ?? 0;
   const statusText =
     branches.error ??
-    (branches.isPending && branches.data === null
-      ? "Loading refs..."
+    (branches.isLoadingFirstPage
+      ? gt`Loading refs...`
       : branches.isFetchingNextPage
-        ? "Loading more refs..."
+        ? gt`Loading more refs...`
         : hasNextPage
-          ? `Showing ${branches.refs.length} of ${branches.data?.totalCount} refs`
+          ? gt`${plural(
+              { total },
+              {
+                one: part`Showing ${{ shown }} of ${{ total }} refs`,
+                other: part`Showing ${{ shown }} of ${{ total }} refs`,
+              },
+            )}`
           : null);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
+    if (next && !open && cwd !== null) {
+      void refreshLocalStatusForPicker({ environmentId, input: { cwd } });
+    }
     if (!next) setQuery("");
   };
   return (
     <BranchPicker
       items={items}
-      filteredItems={items}
+      filteredItems={filteredItems}
       value={value || null}
       query={query}
-      resultsQuery={deferredQuery}
       onQueryChange={setQuery}
-      open={open && !disabled}
+      open={open}
       onOpenChange={handleOpenChange}
       onSelectItem={(name) => {
         onValueChange(name);
@@ -90,6 +129,7 @@ export function WorktreeBaseBranchPicker({
       isFetchingNextPage={branches.isFetchingNextPage}
       onLoadNext={branches.loadNext}
       statusText={statusText}
+      isLoadingRefs={branches.isLoadingFirstPage}
       originControl={{ checked: startFromOrigin, onCheckedChange: onStartFromOriginChange }}
       popupProps={{ align: "start", side: "bottom", className: "flex w-80 flex-col" }}
       renderItem={(name, index) => {

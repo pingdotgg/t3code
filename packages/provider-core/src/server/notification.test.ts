@@ -31,16 +31,27 @@ describe("backgroundWorkNotification", () => {
         summary: 'Subagent "Review src/math.ts" finished',
       },
     );
-    assert.equal(
+    assert.deepEqual(
       backgroundWorkNotification([
         { kind: "command", label: "npm test\nnpm run lint", outcome: "failed", exitCode: 1 },
-      ]).summary,
-      'Command "npm test" failed (exit 1)',
+      ]),
+      {
+        source: { kind: "command" },
+        outcome: "failed",
+        summary: 'Command "npm test" failed (exit 1)',
+        detail: "npm test\nnpm run lint",
+      },
     );
     assert.equal(
       backgroundWorkNotification([{ kind: "monitor", label: "Three ticks", outcome: "updated" }])
         .summary,
       'Monitor "Three ticks" reported new output',
+    );
+    assert.equal(
+      backgroundWorkNotification([
+        { kind: "command", label: `${"a".repeat(78)}😀 and more`, outcome: "completed" },
+      ]).summary,
+      `Command "${"a".repeat(78)}…" finished`,
     );
   });
 
@@ -54,6 +65,16 @@ describe("backgroundWorkNotification", () => {
       outcome: "cancelled",
       summary: 'Subagent "Agent B" and command "Sleep 60 seconds" were stopped',
     });
+    assert.deepInclude(
+      backgroundWorkNotification([
+        { kind: "command", label: "npm test", outcome: "completed", exitCode: 0 },
+        { kind: "command", label: "npm run lint", outcome: "failed", exitCode: 1 },
+      ]),
+      {
+        outcome: "failed",
+        summary: 'Command "npm test" finished (exit 0) and command "npm run lint" failed (exit 1)',
+      },
+    );
   });
 
   it("counts work it cannot list", () => {
@@ -67,6 +88,18 @@ describe("backgroundWorkNotification", () => {
       outcome: "completed",
       summary: "4 subagents finished",
     });
+    assert.deepEqual(
+      backgroundWorkNotification(
+        reports.map((report, index) =>
+          index === 0 ? { ...report, outcome: "failed" as const } : report,
+        ),
+      ),
+      {
+        source: { kind: "subagent" },
+        outcome: "failed",
+        summary: "1 subagent failed and 3 finished",
+      },
+    );
   });
 });
 

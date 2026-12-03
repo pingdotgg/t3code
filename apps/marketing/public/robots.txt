@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://t3.codes/sitemap.xml
+Sitemap: https://t3.codes/docs/sitemap.xml

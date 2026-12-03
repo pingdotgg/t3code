@@ -1,17 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedProjectKey, scopedProjectKey } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectCloneSnapshot, ScopedProjectRef } from "@t3tools/contracts";
-import * as Option from "effect/Option";
+import type {
+  EnvironmentId,
+  ProjectCloneSnapshot,
+  ProjectId,
+  ScopedProjectRef,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { appAtomRegistry } from "./atom-registry";
 import { serverEnvironment } from "./server";
 import { sourceControlEnvironment } from "./sourceControl";
 
-/**
- * `"pending"` while the environment's clone stream has not delivered its
- * first list yet: the draft opens right after a clone starts, and a caller
- * that treated the gap as "no clone" would enable Start for a moment.
- */
+/** pending means the clone stream has not loaded; treating it as absent would briefly enable Start. */
 export type ProjectCloneState = ProjectCloneSnapshot | "pending" | null;
 
 const EMPTY_CLONES: ReadonlyArray<ProjectCloneSnapshot> = [];
@@ -22,13 +23,11 @@ const EMPTY_CLONE_ATOM = Atom.make<ProjectCloneState>(null).pipe(
 const environmentProjectClonesAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get): ReadonlyArray<ProjectCloneSnapshot> | "pending" => {
     const config = get(serverEnvironment.configValueAtom(environmentId));
-    if (config?.environment.capabilities.projectCloneTracking !== true) return EMPTY_CLONES;
+    if (!config) return EMPTY_CLONES;
     const result = get(sourceControlEnvironment.projectClones({ environmentId, input: {} }));
-    // A failed subscription must not hold Start forever. Treating it as
-    // "no clone tracked" lets the server's own dispatch guard decide; the
-    // registry re-establishes the stream on reconnect.
+    // On subscription failure, let server dispatch guards decide rather than blocking Start until reconnect.
     if (result._tag === "Failure") return EMPTY_CLONES;
-    return Option.getOrElse(AsyncResult.value(result), () => "pending" as const);
+    return AsyncResult.getOrElse(result, () => "pending" as const);
   }).pipe(Atom.withLabel(`mobile-project-clones:${environmentId}`)),
 );
 
@@ -51,4 +50,30 @@ const projectCloneAtom = Atom.family((key: string) => {
 
 export function useProjectClone(ref: ScopedProjectRef | null): ProjectCloneState {
   return useAtomValue(ref === null ? EMPTY_CLONE_ATOM : projectCloneAtom(scopedProjectKey(ref)));
+}
+
+export function waitForHandoffClone(environmentId: EnvironmentId, projectId: ProjectId) {
+  const atom = sourceControlEnvironment.projectClones({ environmentId, input: {} });
+  return new Promise<ProjectCloneSnapshot | null>((resolve) => {
+    let unsubscribe: (() => void) | undefined;
+    let settled = false;
+    const read = () => appAtomRegistry.get(atom);
+    // The start reply follows server registration, but the cached stream value can predate it.
+    const cached = read();
+    appAtomRegistry.refresh(atom);
+    const check = (result: ReturnType<typeof read>) => {
+      if (settled || result === cached || result.waiting || result._tag === "Initial") return;
+      const clone =
+        result._tag === "Success"
+          ? result.value.find((candidate) => candidate.projectId === projectId)
+          : undefined;
+      if (clone?.phase === "running") return;
+      settled = true;
+      unsubscribe?.();
+      resolve(clone ?? null);
+    };
+    unsubscribe = appAtomRegistry.subscribe(atom, check);
+    if (settled) unsubscribe();
+    else check(read());
+  });
 }

@@ -24,7 +24,7 @@ import type {
   ProviderDiffSlice,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 
-const Actor = Schema.Union([
+export const Actor = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("local"),
     actorId: Schema.String,
@@ -88,9 +88,17 @@ export const GitCafePullDetail = Schema.Struct({
   mergeRoute: Schema.optional(Schema.Literals(["native", "provider", "unsupported"])),
   lockedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   viewerActorId: Schema.optional(Schema.NullOr(Schema.String)),
+  mergeResultOid: Schema.optional(Schema.NullOr(Schema.String)),
   // Set once GitHub has merged a pull request GitCafe routed there, which can be before the
   // sync brings the merged state back.
-  providerMerge: Schema.optional(Schema.NullOr(Schema.Struct({ mergedAt: IsoDateTime }))),
+  providerMerge: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        mergedAt: IsoDateTime,
+        mergeCommitOid: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
   capabilities: Schema.Struct({
     comment: Schema.Boolean,
     review: Schema.Boolean,
@@ -118,7 +126,7 @@ const GitCafeComment = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   path: Schema.NullOr(Schema.String),
-  // The API allows any integer here; only a positive line anchors a review thread.
+  // Only positive lines anchor review threads; the API allows any integer.
   line: Schema.NullOr(Schema.Int),
   side: Schema.NullOr(Schema.Literals(["left", "right"])),
   commitOid: Schema.NullOr(Schema.String),
@@ -214,7 +222,7 @@ export type GitCafeStack = typeof GitCafeStack.Type;
 export const GitCafeStackEnvelope = Schema.Struct({ stack: Schema.NullOr(GitCafeStack) });
 
 const GitCafeDiffFile = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   oldPath: Schema.optional(Schema.NullOr(Schema.String)),
   status: Schema.optional(
     Schema.Literals([
@@ -235,7 +243,7 @@ const GitCafeDiffFile = Schema.Struct({
   isSubmodule: Schema.optional(Schema.Boolean),
   oldOid: Schema.optional(Schema.String),
   newOid: Schema.optional(Schema.String),
-  // Structural pages (`/changes`, `/compare`) list files without hunks; the batched reads fill them.
+  // `/changes` and `/compare` omit hunks; batched reads fill them.
   hunks: Schema.optional(
     Schema.Array(
       Schema.Struct({
@@ -300,7 +308,7 @@ interface RepositoryOnHost {
   readonly host: string;
 }
 
-function toActor(actor: Actor, host: string): PullRequestActor | null {
+export function toActor(actor: Actor, host: string): PullRequestActor | null {
   if (actor.kind === "unavailable") return null;
   return {
     login: actor.kind === "local" ? actor.handle : actor.login,
@@ -567,13 +575,23 @@ export function toStack(stack: GitCafeStack, target: RepositoryOnHost): Provider
   };
 }
 
+function isEOFMarker(origin: string | undefined) {
+  return origin === "=" || origin === ">" || origin === "<";
+}
+
+// Diff parsers trim header lines, so a name ending in whitespace is only kept when quoted.
+const quotePatchPath = (path: string) => {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') || !/\s$/u.test(path) ? quoted : `"${quoted}"`;
+};
+
 export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
   const chunks: Array<string> = [];
   const omittedFileStats: Array<{ path: string; additions: number; deletions: number }> = [];
   for (const file of diff.items) {
     const oldPath = file.oldPath ?? file.path;
-    const a = quoteGitPatchPath(`a/${oldPath}`);
-    const b = quoteGitPatchPath(`b/${file.path}`);
+    const a = quotePatchPath(`a/${oldPath}`);
+    const b = quotePatchPath(`b/${file.path}`);
     const before = file.status === "added" ? "/dev/null" : a;
     const after = file.status === "deleted" ? "/dev/null" : b;
     const mode = file.isSubmodule ? "160000" : "100644";
@@ -582,9 +600,18 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
     if (file.status === "deleted") lines.push(`deleted file mode ${mode}`);
     if (file.status === "renamed" || file.status === "copied") {
       const action = file.status === "renamed" ? "rename" : "copy";
+      const hasChanges =
+        (file.hunks?.length ?? 0) > 0 ||
+        (file.additions ?? 0) > 0 ||
+        (file.deletions ?? 0) > 0 ||
+        file.binary ||
+        file.tooLarge ||
+        file.hunksOmitted;
+      // GitCafe has no similarity score; Pierre needs this header to retain rename metadata.
       lines.push(
-        `${action} from ${quoteGitPatchPath(oldPath)}`,
-        `${action} to ${quoteGitPatchPath(file.path)}`,
+        `similarity index ${hasChanges ? 0 : 100}%`,
+        `${action} from ${quotePatchPath(oldPath)}`,
+        `${action} to ${quotePatchPath(file.path)}`,
       );
     }
     if (file.binary) {
@@ -607,10 +634,19 @@ export function toDiff(diff: typeof GitCafeDiff.Type): ProviderDiffSlice {
       if (hunks.length > 0) lines.push(`--- ${before}`, `+++ ${after}`);
       for (const hunk of hunks) {
         lines.push(`@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@`);
-        for (const line of hunk.lines) {
-          // GitCafe marks a missing final newline with libgit2's own origins.
-          if (["=", ">", "<"].includes(line.origin)) lines.push("\\ No newline at end of file");
-          else lines.push(`${line.origin}${line.content.replace(/\n$/u, "")}`);
+        for (const [index, line] of hunk.lines.entries()) {
+          if (isEOFMarker(line.origin)) {
+            lines.push("\\ No newline at end of file");
+          } else {
+            lines.push(`${line.origin}${line.content.replace(/\n$/u, "")}`);
+            if (
+              ["+", "-", " "].includes(line.origin) &&
+              !line.content.endsWith("\n") &&
+              !isEOFMarker(hunk.lines[index + 1]?.origin)
+            ) {
+              lines.push("\\ No newline at end of file");
+            }
+          }
         }
       }
     }

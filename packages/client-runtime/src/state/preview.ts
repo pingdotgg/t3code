@@ -1,4 +1,6 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
@@ -10,17 +12,40 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
+const idleHtmlPreviewTheme = Atom.make(null);
+const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
+
 export function createPreviewEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   const lifecycleScheduler = createAtomCommandScheduler();
   const statusScheduler = createAtomCommandScheduler();
+  const htmlPreviewTheme = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+    label: "environment-data:preview:html-theme",
+    tag: WS_METHODS.subscribeHtmlPreviewTheme,
+    idleTtlMs: 0,
+  });
   const lifecycleConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
   return {
+    htmlPreviewTheme: (ref: ScopedThreadRef | null, theme: HtmlRenderTheme) =>
+      ref === null
+        ? idleHtmlPreviewTheme
+        : htmlPreviewTheme({
+            environmentId: ref.environmentId,
+            input: {
+              threadId: ref.threadId,
+              theme: {
+                appearance: theme.appearance,
+                colors: Object.fromEntries(
+                  Object.entries(theme.variables).filter(([, value]) => isHtmlPreviewColor(value)),
+                ),
+              },
+            },
+          }),
     list: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:preview:list",
       tag: WS_METHODS.previewList,
@@ -45,12 +70,6 @@ export function createPreviewEnvironmentAtoms<R, E>(
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
     }),
-    navigate: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:preview:navigate",
-      tag: WS_METHODS.previewNavigate,
-      scheduler: lifecycleScheduler,
-      concurrency: lifecycleConcurrency,
-    }),
     resize: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:resize",
       tag: WS_METHODS.previewResize,
@@ -60,12 +79,6 @@ export function createPreviewEnvironmentAtoms<R, E>(
     adjust: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:adjust",
       tag: WS_METHODS.previewAdjust,
-      scheduler: lifecycleScheduler,
-      concurrency: lifecycleConcurrency,
-    }),
-    refresh: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:preview:refresh",
-      tag: WS_METHODS.previewRefresh,
       scheduler: lifecycleScheduler,
       concurrency: lifecycleConcurrency,
     }),
@@ -83,6 +96,10 @@ export function createPreviewEnvironmentAtoms<R, E>(
       label: "environment-data:preview:report-profiles",
       tag: WS_METHODS.previewReportProfiles,
       concurrency: { mode: "latest", key: ({ environmentId }) => environmentId },
+    }),
+    stopLocalServer: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:stop-local-server",
+      tag: WS_METHODS.previewStopLocalServer,
     }),
     reportStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:report-status",

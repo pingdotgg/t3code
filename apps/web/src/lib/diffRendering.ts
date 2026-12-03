@@ -1,16 +1,87 @@
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
-import { parseDiffFromFile } from "@pierre/diffs";
+import {
+  getResolvedOrResolveTheme,
+  hasResolvedThemes,
+  parseDiffFromFile,
+  registerCustomTheme,
+  resolveTheme,
+} from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
+import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
+import { msg } from "gt-react";
+import { useSyncExternalStore } from "react";
 
-const DIFF_THEME_NAMES = {
-  light: "pierre-light",
+import { m, type MessageResolver } from "../i18n/messages";
+import {
+  getAppliedThemeSyntax,
+  notifyThemeSyntaxListeners,
+  subscribeToThemeSyntax,
+} from "../themePalette";
+import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
+
+// Light mode uses a darker pierre-light so syntax stays readable on every code surface.
+export const DIFF_THEME_NAMES = {
+  light: READABLE_LIGHT_THEME_NAME,
   dark: "pierre-dark",
 } as const;
 
-export type DiffThemeName = (typeof DIFF_THEME_NAMES)[keyof typeof DIFF_THEME_NAMES];
+export type DiffThemeName = string;
 
+const syntaxThemeNames = new WeakMap<ThemeSyntax, string>();
+const registeredSyntaxThemes = new Set<string>();
+const loadingSyntaxThemes = new Set<string>();
+
+// Highlights caches a palette by name, and a re-imported theme keeps its id, so the name follows
+// the colors.
+function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
+  const known = syntaxThemeNames.get(syntax);
+  if (known) return known;
+  const name = `t3-syntax-${theme}-${fnv1a32(JSON.stringify(syntax)).toString(36)}`;
+  syntaxThemeNames.set(syntax, name);
+  return name;
+}
+
+// Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
-  return theme === "dark" ? DIFF_THEME_NAMES.dark : DIFF_THEME_NAMES.light;
+  const syntax = getAppliedThemeSyntax(theme);
+  if (!syntax) return DIFF_THEME_NAMES[theme];
+  const name = syntaxThemeName(theme, syntax);
+  if (hasResolvedThemes([name], "highlights")) return name;
+  if (!registeredSyntaxThemes.has(name)) {
+    registeredSyntaxThemes.add(name);
+    registerCustomTheme(
+      name,
+      async () => {
+        const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES[theme], "highlights");
+        if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
+        const foreground = syntax.foreground?.color;
+        return {
+          ...base.zed,
+          name,
+          style: {
+            ...base.zed.style,
+            ...(foreground ? { "editor.foreground": foreground } : {}),
+            syntax,
+          },
+        };
+      },
+      "zed",
+    );
+  }
+  if (!loadingSyntaxThemes.has(name)) {
+    loadingSyntaxThemes.add(name);
+    // A failed load is forgotten, so the next read tries again, as Pierre's own loaders do.
+    resolveTheme(name, "highlights")
+      .then(notifyThemeSyntaxListeners, (cause: unknown) =>
+        console.error(`Could not load the ${name} code theme.`, cause),
+      )
+      .finally(() => loadingSyntaxThemes.delete(name));
+  }
+  return DIFF_THEME_NAMES[theme];
+}
+
+export function useDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  return useSyncExternalStore(subscribeToThemeSyntax, () => resolveDiffThemeName(theme));
 }
 
 const FNV_OFFSET_BASIS_32 = 0x811c9dc5;
@@ -32,14 +103,9 @@ export function fnv1a32(
 }
 
 function buildPatchCacheKey(patch: string, scope = "diff-panel"): string {
-  const normalizedPatch = patch.trim();
-  const primary = fnv1a32(normalizedPatch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(36);
-  const secondary = fnv1a32(
-    normalizedPatch,
-    SECONDARY_HASH_SEED,
-    SECONDARY_HASH_MULTIPLIER,
-  ).toString(36);
-  return `${scope}:${normalizedPatch.length}:${primary}:${secondary}`;
+  const primary = fnv1a32(patch, FNV_OFFSET_BASIS_32, FNV_PRIME_32).toString(36);
+  const secondary = fnv1a32(patch, SECONDARY_HASH_SEED, SECONDARY_HASH_MULTIPLIER).toString(36);
+  return `${scope}:${patch.length}:${primary}:${secondary}`;
 }
 
 export type RenderablePatch =
@@ -75,14 +141,11 @@ export function getDiffLineStat(files: ReadonlyArray<FileDiffMetadata>): DiffLin
 
 interface RenderablePatchOptions {
   ignoreWhitespace?: boolean;
-  /**
-   * Pierre's partial-patch parser keeps hunk render starts in source-file
-   * coordinates. Its virtualizer iterates partial patches as compact rows, so
-   * review diffs need compact render starts while retaining collapsedBefore
-   * for the "N unmodified lines" separator.
-   */
+  /** Compact Pierre source offsets for partial-patch rows; retain collapsedBefore for separators. */
   compactPartialHunkOffsets?: boolean;
 }
+
+const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
 
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
@@ -90,11 +153,11 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   const hunks = file.hunks.map((hunk) => {
     const oldContents = file.deletionLines
       .slice(hunk.deletionLineIndex, hunk.deletionLineIndex + hunk.deletionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const newContents = file.additionLines
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
-      .map((line) => `${line.replace(/\s/g, "")}\n`)
+      .map((line) => `${line.replace(WHITESPACE_EXCEPT_BOM, "")}\n`)
       .join("");
     const filtered = parseDiffFromFile(
       { name: file.name, contents: oldContents },
@@ -166,16 +229,14 @@ export function getRenderablePatch(
   patch: string | undefined,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
+  resolve: MessageResolver = m,
 ): RenderablePatch | null {
-  if (!patch) return null;
-  const normalizedPatch = patch.trim();
-  if (normalizedPatch.length === 0) return null;
+  if (!patch?.trim()) return null;
 
   try {
-    const parsedPatches = parsePatchFiles(
-      normalizedPatch,
-      buildPatchCacheKey(normalizedPatch, cacheScope),
-    );
+    const parsedPatches = parsePatchFiles(patch, {
+      cacheKeyPrefix: buildPatchCacheKey(patch, cacheScope),
+    });
     const sourceFiles = parsedPatches.flatMap((parsedPatch) => parsedPatch.files);
     const files = sourceFiles.map((file) => {
       const filtered = options.ignoreWhitespace ? hideWhitespaceChanges(file) : file;
@@ -187,22 +248,55 @@ export function getRenderablePatch(
 
     return {
       kind: "raw",
-      text: normalizedPatch,
-      reason: "Unsupported diff format. Showing raw patch.",
+      text: patch,
+      reason: resolve(msg("Unsupported diff format. Showing raw patch.")),
     };
   } catch {
     return {
       kind: "raw",
-      text: normalizedPatch,
-      reason: "Failed to parse patch. Showing raw patch.",
+      text: patch,
+      reason: resolve(msg("Failed to parse patch. Showing raw patch.")),
     };
   }
 }
 
 /**
- * The file's own name. Git quotes and escapes a name holding a tab, a newline, a quote or a
- * backslash, and the parser decodes it, so this is the name the host knows the file by.
+ * Several patches as one file list. Each file is named from the folder the patches share, so the
+ * same path in two repositories stays two files.
  */
+export function getRenderablePatchSections(
+  sections: ReadonlyArray<{
+    readonly key: string;
+    readonly relativePath: string;
+    readonly diff: string;
+  }>,
+  cacheScope = "diff-panel",
+  options: RenderablePatchOptions = {},
+): RenderablePatch | null {
+  const files: FileDiffMetadata[] = [];
+  const sourceFiles: FileDiffMetadata[] = [];
+  for (const section of sections) {
+    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+    if (patch === null) continue;
+    if (patch.kind === "raw") {
+      return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
+    }
+    const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
+    const inFolder = (file: FileDiffMetadata): FileDiffMetadata =>
+      prefix === ""
+        ? file
+        : {
+            ...file,
+            name: `${prefix}${file.name}`,
+            ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
+          };
+    files.push(...patch.files.map(inFolder));
+    sourceFiles.push(...patch.sourceFiles.map(inFolder));
+  }
+  return files.length === 0 ? null : { kind: "files", files, sourceFiles };
+}
+
+/** Uses the parser-decoded filename, including Git's quoted and escaped names. */
 export function resolveFileDiffPath(fileDiff: FileDiffMetadata): string {
   return fileDiff.name ?? fileDiff.prevName ?? "";
 }
@@ -211,10 +305,7 @@ export function resolveFileDiffPreviousPath(fileDiff: FileDiffMetadata): string 
   return fileDiff.prevName ?? fileDiff.name ?? "";
 }
 
-/**
- * A type change (regular file to symlink) arrives as a deletion and an addition
- * of the same path, so the change type is part of the identity.
- */
+/** Includes change type to distinguish deletion/addition pairs for file-to-symlink changes. */
 export function buildFileDiffIdentityKey(fileDiff: FileDiffMetadata): string {
   return `${resolveFileDiffPreviousPath(fileDiff)}\u0000${resolveFileDiffPath(fileDiff)}\u0000${fileDiff.type}`;
 }
@@ -232,10 +323,7 @@ function hashFileDiffPart(hash: number, value: string | number | boolean | undef
   return fnv1a32(serialized, withLength);
 }
 
-/**
- * Pierre's cache key includes the whole patch, so using it here would repaint
- * every file when one changes.
- */
+// Pierre's whole-patch cache key would repaint every file when one changes.
 export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
   let hash = FNV_OFFSET_BASIS_32;
   const append = (value: string | number | boolean | undefined) => {
@@ -286,19 +374,28 @@ export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number 
   return hash;
 }
 
-export function getDiffCollapseIconClassName(fileDiff: FileDiffMetadata): string {
-  switch (fileDiff.type) {
-    case "new":
-      return "text-[var(--diffs-addition-base)]";
-    case "deleted":
-      return "text-[var(--diffs-deletion-base)]";
-    case "change":
-    case "rename-pure":
-    case "rename-changed":
-      return "text-[var(--diffs-modified-base)]";
-    default:
-      return "text-muted-foreground/80";
-  }
+const fileEntryCache = new WeakMap<
+  FileDiffMetadata,
+  { fileDiff: FileDiffMetadata; fileKey: string; fileVersion: number }
+>();
+
+/** Give repeated blocks independent viewer state without tying identity to patch content. */
+export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
+  const occurrences = new Map<string, number>();
+  return files.map((fileDiff) => {
+    let entry = fileEntryCache.get(fileDiff);
+    if (!entry) {
+      entry = {
+        fileDiff,
+        fileKey: buildFileDiffIdentityKey(fileDiff),
+        fileVersion: buildFileDiffContentVersion(fileDiff),
+      };
+      fileEntryCache.set(fileDiff, entry);
+    }
+    const occurrence = occurrences.get(entry.fileKey) ?? 0;
+    occurrences.set(entry.fileKey, occurrence + 1);
+    return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
+  });
 }
 
 export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
@@ -328,40 +425,60 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 90%, var(--code-foreground));
 
   --diffs-bg-addition-override: light-dark(
-    color-mix(in srgb, var(--code-background) 50%, var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) 70%, var(--diff-addition))
+    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
   );
   --diffs-bg-addition-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) 35%, var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) 60%, var(--diff-addition))
+    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
+    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
   );
   --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
-  --diffs-bg-addition-emphasis-override: color-mix(
-    in srgb,
-    var(--code-background) 80%,
-    var(--diff-addition)
+  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
+  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
+  --diffs-bg-addition-emphasis: light-dark(
+    rgb(from var(--diffs-addition-base) r g b / 15%),
+    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
   );
 
   --diffs-bg-deletion-override: light-dark(
-    color-mix(in srgb, var(--code-background) 50%, var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) 70%, var(--diff-deletion))
+    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
   );
   --diffs-bg-deletion-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) 35%, var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) 60%, var(--diff-deletion))
+    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
+    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
   );
   --diffs-bg-deletion-hover-override: color-mix(
     in srgb,
     var(--code-background) 85%,
     var(--diff-deletion)
   );
-  --diffs-bg-deletion-emphasis-override: color-mix(
-    in srgb,
-    var(--code-background) 80%,
-    var(--diff-deletion)
+  --diffs-bg-deletion-emphasis: light-dark(
+    rgb(from var(--diffs-deletion-base) r g b / 15%),
+    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
   );
 
   background-color: var(--diffs-bg) !important;
   color: var(--code-foreground) !important;
+}
+
+/* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
+[data-change-icon="new"] {
+  color: var(
+    --diff-added-icon,
+    light-dark(var(--diff-addition-foreground), var(--diffs-addition-base))
+  ) !important;
+}
+[data-change-icon="deleted"] {
+  color: light-dark(var(--diff-deletion-foreground), var(--diffs-deletion-base)) !important;
+}
+/* The page sets --diff-modified-icon to a muted T3 blue, so the common case stays quiet. */
+[data-change-icon="change"],
+[data-change-icon="rename-pure"],
+[data-change-icon="rename-changed"] {
+  color: var(
+    --diff-modified-icon,
+    light-dark(var(--info-foreground), var(--diffs-modified-base))
+  ) !important;
 }
 `;

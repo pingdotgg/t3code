@@ -33,6 +33,7 @@ export interface VcsProcessInput {
   readonly spawnCwd?: string;
   readonly stdin?: string;
   readonly onStdoutChunk?: (chunk: Uint8Array) => void;
+  readonly onSpawn?: () => void;
   readonly env?: NodeJS.ProcessEnv;
   readonly allowNonZeroExit?: boolean;
   readonly timeoutMs?: number;
@@ -65,6 +66,16 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const VCS_PROCESS_CONCURRENCY = 8;
+// Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
+const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
+
+/**
+ * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
+ * none from foreground reads or git.
+ */
+export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
+  defaultValue: () => false,
+});
 
 /** Shown to users when a Git command fails because another process holds the index lock. */
 export const GIT_INDEX_LOCKED_DETAIL =
@@ -83,8 +94,7 @@ const gitMetricOperations = new Set([
   "GitVcsDriver.checkpoints.resolveGitCommonDir",
   "GitVcsDriver.checkpoints.resolveHeadCommit",
   "GitVcsDriver.checkpoints.restoreCheckpoint",
-  "GitVcsDriver.detectRepository.commonDir",
-  "GitVcsDriver.detectRepository.root",
+  "GitVcsDriver.detectRepository",
   "GitVcsDriver.filterIgnoredPaths",
   "GitVcsDriver.initRepository",
   "GitVcsDriver.isInsideWorkTree",
@@ -94,14 +104,10 @@ const gitMetricOperations = new Set([
 ]);
 
 /**
- * Appends `key=value` to the `GIT_CONFIG_*` entries git reads as command-line
- * config, so argv stays the same on every platform and nothing is written to
- * the user's config. The entry goes after any inherited ones. Windows env names
- * are case-insensitive (elsewhere git reads only `GIT_CONFIG_COUNT`), so there the
- * count is found regardless of casing, read from
- * the last spelling (a per-command value spread over process.env), and updated
- * under every spelling so the child sees it whichever one Node keeps. A count
- * git would reject is left alone so git still reports it.
+ * Append after inherited entries without changing argv or the user's config.
+ * Windows env keys ignore case: read the last spelling of the count so command overrides win,
+ * then update every spelling because Node may keep any one.
+ * Leave invalid counts untouched so Git reports them.
  */
 export const gitConfigEnv = (
   env: NodeJS.ProcessEnv,
@@ -117,8 +123,7 @@ export const gitConfigEnv = (
   if (
     inherited !== undefined &&
     inherited !== "" &&
-    // Git parses the count with strtoul: leading whitespace, an optional sign
-    // (only -0 is non-negative), digits, and nothing after them.
+    // Match Git's strtoul count syntax, including whitespace, signs and non-negative -0.
     /^[ \t\r\n\v\f]*(?:\+?\d+|-0+)/.exec(inherited)?.[0] !== inherited
   ) {
     return {};
@@ -132,14 +137,50 @@ export const gitConfigEnv = (
 };
 
 /**
- * Git otherwise opens any folder holding `HEAD`, `objects/` and `refs/` as a
- * bare repository and applies its `config`, including commands such as
- * `core.fsmonitor`. Files saved in a project or checked out from a clone can
- * form one, so git started by T3 (or by a host CLI) only opens a bare
- * repository named with `--git-dir` or `GIT_DIR`. Git before 2.38 ignores it.
+ * A project can contain a fake bare repository whose config runs commands such as `core.fsmonitor`.
+ * Require `--git-dir` or `GIT_DIR` to open bare repositories; Git before 2.38 ignores this setting.
  */
 export const explicitBareRepositoryEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
   gitConfigEnv(env, "safe.bareRepository", "explicit", platform);
+
+// A failing `gc --auto` (say, missing objects) reruns after every fetch and strands a full-size
+// `tmp_pack_*` each time, so T3's frequent background Git calls could fill the disk.
+const SERVER_GIT_CONFIG = [
+  ["safe.bareRepository", "explicit"],
+  ["maintenance.auto", "false"],
+  ["gc.auto", "0"],
+] as const;
+
+export const serverGitConfigEnv = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) => {
+  const added: NodeJS.ProcessEnv = {};
+  for (const [key, value] of SERVER_GIT_CONFIG) {
+    Object.assign(added, gitConfigEnv({ ...env, ...added }, key, value, platform));
+  }
+  return added;
+};
+
+const REPOSITORY_SELECTORS = new Set([
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_COMMON_DIR",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+]);
+
+/**
+ * Unsets repository selectors the server inherited, such as a Git hook's `GIT_DIR`, so Git finds
+ * the repository from cwd. Spread it before a command's own env, which may still set them.
+ */
+export const unsetInheritedRepositoryEnv = (
+  inherited: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+): NodeJS.ProcessEnv =>
+  Object.fromEntries(
+    Object.keys(inherited)
+      .filter((name) => REPOSITORY_SELECTORS.has(platform === "win32" ? name.toUpperCase() : name))
+      .map((name) => [name, undefined]),
+  );
 
 const classifyNonZeroExit = (
   stderr: string,
@@ -192,6 +233,8 @@ export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcess.Platform;
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
+  const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
+  const backgroundProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY - 1);
   const keyedProcesses = new Map<string, Semaphore.Semaphore>();
   const keyedPermit = (concurrency: NonNullable<VcsProcessInput["concurrency"]>) => {
     let semaphore = keyedProcesses.get(concurrency.key);
@@ -215,9 +258,16 @@ export const make = Effect.gen(function* () {
         ...(input.spawnCwd !== undefined ? { spawnCwd: input.spawnCwd } : {}),
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
         ...(input.onStdoutChunk !== undefined ? { onStdoutChunk: input.onStdoutChunk } : {}),
+        ...(input.onSpawn !== undefined ? { onSpawn: input.onSpawn } : {}),
         env: {
+          ...(input.command === "git"
+            ? unsetInheritedRepositoryEnv(process.env, hostPlatform)
+            : {}),
+          // Failures are read by English patterns; without LANG, macOS Git follows the system language.
+          // LANGUAGE leaves LC_CTYPE, which hooks inherit, alone.
+          ...(input.command === "git" ? { LANGUAGE: "C" } : {}),
           ...input.env,
-          ...explicitBareRepositoryEnv({ ...process.env, ...input.env }, hostPlatform),
+          ...serverGitConfigEnv({ ...process.env, ...input.env }, hostPlatform),
         },
         timeout: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
         maxOutputBytes: input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
@@ -374,9 +424,16 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    return yield* input.concurrency === undefined
-      ? bounded
-      : keyedPermit(input.concurrency)(bounded);
+    const background = input.command !== "git" && (yield* Background);
+    const shared =
+      input.command === "git"
+        ? bounded
+        : background
+          ? runUnbounded(input)
+          : nonGitProcesses.withPermits(1)(bounded);
+    const keyed = input.concurrency === undefined ? shared : keyedPermit(input.concurrency)(shared);
+    // Taken first, so a background call still waiting holds no keyed permit another call needs.
+    return yield* background ? backgroundProcesses.withPermits(1)(keyed) : keyed;
   });
 
   return VcsProcess.of({ run });

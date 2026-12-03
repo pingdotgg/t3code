@@ -26,12 +26,33 @@ describe("scheduled task schedule calculation", () => {
     expect(parts?.minute).toBe(0);
   });
 
+  it.each([
+    { from: "2026-11-01T05:00:00.000Z", expected: "2026-11-01T05:30:00.000Z" },
+    { from: "2026-11-01T05:31:00.000Z", expected: "2026-11-08T06:30:00.000Z" },
+    { from: "2026-11-01T06:00:00.000Z", expected: "2026-11-08T06:30:00.000Z" },
+  ])("schedules a repeated fall-back time once from $from", ({ from, expected }) => {
+    const next = nextScheduledRunAt(
+      { type: "fixed_time", timeOfDay: "01:30", weekdays: [0] },
+      DateTime.makeZonedUnsafe(from, { timeZone: "America/New_York" }),
+    );
+    expect(next ? DateTime.formatIso(next) : null).toBe(expected);
+  });
+
   it("compares schedules structurally", () => {
+    expect(
+      isSameSchedule(
+        { type: "once", runAt: "2026-11-01T03:00:00-05:00" },
+        { type: "once", runAt: "2026-11-01T08:00:00.000Z" },
+      ),
+    ).toBe(true);
     expect(
       isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 60_000 }),
     ).toBe(true);
     expect(
       isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 30_000 }),
+    ).toBe(true);
+    expect(
+      isSameSchedule({ type: "interval", everyMs: 60_000 }, { type: "interval", everyMs: 120_000 }),
     ).toBe(false);
     expect(
       isSameSchedule(

@@ -1,3 +1,4 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -5,9 +6,11 @@ import {
   parseNewThreadLink,
   parseThreadLinkPrompt,
   promptLinkAppPath,
+  promptLinkDeepLink,
   sanitizeLinkedPrompt,
   withoutPromptLinkParams,
 } from "./promptLinks.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 describe("sanitizeLinkedPrompt", () => {
   it("removes characters a reader cannot see and counts them", () => {
@@ -50,6 +53,17 @@ describe("parseNewThreadLink", () => {
         model: "gpt-5",
       },
     });
+    for (const repo of [
+      "https://github.com/octocat/Hello-World?tab=readme-ov-file",
+      "https://github.com/octocat/Hello-World/?tab=readme-ov-file#readme",
+      "https://github.com/octocat/Hello-World#readme",
+    ]) {
+      const link = parseNewThreadLink(new URLSearchParams({ prompt: "x", repo }).toString());
+      expect(link.ok && link.value.kind === "new" && link.value.repository).toEqual({
+        owner: "octocat",
+        name: "Hello-World",
+      });
+    }
   });
 
   it("reads a pull request link, whose prompt is optional", () => {
@@ -74,6 +88,10 @@ describe("parseNewThreadLink", () => {
     expect(parseNewThreadLink("?prompt=%E2%80%8B").ok).toBe(false);
     expect(parseThreadLinkPrompt("?prompt=%E2%80%8B").ok).toBe(false);
     expect(parseNewThreadLink("?prompt=x&repo=../etc").ok).toBe(false);
+    const treeLink = "https://github.com/octocat/Hello-World/tree/main?tab=readme-ov-file";
+    expect(
+      parseNewThreadLink(new URLSearchParams({ prompt: "x", repo: treeLink }).toString()).ok,
+    ).toBe(false);
     expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`).ok).toBe(false);
   });
 });
@@ -105,14 +123,51 @@ describe("link round trips", () => {
     );
   });
 
+  it("opens a copied thread link in the app at that thread", () => {
+    const link = hostedThreadLink({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId: ThreadId.make("mcp:1"),
+    });
+    const path = promptLinkAppPath(link);
+    expect(path).toBe("/env-1/mcp%3A1");
+    const deepLink = promptLinkDeepLink(path!);
+    expect(deepLink).toBe("t3code://threads/env-1/mcp%3A1");
+    expect(promptLinkAppPath(deepLink)).toBe(path);
+  });
+
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {
     expect(promptLinkAppPath("t3code://new?prompt=hi")).toBe("/new?prompt=hi");
     expect(promptLinkAppPath("t3code-dev://threads/env-1/thread-1")).toBe("/env-1/thread-1");
     expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1?prompt=go")).toBe(
       "/env-1/thread-1?prompt=go",
     );
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1")).toBe(
+      "/env-1/thread-1",
+    );
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1/thread-1?prompt=go")).toBe(
+      "/env-1/thread-1?prompt=go",
+    );
+    // The web app's own thread route, reloaded, is no link.
+    expect(promptLinkAppPath("https://app.t3.codes/env-1/thread-1")).toBeNull();
+    expect(promptLinkAppPath("https://app.t3.codes/threads/env-1")).toBeNull();
     expect(promptLinkAppPath("https://app.t3.codes/settings/general")).toBeNull();
     expect(promptLinkAppPath("https://evil.test/new?prompt=hi")).toBeNull();
     expect(promptLinkAppPath("t3code://app/index.html")).toBeNull();
+  });
+
+  it("normalizes a trailing slash on hosted new-thread prompt links", () => {
+    expect(promptLinkAppPath("https://app.t3.codes/new/?prompt=hi")).toBe("/new?prompt=hi");
+  });
+
+  it("maps links in browsers without URL.canParse, such as Safari before 17", () => {
+    const canParse = URL.canParse;
+    Reflect.deleteProperty(URL, "canParse");
+    try {
+      expect(promptLinkAppPath("https://app.t3.codes/new?prompt=hi")).toBe("/new?prompt=hi");
+      expect(promptLinkAppPath("https://app.t3.codes/")).toBeNull();
+      expect(promptLinkAppPath("not a url")).toBeNull();
+    } finally {
+      URL.canParse = canParse;
+    }
   });
 });

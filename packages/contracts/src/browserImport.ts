@@ -4,6 +4,7 @@ import { BrowserProfileId } from "./browserProfile.ts";
 
 const BROWSER_IMPORT_SOURCE_IDS = [
   "chrome",
+  "chromium",
   "edge",
   "brave",
   "vivaldi",
@@ -11,6 +12,7 @@ const BROWSER_IMPORT_SOURCE_IDS = [
   "arc",
   "helium",
   "firefox",
+  "zen",
   "safari",
 ] as const;
 

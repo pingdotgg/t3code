@@ -45,7 +45,7 @@ function valuePage(values: ReadonlyArray<unknown>, next?: string): string {
 
 const bilal = { uuid: "{bilal}", nickname: "bilal" };
 const octocat = { uuid: "{octocat}", nickname: "octocat" };
-const hubot = { uuid: "{hubot}", nickname: "hubot" };
+const hubot = { uuid: "{hubot}", nickname: "hubot", account_id: "557058:hubot" };
 
 function pullRequestJson(overrides: Record<string, unknown>): string {
   return JSON.stringify({
@@ -100,8 +100,6 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   it.effect("counts the rows it walked past as more to come", () =>
     Effect.gen(function* () {
-      // Bitbucket pages in fifties whatever was asked for, so a request for ninety-nine reads a
-      // hundred and drops one.
       const next = "https://api.bitbucket.org/2.0/repositories/acme/web/pullrequests?page=2";
       mockedRequest
         .mockReturnValueOnce(Effect.succeed(response(page(50, 1, next))))
@@ -149,10 +147,8 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         cursor: { updatedBefore: "2026-07-02T00:00:00+00:00", delivered: 50 },
       });
 
-      // Bitbucket takes one `q`, so the two narrowings are joined rather than one replacing the
-      // other — and the search keeps its brackets, which is what keeps the AND out of its OR.
       expect(filterOfCall(0)).toBe(
-        '(title ~ "page" OR description ~ "page") AND updated_on <= 2026-07-02T00:00:00+00:00',
+        '(title ~ "page" OR description ~ "page") AND updated_on < 2026-07-02T00:00:00.001Z',
       );
     }),
   );
@@ -513,6 +509,46 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("searches every members page once for a requested reviewer", () =>
+    Effect.gen(function* () {
+      const next = "https://api.bitbucket.org/2.0/workspaces/acme/members?pagelen=50&page=2";
+      const viewer = Effect.succeed(
+        response(JSON.stringify({ nickname: "bilal", account_id: "557058:bilal" })),
+      );
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer)
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: octocat }], next }))),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(response(JSON.stringify({ values: [{ user: hubot }] }))),
+        )
+        .mockReturnValueOnce(Effect.succeed(response(pullRequestJson({}))))
+        .mockReturnValueOnce(viewer);
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      const byLogin = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "hubot",
+      });
+      const byAccountId = yield* api.listReviewerCandidates({
+        repository: "acme/web",
+        number: 7,
+        query: "557058:hubot",
+      });
+
+      expect(callAt(3).url).toBe(next);
+      expect(mockedRequest).toHaveBeenCalledTimes(6);
+      expect(byLogin.candidates.map((candidate) => candidate.id)).toEqual(["{hubot}"]);
+      assert.isFalse(byLogin.truncated);
+      expect(byAccountId.candidates.map((candidate) => [candidate.id, candidate.login])).toEqual([
+        ["{hubot}", "557058:hubot"],
+      ]);
+    }),
+  );
+
   it.effect("writes the reviewer set back with the one being asked added to it", () =>
     Effect.gen(function* () {
       mockedRequest
@@ -527,8 +563,6 @@ layer("BitbucketPullRequestApi.layer", (it) => {
         requested: true,
       });
 
-      // Bitbucket writes `reviewers` whole, so the one already on the pull request travels with
-      // the new one or the request would take them off it.
       const call = callAt(1);
       expect(call.method).toBe("PUT");
       expect(call.url).toBe("/repositories/acme/web/pullrequests/7");

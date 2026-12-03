@@ -3,6 +3,8 @@ import {
   ProjectId,
   ThreadId,
   type OrchestrationSearchThreadsResult,
+  type OrchestrationV2SearchThreadsInput,
+  type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -10,9 +12,10 @@ import { expect, it } from "vite-plus/test";
 
 import {
   claimThreadOpen,
-  nextShownOrder,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  nextShownOrder,
+  releaseThreadOpen,
   threadSearchMatchKey,
   threadSearchSubject,
   visibleThreadSearch,
@@ -55,22 +58,22 @@ it("ignores invalid search keys", () => {
       return Atom.make(AsyncResult.success({ matches: [] }));
     },
     labelPrefix: "test:thread-search",
-  });
+  }).results;
   const registry = AtomRegistry.make();
 
   try {
     const state = registry.get(searchAtom(makeThreadSearchKey([envA], "a".repeat(201))));
     const malformedState = registry.get(searchAtom("not json{{"));
 
-    expect(state).toEqual({ matches: [], isLoading: false });
-    expect(malformedState).toEqual({ matches: [], isLoading: false });
+    expect(state).toEqual({ matches: [], isLoading: false, failed: false, rows: [] });
+    expect(malformedState).toEqual({ matches: [], isLoading: false, failed: false, rows: [] });
     expect(searchCount).toBe(0);
   } finally {
     registry.dispose();
   }
 });
 
-it("merges successful environments and silently ignores failures", () => {
+it("merges successful environments, and reports a failure only when none answered", () => {
   const result: OrchestrationSearchThreadsResult = {
     matches: [
       {
@@ -92,15 +95,71 @@ it("merges successful environments and silently ignores failures", () => {
             ),
           ),
     labelPrefix: "test:thread-search",
-  });
+  }).results;
   const registry = AtomRegistry.make();
 
   const state = registry.get(searchAtom(makeThreadSearchKey([envB, envA], "needle")));
   expect(state).toEqual({
     matches: [{ ...result.matches[0], environmentId: envA }],
     isLoading: false,
+    failed: false,
+    rows: [],
   });
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
+  // With no environment answering, an empty result must not read as "no matches".
+  expect(registry.get(searchAtom(makeThreadSearchKey([envB], "needle")))).toEqual({
+    matches: [],
+    isLoading: false,
+    failed: true,
+    rows: [],
+  });
+
+  registry.dispose();
+});
+
+it("asks environments that omit older settled threads for their rows, with the caller's scope", () => {
+  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const row = { id: ThreadId.make("thread-old") } as OrchestrationV2ThreadShell;
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push([environmentId, input]);
+      return Atom.make(AsyncResult.success({ matches: [], snapshotSequence: 9, threads: [row] }));
+    },
+    olderSettledBefore: (environmentId) =>
+      Atom.make(environmentId === envA ? "2026-10-01T00:00:00.000Z" : null),
+    labelPrefix: "test:thread-search",
+  });
+  const registry = AtomRegistry.make();
+  const scope = {
+    projectIds: [ProjectId.make("project-a")],
+    environmentLabels: { [envA]: "Laptop" },
+  };
+
+  // Too short to match messages: only the environment with older rows is asked, for titles.
+  const key = makeThreadSearchKey([envA, envB], "ui", scope);
+  expect(registry.get(search.results(key)).rows).toEqual([
+    { environmentId: envA, read: { snapshotSequence: 9, threads: [row] } },
+  ]);
+  expect(registry.get(search.rows(key, envA))).toEqual([{ snapshotSequence: 9, threads: [row] }]);
+  expect(inputs).toEqual([
+    [
+      envA,
+      {
+        query: "ui",
+        olderSettledBefore: "2026-10-01T00:00:00.000Z",
+        projectIds: scope.projectIds,
+        environmentLabel: "Laptop",
+        titlesOnly: true,
+      },
+    ],
+  ]);
+  inputs.length = 0;
+  registry.get(search.results(makeThreadSearchKey([envB], "needle")));
+  expect(inputs).toEqual([[envB, { query: "needle" }]]);
+  inputs.length = 0;
+  // Message hits stay in the caller's projects without an older settled cut too.
+  registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
+  expect(inputs).toEqual([[envB, { query: "needle", projectIds: scope.projectIds }]]);
 
   registry.dispose();
 });
@@ -138,13 +197,22 @@ it("ranks recent threads by this client's own latest open", () => {
     opens: { openedAt: 1_000, score: 1, picks: [] },
   };
   claimThreadOpen(envA, "thread-local", 5_000);
-  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(5_000);
+  expect(threadSearchSubject(thread, null).opens).toEqual({
+    openedAt: 5_000,
+    scoredAt: 1_000,
+    score: 1,
+    picks: [],
+  });
   // Also when the server has no record of opens, as an older server would not.
   claimThreadOpen(envA, "thread-unrecorded", 6_000);
   expect(
     threadSearchSubject({ ...thread, id: ThreadId.make("thread-unrecorded"), opens: null }, null)
       .opens,
   ).toEqual({ openedAt: 6_000, score: 1, picks: [] });
+  // A subject built before the open does not hide it.
+  claimThreadOpen(envA, "thread-local", 7_000);
+  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(7_000);
+  expect(threadSearchSubject(thread, "Project").projectTitle).toBe("Project");
 });
 
 it("counts recency from what the user wrote, else from when the thread began", () => {
@@ -190,10 +258,13 @@ it("keeps shown message rows in place and leaves room for a slower environment",
   expect(nextShownOrder(second, "rusty", ["b0"], 10).keys).toEqual(["b0"]);
 });
 
-it("sends one open per thread every ten minutes by this client's clock", () => {
+it("dedupes repeated opens of the open thread but sends a switch back within ten minutes", () => {
   const minute = 60_000;
   expect(claimThreadOpen(envA, "thread-open", 0)).toBe(true);
   expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
   expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
-  expect(claimThreadOpen(envA, "thread-open", 10 * minute)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
+  releaseThreadOpen(envA, "thread-open");
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
 });

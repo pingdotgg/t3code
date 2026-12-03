@@ -1,7 +1,9 @@
+import {
+  trimOptionalString as trimmed,
+  toIsoUtc,
+} from "@t3tools/source-control-core/server/pullRequestUtils";
 import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type {
@@ -20,20 +22,14 @@ import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 import { dedupeChecks } from "@t3tools/source-control-core/server/pullRequestChecks";
 
-/**
- * Bitbucket's enums are decoded as plain strings and normalized here, in the same tolerant
- * style as the GitHub and GitLab decoders: a new pull request state or build status must not
- * fail a whole payload.
- */
+/** Unknown enum values must not fail the whole payload. */
 const RawUserSchema = Schema.Struct({
-  /**
-   * How Bitbucket addresses an account when a reviewer set is written; the handles it shows are
-   * not accepted there.
-   */
+  /** Reviewer writes require UUIDs, not displayed handles. */
   uuid: Schema.optional(Schema.NullOr(Schema.String)),
-  /** Absent on an app account, which is why `display_name` has to stand in for it. */
+  /** App accounts omit this; use `display_name`. */
   nickname: Schema.optional(Schema.NullOr(Schema.String)),
   display_name: Schema.optional(Schema.NullOr(Schema.String)),
+  account_id: Schema.optional(Schema.NullOr(Schema.String)),
   links: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -149,6 +145,8 @@ const RawMemberSchema = Schema.Struct({
 const RawViewerSchema = Schema.Struct({
   nickname: Schema.optional(Schema.NullOr(Schema.String)),
   display_name: Schema.optional(Schema.NullOr(Schema.String)),
+  account_id: Schema.optional(Schema.NullOr(Schema.String)),
+  uuid: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const RawRepositoryPermissionsSchema = Schema.Struct({
@@ -170,37 +168,17 @@ export interface BitbucketPullRequest {
   readonly baseBranch: string;
   readonly state: PullRequestState;
   readonly isDraft: boolean;
-  /**
-   * Bitbucket reports no conflict state on a pull request, so the list leaves it unknown. The
-   * detail read asks the conflicts endpoint, which does answer.
-   */
+  /** Listings omit conflict state; detail reads use the conflicts endpoint. */
   readonly mergeability: PullRequestMergeability;
   readonly createdAt: string;
   readonly updatedAt: string;
-  /** When the request was merged or declined, unlike `updatedAt`, which later comments move. */
+  /** Merge/decline time; later comments move `updatedAt`. */
   readonly closedAt: string | null;
   readonly body: string;
   readonly reviewRequestLogins: ReadonlyArray<string>;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
   readonly reviewerIds: ReadonlyArray<string>;
   readonly reviews: ReadonlyArray<PullRequestComment>;
-}
-
-function trimmed(value: string | null | undefined): string | null {
-  const text = value?.trim() ?? "";
-  return text.length > 0 ? text : null;
-}
-
-/**
- * Bitbucket stamps times as `+00:00` with microseconds. The page sorts change requests from
- * every host against each other as plain strings, so they are normalized to the same `Z` form
- * the other hosts already use.
- */
-function toIsoUtc(value: string): string {
-  return Option.match(DateTime.make(value), {
-    onNone: () => value,
-    onSome: DateTime.formatIso,
-  });
 }
 
 function toActor(raw: Schema.Schema.Type<typeof RawUserSchema> | null | undefined) {
@@ -345,6 +323,14 @@ export function decodeViewerJson(raw: string): Result.Result<string | null, Deco
     : Result.fail(decoded.failure);
 }
 
+/** Nicknames are not unique, so anything keyed by account uses this. */
+export function decodeViewerAccountJson(raw: string): Result.Result<string | null, DecodeFailure> {
+  const decoded = decodeViewer(raw);
+  return Result.isSuccess(decoded)
+    ? Result.succeed(trimmed(decoded.success.account_id) ?? trimmed(decoded.success.uuid))
+    : Result.fail(decoded.failure);
+}
+
 export function decodeRepositoryPermissionJson(raw: string): Result.Result<boolean, DecodeFailure> {
   const decoded = decodeRepositoryPermissions(raw);
   if (!Result.isSuccess(decoded)) {
@@ -354,26 +340,33 @@ export function decodeRepositoryPermissionJson(raw: string): Result.Result<boole
   return Result.succeed(permission === null || permission === "admin" || permission === "write");
 }
 
-/**
- * Nothing on a repository lists the people with access to it — `permissions-config/users` is for
- * administrators only — and a pull request can be sent to anyone in the workspace, so this is the
- * list Bitbucket's own reviewer field is filled from too.
- */
+/** Atlassian's `account_id` is matched but never sent: reviewer writes use the UUID. */
+export interface BitbucketWorkspaceMember extends PullRequestReviewerCandidate {
+  readonly accountId: string | null;
+}
+
+/** Repository membership requires admin access; reviews can target any workspace member. */
 export function decodeWorkspaceMembersJson(
   raw: string,
-): Result.Result<BitbucketPage<PullRequestReviewerCandidate>, DecodeFailure> {
+): Result.Result<BitbucketPage<BitbucketWorkspaceMember>, DecodeFailure> {
   const decoded = decodePage(raw);
   if (!Result.isSuccess(decoded)) {
     return Result.fail(decoded.failure);
   }
-  const items: PullRequestReviewerCandidate[] = [];
+  const items: BitbucketWorkspaceMember[] = [];
   for (const entry of decoded.success.values) {
     const member = decodeMemberEntry(entry);
     if (Exit.isFailure(member)) continue;
     const uuid = trimmed(member.value.user?.uuid);
     const actor = toActor(member.value.user);
     if (uuid === null || actor === null) continue;
-    items.push({ ...actor, id: uuid, kind: "user", isRequested: false });
+    items.push({
+      ...actor,
+      id: uuid,
+      kind: "user",
+      isRequested: false,
+      accountId: trimmed(member.value.user?.account_id),
+    });
   }
   return Result.succeed({ items, next: trimmed(decoded.success.next) });
 }
@@ -382,10 +375,7 @@ export type BitbucketRawComment = Schema.Schema.Type<typeof RawCommentSchema>;
 
 export interface BitbucketComments {
   readonly comments: ReadonlyArray<PullRequestComment>;
-  /**
-   * The same comments unread, for `buildReviewThreads`. A reply and the remark it answers can
-   * land on different pages, and only the caller holding every page can put them together.
-   */
+  /** Raw entries for thread assembly across page boundaries. */
   readonly entries: ReadonlyArray<BitbucketRawComment>;
   readonly next: string | null;
 }
@@ -409,7 +399,7 @@ export function buildReviewThreads(
   for (const comment of comments) {
     const root = rootOf(comment);
     const inline = root.inline;
-    const path = trimmed(inline?.path);
+    const path = inline?.path || null;
     if (path === null) continue;
     if (root.id === comment.id) {
       const side = inline?.to === null || inline?.to === undefined ? "left" : "right";
@@ -458,7 +448,7 @@ export function decodeCommentsJson(raw: string): Result.Result<BitbucketComments
     const body = comment.content?.raw ?? "";
     if (body.trim().length === 0) continue;
     kept.push(comment);
-    const path = trimmed(comment.inline?.path);
+    const path = comment.inline?.path || null;
     comments.push({
       id: String(comment.id),
       kind: path === null ? "issue-comment" : "review-comment",
@@ -523,10 +513,7 @@ export function decodeStatusesJson(
     const status = decodedStatus.value;
     const name = trimmed(status.name) ?? trimmed(status.key);
     if (name === null) continue;
-    // Bitbucket re-uses a status key when a pipeline is run again, so the same check can appear
-    // twice on one page. Nothing decoded here says which copy is newer, so the later one wins,
-    // which is the order Bitbucket writes an update in. The key is kept as the workflow name so
-    // two different pipelines that display the same name are not folded into one.
+    // Reruns reuse keys; later entries win. Keys distinguish same-named pipelines.
     checks.push({
       check: {
         name,

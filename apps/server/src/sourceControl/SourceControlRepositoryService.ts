@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -26,12 +27,15 @@ import * as ServerConfig from "../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  gitLfsDownloadProgressLine,
+  isGitFilterProgressLine,
   parseGitCloneProgressLine,
   type GitCloneProgressLine,
 } from "../project/gitCloneProgress.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
+import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
@@ -73,18 +77,23 @@ export interface SourceControlCloneOptions {
   readonly timeoutMs?: number | null;
 }
 
-// The synchronous RPC (older clients, mobile) keeps a deadline: nothing else
-// tells the user a clone stalled. The tracked path passes null and relies on
-// progress and Cancel instead.
+// Older/mobile synchronous RPCs need deadlines; tracked clones use progress and Cancel instead.
 const CLONE_TIMEOUT_MS = 120_000;
 const CLONE_ENV = {
-  // `--progress` forces the transfer counters through the pipe; the delay env
-  // makes the checkout counter start immediately. No tty means a credential
-  // prompt would hang forever, so tell git to fail instead.
+  // Force piped progress immediately; refuse credential prompts that would hang without a tty.
   GIT_PROGRESS_DELAY: "0",
   GIT_TERMINAL_PROMPT: "0",
-  LC_ALL: "C",
+  // English progress without overriding LC_CTYPE, which a global post-checkout hook inherits.
+  LANGUAGE: "C",
 } satisfies NodeJS.ProcessEnv;
+const SSH_FALLBACK_ENV = {
+  ...CLONE_ENV,
+  // Refuse GUI askpass prompts during an automatic SSH fallback; ssh-agent still answers.
+  SSH_ASKPASS: "",
+  SSH_ASKPASS_REQUIRE: "never",
+} satisfies NodeJS.ProcessEnv;
+// Well inside the tracker's stall window, at about the pace git itself reports.
+const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
 
 function mapRepositoryError(operation: string, provider: SourceControlProviderKind) {
   return Effect.mapError((cause: unknown) =>
@@ -114,11 +123,7 @@ function toRepositoryInfo(
   };
 }
 
-/**
- * The URL clients see. A pasted `https://user:token@host/…` must not travel
- * back over `subscribeProjectClones` to every reader; git still gets the
- * original.
- */
+// Redact credentials from client clone snapshots; git still receives the credentials.
 function redactRemoteUrl(remoteUrl: string): string {
   try {
     const url = new URL(remoteUrl);
@@ -135,20 +140,21 @@ function redactRemoteUrl(remoteUrl: string): string {
   }
 }
 
-// Userinfo may itself contain `@`; everything up to the last one before the
-// host boundary goes.
-const URL_WITH_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]+@/gi;
+// Userinfo can contain @; remove through the last one before the host boundary.
+const URL_WITH_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/?#]+@/gi;
+// Git leaves quotes inside query tokens unescaped; consume through the closing quote.
+const QUOTED_URL_QUERY = /(['"])([a-z][a-z0-9+.-]*:\/\/[^\s?]*)\?.*\1(?=[\s:]|$)/gi;
+const URL_QUERY = /\b([a-z][a-z0-9+.-]*:\/\/[^\s?]*)\?[^\s]*/gi;
 
 function redactUrlCredentials(text: string): string {
-  return text.replace(URL_WITH_USERINFO, "$1");
+  return text
+    .replace(QUOTED_URL_QUERY, "$1$2$1")
+    .replace(URL_QUERY, "$1")
+    .replace(URL_WITH_USERINFO, "$1");
 }
 
-/**
- * Explains a failed first push of a published repository. The repository
- * already exists by then, so publishing again cannot help; the user has to
- * fix access and push. Built from fixed text and the provider's URLs only,
- * since git's stderr can carry credentials.
- */
+// The remote already exists after push failure; advise fixing access and pushing.
+// Use fixed text and provider URLs because git stderr can expose credentials.
 function publishPushFailureDetail(input: {
   readonly urls: SourceControlRepositoryCloneUrls;
   readonly remoteName: string;
@@ -170,26 +176,71 @@ function publishPushFailureDetail(input: {
   }
 }
 
+type CloneFallback =
+  | { readonly protocol: "https"; readonly url: string }
+  | { readonly protocol: "ssh"; readonly url: string };
+
 /**
- * Adding a project clones over SSH for most hosts, and a machine with no SSH
- * key there would fail every time, while the host's HTTPS credential helper
- * may be set up. A clone whose SSH login was refused is retried once over
- * HTTPS, unless the caller asked for SSH. A looked-up repository has the
- * provider's own HTTPS URL; any other URL is rewritten, which is refused
- * where it would have to guess.
+ * SSH rejection can be retried over HTTPS when the host's credential helper is available,
+ * and a GitHub HTTPS authentication failure can be retried over SSH. Explicit protocol
+ * requests and embedded URL credentials must not fall back; unknown URL shapes must not be guessed.
  */
-function httpsFallbackUrl(
+function fallbackClone(
   input: SourceControlCloneRepositoryInput,
   prepared: SourceControlPreparedClone,
-): string | null {
-  if (input.protocol === "ssh" || cloneUrlProtocol(prepared.cloneUrl) !== "ssh") return null;
-  if (prepared.repository?.sshUrl === prepared.cloneUrl) return prepared.repository.url;
-  return cloneUrlForProtocol(prepared.cloneUrl, "https");
+): CloneFallback | null {
+  const protocol = cloneUrlProtocol(prepared.cloneUrl);
+  if (protocol === "ssh") {
+    if (input.protocol === "ssh") return null;
+    const url =
+      prepared.repository?.sshUrl === prepared.cloneUrl
+        ? prepared.repository.url
+        : cloneUrlForProtocol(prepared.cloneUrl, "https");
+    return url === null || url === prepared.cloneUrl ? null : { protocol: "https", url };
+  }
+  if (
+    protocol === "https" &&
+    input.protocol !== "https" &&
+    /^https:\/\//i.test(prepared.cloneUrl) &&
+    prepared.remoteUrl === prepared.cloneUrl &&
+    sourceControlDefinitions.recognizeRemote(prepared.cloneUrl)?.kind === "github"
+  ) {
+    const url = cloneUrlForProtocol(prepared.cloneUrl, "ssh");
+    return url === null || url === prepared.cloneUrl ? null : { protocol: "ssh", url };
+  }
+  return null;
 }
 
 const isSshRejection = (error: SourceControlRepositoryError) =>
   isGitCommandError(error.cause) &&
   (error.cause.reason === "authentication_failed" || error.cause.reason === "host_key_unverified");
+
+const isHttpsAuthRejection = (error: SourceControlRepositoryError) =>
+  isGitCommandError(error.cause) && error.cause.reason === "authentication_failed";
+
+function isRetryableFallbackError(
+  fallback: CloneFallback,
+  error: SourceControlRepositoryError,
+): boolean {
+  return fallback.protocol === "https" ? isSshRejection(error) : isHttpsAuthRejection(error);
+}
+
+function fallbackFailureDetail(
+  fallback: CloneFallback,
+  primaryError: SourceControlRepositoryError,
+  fallbackError: SourceControlRepositoryError,
+): string {
+  if (fallback.protocol === "https") {
+    return `${primaryError.detail} Cloning over HTTPS instead also failed: ${fallbackError.detail}`;
+  }
+  const primaryDetail = /[.!?]$/.test(primaryError.detail)
+    ? primaryError.detail
+    : `${primaryError.detail}.`;
+  const sshDetail = /[.!?]$/.test(fallbackError.detail)
+    ? fallbackError.detail
+    : `${fallbackError.detail}.`;
+  return `${primaryDetail} Cloning over SSH instead also failed: ${sshDetail} Run \`gh auth setup-git\` on the server or add an SSH key to your GitHub account, then retry.`;
+}
 
 function selectRemoteUrl(
   urls: SourceControlRepositoryCloneUrls,
@@ -204,7 +255,7 @@ function selectRemoteUrl(
   }
 }
 
-/** @public Service construction is part of the canonical Effect module API. */
+/** @public */
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -337,19 +388,50 @@ export const make = Effect.gen(function* () {
     } satisfies SourceControlPreparedClone;
   });
 
+  // Git and git-lfs print nothing while one object downloads, so a healthy transfer reads as a
+  // stall. Its partial files growing are the only sign of life a plain clone gives.
+  const watchLfsDownload = (
+    destinationPath: string,
+    onChange: (partialBytes: number) => Effect.Effect<void>,
+  ) => {
+    const incomplete = path.join(destinationPath, ".git", "lfs", "incomplete");
+    const partialBytes = fileSystem.readDirectory(incomplete).pipe(
+      Effect.flatMap(
+        Effect.forEach((name) =>
+          fileSystem
+            .stat(path.join(incomplete, name))
+            .pipe(Effect.map((info) => Number(info.size))),
+        ),
+      ),
+      Effect.map((sizes) => sizes.reduce((total, size) => total + size, 0)),
+      // No directory means no LFS download; a part that landed mid-read counts on the next poll.
+      Effect.orElseSucceed(() => 0),
+    );
+    return Effect.gen(function* () {
+      let previous = 0;
+      while (true) {
+        yield* Effect.sleep(LFS_DOWNLOAD_POLL_INTERVAL);
+        const current = yield* partialBytes;
+        if (current > 0 && current !== previous) yield* onChange(current);
+        previous = current;
+      }
+    });
+  };
+
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
     input: SourceControlCloneRepositoryInput,
     destinationPath: string,
     cloneUrl: string,
     options?: SourceControlCloneOptions,
+    env: NodeJS.ProcessEnv = CLONE_ENV,
   ) {
     const onProgress = options?.onProgress;
-    // Git interleaves progress redraws with its real messages on stderr. The
-    // last non-progress lines are what explain a failure ("Repository not
-    // found", "Permission denied"), so keep them for the error detail.
+    // Git mixes progress and diagnostics on stderr; retain non-progress tail lines for failure details.
     const stderrTail: Array<string> = [];
+    let filterPercent: number | null = null;
     const onStderrLine = (line: string) => {
       const parsed = parseGitCloneProgressLine(line);
+      if (parsed && isGitFilterProgressLine(line)) filterPercent = parsed.percent;
       if (parsed) return onProgress ? onProgress(parsed) : Effect.void;
       return Effect.sync(() => {
         const trimmed = line.trim();
@@ -359,19 +441,22 @@ export const make = Effect.gen(function* () {
         if (stderrTail.length > 4) stderrTail.shift();
       });
     };
-    yield* git
+    // Git misreads @ in a pathless URL's query as userinfo and echoes its suffix as the host.
+    const normalizedCloneUrl = cloneUrl.replace(/^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)\?/i, "$1/?");
+    const provider = input.provider ?? SourceControlProviderKind.make("unknown");
+    const timeoutMs = options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs;
+    const clone = git
       .execute({
         operation: "SourceControlRepositoryService.cloneRepository",
         cwd: path.dirname(destinationPath),
-        args: ["clone", "--progress", "--", cloneUrl, path.basename(destinationPath)],
-        timeoutMs: options?.timeoutMs === undefined ? CLONE_TIMEOUT_MS : options.timeoutMs,
-        // Progress redraws add up on a slow multi-GB clone. The buffered copy
-        // is never read (the tail is kept by hand above), so keep it small
-        // and let the line callbacks keep flowing past the cap.
+        args: ["clone", "--progress", "--", normalizedCloneUrl, path.basename(destinationPath)],
+        // The deadline is applied below so a timeout is reported as one, not as git's last line.
+        timeoutMs: null,
+        // Buffered output is unused and progress can be huge; cap it while retaining line callbacks.
         maxOutputBytes: 256 * 1024,
         appendTruncationMarker: true,
         keepLineCallbacksAfterTruncation: true,
-        env: CLONE_ENV,
+        env,
         progress: { onStderrLine },
       })
       .pipe(
@@ -379,7 +464,7 @@ export const make = Effect.gen(function* () {
           (cause) =>
             new SourceControlRepositoryError({
               operation: "cloneRepository",
-              provider: input.provider ?? SourceControlProviderKind.make("unknown"),
+              provider,
               detail:
                 stderrTail.length > 0
                   ? stderrTail.join(" ")
@@ -388,6 +473,30 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+    const watchedClone = onProgress
+      ? clone.pipe(
+          Effect.raceFirst(
+            watchLfsDownload(destinationPath, (partialBytes) =>
+              onProgress(gitLfsDownloadProgressLine(partialBytes, filterPercent)),
+            ),
+          ),
+        )
+      : clone;
+    if (timeoutMs === null) return yield* watchedClone;
+    // Interrupting the clone closes the scope that owns git, which kills it.
+    return yield* watchedClone.pipe(
+      Effect.timeoutOrElse({
+        duration: timeoutMs,
+        orElse: () =>
+          Effect.fail(
+            new SourceControlRepositoryError({
+              operation: "cloneRepository",
+              provider,
+              detail: `The clone timed out after ${Duration.format(Duration.millis(timeoutMs))}.`,
+            }),
+          ),
+      }),
+    );
   });
 
   const cloneRepository = Effect.fn("SourceControlRepositoryService.cloneRepository")(function* (
@@ -395,32 +504,39 @@ export const make = Effect.gen(function* () {
     options?: SourceControlCloneOptions,
   ) {
     const prepared = yield* prepareClone(input);
-    const httpsUrl = httpsFallbackUrl(input, prepared);
-    const remoteUrl = yield* runClone(
-      input,
-      prepared.destinationPath,
-      prepared.cloneUrl,
-      options,
-    ).pipe(
+    const fallback = fallbackClone(input, prepared);
+    const primary = runClone(input, prepared.destinationPath, prepared.cloneUrl, options).pipe(
       Effect.as(prepared.remoteUrl),
-      Effect.catch((sshError) =>
-        httpsUrl === null || !isSshRejection(sshError)
-          ? Effect.fail(sshError)
-          : runClone(input, prepared.destinationPath, httpsUrl, options).pipe(
-              Effect.as(redactRemoteUrl(httpsUrl)),
-              Effect.mapError(
-                (httpsError) =>
-                  new SourceControlRepositoryError({
-                    operation: "cloneRepository",
-                    provider: sshError.provider,
-                    detail: `${sshError.detail} Cloning over HTTPS instead also failed: ${httpsError.detail}`,
-                    cause: httpsError.cause,
-                  }),
-              ),
-            ),
-      ),
     );
+    const remoteUrl = yield* fallback === null
+      ? primary
+      : primary.pipe(
+          Effect.catchIf(
+            (error) => isRetryableFallbackError(fallback, error),
+            (primaryError) =>
+              runClone(
+                input,
+                prepared.destinationPath,
+                fallback.url,
+                options,
+                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
+              ).pipe(
+                Effect.as(redactRemoteUrl(fallback.url)),
+                Effect.mapError(
+                  (fallbackError) =>
+                    new SourceControlRepositoryError({
+                      operation: "cloneRepository",
+                      provider: primaryError.provider,
+                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+                      cause: fallbackError.cause,
+                    }),
+                ),
+              ),
+          ),
+        );
 
+    // A ref list read while the clone ran saw an unborn HEAD and no refs.
+    yield* git.invalidateRefs(prepared.destinationPath);
     return {
       cwd: prepared.destinationPath,
       remoteUrl,
@@ -432,11 +548,8 @@ export const make = Effect.gen(function* () {
     destinationPath: string,
   ) {
     const normalized = yield* normalizeDestinationPath(destinationPath);
-    // Only what git left behind may go. The destination was empty when the
-    // clone started, so anything without a `.git` inside was put there by
-    // someone else since; refuse rather than delete their files.
-    // A missing destination is already discarded; any other read failure
-    // (a file in its place, permissions) is not something to remove through.
+    // Only .git-bearing partial clones may be deleted; other files arrived after the empty-directory check.
+    // Missing destinations are already discarded; other read failures must refuse removal.
     const entries = yield* fileSystem.readDirectory(normalized).pipe(
       Effect.catchIf(
         (cause) => cause.reason._tag === "NotFound",
@@ -459,9 +572,7 @@ export const make = Effect.gen(function* () {
         detail: "Destination path contains files that are not from the clone.",
       });
     }
-    // The directory itself is the project's workspace root and must stay;
-    // only git's partial contents go. An interrupted git may still be closing
-    // files, so removal retries briefly.
+    // Preserve the workspace directory after removing partial contents; retry while interrupted git closes files.
     yield* fileSystem.remove(normalized, { recursive: true, force: true }).pipe(
       Effect.andThen(fileSystem.makeDirectory(normalized, { recursive: true })),
       Effect.retry({ schedule: Schedule.spaced("200 millis"), times: 5 }),
@@ -496,10 +607,7 @@ export const make = Effect.gen(function* () {
         url: remoteUrl,
       });
 
-      // An empty local repo (no commits) would make `git push HEAD:...` fail
-      // with an opaque "src refspec HEAD does not match any". Treat this as a
-      // partial success: the remote was created and wired up, but there is
-      // nothing to push yet.
+      // Empty repos cannot push HEAD; report partial success because the remote already exists.
       const hasCommits = yield* git
         .execute({
           operation: "SourceControlRepositoryService.publishRepository.headCheck",
@@ -507,7 +615,7 @@ export const make = Effect.gen(function* () {
           args: ["rev-parse", "--verify", "HEAD"],
         })
         .pipe(
-          Effect.map(() => true),
+          Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
       if (!hasCommits) {
@@ -521,57 +629,88 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const pushResult = yield* git.pushCurrentBranch(input.cwd, null, { remoteName }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new SourceControlRepositoryError({
-              operation: "publishRepository",
-              provider: providerKind,
-              detail: publishPushFailureDetail({
-                urls,
-                remoteName,
-                remoteUrl,
-                reason: cause.reason,
+      const push = (pushUrl: string) =>
+        git.pushCurrentBranch(input.cwd, null, { remoteName }).pipe(
+          Effect.map((result) => ({ branch: result.branch, remoteUrl: pushUrl })),
+          Effect.mapError(
+            (cause) =>
+              new SourceControlRepositoryError({
+                operation: "publishRepository",
+                provider: providerKind,
+                detail: publishPushFailureDetail({
+                  urls,
+                  remoteName,
+                  remoteUrl: pushUrl,
+                  reason: cause.reason,
+                }),
+                cause,
               }),
-              cause,
-            }),
+          ),
+        );
+
+      // Like clone, an auto-selected SSH remote switches to HTTPS when SSH is refused;
+      // otherwise the remote keeps failing every later fetch and push.
+      const canSwitchToHttps = input.protocol !== "ssh" && remoteUrl === urls.sshUrl;
+      const pushed = yield* push(remoteUrl).pipe(
+        Effect.catchIf(
+          (error) => canSwitchToHttps && isSshRejection(error),
+          (sshError) =>
+            git
+              .execute({
+                operation: "SourceControlRepositoryService.publishRepository.switchToHttps",
+                cwd: input.cwd,
+                args: ["remote", "set-url", remoteName, urls.url],
+              })
+              .pipe(
+                Effect.mapError(() => sshError),
+                Effect.andThen(push(urls.url)),
+              ),
         ),
       );
 
       return {
         repository: toRepositoryInfo(providerKind, urls),
         remoteName,
-        remoteUrl,
-        branch: pushResult.branch,
-        ...(pushResult.upstreamBranch ? { upstreamBranch: pushResult.upstreamBranch } : {}),
+        remoteUrl: pushed.remoteUrl,
+        branch: pushed.branch,
         status: "pushed" as const,
       };
     },
   );
 
+  // Forwarders retain the underlying operation spans.
   return SourceControlRepositoryService.of({
-    lookupRepository: (input) =>
-      lookupRepository(input).pipe(mapRepositoryError("lookupRepository", input.provider)),
-    prepareClone: (input) =>
-      prepareClone(input).pipe(
+    lookupRepository: Effect.fnUntraced(function* (input) {
+      return yield* lookupRepository(input).pipe(
+        mapRepositoryError("lookupRepository", input.provider),
+      );
+    }),
+    prepareClone: Effect.fnUntraced(function* (input) {
+      return yield* prepareClone(input).pipe(
         mapRepositoryError(
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),
         ),
-      ),
-    cloneRepository: (input, options) =>
-      cloneRepository(input, options).pipe(
+      );
+    }),
+    cloneRepository: Effect.fnUntraced(function* (input, options) {
+      return yield* cloneRepository(input, options).pipe(
         mapRepositoryError(
           "cloneRepository",
           input.provider ?? SourceControlProviderKind.make("unknown"),
         ),
-      ),
-    discardClone: (destinationPath) =>
-      discardClone(destinationPath).pipe(
+      );
+    }),
+    discardClone: Effect.fnUntraced(function* (destinationPath) {
+      return yield* discardClone(destinationPath).pipe(
         mapRepositoryError("discardClone", SourceControlProviderKind.make("unknown")),
-      ),
-    publishRepository: (input) =>
-      publishRepository(input).pipe(mapRepositoryError("publishRepository", input.provider)),
+      );
+    }),
+    publishRepository: Effect.fnUntraced(function* (input) {
+      return yield* publishRepository(input).pipe(
+        mapRepositoryError("publishRepository", input.provider),
+      );
+    }),
   });
 });
 

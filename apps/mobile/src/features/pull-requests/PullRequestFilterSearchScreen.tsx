@@ -1,5 +1,12 @@
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import {
+  applyPullRequestFilterChange,
+  parsePullRequestQuery,
+  pullRequestMenuFilters,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   EnvironmentId,
   ProjectId,
@@ -8,25 +15,23 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useRef, useState } from "react";
-import { FlatList, Platform, View, type TextInputInstance } from "react-native";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { Platform } from "react-native";
 
-import { AndroidScreenHeader } from "../../components/ui/AndroidScreenHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { EmptyState } from "../../components/ui/EmptyState";
-import { SearchField } from "../../components/ui/SearchField";
 import { SelectionRow } from "../../components/ui/SelectionRow";
-import { SheetHeader } from "../../components/ui/SheetHeader";
-import { Toolbar } from "../../components/ui/Toolbar";
-import { NativeStackScreenOptions } from "../../native/StackHeader";
-import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
+import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
-  createNativeMailSearchToolbarItem,
-  NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET,
-} from "../layout/native-mail-search-toolbar";
-import { pullRequestFilterChoices, pullRequestLabelColors } from "./pullRequestList";
+  pullRequestFilterChoices,
+  pullRequestLabelColors,
+  toggledPullRequestLabels,
+} from "./pullRequestList";
+import { PullRequestLabelDot } from "./PullRequestLabelDot";
+import { PullRequestSearchSheet } from "./PullRequestSearchSheet";
 import { usePullRequestListControls } from "./usePullRequestListControls";
 
 export type PullRequestFilterSearchParams = {
@@ -60,11 +65,15 @@ export function PullRequestFilterSearchScreen({
   route,
 }: StaticScreenProps<PullRequestFilterSearchParams>) {
   const navigation = useNavigation();
+  const gt = useGT();
   const { kind, environmentId, environmentIds, suggestions, labelColors } = route.params;
   const listControls = usePullRequestListControls();
   const controls = listControls.controlsFor(environmentId);
-  const integratedSearch = useNativeMailSearchToolbar();
-  const searchRef = useRef<TextInputInstance>(null);
+  const workspace = useWorkspaceTabs();
+  const tab = workspace?.state.tabs.pullRequests;
+  const typedQuery = !tab || tab.searchMode === "resting" ? "" : tab.query;
+  const typedFilters = parsePullRequestQuery(typedQuery).filters;
+  const menuFilters = pullRequestMenuFilters(typedFilters, controls.filters);
   const [query, setQuery] = useState("");
   const typed = query.trim().slice(0, 100);
   const sent = useDebouncedValue(typed, 250);
@@ -82,7 +91,7 @@ export function PullRequestFilterSearchScreen({
   );
   const hosted = useAtomValue(optionsFamily(key));
   const selectedLabels = controls.filters.labels?.flat() ?? [];
-  const author = controls.filters.author;
+  const author = menuFilters.author;
   const selected = kind === "labels" ? selectedLabels : author ? [author] : [];
   const rows = pullRequestFilterChoices({
     selected,
@@ -94,24 +103,28 @@ export function PullRequestFilterSearchScreen({
     ),
     query,
   });
-  const colors = {
-    ...pullRequestLabelColors(hosted.values.flatMap((options) => options.labels)),
-    ...labelColors,
-  };
+  const hostedColors = pullRequestLabelColors(hosted.values.flatMap((options) => options.labels));
+  // A label picked from an earlier search keeps its dot once the host answers a new query without it.
+  const [seenColors, setSeenColors] = useState(hostedColors);
+  if (Object.entries(hostedColors).some(([name, color]) => seenColors[name] !== color)) {
+    setSeenColors((previous) => ({ ...previous, ...hostedColors }));
+  }
+  const colors = { ...seenColors, ...labelColors };
   const isSelected = (value: string) =>
     selected.some((held) => held.toLowerCase() === value.toLowerCase());
   const choose = (value: string) => {
     if (kind === "authors") {
-      listControls.setControls(environmentId, {
-        ...controls,
-        filters: { ...controls.filters, author: isSelected(value) ? undefined : value },
+      const update = applyPullRequestFilterChange(typedQuery, controls.filters, {
+        ...menuFilters,
+        author: isSelected(value) ? undefined : value,
       });
+      listControls.setControls(environmentId, { ...controls, filters: update.filters });
+      if (update.query !== typedQuery)
+        workspace?.dispatch({ type: "query", tab: "pullRequests", query: update.query });
       navigation.goBack();
       return;
     }
-    const labels = isSelected(value)
-      ? selectedLabels.filter((label) => label.toLowerCase() !== value.toLowerCase())
-      : [...selectedLabels, value].slice(0, 10);
+    const labels = toggledPullRequestLabels(selectedLabels, value);
     listControls.setControls(environmentId, {
       ...controls,
       filters: {
@@ -120,125 +133,77 @@ export function PullRequestFilterSearchScreen({
       },
     });
   };
-  const placeholder = kind === "labels" ? "Search labels" : "Search authors";
-  const list = (
-    <FlatList
-      data={rows}
-      keyExtractor={(value) => value.toLowerCase()}
-      className="flex-1"
-      contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
-      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      contentContainerStyle={{
-        paddingHorizontal: 16,
-        paddingTop: 16,
-        paddingBottom: integratedSearch ? NATIVE_MAIL_SEARCH_TOOLBAR_CONTENT_INSET + 16 : 16,
-      }}
-      renderItem={({ item, index }) => (
-        <SelectionRow
-          title={item}
-          role={kind === "labels" ? "checkbox" : "radio"}
-          selected={isSelected(item)}
-          isFirst={index === 0}
-          isLast={index === rows.length - 1}
-          leading={
-            kind === "labels" ? (
-              // Uncolored labels keep the dot's room so every name starts at the same edge.
-              <View
-                className="size-2.5 rounded-full"
-                style={{ backgroundColor: colors[item.toLowerCase()] ?? "transparent" }}
+  const placeholder = kind === "labels" ? gt`Search labels` : gt`Search authors`;
+  return (
+    <PullRequestSearchSheet
+      title={kind === "labels" ? gt`Filter by label` : gt`Filter by author`}
+      placeholder={placeholder}
+      closeAccessibilityLabel={kind === "labels" ? gt`Close label filter` : gt`Close author filter`}
+      clearAccessibilityLabel={kind === "labels" ? gt`Clear label search` : gt`Clear author search`}
+      query={query}
+      onQueryChange={setQuery}
+    >
+      {({ paddingBottom }) => (
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          data={rows}
+          keyExtractor={(value) => value.toLowerCase()}
+          extraData={{ selected, colors, count: rows.length }}
+          estimatedItemSize={56}
+          recycleItems
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          automaticallyAdjustKeyboardInsets={Platform.OS === "ios"}
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
+          renderItem={({ item, index }) => (
+            <SelectionRow
+              title={item}
+              role={kind === "labels" ? "checkbox" : "radio"}
+              selected={isSelected(item)}
+              isFirst={index === 0}
+              isLast={index === rows.length - 1}
+              leading={
+                kind === "labels" ? (
+                  <PullRequestLabelDot
+                    color={
+                      Object.hasOwn(colors, item.toLowerCase())
+                        ? (colors[item.toLowerCase()] ?? null)
+                        : null
+                    }
+                  />
+                ) : undefined
+              }
+              onPress={() => choose(item)}
+            />
+          )}
+          ListEmptyComponent={
+            hosted.waiting || !settled ? (
+              <AppActivityIndicator className="my-8" />
+            ) : (
+              <EmptyState
+                title={
+                  hosted.failed
+                    ? gt`Couldn't search the host`
+                    : kind === "labels"
+                      ? gt`No matching labels`
+                      : gt`No matching authors`
+                }
+                detail={
+                  hosted.failed
+                    ? gt`The host didn't answer. Try again in a moment.`
+                    : kind === "labels"
+                      ? gt`Search the labels of the repositories this list covers.`
+                      : gt`Search people by name or handle on the repositories' hosts.`
+                }
+                variant="plain"
               />
-            ) : undefined
+            )
           }
-          onPress={() => choose(item)}
         />
       )}
-      ListEmptyComponent={
-        hosted.waiting || !settled ? (
-          <AppActivityIndicator className="my-8" />
-        ) : (
-          <EmptyState
-            title={
-              hosted.failed
-                ? "Couldn't search the host"
-                : kind === "labels"
-                  ? "No matching labels"
-                  : "No matching authors"
-            }
-            detail={
-              hosted.failed
-                ? "The host didn't answer. Try again in a moment."
-                : kind === "labels"
-                  ? "Search the labels of the repositories this list covers."
-                  : "Search people by name or handle on the repositories' hosts."
-            }
-            variant="plain"
-          />
-        )
-      }
-    />
-  );
-  const title = kind === "labels" ? "Filter by label" : "Filter by author";
-  if (Platform.OS === "android") {
-    return (
-      <View className="flex-1 bg-sheet" collapsable={false}>
-        <AndroidScreenHeader title={title} hideBottomBorder onBack={() => navigation.goBack()} />
-        <View className="bg-header px-4 pb-3 pt-1">
-          <SearchField
-            inputRef={searchRef}
-            accessibilityLabel={placeholder}
-            clearAccessibilityLabel={
-              kind === "labels" ? "Clear label search" : "Clear author search"
-            }
-            onChangeText={setQuery}
-            placeholder={placeholder}
-            value={query}
-          />
-        </View>
-        {list}
-      </View>
-    );
-  }
-  return (
-    <View className="flex-1 bg-sheet">
-      <SheetHeader
-        title={title}
-        onClose={() => navigation.goBack()}
-        accessibilityLabel={kind === "labels" ? "Close label filter" : "Close author filter"}
-      />
-      <NativeStackScreenOptions
-        options={{
-          unstable_headerToolbarItems: integratedSearch
-            ? () => [
-                createNativeMailSearchToolbarItem({
-                  placeholder,
-                  onSearchTextChange: setQuery,
-                  showsSearchDismissButton: true,
-                  searchTextChangeId: "pr-filter-option-search",
-                }),
-              ]
-            : undefined,
-          headerSearchBarOptions: integratedSearch
-            ? undefined
-            : {
-                placeholder,
-                allowToolbarIntegration: true,
-                autoCapitalize: "none",
-                hideNavigationBar: false,
-                obscureBackground: false,
-                onChangeText: (event) => setQuery(event.nativeEvent.text),
-                onCancelButtonPress: () => setQuery(""),
-              },
-        }}
-      />
-      {integratedSearch ? null : (
-        <Toolbar placement="bottom">
-          <Toolbar.SearchBarSlot />
-        </Toolbar>
-      )}
-      {list}
-    </View>
+    </PullRequestSearchSheet>
   );
 }

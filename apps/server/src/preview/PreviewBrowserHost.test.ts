@@ -18,7 +18,6 @@ const LDD_IN_BARE_DEBIAN = `\tlinux-vdso.so.1 (0x00007ffd2d1f8000)
 
 // Chrome's own abort on Ubuntu 26.04 with unprivileged user namespaces restricted.
 
-// What the real loader prints when the browser's `--version` cannot start it.
 const LOADER_ERROR =
   "chrome-headless-shell: error while loading shared libraries: libglib-2.0.so.0: cannot open shared object file: No such file or directory";
 
@@ -34,6 +33,7 @@ const hostReporting = (output: { readonly version: string; readonly ldd: string 
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -73,6 +73,36 @@ const diagnose = (input: {
 };
 
 describe("diagnoseLaunchFailure", () => {
+  it.effect("explains how to restart a root server without Chrome's sandbox", () =>
+    Effect.gen(function* () {
+      const { error, commands } = yield* diagnose({
+        platform: "linux",
+        uid: 0,
+        output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
+        ldd: "",
+      });
+      expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserRootError);
+      expect(error?.message).toContain("T3 server is running as root");
+      expect(error?.message).toContain("T3 server's environment and restart the server");
+      expect(error?.message).toContain("T3CODE_SERVER_BROWSER_SANDBOX=0 t3 serve");
+      expect(error?.message).toContain("Environment=T3CODE_SERVER_BROWSER_SANDBOX=0");
+      expect(error?.message).toContain("this disables Chrome's sandbox");
+      expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps host setup guidance for a nonroot sandbox failure", () =>
+    Effect.gen(function* () {
+      const { error } = yield* diagnose({
+        platform: "linux",
+        output: PreviewBrowserHost.NO_SANDBOX_SIGNATURE,
+        ldd: "",
+      });
+      expect(error).toBeInstanceOf(PreviewBrowserHost.PreviewBrowserSandboxError);
+      expect(error?.message).toContain("Run `sudo t3 browser setup` on the host");
+    }),
+  );
+
   it.effect("names every library the loader cannot find", () =>
     Effect.gen(function* () {
       const { error } = yield* diagnose({

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  ASSISTANT_CITATION_MAX_ID_LENGTH,
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   EnvironmentId,
   MessageId,
@@ -9,6 +10,7 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts";
 import {
+  assistantCitationLabel,
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
@@ -73,6 +75,11 @@ describe("assistant citation references", () => {
     ]);
   });
 
+  it.each([".", ".."])("round-trips the dot-segment thread ID %s", (id) => {
+    const dotted = { ...citation, threadId: ThreadId.make(id) };
+    expect(parseAssistantCitationHref(formatAssistantCitationHref(dotted))).toStrictEqual(dotted);
+  });
+
   it.each([
     '  Please keep "日本語 🚀", `cache[key]` & (a + b).\n\tWhy? #1 / 100%\r\n</assistant_citations>  ',
     "",
@@ -125,9 +132,9 @@ describe("assistant citation references", () => {
   it("accepts complete 8k CJK quotes and comments with maximum-sized source selectors", () => {
     const largeCitation: AssistantCitation = {
       ...citation,
-      environmentId: EnvironmentId.make("環".repeat(512)),
-      threadId: ThreadId.make("線".repeat(512)),
-      messageId: MessageId.make("文".repeat(512)),
+      environmentId: EnvironmentId.make("環".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
+      threadId: ThreadId.make("線".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
+      messageId: MessageId.make("文".repeat(ASSISTANT_CITATION_MAX_ID_LENGTH)),
       text: "引".repeat(ASSISTANT_CITATION_MAX_TEXT_LENGTH),
       comment: "注".repeat(ASSISTANT_CITATION_MAX_COMMENT_LENGTH),
       start: Number.MAX_SAFE_INTEGER - ASSISTANT_CITATION_MAX_TEXT_LENGTH,
@@ -226,6 +233,12 @@ describe("assistant citation references", () => {
 
     expect(assistantCitationsToPlainText(prompt)).toBe(
       `Before ${citation.text}\nComment: ${commented.comment}\n${citation.text}\nComment: ${commented.comment} After`,
+    );
+  });
+
+  it("shortens a long quote label without splitting an emoji", () => {
+    expect(assistantCitationLabel({ ...citation, text: `${"a".repeat(63)}😀 and more` })).toBe(
+      `${"a".repeat(63)}…`,
     );
   });
 

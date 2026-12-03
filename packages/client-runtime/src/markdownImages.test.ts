@@ -5,6 +5,8 @@ import { classifyMarkdownImageSource } from "./markdownImages.js";
 describe("classifyMarkdownImageSource", () => {
   it.each([
     ["images/result.png", "/workspace/project", "/workspace/project/images/result.png"],
+    // A backslash is an ordinary filename character on POSIX, not a separator.
+    ["./a%5Cb.png", "/workspace/project", "/workspace/project/./a\\b.png"],
     [
       "images\\result.png",
       "C:\\Users\\dara\\project",
@@ -16,6 +18,7 @@ describe("classifyMarkdownImageSource", () => {
     expect(classifyMarkdownImageSource(source, workspaceRoot)).toEqual({
       _tag: "WorkspaceFile",
       path,
+      ...(source.startsWith("file:") ? {} : { relative: true }),
     });
   });
 

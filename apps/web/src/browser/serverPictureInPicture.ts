@@ -9,6 +9,7 @@ import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { useSyncExternalStore } from "react";
 
 import { readPreviewStreamAccess } from "~/state/previewStream";
+import { readPreparedConnection } from "~/state/session";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 
@@ -130,6 +131,7 @@ export async function openServerPictureInPicture(input: {
           retryTimer = setTimeout(() => void connect(true), 1_000 * 2 ** refusals++);
         },
         onGone: onLeave,
+        onHostSetup: onLeave,
       },
     );
   };
@@ -175,6 +177,7 @@ export async function openServerPictureInPicture(input: {
       video.webkitSetPresentationMode?.("picture-in-picture");
     }
   } catch (error) {
+    if (stopped) return;
     onLeave();
     throw error;
   }
@@ -184,7 +187,11 @@ export async function openServerPictureInPicture(input: {
       const navigation = state.sessions[input.tabId]?.navStatus;
       if (
         navigation?._tag === "Success" &&
-        previewPdfAssetUrl(navigation.url, navigation.url) !== null
+        // The base the client loads asset PDFs through now; a connection can change route.
+        previewPdfAssetUrl(
+          navigation.url,
+          readPreparedConnection(input.environmentId)?.httpBaseUrl ?? null,
+        ) !== null
       ) {
         onLeave();
       }
