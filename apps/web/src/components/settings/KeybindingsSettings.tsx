@@ -1264,7 +1264,10 @@ function NewKeybindingCommandSelect({
       defaultOpen
       itemToStringLabel={(command) => commandLabel(command, m)}
       filter={(command, query) =>
-        `${command} ${commandLabel(command, m)}`.toLowerCase().includes(query.trim().toLowerCase())
+        `${command} ${commandLabel(command, m)}`
+          .normalize("NFC")
+          .toLowerCase()
+          .includes(query.trim().normalize("NFC").toLowerCase())
       }
       autoHighlight
       value={draft.commandDraft || null}
