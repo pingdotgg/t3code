@@ -20,11 +20,11 @@ All new mTalk-specific features live in dedicated directories with minimal 1–3
 - `scripts/mtalk/` — invariant guard, strip/rebrand transforms, automated upstream sync
 - `docs/mtalk/` — fork documentation and manifest
 - `mtalk/` — `upstream-skips.txt` (opted-out upstream commits) and `HUMAN-DECISIONS.md` (accumulated decision queue)
-- `apps/server/src/mtalk/` — mTalk-only server modules (e.g. `fleet/` search index & repo catalog using separate `fleet-index.sqlite`, never adding migrations to `statev2.sqlite`)
-- `packages/contracts/src/mtalk/` — mTalk-only RPC/MCP contracts
-- `packages/client-runtime/src/mtalk/` — shared client-runtime hooks for mTalk features
-- `apps/web/src/mtalk/` — web/desktop UI components
-- `apps/mobile/src/mtalk/` — mobile UI components
+- `apps/server/src/mtalk/` — mTalk-only server modules (`fleet/FleetIndexDb.ts`, `FleetIndexer.ts`, `FleetService.ts`, `FleetFeedHttp.ts`, `FleetMcpToolkit.ts` using separate `~/.mtalk/userdata/fleet-index.sqlite`, never adding migrations to `statev2.sqlite`)
+- `packages/contracts/src/mtalk/fleet.ts` — mTalk-only Fleet RPC, MCP & feed contracts (`mtalk.fleet.*`, `/api/mtalk/fleet/feed`)
+- `packages/client-runtime/src/mtalk/fleet.ts` — shared Fleet RPC atoms for Web, Desktop, and Mobile
+- `apps/web/src/mtalk/` — `FleetSettingsPanel.tsx` (`Settings → Connections`), `useFleetPaletteGroups.tsx` (Command Palette Fleet Mirror + Fleet Repo Catalog clone-on-demand)
+- `apps/mobile/src/mtalk/` — `FleetSearchSection.tsx` (Mobile home search Fleet Mirror hits with asleep/synced badges)
 
 ## Intentional Upstream Hook Points
 

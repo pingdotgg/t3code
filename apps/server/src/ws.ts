@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  FleetError,
   GitCommandError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as FleetService from "./mtalk/fleet/FleetService.ts";
 
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1622,6 +1624,15 @@ export const layerWsRpc = (
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
+      const fleetServiceOption = yield* Effect.serviceOption(FleetService.FleetService);
+      const withFleet = <A>(
+        fn: (fleet: FleetService.FleetServiceShape) => Effect.Effect<A, FleetError>,
+      ): Effect.Effect<A, FleetError> =>
+        Option.match(fleetServiceOption, {
+          onNone: () =>
+            Effect.fail(new FleetError({ message: "mTalk fleet service is unavailable." })),
+          onSome: fn,
+        });
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
@@ -2915,6 +2926,16 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.mtalkFleetSearch]: (input) => withFleet((fleet) => fleet.search(input)),
+        [WS_METHODS.mtalkFleetStatus]: () => withFleet((fleet) => fleet.status()),
+        [WS_METHODS.mtalkFleetUpdateConfig]: (input) =>
+          withFleet((fleet) => fleet.updateConfig(input)),
+        [WS_METHODS.mtalkFleetSyncNow]: () => withFleet((fleet) => fleet.syncNow()),
+        [WS_METHODS.mtalkFleetListRepos]: () => withFleet((fleet) => fleet.listRepos()),
+        [WS_METHODS.mtalkFleetUpsertRepo]: (input) => withFleet((fleet) => fleet.upsertRepo(input)),
+        [WS_METHODS.mtalkFleetImportReposJson]: (input) =>
+          withFleet((fleet) => fleet.importReposJson(input)),
+        [WS_METHODS.mtalkFleetEnsureRepo]: (input) => withFleet((fleet) => fleet.ensureRepo(input)),
         [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
           const thread =
             input.threadId === undefined

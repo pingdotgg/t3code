@@ -59,6 +59,22 @@ import {
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
+  FleetConfig,
+  FleetConfigPatch,
+  FleetEnsureRepoInput,
+  FleetEnsureRepoResult,
+  FleetError,
+  FleetImportReposJsonInput,
+  FleetImportReposJsonResult,
+  FleetListReposResult,
+  FleetSearchInput,
+  FleetSearchResult,
+  FleetStatusResult,
+  FleetSyncNowResult,
+  FleetUpsertRepoInput,
+  MTALK_FLEET_WS_METHODS,
+} from "./mtalk/fleet.ts";
+import {
   ProviderAuthCancelInput,
   ProviderAuthCompleteInput,
   ProviderAuthState,
@@ -768,6 +784,8 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+
+  ...MTALK_FLEET_WS_METHODS,
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -2599,6 +2617,54 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsMtalkFleetSearchRpc = Rpc.make(WS_METHODS.mtalkFleetSearch, {
+  payload: FleetSearchInput,
+  success: FleetSearchResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetStatusRpc = Rpc.make(WS_METHODS.mtalkFleetStatus, {
+  payload: Schema.Struct({}),
+  success: FleetStatusResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetUpdateConfigRpc = Rpc.make(WS_METHODS.mtalkFleetUpdateConfig, {
+  payload: FleetConfigPatch,
+  success: FleetConfig,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetSyncNowRpc = Rpc.make(WS_METHODS.mtalkFleetSyncNow, {
+  payload: Schema.Struct({}),
+  success: FleetSyncNowResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetListReposRpc = Rpc.make(WS_METHODS.mtalkFleetListRepos, {
+  payload: Schema.Struct({}),
+  success: FleetListReposResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetUpsertRepoRpc = Rpc.make(WS_METHODS.mtalkFleetUpsertRepo, {
+  payload: FleetUpsertRepoInput,
+  success: FleetListReposResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetImportReposJsonRpc = Rpc.make(WS_METHODS.mtalkFleetImportReposJson, {
+  payload: FleetImportReposJsonInput,
+  success: FleetImportReposJsonResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
+const WsMtalkFleetEnsureRepoRpc = Rpc.make(WS_METHODS.mtalkFleetEnsureRepo, {
+  payload: FleetEnsureRepoInput,
+  success: FleetEnsureRepoResult,
+  error: Schema.Union([FleetError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2873,4 +2939,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsMtalkFleetSearchRpc,
+  WsMtalkFleetStatusRpc,
+  WsMtalkFleetUpdateConfigRpc,
+  WsMtalkFleetSyncNowRpc,
+  WsMtalkFleetListReposRpc,
+  WsMtalkFleetUpsertRepoRpc,
+  WsMtalkFleetImportReposJsonRpc,
+  WsMtalkFleetEnsureRepoRpc,
 ).middleware(RpcScopeAuthorization);

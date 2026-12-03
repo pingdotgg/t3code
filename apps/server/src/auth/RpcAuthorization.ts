@@ -106,6 +106,10 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksSubscribeThread]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadHistoryPage]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
+  // mTalk Fleet index reads & repo catalog listing.
+  [WS_METHODS.mtalkFleetSearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkFleetStatus]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkFleetListRepos]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,

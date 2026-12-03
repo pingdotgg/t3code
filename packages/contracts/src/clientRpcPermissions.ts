@@ -110,6 +110,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
   // Send stores and sends a report from a thread's turn: the bar of running that thread.
   [WS_METHODS.agentFeedbackAnswerRequest]: AuthOrchestrationOperateScope,
+  // mTalk Fleet mutations (config, repo catalog, auto-clone).
+  [WS_METHODS.mtalkFleetUpdateConfig]: AuthSettingsWriteScope,
+  [WS_METHODS.mtalkFleetSyncNow]: AuthOrchestrationReadScope,
+  [WS_METHODS.mtalkFleetUpsertRepo]: AuthSettingsWriteScope,
+  [WS_METHODS.mtalkFleetImportReposJson]: AuthSettingsWriteScope,
+  [WS_METHODS.mtalkFleetEnsureRepo]: AuthSourceControlWriteScope,
 } as const;
 export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 

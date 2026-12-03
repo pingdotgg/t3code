@@ -264,6 +264,7 @@ import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
 } from "./CommandPaletteThreadItems";
+import { useFleetPaletteGroups } from "../mtalk/useFleetPaletteGroups";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
 import {
@@ -2060,7 +2061,7 @@ function OpenCommandPaletteDialog(props: {
     messages,
   );
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
-  const filteredGroups = searchedGroups.map((group) => {
+  const baseFilteredGroups = searchedGroups.map((group) => {
     if (group.value !== NEW_THREAD_IN_GROUP) return group;
     const jumpItems = new Map(
       enumerateCommandPaletteItems(
@@ -2074,6 +2075,18 @@ function OpenCommandPaletteDialog(props: {
     );
     return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
   });
+  const existingThreadKeys = new Set(
+    baseFilteredGroups.flatMap((group) => group.items.map((item) => item.value)),
+  );
+  const fleetPaletteGroups = useFleetPaletteGroups({
+    query: threadSearchQuery,
+    existingThreadKeys,
+    enabled: !isLinkedThreadSearch,
+  });
+  const filteredGroups =
+    fleetPaletteGroups.length > 0
+      ? [...baseFilteredGroups, ...fleetPaletteGroups]
+      : baseFilteredGroups;
 
   function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();
