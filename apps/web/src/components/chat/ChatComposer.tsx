@@ -4476,6 +4476,7 @@ export function ChatComposer(props: ChatComposerProps) {
                       activePendingIsResponding ||
                       speechInput.freezesEditor
                     }
+                    workspaceUnavailable={isChoiceOnlyPendingQuestion}
                   />
                 </ComposerContextActionsContext>
               </div>
