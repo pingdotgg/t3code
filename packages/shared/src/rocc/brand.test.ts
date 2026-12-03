@@ -9,8 +9,19 @@ describe("rebrandText", () => {
     expect(rebrandText("T3 Code and T3 Connect")).toBe("rocc and rocc Connect");
   });
 
-  it("leaves other text, identifiers and the t3 command alone", () => {
-    const text = "Run `t3 serve` with T3CODE_HOME set, from @t3tools/shared (t3code://app)";
+  it("names the rocc home and the rocc command", () => {
+    expect(rebrandText("This T3 home is unavailable")).toBe("This rocc home is unavailable");
+    expect(rebrandText("Run `t3 serve`, or `t3` alone.")).toBe(
+      "Run `rocc serve`, or `rocc` alone.",
+    );
+    expect(rebrandText("Install the t3 command. The t3 launcher is ready.")).toBe(
+      "Install the rocc command. The rocc launcher is ready.",
+    );
+  });
+
+  it("leaves other text and identifiers alone", () => {
+    const text =
+      "Set T3CODE_HOME, from @t3tools/shared (t3code://app), npx t3@latest, the t3 stack, `t3 update`";
     expect(rebrandText(text)).toBe(text);
     expect(ROCC_BRAND).toBe("rocc");
   });

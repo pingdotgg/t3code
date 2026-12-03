@@ -6,9 +6,15 @@
 export const ROCC_BRAND = "rocc";
 
 // "T3 Connect" first: it is the longer, more specific name.
+// Keep in step with the pnpm patches for gt-i18n and @generaltranslation/react-core.
 const REBRAND_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/T3 Connect/g, `${ROCC_BRAND} Connect`],
   [/T3 Code/g, ROCC_BRAND],
+  // The data folder is ~/.rocc, and the CLI is installed as `rocc`. Hints for `t3 update`,
+  // `t3 service` and `t3 up` stay: the fork refuses those commands, so `rocc update` would mislead.
+  [/T3 home/g, `${ROCC_BRAND} home`],
+  [/`t3(?=`| (?!(?:update|service|up)\b))/g, `\`${ROCC_BRAND}`],
+  [/\bt3 (command|launcher|executable)\b/g, `${ROCC_BRAND} $1`],
 ];
 
 export function rebrandText(text: string): string {

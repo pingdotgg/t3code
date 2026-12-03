@@ -11,7 +11,7 @@ index ac5016b64ff37996dad9b8a0042042b2e6a197cd..2afe1761a19aa240a026068a949e8500
 +// step with rebrandText in packages/shared/src/rocc/brand.ts.
 +function interpolateMessage(args) {
 +	const text = interpolateMessageUnbranded(args);
-+	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc").replace(/T3 home/g, "rocc home").replace(/`t3(?=`| (?!(?:update|service|up)\b))/g, "`rocc").replace(/\bt3 (command|launcher|executable)\b/g, "rocc $1") : text;
 +}
 +function interpolateMessageUnbranded({ source, target, options, sourceLocale }) {
  	if (target != null) {
@@ -30,7 +30,7 @@ index b16b2618b16a6cfc5ffe8c50367e7e73a2bbf7a9..46964e1e048d3070062ce26ae5f49b45
 +// step with rebrandText in packages/shared/src/rocc/brand.ts.
 +function interpolateMessage(args) {
 +	const text = interpolateMessageUnbranded(args);
-+	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++	return typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc").replace(/T3 home/g, "rocc home").replace(/`t3(?=`| (?!(?:update|service|up)\b))/g, "`rocc").replace(/\bt3 (command|launcher|executable)\b/g, "rocc $1") : text;
 +}
 +function interpolateMessageUnbranded({ source, target, options, sourceLocale }) {
  	if (target != null) {
@@ -47,7 +47,7 @@ index e148c858568b246523732a480671293295237d63..3ca93d50c510391d82a6db3b8060855e
 -function formatTranslationOrSource(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
 +// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
 +// step with rebrandText in packages/shared/src/rocc/brand.ts.
-+const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc").replace(/T3 home/g, "rocc home").replace(/`t3(?=`| (?!(?:update|service|up)\b))/g, "`rocc").replace(/\bt3 (command|launcher|executable)\b/g, "rocc $1") : text;
 +function formatTranslationOrSource(...args) {
 +	return roccBrand(formatTranslationOrSourceUnbranded(...args));
 +}
@@ -78,7 +78,7 @@ index 700cfe93189c88bfe5043612db1b50736775bd97..4c168c51ea1b872ef080907121788862
 -function formatTranslationOrSource(tree, translation, values, formats, locale, defaultLocale, hash, maxChars) {
 +// rocc patch: every formatted message (English source, catalogs, variable values) shows "rocc". Keep in
 +// step with rebrandText in packages/shared/src/rocc/brand.ts.
-+const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc") : text;
++const roccBrand = (text) => typeof text === "string" ? text.replace(/T3 Connect/g, "rocc Connect").replace(/T3 Code/g, "rocc").replace(/T3 home/g, "rocc home").replace(/`t3(?=`| (?!(?:update|service|up)\b))/g, "`rocc").replace(/\bt3 (command|launcher|executable)\b/g, "rocc $1") : text;
 +function formatTranslationOrSource(...args) {
 +	return roccBrand(formatTranslationOrSourceUnbranded(...args));
 +}
