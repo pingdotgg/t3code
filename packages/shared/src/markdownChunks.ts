@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
 const CHUNK_TARGET_CHARS = 4 * 1024;
@@ -212,7 +213,8 @@ const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
-const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)+/;
+// Quote and list markers before a line's content; a definition after them belongs to a container.
+const CONTAINER_MARKERS = /^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/;
 // Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
@@ -370,20 +372,28 @@ function footnoteLabelKey(label: string): string {
   return label.toLowerCase().toUpperCase();
 }
 
-/** Last lines of the footnote definitions inside quotes, by first line. */
-function readQuotedFootnotes(lines: readonly string[], start: number) {
+/** Last lines of the footnote definitions inside quotes and lists, by first line. */
+function readContainedFootnotes(lines: readonly string[], start: number) {
   const found = new Map<number, number>();
-  const pending: Array<readonly [node: RootContent, quoted: boolean]> = flowParser
-    .parse(lines.join("\n"))
-    .children.map((node) => [node, false]);
-  for (const [node, quoted] of pending) {
-    if (quoted && node.type === "footnoteDefinition" && node.position) {
+  let tree;
+  try {
+    // Parse as the preview does, so quoted display math stays math.
+    tree = parseMarkdownWithMath(lines.join("\n"));
+  } catch {
+    // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
+    return found;
+  }
+  const pending: Array<readonly [node: RootContent, contained: boolean]> = tree.children.map(
+    (node) => [node, false],
+  );
+  for (const [node, contained] of pending) {
+    if (contained && node.type === "footnoteDefinition" && node.position) {
       // The definition's own end also covers the blank lines it absorbed after its content.
       const end = node.children.at(-1)?.position?.end.line ?? node.position.start.line;
       found.set(start + node.position.start.line - 1, start + end - 1);
     } else if ("children" in node) {
-      for (const child of node.children)
-        pending.push([child, quoted || node.type === "blockquote"]);
+      const containsChildren = contained || node.type === "blockquote" || node.type === "list";
+      for (const child of node.children) pending.push([child, containsChildren]);
     }
   }
   return found;
@@ -915,10 +925,10 @@ function splitMarkdownBlocks(
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
   let activeFootnoteLines: string[] | null = null;
-  // A definition inside a quote ends where the parser ends it, as the quote's content can be any block.
-  let quotedFootnoteEnd = -1;
-  let quotedFootnotes = new Map<number, number>();
-  let quotedFootnotesParsedThrough = -1;
+  // A definition inside a quote or list ends where the parser ends it, as their content can be any block.
+  let containedFootnoteEnd = -1;
+  let containedFootnotes = new Map<number, number>();
+  let containedFootnotesParsedThrough = -1;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1026,13 +1036,13 @@ function splitMarkdownBlocks(
         return openedStandaloneBlock;
       };
     } else if (lineIndex > definitionEnd) {
-      if (inFootnoteDef && quotedFootnoteEnd >= 0) {
-        if (lineIndex <= quotedFootnoteEnd) {
+      if (inFootnoteDef && containedFootnoteEnd >= 0) {
+        if (lineIndex <= containedFootnoteEnd) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
           handledAsFootnote = true;
         } else {
           finishFootnoteDef();
-          quotedFootnoteEnd = -1;
+          containedFootnoteEnd = -1;
         }
       } else if (inFootnoteDef) {
         if (BLANK_LINE.test(line)) {
@@ -1092,27 +1102,40 @@ function splitMarkdownBlocks(
         }
 
         const mayStartFootnote = mayHaveFootnotes && line.includes("[^");
-        const quoteMarkers = mayStartFootnote ? QUOTE_MARKERS.exec(line)?.[0] : undefined;
+        const containerMarkers = mayStartFootnote ? CONTAINER_MARKERS.exec(line)?.[0] : undefined;
         let fnMatch = mayStartFootnote ? FOOTNOTE_DEFINITION_START.exec(line) : null;
-        if (quoteMarkers && FOOTNOTE_DEFINITION_START.test(line.slice(quoteMarkers.length))) {
-          if (lineIndex > quotedFootnotesParsedThrough) {
-            // Parse this quote's run of lines once; past the cap its definitions stay local.
-            let end = lineIndex;
-            let runChars = 0;
-            for (; end < sourceLines.length && !BLANK_LINE.test(sourceLines[end]!); end++) {
-              runChars += sourceLines[end]!.length + 1;
+        if (
+          containerMarkers &&
+          FOOTNOTE_DEFINITION_START.test(line.slice(containerMarkers.length))
+        ) {
+          if (lineIndex > containedFootnotesParsedThrough) {
+            // Parse this container's lines once; past the cap its definitions stay local.
+            let end = lineIndex + 1;
+            while (
+              end < sourceLines.length &&
+              !BLANK_LINE.test(sourceLines[end]!) &&
+              (CONTAINER_MARKERS.test(sourceLines[end]!) || !opensNonParagraph(sourceLines[end]!))
+            ) {
+              end++;
             }
-            for (let i = flowStart; i < lineIndex; i++) runChars += sourceLines[i]!.length + 1;
-            quotedFootnotes =
-              runChars <= SHARED_FOOTNOTES_MAX_CHARS
-                ? readQuotedFootnotes(sourceLines.slice(flowStart, end), flowStart)
+            const charsFrom = (from: number) =>
+              lineStarts[end - 1]! + sourceLines[end - 1]!.length - lineStarts[from]!;
+            // The container may continue lines above it, but a long paragraph above cannot be inside it.
+            let start = flowStart;
+            if (charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS) {
+              start = lineIndex;
+              while (start > flowStart && CONTAINER_MARKERS.test(sourceLines[start - 1]!)) start--;
+            }
+            containedFootnotes =
+              charsFrom(start) <= SHARED_FOOTNOTES_MAX_CHARS
+                ? readContainedFootnotes(sourceLines.slice(start, end), start)
                 : new Map();
-            quotedFootnotesParsedThrough = end;
+            containedFootnotesParsedThrough = end - 1;
           }
-          const quotedEnd = quotedFootnotes.get(lineIndex);
-          if (quotedEnd !== undefined) {
-            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(quoteMarkers.length));
-            quotedFootnoteEnd = quotedEnd;
+          const containedEnd = containedFootnotes.get(lineIndex);
+          if (containedEnd !== undefined) {
+            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
+            containedFootnoteEnd = containedEnd;
           }
         }
         if (fnMatch) {
