@@ -4,6 +4,7 @@ import {
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { msg, part, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -125,6 +126,7 @@ export function QueuedMessages<Msg>(
         .children(
           visible.map((queued, index) => {
             const editing = options.editingRunId === queued.runId;
+            const preview = queuedPreviewText(queued.text);
             const fold =
               queued.attribution === "automation"
                 ? { icon: CalendarClock, label: m(msg("Automation")) }
@@ -200,10 +202,11 @@ export function QueuedMessages<Msg>(
                             h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
                           ),
                         ),
-                    queuedPreviewText(queued.text) &&
+                    preview &&
                       h.p
                         .class("whitespace-pre-wrap break-words")
-                        .children(queuedPreviewText(queued.text)),
+                        .attr("dir", markdownProseDirection(preview))
+                        .children(preview),
                   ),
                 h.div
                   .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")

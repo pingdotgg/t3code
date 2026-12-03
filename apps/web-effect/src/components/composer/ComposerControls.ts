@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M as Messages } from "gt-i18n";
@@ -1822,7 +1823,10 @@ export const StashDrawer = (
                       .attr("aria-label", options.m(msg`Restore stashed prompt: ${{ snippet }}`))
                       .class("min-w-0")
                       .children(
-                        h.span.class("truncate").children(snippet),
+                        h.span
+                          .class("truncate text-start")
+                          .attr("dir", markdownProseDirection(snippet))
+                          .children(snippet),
                         entry.attachments.length > 0 &&
                           h.span
                             .class("shrink-0 text-xs text-muted-foreground")

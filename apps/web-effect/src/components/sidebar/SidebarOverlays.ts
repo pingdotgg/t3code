@@ -1,6 +1,7 @@
 import { Html } from "effect/ui/html";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { msg, plural, part, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -870,7 +871,12 @@ export function DraftBlock(
               ProjectBadge(h, project),
             ),
           title: m(msg("Unsent draft")),
-          description: draft.preview || attachments || (project?.title ?? ""),
+          description: draft.preview
+            ? h.span
+                .class("block truncate text-start")
+                .attr("dir", markdownProseDirection(draft.preview))
+                .children(draft.preview)
+            : attachments || (project?.title ?? ""),
           decorate: (press) =>
             press
               .ref(TreeButtonRef.at(draftRowId(draft.key)))

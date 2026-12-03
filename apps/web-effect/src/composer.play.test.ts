@@ -1119,6 +1119,17 @@ it.effect("the stash badge sits in the banner dock and opens the stash over the 
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("a stashed Hebrew prompt opening with an English word reads right to left", () =>
+  Effect.gen(function* () {
+    const text = "PR נפתח עם תיקון חשוב.";
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited(text));
+    yield* play.press("s", { meta: true });
+    yield* play.click(HtmlLocator.role("button", { name: "Stashed prompts: 1. Open stash." }));
+    yield* play.expect(Locator.text(text)).toHaveAttribute("dir", "rtl");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("each stash replays the stash badge's pulse", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
