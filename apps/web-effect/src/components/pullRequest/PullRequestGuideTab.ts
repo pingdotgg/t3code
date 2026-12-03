@@ -31,7 +31,16 @@ import { messagesFor } from "../../i18n/messages.ts";
 import { RenderReviewDiff } from "../../lib/pierreDiff.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { Alert, Badge, Button, Kbd, LucideIcon, PlainButton, Spinner } from "../../ui/index.ts";
+import {
+  Alert,
+  Badge,
+  Button,
+  Kbd,
+  LucideIcon,
+  PlainButton,
+  Spinner,
+  Textarea,
+} from "../../ui/index.ts";
 import {
   excerptPatch,
   GuideProgress,
@@ -40,6 +49,8 @@ import {
   SaveGuideProgress,
 } from "./guideTour.ts";
 import { DiffStat, MUTED } from "./presentation.ts";
+import { toReviewComment } from "./PullRequestCodeTab.ts";
+import { PendingReviewComment } from "./pullRequestDetailSchema.ts";
 import { PullRequestRefArgs, toPullRequestRef } from "./pullRequestRef.ts";
 
 export const PullRequestGuideTabProps = Schema.Struct({
@@ -50,6 +61,11 @@ export const PullRequestGuideTabProps = Schema.Struct({
   url: Schema.String,
   /** The viewer may submit a review, so the last stop offers Finish review. */
   canFinishReview: Schema.optional(Schema.Boolean),
+  /** apps/web's ExcerptCommenting: the viewer may comment on lines, and on line ranges. */
+  canInlineComment: Schema.optional(Schema.Boolean),
+  canRangeComment: Schema.optional(Schema.Boolean),
+  /** How many comments the review holds, for a new comment's id. */
+  pendingCount: Schema.optional(Schema.Number),
 });
 export type PullRequestGuideTabProps = typeof PullRequestGuideTabProps.Type;
 
@@ -73,11 +89,33 @@ export const PullRequestGuideTabModel = Schema.Struct({
   diffError: Schema.NullOr(Schema.String),
   /** "Also in this stop" files opened to their diff. */
   openFiles: Schema.Array(Schema.String),
+  /** A comment being written on an excerpt's lines, in its stop. */
+  draft: Schema.NullOr(
+    Schema.Struct({
+      excerpt: Schema.String,
+      path: Schema.String,
+      side: Schema.Literals(["left", "right"]),
+      start: Schema.Number,
+      end: Schema.Number,
+      body: Schema.String,
+    }),
+  ),
+  commentError: Schema.NullOr(Schema.String),
 });
 export type PullRequestGuideTabModel = typeof PullRequestGuideTabModel.Type;
 
 export const PullRequestGuideTabMessage = UiSchema.TaggedEnum({
   SucceededLoadGuide: { result: PullRequestReviewGuideResult },
+  PressedExcerptGutter: {
+    excerpt: Schema.String,
+    path: Schema.String,
+    side: Schema.Literals(["left", "right"]),
+    start: Schema.Number,
+    end: Schema.Number,
+  },
+  UpdatedDraftBody: { value: Schema.String },
+  PressedCancelDraft: {},
+  PressedAddToReview: {},
   RestoredProgress: { key: Schema.String, progress: Schema.NullOr(GuideProgress) },
   FailedLoadGuide: { message: Schema.String },
   PressedWriteGuide: {},
@@ -103,12 +141,14 @@ export const PullRequestGuideTabEvents = UiSchema.TaggedEnum({
   RequestedFinishReview: {},
   /** An excerpt or file asked to be read in the Code tab. */
   RequestedOpenFile: { path: Schema.String },
+  /** A comment on an excerpt's lines joins the pending review, as the Code tab's do. */
+  AddedPendingComment: { comment: PendingReviewComment },
 });
 export type PullRequestGuideTabEvents = typeof PullRequestGuideTabEvents.Type;
 
 const GUIDE_POLL = "3 seconds";
 
-class LoadGuide extends Command.Service<LoadGuide>()("pullRequests/LoadGuide", {
+export class LoadGuide extends Command.Service<LoadGuide>()("pullRequests/LoadGuide", {
   args: {
     reference: PullRequestRefArgs,
     write: Schema.Boolean,
@@ -238,17 +278,32 @@ const diffView = (
   fileName: string,
   diffStr: string,
   theme: "dark" | "light",
+  /** The excerpt's id while its lines take comments, as apps/web's ExcerptCommenting. */
+  commentable: string | null = null,
 ) =>
   h.div.class("t3-pierre-diff min-w-0 overflow-hidden rounded-lg border border-border/60").children(
-    h.div.key(`${key}:${theme}`).onMount(
+    h.div.key(`${key}:${theme}:${commentable !== null}`).onMount(
       RenderReviewDiff({
         fileName,
         diffStr,
         theme,
         diffStyle: "unified",
         wrap: true,
-        commentable: false,
-      }).pipe(Mount.map(() => Component.noop)),
+        commentable: commentable !== null,
+      }).pipe(
+        Mount.map(
+          (range: { readonly start: number; readonly end: number; readonly side: string }) =>
+            commentable === null
+              ? Component.noop
+              : PullRequestGuideTabMessage.PressedExcerptGutter({
+                  excerpt: commentable,
+                  path: fileName,
+                  side: range.side === "deletions" ? "left" : "right",
+                  start: range.start,
+                  end: range.end,
+                }),
+        ),
+      ),
     ),
   );
 
@@ -370,6 +425,36 @@ function GuideNotes(
   );
 }
 
+/** apps/web's excerpt comment form: the comment joins the pending review. */
+function ExcerptDraftForm(
+  h: Html.H<PullRequestGuideTabMessage>,
+  body: string,
+  error: string | null,
+  m: M,
+) {
+  return h.div.class("flex flex-col gap-2 rounded-lg border border-border/60 p-2").children(
+    Textarea(h, { size: "sm" })
+      .attr("rows", "3")
+      .attr("aria-label", m(msg("Comment")))
+      .attr("placeholder", m(msg("Leave a comment")))
+      .value(body)
+      .on("input", ({ value }) => PullRequestGuideTabMessage.UpdatedDraftBody({ value })),
+    error === null ? null : Alert(h, { variant: "error", size: "sm" }).children(error),
+    h.div.class("flex justify-end gap-2").children(
+      Button(h, {
+        variant: "outline",
+        size: "compact",
+        onPress: PullRequestGuideTabMessage.PressedCancelDraft(),
+      }).children(m(msg("Cancel"))),
+      Button(h, {
+        size: "compact",
+        disabled: body.trim().length === 0,
+        onPress: PullRequestGuideTabMessage.PressedAddToReview(),
+      }).children(m(msg("Add to review"))),
+    ),
+  );
+}
+
 function GuideStop(
   h: Html.H<PullRequestGuideTabMessage>,
   model: Model,
@@ -466,6 +551,8 @@ function GuideStop(
               stop.excerpts.map((excerpt, excerptIndex) => {
                 const file = files.get(excerpt.path);
                 const patch = file === undefined ? "" : excerptPatch(file, excerpt);
+                const excerptId = `${index}:${excerptIndex}`;
+                const draft = model.draft?.excerpt === excerptId ? model.draft : null;
                 return h.figure
                   .key(
                     `${excerpt.path}:${excerpt.side}:${excerpt.start}-${excerpt.end}:${excerptIndex}`,
@@ -476,7 +563,14 @@ function GuideStop(
                       ? h.figcaption.class(`text-xs ${MUTED}`).children(excerpt.caption)
                       : null,
                     patch !== ""
-                      ? diffView(h, `excerpt:${index}:${excerptIndex}`, excerpt.path, patch, theme)
+                      ? diffView(
+                          h,
+                          `excerpt:${index}:${excerptIndex}`,
+                          excerpt.path,
+                          patch,
+                          theme,
+                          props.canInlineComment === true ? excerptId : null,
+                        )
                       : loading
                         ? h.p
                             .class(`rounded-lg border border-border/60 px-3 py-2 text-xs ${MUTED}`)
@@ -501,6 +595,7 @@ function GuideStop(
                                 }),
                               }).children(m(msg("Open in Code"))),
                             ),
+                    draft === null ? null : ExcerptDraftForm(h, draft.body, model.commentError, m),
                   );
               }),
             )
@@ -651,6 +746,8 @@ export const PullRequestGuideTab = Html.component({
         diffLoading: false,
         diffError: null,
         openFiles: [],
+        draft: null,
+        commentError: null,
       }).run(LoadGuide.make({ reference: $.props.reference, write: false, poll: false })),
     update: {
       SucceededLoadGuide: ($, { result }) => {
@@ -741,6 +838,39 @@ export const PullRequestGuideTab = Html.component({
         return read
           .run(...saveProgress(read.model))
           .emit(PullRequestGuideTabEvents.RequestedFinishReview());
+      },
+      PressedExcerptGutter: ($, draft) =>
+        $.props.canInlineComment === true
+          ? $.evolve({
+              draft: { ...draft, body: $.model.draft?.body ?? "" },
+              commentError: null,
+            })
+          : $,
+      UpdatedDraftBody: ($, { value }) =>
+        $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, body: value }) }),
+      PressedCancelDraft: ($) => $.evolve({ draft: null, commentError: null }),
+      PressedAddToReview: ($) => {
+        const draft = $.model.draft;
+        const file =
+          draft === null ? undefined : $.model.diffFiles.find((f) => f.path === draft.path);
+        if (draft === null || file === undefined || draft.body.trim().length === 0) return $;
+        // The excerpt's lines are the file's, so the review position comes from its whole patch.
+        const made = toReviewComment(
+          { path: file.path, previousPath: file.previousPath, patch: file.diffStr },
+          { ...draft, lineText: "" },
+          $.props.canRangeComment === true,
+          messagesFor($.reads.i18n.locale),
+        );
+        if (typeof made === "string") return $.evolve({ commentError: made });
+        return $.evolve({ draft: null, commentError: null }).emit(
+          PullRequestGuideTabEvents.AddedPendingComment({
+            comment: {
+              id: `${made.label}:${$.props.pendingCount ?? 0}:${draft.body.length}`,
+              label: made.label,
+              draft: made.comment,
+            },
+          }),
+        );
       },
       PressedOpenFile: ($, { path }) =>
         $.emit(PullRequestGuideTabEvents.RequestedOpenFile({ path })),

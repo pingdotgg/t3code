@@ -365,9 +365,9 @@ class SaveDiffLayout extends Command.Service<SaveDiffLayout>()("pullRequests/Sav
 }
 
 /** Turns a draft into the host's review comment, or says why its lines are not in the diff. */
-function toReviewComment(
-  file: PullRequestFile,
-  draft: LineDraft,
+export function toReviewComment(
+  file: Pick<PullRequestFile, "path" | "previousPath" | "patch">,
+  draft: Pick<LineDraft, "side" | "start" | "end" | "lineText" | "body">,
   canRange: boolean,
   m: Messages,
 ): { readonly comment: PullRequestReviewCommentDraft; readonly label: string } | string {

@@ -1225,13 +1225,20 @@ export const PullRequestDetailPanel = Html.component({
                             canFinishReview: detail.capabilities.review.verdicts.some((verdict) =>
                               detail.viewerPermissions.verdicts.includes(verdict),
                             ),
+                            canInlineComment:
+                              detail.capabilities.review.inlineComment &&
+                              detail.viewerPermissions.comment,
+                            canRangeComment: detail.capabilities.review.rangeComment === true,
+                            pendingCount: state.pendingComments.length,
                           },
                           onEmit: (event) =>
-                            event._tag === "RequestedAsk"
-                              ? Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt })
-                              : event._tag === "RequestedFinishReview"
-                                ? Msg.RequestedFinishReviewFromGuide()
-                                : Msg.SelectedTab({ tab: "code" }),
+                            event._tag === "AddedPendingComment"
+                              ? Msg.AddedPendingComment({ comment: event.comment })
+                              : event._tag === "RequestedAsk"
+                                ? Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt })
+                                : event._tag === "RequestedFinishReview"
+                                  ? Msg.RequestedFinishReviewFromGuide()
+                                  : Msg.SelectedTab({ tab: "code" }),
                         })
                       : tab === "summary"
                         ? SummaryTab(h, state, loaded, h.props.theme, m)
