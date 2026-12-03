@@ -527,6 +527,56 @@ it.each([
   }
 });
 
+it.each([
+  { second: "a held Enter", path: "/workspace/next", repeat: true, picked: "next", adds: 1 },
+  { second: "a corrected path", path: "/workspace/right", repeat: false, picked: "right", adds: 2 },
+])("picks the newest folder for the draft after $second", async (row) => {
+  setup();
+  const draftId = DraftId.make("draft-adding-on-repeat");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("original")),
+    draftId,
+  );
+  store.setPrompt(draftId, "Keep this draft");
+  const first = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  const second = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  scopes.addProject.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  try {
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await submitProjectAdd("Local folder", "/workspace/next", draftId);
+    const input = page.getByRole("combobox");
+    if (row.path !== "/workspace/next") await input.fill(row.path);
+    await act(() =>
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          repeat: row.repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await act(async () => {
+      first.resolve({ _tag: "Success", value: project("next") });
+      await first.promise;
+    });
+    if (row.adds === 2) {
+      expect(store.getDraftSession(draftId)?.projectId).toBe("original");
+      expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
+      await act(async () => {
+        second.resolve({ _tag: "Success", value: project("right") });
+        await second.promise;
+      });
+    }
+    expect(store.getDraftSession(draftId)?.projectId).toBe(row.picked);
+    expect(scopes.addProject).toHaveBeenCalledTimes(row.adds);
+    await expect.element(input).not.toBeInTheDocument();
+  } finally {
+    store.clearDraftThread(draftId);
+  }
+});
+
 it("keeps a reopened palette open after a late folder pick", async () => {
   setup();
   const picked = Promise.withResolvers<string>();
