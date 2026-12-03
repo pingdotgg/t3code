@@ -41,7 +41,7 @@ serveWorker<WordMethods>({
     return undefined;
   },
   text: (input) => required().text(input.index),
-  copy: () => required().copyText(),
+  copy: (input) => required().copyText(input.from),
   bookmark: (input) => required().target(input.name),
 });
 

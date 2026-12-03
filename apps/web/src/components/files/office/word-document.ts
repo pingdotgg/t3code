@@ -249,7 +249,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
     return spans;
   };
 
-  return {
+  const api = {
     pages: () => retained.frame.displayList.pages,
     loading: () => layout.loading,
     built,
@@ -332,22 +332,38 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
     },
     vectors: (bitmaps: readonly VectorBitmap[]) => images.provide(bitmaps),
     text,
-    /** Every laid out page's text as its text layer copies, building each page and giving it back again in turn. */
-    copyText: () =>
-      retained.frame.displayList.pages
-        .map((_, index) => {
-          const spans = text(index);
+    /**
+     * The copied text of the pages from `from` on, as their text layers copy it, for about `stepBudget` milliseconds of
+     * building each page and giving it back again. While the body still lays out, a layout step runs instead, so the
+     * text never stops at the provisional pages. `next` is where the following call goes on.
+     */
+    copyText: (from: number) => {
+      if (layout.loading) {
+        api.step();
 
-          release(shown.index);
+        return { pages: [], next: from };
+      }
 
-          return spans
+      const all = retained.frame.displayList.pages;
+      const started = performance.now();
+      const pages: string[] = [];
+      let index = from;
+
+      while (index < all.length && (index === from || performance.now() - started < stepBudget)) {
+        pages.push(
+          text(index)
             .map(
               (span) => span.text + (span.after === "br" ? "\n" : span.after === "tab" ? "\t" : ""),
             )
             .join("")
-            .replace(/\n$/, "");
-        })
-        .join("\n"),
+            .replace(/\n$/, ""),
+        );
+        release(shown.index);
+        index += 1;
+      }
+
+      return { pages, next: index < all.length ? index : undefined };
+    },
     target: (name: string) => {
       projection.value ??= createYrsPositionProjection(session, "body");
 
@@ -360,6 +376,8 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       return name === "_top" ? { index: 0, y: 0 } : undefined;
     },
   };
+
+  return api;
 }
 
 /**

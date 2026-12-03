@@ -4,11 +4,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, plural, part, useGT } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
-import {
-  FileSurfaceLoading,
-  isScopedSelectAllEvent,
-  selectRenderedContentOnSelectAll,
-} from "../fileSurfaceChrome";
+import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
@@ -22,11 +18,11 @@ import {
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { toastManager } from "~/components/ui/toast";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 
+/** The whole document's copied text for one open document, gathered on its first Copy All. */
 type WholeText = {
-  readonly pages: readonly WordPageSize[];
-  readonly text: Promise<string>;
+  readonly engine: Opened["engine"];
+  text?: Promise<string>;
   value?: string;
 };
 
@@ -34,6 +30,8 @@ type Opened = {
   pages: readonly WordPageSize[];
   paint: PaintPage;
   engine: ReturnType<typeof createWorkerClient<WordMethods>>;
+  /** Aborts when this document closes. */
+  signal: AbortSignal;
 };
 
 export default function WordDocument(props: {
@@ -98,7 +96,7 @@ export default function WordDocument(props: {
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
         if (controller.signal.aborted) return;
-        setOpened({ pages: first.pages, paint, engine });
+        setOpened({ pages: first.pages, paint, engine, signal: controller.signal });
         onDetails(
           first.loading
             ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
@@ -118,7 +116,7 @@ export default function WordDocument(props: {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
           if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
-          setOpened({ pages: step.pages, paint, engine });
+          setOpened({ pages: step.pages, paint, engine, signal: controller.signal });
           onDetails(
             m(
               msg`${plural(
@@ -152,27 +150,75 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
-  // Only pages near the viewport mount a text layer, so Select All and Copy take the whole text from the worker.
+  // Only pages near the viewport mount a text layer, so copying all of it takes the whole text from the worker.
+  const gather = async (current: WholeText) => {
+    const pages: string[] = [];
+    for (let from: number | undefined = 0; from !== undefined;) {
+      const batch: WordMethods["copy"]["output"] = await opened.engine.call(
+        "copy",
+        { from },
+        { signal: opened.signal },
+      );
+      pages.push(...batch.pages);
+      from = batch.next;
+    }
+    return (current.value = pages.join("\n"));
+  };
   const wholeText = () => {
-    if (whole.current?.pages === opened.pages) return whole.current;
-    const next: WholeText = { pages: opened.pages, text: opened.engine.call("copy", undefined) };
-    next.text
-      .then((value) => (next.value = value))
-      .catch(() => {
-        if (whole.current === next) whole.current = undefined;
-      });
-    whole.current = next;
-    return next;
+    const current =
+      whole.current?.engine === opened.engine ? whole.current : { engine: opened.engine };
+    whole.current = current;
+    if (current.text) return { value: current.value, text: current.text };
+    const text = gather(current);
+    current.text = text;
+    text.catch(() => {
+      if (current.text === text) delete current.text;
+    });
+    return { value: undefined, text };
+  };
+  const copyAll = async (clipboard: DataTransfer) => {
+    const copy = copies.current;
+    const { signal } = opened;
+    const current = () => copy === copies.current && !signal.aborted;
+    const { value, text } = wholeText();
+    if (value !== undefined) {
+      clipboard.setData("text/plain", value);
+      return;
+    }
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        // Start the write within the copy gesture while the worker gathers the text; a newer copy cancels it.
+        const data = text.then((value) => {
+          if (!current()) throw new DOMException("A newer copy replaced this one", "AbortError");
+          return new Blob([value], { type: "text/plain" });
+        });
+        void data.catch(() => undefined);
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          return;
+        } catch {
+          // A fresh native copy gesture can write the text if this async write is rejected.
+        }
+      }
+      await text;
+      if (current())
+        toastManager.add({ type: "info", title: gt`File ready to copy. Press Copy again.` });
+    } catch (cause) {
+      if (current())
+        toastManager.add({
+          type: "error",
+          title: gt`Could not copy file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+        });
+    }
   };
   return (
     <div
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
-      onKeyDown={(event) => {
-        if (isScopedSelectAllEvent(event)) wholeText();
-        selectRenderedContentOnSelectAll(event);
-      }}
+      onKeyDown={selectRenderedContentOnSelectAll}
       onCopy={(event) => {
+        copies.current += 1;
         const selection = window.getSelection();
         if (!selection?.rangeCount) return;
         const range = selection.getRangeAt(0);
@@ -185,22 +231,7 @@ export default function WordDocument(props: {
           return;
         }
         event.preventDefault();
-        const copy = ++copies.current;
-        const { value, text } = wholeText();
-        if (value !== undefined) {
-          event.clipboardData.setData("text/plain", value);
-          return;
-        }
-        // A copy made before the worker gathers every page's text writes once it has.
-        void text
-          .then((value) => (copy === copies.current ? writeTextToClipboard(value) : undefined))
-          .catch((cause: unknown) =>
-            toastManager.add({
-              type: "error",
-              title: gt`Could not copy file`,
-              description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
-            }),
-          );
+        void copyAll(event.clipboardData);
       }}
     >
       <OfficePages

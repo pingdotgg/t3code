@@ -85,8 +85,14 @@ export type WordMethods = {
   readonly build: Method<{ readonly index: number }, undefined>;
   /** A page's text layer. */
   readonly text: Method<{ readonly index: number }, readonly WordSpan[]>;
-  /** The text of every page laid out so far, as Select All and Copy would take it from every page's text layer. */
-  readonly copy: Method<undefined, string>;
+  /**
+   * The text of a run of pages from `from` on, one string per page as its text layer copies it, and the page the next
+   * call goes on from; none once the last page is in. The body's layout finishes first, so no run stops early.
+   */
+  readonly copy: Method<
+    { readonly from: number },
+    { readonly pages: readonly string[]; readonly next: number | undefined }
+  >;
   /** Where a bookmark sits in the pages laid out so far: its page and the height on it, in page pixels. */
   readonly bookmark: Method<
     { readonly name: string },
