@@ -97,7 +97,7 @@ it("tells the model what a card's reply holds", () => {
     expect(schema.properties.reply, tool.name).toMatchObject({
       maxLength: 2000,
       description: expect.stringContaining(
-        "If already taught, give only the new case's facts in reply",
+        "If the idea was already taught visibly in this lesson, give only the new case's facts in reply",
       ),
     });
     expect(schema.properties.source, tool.name).toMatchObject({
