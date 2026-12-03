@@ -869,6 +869,26 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
 
+  it.each([
+    { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
+    { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
+    { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
+  ])(
+    "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
+    ({ firstLabel, secondLabel, definitionLabel }) => {
+      const definition = `[^${definitionLabel}]: Shared note`;
+      const source = `First[^${firstLabel}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\nAgain[^${secondLabel}].\n\n${definition}\n\n[^${secondLabel}]: Duplicate ignored.`;
+      const { chunks, definitions, footnotes } = splitMarkdown(source);
+      expect(chunks).toHaveLength(2);
+      expect(footnotes?.stubs).toBe(`[^${definitionLabel}]: .`);
+      expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
+        `[^${firstLabel}] [^${secondLabel}]\n\n${definition}`,
+      );
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 1)).toBe(0);
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBe(1);
+    },
+  );
+
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",
     (indent) => {
