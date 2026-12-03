@@ -14,8 +14,9 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import { type ComponentRef, useRef, useState } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { PendingApproval } from "@t3tools/client-runtime/work-log/thread-feed";
 
@@ -44,108 +45,143 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
   const canRespond = props.approval.responseCapability === "live";
   const disabled = !canRespond || props.respondingApprovalId === props.approval.requestId;
   const [explanationOpen, setExplanationOpen] = useState(false);
+  const [expanded, setExpanded] = useState(true);
   // T3 Code's own question reads as the app asking: a plain sentence, then what it names.
   const { pushHooks } = props.approval;
   const detail =
     !pushHooks && props.approval.detail ? approvalTextParts(props.approval.detail) : null;
   return (
     <View className="gap-2.5 rounded-[20px] border border-border bg-card-alt p-4">
-      <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
-        <T>Approval needed</T>
-      </Text>
-      <Text className="font-t3-bold text-lg text-foreground">
-        {pushHooks
-          ? m(PUSH_HOOKS_APPROVAL_QUESTION)
-          : (props.approval.appName ?? props.approval.requestKind)}
-      </Text>
-      {pushHooks ? (
-        <View className="gap-1.5">
-          {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
-            // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
-            <View key={index} className="gap-0.5">
-              <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
-              <Text selectable className="font-sans text-sm leading-normal text-foreground">
-                {row.name ? `${row.name}  ` : null}
-                <Text className="font-mono text-sm text-foreground">{row.code}</Text>
-              </Text>
-            </View>
-          ))}
-        </View>
-      ) : detail ? (
-        <>
-          {detail.hiddenLength > 0 ? (
-            <>
-              <ApprovalTextScroll parts={detail.parts} />
-              <Text className="font-sans text-xs leading-normal text-warning-foreground">
-                {gt`${plural(
-                  { count: detail.hiddenLength },
-                  {
-                    one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
-                    other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
-                  },
-                )} The text ends with:`}
-              </Text>
-              <ApprovalTextScroll parts={detail.tail} fromEnd />
-            </>
-          ) : (
-            <ApprovalTextParts parts={detail.parts} />
-          )}
-        </>
-      ) : null}
-      {props.approval.reason ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">
-          {props.approval.reason}
-        </Text>
-      ) : null}
-      {props.approval.fullAccessOverride ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: explanationOpen }}
-          onPress={() => setExplanationOpen((open) => !open)}
-        >
-          <Text className="font-t3-bold text-xs text-foreground-secondary underline">
-            {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        // Android only: iOS would list these as untranslated VoiceOver custom actions.
+        accessibilityActions={
+          Platform.OS === "android" ? [{ name: expanded ? "collapse" : "expand" }] : undefined
+        }
+        onAccessibilityAction={({ nativeEvent }) =>
+          setExpanded(nativeEvent.actionName === "expand")
+        }
+        onPress={() => setExpanded((value) => !value)}
+        className="flex-row items-start gap-2"
+      >
+        <View className="flex-1 gap-2.5">
+          <Text className="font-t3-bold text-2xs uppercase tracking-[1.1px] text-foreground-secondary">
+            <T>Approval needed</T>
           </Text>
-          {explanationOpen ? (
-            <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
-              {fullAccessOverrideExplanation(props.approval.fullAccessOverride, m)}
+          <Text className="font-t3-bold text-lg text-foreground">
+            {pushHooks
+              ? m(PUSH_HOOKS_APPROVAL_QUESTION)
+              : (props.approval.appName ?? props.approval.requestKind)}
+          </Text>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          className="h-8 w-8 items-center justify-center rounded-full bg-subtle-strong"
+        >
+          <SymbolView
+            name={expanded ? "chevron.down" : "chevron.up"}
+            size={13}
+            tintColorClassName="accent-icon-subtle"
+            type="monochrome"
+          />
+        </View>
+      </Pressable>
+      {expanded ? (
+        <>
+          {pushHooks ? (
+            <View className="gap-1.5">
+              {pushHooksApprovalRows(pushHooks, m).map((row, index) => (
+                // oxlint-disable-next-line react/no-array-index-key -- rows never reorder and two hooks may read alike
+                <View key={index} className="gap-0.5">
+                  <Text className="font-sans text-xs text-foreground-muted">{row.label}</Text>
+                  <Text selectable className="font-sans text-sm leading-normal text-foreground">
+                    {row.name ? `${row.name}  ` : null}
+                    <Text className="font-mono text-sm text-foreground">{row.code}</Text>
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : detail ? (
+            <>
+              {detail.hiddenLength > 0 ? (
+                <>
+                  <ApprovalTextScroll parts={detail.parts} />
+                  <Text className="font-sans text-xs leading-normal text-warning-foreground">
+                    {gt`${plural(
+                      { count: detail.hiddenLength },
+                      {
+                        one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`,
+                        other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.`,
+                      },
+                    )} The text ends with:`}
+                  </Text>
+                  <ApprovalTextScroll parts={detail.tail} fromEnd />
+                </>
+              ) : (
+                <ApprovalTextParts parts={detail.parts} />
+              )}
+            </>
+          ) : null}
+          {props.approval.reason ? (
+            <Text className="font-sans text-xs leading-normal text-warning-foreground">
+              {props.approval.reason}
             </Text>
           ) : null}
-        </Pressable>
-      ) : null}
-      {!canRespond ? (
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
-          <T>
-            The provider process for this request is no longer available. Interrupt or restart the
-            run to continue.
-          </T>
-        </Text>
-      ) : null}
-      {warning ? (
-        <Text className="font-sans text-xs leading-normal text-warning-foreground">{warning}</Text>
-      ) : null}
-      <View className="gap-2">
-        {options.map((option) => (
-          <Button
-            key={option.decision}
-            label={option.label}
-            tone={
-              option.decision === "accept"
-                ? "primary"
-                : option.decision === "decline"
-                  ? "danger"
-                  : "secondary"
-            }
-            disabled={disabled || !props.canOperateThread}
-            onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
-            fullWidth
-          />
-        ))}
-      </View>
-      {!props.canOperateThread ? (
-        <Text className="font-sans text-xs text-foreground-muted">
-          <T>This connection cannot respond to approvals.</T>
-        </Text>
+          {props.approval.fullAccessOverride ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: explanationOpen }}
+              onPress={() => setExplanationOpen((open) => !open)}
+            >
+              <Text className="font-t3-bold text-xs text-foreground-secondary underline">
+                {m(FULL_ACCESS_OVERRIDE_QUESTION)}
+              </Text>
+              {explanationOpen ? (
+                <Text className="mt-1 font-sans text-xs leading-normal text-foreground-muted">
+                  {fullAccessOverrideExplanation(props.approval.fullAccessOverride, m)}
+                </Text>
+              ) : null}
+            </Pressable>
+          ) : null}
+          {!canRespond ? (
+            <Text className="font-sans text-sm leading-5 text-foreground-muted">
+              <T>
+                The provider process for this request is no longer available. Interrupt or restart
+                the run to continue.
+              </T>
+            </Text>
+          ) : null}
+          {warning ? (
+            <Text className="font-sans text-xs leading-normal text-warning-foreground">
+              {warning}
+            </Text>
+          ) : null}
+          <View className="gap-2">
+            {options.map((option) => (
+              <Button
+                key={option.decision}
+                label={option.label}
+                tone={
+                  option.decision === "accept"
+                    ? "primary"
+                    : option.decision === "decline"
+                      ? "danger"
+                      : "secondary"
+                }
+                disabled={disabled || !props.canOperateThread}
+                onPress={() => void props.onRespond(props.approval.requestId, option.decision)}
+                fullWidth
+              />
+            ))}
+          </View>
+          {!props.canOperateThread ? (
+            <Text className="font-sans text-xs text-foreground-muted">
+              <T>This connection cannot respond to approvals.</T>
+            </Text>
+          ) : null}
+        </>
       ) : null}
     </View>
   );
