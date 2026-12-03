@@ -312,8 +312,19 @@ it("a recalled prompt brings back the threads it linked", () => {
   back();
   assert.deepStrictEqual(s.current.model.threadMentions, []);
   back();
-  assert.strictEqual(s.current.model.draft, "Compare with @thread");
+  assert.strictEqual(s.current.model.draft, "Compare with @thread ");
   assert.deepStrictEqual(s.current.model.threadMentions, [linked]);
+});
+
+it("a recalled message ending in a file chip gets the space that keeps it a chip", () => {
+  const s = Story.start(ComposerNoDeps, {
+    ...props,
+    promptHistory: ["Check @README.md"],
+  }).shared(DraftReviewComments, []);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedHistoryKey({ direction: "back" }));
+  assert.strictEqual(s.current.model.draft, "Check @README.md ");
 });
 
 it.effect("a desktop capture keeps its window details once its upload lands", () =>

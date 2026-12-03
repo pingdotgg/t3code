@@ -3021,7 +3021,10 @@ type DraftCommand =
   | ReturnType<typeof SaveStash.make>;
 
 const recallPrompt = ($: ComposerStep, index: number) => {
-  const text = $.props.promptHistory?.[index] ?? "";
+  const text = restoreTrailingTokenSpace(
+    $.props.promptHistory?.[index] ?? "",
+    collectComposerPromptInlineTokens,
+  );
   return writeDraft($, text, text.length, { placeCaret: true }).evolve({
     historyIndex: index,
     threadMentions: $.props.promptHistoryMentions?.[index] ?? [],
