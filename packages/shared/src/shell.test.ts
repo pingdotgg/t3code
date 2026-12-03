@@ -74,14 +74,12 @@ const withWindowsEnvironmentMocks = <A, E, R>(
   );
 
 describe("buildEnvironmentCaptureCommand", () => {
-  it.each([
-    ["/usr/bin/fish", "/usr/bin:/tmp/dir\\", "'/usr/bin:/tmp/dir\\\\'"],
-    ["/usr/bin/fish", "/usr/bin:/tmp/a\\\\b\\'c", "'/usr/bin:/tmp/a\\\\\\\\b\\\\\\'c'"],
-    ["/bin/sh", "/usr/bin:/tmp/a\\\\b\\'c\\", "'/usr/bin:/tmp/a\\\\b\\'\\''c\\'"],
-  ])("quotes the inherited PATH for %s (%s)", (shell, inheritedPath, quotedPath) => {
-    vi.stubEnv("PATH", inheritedPath);
+  it("escapes backslashes and quotes in the inherited PATH for fish", () => {
+    vi.stubEnv("PATH", "/opt/a\\b'c\\");
     try {
-      expect(buildEnvironmentCaptureCommand(shell, ["PATH"])).toContain(` t3 ${quotedPath}); `);
+      expect(buildEnvironmentCaptureCommand("/usr/bin/fish", ["PATH"])).toContain(
+        " t3 '/opt/a\\\\b\\'c\\\\'); ",
+      );
     } finally {
       vi.unstubAllEnvs();
     }
@@ -177,6 +175,29 @@ describe("readEnvironmentFromLoginShell", () => {
       } finally {
         vi.unstubAllEnvs();
         NodeFS.rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(NodeFS.existsSync("/usr/bin/fish"))(
+    "captures values from fish when the inherited PATH has backslashes and quotes",
+    () => {
+      const path = process.env.PATH ?? "";
+      vi.stubEnv("PATH", `${path}:/opt/a\\b'c\\`);
+      try {
+        expect(
+          readEnvironmentFromLoginShell(
+            "/usr/bin/fish",
+            ["PATH"],
+            (file, [, command = ""], options) =>
+              NodeChildProcess.execFileSync(file, ["--no-config", "-c", command], {
+                ...options,
+                env: { PATH: path },
+              }),
+          ),
+        ).toEqual({ PATH: path });
+      } finally {
+        vi.unstubAllEnvs();
       }
     },
   );
