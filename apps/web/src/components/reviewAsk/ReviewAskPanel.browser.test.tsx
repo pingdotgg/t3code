@@ -94,7 +94,7 @@ const emptyRecord: ReviewAskRecord = {
   ask: null,
 };
 const askedBefore = {
-  reviewer: { slackUserId: SlackUserId.make("U0AL"), name: "Ada Lovelace", gitlabUsername: "ada" },
+  reviewer: { slackUserId: SlackUserId.make("U0AF"), name: "Ada Fielding", gitlabUsername: "ada" },
   where: {
     kind: "thread",
     channelId: SlackChannelId.make("C0MOBILE"),
@@ -353,7 +353,7 @@ it("keeps Slack search open after the suggest call fails, says so in the menu an
   using env = setup({ suggestions: "failed" });
   env.answerSearch(
     "Ada",
-    AsyncResult.success([{ slackUserId: SlackUserId.make("U0AL"), name: "Ada Lovelace" }]),
+    AsyncResult.success([{ slackUserId: SlackUserId.make("U0AF"), name: "Ada Fielding" }]),
   );
   await using screen = await renderHarness(env);
   await openPanel(screen);
@@ -365,8 +365,8 @@ it("keeps Slack search open after the suggest call fails, says so in the menu an
   expect(env.evaluations.suggest).toBeGreaterThan(before);
 
   await searchField().fill("Ada");
-  await page.getByRole("option", { name: /Ada Lovelace/ }).click();
-  await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Lovelace/);
+  await page.getByRole("option", { name: /Ada Fielding/ }).click();
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Fielding/);
 });
 
 it("shows the Slack sign-in hint when search is unauthenticated and keeps Send off", async () => {
@@ -557,7 +557,7 @@ it("clears the ask on Stop watching and leaves Ask for review on both entry poin
   using env = setup({ record: { ...emptyRecord, ask: askedBefore } });
   await using screen = await renderHarness(env);
 
-  await expect.element(screen.getByText(/^Waiting on Ada Lovelace, asked/)).toBeVisible();
+  await expect.element(screen.getByText(/^Waiting on Ada Fielding, asked/)).toBeVisible();
   await screen.getByRole("button", { name: "Stop watching" }).click();
   expect(env.stop).toHaveBeenCalledWith(expect.anything(), {
     environmentId: threadRef.environmentId,
@@ -572,7 +572,7 @@ it("clears the ask on Stop watching and leaves Ask for review on both entry poin
     .element(screen.getByRole("button", { name: "Palette: Ask for review" }))
     .toBeVisible();
   await screen.getByRole("button", { name: "Palette: Ask for review" }).click();
-  await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Lovelace/);
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Fielding/);
   await expect.element(screen.getByLabelText(/^Where\b/)).toMatchTextContent(/Slack thread/);
 });
 
