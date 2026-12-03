@@ -28,10 +28,23 @@ import {
   AgentsSimlockIdentity,
   type AgentsDeviceHosts,
 } from "../../domain/settings/AgentsDevicesModel.ts";
-import type { AgentsDeviceState, AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
-import { GetAgentsDevices } from "../../queries/settings/GetAgentsDevices.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { SecretSourceInput } from "./SecretSourceInput.ts";
+import {
+  GetDeviceHostsAcrossEnvironments,
+  type DeviceHostsMember,
+} from "../../queries/settings/GetDeviceHostsAcrossEnvironments.ts";
+import {
+  LiveDeviceStatesAcrossEnvironments,
+  type MemberDeviceState,
+} from "../../queries/settings/LiveDeviceStatesAcrossEnvironments.ts";
+import {
+  hostsById,
+  replaceById,
+  sshRows,
+  updateSshHosts,
+} from "./deviceHostsAcrossEnvironments.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { Check as CheckMark, ChevronDown, EllipsisVertical, Minus, Monitor, Plus, X } from "lucide";
 import { environmentRouter } from "../../queries/environment.ts";
@@ -49,6 +62,7 @@ import {
   LucideIcon,
   Menu,
   Settings,
+  Popover,
   Spinner,
   Toast,
   Tooltip,
@@ -61,6 +75,18 @@ import * as Effect from "effect/Effect";
 
 const HostKind = Schema.Literals(["ssh", "eas", "simlock"]);
 type HostKind = typeof HostKind.Type;
+
+/** One token field: apps/web's SimlockTokenEntry, and the Expo editor's single field. */
+const TokenEntry = Schema.Struct({
+  /** `Redacted`, so the Router never writes this section's state into history. */
+  token: Schema.Redacted(Schema.String),
+  /** A secret provider reference picked in place of a typed token (apps/web's SecretSourceInput). */
+  tokenSecret: Schema.NullOr(SecretReference),
+  /** False while the token field holds a reference that can't be saved yet. */
+  tokenValid: Schema.Boolean,
+  clearToken: Schema.Boolean,
+});
+type TokenEntry = typeof TokenEntry.Type;
 
 const Draft = Schema.Struct({
   kind: HostKind,
@@ -86,6 +112,12 @@ const Draft = Schema.Struct({
   maxLeaseMinutes: Schema.String,
   /** The gateway URL was typed, so the one this machine already uses no longer fills it. */
   gatewayEdited: Schema.Boolean,
+  /** Simlock counts leases per token, so each selected environment has its own, by id. */
+  tokens: Schema.Record(Schema.String, TokenEntry),
+  /** The SSH host as opened, so each environment's copy is found by its id or destination. */
+  sshOriginal: Schema.NullOr(SshDeviceHostConfig),
+  /** An SSH row that couldn't be matched across environments saves only where it is held. */
+  only: Schema.NullOr(Schema.Array(EnvironmentId)),
 });
 type Draft = typeof Draft.Type;
 
@@ -123,20 +155,47 @@ type SshTargetCheck = typeof SshTargetCheck.Type;
 
 const checkKey = (scope: string, environmentId: string) => `${scope}\u0000${environmentId}`;
 
+/** apps/web's write: one settings patch per environment, and which environments refused it. */
 class SaveDeviceHosts extends Command.Service<SaveDeviceHosts>()(
   "settings/AgentsDevicesSources/SaveDeviceHosts",
   {
-    args: { patch: AgentsDeviceHostsPatch },
-    success: Schema.Void,
-    error: SettingsAgentsApi.SettingsAgentsError,
+    args: {
+      patches: Schema.Array(
+        Schema.Struct({ environmentId: EnvironmentId, patch: AgentsDeviceHostsPatch }),
+      ),
+    },
+    success: Schema.Array(
+      Schema.Struct({ environmentId: EnvironmentId, error: Schema.NullOr(Schema.String) }),
+    ),
     mode: "queue",
     invalidates: () => [AgentsDeviceHostsTag, AgentsDevicesTag],
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ patch }) => api.saveDeviceHosts(patch).pipe(Effect.asVoid);
+      const route = yield* environmentRouter<SettingsAgentsApi.SettingsAgentsApi>();
+      return ({ patches }) =>
+        Effect.forEach(
+          patches,
+          ({ environmentId, patch }) =>
+            route
+              .effect(
+                environmentId,
+                Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+                  api.saveDeviceHosts(patch),
+                ),
+              )
+              .pipe(
+                Effect.match({
+                  onSuccess: () => ({ environmentId, error: null }),
+                  onFailure: (error) => ({
+                    environmentId,
+                    error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                  }),
+                }),
+              ),
+          { concurrency: "unbounded" },
+        );
     }),
   );
 }
@@ -144,7 +203,7 @@ class SaveDeviceHosts extends Command.Service<SaveDeviceHosts>()(
 class RetryDeviceHost extends Command.Service<RetryDeviceHost>()(
   "settings/AgentsDevicesSources/RetryDeviceHost",
   {
-    args: { hostId: Schema.String },
+    args: { environmentId: EnvironmentId, hostId: Schema.String },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     invalidates: () => [AgentsDevicesTag],
@@ -152,8 +211,14 @@ class RetryDeviceHost extends Command.Service<RetryDeviceHost>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ hostId }) => api.retryDeviceHost(hostId).pipe(Effect.asVoid);
+      const route = yield* environmentRouter<SettingsAgentsApi.SettingsAgentsApi>();
+      return ({ environmentId, hostId }) =>
+        route.effect(
+          environmentId,
+          Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+            api.retryDeviceHost(hostId),
+          ),
+        );
     }),
   );
 }
@@ -208,6 +273,7 @@ class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>()(
   "settings/AgentsDevicesSources/CheckSimlockIdentity",
   {
     args: {
+      environmentId: EnvironmentId,
       /** Null asks about the gateway this machine's agent-device already uses. */
       gatewayUrl: Schema.NullOr(Schema.String),
       hostId: Schema.NullOr(Schema.String),
@@ -219,28 +285,49 @@ class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ gatewayUrl, hostId, agentToken }) =>
-        api.checkSimlockIdentity({
-          ...(gatewayUrl === null ? {} : { gatewayUrl }),
-          ...(hostId === null ? {} : { hostId }),
-          ...(agentToken === null ? {} : { agentToken }),
-        });
+      const route = yield* environmentRouter<SettingsAgentsApi.SettingsAgentsApi>();
+      return ({ environmentId, gatewayUrl, hostId, agentToken }) =>
+        route.effect(
+          environmentId,
+          Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+            api.checkSimlockIdentity({
+              ...(gatewayUrl === null ? {} : { gatewayUrl }),
+              ...(hostId === null ? {} : { hostId }),
+              ...(agentToken === null ? {} : { agentToken }),
+            }),
+          ),
+        );
     }),
   );
 }
 
 const DeviceSourcesMessage = UiSchema.TaggedEnum({
   PressedAddHost: { kind: HostKind },
-  PressedEditHost: { kind: HostKind, id: Schema.String },
+  PressedEditHost: {
+    kind: HostKind,
+    id: Schema.String,
+    only: Schema.NullOr(Schema.Array(EnvironmentId)),
+  },
   ChangedDraftField: { field: DraftField, value: Schema.String },
-  ChangedDraftToken: { value: Schema.Redacted(Schema.String) },
-  ChangedDraftSecret: { secret: Schema.NullOr(SecretReference) },
-  ChangedTokenValidity: { valid: Schema.Boolean },
-  PressedClearToken: {},
+  ChangedDraftToken: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    value: Schema.Redacted(Schema.String),
+  },
+  ChangedDraftSecret: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    secret: Schema.NullOr(SecretReference),
+  },
+  ChangedTokenValidity: { environmentId: Schema.NullOr(EnvironmentId), valid: Schema.Boolean },
+  PressedClearToken: { environmentId: Schema.NullOr(EnvironmentId) },
   PressedCancelDraft: {},
   PressedSaveDraft: {},
-  CompletedSaveHosts: { error: Schema.NullOr(Schema.String) },
+  CompletedSaveHosts: {
+    /** apps/web's "… not saved everywhere" toast title, used when an environment refused. */
+    title: Schema.String,
+    results: Schema.Array(
+      Schema.Struct({ environmentId: EnvironmentId, error: Schema.NullOr(Schema.String) }),
+    ),
+  },
   PressedRemoveHost: { kind: HostKind, id: Schema.String },
   PressedCancelRemove: {},
   PressedConfirmRemove: {},
@@ -255,6 +342,7 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   },
   DetectedSimlockGateway: { gatewayUrl: Schema.NullOr(Schema.String) },
   CompletedCheckSimlockToken: {
+    environmentId: EnvironmentId,
     key: Schema.String,
     ok: Schema.Boolean,
     message: Schema.String,
@@ -263,7 +351,10 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: { menu: Schema.String },
   RequestedCloseMenu: {},
   PickedMenuItem: { menu: Schema.String, value: Schema.String },
-  PressedRetryHost: { id: Schema.String },
+  /** apps/web's Retry (a host) or Refresh (the local hub, `id` null) on one environment. */
+  PressedRetryHost: { environmentId: EnvironmentId, id: Schema.NullOr(Schema.String) },
+  RequestedOpenPlatform: { key: Schema.String },
+  RequestedClosePlatform: {},
   CompletedRetryHost: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
@@ -304,9 +395,11 @@ const DeviceSourcesModel = Schema.Struct({
   sshChecks: Schema.Record(Schema.String, SshTargetCheck),
   /** The editor's per-machine results, opened or closed for the connection they describe. */
   sshChecksOpen: Schema.NullOr(Schema.Struct({ key: Schema.String, open: Schema.Boolean })),
-  /** What the Simlock token check in flight or shown was asked; null while the draft can't ask. */
-  simlockCheckKey: Schema.NullOr(Schema.String),
+  /** Each environment's Simlock token check: what it asked, and its answer so far. */
+  simlockChecks: Schema.Record(Schema.String, Schema.Struct({ key: Schema.String, check: Check })),
   easApps: Schema.NullOr(AgentsEasAccount),
+  /** The platform hover card or warning details open on a row, by row and platform. */
+  platformOpen: Schema.NullOr(Schema.String),
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
@@ -315,8 +408,8 @@ type DeviceSourcesModel = typeof DeviceSourcesModel.Type;
 const emptyToken = Redacted.make("");
 
 /** The typed token, trimmed, or null when nothing is typed. */
-function typedToken(draft: Draft): Redacted.Redacted<string> | null {
-  const token = Redacted.value(draft.token).trim();
+function typedToken(entry: TokenEntry): Redacted.Redacted<string> | null {
+  const token = Redacted.value(entry.token).trim();
   return token.length > 0 ? Redacted.make(token) : null;
 }
 
@@ -338,6 +431,16 @@ const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   maxLeases: "2",
   maxLeaseMinutes: "60",
   gatewayEdited: false,
+  tokens: {},
+  sshOriginal: null,
+  only: null,
+};
+
+const EMPTY_TOKEN: TokenEntry = {
+  token: Redacted.make(""),
+  tokenSecret: null,
+  tokenValid: true,
+  clearToken: false,
 };
 
 const decodeSsh = Schema.decodeUnknownOption(SshDeviceHostConfig);
@@ -365,18 +468,25 @@ function newHostId(kind: HostKind, label: string, existing: ReadonlySet<string>)
 const int = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN);
 
 /** What the token field holds: a typed token, a picked secret reference, or nothing. */
-function draftCredential(draft: Draft): Redacted.Redacted<string> | SecretReference | null {
-  return typedToken(draft) ?? draft.tokenSecret;
+function draftCredential(entry: TokenEntry): Redacted.Redacted<string> | SecretReference | null {
+  return typedToken(entry) ?? entry.tokenSecret;
 }
 
 /** The token to save: a new literal or reference, a cleared one, or the value already held. */
-function nextToken(draft: Draft, existing: SettingsSecretValue | undefined): SettingsSecretValue {
-  const typed = typedToken(draft);
+function nextToken(
+  entry: TokenEntry,
+  existing: SettingsSecretValue | undefined,
+): SettingsSecretValue {
+  const typed = typedToken(entry);
   if (typed !== null) return Redacted.value(typed);
-  if (draft.tokenSecret !== null) return draft.tokenSecret;
-  if (draft.clearToken) return "";
+  if (entry.tokenSecret !== null) return entry.tokenSecret;
+  if (entry.clearToken) return "";
   return existing ?? "";
 }
+
+/** An environment's Simlock token field, as the editor opened it until it is changed. */
+const tokenOf = (draft: Draft, environmentId: string): TokenEntry =>
+  draft.tokens[environmentId] ?? EMPTY_TOKEN;
 
 /** A saved reference shows in the field; a saved literal only counts as "configured". */
 const savedSecret = (value: SettingsSecretValue | undefined) =>
@@ -406,13 +516,13 @@ function buildEas(draft: Draft, id: string, existing: EasDeviceHostConfig | unde
   });
 }
 
-function buildSimlock(draft: Draft, id: string, existing: SimlockDeviceHostConfig | undefined) {
+function buildSimlock(draft: Draft, id: string, agentToken: SettingsSecretValue) {
   return decodeSimlock({
     kind: "simlock",
     id,
     label: draft.label,
     gatewayUrl: draft.gatewayUrl,
-    agentToken: nextToken(draft, existing?.agentToken),
+    agentToken,
     maxLeases: int(draft.maxLeases),
     maxLeaseMinutes: int(draft.maxLeaseMinutes),
   });
@@ -433,51 +543,128 @@ function draftProblem(draft: Draft): string {
       if (!draft.label.trim()) return msg("Give the host a label.");
       // With in-range limits, a draft that still fails has a bad gateway URL.
       return Option.isNone(
-        buildSimlock(
-          { ...draft, token: Redacted.make("token"), maxLeases: "1", maxLeaseMinutes: "60" },
-          "draft",
-          undefined,
-        ),
+        buildSimlock({ ...draft, maxLeases: "1", maxLeaseMinutes: "60" }, "draft", "token"),
       )
         ? msg("Enter the gateway's origin, such as https://gateway.example.ts.net:4700.")
         : msg("Keep the limits within the ranges shown.");
   }
 }
 
-/** Builds the settings patch that saves the draft, or null when the draft does not decode. */
-function draftPatch(draft: Draft, hosts: AgentsDeviceHosts): Option.Option<AgentsDeviceHostsPatch> {
-  const id = draft.originalId ?? newHostId(draft.kind, draft.label, allIds(hosts));
-  const replace = <T extends { readonly id: string }>(list: ReadonlyArray<T>, next: T) =>
-    list.some((host) => host.id === id)
-      ? list.map((host) => (host.id === id ? next : host))
-      : [...list, next];
+type EnvironmentPatch = {
+  readonly environmentId: EnvironmentId;
+  readonly patch: AgentsDeviceHostsPatch;
+};
+
+const allMemberIds = (members: ReadonlyArray<DeviceHostsMember>) =>
+  new Set(members.flatMap((member) => [...allIds(member.hosts)]));
+
+/**
+ * apps/web's saveSsh / saveEas / saveSimlock: the draft as one settings patch per selected
+ * environment. `invalid` while the fields don't decode; `problem` when a list can't take it.
+ */
+function draftPatches(
+  draft: Draft,
+  members: ReadonlyArray<DeviceHostsMember>,
+):
+  | { readonly patches: ReadonlyArray<EnvironmentPatch> }
+  | { readonly problem: string }
+  | "invalid" {
+  if (members.length === 0) return "invalid";
+  const id = draft.originalId ?? newHostId(draft.kind, draft.label, allMemberIds(members));
   switch (draft.kind) {
-    case "ssh":
-      return Option.map(buildSsh(draft, id), (host) => ({
-        deviceHosts: replace(hosts.ssh, host),
-      }));
-    case "eas":
-      return Option.map(
-        buildEas(
+    case "ssh": {
+      const host = buildSsh(draft, id);
+      if (Option.isNone(host)) return "invalid";
+      const patches: Array<EnvironmentPatch> = [];
+      for (const member of members) {
+        if (draft.only !== null && !draft.only.includes(member.environmentId)) continue;
+        const next = updateSshHosts(
+          member.hosts.ssh,
+          host.value,
+          false,
+          draft.sshOriginal ?? host.value,
+        );
+        if ("problem" in next) return next;
+        patches.push({ environmentId: member.environmentId, patch: { deviceHosts: next.hosts } });
+      }
+      return { patches };
+    }
+    case "eas": {
+      const patches: Array<EnvironmentPatch> = [];
+      for (const member of members) {
+        // Each environment keeps its own saved token unless the field changed it.
+        const host = buildEas(
           draft,
           id,
-          hosts.eas.find((host) => host.id === id),
-        ),
-        (host) => ({ easDeviceHosts: replace(hosts.eas, host) }),
-      );
-    case "simlock":
-      return Option.map(
-        buildSimlock(
+          member.hosts.eas.find((candidate) => candidate.id === id),
+        );
+        if (Option.isNone(host)) return "invalid";
+        patches.push({
+          environmentId: member.environmentId,
+          patch: { easDeviceHosts: replaceById(member.hosts.eas, host.value, false) },
+        });
+      }
+      return { patches };
+    }
+    case "simlock": {
+      const patches: Array<EnvironmentPatch> = [];
+      for (const member of members) {
+        const saved = member.hosts.simlock.find((candidate) => candidate.id === id)?.agentToken;
+        const host = buildSimlock(
           draft,
           id,
-          hosts.simlock.find((host) => host.id === id),
-        ),
-        (host) => ({ simlockDeviceHosts: replace(hosts.simlock, host) }),
-      );
+          nextToken(tokenOf(draft, member.environmentId), saved),
+        );
+        if (Option.isNone(host)) return "invalid";
+        patches.push({
+          environmentId: member.environmentId,
+          patch: { simlockDeviceHosts: replaceById(member.hosts.simlock, host.value, false) },
+        });
+      }
+      return { patches };
+    }
   }
 }
 
-function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Draft | null {
+/** Removing a row: each environment holding it drops its copy. */
+function removalPatches(
+  row: { readonly kind: HostKind; readonly id: string; readonly holders: ReadonlyArray<string> },
+  members: ReadonlyArray<DeviceHostsMember>,
+): { readonly patches: ReadonlyArray<EnvironmentPatch> } | { readonly problem: string } {
+  const patches: Array<EnvironmentPatch> = [];
+  for (const member of members) {
+    if (!row.holders.includes(member.environmentId)) continue;
+    if (row.kind === "ssh") {
+      const host = member.hosts.ssh.find((candidate) => candidate.id === row.id);
+      if (host === undefined) continue;
+      const next = updateSshHosts(member.hosts.ssh, host, true, host);
+      if ("problem" in next) return next;
+      patches.push({ environmentId: member.environmentId, patch: { deviceHosts: next.hosts } });
+    } else if (row.kind === "eas") {
+      patches.push({
+        environmentId: member.environmentId,
+        patch: {
+          easDeviceHosts: member.hosts.eas.filter((candidate) => candidate.id !== row.id),
+        },
+      });
+    } else {
+      patches.push({
+        environmentId: member.environmentId,
+        patch: {
+          simlockDeviceHosts: member.hosts.simlock.filter((candidate) => candidate.id !== row.id),
+        },
+      });
+    }
+  }
+  return { patches };
+}
+
+function draftFromHost(
+  kind: HostKind,
+  id: string,
+  hosts: AgentsDeviceHosts,
+  members: ReadonlyArray<DeviceHostsMember>,
+): Draft | null {
   if (kind === "ssh") {
     const host = hosts.ssh.find((entry) => entry.id === id);
     return host
@@ -485,6 +672,7 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
           ...EMPTY_DRAFT,
           kind,
           originalId: id,
+          sshOriginal: host,
           label: host.label,
           target: host.target,
           identityFile: host.identityFile ?? "",
@@ -516,16 +704,49 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
         originalId: id,
         label: host.label,
         gatewayUrl: host.gatewayUrl,
-        tokenSecret: savedSecret(host.agentToken),
+        tokens: Object.fromEntries(
+          members.map((member) => [
+            member.environmentId,
+            {
+              ...EMPTY_TOKEN,
+              tokenSecret: savedSecret(
+                member.hosts.simlock.find((candidate) => candidate.id === id)?.agentToken,
+              ),
+            },
+          ]),
+        ),
         maxLeases: String(host.maxLeases),
         maxLeaseMinutes: String(host.maxLeaseMinutes),
       }
     : null;
 }
 
-const hostsOf = (model: {
+const membersOf = (queries: {
+  readonly members: AsyncResult.AsyncResult<ReadonlyArray<DeviceHostsMember>, never>;
+}) => (AsyncResult.isSuccess(queries.members) ? queries.members.value : []);
+
+/**
+ * The hosts every selected environment holds, one per row as apps/web merges them; the scoped
+ * environment's capabilities. Before the environments answer, the scoped list alone.
+ */
+const mergeHosts = (
+  scoped: AgentsDeviceHosts,
+  members: ReadonlyArray<DeviceHostsMember>,
+): AgentsDeviceHosts =>
+  members.length === 0
+    ? scoped
+    : {
+        ...scoped,
+        ssh: sshRows(members).rows.map((row) => row.host),
+        eas: hostsById(members, (member) => member.hosts.eas).map((row) => row.host),
+        simlock: hostsById(members, (member) => member.hosts.simlock).map((row) => row.host),
+      };
+
+const hostsOf = (queries: {
   readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, SettingsAgentsApi.SettingsAgentsError>;
-}) => (AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null);
+  readonly members: AsyncResult.AsyncResult<ReadonlyArray<DeviceHostsMember>, never>;
+}) =>
+  AsyncResult.isSuccess(queries.hosts) ? mergeHosts(queries.hosts.value, membersOf(queries)) : null;
 
 // apps/web's editors label each field with a plain wrapping label, not a Field.
 const DraftInput = (
@@ -565,7 +786,11 @@ const TokenField = (
   h: H,
   options: {
     readonly label: string;
-    readonly draft: Draft;
+    /** The field's own label, apps/web's "Agent token · <environment>" when there are several. */
+    readonly fieldLabel?: string;
+    readonly draft: TokenEntry;
+    /** Null for the Expo editor's one field; an environment for its Simlock token. */
+    readonly environmentId: EnvironmentId | null;
     /** The host's saved token: a literal arrives redacted, a reference as it is. */
     readonly saved: SettingsSecretValue | undefined;
     readonly environment: AgentsEnvironment | null;
@@ -574,22 +799,27 @@ const TokenField = (
     readonly clearLabel: string;
   },
 ) => {
-  const { draft, saved } = options;
+  const { draft, saved, environmentId } = options;
+  const fieldId =
+    environmentId === null ? "device-host-token" : `device-host-token-${environmentId}`;
   const typed = typedToken(draft);
   const savedLiteral = typeof saved === "string" && saved !== "";
   const set = typed !== null || draft.tokenSecret !== null || (savedLiteral && !draft.clearToken);
   return h.div
-    .key("token")
+    .key(fieldId)
     .class("space-y-1.5 text-sm")
     .children(
-      h.label.attr("for", "device-host-token").class("block").children(options.label),
+      h.label
+        .attr("for", fieldId)
+        .class("block")
+        .children(options.fieldLabel ?? options.label),
       h.div.class("flex items-center gap-2").children(
         h.div.class("min-w-0 flex-1").children(
           SecretSourceInput(h, {
             // Clearing starts the field over, as apps/web remounts it.
-            key: draft.clearToken ? "token-cleared" : "token",
+            key: draft.clearToken ? `${fieldId}-cleared` : fieldId,
             props: {
-              id: "device-host-token",
+              id: fieldId,
               label: options.label,
               value: draft.tokenSecret ?? (typed === null ? "" : Redacted.value(typed)),
               sources: options.environment?.secretSources ?? [],
@@ -601,11 +831,19 @@ const TokenField = (
             },
             onEmit: {
               ChangedValue: ({ value }) =>
-                DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
+                DeviceSourcesMessage.ChangedDraftToken({
+                  environmentId,
+                  value: Redacted.make(value),
+                }),
               CommittedValue: ({ value }) =>
-                DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
-              ChangedSecret: ({ secret }) => DeviceSourcesMessage.ChangedDraftSecret({ secret }),
-              ChangedValidity: ({ valid }) => DeviceSourcesMessage.ChangedTokenValidity({ valid }),
+                DeviceSourcesMessage.ChangedDraftToken({
+                  environmentId,
+                  value: Redacted.make(value),
+                }),
+              ChangedSecret: ({ secret }) =>
+                DeviceSourcesMessage.ChangedDraftSecret({ environmentId, secret }),
+              ChangedValidity: ({ valid }) =>
+                DeviceSourcesMessage.ChangedTokenValidity({ environmentId, valid }),
             },
           }),
         ),
@@ -614,7 +852,7 @@ const TokenField = (
               variant: "ghost-destructive",
               size: "icon-sm",
               disabled: options.disabled,
-              onPress: DeviceSourcesMessage.PressedClearToken(),
+              onPress: DeviceSourcesMessage.PressedClearToken({ environmentId }),
             })
               .attr("aria-label", options.clearLabel)
               .children(LucideIcon(h, X, { size: 14 }))
@@ -835,6 +1073,7 @@ const DraftEditor = (
   h: H,
   draft: Draft,
   hosts: AgentsDeviceHosts,
+  members: ReadonlyArray<DeviceHostsMember>,
   model: DeviceSourcesModel,
   targets: ReadonlyArray<DeviceCheckTarget>,
   environment: AgentsEnvironment | null,
@@ -875,12 +1114,19 @@ const DraftEditor = (
               "The environment's server signs in to Expo and starts the sessions. Without a token here it uses EXPO_TOKEN, then its eas login.",
             ),
           )
-        : m(
-            msg(
-              "The environment's server leases devices from your Simlock gateway and releases them when they close.",
-            ),
-          );
-  const valid = draft.tokenValid && Option.isSome(draftPatch(draft, hosts));
+        : members.length > 1
+          ? m(
+              msg(
+                "Each selected environment's server leases devices from your Simlock gateway with its own agent token, and releases them when they close.",
+              ),
+            )
+          : m(
+              msg(
+                "The environment's server leases devices from your Simlock gateway and releases them when they close.",
+              ),
+            );
+  const plan = draftPatches(draft, members);
+  const valid = tokensValid(draft) && plan !== "invalid";
   const checking =
     draft.kind === "ssh" &&
     resultsFor(model, sshCheckKey(draft), targets).some(({ check }) => check.status === "pending");
@@ -888,15 +1134,12 @@ const DraftEditor = (
   const problem =
     valid || draft.kind === "ssh" || (draft.kind === "simlock" && draft.gatewayUrl.trim() === "")
       ? null
-      : draft.tokenValid
+      : tokensValid(draft)
         ? draftProblem(draft)
         : msg("Enter a valid secret reference.");
   const savedEas =
     draft.kind === "eas" ? hosts.eas.find((host) => host.id === draft.originalId) : undefined;
-  const savedSimlock =
-    draft.kind === "simlock"
-      ? hosts.simlock.find((host) => host.id === draft.originalId)
-      : undefined;
+  const several = members.length > 1;
   const nameInput = (placeholder?: string) =>
     DraftInput(h, {
       field: "label",
@@ -960,6 +1203,7 @@ const DraftEditor = (
             TokenField(h, {
               label: m(msg("Expo access token")),
               draft,
+              environmentId: null,
               saved: savedEas?.accessToken,
               environment,
               placeholder: m(msg("Optional")),
@@ -1053,33 +1297,52 @@ const DraftEditor = (
               type: "url",
             }),
             h.div.class("space-y-3").children(
-              TokenField(h, {
-                label: m(msg("Agent token")),
-                draft,
-                saved: savedSimlock?.agentToken,
-                environment,
-                placeholder: m(msg("Optional")),
-                disabled: busy,
-                clearLabel: m(msg("Clear agent token")),
+              ...members.map((member) => {
+                const entry = tokenOf(draft, member.environmentId);
+                const saved = member.hosts.simlock.find(
+                  (host) => host.id === draft.originalId,
+                )?.agentToken;
+                return h.div
+                  .key(member.environmentId)
+                  .class("space-y-1.5")
+                  .children(
+                    TokenField(h, {
+                      label: m(msg("Agent token")),
+                      ...(several
+                        ? { fieldLabel: m(msg`Agent token · ${{ label: member.label }}`) }
+                        : {}),
+                      draft: entry,
+                      environmentId: member.environmentId,
+                      saved,
+                      environment,
+                      placeholder: m(msg("Optional")),
+                      disabled: busy,
+                      clearLabel: m(msg("Clear agent token")),
+                    }),
+                    SimlockTokenStatus(
+                      h,
+                      model.simlockChecks[member.environmentId]?.check,
+                      // A failed check without any token is what the field falls back to, not an error.
+                      draftCredential(entry) === null &&
+                        (entry.clearToken || saved === undefined || saved === ""),
+                      m,
+                    ),
+                  );
               }),
-              SimlockTokenStatus(
-                h,
-                model.checks["draft"],
-                // A failed check without any token is what the field falls back to, not an error.
-                draftCredential(draft) === null &&
-                  (draft.clearToken ||
-                    savedSimlock === undefined ||
-                    savedSimlock.agentToken === ""),
-                m,
-              ),
               h.p
                 .class("text-xs text-muted-foreground")
                 .children(
-                  m(
-                    msg(
-                      "Leases, drives, and streams devices. Create one with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
-                    ),
-                  ),
+                  several
+                    ? m(
+                        msg(
+                          "Leases, drives, and streams devices. Create one per environment with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
+                        ),
+                      )
+                    : m(
+                        msg(
+                          "Leases, drives, and streams devices. Create one with simlock --gateway token create --role agent, or leave it blank to add it later. A blank token uses the machine's AGENT_DEVICE_DAEMON_AUTH_TOKEN when its AGENT_DEVICE_DAEMON_BASE_URL is this gateway.",
+                        ),
+                      ),
                 ),
             ),
             h.div.class("grid grid-cols-2 gap-3").children(
@@ -1155,6 +1418,24 @@ const savedHasSshOptions = (hosts: AgentsDeviceHosts, id: string | null) => {
   return host !== undefined && (host.port !== undefined || host.identityFile !== undefined);
 };
 
+/** apps/web's SourceStatus: something on one environment in progress or needing a fix. */
+interface SourceStatus {
+  readonly tone: "pending" | "warning" | "error";
+  readonly label: string;
+  readonly detail: string | null;
+  readonly action: { readonly label: string; readonly message: Msg } | null;
+}
+
+/** apps/web's SourceEnvironment: a source on one environment whose devices are on. */
+interface SourceEnvironment {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly added: boolean;
+  readonly status: SourceStatus | null;
+  /** Unknown until the environment's hub has reached the source. */
+  readonly platforms: ReadonlyArray<DevicePlatformAvailability> | null;
+}
+
 interface SourceRow {
   readonly key: string;
   readonly kind: HostKind | "local";
@@ -1163,33 +1444,225 @@ interface SourceRow {
   readonly id: string;
   readonly title: string;
   readonly description: string;
+  /** An SSH row that couldn't be matched across environments edits only these. */
+  readonly only: ReadonlyArray<EnvironmentId> | null;
+  /**
+   * One machine or account every environment reaches the same way (an SSH host, Expo, a Simlock
+   * pool), so its platforms are the same for all of them. Local simulators differ per machine.
+   */
+  readonly shared: boolean;
+  readonly environments: ReadonlyArray<SourceEnvironment>;
 }
 
+/** A row's menu key: its kind and id, and the environments of an unmatched SSH row. */
+const rowKey = (kind: HostKind, id: string, only: ReadonlyArray<string> | null) =>
+  only === null ? `${kind}:${id}` : `${kind}:${id}|${only.join(",")}`;
+
+/** The row a menu key names, with the environments holding it. */
+function rowOfKey(
+  key: string,
+  members: ReadonlyArray<DeviceHostsMember>,
+): {
+  readonly kind: HostKind;
+  readonly id: string;
+  readonly holders: ReadonlyArray<string>;
+  readonly only: ReadonlyArray<EnvironmentId> | null;
+} | null {
+  const [head = "", onlyText] = key.split("|");
+  const [kindText, ...idParts] = head.split(":");
+  const kind = HostKind.literals.find((candidate) => candidate === kindText);
+  if (kind === undefined) return null;
+  const id = idParts.join(":");
+  const only =
+    onlyText === undefined
+      ? null
+      : members
+          .map((member) => member.environmentId)
+          .filter((environmentId) => onlyText.split(",").includes(environmentId));
+  const holders = members
+    .filter((member) =>
+      (kind === "ssh"
+        ? member.hosts.ssh
+        : kind === "eas"
+          ? member.hosts.eas
+          : member.hosts.simlock
+      ).some((host) => host.id === id),
+    )
+    .map((member) => member.environmentId)
+    .filter((environmentId) => only === null || only.includes(environmentId));
+  return { kind, id, holders, only };
+}
+
+/** apps/web's hostStatus: what a configured host is doing on one environment, when not working. */
+function hostStatus(
+  state: MemberDeviceState | undefined,
+  hostId: string,
+  m: M,
+): SourceStatus | null {
+  if (state === undefined)
+    return { tone: "pending", label: m(msg("Loading")), detail: null, action: null };
+  const status = state.hostStatuses[hostId];
+  switch (status?.status) {
+    case "ready":
+      return status.incomplete.length === 0
+        ? null
+        : {
+            tone: "warning",
+            label:
+              status.incomplete.length > 1
+                ? m(msg("Device list may be incomplete"))
+                : status.incomplete[0] === "ios"
+                  ? m(msg("iOS list may be incomplete"))
+                  : m(msg("Android list may be incomplete")),
+            detail: status.detail,
+            action: null,
+          };
+    case "installing":
+    case "starting":
+      return { tone: "pending", label: m(msg("Starting")), detail: status.detail, action: null };
+    case "failed":
+      return {
+        tone: "error",
+        label: m(msg({ context: "device host status" })`Failed`),
+        detail: status.detail,
+        action: null,
+      };
+    default:
+      return null;
+  }
+}
+
+const hostPlatforms = (state: MemberDeviceState | undefined, hostId: string) =>
+  state?.hosts.find((host) => host.id === hostId)?.platforms ?? null;
+
+/** apps/web's rows: every source the selected environments can open, with each one's state. */
 function sourceRows(
+  members: ReadonlyArray<DeviceHostsMember>,
+  states: ReadonlyArray<MemberDeviceState>,
   hosts: AgentsDeviceHosts,
-  state: AgentsDeviceState | null,
+  model: DeviceSourcesModel,
   m: M,
 ): ReadonlyArray<SourceRow> {
-  const local = state?.hosts.find((host) => host.kind === "local");
+  // Environments with devices off are left out: the switch above already says so.
+  const active = members.filter((member) => member.devicesEnabled);
+  const stateOf = (environmentId: string) =>
+    states.find((state) => state.environmentId === environmentId);
+  const held = <
+    A extends { readonly id: string },
+    R extends { readonly host: A; readonly ids: Readonly<Record<string, string>> },
+  >(
+    rows: ReadonlyArray<R>,
+    status: (member: DeviceHostsMember, hostId: string, host: A) => SourceStatus | null,
+  ) =>
+    rows.map((row) => ({
+      row,
+      environments: active.map((member): SourceEnvironment => {
+        const hostId = row.ids[member.environmentId];
+        if (hostId === undefined)
+          return {
+            environmentId: member.environmentId,
+            label: member.label,
+            added: false,
+            status: null,
+            platforms: null,
+          };
+        return {
+          environmentId: member.environmentId,
+          label: member.label,
+          added: true,
+          status: status(member, hostId, row.host),
+          platforms: hostPlatforms(stateOf(member.environmentId), hostId),
+        };
+      }),
+    }));
+  const ssh = sshRows(members);
+  const sshEntries = held(ssh.rows, (member, hostId, host) => {
+    const state = stateOf(member.environmentId);
+    const testing = Object.entries(model.sshChecks).some(
+      ([key, check]) => key.startsWith(`row:${host.id}\u0000`) && check.status === "pending",
+    );
+    const status: SourceStatus | null = testing
+      ? { tone: "pending", label: m(msg("Testing connection")), detail: null, action: null }
+      : hostStatus(state, hostId, m);
+    return status?.tone === "error" && state?.supportsHostRetry === true
+      ? {
+          ...status,
+          label: m(msg("Can't connect")),
+          action: {
+            label: m(msg("Retry")),
+            message: DeviceSourcesMessage.PressedRetryHost({
+              environmentId: member.environmentId,
+              id: hostId,
+            }),
+          },
+        }
+      : status;
+  });
+  const byId = (list: (member: DeviceHostsMember) => ReadonlyArray<{ readonly id: string }>) =>
+    hostsById(members, list);
+  const easIds = new Map(byId((member) => member.hosts.eas).map((row) => [row.host.id, row.ids]));
+  const simlockIds = new Map(
+    byId((member) => member.hosts.simlock).map((row) => [row.host.id, row.ids]),
+  );
+  const plainStatus = (member: DeviceHostsMember, hostId: string) =>
+    hostStatus(stateOf(member.environmentId), hostId, m);
   return [
     {
       key: "local",
       kind: "local",
       tag: null,
-      id: local?.id ?? "local",
+      id: "local",
       title: m(msg("Local simulators")),
-      description: m(msg("Simulators and emulators installed on this environment's machine.")),
+      description:
+        members.length > 1
+          ? m(msg("Simulators and emulators installed on each environment's own machine."))
+          : m(msg("Simulators and emulators installed on this environment's machine.")),
+      only: null,
+      shared: false,
+      environments: active.map((member): SourceEnvironment => {
+        const state = stateOf(member.environmentId);
+        const local = state?.hosts.find((host) => host.kind === "local");
+        const status = hostStatus(state, local?.id ?? "", m);
+        return {
+          environmentId: member.environmentId,
+          label: member.label,
+          added: true,
+          platforms: local?.platforms ?? null,
+          status:
+            status?.tone === "error"
+              ? {
+                  ...status,
+                  action: {
+                    label: m(msg("Refresh")),
+                    message: DeviceSourcesMessage.PressedRetryHost({
+                      environmentId: member.environmentId,
+                      id: local?.id ?? null,
+                    }),
+                  },
+                }
+              : status,
+        };
+      }),
     },
-    ...hosts.ssh.map((host) => ({
-      key: `ssh:${host.id}`,
-      kind: "ssh" as const,
-      tag: "SSH",
-      id: host.id,
-      title: host.label,
-      description: host.target,
-    })),
-    ...hosts.eas.map((host) => ({
-      key: `eas:${host.id}`,
+    ...sshEntries.map(({ row, environments }) => {
+      const only = ssh.grouped ? null : row.holders;
+      return {
+        key: rowKey("ssh", row.host.id, only),
+        kind: "ssh" as const,
+        tag: "SSH",
+        id: row.host.id,
+        title: row.host.label,
+        description: row.host.target,
+        only,
+        shared: true,
+        environments,
+      };
+    }),
+    ...held(
+      hosts.eas.map((host) => ({ host, ids: easIds.get(host.id) ?? {} })),
+      plainStatus,
+    ).map(({ row: { host }, environments }) => ({
+      key: rowKey("eas", host.id, null),
       kind: "eas" as const,
       tag: "Expo",
       id: host.id,
@@ -1197,9 +1670,15 @@ function sourceRows(
       description: m(
         msg`Up to ${plural({ sessions: host.maxConcurrentSessions }, { one: gtPart`${{ sessions: host.maxConcurrentSessions }} session`, other: gtPart`${{ sessions: host.maxConcurrentSessions }} sessions` })} at once, each stopped after ${{ maxMinutes: host.maxSessionMinutes }} min or ${{ idleMinutes: host.idleMinutes }} idle min`,
       ),
+      only: null,
+      shared: true,
+      environments,
     })),
-    ...hosts.simlock.map((host) => ({
-      key: `simlock:${host.id}`,
+    ...held(
+      hosts.simlock.map((host) => ({ host, ids: simlockIds.get(host.id) ?? {} })),
+      plainStatus,
+    ).map(({ row: { host }, environments }) => ({
+      key: rowKey("simlock", host.id, null),
       kind: "simlock" as const,
       tag: "Simlock",
       id: host.id,
@@ -1207,22 +1686,24 @@ function sourceRows(
       description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${m(
         msg`${plural({ count: host.maxLeases }, { one: gtPart`Up to ${{ count: host.maxLeases }} device at once, each released after ${{ minutes: host.maxLeaseMinutes }} min`, other: gtPart`Up to ${{ count: host.maxLeases }} devices at once, each released after ${{ minutes: host.maxLeaseMinutes }} min` })}`,
       )}`,
+      only: null,
+      shared: true,
+      environments,
     })),
   ];
 }
 
 // apps/web's AppleIcon and AndroidIcon (components/Icons.tsx), filled glyphs lucide lacks.
-const PLATFORM_ICONS: Record<
-  string,
-  { readonly label: string; readonly paths: ReadonlyArray<string> }
-> = {
-  ios: {
+const PLATFORM_ICONS = [
+  {
+    platform: "ios",
     label: "iOS",
     paths: [
       "M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701",
     ],
   },
-  android: {
+  {
+    platform: "android",
     label: "Android",
     paths: [
       "M5 10a7 7 0 0 1 14 0H5Zm4-4a.8.8 0 1 0 0 1.6A.8.8 0 0 0 9 6Zm6 0a.8.8 0 1 0 0 1.6A.8.8 0 0 0 15 6Z",
@@ -1231,50 +1712,176 @@ const PLATFORM_ICONS: Record<
       "M20 12.5a1.5 1.5 0 0 1 3 0v5a1.5 1.5 0 0 1-3 0Z",
     ],
   },
-};
+] as const;
 
-const PlatformIcon = (h: H, platform: string, source: string, m: M) => {
-  const icon = PLATFORM_ICONS[platform];
-  if (icon === undefined) return null;
-  return h.span
-    .key(platform)
-    .attr("role", "img")
-    .attr("aria-label", m(msg`${{ source }}: ${{ platform: icon.label }} available`))
-    .class("relative grid size-6 shrink-0 place-items-center rounded-md text-foreground")
-    .children(
-      h
-        .el("svg")
-        .attrs({ viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" })
-        .attr("class", platform === "ios" ? "size-3.5 -translate-y-px" : "size-3.5")
-        .children(icon.paths.map((d, index) => h.el("path").key(String(index)).attrs({ d }))),
-    );
-};
-
-/** apps/web's hostStatus: nothing while ready, a spinner while starting, the failure otherwise. */
-function rowStatus(
-  status: AgentsDeviceState["hosts"][number] | undefined,
-  state: AgentsDeviceState | null,
+/**
+ * apps/web's PlatformIcon: solid where the platform is available, muted where not, a dot when
+ * only some environments have it, and a hover card saying where it stands on each environment.
+ */
+const PlatformIcon = (
+  h: H,
+  row: SourceRow,
+  entry: (typeof PLATFORM_ICONS)[number],
+  known: ReadonlyArray<SourceEnvironment>,
+  model: DeviceSourcesModel,
   m: M,
-): {
-  readonly tone: "pending" | "error";
-  readonly label: string;
-  readonly detail: string | null;
-} | null {
-  if (state === null) return { tone: "pending", label: m(msg("Loading")), detail: null };
-  switch (status?.status) {
-    case "installing":
-    case "starting":
-      return { tone: "pending", label: m(msg("Starting")), detail: status.detail };
-    case "failed":
-      return {
-        tone: "error",
-        label: m(msg({ context: "device host status" })`Failed`),
-        detail: status.detail,
-      };
-    default:
-      return null;
-  }
-}
+) => {
+  const key = `${row.key}#${entry.platform}`;
+  const availability = (environment: SourceEnvironment) =>
+    environment.platforms?.find((candidate) => candidate.platform === entry.platform);
+  const availableOn = known.filter((environment) => availability(environment)?.available === true);
+  const several = row.environments.length > 1;
+  const available = availableOn.length > 0;
+  const partial = available && availableOn.length < known.length;
+  // A shared source usually answers the same everywhere, so its answer is given once. Each
+  // environment still signs in to it on its own, which is where they can differ.
+  const sharedAnswer = known.map(availability).find((answer) => answer !== undefined);
+  const uniform = known.every(
+    (environment) =>
+      availability(environment)?.available === sharedAnswer?.available &&
+      availability(environment)?.reason === sharedAnswer?.reason,
+  );
+  const unavailableOn = known.filter(
+    (environment) => availability(environment)?.available !== true,
+  );
+  const connected = row.environments.filter((environment) => environment.added);
+  const notAdded = row.environments.filter((environment) => !environment.added);
+  const platformLabel = entry.label;
+  const groups: ReadonlyArray<readonly [string, ReadonlyArray<SourceEnvironment>, boolean]> = [
+    ...(uniform
+      ? [[m(msg("Connected")), connected, false] as const]
+      : [
+          [m(msg({ context: "device platform status" })`Available`), availableOn, false] as const,
+          [m(msg("Not available")), unavailableOn, true] as const,
+        ]),
+    [m(msg("Not added")), notAdded, false] as const,
+  ];
+  const details = row.shared
+    ? [
+        uniform && !available && sharedAnswer?.reason
+          ? h.p.class("mt-1 text-xs text-muted-foreground").children(sharedAnswer.reason)
+          : null,
+        several
+          ? h.dl.class("mt-2 space-y-1.5 text-xs").children(
+              groups.map(([heading, environments, withReason]) =>
+                environments.length === 0
+                  ? null
+                  : h.div.key(heading).children(
+                      h.dt.class("text-muted-foreground").children(heading),
+                      environments.map((environment) => {
+                        const reason = withReason ? availability(environment)?.reason : undefined;
+                        return h.dd
+                          .key(environment.environmentId)
+                          .children(
+                            h.span.class("block truncate").children(environment.label),
+                            reason
+                              ? h.span.class("block text-muted-foreground").children(reason)
+                              : null,
+                          );
+                      }),
+                    ),
+              ),
+            )
+          : null,
+      ]
+    : [
+        several
+          ? h.dl.class("mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs").children(
+              known.flatMap((environment) => {
+                const answer = availability(environment);
+                return [
+                  h.dt
+                    .key(`${environment.environmentId}-label`)
+                    .class("text-muted-foreground")
+                    .children(environment.label),
+                  h.dd
+                    .key(`${environment.environmentId}-value`)
+                    .class(answer?.available ? "" : "text-muted-foreground")
+                    .children(
+                      answer?.available
+                        ? m(msg({ context: "device platform status" })`Available`)
+                        : (answer?.reason ?? m(msg("Not available"))),
+                    ),
+                ];
+              }),
+            )
+          : !available
+            ? h.p
+                .class("mt-1 text-xs text-muted-foreground")
+                .children(
+                  (known[0] && availability(known[0])?.reason) ??
+                    m(msg("Not set up on this machine.")),
+                )
+            : null,
+      ];
+  return Popover.Root(h, {
+    key: `platform-${key}`,
+    props: { open: model.platformOpen === key, side: "top", align: "end" },
+    onEmit: Popover.events(h, {
+      onOpen: () => DeviceSourcesMessage.RequestedOpenPlatform({ key }),
+      onClose: () => DeviceSourcesMessage.RequestedClosePlatform(),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        popover
+          .trigger({ element: h.button, openOnHover: true, delay: 150, closeDelay: 100 })
+          .attr("type", "button")
+          .attr(
+            "aria-label",
+            available
+              ? m(msg`${{ source: row.title }}: ${{ platform: platformLabel }} available`)
+              : m(msg`${{ source: row.title }}: ${{ platform: platformLabel }} not available`),
+          )
+          .class(
+            "relative grid size-6 shrink-0 place-items-center rounded-md outline-hidden hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            available ? "text-foreground" : "text-muted-foreground/45",
+          )
+          .children(
+            h
+              .el("svg")
+              .attrs({ viewBox: "0 0 24 24", fill: "currentColor", "aria-hidden": "true" })
+              .attr("class", entry.platform === "ios" ? "size-3.5 -translate-y-px" : "size-3.5")
+              .children(
+                entry.paths.map((d, index) => h.el("path").key(String(index)).attrs({ d })),
+              ),
+            partial
+              ? h.span
+                  .attr("aria-hidden", "true")
+                  .class(
+                    "absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning ring-2 ring-background",
+                  )
+              : null,
+          ),
+        Popover.Content(h, popover, {
+          popupClass: "w-64 max-w-[calc(100vw-2rem)]",
+          children: [
+            h.p
+              .class("text-sm font-medium")
+              .children(
+                available
+                  ? partial
+                    ? m(msg`${{ platform: platformLabel }} available on some`)
+                    : m(msg`${{ platform: platformLabel }} available`)
+                  : m(msg`${{ platform: platformLabel }} not available`),
+              ),
+            ...details,
+          ],
+        }),
+      ),
+  });
+};
+
+/** apps/web's SourcePlatforms: one icon per platform any environment's hub has reported. */
+const SourcePlatforms = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
+  const known = row.environments.filter(
+    (environment) => environment.added && environment.platforms !== null,
+  );
+  return PLATFORM_ICONS.filter((entry) =>
+    known.some((environment) =>
+      environment.platforms?.some((candidate) => candidate.platform === entry.platform),
+    ),
+  ).map((entry) => PlatformIcon(h, row, entry, known, model, m));
+};
 
 const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
   const disabled = model.busy || model.draft !== null;
@@ -1287,7 +1894,10 @@ const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
       variant: "outline",
       size: "sm",
       disabled,
-      onPress: DeviceSourcesMessage.PressedEditHost({ kind: row.kind as HostKind, id: row.id }),
+      onPress:
+        row.kind === "local"
+          ? undefined
+          : DeviceSourcesMessage.PressedEditHost({ kind: row.kind, id: row.id, only: row.only }),
     })
       .attr("aria-label", m(msg`Edit ${{ name: row.title }}`))
       .children(m(msg("Edit"))),
@@ -1324,25 +1934,14 @@ const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
   );
 };
 
-/** apps/web's DeviceSourceRow. */
-const HostRow = (
-  h: H,
-  row: SourceRow,
-  state: AgentsDeviceState | null,
-  model: DeviceSourcesModel,
-  devicesEnabled: boolean,
-  m: M,
-) => {
-  const host = state?.hosts.find((entry) => entry.id === row.id);
-  const testing = Object.entries(model.sshChecks).some(
-    ([key, check]) => key.startsWith(`row:${row.id}\u0000`) && check.status === "pending",
+/** apps/web's DeviceSourceRow: per-environment problems, a pending status, platforms, actions. */
+const HostRow = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
+  const several = row.environments.length > 1;
+  const issues = row.environments.flatMap((environment) =>
+    environment.status === null ? [] : [{ environment, status: environment.status }],
   );
-  // apps/web shows a row's test as its status; the result arrives as a toast.
-  const status = testing
-    ? ({ tone: "pending", label: m(msg("Testing connection")), detail: null } as const)
-    : devicesEnabled
-      ? rowStatus(host, state, m)
-      : null;
+  const problems = issues.filter(({ status }) => status.tone !== "pending");
+  const pending = issues.find(({ status }) => status.tone === "pending");
   return h.div
     .key(row.key)
     .class("flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4")
@@ -1361,46 +1960,96 @@ const HostRow = (
               : null,
           ),
         h.p.class("truncate text-xs text-muted-foreground").children(row.description),
-        status?.tone === "error"
-          ? h.p
-              .attr("role", "status")
-              .class("mt-1 flex flex-wrap items-center gap-1.5 text-xs text-destructive")
-              .children(
-                h.span.class("min-w-0 break-words").children(status.detail ?? status.label),
-                row.kind === "local"
-                  ? h.button
-                      .attr("type", "button")
-                      .class(inlineButtonClass())
-                      .on("click", DeviceSourcesMessage.PressedRetryHost({ id: row.id }))
-                      .children(m(msg("Refresh")))
-                  : h.button
-                      .attr("type", "button")
-                      .class(inlineButtonClass())
-                      .on("click", DeviceSourcesMessage.PressedRetryHost({ id: row.id }))
-                      .children(m(msg("Retry"))),
-              )
-          : null,
+        problems.map(({ environment, status }) => {
+          const detailsKey = `${row.key}@details:${environment.environmentId}`;
+          return h.p
+            .key(environment.environmentId)
+            .attr("role", "status")
+            .class(
+              "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
+              status.tone === "error" ? "text-destructive" : "text-warning",
+            )
+            .children(
+              h.span
+                .class("min-w-0 break-words")
+                .children(
+                  several ? `${environment.label}: ` : "",
+                  status.tone === "error" && !several && status.detail
+                    ? status.detail
+                    : status.label,
+                ),
+              status.tone === "warning" && status.detail
+                ? Popover.Root(h, {
+                    key: detailsKey,
+                    props: {
+                      open: model.platformOpen === detailsKey,
+                      side: "bottom",
+                      align: "start",
+                    },
+                    onEmit: Popover.events(h, {
+                      onOpen: () => DeviceSourcesMessage.RequestedOpenPlatform({ key: detailsKey }),
+                      onClose: () => DeviceSourcesMessage.RequestedClosePlatform(),
+                    }),
+                    view: (popover) =>
+                      h.span.class("contents").children(
+                        popover
+                          .trigger({ element: h.button })
+                          .attr("type", "button")
+                          .class(inlineButtonClass())
+                          .children(m(msg("Details"))),
+                        Popover.Content(h, popover, {
+                          popupClass: "w-96 max-w-[calc(100vw-2rem)] py-2",
+                          children: [
+                            h.p
+                              .class(
+                                "whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground",
+                              )
+                              .children(status.detail),
+                          ],
+                        }),
+                      ),
+                  })
+                : null,
+              status.action === null
+                ? null
+                : h.button
+                    .attr("type", "button")
+                    .class(inlineButtonClass())
+                    .on("click", status.action.message)
+                    .children(status.action.label),
+            );
+        }),
       ),
-      status?.tone === "pending"
-        ? h.span
+      pending === undefined
+        ? h.div
+            .class("flex shrink-0 items-center gap-0.5")
+            .children(SourcePlatforms(h, row, model, m))
+        : h.span
             .attr("role", "status")
             .class("flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground")
-            .children(Spinner(h, { size: 12, resolve: m }), status.label)
-        : h.div
-            .class("flex shrink-0 items-center gap-0.5")
-            .children(
-              devicesEnabled && host
-                ? host.platforms.map((platform) => PlatformIcon(h, platform, row.title, m))
-                : [],
-            ),
+            .children(Spinner(h, { size: 12, resolve: m }), pending.status.label),
       row.kind === "local" ? null : RowActions(h, row, model, m),
     );
 };
 
-const save = (patch: Parameters<typeof SaveDeviceHosts.make>[0]["patch"]) =>
-  SaveDeviceHosts.make({ patch }).pipe(
-    agentsResult((error) => DeviceSourcesMessage.CompletedSaveHosts({ error })),
+const save = (patches: ReadonlyArray<EnvironmentPatch>, title: string) =>
+  SaveDeviceHosts.make({ patches }).pipe(
+    Command.map((results) => DeviceSourcesMessage.CompletedSaveHosts({ title, results })),
   );
+
+/** apps/web's "… not saved everywhere" / "… not removed everywhere" titles. */
+const saveTitle = (kind: HostKind, remove: boolean) =>
+  kind === "ssh"
+    ? remove
+      ? msg("Device host not removed everywhere")
+      : msg("Device host not saved everywhere")
+    : kind === "eas"
+      ? remove
+        ? msg("Expo host not removed everywhere")
+        : msg("Expo host not saved everywhere")
+      : remove
+        ? msg("Simlock host not removed everywhere")
+        : msg("Simlock host not saved everywhere");
 
 const withoutDraftCheck = (checks: { readonly [key: string]: Check }) =>
   Object.fromEntries(Object.entries(checks).filter(([key]) => !key.startsWith("draft")));
@@ -1449,20 +2098,22 @@ const SIMLOCK_CHECKING: Check = {
 };
 
 /**
- * apps/web checks the agent token as soon as the shared fields are valid, and again whenever
- * the gateway or the token changes: a typed token, else the saved one, else the machine's own.
+ * apps/web checks each environment's agent token on that environment as soon as the shared
+ * fields are valid, and again whenever the gateway or that token changes: a typed token, else
+ * the saved one, else the machine's own.
  */
-const simlockCheck = (draft: Draft | null) => {
-  if (draft === null || draft.kind !== "simlock") return null;
-  const shared = buildSimlock(
-    { ...draft, token: Redacted.make("token"), clearToken: false },
-    draft.originalId ?? "draft",
-    undefined,
-  );
+const simlockCheck = (draft: Draft, member: DeviceHostsMember) => {
+  const shared = buildSimlock(draft, draft.originalId ?? "draft", "token");
   if (Option.isNone(shared)) return null;
-  const credential = draftCredential(draft);
-  const hostId = credential === null && !draft.clearToken ? draft.originalId : null;
+  const entry = tokenOf(draft, member.environmentId);
+  const credential = draftCredential(entry);
+  const saved = member.hosts.simlock.find((host) => host.id === draft.originalId)?.agentToken;
+  const hostId =
+    credential === null && !entry.clearToken && saved !== undefined && saved !== ""
+      ? draft.originalId
+      : null;
   const gatewayUrl = shared.value.gatewayUrl;
+  const environmentId = member.environmentId;
   const key = JSON.stringify([
     gatewayUrl,
     credential === null || !Redacted.isRedacted(credential)
@@ -1472,10 +2123,16 @@ const simlockCheck = (draft: Draft | null) => {
   ]);
   return {
     key,
-    command: CheckSimlockIdentity.make({ gatewayUrl, hostId, agentToken: credential }).pipe(
+    command: CheckSimlockIdentity.make({
+      environmentId,
+      gatewayUrl,
+      hostId,
+      agentToken: credential,
+    }).pipe(
       Command.match({
         onSuccess: (identity) =>
           DeviceSourcesMessage.CompletedCheckSimlockToken({
+            environmentId,
             key,
             ok: true,
             detail: null,
@@ -1488,6 +2145,7 @@ const simlockCheck = (draft: Draft | null) => {
           }),
         onFailure: (error) =>
           DeviceSourcesMessage.CompletedCheckSimlockToken({
+            environmentId,
             key,
             ok: false,
             message: "",
@@ -1498,42 +2156,80 @@ const simlockCheck = (draft: Draft | null) => {
   };
 };
 
-/** The model fields and command that keep the Simlock token check in step with `draft`. */
-const followSimlockCheck = (model: DeviceSourcesModel, draft: Draft | null) => {
-  const check = simlockCheck(draft);
-  if (check === null)
-    return {
-      fields: {
-        simlockCheckKey: null,
-        checks: draft?.kind === "simlock" ? withoutDraftCheck(model.checks) : model.checks,
-      },
-      command: null,
-    };
-  if (check.key === model.simlockCheckKey) return { fields: {}, command: null };
-  return {
-    fields: {
-      simlockCheckKey: check.key,
-      checks: { ...withoutDraftCheck(model.checks), draft: SIMLOCK_CHECKING },
-    },
-    command: check.command,
-  };
+/** The model fields and commands that keep each environment's token check in step with `draft`. */
+const followSimlockCheck = (
+  model: DeviceSourcesModel,
+  draft: Draft | null,
+  members: ReadonlyArray<DeviceHostsMember>,
+) => {
+  if (draft === null || draft.kind !== "simlock")
+    return { fields: {}, commands: [] as ReadonlyArray<SimlockCheckCommand> };
+  const simlockChecks: Record<string, { key: string; check: Check }> = {};
+  const commands: Array<SimlockCheckCommand> = [];
+  for (const member of members) {
+    const next = simlockCheck(draft, member);
+    if (next === null) continue;
+    const current = model.simlockChecks[member.environmentId];
+    if (current !== undefined && current.key === next.key) {
+      simlockChecks[member.environmentId] = current;
+      continue;
+    }
+    simlockChecks[member.environmentId] = { key: next.key, check: SIMLOCK_CHECKING };
+    commands.push(next.command);
+  }
+  return { fields: { simlockChecks }, commands };
 };
+type SimlockCheckCommand = NonNullable<ReturnType<typeof simlockCheck>>["command"];
 
-/** Asks the machine which gateway its agent-device uses, to start a new host there. */
-const detectSimlockGateway = CheckSimlockIdentity.make({
-  gatewayUrl: null,
-  hostId: null,
-  agentToken: null,
-}).pipe(
-  Command.match({
-    onSuccess: (identity) =>
-      DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: identity.gatewayUrl ?? null }),
-    onFailure: () => DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: null }),
-  }),
-);
+/** Asks each machine which gateway its agent-device uses, to start a new host there. */
+const detectSimlockGateway = (environmentId: EnvironmentId) =>
+  CheckSimlockIdentity.make({
+    environmentId,
+    gatewayUrl: null,
+    hostId: null,
+    agentToken: null,
+  }).pipe(
+    Command.match({
+      onSuccess: (identity) =>
+        DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: identity.gatewayUrl ?? null }),
+      onFailure: () => DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: null }),
+    }),
+  );
 
 const evolveDraft = (draft: Draft | null, update: Partial<Draft>) =>
   draft === null ? null : { ...draft, ...update };
+
+/** Changes the Expo field (null) or one environment's Simlock token field. */
+const evolveToken = (
+  draft: Draft | null,
+  environmentId: EnvironmentId | null,
+  update: (entry: TokenEntry) => Partial<TokenEntry>,
+): Draft | null => {
+  if (draft === null) return null;
+  if (environmentId === null) return { ...draft, ...update(draft) };
+  const entry = tokenOf(draft, environmentId);
+  return { ...draft, tokens: { ...draft.tokens, [environmentId]: { ...entry, ...update(entry) } } };
+};
+
+/** A token edit drops the checks that answered for the old token and asks again. */
+const afterTokenChange = (
+  model: DeviceSourcesModel,
+  draft: Draft | null,
+  members: ReadonlyArray<DeviceHostsMember>,
+) => {
+  const checks = withoutDraftCheck(model.checks);
+  const follow = followSimlockCheck({ ...model, checks }, draft, members);
+  return {
+    fields: { draft, checks, easApps: null, ...follow.fields },
+    commands: follow.commands,
+  };
+};
+
+/** Every token field holds something that can be saved. */
+const tokensValid = (draft: Draft) =>
+  draft.kind === "simlock"
+    ? Object.values(draft.tokens).every((entry) => entry.tokenValid)
+    : draft.tokenValid;
 
 const NEW_DRAFT = (kind: HostKind): Draft => ({
   ...EMPTY_DRAFT,
@@ -1591,16 +2287,20 @@ export const AgentsDeviceSources = Html.component({
       query: GetAgentsDeviceHosts,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
-    devices: {
-      query: GetAgentsDevices,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
-    },
     environment: {
       query: GetAgentsEnvironment,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
     targets: {
       query: LiveDeviceCheckTargets,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    members: {
+      query: GetDeviceHostsAcrossEnvironments,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    states: {
+      query: LiveDeviceStatesAcrossEnvironments,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
   },
@@ -1613,8 +2313,9 @@ export const AgentsDeviceSources = Html.component({
       checks: {},
       sshChecks: {},
       sshChecksOpen: null,
-      simlockCheckKey: null,
+      simlockChecks: {},
       easApps: null,
+      platformOpen: null,
       busy: false,
       error: null,
     }),
@@ -1641,14 +2342,19 @@ export const AgentsDeviceSources = Html.component({
           return kind === "eas"
             ? opened.run(checkEasAccount(draft, hostsOf($.queries)))
             : kind === "simlock"
-              ? opened.evolve({ simlockCheckKey: null }).run(detectSimlockGateway)
+              ? opened
+                  .evolve({ simlockChecks: {} })
+                  .run(
+                    ...membersOf($.queries).map((member) =>
+                      detectSimlockGateway(member.environmentId),
+                    ),
+                  )
               : opened;
         }
         const hosts = hostsOf($.queries);
-        const [kindText, ...idParts] = menu.split(":");
-        const kind = HostKind.literals.find((candidate) => candidate === kindText);
-        const id = idParts.join(":");
-        if (hosts === null || kind === undefined) return closed;
+        const row = rowOfKey(menu, membersOf($.queries));
+        if (hosts === null || row === null) return closed;
+        const { kind, id } = row;
         if (value === "test") {
           const host = hosts.ssh.find((entry) => entry.id === id);
           if (host === undefined) return closed;
@@ -1660,19 +2366,21 @@ export const AgentsDeviceSources = Html.component({
           );
           return closed.evolve({ sshChecks: started.checks }).run(...started.commands);
         }
-        const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
-          list.filter((host) => host.id !== id);
-        return closed
-          .evolve({ busy: true, error: null })
-          .run(
-            save(
-              kind === "ssh"
-                ? { deviceHosts: keep(hosts.ssh) }
-                : kind === "eas"
-                  ? { easDeviceHosts: keep(hosts.eas) }
-                  : { simlockDeviceHosts: keep(hosts.simlock) },
-            ),
-          );
+        const removal = removalPatches(row, membersOf($.queries));
+        const m = messagesFor($.reads.i18n.locale);
+        return "problem" in removal
+          ? closed.send(
+              Toast.Owner,
+              Toast.add({
+                id: "device-host-save",
+                variant: "error",
+                title: m(msg("Device host not saved")),
+                description: m(removal.problem),
+              }),
+            )
+          : closed
+              .evolve({ busy: true, error: null })
+              .run(save(removal.patches, m(saveTitle(kind, true))));
       },
       PressedAddHost: ($, { kind }) => {
         const draft = NEW_DRAFT(kind);
@@ -1688,13 +2396,21 @@ export const AgentsDeviceSources = Html.component({
         return kind === "eas"
           ? opened.run(checkEasAccount(draft, hostsOf($.queries)))
           : kind === "simlock"
-            ? opened.evolve({ simlockCheckKey: null }).run(detectSimlockGateway)
+            ? opened
+                .evolve({ simlockChecks: {} })
+                .run(
+                  ...membersOf($.queries).map((member) =>
+                    detectSimlockGateway(member.environmentId),
+                  ),
+                )
             : opened;
       },
-      PressedEditHost: ($, { kind, id }) => {
+      PressedEditHost: ($, { kind, id, only }) => {
         const hosts = hostsOf($.queries);
-        const draft = hosts ? draftFromHost(kind, id, hosts) : null;
-        if (draft === null) return $.model;
+        const members = membersOf($.queries);
+        const opening = hosts ? draftFromHost(kind, id, hosts, members) : null;
+        if (opening === null) return $.model;
+        const draft = { ...opening, only };
         const opened = $.evolve({
           draft,
           removing: null,
@@ -1705,81 +2421,65 @@ export const AgentsDeviceSources = Html.component({
               : withoutDraftCheck(checks),
         });
         if (kind === "eas") return opened.run(checkEasAccount(draft, hosts));
-        const follow = followSimlockCheck({ ...$.model, simlockCheckKey: null }, draft);
-        const next = opened.evolve({ simlockCheckKey: null, ...follow.fields });
-        return follow.command === null ? next : next.run(follow.command);
+        const follow = followSimlockCheck({ ...$.model, simlockChecks: {} }, draft, members);
+        return opened.evolve({ simlockChecks: {}, ...follow.fields }).run(...follow.commands);
       },
       ChangedDraftField: ($, { field, value }) => {
         const draft = evolveDraft($.model.draft, {
           [field]: value,
           ...(field === "gatewayUrl" ? { gatewayEdited: true } : {}),
         });
-        const follow = followSimlockCheck($.model, draft);
-        const next = $.evolve({ draft, ...follow.fields });
-        return follow.command === null ? next : next.run(follow.command);
+        const follow = followSimlockCheck($.model, draft, membersOf($.queries));
+        return $.evolve({ draft, ...follow.fields }).run(...follow.commands);
       },
       // A check answers for the token it was asked about, so editing the token drops it.
-      ChangedDraftToken: ($, { value }) => {
-        const draft = evolveDraft($.model.draft, { token: value });
-        const follow = followSimlockCheck(
-          { ...$.model, checks: withoutDraftCheck($.model.checks) },
-          draft,
+      ChangedDraftToken: ($, { environmentId, value }) => {
+        const next = afterTokenChange(
+          $.model,
+          evolveToken($.model.draft, environmentId, () => ({ token: value })),
+          membersOf($.queries),
         );
-        const next = $.evolve({
-          draft,
-          checks: withoutDraftCheck,
-          easApps: null,
-          ...follow.fields,
-        });
-        return follow.command === null ? next : next.run(follow.command);
+        return $.evolve(next.fields).run(...next.commands);
       },
-      PressedClearToken: ($) => {
-        const draft = evolveDraft($.model.draft, {
-          clearToken: true,
-          token: emptyToken,
-          tokenSecret: null,
-          tokenValid: true,
-        });
-        const follow = followSimlockCheck(
-          { ...$.model, checks: withoutDraftCheck($.model.checks) },
-          draft,
+      PressedClearToken: ($, { environmentId }) => {
+        const next = afterTokenChange(
+          $.model,
+          evolveToken($.model.draft, environmentId, () => ({
+            clearToken: true,
+            token: emptyToken,
+            tokenSecret: null,
+            tokenValid: true,
+          })),
+          membersOf($.queries),
         );
-        const next = $.evolve({
-          draft,
-          checks: withoutDraftCheck,
-          easApps: null,
-          ...follow.fields,
-        });
-        return follow.command === null ? next : next.run(follow.command);
+        return $.evolve(next.fields).run(...next.commands);
       },
       // Leaving a saved reference clears it; a saved literal comes back, as apps/web does.
-      ChangedDraftSecret: ($, { secret }) => {
+      ChangedDraftSecret: ($, { environmentId, secret }) => {
         const current = $.model.draft;
         if (current === null) return $.model;
+        const members = membersOf($.queries);
         const hosts = hostsOf($.queries);
         const saved =
           current.kind === "eas"
             ? hosts?.eas.find((host) => host.id === current.originalId)?.accessToken
-            : hosts?.simlock.find((host) => host.id === current.originalId)?.agentToken;
-        const draft = {
-          ...current,
-          tokenSecret: secret,
-          clearToken: secret === null ? savedSecret(saved) !== null || current.clearToken : false,
-        };
-        const follow = followSimlockCheck(
-          { ...$.model, checks: withoutDraftCheck($.model.checks) },
-          draft,
+            : members
+                .find((member) => member.environmentId === environmentId)
+                ?.hosts.simlock.find((host) => host.id === current.originalId)?.agentToken;
+        const next = afterTokenChange(
+          $.model,
+          evolveToken(current, environmentId, (entry) => ({
+            tokenSecret: secret,
+            clearToken: secret === null ? savedSecret(saved) !== null || entry.clearToken : false,
+          })),
+          members,
         );
-        const next = $.evolve({
-          draft,
-          checks: withoutDraftCheck,
-          easApps: null,
-          ...follow.fields,
-        });
-        return follow.command === null ? next : next.run(follow.command);
+        return $.evolve(next.fields).run(...next.commands);
       },
-      ChangedTokenValidity: ($, { valid }) =>
-        $.evolve({ draft: (draft) => evolveDraft(draft, { tokenValid: valid }) }),
+      ChangedTokenValidity: ($, { environmentId, valid }) =>
+        $.evolve({
+          draft: (draft) => evolveToken(draft, environmentId, () => ({ tokenValid: valid })),
+        }),
       DetectedSimlockGateway: ($, { gatewayUrl }) => {
         const current = $.model.draft;
         if (
@@ -1791,41 +2491,72 @@ export const AgentsDeviceSources = Html.component({
         )
           return $.model;
         const draft = { ...current, gatewayUrl };
-        const follow = followSimlockCheck($.model, draft);
-        const next = $.evolve({ draft, ...follow.fields });
-        return follow.command === null ? next : next.run(follow.command);
+        const follow = followSimlockCheck($.model, draft, membersOf($.queries));
+        return $.evolve({ draft, ...follow.fields }).run(...follow.commands);
       },
       PressedCancelDraft: ($) => $.evolve({ draft: null }),
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
-        const hosts = hostsOf($.queries);
-        if (draft === null || hosts === null || $.model.busy) return $.model;
-        const patch = draftPatch(draft, hosts);
-        return Option.isNone(patch)
-          ? $.model
-          : $.evolve({ busy: true, error: null }).run(save(patch.value));
+        if (draft === null || $.model.busy || !tokensValid(draft)) return $.model;
+        const m = messagesFor($.reads.i18n.locale);
+        const plan = draftPatches(draft, membersOf($.queries));
+        if (plan === "invalid") return $.model;
+        if ("problem" in plan)
+          return $.send(
+            Toast.Owner,
+            Toast.add({
+              id: "device-host-save",
+              variant: "error",
+              title: m(msg("Device host not saved")),
+              description: m(plan.problem),
+            }),
+          );
+        return $.evolve({ busy: true, error: null }).run(
+          save(plan.patches, m(saveTitle(draft.kind, false))),
+        );
       },
-      CompletedSaveHosts: ($, { error }) =>
-        error === null
-          ? $.evolve({ busy: false, draft: null, removing: null })
-          : $.evolve({ busy: false, error }),
+      // apps/web closes the editor only when every environment took the change.
+      CompletedSaveHosts: ($, { title, results }) => {
+        const failed = results.filter((result) => result.error !== null);
+        if (failed.length === 0) return $.evolve({ busy: false, draft: null, removing: null });
+        const members = membersOf($.queries);
+        const name = (environmentId: string) =>
+          members.find((member) => member.environmentId === environmentId)?.label ?? environmentId;
+        return $.evolve({ busy: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "device-host-save",
+            variant: "error",
+            title,
+            description: failed
+              .map((result) => `${name(result.environmentId)}: ${result.error ?? ""}`)
+              .join("\n"),
+          }),
+        );
+      },
       PressedRemoveHost: ($, { kind, id }) => $.evolve({ removing: { kind, id } }),
       PressedCancelRemove: ($) => $.evolve({ removing: null }),
       PressedConfirmRemove: ($) => {
         const removing = $.model.removing;
-        const hosts = hostsOf($.queries);
-        if (removing === null || hosts === null) return $.model;
-        const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
-          list.filter((host) => host.id !== removing.id);
-        return $.evolve({ busy: true, error: null }).run(
-          save(
-            removing.kind === "ssh"
-              ? { deviceHosts: keep(hosts.ssh) }
-              : removing.kind === "eas"
-                ? { easDeviceHosts: keep(hosts.eas) }
-                : { simlockDeviceHosts: keep(hosts.simlock) },
-          ),
-        );
+        if (removing === null) return $.model;
+        const members = membersOf($.queries);
+        const row = rowOfKey(rowKey(removing.kind, removing.id, null), members);
+        if (row === null) return $.model;
+        const removal = removalPatches(row, members);
+        const m = messagesFor($.reads.i18n.locale);
+        return "problem" in removal
+          ? $.send(
+              Toast.Owner,
+              Toast.add({
+                id: "device-host-save",
+                variant: "error",
+                title: m(msg("Device host not saved")),
+                description: m(removal.problem),
+              }),
+            )
+          : $.evolve({ busy: true, error: null }).run(
+              save(removal.patches, m(saveTitle(removing.kind, true))),
+            );
       },
       PressedTestDraft: ($) => {
         const draft = $.model.draft;
@@ -1950,18 +2681,23 @@ export const AgentsDeviceSources = Html.component({
                       },
               }),
             }),
-      CompletedCheckSimlockToken: ($, { key, ok, message, detail }) =>
-        key !== $.model.simlockCheckKey
+      CompletedCheckSimlockToken: ($, { environmentId, key, ok, message, detail }) =>
+        $.model.simlockChecks[environmentId]?.key !== key
           ? $.model
           : $.evolve({
-              checks: (checks) => ({ ...checks, draft: { ok, pending: false, message, detail } }),
+              simlockChecks: (checks) => ({
+                ...checks,
+                [environmentId]: { key, check: { ok, pending: false, message, detail } },
+              }),
             }),
-      PressedRetryHost: ($, { id }) =>
+      PressedRetryHost: ($, { environmentId, id }) =>
         $.run(
-          RetryDeviceHost.make({ hostId: id }).pipe(
+          RetryDeviceHost.make({ environmentId, hostId: id ?? "local" }).pipe(
             agentsResult((error) => DeviceSourcesMessage.CompletedRetryHost({ error })),
           ),
         ),
+      RequestedOpenPlatform: ($, { key }) => $.evolve({ platformOpen: key }),
+      RequestedClosePlatform: ($) => $.evolve({ platformOpen: null }),
       CompletedRetryHost: ($, { error }) => $.evolve({ error }),
       DismissedError: ($) => $.evolve({ error: null }),
     },
@@ -1987,8 +2723,9 @@ export const AgentsDeviceSources = Html.component({
               Settings.Note(h).children(m(msg("Connect an environment to manage device sources."))),
             ],
           }),
-        onSuccess: ({ value: hosts }) => {
-          const state = AsyncResult.isSuccess(h.queries.devices) ? h.queries.devices.value : null;
+        onSuccess: ({ value: scoped }) => {
+          const members = membersOf(h.queries);
+          const hosts = mergeHosts(scoped, members);
           const addItems = [
             { value: "ssh", label: m(msg("Machine over SSH")) },
             ...(hosts.supportsEas ? [{ value: "eas", label: m(msg("Expo Simulators")) }] : []),
@@ -2009,7 +2746,8 @@ export const AgentsDeviceSources = Html.component({
                 Button(h, {
                   variant: "outline",
                   size: "sm",
-                  disabled: model.busy || model.draft !== null,
+                  // As apps/web: nothing to add to until an environment's hosts are read.
+                  disabled: model.busy || model.draft !== null || members.length === 0,
                   element: menu.trigger({ element: h.button }),
                 }).children(
                   LucideIcon(h, Plus, { size: 14 }),
@@ -2028,9 +2766,13 @@ export const AgentsDeviceSources = Html.component({
               id: "device-sources",
               title: m(msg("Device sources")),
               headerAction: addMenu,
-              children: sourceRows(hosts, state, m).map((row) =>
-                HostRow(h, row, state, model, h.props.devicesEnabled, m),
-              ),
+              children: sourceRows(
+                members,
+                AsyncResult.isSuccess(h.queries.states) ? h.queries.states.value : [],
+                hosts,
+                model,
+                m,
+              ).map((row) => HostRow(h, row, model, m)),
             }),
             model.draft === null
               ? null
@@ -2038,6 +2780,7 @@ export const AgentsDeviceSources = Html.component({
                   h,
                   model.draft,
                   hosts,
+                  members,
                   model,
                   targetsOf(h.queries),
                   AsyncResult.isSuccess(h.queries.environment) ? h.queries.environment.value : null,
@@ -2058,7 +2801,6 @@ export const AgentsDeviceSources = Html.component({
   .pipe(
     Component.provide([
       GetAgentsDeviceHosts.layer,
-      GetAgentsDevices.layer,
       SaveDeviceHosts.layer,
       TestSshDeviceHost.layer,
       CheckEasAccount.layer,
@@ -2066,5 +2808,7 @@ export const AgentsDeviceSources = Html.component({
       RetryDeviceHost.layer,
       LiveDeviceCheckTargets.layer,
       GetAgentsEnvironment.layer,
+      GetDeviceHostsAcrossEnvironments.layer,
+      LiveDeviceStatesAcrossEnvironments.layer,
     ]),
   );

@@ -12,6 +12,7 @@ import { DevicesSettings } from "./components/settings/DevicesSettings.ts";
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
+import * as EnvironmentServices from "./services/EnvironmentServices.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -139,6 +140,82 @@ it.effect("devices: an SSH host is tested from every selected environment", () =
       ),
     ),
   ),
+);
+
+const twoEnvironments = () =>
+  LayersFixtures.makeTestWith(
+    {
+      environments: [
+        LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+        environment("env-studio", "Studio", "connected"),
+      ],
+    },
+    SettingsAgentsApiFixtures.makeMemory(),
+  );
+
+const hostsOn = (environmentId: EnvironmentId) =>
+  EnvironmentServices.inEnvironment(environmentId)(
+    Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) => api.deviceHosts),
+  );
+
+it.effect("devices: a host saved with several environments selected reaches each, as one row", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("devices");
+    yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Machine over SSH" }));
+    yield* play.type(HtmlLocator.label("Name"), "Mac mini");
+    yield* play.type(HtmlLocator.label("SSH target"), "me@mac-mini");
+    yield* play.click(saveHost);
+
+    const local = yield* hostsOn(memoryEnvironmentId);
+    const studio = yield* hostsOn(EnvironmentId.make("env-studio"));
+    assert.deepStrictEqual(
+      [local.ssh.map((host) => host.target), studio.ssh.map((host) => host.target)],
+      [["me@mac-mini"], ["me@mac-mini"]],
+    );
+    yield* play.expect(Locator.text("me@mac-mini")).toHaveCount(1);
+    yield* play
+      .expect(Locator.text("Simulators and emulators installed on each environment's own machine."))
+      .toExist();
+  }).pipe(Effect.provide(twoEnvironments())),
+);
+
+it.effect("devices: a platform icon breaks down where it stands on each environment", () =>
+  Effect.gen(function* () {
+    for (const environmentId of [memoryEnvironmentId, EnvironmentId.make("env-studio")])
+      yield* EnvironmentServices.inEnvironment(environmentId)(
+        Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+          api.configureDevices({ enabled: true }),
+        ),
+      );
+    const play = yield* mount("devices");
+    const ios = HtmlLocator.role("button", { name: "Local simulators: iOS available" });
+    yield* play.expect(ios).toExist();
+    yield* play.click(ios);
+    yield* play.expect(Locator.text("iOS available")).toExist();
+    yield* play.expect(Locator.text("Local")).toExist();
+    yield* play.expect(Locator.text("Studio")).toExist();
+    yield* play.expect(Locator.text("Available", { exact: true })).toHaveCount(2);
+  }).pipe(Effect.provide(twoEnvironments())),
+);
+
+it.effect("devices: a Simlock host has one agent token per selected environment", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("devices");
+    yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool (alpha)" }));
+    yield* play.expect(Locator.text("Agent token · Local")).toExist();
+    yield* play.expect(Locator.text("Agent token · Studio")).toExist();
+    yield* play.type(HtmlLocator.label("Agent token · Studio"), "fake-token-123");
+    yield* play.click(saveHost);
+
+    const local = yield* hostsOn(memoryEnvironmentId);
+    const studio = yield* hostsOn(EnvironmentId.make("env-studio"));
+    assert.deepStrictEqual(
+      [local.simlock.map((host) => host.agentToken), studio.simlock.map((host) => host.agentToken)],
+      [[""], ["fake-token-123"]],
+    );
+  }).pipe(Effect.provide(twoEnvironments())),
 );
 
 it.effect("devices: the Expo editor checks the account as it opens", () =>
