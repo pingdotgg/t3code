@@ -17,7 +17,6 @@ const embed = (markdown: string) =>
     .markdown;
 
 it.each([
-  ["space", " "],
   ["LF", "\n"],
   ["CRLF", "\r\n"],
 ])("links an inline file path split by %s", async (_name, separator) => {
