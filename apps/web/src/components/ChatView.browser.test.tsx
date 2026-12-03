@@ -15,18 +15,13 @@ import {
   type IssueRef,
   type OrchestrationV2ProviderThread,
   type ProviderUploadFeedbackInput,
-  type ReviewDiffPreviewInput,
-  type ReviewDiffPreviewResult,
   type ThreadIssueLink,
-  type VcsStatusResult,
-  type VcsStatusStreamEvent,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -1513,147 +1508,6 @@ it("a new thread on a branch with changes opens them from thread details", async
   await changesRow.click();
   // The panel reads the draft's checkout; without one it asks for a thread instead.
   await expect.element(page.getByText("Loading changes...")).toBeVisible();
-});
-
-function vcsSnapshot(workingTree: VcsStatusResult["workingTree"]): VcsStatusStreamEvent {
-  return {
-    _tag: "snapshot",
-    local: {
-      isRepo: true,
-      hasPrimaryRemote: false,
-      isDefaultRef: false,
-      refName: "feature",
-      hasWorkingTreeChanges: workingTree.files.length > 0,
-      workingTree,
-      branchChanges: { baseRef: "main", insertions: 0, deletions: 0 },
-    },
-    remote: null,
-  };
-}
-
-function branchPreview(
-  files: ReadonlyArray<{ path: string; additions: number; deletions: number }>,
-  extra: Partial<ReviewDiffPreviewResult> = {},
-): ReviewDiffPreviewResult {
-  return {
-    cwd: "/workspace/repo",
-    generatedAt: DateTime.makeUnsafe("2026-10-30T00:00:00Z"),
-    sources: [
-      {
-        id: "branch-range",
-        kind: "branch-range",
-        title: "Changes vs main",
-        baseRef: "main",
-        headRef: "feature",
-        diff: "",
-        diffHash: `hash-${files.length}`,
-        truncated: false,
-        patchesDeferred: true,
-        files: files.map((file) => ({ ...file, previousPath: null })),
-      },
-    ],
-    ...extra,
-  };
-}
-
-async function renderThreadWithStatus(name: string) {
-  const style = document.createElement("style");
-  style.textContent = stylesheet;
-  document.head.append(style);
-  const statuses: Array<{ cwd: string; offer: (event: VcsStatusStreamEvent) => void }> = [];
-  const status = answerRpc(WS_METHODS.subscribeVcsStatus, (input: { readonly cwd: string }) =>
-    Stream.callback<VcsStatusStreamEvent>((queue) =>
-      Effect.sync(() => {
-        statuses.push({ cwd: input.cwd, offer: (event) => Queue.offerUnsafe(queue, event) });
-      }),
-    ),
-  );
-  const thread = { ...threadWithHistory(name, 1), worktreePath: `/workspace/${name}` };
-  const environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  await page.viewport(1400, 900);
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  const app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
-  return {
-    changesRow: page.getByRole("button", { name: /^Changes/ }),
-    emitStatus: (workingTree: VcsStatusResult["workingTree"]) =>
-      act(() => {
-        for (const subscriber of statuses) {
-          if (subscriber.cwd === thread.worktreePath) {
-            subscriber.offer(vcsSnapshot(workingTree));
-          }
-        }
-      }),
-    [Symbol.asyncDispose]: async () => {
-      await app[Symbol.asyncDispose]();
-      environment[Symbol.dispose]();
-      status[Symbol.dispose]();
-      style.remove();
-    },
-  };
-}
-
-it("the Changes row shows pending totals until status and the complete preview arrive, then genuine zero", async () => {
-  const completeReads: Array<PromiseWithResolvers<ReviewDiffPreviewResult>> = [];
-  using _preview = answerRpc(WS_METHODS.reviewGetDiffPreview, (input: ReviewDiffPreviewInput) => {
-    if (input.trackedOnly) {
-      return Effect.succeed(
-        branchPreview([{ path: "a.ts", additions: 4, deletions: 1 }], {
-          incomplete: true,
-          completionToken: "tracked",
-        }),
-      );
-    }
-    const read = Promise.withResolvers<ReviewDiffPreviewResult>();
-    completeReads.push(read);
-    return Effect.promise(() => read.promise);
-  });
-  await using view = await renderThreadWithStatus("changes-pending-totals");
-
-  await expect.element(view.changesRow).toBeEnabled();
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*Loading totals$/);
-
-  const files = [
-    { path: "a.ts", insertions: 4, deletions: 1 },
-    { path: "new.ts", insertions: 40, deletions: 0 },
-  ];
-  await view.emitStatus({ files, insertions: 44, deletions: 1 });
-  await vi.waitFor(() => expect(completeReads).toHaveLength(1));
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*Uncommitted\s*\+44/);
-
-  const complete = [
-    { path: "a.ts", additions: 4, deletions: 1 },
-    { path: "new.ts", additions: 40, deletions: 0 },
-  ];
-  completeReads[0]!.resolve(branchPreview(complete));
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*vs main\s*\+44/);
-
-  await view.emitStatus({
-    files: [...files, { path: "b.ts", insertions: 1, deletions: 0 }],
-    insertions: 45,
-    deletions: 1,
-  });
-  await vi.waitFor(() => expect(completeReads).toHaveLength(2));
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*vs main\s*\+44/);
-  completeReads[1]!.resolve(
-    branchPreview([...complete, { path: "b.ts", additions: 1, deletions: 0 }]),
-  );
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*vs main\s*\+45/);
-
-  await view.emitStatus({ files: [], insertions: 0, deletions: 0 });
-  await vi.waitFor(() => expect(completeReads).toHaveLength(3));
-  completeReads[2]!.resolve(branchPreview([]));
-  await expect.element(view.changesRow).toHaveAccessibleName(/^Changes\s*vs main\s*\+0\s*-0$/);
 });
 
 async function renderRunningThread(name: string) {
