@@ -544,6 +544,11 @@ export default defineConfig({
         rules: { "t3code/max-settings-description-length": "error" },
       },
       {
+        files: ["apps/web/src/**", "apps/mobile/src/**"],
+        excludeFiles: ["**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}"],
+        rules: { "t3code/no-raw-command-failure-string": "error" },
+      },
+      {
         files: ["apps/*/src/**", "packages/*/src/**"],
         excludeFiles: [
           "**/*.{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
