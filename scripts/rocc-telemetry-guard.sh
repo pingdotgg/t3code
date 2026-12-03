@@ -67,7 +67,11 @@ fi
 
 # Third-party analytics and error-reporting SDKs, as dependencies in any package.json or the lockfile.
 SDK_PATTERN='["'"'"'/ ](@sentry/|posthog|@segment/|mixpanel|@amplitude/|@datadog/|statsig|@vercel/analytics|@axiomhq/|expo-insights)'
-hits=$(git grep -nIE -e "$SDK_PATTERN" -- '*package.json' pnpm-lock.yaml ":(exclude).repos" || true)
+# @vercel/analytics reaches the lockfile only as a transitive dependency of the Astro Vercel adapter
+# that the docs/marketing sites build with; none of the shipped apps (server, web, desktop, mobile)
+# depend on it. A direct dependency still shows up in a package.json hit.
+hits=$(git grep -nIE -e "$SDK_PATTERN" -- '*package.json' pnpm-lock.yaml ":(exclude).repos" |
+  grep -vE '^pnpm-lock\.yaml:[0-9]+:.*@vercel/analytics' || true)
 if [ -n "$hits" ]; then
   echo "rocc-telemetry-guard: analytics SDK dependency found:"
   echo "$hits" | sed 's/^/  /'
