@@ -35,6 +35,8 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   Find: {},
   /** Something for the right panel, which opens for it. */
   Panel: { ask: PanelAsk },
+  /** Open the terminal drawer on this terminal. */
+  RevealTerminal: { terminalId: Schema.String },
 });
 export type ThreadAsk = typeof ThreadAsk.Type;
 

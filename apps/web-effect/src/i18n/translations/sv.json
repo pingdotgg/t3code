@@ -11922,17 +11922,25 @@
   "6d4144ae7ecddb21": "Layout · dra objekt för att flytta dem",
   "b8afd8b6fbb88448": "En tråds status, till exempel Arbetar eller Klar, visas i stället för tiden. Om tiden är dold stannar statusen i slutet av översta raden.",
   "1b4b3c2b893c6b57": "Släpp ett objekt här för att dölja det.",
-  "cb332e8a6e430232": ["Flytta ", ["item"]],
   "05e863575aab8e19": "mellanrum",
+  "cb332e8a6e430232": ["Flytta ", ["item"]],
   "e829707b333ba513": ["Visa ", ["item"], " som"],
   "3d34e58fcc4397f3": "Radhöjd",
   "52d8225fa570dd7e": "Samma höjd",
   "51b6768e2444e508": "Anpassa efter varje tråd",
   "671bbeb40c37e051": "Lägg till dynamiska arbetsflöden i mobilappen",
-  "d55514f06c3526dd": "Byt namn på inställningsavsnitten",
+  "2e109cbe2e177777": "Snabb fråga om sidofältet",
   "a8c4fb20a2f35c12": "Fixa den instabila deploy-kontrollen",
+  "d55514f06c3526dd": "Byt namn på inställningsavsnitten",
   "5a71c832489d5820": "Snabba upp byggcachen",
+  "b069ded57ef01684": "Granska introduktionstexterna",
+  "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
+  "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "a7b09e936dbf1853": "Förhandsvisningens bredd",
   "8d4e9fe160369a13": "Studio-Mac",
+  "5ad5aa4104cfe16f": "Flera miljöer",
+  "0d53796ea75b937d": "En miljö",
+  "a5a2854d7f3271de": "Slumpa",
   "922ad738dc8c3f75": "Fånga ett fönster och bifoga det till ditt aktuella utkast.",
   "25e426ab34432e18": "Aktivera ögonblicksbilder",
   "f4e96c8d0d637a89": "Växla synlighet för versionshanteringskonton",
@@ -12510,6 +12518,7 @@
   "edb38fdc9f7c97fa": "Ej skickat utkast",
   "ab5f392a477e78d2": "Kasta utkast",
   "35e3215e8ad8e268": ["Ärende ", ["key"], ": ", ["title"]],
+  "231c9f85d96ddef0": ["Ärende ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -12517,6 +12526,16 @@
       {
         "one": [["count"], " länkat ärende"],
         "other": [["count"], " länkade ärenden"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminalprocess körs. Öppna terminalen"],
+        "other": [["count"], " terminalprocesser körs. Öppna terminalen"]
       }
     ]
   ],

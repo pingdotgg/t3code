@@ -354,7 +354,7 @@ export const SidebarHostPressureWarning = Html.component({
                 ),
               Popover.Content(h, popover, {
                 padding: "none",
-                popupClass: "w-80 max-w-[calc(100vw-2rem)] px-3 py-2",
+                popupClass: "w-max max-w-[calc(100vw-2rem)] px-3 py-2",
                 children: [
                   only === null
                     ? machinesDetails(h, m, popover, strained, rows)

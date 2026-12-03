@@ -470,6 +470,11 @@ export function AppView(
                 });
               case "RequestedShowLinkedItems":
                 return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+              case "RequestedRevealTerminal":
+                return AppMessage.RequestedRevealThreadTerminal({
+                  thread: event.thread,
+                  terminalId: event.terminalId,
+                });
             }
           },
         }),

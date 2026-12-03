@@ -1372,6 +1372,9 @@ function AppearanceSettingsView(h: CoreFormH, context: CoreFormContext) {
             environmentLabel: context.props.serverSummary?.environmentLabel ?? null,
             driver: context.props.serverSummary?.providers[0]?.driver ?? null,
             dark: context.props.theme === "dark",
+            // apps/web starts the preview on several machines when the sidebar shows several.
+            spansEnvironments:
+              new Set(context.props.projects.map((project) => project.environmentId)).size > 1,
           },
           onEmit: { SavedLayout: ({ layout }) => setClient({ sidebarRowLayout: layout }) },
         }),

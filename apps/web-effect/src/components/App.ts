@@ -697,6 +697,19 @@ export const AppNoDeps = Html.component({
           Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop),
         );
       },
+      // apps/web's ThreadTerminalStatusButton: the thread opens with that terminal showing.
+      RequestedRevealThreadTerminal: ($, { thread, terminalId }) =>
+        $.evolve({
+          commandPaletteOpen: false,
+          lastActiveThread: thread,
+          ...ask(
+            $.model,
+            PageAsk.Thread({
+              threadKey: scopedThreadKey(thread),
+              ask: ThreadAsk.RevealTerminal({ terminalId }),
+            }),
+          ),
+        }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       // apps/web SidebarThreadRow's badge: the thread opens with its pull request beside it.
       RequestedOpenPullRequestInThread: ($, { thread, url }) => {
         const inApp = Option.match(AsyncResult.value($.queries.clientSettings), {

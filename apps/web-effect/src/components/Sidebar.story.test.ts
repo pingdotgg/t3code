@@ -84,6 +84,14 @@ const story = () =>
     .keepPending("config");
 
 describe("Sidebar", () => {
+  it("opens the thread on its running terminal from the row's terminal badge", () => {
+    story()
+      .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))
+      .emitted(
+        SidebarEvents.RequestedRevealTerminal({ thread: second!.ref, terminalId: "term-2" }),
+      );
+  });
+
   it("settles the open thread, opens the next one and undoes it", () => {
     const s = story().send(SidebarMessage.PressedSettleThread({ thread: first!.ref }));
     s.emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }));

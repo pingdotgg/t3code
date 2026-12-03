@@ -60,6 +60,8 @@ import {
   SidebarHostPressureWarning,
 } from "./sidebar/SidebarHostPressureWarning.ts";
 import { hostPressureOf, threadHostPressureNote } from "./sidebar/hostPressure.ts";
+import { environmentRunningTerminals } from "./sidebar/sidebarTerminals.ts";
+import { issueLinkKey, linkedIssueStates, linksToWatch } from "./sidebar/sidebarIssueStates.ts";
 import { isElectron } from "../lib/desktop.ts";
 import { nativeSidebarMenu, ShowNativeSidebarMenu } from "./sidebar/sidebarNativeMenu.ts";
 import { FolderDropOverlay } from "./desktop/drag/FolderDropOverlay.ts";
@@ -554,6 +556,8 @@ export const SidebarNoDeps = SidebarDef.make({
       readOnlyEnvironments: [],
       workspaceMoveEnvironments: [],
       hostPressures: [],
+      runningTerminals: {},
+      issueStates: {},
       drafts: [],
       previewThread: null,
       badgeHovered: false,
@@ -777,6 +781,13 @@ export const SidebarNoDeps = SidebarDef.make({
           : SidebarEvents.SelectedThread({ thread }),
       );
     },
+    PressedTerminalBadge: ($, { thread, terminalId }) =>
+      $.evolve({ previewThread: null }).emit(
+        SidebarEvents.RequestedRevealTerminal({ thread, terminalId }),
+      ),
+    ChangedRunningTerminals: ($, { terminals }) => $.evolve({ runningTerminals: terminals }),
+    FoundIssueStates: ($, { states }) =>
+      $.evolve({ issueStates: (known) => ({ ...known, ...states }) }),
     PressedLinkedItemsBadge: ($, { thread }) =>
       $.evolve({ previewThread: null }).emit(SidebarEvents.RequestedShowLinkedItems({ thread })),
     HoveredLinkBadge: ($, { hovered }) =>
@@ -908,6 +919,7 @@ export const SidebarNoDeps = SidebarDef.make({
       ...props.threads.map((thread) => threadKey(thread.ref)),
       ...props.projects.map((project) => `new:${projectKey(project.ref)}`),
     ];
+    const issueLinks = linksToWatch(props.threads);
     const intentRef = model.intentThread;
     const intent =
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
@@ -951,6 +963,16 @@ export const SidebarNoDeps = SidebarDef.make({
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
+      Subscription.make(
+        "runningTerminals",
+        environmentRunningTerminals.pipe(
+          Stream.map((terminals) => SidebarMessage.ChangedRunningTerminals({ terminals })),
+        ),
+      ),
+      issueLinks.length > 0 &&
+        Subscription.make("issueStates", issueLinks.map(issueLinkKey).join("\n"), () =>
+          linkedIssueStates(issueLinks),
+        ),
       Subscription.make(
         "hostPressures",
         environmentHostPressures.pipe(

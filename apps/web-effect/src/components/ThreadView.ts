@@ -1058,6 +1058,7 @@ const ThreadViewBase = Html.component({
         ThreadAsk.match(ask, {
           Find: () => openFind($, threadFindEnabled($.queries.config)),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
+          RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
       RevealedCitation: ($, { nonce }) =>
@@ -1391,12 +1392,8 @@ const ThreadViewBase = Html.component({
         $.evolve({ actionError: null }).run(
           RetryWorkspacePreparation.make({ threadId: $.props.threadId, runId }),
         ),
-      RequestedOpenSetupTerminal: ($, { terminalId }) => {
-        const revealed = $.evolve({ revealTerminalId: terminalId });
-        return $.props.terminalOpen
-          ? revealed
-          : revealed.emit(ThreadViewEvents.RequestedOpenTerminal());
-      },
+      RequestedOpenSetupTerminal: ($, { terminalId }) =>
+        revealTerminal($, terminalId, $.props.terminalOpen),
       RequestedRewind: ($, { checkpointId, scopeId, restoreFiles, text }) =>
         $.evolve({ actionError: null }).run(
           RewindThread.make({
@@ -2636,6 +2633,16 @@ function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: bo
   const seq = step.model.requestSeq + 1;
   const asked = step.evolve({ requestSeq: seq, panelRequest: { seq, ask } });
   return panelOpen ? asked : asked.emit(ThreadViewEvents.RequestedToggleDiffPanel());
+}
+
+/** Shows `terminalId` in the terminal drawer, opening the drawer for it. */
+function revealTerminal<R, L>(
+  step: ThreadViewStep<R, L>,
+  terminalId: string,
+  terminalOpen: boolean,
+) {
+  const revealed = step.evolve({ revealTerminalId: terminalId });
+  return terminalOpen ? revealed : revealed.emit(ThreadViewEvents.RequestedOpenTerminal());
 }
 
 /**

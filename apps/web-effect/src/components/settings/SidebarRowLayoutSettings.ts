@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/thread-row-layout";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
@@ -33,6 +34,8 @@ import {
   GitBranch,
   GripVertical,
   Laptop,
+  Pin,
+  Shuffle,
   SquareDashed,
   Terminal,
   Type,
@@ -44,16 +47,28 @@ import { Button, Dialog, LucideIcon, Menu, RadioGroup, Settings } from "../../ui
 import { Icons } from "../Icons.ts";
 import { CardLines } from "../sidebar/SidebarRows.ts";
 import { PR_BADGE_ICONS } from "../sidebar/sidebarLinkedItems.ts";
-import { shortAge, type SidebarProject, type SidebarThread } from "../sidebar/sidebarLogic.ts";
+import {
+  isUnreadThread,
+  resolveThreadStatus,
+  shortAge,
+  shouldRecede,
+  type SidebarProject,
+  type SidebarThread,
+} from "../sidebar/sidebarLogic.ts";
 import { pullRequestStatePresentation } from "../sidebar/sidebarPullRequestBadge.ts";
+import { SIDEBAR_MAX_WIDTH } from "../sidebar/sidebarSchema.ts";
+import { StoredSidebarWidth, storedWidthOf } from "../sidebar/sidebarStored.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 
 // Port of apps/web's SidebarRowLayoutRow: the "Customize" dialog that arranges what sidebar
-// thread cards show. Native drag and drop moves items; arrow keys on a focused item move it too.
+// thread cards show. A pointer drag moves an item, with a lifted copy under the pointer and a mark
+// at the drop spot; arrow keys on a focused item move it too.
 
 const LINES = ["top", "middle", "bottom", "hidden"] as const;
 const SidebarRowLineSchema = Schema.Literals(LINES);
-const ITEM_DRAG_TYPE = "application/x-t3-sidebar-row-item";
+/** How far the pointer travels before a press on an item becomes a drag, as apps/web's sensor. */
+const DRAG_DISTANCE = 4;
+const PREVIEW_MIN_WIDTH = 13 * 16;
 
 const StoredLayout = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
@@ -64,9 +79,40 @@ export const SidebarRowLayoutProps = Schema.Struct({
   /** The provider driver whose logo the preview shows. */
   driver: Schema.NullOr(Schema.String),
   dark: Schema.Boolean,
+  /** The sidebar's projects come from more than one environment, so the preview starts with several. */
+  spansEnvironments: Schema.optional(Schema.Boolean),
 });
 
 export type SidebarRowLayoutProps = typeof SidebarRowLayoutProps.Type;
+
+/** An element's box in viewport pixels, as `HtmlCommand.measure` reports it. */
+const Box = Schema.Struct({
+  left: Schema.Number,
+  top: Schema.Number,
+  right: Schema.Number,
+  bottom: Schema.Number,
+  width: Schema.Number,
+});
+type Box = typeof Box.Type;
+
+const DropTarget = Schema.Struct({ line: SidebarRowLineSchema, index: Schema.Number });
+type DropTarget = typeof DropTarget.Type;
+
+/**
+ * A press on an item, and the drag it becomes once the pointer travels. Nothing moves while
+ * dragging: the boxes are measured when the drag starts, a mark shows the drop spot, and the
+ * layout changes once on release.
+ */
+const Drag = Schema.Struct({
+  key: Schema.String,
+  origin: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
+  pointer: Schema.Struct({ x: Schema.Number, y: Schema.Number }),
+  active: Schema.Boolean,
+  lines: Schema.Array(Schema.Struct({ line: SidebarRowLineSchema, rect: Box })),
+  items: Schema.Array(Schema.Struct({ key: Schema.String, line: SidebarRowLineSchema, rect: Box })),
+  target: Schema.NullOr(DropTarget),
+});
+type Drag = typeof Drag.Type;
 
 export const SidebarRowLayoutMessage = UiSchema.TaggedEnum({
   PressedCustomize: {},
@@ -75,12 +121,25 @@ export const SidebarRowLayoutMessage = UiSchema.TaggedEnum({
   PressedResetInDialog: {},
   PressedAddSpacer: {},
   PressedChipKey: { key: Schema.String, arrow: Schema.String },
-  StartedDrag: { key: Schema.String },
-  EndedDrag: {},
-  EnteredLine: { line: SidebarRowLineSchema },
-  LeftLine: { line: SidebarRowLineSchema },
-  DroppedOnLine: { line: SidebarRowLineSchema, dragged: Schema.String },
-  DroppedOnChip: { target: Schema.String, dragged: Schema.String, after: Schema.Boolean },
+  PressedChip: { key: Schema.String, x: Schema.Number, y: Schema.Number },
+  MovedPointer: { x: Schema.Number, y: Schema.Number },
+  ReleasedPointer: {},
+  CancelledDrag: {},
+  MeasuredLine: { line: SidebarRowLineSchema, rect: Schema.NullOr(Box) },
+  MeasuredItem: {
+    key: Schema.String,
+    line: SidebarRowLineSchema,
+    rect: Schema.NullOr(Box),
+  },
+  PressedRandomize: {},
+  PickedEnvironments: { several: Schema.Boolean },
+  PressedWidthHandle: { x: Schema.Number },
+  MovedWidthHandle: { x: Schema.Number },
+  ReleasedWidthHandle: {},
+  MeasuredPreviewRoom: { width: Schema.NullOr(Schema.Number) },
+  PressedWidthKey: { delta: Schema.Number },
+  SteppedWidth: { delta: Schema.Number, room: Schema.NullOr(Schema.Number) },
+  ResetWidth: {},
   OpenedFormMenu: { key: Schema.NullOr(Schema.String) },
   PickedForm: { key: Schema.String, form: Schema.String },
   PickedRowHeight: { same: Schema.Boolean },
@@ -96,8 +155,16 @@ const Model = Schema.Struct({
   /** When the dialog opened; the sample threads' ages count from it. */
   openedAt: Schema.Number,
   formMenu: Schema.NullOr(Schema.String),
-  dragging: Schema.NullOr(Schema.String),
-  overLine: Schema.NullOr(SidebarRowLineSchema),
+  drag: Schema.NullOr(Drag),
+  /** The sample mix's seed; null shows apps/web's fixed examples. */
+  seed: Schema.NullOr(Schema.Number),
+  /** The environment toggle's pick; null follows whether the sidebar spans environments. */
+  several: Schema.NullOr(Schema.Boolean),
+  /** The preview's width once resized; null follows the sidebar's saved width. */
+  previewWidth: Schema.NullOr(Schema.Number),
+  widthDrag: Schema.NullOr(Schema.Struct({ x: Schema.Number, width: Schema.Number })),
+  /** How wide the preview's box lets the column grow, measured as a resize starts. */
+  previewRoom: Schema.NullOr(Schema.Number),
   announcement: Schema.String,
   /** The item a key moved, focused again where it lands. */
   focusKey: Schema.NullOr(Schema.String),
@@ -106,6 +173,48 @@ const Model = Schema.Struct({
 type H = Html.H<SidebarRowLayoutMessage>;
 
 const DoneButton = Html.ref("SidebarRowLayoutDone", "button");
+const LaneRef = Html.ref("SidebarRowLayoutLane", "div");
+const ChipRef = Html.ref("SidebarRowLayoutChip", "span");
+const PreviewBox = Html.ref("SidebarRowLayoutPreviewBox", "div");
+
+const boxOf = (rect: Option.Option<Html.Rect>): Box | null =>
+  Option.match(rect, {
+    onNone: () => null,
+    onSome: ({ left, top, right, bottom, width }) => ({ left, top, right, bottom, width }),
+  });
+
+/** The line under the pointer, and how many of its other items sit before the pointer. */
+function dropTargetAt(
+  drag: Drag,
+  tokenId: SidebarRowItemId | undefined,
+  point: { readonly x: number; readonly y: number },
+): DropTarget | null {
+  const lane = drag.lines.find(({ rect }) => point.y >= rect.top - 4 && point.y <= rect.bottom + 4);
+  if (!lane) return null;
+  if (lane.line === "hidden" && tokenId === "title") return null;
+  const index = drag.items.filter(
+    (item) =>
+      item.line === lane.line &&
+      item.key !== drag.key &&
+      (item.rect.bottom < point.y ||
+        (item.rect.top <= point.y && item.rect.left + item.rect.width / 2 < point.x)),
+  ).length;
+  return { line: lane.line, index };
+}
+
+// Mulberry32: one seed gives one mix, so a render keeps the threads it drew.
+function seededRandom(seed: number) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const clampPreviewWidth = (width: number, room: number | null) =>
+  Math.max(PREVIEW_MIN_WIDTH, Math.round(Math.min(width, room ?? SIDEBAR_MAX_WIDTH * 2)));
 
 // A moved item mounts again in its new place, so it takes focus back as it mounts.
 export const FocusOnMount = Mount.make("SidebarRowLayoutFocus", { args: {} }, (node: HTMLElement) =>
@@ -161,23 +270,27 @@ export const SidebarRowLayoutSettings = Html.component({
   model: Model,
   message: SidebarRowLayoutMessage,
   events: SidebarRowLayoutEvents,
-  reads: { i18n: I18n },
-  restore: (model) => ({ ...model, dragging: null, overLine: null, formMenu: null }),
+  reads: { i18n: I18n, storedWidth: StoredSidebarWidth },
+  restore: (model) => ({ ...model, drag: null, widthDrag: null, formMenu: null }),
 }).make({
   init: ($) =>
     $.set({
       open: false,
       openedAt: 0,
       formMenu: null,
-      dragging: null,
-      overLine: null,
+      drag: null,
+      seed: null,
+      several: null,
+      previewWidth: null,
+      widthDrag: null,
+      previewRoom: null,
       announcement: "",
       focusKey: null,
     }),
   update: {
     PressedCustomize: ($) =>
       $.evolve({ open: true, openedAt: Date.now(), announcement: "", focusKey: null }),
-    PressedDone: ($) => $.evolve({ open: false, formMenu: null, dragging: null, overLine: null }),
+    PressedDone: ($) => $.evolve({ open: false, formMenu: null, drag: null, widthDrag: null }),
     PressedReset: ($) => $.emit(save(DEFAULT_SIDEBAR_ROW_LAYOUT)),
     // Reset disables itself, which would drop focus out of the dialog.
     PressedResetInDialog: ($) =>
@@ -221,26 +334,104 @@ export const SidebarRowLayoutSettings = Html.component({
         ),
       }).emit(save(next));
     },
-    StartedDrag: ($, { key }) => $.evolve({ dragging: key, focusKey: null }),
-    EndedDrag: ($) => $.evolve({ dragging: null, overLine: null }),
-    EnteredLine: ($, { line }) => $.evolve({ overLine: line }),
-    LeftLine: ($, { line }) => ($.model.overLine === line ? $.evolve({ overLine: null }) : $),
-    DroppedOnLine: ($, { line, dragged }) => {
+    PressedChip: ($, { key, x, y }) =>
+      $.evolve({
+        focusKey: null,
+        drag: {
+          key,
+          origin: { x, y },
+          pointer: { x, y },
+          active: false,
+          lines: [],
+          items: [],
+          target: null,
+        },
+      }),
+    MovedPointer: ($, { x, y }) => {
+      const drag = $.model.drag;
+      if (drag === null) return $;
+      if (!drag.active) {
+        if (Math.hypot(x - drag.origin.x, y - drag.origin.y) < DRAG_DISTANCE) return $;
+        const layout = resolveSidebarRowLayout($.props.stored);
+        const measures = LINES.flatMap((line) => [
+          HtmlCommand.measure(LaneRef.at(line), (rect) =>
+            SidebarRowLayoutMessage.MeasuredLine({ line, rect: boxOf(rect) }),
+          ),
+          ...layout[line].map((token) =>
+            HtmlCommand.measure(ChipRef.at(token.key), (rect) =>
+              SidebarRowLayoutMessage.MeasuredItem({ key: token.key, line, rect: boxOf(rect) }),
+            ),
+          ),
+        ]);
+        return $.evolve({ drag: { ...drag, active: true, pointer: { x, y } } }).run(...measures);
+      }
       const layout = resolveSidebarRowLayout($.props.stored);
-      const next = moveSidebarRowToken(layout, dragged, line, Number.POSITIVE_INFINITY);
-      return $.evolve({ dragging: null, overLine: null }).emit(save(next));
+      const target = dropTargetAt(drag, findSidebarRowToken(layout, drag.key)?.token.id, { x, y });
+      return $.evolve({ drag: { ...drag, pointer: { x, y }, target } });
     },
-    DroppedOnChip: ($, { target, dragged, after }) => {
-      const done = $.evolve({ dragging: null, overLine: null });
-      if (target === dragged) return done;
+    ReleasedPointer: ($) => {
+      const drag = $.model.drag;
+      const done = $.evolve({ drag: null });
+      if (drag === null || !drag.active || drag.target === null) return done;
       const layout = resolveSidebarRowLayout($.props.stored);
-      const found = findSidebarRowToken(layout, target);
-      if (!found) return done;
-      // The index skips the dragged item, since a move takes it out first.
-      const others = layout[found.line].filter((token) => token.key !== dragged);
-      const index = others.findIndex((token) => token.key === target) + (after ? 1 : 0);
-      return done.emit(save(moveSidebarRowToken(layout, dragged, found.line, index)));
+      return done.emit(
+        save(moveSidebarRowToken(layout, drag.key, drag.target.line, drag.target.index)),
+      );
     },
+    CancelledDrag: ($) => $.evolve({ drag: null }),
+    MeasuredLine: ($, { line, rect }) => {
+      const drag = $.model.drag;
+      if (drag === null || rect === null) return $;
+      return $.evolve({ drag: { ...drag, lines: [...drag.lines, { line, rect }] } });
+    },
+    MeasuredItem: ($, { key, line, rect }) => {
+      const drag = $.model.drag;
+      if (drag === null || rect === null) return $;
+      return $.evolve({ drag: { ...drag, items: [...drag.items, { key, line, rect }] } });
+    },
+    PressedRandomize: ($) => $.evolve({ seed: Math.floor(Math.random() * 2 ** 32) }),
+    PickedEnvironments: ($, { several }) => $.evolve({ several }),
+    PressedWidthHandle: ($, { x }) =>
+      $.evolve({
+        widthDrag: {
+          x,
+          width: $.model.previewWidth ?? storedWidthOf($.reads.storedWidth),
+        },
+      }).run(
+        HtmlCommand.measure(PreviewBox, (rect) =>
+          SidebarRowLayoutMessage.MeasuredPreviewRoom({
+            width: Option.match(rect, { onNone: () => null, onSome: (box) => box.width - 32 }),
+          }),
+        ),
+      ),
+    // The column is centered, so it grows by twice the pointer's travel.
+    MovedWidthHandle: ($, { x }) => {
+      const drag = $.model.widthDrag;
+      if (drag === null) return $;
+      return $.evolve({
+        previewWidth: clampPreviewWidth(drag.width + (x - drag.x) * 2, $.model.previewRoom),
+      });
+    },
+    ReleasedWidthHandle: ($) => $.evolve({ widthDrag: null }),
+    MeasuredPreviewRoom: ($, { width }) => $.evolve({ previewRoom: width }),
+    PressedWidthKey: ($, { delta }) =>
+      $.run(
+        HtmlCommand.measure(PreviewBox, (rect) =>
+          SidebarRowLayoutMessage.SteppedWidth({
+            delta,
+            room: Option.match(rect, { onNone: () => null, onSome: (box) => box.width - 32 }),
+          }),
+        ),
+      ),
+    SteppedWidth: ($, { delta, room }) =>
+      $.evolve({
+        previewRoom: room,
+        previewWidth: clampPreviewWidth(
+          ($.model.previewWidth ?? storedWidthOf($.reads.storedWidth)) + delta,
+          room,
+        ),
+      }),
+    ResetWidth: ($) => $.evolve({ previewWidth: null, widthDrag: null }),
     OpenedFormMenu: ($, { key }) => $.evolve({ formMenu: key }),
     PickedForm: ($, { key, form }) => {
       const layout = resolveSidebarRowLayout($.props.stored);
@@ -280,7 +471,9 @@ export const SidebarRowLayoutSettings = Html.component({
       })
         .class("w-full sm:w-40")
         .children(m(msg("Customize"))),
-      children: model.open ? [EditorDialog(h, m, h.props, model, layout, isDefault)] : [],
+      children: model.open
+        ? [EditorDialog(h, m, h.props, model, layout, isDefault, h.reads.storedWidth)]
+        : [],
     });
   },
 });
@@ -292,7 +485,10 @@ function EditorDialog(
   model: typeof Model.Type,
   layout: SidebarRowLayout,
   isDefault: boolean,
+  storedWidth: number,
 ) {
+  const dragged =
+    model.drag?.active === true ? findSidebarRowToken(layout, model.drag.key)?.token : undefined;
   return Dialog.Root(h, {
     key: "sidebar-row-layout",
     props: { open: true },
@@ -311,7 +507,9 @@ function EditorDialog(
           Dialog.Panel(h).children(
             h.div.class("flex flex-col gap-5").children(
               h.div.attr("aria-live", "polite").class("sr-only").children(model.announcement),
-              h.section.class("flex flex-col gap-2").children(Preview(h, m, props, model, layout)),
+              h.section
+                .class("flex flex-col gap-2")
+                .children(Preview(h, m, props, model, layout, storedWidth)),
               h.section.class("flex flex-col gap-2").children(
                 h.div.class("flex items-center justify-between gap-2").children(
                   h.span
@@ -341,6 +539,9 @@ function EditorDialog(
                 ),
               RowHeightChoice(h, m, layout),
             ),
+            model.drag !== null && dragged !== undefined
+              ? DragOverlay(h, m, model.drag, dragged)
+              : null,
           ),
           Dialog.Footer(h, { variant: "bare" }).children(
             Button(h, {
@@ -357,6 +558,10 @@ function EditorDialog(
   });
 }
 
+const INSERTION_MARK =
+  // Negative margins cancel the lane's gap, so the mark does not push items aside.
+  "-mx-[4px] h-5 w-0.5 shrink-0 rounded-full bg-primary";
+
 function Lane(
   h: H,
   m: M,
@@ -366,43 +571,53 @@ function Lane(
 ) {
   const hidden = line === "hidden";
   const tokens = layout[line];
-  const draggedId =
-    model.dragging === null ? undefined : findSidebarRowToken(layout, model.dragging)?.token.id;
+  const drag = model.drag?.active === true ? model.drag : null;
+  const draggedId = drag === null ? undefined : findSidebarRowToken(layout, drag.key)?.token.id;
   const refuses = hidden && draggedId === "title";
+  const insertAt = drag?.target?.line === line ? drag.target.index : null;
   const label = lineLabel(m, line);
-  const lane = h.div
+  // The insertion index skips the dragged item, as a move takes it out first.
+  const mark = () =>
+    h.span
+      .key("insert")
+      .attr("aria-hidden", "true")
+      .attr("data-insertion-mark", "")
+      .class(INSERTION_MARK);
+  // Where the mark goes among the tokens: before the first one whose place among the others is
+  // the insertion index, or after them all.
+  const others = tokens.filter((token) => token.key !== drag?.key);
+  const markBefore = insertAt === null ? undefined : others[insertAt]?.key;
+  const nodes = tokens.flatMap((token, index) => [
+    token.key === markBefore ? mark() : null,
+    Chip(h, m, model, token, line, index),
+  ]);
+  const markAtEnd = insertAt !== null && markBefore === undefined;
+  return h.div
     .key(line)
+    .ref(LaneRef.at(line))
     .attr("data-layout-line", line)
     .attr("role", "group")
     .attr("aria-label", label)
     .class(
       "flex min-h-11 items-center gap-3 rounded-lg px-3 py-1.5",
       hidden ? "border border-dashed border-border" : "bg-muted/50",
-      model.overLine === line && !refuses ? "bg-accent/50 ring-1 ring-ring/50 ring-inset" : "",
+      insertAt !== null ? "bg-accent/50 ring-1 ring-ring/50 ring-inset" : "",
       refuses ? "opacity-50" : "",
     )
     .children(
       h.span.class("w-14 shrink-0 text-xs text-muted-foreground").children(label),
-      h.div.class("flex min-w-0 flex-1 flex-wrap items-center gap-1.5").children(
-        tokens.map((token, index) => Chip(h, m, model, token, line, index)),
-        hidden && tokens.length === 0
-          ? h.span
-              .class("text-xs text-muted-foreground/70")
-              .children(m(msg("Drop an item here to hide it.")))
-          : null,
-      ),
+      h.div
+        .class("flex min-w-0 flex-1 flex-wrap items-center gap-1.5")
+        .children(
+          nodes,
+          markAtEnd ? mark() : null,
+          hidden && tokens.length === 0 && insertAt === null
+            ? h.span
+                .class("text-xs text-muted-foreground/70")
+                .children(m(msg("Drop an item here to hide it.")))
+            : null,
+        ),
     );
-  // The title cannot be hidden, so Hidden stops taking drops while it is dragged.
-  return refuses
-    ? lane
-    : lane
-        .dropTarget({ accepts: [ITEM_DRAG_TYPE], dropEffect: "move" })
-        .on("drop", ({ data }) => {
-          const dragged = data[ITEM_DRAG_TYPE];
-          return dragged ? SidebarRowLayoutMessage.DroppedOnLine({ line, dragged }) : undefined;
-        })
-        .on("dragenter", SidebarRowLayoutMessage.EnteredLine({ line }))
-        .on("dragleave", SidebarRowLayoutMessage.LeftLine({ line }));
 }
 
 const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, Parameters<typeof LucideIcon>[1]> = {
@@ -419,6 +634,71 @@ const ITEM_ICONS: Record<Exclude<SidebarRowItemId, "spacer">, Parameters<typeof 
   time: Clock,
 };
 
+/** A chip names its item; the preview above shows how the sidebar draws it. */
+function ItemChip(
+  h: H,
+  m: M,
+  token: SidebarRowToken,
+  options: { readonly lifted?: boolean; readonly joined?: boolean } = {},
+) {
+  if (token.id === "spacer") {
+    return h.span
+      .class(
+        "flex h-7 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/35 text-xs text-muted-foreground/60",
+        options.lifted ? "bg-background shadow-md" : "",
+      )
+      .children(m(msg({ context: "flexible empty space in a layout" })`space`));
+  }
+  return h.span
+    .class(
+      "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md border border-border bg-background ps-1 pe-2 text-xs",
+      options.lifted ? "shadow-md" : "",
+      options.joined ? "h-6 border-0 bg-transparent pe-0.5" : "",
+    )
+    .children(
+      LucideIcon(h, GripVertical, { size: 12 }).attr(
+        "class",
+        "size-3 shrink-0 text-muted-foreground/50",
+      ),
+      h.span
+        .class("flex min-w-0 items-center gap-1.5")
+        .children(
+          LucideIcon(h, ITEM_ICONS[token.id], { size: 14 }).attr(
+            "class",
+            "size-3.5 shrink-0 text-muted-foreground",
+          ),
+          h.span.class("min-w-0 truncate").children(itemLabel(m, token.id)),
+          token.form
+            ? h.span.class("shrink-0 text-muted-foreground/70").children(formLabel(m, token.form))
+            : null,
+        ),
+      options.lifted && token.form
+        ? Icons.chevronDown(h, 14).attr("class", "size-3.5 shrink-0 text-muted-foreground")
+        : null,
+    );
+}
+
+/**
+ * The lifted copy of the dragged item. In the top layer, so the dialog's transform cannot offset
+ * it and nothing clips it; it lets the pointer through.
+ */
+function DragOverlay(h: H, m: M, drag: Drag, token: SidebarRowToken) {
+  const start = drag.items.find((item) => item.key === drag.key)?.rect;
+  const left = (start?.left ?? drag.origin.x - 8) + drag.pointer.x - drag.origin.x;
+  const top = (start?.top ?? drag.origin.y - 14) + drag.pointer.y - drag.origin.y;
+  return h.div
+    .key("drag-overlay")
+    .popover("manual", true)
+    .attr("aria-hidden", "true")
+    .attr("data-layout-overlay", "")
+    .class(
+      "pointer-events-none fixed inset-auto m-0 overflow-visible border-0 bg-transparent p-0",
+      token.id === "spacer" ? "w-24" : "",
+    )
+    .style({ left: `${left}px`, top: `${top}px` })
+    .children(ItemChip(h, m, token, { lifted: true }));
+}
+
 function Chip(
   h: H,
   m: M,
@@ -428,87 +708,57 @@ function Chip(
   index: number,
 ) {
   const name = itemLabel(m, token.id);
-  const forms = sidebarRowItemForms(token.id);
   const spacer = token.id === "spacer";
-  const dragging = model.dragging === token.key;
+  const drag = model.drag;
+  const pressed = drag?.key === token.key;
+  const dragging = pressed && drag.active;
   // Keyed by place, so an item a key moved mounts again and FocusOnMount can refocus it.
   const handle = h.span
+    .ref(ChipRef.at(token.key))
     .attr("role", "button")
     .attr("tabindex", "0")
     .attr("aria-label", m(msg`Move ${{ item: name }}`))
     .attr("data-layout-key", token.key)
+    .attr("data-layout-item-line", line)
     .class(
-      "cursor-grab rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+      "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
       spacer ? "flex w-full" : "",
+      dragging && token.form === null ? "opacity-40" : "",
     )
     .on(
       "keydown",
       ({ key }) =>
-        key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown"
-          ? SidebarRowLayoutMessage.PressedChipKey({ key: token.key, arrow: key })
-          : undefined,
+        key === "Escape"
+          ? dragging
+            ? SidebarRowLayoutMessage.CancelledDrag()
+            : undefined
+          : key === "ArrowLeft" || key === "ArrowRight" || key === "ArrowUp" || key === "ArrowDown"
+            ? SidebarRowLayoutMessage.PressedChipKey({ key: token.key, arrow: key })
+            : undefined,
       { preventDefault: true },
     )
-    .children(
-      spacer
-        ? h.span
-            .class(
-              "flex h-7 w-full items-center justify-center rounded-md border border-dashed border-muted-foreground/35 text-xs text-muted-foreground/60",
-            )
-            .children(m(msg({ context: "flexible empty space in a layout" })`space`))
-        : h.span
-            .class(
-              "inline-flex h-7 max-w-56 items-center gap-1.5 rounded-md ps-1 pe-2 text-xs",
-              forms.length > 0 ? "h-6 pe-0.5" : "border border-border bg-background",
-            )
-            .children(
-              LucideIcon(h, GripVertical, { size: 12 }).attr(
-                "class",
-                "size-3 shrink-0 text-muted-foreground/50",
-              ),
-              h.span
-                .class("flex min-w-0 items-center gap-1.5")
-                .children(
-                  LucideIcon(h, ITEM_ICONS[token.id], { size: 14 }).attr(
-                    "class",
-                    "size-3.5 shrink-0 text-muted-foreground",
-                  ),
-                  h.span.class("min-w-0 truncate").children(name),
-                  token.form
-                    ? h.span
-                        .class("shrink-0 text-muted-foreground/70")
-                        .children(formLabel(m, token.form))
-                    : null,
-                ),
-            ),
-    );
+    .on(
+      "pointerdown",
+      ({ button, x, y }) =>
+        button === 0 ? SidebarRowLayoutMessage.PressedChip({ key: token.key, x, y }) : undefined,
+      { capturePointer: true },
+    )
+    .on("pointermove", ({ x, y }) =>
+      pressed ? SidebarRowLayoutMessage.MovedPointer({ x, y }) : undefined,
+    )
+    .on("pointerup", () => (pressed ? SidebarRowLayoutMessage.ReleasedPointer() : undefined))
+    .on("pointercancel", () => (pressed ? SidebarRowLayoutMessage.CancelledDrag() : undefined))
+    .children(ItemChip(h, m, token, { joined: token.form !== null }));
   const focused = model.focusKey === token.key ? handle.onMount(FocusOnMount({})) : handle;
   return h.span
     .key(`${token.key}:${line}:${index}`)
-    .attr("data-layout-item-line", line)
     .class(
       spacer ? "flex min-w-16 flex-1" : "inline-flex",
-      forms.length > 0 && token.form !== null
+      token.form !== null
         ? "h-7 items-center rounded-md border border-border bg-background pe-0.5"
         : "",
-      dragging ? "opacity-40" : "",
+      dragging && token.form !== null ? "opacity-40" : "",
     )
-    .draggable({ [ITEM_DRAG_TYPE]: token.key }, { effectAllowed: "move" })
-    .on("dragstart", () => SidebarRowLayoutMessage.StartedDrag({ key: token.key }))
-    .on("dragend", () => SidebarRowLayoutMessage.EndedDrag())
-    .dropTarget({ accepts: [ITEM_DRAG_TYPE], dropEffect: "move" })
-    .on("drop", ({ data, x, width }) => {
-      const dragged = data[ITEM_DRAG_TYPE];
-      return dragged
-        ? SidebarRowLayoutMessage.DroppedOnChip({
-            target: token.key,
-            dragged,
-            after: x >= width / 2,
-          })
-        : undefined;
-    })
-    .on("dragenter", SidebarRowLayoutMessage.EnteredLine({ line }))
-    .on("dragleave", SidebarRowLayoutMessage.LeftLine({ line }))
     .children(focused, token.form !== null ? FormMenu(h, m, model, token, name) : null);
 }
 
@@ -636,7 +886,7 @@ function RowHeightChoice(h: H, m: M, layout: SidebarRowLayout) {
   );
 }
 
-// Sample threads for the preview, a few of apps/web's fixed examples.
+// The preview's sample threads: apps/web's sidebarRowPreviewThreads, as shell rows.
 
 const SAMPLE_ENVIRONMENT = EnvironmentId.make("sidebar-row-preview");
 
@@ -657,9 +907,20 @@ const SAMPLE_PROJECTS = [
   sampleProject("preview-project-site", "website", "WS", "emerald"),
 ] as const;
 
+/** The states a sample thread can be in; each maps to the status the sidebar row derives. */
+type SampleStatus =
+  | "working"
+  | "waiting"
+  | "input"
+  | "approval"
+  | "failed"
+  | "done"
+  | "woke"
+  | "idle";
+
 interface SampleSpec {
-  readonly title: Marked;
-  readonly status: "working" | "input" | "done" | "waiting";
+  readonly title: number;
+  readonly status: SampleStatus;
   readonly project: 0 | 1;
   readonly branch: string | null;
   readonly pullRequest: {
@@ -669,27 +930,53 @@ interface SampleSpec {
   } | null;
   readonly issues: number;
   readonly minutesAgo: number;
+  /** Which machine the sample runs on, when the preview shows several. */
   readonly remote: boolean;
+  /** Running subagents; a thread waiting on them reads as Waiting, as in the sidebar. */
   readonly subagents: number;
+  readonly pinned?: boolean;
 }
 
-const SAMPLES: ReadonlyArray<SampleSpec> = [
+const TITLES: ReadonlyArray<Marked> = [
+  msg("Add dynamic workflows to mobile"),
+  msg("Quick question about the sidebar"),
+  msg({ context: "sample thread title" })`Fix the flaky deploy check`,
+  msg({ context: "sample thread title" })`Rename the settings sections`,
+  msg({ context: "sample thread title" })`Speed up the build cache`,
+  msg({ context: "sample thread title" })`Review the onboarding copy`,
+  msg({ context: "sample thread title" })`Upgrade the editor to the new API`,
+  msg({
+    context: "sample thread title, deliberately long",
+  })`Find out why the sidebar jumps when the window is resized in split view`,
+];
+
+const BRANCHES = [
+  "t3/mobile-workflows",
+  "fix/deploy-check",
+  "feature/settings-rename",
+  "perf/build-cache",
+  "fix/sidebar-jumps-when-the-window-is-resized-in-split-view",
+] as const;
+
+/** A fixed set covering every status, so the first look at the preview shows each one. */
+const EXAMPLES: ReadonlyArray<SampleSpec> = [
   {
-    title: msg("Add dynamic workflows to mobile"),
+    title: 0,
     status: "working",
     project: 0,
-    branch: "t3/mobile-workflows",
+    branch: BRANCHES[0],
     pullRequest: { number: 18642, state: "open", draft: false },
     issues: 2,
     minutesAgo: 4,
     remote: false,
     subagents: 0,
+    pinned: true,
   },
   {
-    title: msg({ context: "sample thread title" })`Rename the settings sections`,
+    title: 3,
     status: "input",
     project: 1,
-    branch: "feature/settings-rename",
+    branch: BRANCHES[2],
     pullRequest: null,
     issues: 0,
     minutesAgo: 12,
@@ -697,10 +984,10 @@ const SAMPLES: ReadonlyArray<SampleSpec> = [
     subagents: 0,
   },
   {
-    title: msg({ context: "sample thread title" })`Fix the flaky deploy check`,
+    title: 2,
     status: "done",
     project: 0,
-    branch: "fix/deploy-check",
+    branch: BRANCHES[1],
     pullRequest: { number: 18630, state: "merged", draft: false },
     issues: 1,
     minutesAgo: 35,
@@ -708,17 +995,105 @@ const SAMPLES: ReadonlyArray<SampleSpec> = [
     subagents: 0,
   },
   {
-    title: msg({ context: "sample thread title" })`Speed up the build cache`,
+    title: 6,
+    status: "approval",
+    project: 1,
+    branch: BRANCHES[3],
+    pullRequest: { number: 18660, state: "open", draft: true },
+    issues: 0,
+    minutesAgo: 50,
+    remote: true,
+    subagents: 0,
+  },
+  {
+    title: 5,
+    status: "woke",
+    project: 1,
+    branch: null,
+    pullRequest: null,
+    issues: 0,
+    minutesAgo: 180,
+    remote: false,
+    subagents: 0,
+  },
+  {
+    title: 4,
     status: "waiting",
     project: 0,
-    branch: "perf/build-cache",
+    branch: BRANCHES[3],
     pullRequest: null,
     issues: 3,
     minutesAgo: 9,
     remote: true,
     subagents: 2,
   },
+  {
+    title: 7,
+    status: "failed",
+    project: 0,
+    branch: BRANCHES[4],
+    pullRequest: { number: 18501, state: "closed", draft: false },
+    issues: 0,
+    minutesAgo: 300,
+    remote: false,
+    subagents: 0,
+  },
+  {
+    title: 1,
+    status: "idle",
+    project: 0,
+    branch: null,
+    pullRequest: null,
+    issues: 0,
+    minutesAgo: 2880,
+    remote: false,
+    subagents: 0,
+  },
 ];
+
+const STATUSES: ReadonlyArray<SampleStatus> = [
+  "working",
+  "waiting",
+  "input",
+  "approval",
+  "failed",
+  "done",
+  "woke",
+  "idle",
+  "idle",
+];
+
+/** A new mix of sample threads, for checking a layout against threads it was not tuned for. */
+function randomSpecs(random: () => number): ReadonlyArray<SampleSpec> {
+  const pick = <T>(values: ReadonlyArray<T>) => values[Math.floor(random() * values.length)]!;
+  // Each title once, in a random order.
+  const titles = TITLES.map((_, index) => index).toSorted(() => random() - 0.5);
+  return titles.map((title) => {
+    const status = pick(STATUSES);
+    const running =
+      status === "working" || status === "waiting" || status === "input" || status === "approval";
+    return {
+      title,
+      status,
+      project: random() < 0.6 ? 0 : 1,
+      branch: random() < 0.7 ? pick(BRANCHES) : null,
+      pullRequest:
+        random() < 0.5
+          ? {
+              number: 18000 + Math.floor(random() * 900),
+              state: pick(["open", "open", "merged", "closed"] as const),
+              draft: random() < 0.2,
+            }
+          : null,
+      issues: random() < 0.4 ? 1 + Math.floor(random() * 3) : 0,
+      // A run in progress started minutes ago; anything else may be days old.
+      minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
+      remote: random() < 0.4,
+      subagents: status === "waiting" ? 1 + Math.floor(random() * 3) : 0,
+      pinned: random() < 0.15,
+    };
+  });
+}
 
 const iso = (now: number, minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
 
@@ -726,13 +1101,27 @@ function sampleThread(spec: SampleSpec, index: number, now: number, m: M): Sideb
   const project = SAMPLE_PROJECTS[spec.project];
   const id = ThreadId.make(`preview-thread-${index}`);
   const at = iso(now, spec.minutesAgo);
+  const running =
+    spec.status === "working" ||
+    spec.status === "waiting" ||
+    spec.status === "input" ||
+    spec.status === "approval";
+  // Seen after the run ended, except where the status needs the run to be unseen.
+  const unseen = spec.status === "done" || spec.status === "failed" || spec.status === "woke";
+  const title = TITLES[spec.title];
   return {
     id,
     environmentId: SAMPLE_ENVIRONMENT,
     projectId: project.id,
-    title: m(spec.title) ?? "",
+    title: title === undefined ? "" : (m(title) ?? ""),
     status:
-      spec.status === "waiting" ? "waiting" : spec.status === "done" ? "completed" : "running",
+      spec.status === "waiting"
+        ? "waiting"
+        : running
+          ? "running"
+          : spec.status === "failed"
+            ? "failed"
+            : "completed",
     provider: ProviderInstanceId.make("preview"),
     model: "preview",
     interactionMode: "default",
@@ -740,20 +1129,64 @@ function sampleThread(spec: SampleSpec, index: number, now: number, m: M): Sideb
     branch: spec.branch,
     updatedAt: at,
     latestMessagePreview: null,
-    hasPendingApproval: spec.status === "input",
-    pendingRequestKind: spec.status === "input" ? "user_input" : null,
-    lastError: null,
-    latestRunCompletedAt: spec.status === "done" ? at : null,
-    // Seen before the run ended, so Done reads as unseen.
-    lastVisitedAt: iso(now, spec.minutesAgo + 5),
+    hasPendingApproval: spec.status === "input" || spec.status === "approval",
+    pendingRequestKind:
+      spec.status === "input"
+        ? "user_input"
+        : spec.status === "approval"
+          ? "dynamic_tool_call"
+          : null,
+    lastError: spec.status === "failed" ? "The build cache could not be restored." : null,
+    // Waiting counts from when the agent's own turn ended, while its subagents work on.
+    latestRunCompletedAt: running && spec.status !== "waiting" ? null : at,
+    lastVisitedAt: unseen
+      ? iso(now, spec.minutesAgo + 5)
+      : iso(now, Math.max(0, spec.minutesAgo - 1)),
     latestUserMessageAt: at,
     runningSubagents: spec.subagents,
+    pinned: spec.pinned === true,
     ref: { environmentId: SAMPLE_ENVIRONMENT, threadId: id },
     groupProject: project.ref,
   };
 }
 
 const BADGE = "inline-flex shrink-0 items-center gap-1 rounded-sm text-xs font-normal tabular-nums";
+
+/** apps/web's PreviewWidthHandle: drag the column's edge, step it with arrows, reset on double-click. */
+function PreviewWidthHandle(h: H, m: M, model: typeof Model.Type, width: number) {
+  const resizing = model.widthDrag !== null;
+  return h.div
+    .attr("role", "separator")
+    .attr("aria-orientation", "vertical")
+    .attr("aria-label", m(msg("Preview width")))
+    .attr("aria-valuenow", String(width))
+    .attr("tabindex", "0")
+    .class(
+      "absolute inset-y-0 -end-2 w-3 cursor-col-resize touch-none rounded-sm outline-none after:absolute after:inset-y-2 after:start-1/2 after:w-0.5 after:-translate-x-1/2 after:rounded-full after:bg-border hover:after:bg-primary/60 focus-visible:after:bg-primary",
+    )
+    .on(
+      "pointerdown",
+      ({ button, x }) =>
+        button === 0 ? SidebarRowLayoutMessage.PressedWidthHandle({ x }) : undefined,
+      { capturePointer: true },
+    )
+    .on("pointermove", ({ x }) =>
+      resizing ? SidebarRowLayoutMessage.MovedWidthHandle({ x }) : undefined,
+    )
+    .on("pointerup", () => (resizing ? SidebarRowLayoutMessage.ReleasedWidthHandle() : undefined))
+    .on("pointercancel", () =>
+      resizing ? SidebarRowLayoutMessage.ReleasedWidthHandle() : undefined,
+    )
+    .on("dblclick", () => SidebarRowLayoutMessage.ResetWidth())
+    .on(
+      "keydown",
+      ({ key }) =>
+        key === "ArrowLeft" || key === "ArrowRight"
+          ? SidebarRowLayoutMessage.PressedWidthKey({ delta: key === "ArrowRight" ? 16 : -16 })
+          : undefined,
+      { preventDefault: true },
+    );
+}
 
 /** Sample threads drawn by the sidebar's own card lines, with inert stand-ins for its controls. */
 function Preview(
@@ -762,38 +1195,83 @@ function Preview(
   props: SidebarRowLayoutProps,
   model: typeof Model.Type,
   layout: SidebarRowLayout,
+  storedWidth: number,
 ) {
+  const specs = model.seed === null ? EXAMPLES : randomSpecs(seededRandom(model.seed));
+  // With several machines, some sample threads run on a second one.
+  const showsEnvironments = model.several ?? props.spansEnvironments ?? false;
+  // Starts at the sidebar's own width, so the preview wraps and truncates where the sidebar does.
+  const width = model.previewWidth ?? storedWidthOf(storedWidth);
   const studio = m(msg({ context: "sample computer name" })`Studio Mac`);
   return [
-    h.span.class("text-xs text-muted-foreground").children(m(msg("Preview"))),
     h.div
+      .class("flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground")
+      .children(
+        h.span.children(m(msg("Preview"))),
+        h.span.class("flex flex-wrap items-center gap-1").children(
+          ([false, true] as const).map((several) =>
+            Button(h, {
+              variant: showsEnvironments === several ? "secondary" : "ghost-muted",
+              size: "xs",
+              onPress: SidebarRowLayoutMessage.PickedEnvironments({ several }),
+            })
+              .key(String(several))
+              .attr("aria-pressed", showsEnvironments === several ? "true" : "false")
+              .children(several ? m(msg("Multiple environments")) : m(msg("One environment"))),
+          ),
+          Button(h, {
+            variant: "ghost-muted",
+            size: "xs",
+            onPress: SidebarRowLayoutMessage.PressedRandomize(),
+          }).children(
+            LucideIcon(h, Shuffle, { size: 14 }),
+            m(msg({ context: "make a new random set of sample threads" })`Randomize`),
+          ),
+        ),
+      ),
+    // The whole box scrolls, so the wheel works anywhere over the preview.
+    h.div
+      .ref(PreviewBox)
       .class(
-        "flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/60 px-4 py-3",
+        "flex max-h-96 justify-center overflow-y-auto overscroll-contain rounded-lg border border-border/60 bg-muted/60 px-4 py-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
       )
       .children(
         h.div
           .attr("data-sidebar-row-preview", "")
-          .class("h-fit w-72 max-w-full shrink-0 rounded-md bg-sidebar text-sidebar-foreground")
+          .class("relative h-fit max-w-full shrink-0 rounded-md bg-sidebar text-sidebar-foreground")
+          .style({ width: `${width}px` })
           .children(
             h.ul
               .attr("role", "presentation")
               .class("flex flex-col p-1")
               .children(
-                SAMPLES.map((spec, index) => {
+                specs.map((spec, index) => {
                   const thread = sampleThread(spec, index, model.openedAt, m);
                   const project = SAMPLE_PROJECTS[spec.project];
+                  const woke = spec.status === "woke";
+                  const recede = shouldRecede({
+                    status: resolveThreadStatus(thread),
+                    isUnread: isUnreadThread(thread),
+                    isWoke: woke,
+                    isActive: false,
+                    isSelected: false,
+                  });
                   const pr = spec.pullRequest;
                   const prLook =
                     pr === null
                       ? null
                       : pullRequestStatePresentation({ state: pr.state, isDraft: pr.draft });
                   return h.li
-                    .key(thread.id)
+                    .key(`${thread.id}:${model.seed ?? "examples"}`)
+                    .attr("data-preview-row", String(index))
                     .class("list-none py-0.5")
                     .children(
                       h.div
                         .class(
-                          "group relative w-full select-none overflow-hidden rounded-md bg-transparent text-left text-sidebar-foreground hover:bg-sidebar-row-hover",
+                          "group relative w-full select-none overflow-hidden rounded-md text-left",
+                          recede
+                            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
                         )
                         .children(
                           CardLines(
@@ -804,26 +1282,34 @@ function Preview(
                               layout,
                               avatar: project,
                               projectName: project.title,
-                              environmentLabel: spec.remote
-                                ? studio
-                                : (props.environmentLabel ?? studio),
+                              environmentLabel:
+                                showsEnvironments && spec.remote ? studio : props.environmentLabel,
                               driver: props.driver ?? "codex",
                               dark: props.dark,
                               age: shortAge(thread.updatedAt, model.openedAt, m),
                               isActive: false,
-                              woke: false,
+                              woke,
                               connection: null,
                             },
                             {
                               title: (className) =>
                                 h.span
                                   .class(
-                                    "text-start text-sm font-medium text-foreground",
+                                    "text-start text-sm",
                                     className,
+                                    recede
+                                      ? "font-normal text-foreground/75 group-hover:text-foreground"
+                                      : "font-medium text-foreground",
                                   )
                                   .children(thread.title),
                               leading: [],
-                              afterIcon: [],
+                              afterIcon: [
+                                spec.pinned === true &&
+                                  LucideIcon(h, Pin, { size: 12 }).attr(
+                                    "class",
+                                    "size-3 shrink-0 text-muted-foreground/65",
+                                  ),
+                              ],
                               afterTitle: [],
                               pullRequest:
                                 pr !== null &&
@@ -850,6 +1336,8 @@ function Preview(
                                       .class("max-w-16 truncate")
                                       .children(spec.issues === 1 ? "41" : `+${spec.issues}`),
                                   ),
+                              // As apps/web's preview: sample threads run no terminals.
+                              terminals: null,
                               actions: [],
                               jumpLabel: null,
                             },
@@ -858,6 +1346,7 @@ function Preview(
                     );
                 }),
               ),
+            PreviewWidthHandle(h, m, model, width),
           ),
       ),
   ];

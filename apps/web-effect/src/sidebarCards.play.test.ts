@@ -34,14 +34,14 @@ const pullRequest = {
 const issue = {
   tracker: "github",
   host: "github.com",
-  scope: "acme/api",
-  key: "101",
+  scope: "pingdotgg/t3code",
+  key: "98",
   projectId,
-  url: "https://github.com/acme/api/issues/101",
+  url: "https://github.com/pingdotgg/t3code/issues/98",
   source: "agent",
   linkedAt: "2026-11-26T01:00:00.000Z",
-  displayKey: "#101",
-  title: "Login is rate limited too early",
+  displayKey: "#98",
+  title: "Add @pierre/highlights syntax highlighting to Effect UI markdown",
 } as ThreadIssueLink;
 
 const thread = (id: string, title: string, updatedAt: string, extra: Partial<ThreadItem> = {}) =>
@@ -123,9 +123,10 @@ it.effect("cards open their hover card anywhere, and their link badges open the 
     // on the thread's first visit; issues open the linked items.
     yield* play.click(inCard(HtmlLocator.role("link", { name: /^PR #42/ })));
     yield* play.expect(HtmlLocator.role("tab", { name: "Pull request" })).toExist();
-    yield* play.click(
-      inCard(HtmlLocator.role("button", { name: /^Issue #101: Login is rate limited/ })),
-    );
+    // The issue badge takes its tint and state from the issue's live detail, as apps/web's does.
+    const issueBadge = inCard(HtmlLocator.role("button", { name: /^Issue #98: .*, Open$/ }));
+    yield* play.expect(issueBadge).toHaveAttribute("class", /text-emerald-600/);
+    yield* play.click(issueBadge);
     yield* play.expect(HtmlLocator.role("tab", { name: "Linked items" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );

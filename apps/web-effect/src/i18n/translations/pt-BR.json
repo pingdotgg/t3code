@@ -11991,17 +11991,25 @@
   "6d4144ae7ecddb21": "Disposição · arraste os itens para movê-los",
   "b8afd8b6fbb88448": "O status de um thread, como Trabalhando ou Concluído, aparece no lugar do tempo. Com o tempo oculto, o status fica no fim da linha de cima.",
   "1b4b3c2b893c6b57": "Solte um item aqui para ocultá-lo.",
-  "cb332e8a6e430232": ["Mover ", ["item"]],
   "05e863575aab8e19": "espaço",
+  "cb332e8a6e430232": ["Mover ", ["item"]],
   "e829707b333ba513": ["Mostrar ", ["item"], " como"],
   "3d34e58fcc4397f3": "Altura da linha",
   "52d8225fa570dd7e": "Mesma altura",
   "51b6768e2444e508": "Ajustar a cada conversa",
   "671bbeb40c37e051": "Adicionar fluxos de trabalho dinâmicos ao app móvel",
-  "d55514f06c3526dd": "Renomear as seções de configurações",
+  "2e109cbe2e177777": "Pergunta rápida sobre a barra lateral",
   "a8c4fb20a2f35c12": "Corrigir a verificação de deploy instável",
+  "d55514f06c3526dd": "Renomear as seções de configurações",
   "5a71c832489d5820": "Acelerar o cache de build",
+  "b069ded57ef01684": "Revisar os textos de boas-vindas",
+  "01f591cca48d38b4": "Atualizar o editor para a nova API",
+  "10205cfa484b5416": "Descobrir por que a barra lateral pula ao redimensionar a janela na tela dividida",
+  "a7b09e936dbf1853": "Largura da prévia",
   "8d4e9fe160369a13": "Mac do estúdio",
+  "5ad5aa4104cfe16f": "Vários ambientes",
+  "0d53796ea75b937d": "Um ambiente",
+  "a5a2854d7f3271de": "Aleatório",
   "922ad738dc8c3f75": "Capture uma janela e anexe-a ao seu rascunho atual.",
   "25e426ab34432e18": "Ativar snapshots",
   "f4e96c8d0d637a89": "Alternar visibilidade da conta de controle de versão",
@@ -12582,6 +12590,7 @@
   "edb38fdc9f7c97fa": "Rascunho não enviado",
   "ab5f392a477e78d2": "Descartar rascunho",
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -12589,6 +12598,16 @@
       {
         "one": [["count"], " issue vinculada"],
         "other": [["count"], " issues vinculadas"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " processo do terminal em execução. Abrir terminal"],
+        "other": [["count"], " processos do terminal em execução. Abrir terminal"]
       }
     ]
   ],

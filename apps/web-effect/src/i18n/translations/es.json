@@ -12012,17 +12012,25 @@
   "6d4144ae7ecddb21": "Disposición · arrastra los elementos para moverlos",
   "b8afd8b6fbb88448": "El estado de un hilo, como Trabajando o Listo, aparece en lugar de su hora. Si ocultas la hora, el estado queda al final de la línea superior.",
   "1b4b3c2b893c6b57": "Suelta un elemento aquí para ocultarlo.",
-  "cb332e8a6e430232": ["Mover ", ["item"]],
   "05e863575aab8e19": "espacio",
+  "cb332e8a6e430232": ["Mover ", ["item"]],
   "e829707b333ba513": ["Mostrar ", ["item"], " como"],
   "3d34e58fcc4397f3": "Altura de fila",
   "52d8225fa570dd7e": "Misma altura",
   "51b6768e2444e508": "Ajustar a cada hilo",
   "671bbeb40c37e051": "Añadir flujos de trabajo dinámicos a la app móvil",
-  "d55514f06c3526dd": "Renombrar las secciones de ajustes",
+  "2e109cbe2e177777": "Pregunta rápida sobre la barra lateral",
   "a8c4fb20a2f35c12": "Arreglar la comprobación de despliegue inestable",
+  "d55514f06c3526dd": "Renombrar las secciones de ajustes",
   "5a71c832489d5820": "Acelerar la caché de compilación",
+  "b069ded57ef01684": "Revisar los textos de bienvenida",
+  "01f591cca48d38b4": "Actualizar el editor a la nueva API",
+  "10205cfa484b5416": "Averiguar por qué la barra lateral salta al cambiar el tamaño de la ventana en vista dividida",
+  "a7b09e936dbf1853": "Ancho de la vista previa",
   "8d4e9fe160369a13": "Mac del estudio",
+  "5ad5aa4104cfe16f": "Varios entornos",
+  "0d53796ea75b937d": "Un entorno",
+  "a5a2854d7f3271de": "Aleatorio",
   "922ad738dc8c3f75": "Captura una ventana y adjúntala a tu borrador actual.",
   "25e426ab34432e18": "Activar capturas",
   "f4e96c8d0d637a89": "Alternar visibilidad de la cuenta de control de versiones",
@@ -12592,6 +12600,7 @@
   "edb38fdc9f7c97fa": "Borrador sin enviar",
   "ab5f392a477e78d2": "Descartar borrador",
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "231c9f85d96ddef0": ["Incidencia ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -12599,6 +12608,16 @@
       {
         "one": [["count"], " incidencia vinculada"],
         "other": [["count"], " incidencias vinculadas"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " proceso de terminal en ejecución. Abrir terminal"],
+        "other": [["count"], " procesos de terminal en ejecución. Abrir terminal"]
       }
     ]
   ],

@@ -3,12 +3,14 @@ import {
   resolveThreadPullRequestChains,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import type { ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
+import type { IssueState, ThreadIssueLink, ThreadPullRequestLink } from "@t3tools/contracts";
 import type { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  CircleCheck,
   CircleDot,
+  CircleSlash,
   GitMerge,
   GitPullRequestArrow,
   GitPullRequestClosed,
@@ -20,7 +22,19 @@ import { LucideIcon } from "../../ui/index.ts";
 import {
   type PullRequestBadgeIcon,
   pullRequestStatePresentation,
+  PULL_REQUEST_STATE_TONES,
 } from "./sidebarPullRequestBadge.ts";
+
+/** apps/web's issueStatePresentation: open, closed as not done, or done, in the PR tones. */
+export function issueStatePresentation(state: IssueState) {
+  if (state.category === "open") {
+    return { icon: CircleDot, tone: PULL_REQUEST_STATE_TONES.open, label: state.name };
+  }
+  if (state.closeReason !== undefined && state.closeReason !== "completed") {
+    return { icon: CircleSlash, tone: PULL_REQUEST_STATE_TONES.draft, label: state.name };
+  }
+  return { icon: CircleCheck, tone: PULL_REQUEST_STATE_TONES.merged, label: state.name };
+}
 
 export const PR_BADGE_ICONS = {
   "pull-request": GitPullRequestArrow,

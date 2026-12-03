@@ -11815,17 +11815,25 @@
   "6d4144ae7ecddb21": "Layout · drag items to move them",
   "b8afd8b6fbb88448": "A thread's status, such as Working or Done, shows in place of its time. With the time hidden, the status stays at the end of the top line.",
   "1b4b3c2b893c6b57": "Drop an item here to hide it.",
-  "cb332e8a6e430232": ["Move ", ["item"]],
   "05e863575aab8e19": "space",
+  "cb332e8a6e430232": ["Move ", ["item"]],
   "e829707b333ba513": ["Show ", ["item"], " as"],
   "3d34e58fcc4397f3": "Row height",
   "52d8225fa570dd7e": "Same height",
   "51b6768e2444e508": "Fit each thread",
   "671bbeb40c37e051": "Add dynamic workflows to mobile",
-  "d55514f06c3526dd": "Rename the settings sections",
+  "2e109cbe2e177777": "Quick question about the sidebar",
   "a8c4fb20a2f35c12": "Fix the flaky deploy check",
+  "d55514f06c3526dd": "Rename the settings sections",
   "5a71c832489d5820": "Speed up the build cache",
+  "b069ded57ef01684": "Review the onboarding copy",
+  "01f591cca48d38b4": "Upgrade the editor to the new API",
+  "10205cfa484b5416": "Find out why the sidebar jumps when the window is resized in split view",
+  "a7b09e936dbf1853": "Preview width",
   "8d4e9fe160369a13": "Studio Mac",
+  "5ad5aa4104cfe16f": "Multiple environments",
+  "0d53796ea75b937d": "One environment",
+  "a5a2854d7f3271de": "Randomize",
   "922ad738dc8c3f75": "Capture a window and attach it to your current draft.",
   "25e426ab34432e18": "Enable snapshots",
   "f4e96c8d0d637a89": "Toggle source control account visibility",
@@ -12391,6 +12399,7 @@
   "edb38fdc9f7c97fa": "Unsent draft",
   "ab5f392a477e78d2": "Discard draft",
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
+  "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -12398,6 +12407,16 @@
       {
         "one": [["count"], " linked issue"],
         "other": [["count"], " linked issues"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " terminal process running. Open terminal"],
+        "other": [["count"], " terminal processes running. Open terminal"]
       }
     ]
   ],

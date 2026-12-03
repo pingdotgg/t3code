@@ -12081,17 +12081,25 @@
   "6d4144ae7ecddb21": "Disposition · faites glisser les éléments pour les déplacer",
   "b8afd8b6fbb88448": "Le statut d'un fil, comme En cours ou Terminé, s'affiche à la place de son heure. Si l'heure est masquée, le statut reste à la fin de la ligne du haut.",
   "1b4b3c2b893c6b57": "Déposez un élément ici pour le masquer.",
-  "cb332e8a6e430232": ["Déplacer ", ["item"]],
   "05e863575aab8e19": "espace",
+  "cb332e8a6e430232": ["Déplacer ", ["item"]],
   "e829707b333ba513": ["Afficher ", ["item"], " comme"],
   "3d34e58fcc4397f3": "Hauteur des lignes",
   "52d8225fa570dd7e": "Même hauteur",
   "51b6768e2444e508": "Adapter à chaque fil",
   "671bbeb40c37e051": "Ajouter des workflows dynamiques à l’app mobile",
-  "d55514f06c3526dd": "Renommer les sections des réglages",
+  "2e109cbe2e177777": "Petite question sur la barre latérale",
   "a8c4fb20a2f35c12": "Corriger la vérification de déploiement instable",
+  "d55514f06c3526dd": "Renommer les sections des réglages",
   "5a71c832489d5820": "Accélérer le cache de build",
+  "b069ded57ef01684": "Relire les textes d'accueil",
+  "01f591cca48d38b4": "Passer l'éditeur à la nouvelle API",
+  "10205cfa484b5416": "Comprendre pourquoi la barre latérale saute quand on redimensionne la fenêtre en vue partagée",
+  "a7b09e936dbf1853": "Largeur de l'aperçu",
   "8d4e9fe160369a13": "Mac du studio",
+  "5ad5aa4104cfe16f": "Plusieurs environnements",
+  "0d53796ea75b937d": "Un environnement",
+  "a5a2854d7f3271de": "Aléatoire",
   "922ad738dc8c3f75": "Capturez une fenêtre et joignez-la à votre brouillon actuel.",
   "25e426ab34432e18": "Activer les captures",
   "f4e96c8d0d637a89": "Afficher ou masquer le compte de gestion de versions",
@@ -12668,6 +12676,7 @@
   "edb38fdc9f7c97fa": "Brouillon non envoyé",
   "ab5f392a477e78d2": "Abandonner le brouillon",
   "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
+  "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -12675,6 +12684,16 @@
       {
         "one": [["count"], " ticket lié"],
         "other": [["count"], " tickets liés"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " processus de terminal en cours. Ouvrir le terminal"],
+        "other": [["count"], " processus de terminal en cours. Ouvrir le terminal"]
       }
     ]
   ],

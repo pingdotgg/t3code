@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui";
 import {
   EnvironmentId,
   EnvironmentIdentificationMode,
+  IssueState,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -209,6 +210,10 @@ export const SidebarModel = Schema.Struct({
   workspaceMoveEnvironments: Schema.Array(Schema.String),
   /** Connected environments that report host pressure; the footer warning and thread rows read it. */
   hostPressures: Schema.Array(HostPressureEntry),
+  /** Each thread's terminals with a running subprocess, by `threadKey`. */
+  runningTerminals: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  /** Linked issues' live states, by `issueLinkKey`, for the rows' issue badges. */
+  issueStates: Schema.Record(Schema.String, IssueState),
   drafts: Schema.Array(UnsentDraft),
   /** The row whose hover card shows. */
   previewThread: Schema.NullOr(ScopedThreadRef),
@@ -348,6 +353,12 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** A row's issue badge, or its badge for a stack or several pull requests: the linked items. */
   PressedLinkedItemsBadge: { thread: ScopedThreadRef },
   HoveredLinkBadge: { hovered: Schema.Boolean },
+  /** A row's running-terminal badge: the thread opens with that terminal showing. */
+  PressedTerminalBadge: { thread: ScopedThreadRef, terminalId: Schema.String },
+  ChangedRunningTerminals: {
+    terminals: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  },
+  FoundIssueStates: { states: Schema.Record(Schema.String, IssueState) },
   RequestedOpenThreadPreview: { thread: ScopedThreadRef },
   RequestedCloseThreadPreview: {},
   PressedSnoozeMenu: { thread: ScopedThreadRef },
@@ -416,6 +427,7 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedNavigate: { target: NavigateTarget },
   RequestedHistory: { direction: Schema.Literals(["back", "forward"]) },
   RequestedShowLinkedItems: { thread: ScopedThreadRef },
+  RequestedRevealTerminal: { thread: ScopedThreadRef, terminalId: Schema.String },
 });
 export type SidebarEvents = typeof SidebarEvents.Type;
 

@@ -30,6 +30,7 @@ import {
   Pin,
   PinOff,
   ShieldQuestion,
+  Terminal,
   TriangleAlert,
   Undo2,
   Unplug,
@@ -39,11 +40,18 @@ import {
 import { Button, LucideIcon, PlainButton, PreviewCard, Spinner, Tooltip } from "../../ui/index.ts";
 import { sameThreadRef } from "../../model.ts";
 import { parseThreadKey, projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, type IssueState, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { Icons } from "../Icons.ts";
 import { ProjectAvatar, ProviderGlyph, SearchMatchExcerpt, sidebarTip } from "./sidebarVisuals.ts";
 import { hostPressureOf, threadHostPressureNote } from "./hostPressure.ts";
-import { IssueMiniList, PR_BADGE_ICONS, PullRequestMiniList } from "./sidebarLinkedItems.ts";
+import {
+  IssueMiniList,
+  issueStatePresentation,
+  PR_BADGE_ICONS,
+  PullRequestMiniList,
+} from "./sidebarLinkedItems.ts";
+import { linkedIssueState } from "./sidebarIssueStates.ts";
+import { runningTerminalsFor } from "./sidebarTerminals.ts";
 import type { SidebarDerived } from "./sidebarDerive.ts";
 import {
   canSnoozeNow,
@@ -70,20 +78,32 @@ import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPu
 const BADGE_CLASS =
   "inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-sm text-xs font-normal tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-function issueLabel(m: M, issues: ReadonlyArray<{ displayKey: string; title: string }>) {
+function issueLabel(
+  m: M,
+  issues: ReadonlyArray<{ displayKey: string; title: string }>,
+  state: string | null,
+) {
   const first = issues[0]!;
   return issues.length === 1
-    ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
+    ? state === null
+      ? m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
+      : m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}, ${{ state }}`)
     : m(
         msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
       );
 }
 
 /** The issue badge's look: one issue shows its key, several `+N`. */
-function issueFace<Msg>(h: Html.H<Msg>, issues: ReadonlyArray<{ displayKey: string }>) {
+function issueFace<Msg>(
+  h: Html.H<Msg>,
+  issues: ReadonlyArray<{ displayKey: string }>,
+  state: IssueState | null,
+) {
   const first = issues[0]!;
   return [
-    LucideIcon(h, CircleDot, { size: 12 }).attr("class", "size-3 shrink-0"),
+    LucideIcon(h, state === null ? CircleDot : issueStatePresentation(state).icon, {
+      size: 12,
+    }).attr("class", "size-3 shrink-0"),
     h.span
       .class("max-w-16 truncate")
       .children(issues.length === 1 ? first.displayKey.replace(/^#/, "") : `+${issues.length}`),
@@ -107,26 +127,57 @@ const BADGE_TOOLTIP = {
 
 /**
  * apps/web's issue ThreadLinkBadge: a button that opens the thread's linked items, with the issues
- * in its tooltip. apps/web tints it by the live issue state; the shell carries none, so it stays muted.
+ * in its tooltip, tinted by their live state once it is known.
  */
-function IssueBadge(h: H, m: M, thread: SidebarThread) {
+function IssueBadge(h: H, m: M, thread: SidebarThread, state: IssueState | null) {
   const issues = thread.issues ?? [];
   if (issues.length === 0) return null;
+  const presentation = state === null ? null : issueStatePresentation(state);
   const control = PlainButton(h, {
     onPress: SidebarMessage.PressedLinkedItemsBadge({ thread: thread.ref }),
   })
-    .attr("aria-label", issueLabel(m, issues))
+    .attr("aria-label", issueLabel(m, issues, presentation?.label ?? null))
     // The badge's own tooltip takes over from the row's hover card, as apps/web's one shared
     // tooltip does.
     .on("pointerenter", () => SidebarMessage.HoveredLinkBadge({ hovered: true }))
     .on("pointerleave", () => SidebarMessage.HoveredLinkBadge({ hovered: false }))
-    .class(BADGE_CLASS, "text-muted-foreground")
-    .children(...issueFace(h, issues));
+    .class(BADGE_CLASS, presentation?.tone ?? "text-muted-foreground")
+    .children(...issueFace(h, issues, state));
   return Tooltip.Trigger(h, {
     ...BADGE_TOOLTIP,
     key: `issue-badge:${threadKey(thread.ref)}`,
     label: IssueMiniList(h, m, issues),
     render: (trigger) => trigger(control),
+  });
+}
+
+/**
+ * apps/web's ThreadTerminalStatusButton: a thread's running terminals, which opens the thread with
+ * the first of them showing.
+ */
+function TerminalBadge(h: H, m: M, thread: SidebarThread, terminalIds: ReadonlyArray<string>) {
+  const terminalId = terminalIds[0];
+  if (terminalId === undefined) return null;
+  const count = terminalIds.length;
+  const label = m(
+    msg`${plural({ count }, { one: gtPart`${{ count }} terminal process running. Open terminal`, other: gtPart`${{ count }} terminal processes running. Open terminal` })}`,
+  );
+  return sidebarTip(h, {
+    id: `terminals:${threadKey(thread.ref)}`,
+    label,
+    element: PlainButton(h, {
+      onPress: SidebarMessage.PressedTerminalBadge({ thread: thread.ref, terminalId }),
+    })
+      .attr("aria-label", label)
+      .class(
+        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm text-teal-600 outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring dark:text-teal-300/90",
+      )
+      .children(
+        LucideIcon(h, Terminal, { size: 14 }).attr(
+          "class",
+          "size-3.5 motion-safe:animate-status-pulse",
+        ),
+      ),
   });
 }
 
@@ -257,6 +308,10 @@ export interface RowView {
   readonly layout: SidebarRowLayout;
   /** Why this thread's agent weighs on its machine, when it is among the heaviest. */
   readonly hostPressureNote: string | null;
+  /** The thread's terminals with a running subprocess; the same array while they are unchanged. */
+  readonly runningTerminals: ReadonlyArray<string>;
+  /** Its linked issues' combined live state, once known. */
+  readonly issueState: IssueState | null;
 }
 
 let lastStoredLayout: StoredSidebarRowLayout | undefined;
@@ -319,6 +374,8 @@ export function rowViewOf(ctx: RowContext, thread: SidebarThread, jumpIndex: num
       true,
       ctx.m,
     ),
+    runningTerminals: runningTerminalsFor(model.runningTerminals, key),
+    issueState: linkedIssueState(thread.environmentId, thread.issues ?? [], model.issueStates),
   };
 }
 
@@ -660,6 +717,8 @@ export function ThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpInd
     view.draggable,
     view.layout,
     view.hostPressureNote,
+    view.runningTerminals,
+    view.issueState,
   );
 }
 
@@ -689,6 +748,8 @@ function drawCard(
   draggable: boolean,
   layout: SidebarRowLayout,
   hostPressureNote: string | null,
+  runningTerminals: ReadonlyArray<string>,
+  issueState: IssueState | null,
 ) {
   return drawThreadCard(h, thread, {
     m,
@@ -714,10 +775,15 @@ function drawCard(
     draggable,
     layout,
     hostPressureNote,
+    runningTerminals,
+    issueState,
   });
 }
 
 type CardLine = "top" | "middle" | "bottom";
+
+const shows = (layout: SidebarRowLayout, id: SidebarRowToken["id"]) =>
+  !layout.hidden.some((token) => token.id === id);
 const CARD_LINES: ReadonlyArray<CardLine> = ["top", "middle", "bottom"];
 
 // The provider's instance badge hangs past the icon's edges; a clipped line keeps room for it.
@@ -775,6 +841,7 @@ export interface CardSlots<Msg> {
   readonly afterTitle: ReadonlyArray<Slot<Msg>>;
   readonly pullRequest: Slot<Msg>;
   readonly issues: Slot<Msg>;
+  readonly terminals: Slot<Msg>;
   /** The status slot's hover controls, which replace the time or status. */
   readonly actions: ReadonlyArray<Slot<Msg>>;
   readonly jumpLabel: string | null;
@@ -871,8 +938,7 @@ export function CardLines<Msg>(
               );
       }
       case "terminals":
-        // The shell row does not carry running terminals; the thread's own view shows them.
-        return null;
+        return slots.terminals;
       case "subagents": {
         if (subagents === 0) return null;
         const label = m(
@@ -1083,7 +1149,8 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
               ],
               afterTitle: [view.attaching && Spinner(h, { size: 12 })],
               pullRequest: prBadge !== null && PullRequestBadge(h, m, thread, prBadge),
-              issues: IssueBadge(h, m, thread),
+              issues: IssueBadge(h, m, thread, view.issueState),
+              terminals: TerminalBadge(h, m, thread, view.runningTerminals),
               actions: [
                 view.hasDraft && DiscardDraftButton(h, m, threadKey(thread.ref)),
                 view.canSnooze && SnoozeButton(h, m, thread),
@@ -1221,7 +1288,9 @@ export function SlimRow(
                 ),
             HostPressureIcon(h, view.hostPressureNote),
             view.attaching && Spinner(h, { size: 12 }),
-            IssueBadge(h, m, thread),
+            // As apps/web's slim rows: only the items the row layout shows.
+            shows(view.layout, "terminals") && TerminalBadge(h, m, thread, view.runningTerminals),
+            shows(view.layout, "issues") && IssueBadge(h, m, thread, view.issueState),
             h.span
               .class(
                 "relative ml-auto flex h-6 min-w-8 shrink-0 items-center justify-end text-xs text-secondary-label",

@@ -13060,17 +13060,25 @@
   "6d4144ae7ecddb21": "Układ · przeciągnij elementy, aby je przenieść",
   "b8afd8b6fbb88448": "Status wątku, np. Pracuje lub Gotowe, pojawia się w miejscu czasu. Gdy czas jest ukryty, status zostaje na końcu górnej linii.",
   "1b4b3c2b893c6b57": "Upuść tu element, aby go ukryć.",
-  "cb332e8a6e430232": ["Przenieś: ", ["item"]],
   "05e863575aab8e19": "odstęp",
+  "cb332e8a6e430232": ["Przenieś: ", ["item"]],
   "e829707b333ba513": ["Pokaż ", ["item"], " jako"],
   "3d34e58fcc4397f3": "Wysokość wiersza",
   "52d8225fa570dd7e": "Ta sama wysokość",
   "51b6768e2444e508": "Dopasuj do każdego wątku",
   "671bbeb40c37e051": "Dodaj dynamiczne przepływy pracy do aplikacji mobilnej",
-  "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
+  "2e109cbe2e177777": "Krótkie pytanie o pasek boczny",
   "a8c4fb20a2f35c12": "Napraw niestabilny test wdrożenia",
+  "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
   "5a71c832489d5820": "Przyspiesz pamięć podręczną kompilacji",
+  "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
+  "01f591cca48d38b4": "Przenieś edytor na nowe API",
+  "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "a7b09e936dbf1853": "Szerokość podglądu",
   "8d4e9fe160369a13": "Studio Mac",
+  "5ad5aa4104cfe16f": "Wiele środowisk",
+  "0d53796ea75b937d": "Jedno środowisko",
+  "a5a2854d7f3271de": "Losuj",
   "922ad738dc8c3f75": "Przechwyć okno i dołącz je do bieżącego szkicu.",
   "25e426ab34432e18": "Włącz snapshoty",
   "f4e96c8d0d637a89": "Przełącz widoczność konta kontroli wersji",
@@ -13681,6 +13689,7 @@
   "edb38fdc9f7c97fa": "Niewysłany szkic",
   "ab5f392a477e78d2": "Odrzuć szkic",
   "35e3215e8ad8e268": ["Zgłoszenie ", ["key"], ": ", ["title"]],
+  "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
     [
       "count",
@@ -13690,6 +13699,18 @@
         "many": [["count"], " powiązanych zgłoszeń"],
         "one": [["count"], " powiązane zgłoszenie"],
         "other": [["count"], " powiązanych zgłoszeń"]
+      }
+    ]
+  ],
+  "156e2b42b0b5133e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " procesy terminala uruchomione. Otwórz terminal"],
+        "many": [["count"], " procesów terminala uruchomionych. Otwórz terminal"],
+        "one": [["count"], " proces terminala uruchomiony. Otwórz terminal"],
+        "other": [["count"], " procesów terminala uruchomionych. Otwórz terminal"]
       }
     ]
   ],

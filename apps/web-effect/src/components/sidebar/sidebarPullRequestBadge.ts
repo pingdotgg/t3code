@@ -30,6 +30,12 @@ const STATE: Record<BadgeState, { readonly icon: PullRequestBadgeIcon; readonly 
   merged: { icon: "merged", tone: "text-violet-600 dark:text-violet-300/90" },
 };
 
+export const PULL_REQUEST_STATE_TONES = {
+  open: STATE.open.tone,
+  draft: STATE.draft.tone,
+  merged: STATE.merged.tone,
+} as const;
+
 /** A pull request's state icon and tone, or null before its status loads. */
 export function pullRequestStatePresentation(
   snapshot: { readonly state: BadgeState | "open"; readonly isDraft: boolean } | null,
