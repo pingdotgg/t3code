@@ -18,6 +18,7 @@ import type {
   ServerSettingsError,
   WorktreeCleanupRules,
   StorageCleanupReport,
+  TaskFolder,
   ThreadId,
 } from "@t3tools/contracts";
 import { usageLimitNoticeResetAt } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -1543,6 +1544,40 @@ const make = Effect.gen(function* () {
       if (!linked) return "not a linked worktree";
       return null;
     });
+    // The project checkout passed the rule at `projectHead`; any other checkout's commits must
+    // be on a remote or on its repository's own branch, or removing it loses them.
+    const unshippedReason = Effect.fn("StorageCleanup.unshippedReason")(function* (
+      taskFolder: TaskFolder,
+      checkout: { readonly worktreePath: string; readonly repositoryPath: string },
+      projectHead: string,
+    ) {
+      const checkoutHead = (yield* git.resolveCommit({
+        cwd: checkout.worktreePath,
+        revision: "HEAD",
+      })).commitSha;
+      if (checkout.worktreePath === taskFolder.projectPath)
+        return checkoutHead === projectHead ? null : "commit changed since check";
+      const pushed = yield* git.execute({
+        operation: "StorageCleanup.checkoutPushed",
+        cwd: checkout.worktreePath,
+        args: [
+          "for-each-ref",
+          "--count=1",
+          "--format=%(refname)",
+          "--contains",
+          checkoutHead,
+          "refs/remotes",
+        ],
+      });
+      if (pushed.stdout.trim() !== "") return null;
+      const merged = yield* git.execute({
+        operation: "StorageCleanup.checkoutMerged",
+        cwd: checkout.repositoryPath,
+        args: ["merge-base", "--is-ancestor", checkoutHead, "HEAD"],
+        allowNonZeroExit: true,
+      });
+      return merged.exitCode === 0 ? null : "has commits that are not merged or pushed";
+    });
     // The checks a single worktree passes before removal, for one checkout of a task folder.
     const inspectCheckout = Effect.fn("StorageCleanup.inspectCheckout")(
       function* (
@@ -1550,17 +1585,24 @@ const make = Effect.gen(function* () {
         phase: "teardown" | "remove",
         rules: WorktreeCleanupRules,
         settingsChanged: Effect.Effect<boolean, ServerSettingsError>,
+        /** Under the merge and unchanged rules, why this checkout's commits would be lost. */
+        unshippedReason: Effect.Effect<string | null, GitCommandError>,
         nestedCheckouts: ReadonlySet<string> = new Set(),
+        mergedHead?: string,
       ) {
         const gitlinks: Gitlink[] = [];
         const moved =
           (yield* worktreePathReason(checkoutPath)) ??
-          ((yield* branchChanged(checkoutPath, undefined)) ? "repository or branch changed" : null);
+          ((yield* branchChanged(checkoutPath, undefined, mergedHead))
+            ? "repository or branch changed"
+            : null);
         if (moved !== null) return { keep: moved, force: false, bytes: null };
         // Its missing files would count as local changes and keep it forever.
         const adminDir = Option.getOrNull(yield* linkedAdminDir(checkoutPath));
         if (adminDir !== null) yield* undoStoppedRemoval(checkoutPath, adminDir);
-        const changes = yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks);
+        const changes =
+          (yield* localChangesReason(checkoutPath, rules, nestedCheckouts, gitlinks)) ??
+          (yield* unshippedReason);
         if (changes !== null) return { keep: changes, force: false, bytes: null };
         const { bytes, reason: measureReason } = yield* measureWorktreeBounded(
           checkoutPath,
@@ -2001,10 +2043,14 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        if (taskFolder !== null) {
-          // Merged and unchanged compare one branch with one default branch; a task folder has
-          // a repository per folder, so only age, settling and deletion remove it.
-          if (!eligible) return keep(notDueReason);
+        // `projectHead` is the project checkout's commit the merge or unchanged rule passed; null
+        // when age, settling or deletion removes the folder whatever its commits. `mergedHead` is
+        // set when that commit is on no branch and a merged pull request holds it.
+        const removeTaskFolder = Effect.fnUntraced(function* (
+          taskFolder: TaskFolder,
+          projectHead: string | null,
+          mergedHead?: string,
+        ) {
           const blockedTaskFolder = yield* blockedSinceCheck(false);
           if (blockedTaskFolder !== null) return keep(blockedTaskFolder);
           return yield* withWorkspaceLease(
@@ -2031,6 +2077,9 @@ const make = Effect.gen(function* () {
                         phase,
                         settings,
                         settingsChangedSinceCheck,
+                        projectHead === null
+                          ? Effect.succeed(null)
+                          : unshippedReason(taskFolder, checkout, projectHead),
                         // Removed before the checkout holding them, which then sees their gitlinks gone.
                         new Set(
                           taskFolder.repositories
@@ -2042,6 +2091,7 @@ const make = Effect.gen(function* () {
                                 .join("/"),
                             ),
                         ),
+                        checkout.worktreePath === taskFolder.projectPath ? mergedHead : undefined,
                       ),
                     ),
                     Effect.tap(({ bytes }) =>
@@ -2079,7 +2129,10 @@ const make = Effect.gen(function* () {
               });
             }),
           );
-        }
+        });
+        if (taskFolder !== null && eligible) return yield* removeTaskFolder(taskFolder, null);
+        // The merge and unchanged rules read the thread's branch in the project checkout.
+        if (taskFolder !== null && !taskFolder.projectIsWorktree) return keep(notDueReason);
         const checkoutKey = `${thread.projectId}\0${thread.branch}\0${worktreeKey}`;
         const dirtyReason = dirtyWorktrees.get(checkoutKey);
         if (dirtyReason !== undefined) return keep(dirtyReason);
@@ -2311,6 +2364,8 @@ const make = Effect.gen(function* () {
         }
         if (!eligible) return yield* keepNotDue(notDueReason);
         const mergedHead = detached ? head.commitSha : undefined;
+        if (taskFolder !== null)
+          return yield* removeTaskFolder(taskFolder, head.commitSha, mergedHead);
         // Its missing files would count as local changes and keep it forever.
         const stoppedAdminDir = Option.getOrNull(yield* linkedAdminDir(worktreePath));
         if (
