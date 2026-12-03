@@ -13,7 +13,16 @@ describe("provider auth return destinations", () => {
       ).toBe(`${scheme}://app/settings/providers?instanceId=work`);
     },
   );
+  it("returns to the upstream hosted client without leaking the code", () => {
+    expect(
+      providerAuthReturnUrl("https://app.t3.codes/settings/providers?instanceId=work&code=secret"),
+    ).toBe("https://app.t3.codes/settings/providers?instanceId=work");
+  });
+
   it.each([
+    "http://app.t3.codes/welcome",
+    "https://app.t3.codes.example/welcome",
+    "https://user@app.t3.codes/welcome",
     "t3code://attacker/welcome",
     "t3code://app/welcome/../evil",
     "https://attacker.example/welcome",

@@ -321,7 +321,10 @@ mise() {
   [ "$1" = exec ] || return 0
   shift 3
   case "$*" in
-    "vp run build:desktop") package ;;
+    "node scripts/kin-brand.ts --scope web --scope host --in-place")
+      touch "$NEW/.branded" ;;
+    "node scripts/kin-brand.ts"*) return 1 ;;
+    "vp run build:desktop") [ -f "$NEW/.branded" ] && package ;;
     "node scripts/kin-served-brand.ts"*) shift && "${process.execPath}" "$@" || return ;;
   esac
 }

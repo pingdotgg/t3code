@@ -486,8 +486,8 @@ main() {
   # Unattended, like scripts/setup-worktree.ts: a stale lockfile must fail, not be rewritten.
   mise exec "node@$node_version" -- vp i --frozen-lockfile -- --yes </dev/null
   (cd apps/server && mise exec "node@$node_version" -- vp test run kin-contract)
-  # The web app it serves is named Kin (scope web in branding/rules.yaml); the server stays T3's.
-  mise exec "node@$node_version" -- node scripts/kin-brand.ts --scope web --in-place
+  # Brand the served web app and host diagnostics without moving service or data identities.
+  mise exec "node@$node_version" -- node scripts/kin-brand.ts --scope web --scope host --in-place
   mise exec "node@$node_version" -- vp run build:desktop
   [ -f apps/server/dist/bin.mjs ] || { say "the build wrote no apps/server/dist/bin.mjs."; false; }
   for lib in echarts mermaid d3; do

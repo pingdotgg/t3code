@@ -19,6 +19,7 @@ const TextRule = Schema.Struct({
   from: Schema.String.check(Schema.isMinLength(1), Schema.isPattern(/^(?:[^\\]|\\["`])*$/)),
   to: RuleText,
   exact: Schema.optional(Schema.Boolean),
+  fullBrandOnly: Schema.optional(Schema.Boolean),
 });
 const IgnoreRule = Schema.Struct({
   reason: Schema.NonEmptyString,
@@ -33,7 +34,11 @@ const LeakAllow = Schema.Struct({
 });
 const RemoveEntry = Schema.Struct({ reason: Schema.NonEmptyString, files: Globs });
 const Sha256 = Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/));
-const Scope = Schema.Struct({ reason: Schema.NonEmptyString, files: Globs });
+const Scope = Schema.Struct({
+  reason: Schema.NonEmptyString,
+  files: Globs,
+  allowLeaks: Schema.optional(Schema.Array(LeakAllow)),
+});
 const BrandRules = Schema.Struct({
   text: Schema.Array(TextRule),
   ignore: Schema.Array(IgnoreRule),
@@ -51,10 +56,14 @@ const decodeBrandRules = Schema.decodeEffect(fromYaml(BrandRules));
 export const parseBrandRules = (source: string) =>
   decodeBrandRules(source).pipe(
     Effect.flatMap((rules) => {
-      const unknownLeak = rules.leaks.allow.find(
+      const allowances = [
+        ...rules.leaks.allow,
+        ...Object.values(rules.scopes ?? {}).flatMap((scope) => scope.allowLeaks ?? []),
+      ];
+      const unknownLeak = allowances.find(
         (entry) => entry.leak !== undefined && !LEAK_PATTERNS.some(({ id }) => id === entry.leak),
       );
-      const unscoped = rules.leaks.allow.find((entry) => !entry.files && !entry.text);
+      const unscoped = allowances.find((entry) => !entry.files && !entry.text);
       if (unknownLeak) return Effect.fail(`unknown leak id ${JSON.stringify(unknownLeak.leak)}`);
       if (unscoped) return Effect.fail(`leak allow entry needs files or text: ${unscoped.reason}`);
       return Effect.succeed(rules);

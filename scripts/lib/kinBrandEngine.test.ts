@@ -364,22 +364,27 @@ describe("brandMobileConfig", () => {
 });
 
 describe("applyGuards", () => {
+  const releaseHint =
+    "`  will have to switch back to ${currentChannel} yourself with \\`t3 update --channel ${currentChannel} --allow-downgrade\\`.`";
   const update = [
     'export const runUpdate = Effect.fn("cli.update.run")(function* (input: { a: string }) {',
-    "  return input.a;",
+    "  const currentChannel = input.a;",
+    "  return " + releaseHint + ";",
     "});",
   ].join("\n");
 
-  it("fails an Effect.fn ahead of its body and keeps the body", () => {
+  it("blocks the upstream update and replaces its fallback advice", () => {
     const { output, applied, problems } = applyGuards("apps/server/src/cli/update.ts", update);
     assert.deepStrictEqual(problems, []);
-    assert.strictEqual(applied, 1);
+    assert.strictEqual(applied, 2);
     assert.strictEqual(
       output,
-      update.replace(
-        /\}\);$/,
-        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
-      ),
+      update
+        .replace(releaseHint, '"  Ask the server owner to switch back to the previous build."')
+        .replace(
+          /\}\);$/,
+          `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
+        ),
     );
   });
 
