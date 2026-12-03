@@ -1,4 +1,4 @@
-import { GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { EnvironmentId, GuestShareId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -52,6 +52,8 @@ export const ThreadTimelineProps = Schema.Struct({
   timestampFormat: Schema.optional(TimestampFormat),
   /** The thread's checkout, for file links in its markdown. */
   cwd: Schema.optional(Schema.String),
+  /** The thread's environment, where work entries read their full output; none for a guest. */
+  environmentId: Schema.optional(EnvironmentId),
   /**
    * A selector for the element that scrolls the list. Without one the list looks for the nearest
    * scrolling ancestor, reading each ancestor's computed style on every sync.
@@ -222,6 +224,7 @@ function row(
       guestShareId: props.guestShareId,
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",
+      ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
       ...(props.citation?.rowId === value.id
         ? { citedPlanOpen: collapsedCitation !== props.citation.nonce }
         : {}),

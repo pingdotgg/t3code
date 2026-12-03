@@ -1,0 +1,81 @@
+import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { Story } from "effect/ui/testing";
+
+import { ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { TimelineRow, TimelineRowMessage } from "./TimelineRow.ts";
+
+const threadId = ThreadId.make("thread-1");
+const fetch = { threadId, itemId: TurnItemId.make("item-1"), revision: "r1" };
+
+const entry: WorkEntry = {
+  id: "cmd-1",
+  itemType: "command_execution",
+  label: "Ran ls",
+  detail: "",
+  command: "ls",
+  status: "completed",
+  failed: false,
+  action: "",
+  output: "",
+  fileName: "",
+  diffStr: "",
+  oldStr: "",
+  newStr: "",
+  additions: 0,
+  deletions: 0,
+  steps: [],
+  answer: "",
+  qa: [],
+  links: [],
+  fetch,
+};
+
+const props = {
+  row: ThreadRow.WorkGroup({
+    id: "group:cmd-1",
+    foldId: null,
+    summary: "Ran ls",
+    hasFailure: false,
+    live: false,
+    kind: "command",
+    entries: [entry],
+  }),
+  threadId,
+  theme: "dark" as const,
+  busy: false,
+  findQuery: "",
+  readOnly: false,
+  guestShareId: null,
+  timestampFormat: "locale" as const,
+  cwd: "/repo",
+};
+
+describe("TimelineRow", () => {
+  it.effect("reads an opened entry's full output and stops watching once it closes", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, { ...props, environmentId: memoryEnvironmentId });
+      assert.lengthOf(s.queries.details, 0);
+
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true }));
+      assert.deepStrictEqual(
+        s.queries.details.map(({ args }) => args),
+        [{ environmentId: memoryEnvironmentId, ...fetch }],
+      );
+      s.loaded("details", { environmentId: memoryEnvironmentId, ...fetch }, null);
+
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: false }));
+      assert.lengthOf(s.queries.details, 0);
+    }),
+  );
+
+  it.effect("reads nothing on the guest page, which has no environment", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, props);
+      s.send(TimelineRowMessage.ToggledItem({ disclosure: "entry:cmd-1", open: true }));
+      assert.lengthOf(s.queries.details, 0);
+    }),
+  );
+});

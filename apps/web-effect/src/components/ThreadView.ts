@@ -1865,6 +1865,7 @@ const ThreadViewBase = Html.component({
                                       }),
                                   timestampFormat,
                                   cwd: workspaceCwd,
+                                  environmentId: h.props.environmentId,
                                   scrollContainer: "[data-thread-timeline]",
                                 },
                                 onEmit: onTimelineEvent,

@@ -466,6 +466,7 @@ const SideChatPaneBase = Html.component({
                     earlierError: snapshot.meta.earlierError,
                     scrollRequest: model.scrollRequest,
                     cwd: snapshot.meta.worktreePath ?? props.cwd,
+                    environmentId: props.environmentId,
                   },
                   onEmit: (event) => {
                     switch (event._tag) {

@@ -3,20 +3,23 @@ import { Html } from "effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
   GUEST_SHARE_PARAM,
+  EnvironmentId,
   GuestShareId,
   RunId,
   CheckpointId,
   ThreadId,
   CheckpointScopeId,
   RuntimeRequestId,
-  TurnItemId,
 } from "@t3tools/contracts";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { msg } from "gt-i18n";
@@ -75,6 +78,7 @@ import {
 } from "../../domain/thread/timeline.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import {
   CITATION_CARD_CLASS,
   citationCardLabel,
@@ -103,6 +107,8 @@ export const TimelineRowProps = Schema.Struct({
   timestampFormat: TimestampFormat,
   /** The thread's checkout, which relative file paths in its markdown resolve against. */
   cwd: Schema.String,
+  /** Where a work entry's full output loads from; the guest page has none to read. */
+  environmentId: Schema.optional(EnvironmentId),
   /**
    * Set while a citation jumps to this row: whether its plan shows. The timeline owns it, so a
    * row the list remounts keeps what the reader chose; the toggle emits `RequestedCitedPlanOpen`.
@@ -136,12 +142,6 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   PressedCitation: { path: Schema.String },
   PressedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
   EmittedMarkdown: { event: ChatMarkdownEvents },
-  LoadedEntryDetail: {
-    entryId: Schema.String,
-    output: Schema.String,
-    state: Schema.Literals(["loaded", "gone", "failed"]),
-    error: Schema.String,
-  },
 });
 type TimelineRowMessage = typeof TimelineRowMessage.Type;
 
@@ -206,42 +206,6 @@ const WaitBeforeCopyReset = Command.make(
     Effect.sleep("1500 millis").pipe(Effect.as(TimelineRowMessage.ElapsedCopyFeedback({ id }))),
 );
 
-/** apps/web useFetchedTurnItem: the full item, for output the wire left out. */
-class FetchEntryDetail extends Command.Service<FetchEntryDetail>()("t3/thread/FetchEntryDetail", {
-  args: {
-    entryId: Schema.String,
-    threadId: ThreadId,
-    itemId: TurnItemId,
-    revision: Schema.String,
-  },
-  success: TimelineRowMessage,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ThreadApi.ThreadApi;
-      return ({ entryId, threadId, itemId, revision }) =>
-        api.turnItem({ threadId, itemId, revision }).pipe(
-          Effect.match({
-            onSuccess: (item) =>
-              TimelineRowMessage.LoadedEntryDetail({
-                entryId,
-                output: item === null ? "" : (turnItemOutputText(item) ?? ""),
-                state: item === null ? "gone" : "loaded",
-                error: "",
-              }),
-            onFailure: (error) =>
-              TimelineRowMessage.LoadedEntryDetail({
-                entryId,
-                output: "",
-                state: "failed",
-                error: ThreadApi.threadApiErrorText(error),
-              }),
-          }),
-        );
-    }),
-  );
-}
-
 const DownloadPlan = Command.make(
   "t3/thread/DownloadPlan",
   { args: { markdown: Schema.String } },
@@ -267,18 +231,20 @@ const DownloadPlan = Command.make(
 );
 
 type H = Html.H<TimelineRowMessage>;
-type Model = typeof TimelineRowModel.Type;
 
-const EntryDetail = Schema.Struct({
-  state: Schema.Literals(["loading", "loaded", "gone", "failed"]),
-  output: Schema.String,
-  error: Schema.String,
-});
+interface EntryDetail {
+  readonly state: "loading" | "loaded" | "gone" | "failed";
+  readonly output: string;
+  readonly error: string;
+}
+
+/** The Model with the opened entries' full items, by work entry, for output the wire left out. */
+type Model = typeof TimelineRowModel.Type & {
+  readonly details: Readonly<Record<string, EntryDetail>>;
+};
 
 const TimelineRowModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
-  /** Fetched items, by work entry, for output the wire left out. */
-  details: Schema.Record(Schema.String, EntryDetail),
   copiedId: Schema.NullOr(Schema.String),
   confirmingRewind: Schema.Boolean,
 });
@@ -1591,26 +1557,25 @@ export const TimelineRow = Html.component({
   message: TimelineRowMessage,
   events: TimelineRowEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    // apps/web useFetchedTurnItem: an opened entry's full item, read once per revision.
+    details: {
+      queryMany: GetEntryDetail,
+      args: ({ props, model }) => {
+        const environmentId = props.environmentId;
+        return environmentId === undefined
+          ? []
+          : openedFetches(props.row, model.expanded).map((fetch) => ({ environmentId, ...fetch }));
+      },
+      restore: false,
+    },
+  },
 })
   .make({
-    init: () => ({ expanded: {}, details: {}, copiedId: null, confirmingRewind: false }),
+    init: () => ({ expanded: {}, copiedId: null, confirmingRewind: false }),
     update: {
-      ToggledItem: ($, { disclosure, open }) => {
-        const opened = $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) });
-        const entry = open ? entryForDisclosure($.props.row, disclosure) : undefined;
-        const fetched = entry === undefined ? undefined : $.model.details[entry.id];
-        if (entry?.fetch == null || (fetched !== undefined && fetched.state !== "failed")) {
-          return opened;
-        }
-        return opened
-          .evolve({
-            details: (map) => ({
-              ...map,
-              [entry.id]: { state: "loading" as const, output: "", error: "" },
-            }),
-          })
-          .run(FetchEntryDetail.make({ entryId: entry.id, ...entry.fetch }));
-      },
+      ToggledItem: ($, { disclosure, open }) =>
+        $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }),
       EmittedMarkdown: ($, { event }) => {
         switch (event._tag) {
           case "RequestedOpenFile":
@@ -1625,8 +1590,6 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedFileDrag(event));
         }
       },
-      LoadedEntryDetail: ($, { entryId, output, state, error }) =>
-        $.evolve({ details: (map) => ({ ...map, [entryId]: { state, output, error } }) }),
       PressedCopy: ($, { id, text }) => $.run(CopyText.make({ id, text })),
       CompletedCopy: ($, { id }) =>
         $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
@@ -1666,13 +1629,54 @@ export const TimelineRow = Html.component({
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
     },
     view: (h, model) =>
-      renderRow(h, messagesFor(h.reads.i18n?.locale), h.props, model, h.reads.i18n?.locale) ??
-      h.div,
+      renderRow(
+        h,
+        messagesFor(h.reads.i18n?.locale),
+        h.props,
+        { ...model, details: entryDetails(h.props, model.expanded, h.queries.details) },
+        h.reads.i18n?.locale,
+      ) ?? h.div,
   })
-  .pipe(Component.provide(FetchEntryDetail.layer));
+  .pipe(Component.provide(GetEntryDetail.layer));
 
-function entryForDisclosure(row: ThreadRow, disclosure: string): WorkEntry | undefined {
-  if (row._tag !== "WorkGroup" || !disclosure.startsWith("entry:")) return undefined;
-  const id = disclosure.slice("entry:".length);
-  return row.entries.find((entry) => entry.id === id);
+/** The work entries the reader opened whose output the wire left out. */
+function openedFetches(row: ThreadRow, expanded: Readonly<Record<string, boolean>>) {
+  if (row._tag !== "WorkGroup") return [];
+  return row.entries.flatMap((entry) =>
+    entry.fetch !== null && expanded[`entry:${entry.id}`] === true ? [entry.fetch] : [],
+  );
+}
+
+function entryDetails(
+  props: TimelineRowProps,
+  expanded: Readonly<Record<string, boolean>>,
+  results: Component.KeyedResults<typeof GetEntryDetail>,
+): Readonly<Record<string, EntryDetail>> {
+  const details: Record<string, EntryDetail> = {};
+  if (props.row._tag !== "WorkGroup") return details;
+  for (const entry of props.row.entries) {
+    if (entry.fetch === null || expanded[`entry:${entry.id}`] !== true) continue;
+    if (props.environmentId === undefined) {
+      details[entry.id] = { state: "gone", output: "", error: "" };
+      continue;
+    }
+    const found = results.get({ environmentId: props.environmentId, ...entry.fetch });
+    if (Option.isNone(found)) continue;
+    details[entry.id] = AsyncResult.match(found.value.result, {
+      onInitial: () => ({ state: "loading", output: "", error: "" }),
+      onFailure: ({ cause }) => ({
+        state: "failed",
+        output: "",
+        error: Option.match(Cause.findErrorOption(cause), {
+          onNone: () => "",
+          onSome: ThreadApi.threadApiErrorText,
+        }),
+      }),
+      onSuccess: ({ value }) =>
+        value === null
+          ? { state: "gone", output: "", error: "" }
+          : { state: "loaded", output: turnItemOutputText(value) ?? "", error: "" },
+    });
+  }
+  return details;
 }
