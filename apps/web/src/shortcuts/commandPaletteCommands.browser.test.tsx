@@ -182,6 +182,66 @@ describe("command palette shortcuts", () => {
     expect(useThemeEditorStore.getState().session).toBeNull();
     expect(navigate).not.toHaveBeenCalled();
   });
+
+  it("honors modified Escape bindings in open palette modes while bare Escape still returns to commands", async () => {
+    setup();
+    const shiftEscapeBindings = compileResolvedKeybindingsConfig([
+      { key: "shift+esc", command: "usage.open" },
+    ]);
+    await using screen = await render(
+      <>
+        <MountedPalette />
+        <input aria-label="Search files" />
+      </>,
+      { router: "/" },
+    );
+    using commands = new DisposableStack();
+    commands.defer(
+      installCommandPaletteCommands(screen.router!, { keybindings: () => shiftEscapeBindings }),
+    );
+    using navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+
+    const input = page.getByRole("textbox", { name: "Search files" });
+    await input.click();
+
+    // Mimic the dialog popup claiming Escape at the target before bubble phase.
+    const popupEscapeHandler = (event: Event) => {
+      if (event instanceof KeyboardEvent && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    input.element().addEventListener("keydown", popupEscapeHandler);
+    commands.defer(() => input.element().removeEventListener("keydown", popupEscapeHandler));
+
+    for (const [index, mode] of (["files", "content", "command"] as const).entries()) {
+      dispatchCommandPalette({ _tag: "ToggleMode", mode });
+      const shiftEscape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        keyCode: 27,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      input.element().dispatchEvent(shiftEscape);
+      expect(shiftEscape.defaultPrevented, mode).toBe(true);
+      expect(navigate).toHaveBeenCalledTimes(index + 1);
+      expect(navigate).toHaveBeenLastCalledWith({ to: "/usage" });
+      expect(useCommandPaletteStore.getState().open).toBe(false);
+    }
+
+    dispatchCommandPalette({ _tag: "ToggleMode", mode: "files" });
+    const bareEscape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      keyCode: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.element().dispatchEvent(bareEscape);
+    expect(bareEscape.defaultPrevented).toBe(true);
+    expect(useCommandPaletteStore.getState()).toMatchObject({ open: true, mode: "command" });
+    expect(navigate).toHaveBeenCalledTimes(3);
+  });
 });
 
 describe("openCommandPalette", () => {
