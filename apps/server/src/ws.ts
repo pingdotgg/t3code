@@ -128,6 +128,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as EventConnectorService from "./bots/EventConnectorService.ts";
 import * as MemoryProvenanceService from "./bots/MemoryProvenanceService.ts";
 import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
@@ -1405,6 +1406,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* BotService.BotService;
+      const eventConnectors = yield* EventConnectorService.EventConnectorService;
       const memoryProvenance = yield* MemoryProvenanceService.MemoryProvenanceService;
       const runReports = yield* RunReportService.RunReportService;
       const botImport = yield* BotImportService.BotImportService;
@@ -2326,6 +2328,17 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksGetWebhookDelivery]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
+          ),
+        [WS_METHODS.botEventConnectorsList]: (input) => eventConnectors.list(input),
+        [WS_METHODS.botEventConnectorsSubscribe]: (input) => eventConnectors.subscribeList(input),
+        [WS_METHODS.botEventConnectorsUpsert]: (input) => eventConnectors.upsert(input),
+        [WS_METHODS.botEventConnectorsDelete]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_event_connector.id": input.id }).pipe(
+            Effect.andThen(eventConnectors.delete(input)),
+          ),
+        [WS_METHODS.botEventConnectorsTestEvent]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_event_connector.id": input.id }).pipe(
+            Effect.andThen(eventConnectors.sendTestEvent(input)),
           ),
         [WS_METHODS.botsSubscribe]: (input) => bots.subscribeList(input),
         [WS_METHODS.botMemoryProposalsList]: (input) => memoryProvenance.list(input),

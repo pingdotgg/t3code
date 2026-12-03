@@ -4219,6 +4219,8 @@
   "4aeffbe290edfcee": "In-flight panel",
   "f9904f78d3003f58": "Fast worktree checkout",
   "67937aa49179285e": "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+  "333f7a14fc603769": "GitHub event connector",
+  "6b940cd9c242b43d": "Connect a GitHub repository's webhook events to a bot for read-only triage. The bot reviews issues, comments and pull requests; every external write needs approval.",
   "ba4de0c5dc63c9ed": "Bot memory provenance",
   "b777c0662715645f": "Bots propose memory notes citing the run they came from instead of rewriting MEMORY.md themselves. A person reviews and accepts each note on the Bots page. SOUL.md is never modified automatically.",
   "512355c37d7774c9": "Bot run reports",

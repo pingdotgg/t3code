@@ -59,6 +59,7 @@ import {
 } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
+import { BotEventConnectorGate } from "./BotEventConnectorPanel";
 import { BotMemoryProposalsGate } from "./BotMemoryProposalsPanel";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
@@ -833,7 +834,10 @@ export function BotsPage() {
             </div>
 
             {selected === null && environmentId !== null ? (
-              <BotMemoryProposalsGate environmentId={environmentId} />
+              <>
+                <BotEventConnectorGate environmentId={environmentId} bots={bots} />
+                <BotMemoryProposalsGate environmentId={environmentId} />
+              </>
             ) : null}
 
             {botsQuery.error !== null ? (

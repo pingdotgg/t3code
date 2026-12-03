@@ -1666,6 +1666,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:live",
       tag: WS_METHODS.botsSubscribe,
     }),
+    botEventConnectorsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-event-connectors:live",
+      tag: WS_METHODS.botEventConnectorsSubscribe,
+    }),
     botMemoryProposalsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:bot-memory-proposals:live",
       tag: WS_METHODS.botMemoryProposalsSubscribe,
@@ -1984,6 +1988,24 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    upsertBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:upsert",
+      tag: WS_METHODS.botEventConnectorsUpsert,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    deleteBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:delete",
+      tag: WS_METHODS.botEventConnectorsDelete,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    testBotEventConnector: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-event-connectors:test-event",
+      tag: WS_METHODS.botEventConnectorsTestEvent,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

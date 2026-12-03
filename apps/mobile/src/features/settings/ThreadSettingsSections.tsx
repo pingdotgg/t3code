@@ -136,6 +136,15 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <MachineBetaSection
+          title={gt("GitHub event connector")}
+          icon="link"
+          capability={null}
+          setting="botEventConnectorEnabled"
+          description={gt(
+            "Connect a GitHub repository's webhook events to a bot for read-only triage. The bot reviews issues, comments and pull requests; every external write needs approval.",
+          )}
+        />
+        <MachineBetaSection
           title={gt("Bot memory provenance")}
           icon="doc.text"
           capability={null}
@@ -378,7 +387,8 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
-  | "botMemoryProvenanceEnabled";
+  | "botMemoryProvenanceEnabled"
+  | "botEventConnectorEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 /**
@@ -494,9 +504,11 @@ function MachineBetaSection({
                     patch:
                       setting === "linkedEnvironmentsEnabled"
                         ? { linkedEnvironmentsEnabled: value }
-                        : setting === "botMemoryProvenanceEnabled"
-                          ? { botMemoryProvenanceEnabled: value }
-                          : { fastWorktreeCheckout: value },
+                        : setting === "botEventConnectorEnabled"
+                          ? { botEventConnectorEnabled: value }
+                          : setting === "botMemoryProvenanceEnabled"
+                            ? { botMemoryProvenanceEnabled: value }
+                            : { fastWorktreeCheckout: value },
                   },
                 })
               }

@@ -59,6 +59,12 @@ describe("BotsPage", () => {
     expect(document.body.textContent).not.toContain("Bot profile");
   });
 
+  it("does not render the event connector panel while the lab is off", async () => {
+    await using screen = await render(<BotsPage />);
+    await expect.element(screen.getByText("No bots yet")).toBeVisible();
+    expect(document.body.textContent).not.toContain("GitHub event connectors");
+  });
+
   it("does not render the memory proposals inbox while the lab is off", async () => {
     await using screen = await render(<BotsPage />);
     await expect.element(screen.getByText("No bots yet")).toBeVisible();

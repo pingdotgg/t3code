@@ -38,6 +38,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as MemoryProvenanceService from "../bots/MemoryProvenanceService.ts";
 import * as BotService from "../bots/BotService.ts";
+import * as EventConnectorService from "../bots/EventConnectorService.ts";
 import * as UnattendedBudgetService from "../bots/UnattendedBudgetService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
 import * as PipelineService from "../bots/PipelineService.ts";
@@ -465,6 +466,11 @@ const layerBotImportProvided = BotImportService.layer.pipe(
     Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided, ProjectStore.layer),
   ),
 );
+// ServerSettings is ambient (provideMerge'd at the server layer), so it
+// propagates here as a requirement instead of being provided explicitly.
+const layerEventConnectorProvided = EventConnectorService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerBotStoreProvided, layerScheduledTaskProvided)),
+);
 const layerScratchThreadPromotionProvided = ScratchThreadPromotion.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -569,6 +575,7 @@ export const layerProduction = Layer.mergeAll(
   layerBotServiceProvided,
   layerRunReportServiceProvided,
   layerBotImportProvided,
+  layerEventConnectorProvided,
   layerUnattendedBudgetProvided,
   layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,

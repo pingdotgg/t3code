@@ -598,6 +598,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-event-connector",
+    title: msg("Bot event connector"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta github webhook bot triage issue pull request connector")],
+  },
+  {
     id: "bot-memory-provenance",
     title: msg("Bot memory provenance"),
     to: "/settings/labs",

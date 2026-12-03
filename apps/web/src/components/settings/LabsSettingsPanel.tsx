@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotEventConnectorRow />
         <BotMemoryProvenanceRow />
         <BotUnattendedProfileRow />
         <BotDowntimeRecoveryRow />
@@ -393,6 +394,33 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function BotEventConnectorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-event-connector")}
+      settingKeys={["botEventConnectorEnabled"]}
+      description={gt(
+        "Connect a GitHub repository's webhook events to a bot for read-only triage. The bot reviews issues, comments and pull requests; every external write needs approval.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botEventConnectorEnabled"]}
+          checked={settings.botEventConnectorEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botEventConnectorEnabled: Boolean(checked) })
+          }
+          aria-label={gt("GitHub event connector")}
         />
       }
     />
