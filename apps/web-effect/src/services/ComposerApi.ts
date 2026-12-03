@@ -693,9 +693,11 @@ const make = Effect.gen(function* () {
       Stream.switchMap((item) =>
         item === null
           ? Stream.succeed(null)
-          : environments
-              .connectionState(item.environmentId)
-              .pipe(Stream.map((state) => connectionNotice(item, state))),
+          : environments.connectionState(item.environmentId).pipe(
+              Stream.map((state) => connectionNotice(item, state)),
+              // Removed while shown: no notice until the entry stream drops it.
+              Stream.catchTag("EnvironmentNotRegisteredError", () => Stream.empty),
+            ),
       ),
     );
     return Stream.zipLatest(connection, serverUpdate).pipe(

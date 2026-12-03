@@ -188,7 +188,7 @@ export class Environments extends Context.Service<
     /** The supervisor's full state, for client-runtime's connection diagnosis wording. */
     readonly connectionState: (
       environmentId: EnvironmentId,
-    ) => Stream.Stream<SupervisorConnectionState>;
+    ) => Stream.Stream<SupervisorConnectionState, EnvironmentNotRegisteredError>;
     /** apps/web's "Disconnect server": switches the connection off (its threads hide) or back on. */
     readonly setEnabled: (
       environmentId: EnvironmentId,
@@ -410,7 +410,10 @@ const make = Effect.gen(function* () {
                     Stream.map((map) => Option.fromUndefinedOr(map.get(id))),
                     values,
                   ),
-                  registry.stateChanges(id).pipe(Stream.catch(() => Stream.empty)),
+                  // Removed between the id list and this read: the next id list drops it.
+                  registry
+                    .stateChanges(id)
+                    .pipe(Stream.catchTag("EnvironmentNotRegisteredError", () => Stream.empty)),
                 ),
                 activeTargets(id),
               ).pipe(
@@ -445,7 +448,7 @@ const make = Effect.gen(function* () {
         )
         .pipe(
           Stream.map((prepared) => Option.map(prepared, (value) => value.target)),
-          Stream.catch(() => Stream.empty),
+          Stream.catchTag("EnvironmentNotRegisteredError", () => Stream.empty),
         ),
     ).pipe(
       Stream.changesWith((a, b) =>
@@ -622,8 +625,7 @@ const make = Effect.gen(function* () {
     retry: Effect.fn("Environments.retry")(function* (environmentId: EnvironmentId) {
       yield* registry.retryNow(environmentId);
     }),
-    connectionState: (environmentId) =>
-      registry.stateChanges(environmentId).pipe(Stream.catch(() => Stream.empty)),
+    connectionState: (environmentId) => registry.stateChanges(environmentId),
     setEnabled: Effect.fn("Environments.setEnabled")(function* (
       environmentId: EnvironmentId,
       enabled: boolean,

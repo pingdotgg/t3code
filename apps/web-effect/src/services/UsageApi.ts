@@ -273,7 +273,9 @@ export const make = Effect.fn("UsageApi.make")(function* () {
     }),
     priceAccess: Effect.gen(function* () {
       const environmentId = yield* rpc.environmentId;
-      const state = yield* Stream.runHead(environments.connectionState(environmentId));
+      const state = yield* Stream.runHead(environments.connectionState(environmentId)).pipe(
+        Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.succeedNone }),
+      );
       if (Option.isSome(state) && state.value.phase !== "connected") return "offline" as const;
       return yield* environments.sessionGrants(environmentId).pipe(
         Effect.map((grants) =>
