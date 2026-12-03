@@ -233,6 +233,38 @@ describe("the agent's plain-language status", () => {
     ).toBe(false);
     expect(threadBriefStale(shell(run))).toBe(false);
   });
+
+  it.each(["interrupted", "cancelled", "failed"] as const)(
+    "does not mark a brief stale when the latest turn ended %s, before it could update it",
+    (status) => {
+      const run = {
+        status,
+        latestRunStartedAt: DateTime.makeUnsafe(NOW - 10 * 60_000),
+        latestRunCompletedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
+      };
+      expect(threadBriefStale(withBrief(NOW - 30 * 60_000, run))).toBe(false);
+      expect(threadBriefStale(withBrief(NOW - 30 * 60_000, { ...run, status: "completed" }))).toBe(
+        true,
+      );
+    },
+  );
+
+  it("keeps the stale note when the brief has neither prose nor a next step", () => {
+    const stale = {
+      brief: { goal: "Fix the stall", next: null, updatedAt: at(NOW - 30 * 60_000) },
+      status: "completed" as const,
+      latestRunStartedAt: DateTime.makeUnsafe(NOW - 10 * 60_000),
+      latestRunCompletedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
+    };
+    const digest = threadStatusDigest({ nowMs: NOW, shell: shell(stale) });
+    expect(digest.briefStale).toBe(true);
+    expect(formatThreadStatus(digest).split("\n")).toEqual([
+      "Fix the sync stall: idle",
+      "Goal: Fix the stall (set 30m ago; out of date: the agent finished a turn without updating it)",
+    ]);
+    expect(formatThreadStatus(digest, { omitStatus: true })).toContain("Goal: Fix the stall");
+    expect(formatThreadStatus(digest, { omitStatus: true })).not.toContain("out of date");
+  });
 });
 
 describe("lastMessageLine", () => {

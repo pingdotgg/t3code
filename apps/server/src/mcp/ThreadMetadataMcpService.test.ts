@@ -1,5 +1,5 @@
 import {
-  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2AppThread,
   ThreadId,
   type ThreadMetadataMcpUpdateInput,
@@ -32,7 +32,7 @@ const scope: McpInvocationScope = {
 
 /** Runs one update against a thread that echoes its dispatched brief back, as the store would. */
 const run = (update: ThreadMetadataMcpUpdateInput) => {
-  const dispatched: Array<OrchestrationV2Command> = [];
+  const dispatched: Array<OrchestrationV2ServerCommand> = [];
   const layer = ThreadMetadataMcpService.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

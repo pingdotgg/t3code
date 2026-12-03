@@ -114,3 +114,13 @@ describe("T3 device instructions", () => {
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
 });
+
+describe("T3 brief instruction", () => {
+  it("asks for a brief before every turn ends, matching the stale marker that fires after any finished turn", () => {
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "Before every turn ends, and before you wait or hand back, set goal, next and status:",
+    );
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "When a turn changes anything");
+  });
+});

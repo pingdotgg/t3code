@@ -54,7 +54,8 @@ const shells = new Map([
         status: "We are moving the importer to Postgres.\nOne rebase is left.",
         updatedAt: "2026-12-02T11:50:00.000Z",
       },
-      // Its last turn began after the brief and has ended: the agent did not update it.
+      // Its last turn began after the brief and ran to completion: the agent did not update it.
+      status: "completed",
       latestRunStartedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
       latestRunCompletedAt: DateTime.makeUnsafe(NOW - 2 * 60_000),
     }),

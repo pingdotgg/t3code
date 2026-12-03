@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { useCommandPaletteStore } from "../commandPaletteStore";
@@ -102,7 +103,8 @@ it("shows each chat's own plain status, marks a stale one, and copies the prose 
         status: "We are shipping the deploy fix.\nOne check is still running.",
         updatedAt: "2026-03-01T00:00:00.000Z",
       },
-      // The latest turn began after the brief was set and has finished: nobody updated it.
+      // The latest turn began after the brief was set and ran to completion: nobody updated it.
+      status: "completed",
       latestRunStartedAt: DateTime.makeUnsafe("2026-03-01T00:01:00.000Z"),
       latestRunCompletedAt: DateTime.makeUnsafe("2026-03-01T00:02:00.000Z"),
     }),
@@ -133,4 +135,36 @@ it("shows each chat's own plain status, marks a stale one, and copies the prose 
   expect(harness.copied[0]).toContain(
     "We are shipping the deploy fix.\nOne check is still running.",
   );
+});
+
+it("wraps and clamps a long status in the row, since the popover and Copy all carry the full text", async () => {
+  useCommandPaletteStore.setState(useCommandPaletteStore.getInitialState(), true);
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, quickPrompt: "/bro where we at" });
+  const url = `https://example.com/${"a".repeat(300)}`;
+  harness.threads = [
+    working("deploys", {
+      brief: {
+        goal: "Ship the deploy fix",
+        next: null,
+        status: `The deploy is at ${url}\nOne check is still running.\nNothing for you to do.\nIt should finish soon.`,
+        updatedAt: "2026-03-01T00:00:00.000Z",
+      },
+    }),
+  ];
+  await using _screen = await render(
+    <CommandPalette>
+      <div />
+    </CommandPalette>,
+  );
+
+  openCommandPalette({ query: "Status of working chats" });
+  await page.getByRole("option", { name: /Status of working chats/ }).click();
+
+  const row = (await vi.waitUntil(() =>
+    document.querySelector<HTMLElement>("[data-command-palette-description]"),
+  ))!;
+  const style = getComputedStyle(row);
+  expect(style.overflowWrap).toBe("anywhere");
+  expect(style.getPropertyValue("-webkit-line-clamp")).toBe("3");
+  expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
 });

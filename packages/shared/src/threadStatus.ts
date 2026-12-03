@@ -130,12 +130,15 @@ function epochMs(value: unknown): number | null {
 
 /**
  * The agent ended its latest turn without touching its brief: that turn began after the brief
- * was set and has finished. A brief set during the turn, as agents do, is not stale. A turn that
- * only answers a background-work wake need not change it.
+ * was set and ran to completion. A brief set during the turn, as agents do, is not stale. A turn
+ * the user stopped, that failed or that hit a usage limit never got to update it, and a turn that
+ * only answers a background-work wake need not.
  */
 export function threadBriefStale(shell: ThreadStatusShell): boolean {
   const brief = shell.brief;
-  if (brief == null || shell.latestRunBackgroundWake === true) return false;
+  if (brief == null || shell.status !== "completed" || shell.latestRunBackgroundWake === true) {
+    return false;
+  }
   const briefAt = epochMs(brief.updatedAt);
   const startedAt = epochMs(shell.latestRunStartedAt);
   const completedAt = epochMs(shell.latestRunCompletedAt);
@@ -333,14 +336,15 @@ export function formatThreadStatus(
       digest.status,
     );
   }
-  if (digest.goal !== null) lines.push(`Goal: ${digest.goal}`);
-  if (digest.next !== null) {
-    const age =
-      digest.briefAgeMs === null || options.omitStatus === true
-        ? ""
-        : ` (set ${formatAge(digest.briefAgeMs)}${digest.briefStale && digest.status === null ? `; ${BRIEF_STALE_NOTE}` : ""})`;
-    lines.push(`Next: ${digest.next}${age}`);
+  // The first brief line carries the brief's age; without prose it also carries the stale note.
+  const age = (carries: boolean): string =>
+    !carries || digest.briefAgeMs === null || options.omitStatus === true
+      ? ""
+      : ` (set ${formatAge(digest.briefAgeMs)}${digest.briefStale && digest.status === null ? `; ${BRIEF_STALE_NOTE}` : ""})`;
+  if (digest.goal !== null) {
+    lines.push(`Goal: ${digest.goal}${digest.status === null ? age(digest.next === null) : ""}`);
   }
+  if (digest.next !== null) lines.push(`Next: ${digest.next}${age(true)}`);
   if (digest.pullRequests.length > 0) {
     lines.push(`PRs: ${digest.pullRequests.map(pullRequestStatusText).join("; ")}`);
   }

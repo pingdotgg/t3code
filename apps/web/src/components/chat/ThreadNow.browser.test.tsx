@@ -137,6 +137,7 @@ it("says so in the popover when the agent ended a turn without updating its brie
         status: "We are shipping the deploy fix.",
         updatedAt: "2026-03-01T00:00:00.000Z",
       },
+      status: "completed",
       latestRunStartedAt: DateTime.makeUnsafe("2026-03-01T00:02:00.000Z"),
       latestRunCompletedAt: DateTime.makeUnsafe("2026-03-01T00:08:00.000Z"),
     },
