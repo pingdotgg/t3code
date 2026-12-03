@@ -155,6 +155,60 @@ describe("pi T3 MCP injection", () => {
     assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
     assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
   });
+
+  it("passes a flag-shaped option value through as one literal argument", () => {
+    const expected = { ok: true, args: ["--append-system-prompt", "--model=literal"] } as const;
+    assert.deepEqual(resolvePiLaunchArgs('--append-system-prompt "--model=literal"'), expected);
+    assert.deepEqual(resolvePiLaunchArgs('--append-system-prompt="--model=literal"'), expected);
+  });
+
+  it("keeps flag-shaped option values when unattended launches drop tools and extensions", () => {
+    const resolved = resolvePiLaunchArgs(
+      '--append-system-prompt "--extension=literal" --system-prompt "--tools=literal"',
+    );
+    assert.isTrue(resolved.ok);
+    const launch = buildPiRpcLaunch({
+      launchArgs: resolved.ok ? resolved.args : [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ephemeral: true,
+      shortLived: true,
+      disableExtensions: true,
+      disableTools: true,
+    });
+    assert.deepEqual(launch.args, [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--append-system-prompt",
+      "--extension=literal",
+      "--system-prompt",
+      "--tools=literal",
+      "--offline",
+      "--no-extensions",
+      "--no-tools",
+    ]);
+    // Pi does not read a flag-shaped --tui-mode value, so the --extension after it is still stripped.
+    const tuiMode = resolvePiLaunchArgs("--tui-mode --extension --tools regular");
+    assert.isTrue(tuiMode.ok);
+    const tuiLaunch = buildPiRpcLaunch({
+      launchArgs: tuiMode.ok ? tuiMode.args : [],
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ephemeral: true,
+      disableExtensions: true,
+    });
+    assert.deepEqual(tuiLaunch.args, [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--tui-mode",
+      "regular",
+      "--no-extensions",
+    ]);
+  });
 });
 
 describe("materializePiT3McpExtension", () => {

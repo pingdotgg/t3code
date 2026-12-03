@@ -91,13 +91,28 @@ function reservedPiArgument(arg: string): string | undefined {
   return undefined;
 }
 
+// Pi leaves a flag-shaped token after these options for the next option to read.
+const PI_ARGUMENTS_WITHOUT_FLAG_VALUES = new Set(["--tui-mode", "--use-theme"]);
+
+function piOptionTakesNext(option: string, next: string | undefined): boolean {
+  if (next === undefined || !PI_ARGUMENTS_WITH_VALUES.has(option)) return false;
+  return !(PI_ARGUMENTS_WITHOUT_FLAG_VALUES.has(option) && next.startsWith("-"));
+}
+
 function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): ReadonlyArray<string> {
-  return args.flatMap((arg) => {
+  const normalized: string[] = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
     const equalsIndex = arg.indexOf("=");
-    if (equalsIndex <= 0) return [arg];
     const option = arg.slice(0, equalsIndex);
-    return PI_ARGUMENTS_WITH_VALUES.has(option) ? [option, arg.slice(equalsIndex + 1)] : [arg];
-  });
+    if (equalsIndex > 0 && PI_ARGUMENTS_WITH_VALUES.has(option)) {
+      normalized.push(option, arg.slice(equalsIndex + 1));
+      continue;
+    }
+    normalized.push(arg);
+    if (piOptionTakesNext(arg, args[index + 1])) normalized.push(args[++index]!);
+  }
+  return normalized;
 }
 
 export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
@@ -190,6 +205,7 @@ function withoutExplicitExtensions(args: ReadonlyArray<string>): ReadonlyArray<s
     }
     if (arg.startsWith("--extension=") || arg.startsWith("-e=")) continue;
     filtered.push(arg);
+    if (piOptionTakesNext(arg, args[index + 1])) filtered.push(args[++index]!);
   }
   return filtered;
 }
@@ -216,6 +232,7 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
       continue;
     }
     filtered.push(arg);
+    if (piOptionTakesNext(arg, args[index + 1])) filtered.push(args[++index]!);
   }
   return filtered;
 }
