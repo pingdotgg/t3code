@@ -136,7 +136,12 @@ export function AppView(
   }
 
   if (model.route._tag === "Guest") {
-    return GuestView(h, { fallback: pageFallback(h, m), props: { theme: model.theme } });
+    return h.div
+      .class("contents")
+      .children(
+        GuestView(h, { fallback: pageFallback(h, m), props: { theme: model.theme } }),
+        ImageLightboxRelay(h, {}),
+      );
   }
 
   if (model.route._tag === "ConnectAgent") {

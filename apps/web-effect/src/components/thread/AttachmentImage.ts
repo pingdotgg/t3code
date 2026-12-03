@@ -1,6 +1,6 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GUEST_ATTACHMENT_ROUTE, GUEST_SHARE_PARAM, GuestShareId } from "@t3tools/contracts";
+import { GuestShareId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -11,10 +11,12 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Skeleton } from "../../ui/index.ts";
 import { ImageRef } from "../../domain/thread/timeline.ts";
+import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCommands.ts";
 
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },
   FailedResolveImage: {},
+  Pressed: {},
 });
 
 class ResolveImage extends Command.Service<ResolveImage>()("t3/thread/ResolveImage", {
@@ -24,23 +26,31 @@ class ResolveImage extends Command.Service<ResolveImage>()("t3/thread/ResolveIma
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ attachmentId, name }) =>
-        api
-          .assetUrl({ _tag: "attachment", attachmentId, fileName: name, disposition: "inline" })
-          .pipe(
-            Effect.match({
-              onSuccess: (url) => AttachmentImageMessage.SucceededResolveImage({ url }),
-              onFailure: () => AttachmentImageMessage.FailedResolveImage(),
-            }),
-          );
+      return (attachment) =>
+        attachmentUrl(api, attachment, null, "inline").pipe(
+          Effect.match({
+            onSuccess: (url) => AttachmentImageMessage.SucceededResolveImage({ url }),
+            onFailure: () => AttachmentImageMessage.FailedResolveImage(),
+          }),
+        );
     }),
   );
 }
 
-/** A user message's image, loaded through a short-lived asset URL; a click opens it full size. */
+/**
+ * A sent image, video or audio file, loaded through a short-lived asset URL. An image opens the
+ * lightbox over `gallery`, the message's other images, as apps/web's does.
+ */
 export const AttachmentImage = Html.component({
   name: "AttachmentImage",
-  props: Schema.Struct({ ...ImageRef.fields, guestShareId: Schema.NullOr(GuestShareId) }),
+  props: Schema.Struct({
+    ...ImageRef.fields,
+    guestShareId: Schema.NullOr(GuestShareId),
+    media: Schema.optional(Schema.Literals(["image", "video", "audio"])),
+    /** `contain` keeps a lone image's own shape; `cover` fills a tile. Unset is a thumbnail. */
+    fit: Schema.optional(Schema.Literals(["contain", "cover"])),
+    gallery: Schema.optional(Schema.Array(ImageRef)),
+  }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: AttachmentImageMessage,
   reads: { i18n: I18n },
@@ -49,7 +59,7 @@ export const AttachmentImage = Html.component({
     init: ($) =>
       $.props.guestShareId !== null
         ? $.set({
-            url: `${GUEST_ATTACHMENT_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent($.props.guestShareId)}&id=${encodeURIComponent($.props.attachmentId)}`,
+            url: guestAttachmentUrl($.props.guestShareId, $.props.attachmentId),
             failed: false,
           })
         : $.set({ url: null, failed: false }).run(
@@ -58,31 +68,82 @@ export const AttachmentImage = Html.component({
     update: {
       SucceededResolveImage: ($, { url }) => $.evolve({ url }),
       FailedResolveImage: ($) => $.evolve({ failed: true }),
+      Pressed: ($) => {
+        const gallery = $.props.gallery ?? [$.props];
+        return $.run(
+          ExpandImages.make({
+            images: gallery,
+            index: Math.max(
+              0,
+              gallery.findIndex((image) => image.attachmentId === $.props.attachmentId),
+            ),
+            guestShareId: $.props.guestShareId,
+          }),
+        );
+      },
     },
-    view: (h, model) =>
-      model.url === null
-        ? model.failed
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const { name, media = "image", fit } = h.props;
+      if (model.url === null) {
+        return model.failed
           ? h.span
               .class(
-                "inline-flex h-16 max-w-40 items-center rounded-lg border border-border px-2 text-[11px] text-muted-foreground",
+                "flex min-h-[72px] items-center justify-center px-2 py-3 text-center text-2xs text-muted-foreground/70",
+                fit === undefined ? "rounded-lg border border-border" : "size-full",
               )
-              .children(h.span.class("truncate").children(h.props.name))
-          : Skeleton(h, { shape: "card" }).class("h-16 w-24")
-        : h.a
-            .attr("href", model.url)
-            .attr("target", "_blank")
-            .attr("rel", "noopener noreferrer")
-            .attr(
-              "aria-label",
-              messagesFor(h.reads.i18n.locale)(msg`Preview ${{ label: h.props.name }}`),
-            )
-            .class("block overflow-hidden rounded-lg border border-border")
-            .children(
-              h.img
-                .attr("src", model.url)
-                .attr("alt", h.props.name)
-                .attr("loading", "lazy")
-                .class("max-h-40 max-w-56 object-cover"),
+              .children(h.span.class("truncate").children(name))
+          : Skeleton(h, { shape: "card" }).class(
+              fit === undefined
+                ? "h-16 w-24"
+                : fit === "contain"
+                  ? "h-48 w-64 max-w-full"
+                  : "size-full",
+            );
+      }
+      if (media === "video") {
+        return h.video
+          .attr("src", model.url)
+          .attr("controls", "")
+          .attr("preload", "metadata")
+          .attr("aria-label", name)
+          .class("block aspect-[4/3] w-full bg-black");
+      }
+      if (media === "audio") {
+        return h.div
+          .class("flex min-w-0 flex-col gap-1")
+          .children(
+            h.span.class("truncate text-xs text-muted-foreground").children(name),
+            h.audio
+              .attr("src", model.url)
+              .attr("controls", "")
+              .attr("preload", "metadata")
+              .attr("aria-label", name)
+              .class("w-64 max-w-full"),
+          );
+      }
+      return h.button
+        .attr("type", "button")
+        .attr("aria-label", m(msg`Preview ${{ label: name }}`))
+        .class(
+          "block cursor-zoom-in",
+          fit === undefined ? "overflow-hidden rounded-lg border border-border" : "h-full w-full",
+        )
+        .on("click", AttachmentImageMessage.Pressed())
+        .children(
+          h.img
+            .attr("src", model.url)
+            .attr("alt", name)
+            .attr("loading", "lazy")
+            .attr("decoding", "async")
+            .class(
+              fit === "contain"
+                ? "block h-48 w-auto min-w-24 max-w-full object-contain"
+                : fit === "cover"
+                  ? "block size-full object-cover"
+                  : "max-h-40 max-w-56 object-cover",
             ),
+        );
+    },
   })
-  .pipe(Component.provide(ResolveImage.layer));
+  .pipe(Component.provide([ResolveImage.layer, ExpandImages.layer]));

@@ -1,4 +1,5 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ComposerContextId, type ComposerContextKind, ThreadId } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 
@@ -61,3 +62,81 @@ export const projection = Projection.projection(threadId, {
   ],
   updatedAt: at(12),
 });
+
+const image = (id: string, name: string) => ({
+  version: 1 as const,
+  kind: "image" as const,
+  contextId: `image_${id}`,
+  label: name,
+  attachmentId: id,
+  name,
+  mimeType: "image/png",
+  sizeBytes: 2048,
+});
+const notes = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: "file_notes",
+  label: "notes.pdf",
+  attachmentId: "notes",
+  name: "notes.pdf",
+  mimeType: "application/pdf",
+  sizeBytes: 1_300_000,
+};
+const annotation = {
+  version: 1 as const,
+  kind: "preview-annotation" as const,
+  contextId: "preview-annotation_sidebar",
+  label: "Sidebar feedback",
+  annotationId: "sidebar",
+  pageUrl: "https://example.com/",
+  pageTitle: "Example",
+  comment: "Leave more space by the sidebar",
+  targetSummary: "1 marked region",
+  styleChanges: [],
+  regionCount: 1,
+  screenshotContextId: "image_shot",
+};
+const reference = (record: { kind: ComposerContextKind; contextId: string; label: string }) =>
+  formatComposerContextReference({
+    ...record,
+    contextId: ComposerContextId.make(record.contextId),
+  });
+
+/**
+ * A sent message with two images, a PDF and a browser annotation whose screenshot is the third
+ * image, each referenced inline as the composer writes them.
+ */
+export const attachmentMessage = (() => {
+  const a = image("a", "a.png");
+  const b = image("b", "b.png");
+  const shot = image("shot", "preview-annotation-sidebar.png");
+  return projectWith([
+    item(0, {
+      id: "user-attachments",
+      type: "user_message",
+      messageId: "msg-attachments",
+      inputIntent: "turn_start",
+      text: `Compare ${reference(a)} with ${reference(b)} and ${reference(notes)}\n${reference(annotation)}`,
+      attachments: [a, b, shot, notes].map((record) => ({
+        type: record.kind,
+        id: record.attachmentId,
+        name: record.name,
+        mimeType: record.mimeType,
+        sizeBytes: record.sizeBytes,
+      })),
+      context: { version: 1, records: [a, b, shot, notes, annotation] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
+function projectWith(visibleTurnItems: ReadonlyArray<ReturnType<typeof item>>) {
+  return {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-attachments")],
+    messages: [message("msg-attachments", "run-1", "")],
+    visibleTurnItems,
+  };
+}

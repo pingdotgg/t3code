@@ -910,8 +910,9 @@ export function DraftBlock(
     const ofProject =
       draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : "");
     const project = projectByKey.get(ofProject);
+    // apps/web: the count stands in for the text only when the draft has none.
     const attachments =
-      draft.attachments === 0
+      draft.preview || draft.attachments === 0
         ? null
         : m(
             msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
@@ -933,9 +934,7 @@ export function DraftBlock(
               ProjectBadge(h, project),
             ),
           title: m(msg("Unsent draft")),
-          description:
-            [draft.preview || null, attachments].filter(Boolean).join(" · ") ||
-            (project?.title ?? ""),
+          description: draft.preview || attachments || (project?.title ?? ""),
           revealActions: true,
           actions: Button(h, {
             variant: "ghost-muted",

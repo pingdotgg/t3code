@@ -36,6 +36,7 @@ import {
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
 import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
@@ -264,17 +265,15 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
       const drafts = yield* Effect.forEach(candidates, ({ key, projectKey: ofProject }) =>
         composer.loadDraft(key).pipe(
           Effect.map(
-            Option.flatMap((draft): Option.Option<UnsentDraft> => {
-              const text = draft.text.trim();
-              return text.length === 0 && draft.attachments.length === 0
+            Option.flatMap((draft): Option.Option<UnsentDraft> =>
+              draft.text.trim().length === 0 && draft.attachments.length === 0
                 ? Option.none()
                 : Option.some({
                     key,
-                    preview: text.split("\n")[0]!.slice(0, 80),
-                    attachments: draft.attachments.length,
+                    ...unsentDraftSummary(draft),
                     ...(ofProject === undefined ? {} : { projectKey: ofProject }),
-                  });
-            }),
+                  }),
+            ),
           ),
         ),
       );

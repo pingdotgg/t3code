@@ -3,7 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import { projectThreadSnapshot, ThreadRow } from "./timeline.ts";
-import { at, item, message, projection, run } from "./timeline.test-fixtures.ts";
+import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
 
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
   // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
@@ -173,5 +173,20 @@ it("times a notification-started turn from the notification and hides interrupt 
   assert.deepStrictEqual(
     folds.map((row) => row.durationMs),
     [3000, 11000],
+  );
+});
+
+it("shows an annotation's screenshot in its chip, not again beside the message", () => {
+  const row = projectThreadSnapshot(attachmentMessage).rows.find(
+    (candidate) => candidate._tag === "UserMessage",
+  );
+  assert(row?._tag === "UserMessage");
+  assert.deepStrictEqual(
+    row.images.map((image) => image.name),
+    ["a.png", "b.png"],
+  );
+  assert.deepStrictEqual(
+    row.context.find((chip) => chip.kind === "preview-annotation")?.screenshot?.name,
+    "preview-annotation-sidebar.png",
   );
 });

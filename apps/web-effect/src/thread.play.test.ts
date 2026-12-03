@@ -44,7 +44,6 @@ import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
-import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -74,7 +73,26 @@ const HostedTimeline = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
+      view: () =>
+        Toast.Provider(h, {
+          children: [ThreadTimeline(h, { props: h.props, slots: { footer: null } })],
+        }),
+    }),
+});
+
+// App puts the guest page under its toasts too.
+const HostedGuestView = Html.component({
+  name: "HostedGuestView",
+  props: GuestView.props,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [GuestView(h, { props: h.props })] }),
     }),
 });
 
@@ -426,7 +444,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
 
 it.effect("shows a guest the read-only timeline with their waiting message", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(GuestView), {
+    const play = yield* HtmlPlay.make(HostedGuestView, {
       entry: { shareId: GuestShareId.make("share-1"), credential: "share-1.signature" },
     });
 

@@ -22,6 +22,9 @@ import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-lab
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { imageMimeType } from "@t3tools/shared/image";
+import { videoMimeType } from "@t3tools/shared/video";
 import {
   getQuestionAnswerPreview,
   getQuestionAnswerText,
@@ -45,6 +48,8 @@ import {
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ChatAttachment,
+  type ComposerContextRecord,
   type UserInputAttachmentAnswerPayload,
   parseGoalCommand,
   OrchestrationV2ExecutionNode,
@@ -144,8 +149,25 @@ export const RewindTarget = Schema.Struct({
 });
 export type RewindTarget = typeof RewindTarget.Type;
 
-export const ImageRef = Schema.Struct({ attachmentId: Schema.String, name: Schema.String });
+export const ImageRef = Schema.Struct({
+  attachmentId: Schema.String,
+  name: Schema.String,
+  sizeBytes: Schema.Number,
+});
 export type ImageRef = typeof ImageRef.Type;
+
+/** A user message's other attachment: a card, or a player for video and audio. */
+export const FileRef = Schema.Struct({
+  attachmentId: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  /** Text the user pasted as a file, which apps/web names "Pasted text". */
+  pastedText: Schema.Boolean,
+  /** `other` is an attachment type this client does not know, which shows its name only. */
+  media: Schema.Literals(["file", "video", "audio", "other"]),
+});
+export type FileRef = typeof FileRef.Type;
 
 /** A context record riding on a user message, as the chip under it shows it. */
 export const ContextChip = Schema.Struct({
@@ -154,6 +176,12 @@ export const ContextChip = Schema.Struct({
   label: Schema.String,
   detail: Schema.String,
   threadId: Schema.NullOr(ThreadId),
+  /** An image or file record's attachment, which its chip opens. */
+  attachmentId: Schema.NullOr(Schema.String),
+  /** The screenshot a preview annotation names, which its details show. */
+  screenshot: Schema.NullOr(ImageRef),
+  /** A preview annotation's page, above its comment. */
+  heading: Schema.String,
 });
 export type ContextChip = typeof ContextChip.Type;
 
@@ -184,7 +212,7 @@ export const ThreadRow = UiSchema.TaggedEnum({
     runId: Schema.NullOr(RunId),
     text: Schema.String,
     createdAt: Schema.String,
-    attachments: Schema.Array(Schema.Struct({ name: Schema.String, type: Schema.String })),
+    attachments: Schema.Array(FileRef),
     images: Schema.Array(ImageRef),
     context: Schema.Array(ContextChip),
     guest: Schema.NullOr(Schema.String),
@@ -1029,55 +1057,117 @@ function contextChips(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
 ): ReadonlyArray<ContextChip> {
   const records = item.context?.records ?? [];
-  return records.flatMap((record): ReadonlyArray<ContextChip> => {
+  return records.map((record): ContextChip => {
     const base = { id: record.contextId, kind: record.kind, label: record.label };
-    if ("payload" in record) return [{ ...base, detail: "", threadId: null }];
+    const chip = (detail: string, threadId: ThreadId | null = null): ContextChip => ({
+      ...base,
+      detail,
+      threadId,
+      attachmentId: null,
+      screenshot: null,
+      heading: "",
+    });
+    if ("payload" in record) return chip("");
     switch (record.kind) {
       case "image":
       case "file":
-        return [];
+        return { ...chip(""), attachmentId: record.attachmentId };
       case "terminal":
-        return [{ ...base, detail: record.text, threadId: null }];
+        return chip(record.text);
       case "review-comment":
-        return [
-          {
-            ...base,
-            detail: `${record.filePath} ${record.rangeLabel}\n${record.text}`,
-            threadId: null,
-          },
-        ];
+        return chip(`${record.filePath} ${record.rangeLabel}\n${record.text}`);
       case "element":
-        return [{ ...base, detail: `${record.tagName} on ${record.pageUrl}`, threadId: null }];
+        return chip(`${record.tagName} on ${record.pageUrl}`);
       case "preview-annotation":
-        return [{ ...base, detail: record.comment, threadId: null }];
+        return {
+          ...chip(record.comment),
+          screenshot: annotationScreenshot(records, record.screenshotContextId),
+          heading: record.pageTitle?.trim() || record.pageUrl,
+        };
       case "mention":
-        return [{ ...base, detail: record.path, threadId: null }];
+        return chip(record.path);
       case "thread":
-        return [{ ...base, detail: record.title, threadId: record.threadId }];
+        return chip(record.title, record.threadId);
       case "response":
-        return [{ ...base, detail: record.citation.text, threadId: null }];
+        return chip(record.citation.text);
       default:
-        return [{ ...base, detail: "", threadId: null }];
+        return chip("");
     }
   });
 }
+
+// apps/web resolvePreviewAnnotationImage: an annotation owns only the screenshot its record names.
+function annotationScreenshot(
+  records: ReadonlyArray<ComposerContextRecord>,
+  screenshotContextId: string | undefined,
+): ImageRef | null {
+  if (screenshotContextId === undefined) return null;
+  const screenshot = records.find((record) => record.contextId === screenshotContextId);
+  return screenshot !== undefined && !("payload" in screenshot) && screenshot.kind === "image"
+    ? {
+        attachmentId: screenshot.attachmentId,
+        name: screenshot.name,
+        sizeBytes: screenshot.sizeBytes,
+      }
+    : null;
+}
+
+// apps/web isImageAttachment: legacy file attachments with an image type are images too.
+const isImageAttachment = (attachment: ChatAttachment) =>
+  attachment.type === "image" || (attachment.type === "file" && imageMimeType(attachment) !== null);
 
 function contextImages(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
 ): ReadonlyArray<ImageRef> {
   const attached = item.attachments.flatMap((attachment) =>
-    attachment.type === "image" ? [{ attachmentId: attachment.id, name: attachment.name }] : [],
+    isImageAttachment(attachment)
+      ? [{ attachmentId: attachment.id, name: attachment.name, sizeBytes: attachment.sizeBytes }]
+      : [],
   );
   const fromContext = (item.context?.records ?? []).flatMap((record) =>
     !("payload" in record) && record.kind === "image"
-      ? [{ attachmentId: record.attachmentId, name: record.name }]
+      ? [{ attachmentId: record.attachmentId, name: record.name, sizeBytes: record.sizeBytes }]
       : [],
   );
-  const seen = new Set<string>();
+  // A preview annotation's screenshot shows in its chip, not again beside the message.
+  const seen = new Set(
+    (item.context?.records ?? []).flatMap((record) =>
+      !("payload" in record) && record.kind === "preview-annotation"
+        ? [annotationScreenshot(item.context?.records ?? [], record.screenshotContextId)].flatMap(
+            (screenshot) => (screenshot === null ? [] : [screenshot.attachmentId]),
+          )
+        : [],
+    ),
+  );
   return [...attached, ...fromContext].filter((image) => {
     if (seen.has(image.attachmentId)) return false;
     seen.add(image.attachmentId);
     return true;
+  });
+}
+
+function messageFiles(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
+): ReadonlyArray<FileRef> {
+  return item.attachments.flatMap((attachment): ReadonlyArray<FileRef> => {
+    if (isImageAttachment(attachment)) return [];
+    const file = attachment.type === "file";
+    return [
+      {
+        attachmentId: attachment.id,
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        sizeBytes: attachment.sizeBytes,
+        pastedText: file && "source" in attachment && attachment.source?._tag === "pasted-text",
+        media: !file
+          ? "other"
+          : videoMimeType(attachment) !== null
+            ? "video"
+            : filePreviewKind(attachment) === "audio"
+              ? "audio"
+              : "file",
+      },
+    ];
   });
 }
 
@@ -1290,9 +1380,7 @@ export function projectThreadSnapshot(
               runId,
               text: presentation.text,
               createdAt,
-              attachments: item.attachments.flatMap((a) =>
-                a.type === "image" ? [] : [{ name: a.name, type: a.type }],
-              ),
+              attachments: messageFiles(item),
               images: contextImages(item),
               context: contextChips(item),
               guest: item.context?.guest?.name ?? null,
@@ -1892,7 +1980,15 @@ function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<Queu
           ? (presentation.guestName ?? "")
           : (message?.linkedSender?.title.trim() ?? ""),
       images: attachments.flatMap((attachment) =>
-        attachment.type === "image" ? [{ attachmentId: attachment.id, name: attachment.name }] : [],
+        attachment.type === "image"
+          ? [
+              {
+                attachmentId: attachment.id,
+                name: attachment.name,
+                sizeBytes: attachment.sizeBytes,
+              },
+            ]
+          : [],
       ),
       files: attachments.flatMap((attachment) =>
         attachment.type === "image" ? [] : [attachment.name],

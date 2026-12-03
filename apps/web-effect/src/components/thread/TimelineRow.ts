@@ -14,7 +14,13 @@ import {
 } from "@t3tools/contracts";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { TimestampFormat } from "@t3tools/contracts/settings";
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+  type ComposerContextReferenceOccurrence,
+} from "@t3tools/shared/composerContextReferences";
+import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import * as Cause from "effect/Cause";
@@ -31,7 +37,10 @@ import {
   Bot,
   CircleAlert,
   CircleCheck,
+  CircleDashed,
   CircleStop,
+  Download,
+  Eye,
   GitFork,
   GitPullRequest,
   Hammer,
@@ -43,6 +52,7 @@ import {
   MessagesSquare,
   Minimize2,
   RotateCcw,
+  Video,
   Zap,
 } from "lucide";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
@@ -66,7 +76,21 @@ import {
   PlainButton,
   Popover,
   Spinner,
+  Toast,
 } from "../../ui/index.ts";
+import { FileTypeIcon } from "../panel/panelIcons.ts";
+import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
+import {
+  BUBBLE_CHIP_INK,
+  CHIP,
+  CHIP_ACCENT,
+  CHIP_ICON,
+  CHIP_LABEL,
+  fileExtension,
+  fileLabel,
+  formatBytes,
+  MEDIA_EDGE,
+} from "./userMessageParts.ts";
 import { Icons } from "../Icons.ts";
 import { QuestionCard } from "../QuestionCard.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
@@ -76,6 +100,8 @@ import { FeedbackRequestCard, LinkRequestCard, SecretRequestCard } from "./Reque
 import { ThreadIcons } from "./threadIcons.ts";
 import {
   ThreadRow,
+  type ContextChip,
+  type FileRef,
   workEntryLabel,
   workGroupSummary,
   type WorkEntry,
@@ -147,6 +173,10 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   DismissedQuestion: { requestId: RuntimeRequestId },
   PressedOpenThread: { threadId: ThreadId },
   PressedCitation: { path: Schema.String },
+  PressedImage: { attachmentId: Schema.String },
+  PressedVideo: { attachmentId: Schema.String, name: Schema.String },
+  PressedAttachment: { attachmentId: Schema.String, name: Schema.String, download: Schema.Boolean },
+  SettledAttachment: { name: Schema.String, download: Schema.Boolean, opened: Schema.Boolean },
   PressedStatusAction: { action: Schema.Literals(["unsettle", "unsnooze"]) },
   EmittedMarkdown: { event: ChatMarkdownEvents },
   PressedRetryWorkspacePreparation: { runId: RunId },
@@ -350,51 +380,172 @@ const hoverActions =
 const timestamp = (h: H, time: string) =>
   time && h.p.class("text-xs tabular-nums text-muted-foreground").children(time);
 
-/** The message's text with apps/web's quote cards in place of its citation links. */
-function userMessageText(h: H, m: M, text: string) {
+type ReferenceChip<C> = (occurrence: ComposerContextReferenceOccurrence, key: string) => C;
+
+/** Text with each context reference drawn as its chip, as apps/web's user message markdown does. */
+function withReferenceChips<C>(text: string, keyPrefix: string, chip: ReferenceChip<C>) {
+  const occurrences = collectComposerContextReferences(text);
+  if (occurrences.length === 0) return [text];
+  const parts: Array<string | C> = [];
+  let at = 0;
+  occurrences.forEach((occurrence, index) => {
+    if (occurrence.start > at) parts.push(text.slice(at, occurrence.start));
+    parts.push(chip(occurrence, `${keyPrefix}:${index}`));
+    at = occurrence.end;
+  });
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}
+
+type CitationSegment = Extract<ReturnType<typeof splitCitations>[number], { _tag: "citation" }>;
+
+/** apps/web's quote card for a citation link in the message. */
+function citationCard(h: H, m: M, segment: CitationSegment, index: number) {
+  const { citation, leading, trailing } = segment;
+  const preview = citationPreview(citation);
+  return h.span
+    .key(`citation:${index}`)
+    .class(
+      CITATION_CARD_CLASS.outer,
+      leading ? "" : CITATION_CARD_CLASS.leadingGap,
+      trailing ? "" : CITATION_CARD_CLASS.trailingGap,
+    )
+    .children(
+      h.a
+        .attr("href", citationPath(citation))
+        .attr("aria-label", citationCardLabel(citation, m))
+        .attr("data-thread-find-ignore", "")
+        .class(CITATION_CARD_CLASS.link)
+        .on("click", () => TimelineRowMessage.PressedCitation({ path: citationPath(citation) }), {
+          preventDefault: true,
+        })
+        .children(
+          h.span
+            .attr("dir", "auto")
+            .class(CITATION_CARD_CLASS.preview)
+            .children(
+              preview.whole
+                ? preview.text
+                : [
+                    preview.before,
+                    h.mark.class(CITATION_CARD_CLASS.mark).children(preview.text),
+                    preview.after,
+                  ],
+            ),
+        ),
+      citation.comment
+        ? h.span.attr("dir", "auto").class(CITATION_CARD_CLASS.comment).children(citation.comment)
+        : null,
+    );
+}
+
+/** The message's text with apps/web's quote cards and context chips in place of their links. */
+function userMessageText<C>(h: H, m: M, text: string, chip: ReferenceChip<C>) {
   const segments = splitCitations(text);
-  if (segments.every((segment) => segment._tag === "text")) return text;
-  return segments.map((segment, index) => {
-    if (segment._tag === "text") {
-      // The card is a block, so the line breaks beside it would add blank lines.
-      return segment.text.replace(/^\n/, "").replace(/\n$/, "");
-    }
-    const { citation, leading, trailing } = segment;
-    const preview = citationPreview(citation);
-    return h.span
-      .key(`citation:${index}`)
-      .class(
-        CITATION_CARD_CLASS.outer,
-        leading ? "" : CITATION_CARD_CLASS.leadingGap,
-        trailing ? "" : CITATION_CARD_CLASS.trailingGap,
-      )
-      .children(
-        h.a
-          .attr("href", citationPath(citation))
-          .attr("aria-label", citationCardLabel(citation, m))
+  return segments.flatMap<string | C | ReturnType<typeof citationCard>>((segment, index) =>
+    segment._tag === "text"
+      ? withReferenceChips(
+          // The card is a block, so the line breaks beside it would add blank lines.
+          segments.length === 1 ? segment.text : segment.text.replace(/^\n/, "").replace(/\n$/, ""),
+          `text:${index}`,
+          chip,
+        )
+      : [citationCard(h, m, segment, index)],
+  );
+}
+
+const CHIP_ATTRS = { "data-slot": "context-chip", "data-thread-find-ignore": "" };
+
+function downloadButton(h: H, m: M, file: FileRef) {
+  const label = m(msg`Download ${{ label: fileLabel(file, m) }}`);
+  return Button(h, {
+    variant: "ghost-muted",
+    size: "icon-xs",
+    onPress: TimelineRowMessage.PressedAttachment({
+      attachmentId: file.attachmentId,
+      name: file.name,
+      download: true,
+    }),
+  })
+    .attr("aria-label", label)
+    .attr("title", label)
+    .children(LucideIcon(h, Download, { size: 14 }));
+}
+
+/** apps/web's preview annotation chip: its screenshot and comment in a popover. */
+function annotationChip(
+  h: H,
+  m: M,
+  model: Model,
+  chip: ContextChip,
+  key: string,
+  guestShareId: GuestShareId | null,
+) {
+  const disclosure = `annotation:${chip.id}`;
+  const open = model.expanded[disclosure] === true;
+  const accessibleLabel = m(msg`Preview annotation, ${{ label: chip.label }}`);
+  return Popover.Root<TimelineRowMessage, Component.Requirements<typeof AttachmentImage>>(h, {
+    key,
+    props: { open, side: "top", align: "center" },
+    onEmit: Popover.events(h, {
+      onOpen: () => TimelineRowMessage.ToggledItem({ disclosure, open: true }),
+      onClose: () => TimelineRowMessage.ToggledItem({ disclosure, open: false }),
+    }),
+    view: (popover) =>
+      h.span.class("contents").children(
+        popover
+          .trigger({ element: h.button })
+          .attr("type", "button")
+          .attr("data-slot", "context-chip")
           .attr("data-thread-find-ignore", "")
-          .class(CITATION_CARD_CLASS.link)
-          .on("click", () => TimelineRowMessage.PressedCitation({ path: citationPath(citation) }), {
-            preventDefault: true,
-          })
+          .attr("aria-label", m(msg`${{ label: accessibleLabel }}. Show details`))
+          .class(CHIP, CHIP_ACCENT["preview-annotation"]!)
           .children(
-            h.span
-              .attr("dir", "auto")
-              .class(CITATION_CARD_CLASS.preview)
-              .children(
-                preview.whole
-                  ? preview.text
-                  : [
-                      preview.before,
-                      h.mark.class(CITATION_CARD_CLASS.mark).children(preview.text),
-                      preview.after,
-                    ],
-              ),
+            LucideIcon(h, CHIP_ICON["preview-annotation"]!, { size: 14 }),
+            h.span.class(CHIP_LABEL).children(chip.label),
           ),
-        citation.comment
-          ? h.span.attr("dir", "auto").class(CITATION_CARD_CLASS.comment).children(citation.comment)
-          : null,
-      );
+        popover.mounted &&
+          Popover.Content(h, popover, {
+            padding: "none",
+            popupClass: "w-80",
+            children: [
+              h.div.class("p-2").children(
+                popover.title(h.h2.class("sr-only")).children(accessibleLabel),
+                h.div
+                  .class(
+                    "max-w-full overflow-hidden whitespace-normal rounded-lg border border-border/70 bg-background/70",
+                  )
+                  .children(
+                    chip.screenshot === null
+                      ? h.div
+                          .class(
+                            "border-b border-border/70 bg-muted/40 px-3 py-2 text-xs text-muted-foreground",
+                          )
+                          .children(m(msg("Screenshot unavailable")))
+                      : h.div
+                          .class("max-h-64 overflow-hidden border-b border-border/70 bg-muted")
+                          .children(
+                            AttachmentImage(h, {
+                              key: chip.screenshot.attachmentId,
+                              props: { ...chip.screenshot, guestShareId, fit: "contain" },
+                            }),
+                          ),
+                    h.div
+                      .class("min-w-0 px-3 py-2.5")
+                      .children(
+                        h.div
+                          .class("text-xs font-medium text-foreground")
+                          .children(chip.heading || m(msg("Preview annotation"))),
+                        chip.detail &&
+                          h.div
+                            .class("mt-1 whitespace-pre-wrap break-words text-sm")
+                            .children(chip.detail),
+                      ),
+                  ),
+              ),
+            ],
+          }),
+      ),
   });
 }
 
@@ -418,11 +569,308 @@ function renderUserMessage(
   const fold = toggle(model, "fold", false);
   const foldOpen = fold.open || matches(props, row.text);
   const sender = row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`);
+  const contextById = new Map(row.context.map((chip) => [chip.id, chip]));
+  const attachmentOf = (contextId: string) => {
+    const chip = contextById.get(contextId);
+    return (chip?.kind === "file" || chip?.kind === "image") && chip.attachmentId !== null
+      ? chip.attachmentId
+      : null;
+  };
+  const plainText = replaceComposerContextReferences(row.text, (reference) => reference.label);
   const summary =
-    row.text
+    plainText
       .split(/\r?\n/)
       .find((line) => line.trim().length > 0)
       ?.trim() ?? "";
+
+  // apps/web TimelineUserMessageRow's layout: what the message carries decides its shape.
+  const images = row.images;
+  const videos = row.attachments.filter((file) => file.media === "video");
+  const audio = row.attachments.filter((file) => file.media === "audio");
+  const files = row.attachments.filter((file) => file.media === "file");
+  const unknown = row.attachments.filter((file) => file.media === "other");
+  const chipped = new Set(
+    collectComposerContextReferences(row.text).flatMap((reference) => {
+      const id = attachmentOf(reference.contextId);
+      return id === null ? [] : [id];
+    }),
+  );
+  const unchippedFiles = files.filter((file) => !chipped.has(file.attachmentId));
+  const ownShape = !folded && row.guest === null;
+  const mediaCount = images.length + videos.length;
+  const onlyReferencesTo = (only: ReadonlyArray<FileRef>) => {
+    const ids = new Set(only.map((file) => file.attachmentId));
+    return (
+      replaceComposerContextReferences(row.text, (reference) => {
+        const id = attachmentOf(reference.contextId);
+        return id !== null && ids.has(id) ? "" : reference.label;
+      }).trim() === ""
+    );
+  };
+  // Images or videos sent without words show as media, not as a bubble around them.
+  const mediaOnly =
+    ownShape &&
+    row.text.trim() === "" &&
+    audio.length === 0 &&
+    unchippedFiles.length === 0 &&
+    unknown.length === 0 &&
+    mediaCount > 0;
+  // Media sent with words sits above the bubble as its own shape, like a chat app.
+  const mediaAboveText = ownShape && !mediaOnly && mediaCount > 0;
+  const standalone = mediaOnly || mediaAboveText;
+  const loneImage = standalone && videos.length === 0 && images.length === 1;
+  const collage = standalone && videos.length === 0 && images.length > 1;
+  const fileCardsOnly =
+    ownShape &&
+    files.length > 0 &&
+    mediaCount + audio.length + unknown.length === 0 &&
+    onlyReferencesTo(files);
+  const audioOnly =
+    ownShape &&
+    audio.length > 0 &&
+    mediaCount + files.length + unknown.length === 0 &&
+    onlyReferencesTo(audio);
+  const bubbleless = mediaOnly || fileCardsOnly || audioOnly;
+
+  const mediaBlock =
+    mediaCount > 0 &&
+    h.div
+      .class(
+        "grid",
+        !standalone
+          ? "mb-2 max-w-[210px] grid-cols-2 gap-2"
+          : loneImage
+            ? "max-w-full"
+            : collage
+              ? `${MEDIA_EDGE} w-80 max-w-full gap-px overflow-hidden rounded-2xl bg-black/9 dark:bg-white/12 ${
+                  images.length === 2
+                    ? "auto-rows-[12rem] grid-cols-2"
+                    : images.length === 3
+                      ? "auto-rows-[calc(6rem-0.5px)] grid-cols-[3fr_2fr]"
+                      : "auto-rows-[6rem] grid-cols-2"
+                }`
+              : mediaCount === 1
+                ? "w-80 max-w-full"
+                : "w-80 max-w-full grid-cols-2 gap-2",
+      )
+      .children(
+        images.map((image, index) =>
+          h.div
+            .key(`image:${image.attachmentId}`)
+            .class(
+              "bg-background/70",
+              loneImage
+                ? `${MEDIA_EDGE} overflow-hidden rounded-2xl`
+                : collage
+                  ? `overflow-hidden bg-background ${
+                      images.length === 3 && index === 0
+                        ? "row-span-2"
+                        : images.length > 3 &&
+                            images.length % 2 === 1 &&
+                            index === images.length - 1
+                          ? "col-span-2"
+                          : ""
+                    }`
+                  : standalone
+                    ? `${MEDIA_EDGE} aspect-[4/3] overflow-hidden rounded-2xl`
+                    : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+            )
+            .children(
+              AttachmentImage(h, {
+                key: image.attachmentId,
+                props: {
+                  ...image,
+                  guestShareId: props.guestShareId,
+                  fit: loneImage ? "contain" : "cover",
+                  gallery: images,
+                },
+              }),
+            ),
+        ),
+        videos.map((file) =>
+          h.div
+            .key(`video:${file.attachmentId}`)
+            .class(
+              "overflow-hidden",
+              standalone ? `${MEDIA_EDGE} rounded-2xl` : "rounded-lg border border-border/80",
+            )
+            .children(
+              AttachmentImage(h, {
+                key: file.attachmentId,
+                props: { ...file, guestShareId: props.guestShareId, media: "video", fit: "cover" },
+              }),
+            ),
+        ),
+      );
+
+  const referenceChip = (occurrence: ComposerContextReferenceOccurrence, key: string) => {
+    const chip = contextById.get(occurrence.contextId);
+    const label = occurrence.label;
+    const chipClass = (kind: string) => `${CHIP} ${CHIP_ACCENT[kind] ?? CHIP_ACCENT.unresolved}`;
+    const glyph = (kind: string) =>
+      kind === "file" || kind === "mention"
+        ? FileTypeIcon(h, label, 14)
+        : LucideIcon(h, CHIP_ICON[kind] ?? CHIP_ICON.file!, { size: 14 });
+    const chipLabel = (extra?: string) =>
+      h.span
+        .class(CHIP_LABEL)
+        .children(label, extra ? h.span.class("ms-[0.33em] text-3xs").children(extra) : null);
+    if (chip === undefined) {
+      return h.span
+        .key(key)
+        .attrs(CHIP_ATTRS)
+        .class(chipClass("unresolved"))
+        .attr("title", m(msg("This context is no longer available.")))
+        .attr("aria-label", m(msg`Unavailable context, ${{ label }}`))
+        .children(LucideIcon(h, CircleDashed, { size: 14 }), chipLabel());
+    }
+    const attachmentId = chip.attachmentId;
+    if (chip.kind === "image" && attachmentId !== null) {
+      const image = images.find((candidate) => candidate.attachmentId === attachmentId);
+      const size = formatAttachmentSize(image?.sizeBytes ?? 0, m);
+      return h.button
+        .key(key)
+        .attrs(CHIP_ATTRS)
+        .class(chipClass("image"))
+        .attr("type", "button")
+        .attr("aria-label", m(msg`Image attachment, ${{ name: label }}, ${{ size }}`))
+        .on("click", TimelineRowMessage.PressedImage({ attachmentId }))
+        .children(glyph("image"), chipLabel(size));
+    }
+    if (chip.kind === "file" && attachmentId !== null) {
+      const file = row.attachments.find((candidate) => candidate.attachmentId === attachmentId);
+      // The inline player stands in for an audio file's chip.
+      if (file?.media === "audio") return null;
+      if (file !== undefined) {
+        const name = fileLabel(file, m);
+        const size = formatAttachmentSize(file.sizeBytes, m);
+        const video = file.media === "video";
+        return h.button
+          .key(key)
+          .attrs(CHIP_ATTRS)
+          .class(chipClass(video ? "video" : "file"))
+          .attr("type", "button")
+          .attr(
+            "aria-label",
+            video
+              ? m(msg`Video attachment, ${{ label: name }}, ${{ size }}`)
+              : m(msg`File attachment, ${{ label: name }}, ${{ size }}`),
+          )
+          .attr("title", `${name}\n${size}`)
+          .on(
+            "click",
+            video
+              ? TimelineRowMessage.PressedVideo({ attachmentId, name: file.name })
+              : TimelineRowMessage.PressedAttachment({
+                  attachmentId,
+                  name: file.name,
+                  download: false,
+                }),
+          )
+          .children(
+            video ? LucideIcon(h, Video, { size: 14 }) : FileTypeIcon(h, file.name, 14),
+            chipLabel(size),
+          );
+      }
+    }
+    if (chip.kind === "thread" && chip.threadId !== null && !props.readOnly) {
+      return h.button
+        .key(key)
+        .attrs(CHIP_ATTRS)
+        .class(chipClass("thread"))
+        .attr("type", "button")
+        .attr("title", chip.detail)
+        .on("click", TimelineRowMessage.PressedOpenThread({ threadId: chip.threadId }))
+        .children(glyph("thread"), chipLabel());
+    }
+    if (chip.kind === "preview-annotation") {
+      return annotationChip(h, m, model, chip, key, props.guestShareId);
+    }
+    return h.span
+      .key(key)
+      .attrs(CHIP_ATTRS)
+      .class(chipClass(chip.kind))
+      .attr("title", chip.detail || chip.label)
+      .attr("data-context-kind", chip.kind)
+      .children(glyph(chip.kind), chipLabel());
+  };
+
+  const fileRow = (file: FileRef) => {
+    const name = fileLabel(file, m);
+    return h.div
+      .key(`file:${file.attachmentId}`)
+      .class("flex min-w-0 items-center gap-1")
+      .children(
+        PlainButton(h, {
+          onPress: TimelineRowMessage.PressedAttachment({
+            attachmentId: file.attachmentId,
+            name: file.name,
+            download: false,
+          }),
+        })
+          .attr("aria-label", m(msg`Preview ${{ label: name }}`))
+          .class(
+            "flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 text-left text-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          )
+          .children(
+            FileTypeIcon(h, file.name, 16),
+            h.span
+              .class("min-w-0 flex-1")
+              .children(
+                h.span.class("block truncate").children(name),
+                file.pastedText &&
+                  h.span
+                    .class("block text-xs tabular-nums text-muted-foreground")
+                    .children(formatBytes(file.sizeBytes)),
+              ),
+            LucideIcon(h, Eye, { size: 16 }),
+          ),
+        downloadButton(h, m, file),
+      );
+  };
+
+  const fileCard = (file: FileRef) => {
+    const name = fileLabel(file, m);
+    return h.div
+      .key(`card:${file.attachmentId}`)
+      .class(
+        "flex w-64 max-w-full items-center gap-1 rounded-2xl bg-message py-2 ps-2 pe-1 text-message-foreground",
+      )
+      .children(
+        PlainButton(h, {
+          onPress: TimelineRowMessage.PressedAttachment({
+            attachmentId: file.attachmentId,
+            name: file.name,
+            download: false,
+          }),
+        })
+          .attr("aria-label", m(msg`Preview ${{ label: name }}`))
+          .class(
+            "group/file flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+          )
+          .children(
+            h.span
+              .class("flex size-9 shrink-0 items-center justify-center rounded-lg bg-background/60")
+              .children(FileTypeIcon(h, file.name, 16)),
+            h.span
+              .class("min-w-0 flex-1")
+              .children(
+                h.span
+                  .class("block truncate text-sm font-medium group-hover/file:underline")
+                  .children(name),
+                h.span
+                  .class("block text-xs tabular-nums text-muted-foreground")
+                  .children(
+                    file.pastedText
+                      ? formatBytes(file.sizeBytes)
+                      : `${fileExtension(file, m)} · ${formatBytes(file.sizeBytes)}`,
+                  ),
+              ),
+          ),
+        downloadButton(h, m, file),
+      );
+  };
+
   return h.div
     .attr("data-timeline-row", "user")
     .attr("data-timeline-row-id", row.id)
@@ -442,19 +890,14 @@ function renderUserMessage(
                 : m(msg({ context: "noun, a message that steers the running turn" })`Steer`),
             ),
           ),
-      row.images.length > 0 &&
-        h.div.class("flex max-w-[82%] flex-wrap justify-end gap-1.5").children(
-          row.images.map((image) =>
-            AttachmentImage(h, {
-              key: image.attachmentId,
-              props: { ...image, guestShareId: props.guestShareId },
-            }),
-          ),
-        ),
+      mediaAboveText && h.div.class("flex max-w-[80%] justify-end").children(mediaBlock),
       h.div
         .class(
-          "relative min-w-0 max-w-[80%] rounded-2xl bg-message text-sm leading-relaxed text-message-foreground",
-          folded ? (foldOpen ? "w-full" : "") : "p-3",
+          "relative min-w-0 max-w-[80%] rounded-2xl text-sm leading-relaxed text-message-foreground",
+          BUBBLE_CHIP_INK,
+          bubbleless ? "" : "bg-message",
+          mediaAboveText ? "rounded-tr-md" : "",
+          folded ? (foldOpen ? "w-full" : "") : bubbleless ? "" : "p-3",
         )
         .children(
           folded &&
@@ -482,51 +925,48 @@ function renderUserMessage(
             .attr("hidden", folded && !foldOpen ? "" : undefined)
             .class(folded ? "max-h-96 overflow-auto px-3 pb-3" : "")
             .children(
-              h.div
-                .attr("data-thread-find-text", "true")
-                .class(
-                  "whitespace-pre-wrap break-words",
-                  collapsed ? "max-h-44 overflow-hidden" : "",
-                )
-                .attr(
-                  "style",
-                  collapsed
-                    ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
-                    : "",
-                )
-                .children(userMessageText(h, m, row.text)),
-              (row.attachments.length > 0 || row.context.length > 0) &&
-                h.div.class("mt-2 flex flex-wrap gap-1.5").children(
-                  row.attachments.map((attachment, index) =>
-                    Badge(h, { variant: "outline", size: "lg", weight: "normal" })
-                      .key(`file:${index}:${attachment.name}`)
-                      .class("max-w-56")
-                      .children(
-                        ThreadIcons.file(h, 11),
-                        h.span.class("truncate").children(attachment.name),
-                      ),
-                  ),
-                  row.context.map((chip) =>
-                    chip.threadId !== null && !props.readOnly
-                      ? Button(h, {
-                          variant: "outline",
-                          size: "micro",
-                          onPress: TimelineRowMessage.PressedOpenThread({
-                            threadId: chip.threadId,
-                          }),
-                        })
-                          .key(`ctx:${chip.id}`)
-                          .attr("title", chip.detail)
-                          .class("max-w-56")
-                          .children(h.span.class("truncate").children(chip.label))
-                      : Badge(h, { variant: "outline", size: "lg", weight: "normal" })
-                          .key(`ctx:${chip.id}`)
-                          .attr("title", chip.detail || chip.label)
-                          .attr("data-context-kind", chip.kind)
-                          .class("max-w-56")
-                          .children(h.span.class("truncate").children(chip.label)),
+              !mediaAboveText && mediaBlock,
+              audio.length > 0 &&
+                h.div.class("flex max-w-full flex-col gap-1", audioOnly ? "" : "mb-2").children(
+                  audio.map((file) =>
+                    AttachmentImage(h, {
+                      key: `audio:${file.attachmentId}`,
+                      props: { ...file, guestShareId: props.guestShareId, media: "audio" },
+                    }),
                   ),
                 ),
+              fileCardsOnly &&
+                h.div.class("flex flex-col items-end gap-1").children(files.map(fileCard)),
+              !fileCardsOnly &&
+                (unchippedFiles.length > 0 || unknown.length > 0) &&
+                h.div.class("mb-2 flex flex-col gap-1").children(
+                  unchippedFiles.map(fileRow),
+                  unknown.map((file) =>
+                    h.div
+                      .key(`other:${file.attachmentId}`)
+                      .class("flex min-w-0 items-center gap-2 py-1 text-sm")
+                      .children(
+                        FileTypeIcon(h, file.name, 16),
+                        h.span.class("min-w-0 flex-1 truncate").children(file.name),
+                      ),
+                  ),
+                ),
+              !fileCardsOnly &&
+                !audioOnly &&
+                row.text.trim().length > 0 &&
+                h.div
+                  .attr("data-thread-find-text", "true")
+                  .class(
+                    "whitespace-pre-wrap break-words",
+                    collapsed ? "max-h-44 overflow-hidden" : "",
+                  )
+                  .attr(
+                    "style",
+                    collapsed
+                      ? "mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent);-webkit-mask-image:linear-gradient(to bottom,black calc(100% - 1.75rem),transparent)"
+                      : "",
+                  )
+                  .children(userMessageText(h, m, row.text, referenceChip)),
               isLong &&
                 h.div.class("mt-1.5 flex justify-end").children(
                   Button(h, { variant: "ghost-muted", size: "micro", onPress: body.onPress })
@@ -1728,6 +2168,50 @@ export const TimelineRow = Html.component({
       DismissedQuestion: ($, { requestId }) =>
         $.emit(TimelineRowEvents.DismissedQuestion({ requestId })),
       PressedCitation: ($, { path }) => $.run(OpenCitationSource.make({ path })),
+      PressedImage: ($, { attachmentId }) => {
+        const images = $.props.row._tag === "UserMessage" ? $.props.row.images : [];
+        const index = images.findIndex((image) => image.attachmentId === attachmentId);
+        return index < 0
+          ? $
+          : $.run(ExpandImages.make({ images, index, guestShareId: $.props.guestShareId }));
+      },
+      PressedVideo: ($, { attachmentId, name }) =>
+        $.run(
+          ExpandImages.make({
+            images: [{ attachmentId, name, sizeBytes: 0 }],
+            index: 0,
+            kind: "video",
+            guestShareId: $.props.guestShareId,
+          }),
+        ),
+      PressedAttachment: ($, { attachmentId, name, download }) =>
+        $.run(
+          OpenAttachment.make({
+            attachmentId,
+            name,
+            download,
+            guestShareId: $.props.guestShareId,
+          }).pipe(
+            Command.map((opened) =>
+              TimelineRowMessage.SettledAttachment({ name, download, opened }),
+            ),
+          ),
+        ),
+      SettledAttachment: ($, { name, download, opened }) => {
+        if (opened) return $;
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: `attachment:${name}`,
+            variant: "error",
+            title: download
+              ? m(msg`Could not download ${{ name }}`)
+              : m(msg("The attachment is unavailable.")),
+            ...(download ? { description: m(msg("The attachment is unavailable.")) } : {}),
+          }),
+        );
+      },
       ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
@@ -1747,7 +2231,7 @@ export const TimelineRow = Html.component({
         h.reads.i18n.locale,
       ) ?? h.div,
   })
-  .pipe(Component.provide(GetEntryDetail.layer));
+  .pipe(Component.provide([GetEntryDetail.layer, ExpandImages.layer, OpenAttachment.layer]));
 
 /** The work entries the reader opened whose output the wire left out. */
 function openedFetches(row: ThreadRow, expanded: Readonly<Record<string, boolean>>) {
