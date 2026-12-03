@@ -15318,6 +15318,8 @@
   "d1d1a52cef61e4ec": "Estándar",
   "713e62905a105d79": "Rápida",
   "b451c62a2d45932a": "Ultrarrápida",
+  "ce090394867122c2": "¿Salir sin guardar? Se perderán tus cambios en este archivo.",
+  "4618a27ff5782bed": "Leave",
   "9bede76932d0f612": "Guardado, pero todavía no se ejecuta.",
   "a452844ccad82afd": "No se guardó. No cambió nada en el servidor.",
   "b84ceb271c31d4d2": "Eliminado, pero lo que se ejecuta aún no se ha actualizado.",

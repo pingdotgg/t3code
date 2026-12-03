@@ -124,6 +124,30 @@ it.effect("a hosted pairing link opens its own page even in a paired browser", (
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("leaving a workflow file with unsaved changes asks first", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
+    yield* play.click(HtmlLocator.role("button", { name: /nightly-review\.ts/ }));
+    yield* play.type(HtmlLocator.label("Source of nightly-review.ts"), "// draft\n");
+    const editing = router.location().url;
+
+    yield* router.push(AppRoute.Usage());
+    yield* play
+      .expect(Locator.text("Leave without saving? Your changes to this file are lost."))
+      .toExist();
+    assert.strictEqual(router.location().url, editing);
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    assert.strictEqual(router.location().url, editing);
+
+    yield* router.push(AppRoute.Usage());
+    yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
+    yield* play.expect(HtmlLocator.label("Source of nightly-review.ts")).toBeAbsent();
+    assert.strictEqual(router.location().url, "/usage");
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("opens workflow definitions and edits a file", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

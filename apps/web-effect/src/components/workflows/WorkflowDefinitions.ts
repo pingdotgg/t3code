@@ -1,8 +1,8 @@
-import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Plus, X } from "lucide";
 
-import { Alert, Button, Input, LucideIcon, PlainButton } from "../../ui/index.ts";
+import { Alert, Button, ConfirmDialog, Input, LucideIcon, PlainButton } from "../../ui/index.ts";
 import {
   clientRpcRequiredScopes,
   EnvironmentId,
@@ -85,6 +85,10 @@ export const WorkflowDefinitionsModel = Schema.Struct({
   naming: Schema.NullOr(Schema.String),
   drafts: Schema.Record(Schema.String, Schema.String),
   confirmingDelete: Schema.Boolean,
+  /** apps/web's "Leave without saving?": the navigation a draft stopped, while it asks. */
+  leaving: ConfirmDialog.State(Router.Attempt),
+  /** The person chose to leave; the draft no longer holds the router. */
+  released: Schema.Boolean,
   refusal: Schema.NullOr(Refusal),
   saved: Schema.NullOr(Schema.String),
 });
@@ -100,6 +104,9 @@ export const WorkflowDefinitionsMessage = UiSchema.TaggedEnum({
   PressedOpenFile: { name: Schema.NullOr(Schema.String) },
   UpdatedSource: { name: Schema.String, value: Schema.String },
   PressedSave: {},
+  LeavingWithDraft: { attempt: Router.Attempt },
+  ConfirmedLeave: {},
+  CancelledLeave: {},
   PressedDiscard: {},
   PressedDelete: {},
   PressedConfirmDelete: {},
@@ -208,6 +215,18 @@ const HoldUnload = Mount.makeStream("HoldUnload", { args: {} }, () =>
   ),
 );
 
+/** The open file has edits the disk doesn't. */
+const dirtyOf = (props: { readonly file: string | null }, model: WorkflowDefinitionsModel) => {
+  const name = props.file;
+  if (name === null || model.files === null) return false;
+  const shown = model.files.files.find((file) => file.name === name) ?? null;
+  const draft = model.drafts[name];
+  return (
+    shown === null ||
+    (draft !== undefined && normalizeLineBreaks(draft) !== normalizeLineBreaks(shown.source))
+  );
+};
+
 const withoutKey = (record: Readonly<Record<string, string>>, key: string) =>
   Object.fromEntries(Object.entries(record).filter(([name]) => name !== key));
 
@@ -227,6 +246,13 @@ export const WorkflowDefinitions = Html.component({
   },
 })
   .make({
+    subscriptions: ({ props, model }) => [
+      !model.released &&
+        dirtyOf(props, model) &&
+        Router.blocked("workflow-definition-draft", (attempt) =>
+          WorkflowDefinitionsMessage.LeavingWithDraft({ attempt }),
+        ),
+    ],
     init: ($) =>
       $.set({
         files: null,
@@ -234,6 +260,8 @@ export const WorkflowDefinitions = Html.component({
         naming: null,
         drafts: {},
         confirmingDelete: false,
+        leaving: null,
+        released: false,
         refusal: null,
         saved: null,
       }).run(LoadDefinitions.make({})),
@@ -257,6 +285,28 @@ export const WorkflowDefinitions = Html.component({
         ),
       UpdatedSource: ($, { name, value }) =>
         $.evolve({ drafts: (drafts) => ({ ...drafts, [name]: value }), saved: null }),
+      LeavingWithDraft: ($, { attempt }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          leaving: ConfirmDialog.opened(
+            {
+              title: m(msg("Leave without saving? Your changes to this file are lost.")),
+              confirmLabel: m(msg("Leave")),
+              destructive: true,
+            },
+            attempt,
+          ),
+        });
+      },
+      // Releasing the block and retrying in one update navigates.
+      ConfirmedLeave: ($) => {
+        const leaving = $.model.leaving;
+        if (leaving === null) return $.model;
+        return $.evolve({ leaving: ConfirmDialog.closed, released: true }).run(
+          Router.Retry.make({ attempt: leaving.subject }).pipe(Command.asNoop),
+        );
+      },
+      CancelledLeave: ($) => $.evolve({ leaving: ConfirmDialog.closed }),
       PressedSave: ($) => {
         const name = $.props.file;
         if (name === null || !canSaveOf($.queries.access)) return $.model;
@@ -399,6 +449,12 @@ export const WorkflowDefinitions = Html.component({
                   : msg("Saved and running"),
         );
         return h.div.class("flex min-h-0 flex-1 flex-col").children(
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.leaving,
+            onConfirm: WorkflowDefinitionsMessage.ConfirmedLeave(),
+            onCancel: WorkflowDefinitionsMessage.CancelledLeave(),
+          }),
           h.div
             .class("flex shrink-0 items-center gap-2 border-b border-border px-4 py-2 text-xs")
             .children(
