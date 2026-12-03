@@ -1,1 +1,6 @@
 packages: []
+# This folder pins pnpm 10 (packageManager), which reads onlyBuiltDependencies, not the
+# allowBuilds map of the root workspace. Without it every install exits with ERR_PNPM_IGNORED_BUILDS.
+onlyBuiltDependencies:
+  - esbuild
+  - workerd
