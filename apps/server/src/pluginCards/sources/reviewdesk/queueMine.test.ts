@@ -20,7 +20,7 @@ const AUTHOR = {
   url: "https://gitlab.example.com/group/app/-/merge_requests/51",
   role: "author",
   section: "needs-you",
-  turn: { who: "you", name: "Biruk", username: "biruk", extra: true },
+  turn: { who: "you", name: "Ada", username: "ada", extra: true },
   why: {
     kind: "thread-reply",
     text: "Tove replied on your thread",
@@ -134,7 +134,7 @@ it.effect(
             title: "Retry card auth on timeout",
             url: "https://gitlab.example.com/group/app/-/merge_requests/51",
             role: "author",
-            turn: { who: "you", name: "Biruk" },
+            turn: { who: "you", name: "Ada" },
             why: { text: "Tove replied on your thread", at: "2026-11-21T09:00:00Z" },
             ballSince: "2026-11-21T09:00:00Z",
           },

@@ -1,6 +1,9 @@
-import { PluginCardError } from "@t3tools/contracts";
+import { PluginCardError, type ThreadId } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
@@ -15,6 +18,7 @@ const KIND = "reviewdesk.queue";
 const KEY = "mine";
 const REFRESH = { id: "refresh", label: "Refresh", type: "command" } as const;
 const NO_FLAGS_WITH_VALUES = new Set<string>();
+const STALE_AFTER = Duration.seconds(30);
 
 export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* () {
   const settingsOption = yield* Effect.serviceOption(ServerSettingsService);
@@ -30,11 +34,13 @@ export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* ()
     Effect.map((value) => value.reviewdeskQueueCardEnabled),
     Effect.orElseSucceed(() => false),
   );
-  const cache = yield* Cache.make({
+  // A shown card's read must not expire: runAction resolves the card first, which would run the CLI.
+  const cache = yield* Cache.makeWith((_key: typeof KEY) => readQueueMine, {
     capacity: 1,
-    timeToLive: "30 seconds",
-    lookup: (_key: typeof KEY) => readQueueMine,
+    timeToLive: (exit) =>
+      Exit.isSuccess(exit) && exit.value._tag !== "absent" ? Duration.infinity : STALE_AFTER,
   });
+  const threadsWithCard = new Set<ThreadId>();
   const refreshes = yield* PubSub.unbounded<void>();
   const refreshSubscription = yield* PubSub.subscribe(refreshes);
   // The settings stream starts with future updates, so register before reading the baseline.
@@ -56,10 +62,23 @@ export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* ()
       : [];
 
   const resolve: PluginCardSource["resolve"] = Effect.fn("PluginCards.reviewdesk.resolve")(
-    function* (ref) {
+    function* (ref, threadId) {
       if (ref.kind !== KIND || !(yield* enabled)) return null;
+      if (!threadsWithCard.has(threadId)) {
+        const now = yield* Clock.currentTimeMillis;
+        const dropped = yield* Cache.invalidateWhen(
+          cache,
+          KEY,
+          (cached) =>
+            cached._tag !== "absent" &&
+            now - Date.parse(cached.readAt) >= Duration.toMillis(STALE_AFTER),
+        );
+        // Open cards must follow the new read, or their Refresh would look up a different one.
+        if (dropped) yield* PubSub.publish(refreshes, undefined);
+      }
       const read = yield* Cache.get(cache, KEY);
       if (read._tag === "absent" || !(yield* enabled)) return null;
+      threadsWithCard.add(threadId);
 
       const content =
         read._tag === "ok"
@@ -80,6 +99,7 @@ export const reviewdeskSource: PluginCardSourceFactory = Effect.gen(function* ()
       Stream.prepend([initialEnabled]),
       Stream.changes,
       Stream.drop(1),
+      Stream.tap(() => Cache.invalidate(cache, KEY)),
       Stream.as(undefined),
     ),
   );

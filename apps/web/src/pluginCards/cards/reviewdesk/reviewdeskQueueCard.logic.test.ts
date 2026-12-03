@@ -15,7 +15,7 @@ const replied = {
   title: "Retry card auth on timeout",
   url: "https://gitlab.example.com/group/app/-/merge_requests/51",
   role: "author",
-  turn: { who: "you", name: "Biruk" },
+  turn: { who: "you", name: "Ada" },
   why: { text: "Tove replied on your thread", at: "2026-12-03T12:03:00Z" },
   ballSince: "2026-12-03T12:00:00Z",
 } as const satisfies ReviewdeskQueueRow;

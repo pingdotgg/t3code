@@ -40,7 +40,7 @@ const ROW = {
   title: "Retry card auth on timeout",
   url: "https://gitlab.example.com/group/app/-/merge_requests/51",
   role: "author",
-  turn: { who: "you", name: "Biruk" },
+  turn: { who: "you", name: "Ada" },
   why: { text: "Tove replied on your thread", at: AT },
   ballSince: AT,
 } as const;
@@ -60,7 +60,7 @@ const CLI_ROW = {
   projectId: 42,
   iid: 51,
   section: "needs-you",
-  turn: { ...ROW.turn, username: "biruk" },
+  turn: { ...ROW.turn, username: "ada" },
   why: { ...ROW.why, kind: "thread-reply", count: 1, people: [{ name: "Tove", username: "tove" }] },
 };
 const CLI_OTHER_ROW = { ...OTHER_ROW, projectId: 42, iid: 12, section: "needs-you" };
@@ -339,64 +339,97 @@ it.effect.each([
   }),
 );
 
-it.effect(
-  "shares one cache across threads, expires at 30 seconds, and restamps every new read",
-  () =>
-    Effect.gen(function* () {
-      const { calls, resolve, replaceReply } = yield* setup();
-      expect(yield* resolve()).toMatchObject({ updatedAt: NOW, data: { readAt: NOW } });
+it.effect("keeps a shown card's read until it is invalidated", () =>
+  Effect.gen(function* () {
+    const { calls, resolve, replaceReply } = yield* setup();
+    expect(yield* resolve()).toMatchObject({ updatedAt: NOW, data: { readAt: NOW } });
+    replaceReply(Effect.succeed(unpaired));
 
-      yield* TestClock.adjust("29999 millis");
-      expect(yield* resolve(REF, OTHER_THREAD)).toMatchObject({
-        updatedAt: NOW,
-        data: { readAt: NOW },
-      });
-      expect(calls).toHaveLength(1);
+    yield* TestClock.adjust("1 hour");
+    expect(yield* resolve()).toMatchObject({ updatedAt: NOW, data: { readAt: NOW } });
+    expect(calls).toHaveLength(1);
+  }),
+);
 
-      yield* TestClock.adjust("1 millis");
-      expect(yield* resolve()).toMatchObject({
-        updatedAt: "2026-11-21T10:00:30.000Z",
-        data: { readAt: "2026-11-21T10:00:30.000Z" },
-      });
-      expect(calls).toHaveLength(2);
+it.effect("reads again for a thread new to the card once the read is 30 seconds old", () =>
+  Effect.gen(function* () {
+    const { calls, resolve, replaceReply } = yield* setup();
+    yield* resolve();
 
-      replaceReply(Effect.succeed(failed));
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* resolve()).toMatchObject({
-        updatedAt: "2026-11-21T10:01:01.000Z",
-        data: { status: "failed", rows: [], total: 0, readAt: "2026-11-21T10:01:01.000Z" },
-      });
-      expect(calls).toHaveLength(3);
+    yield* TestClock.adjust("29999 millis");
+    expect(yield* resolve(REF, OTHER_THREAD)).toMatchObject({ data: { readAt: NOW } });
+    expect(calls).toHaveLength(1);
 
-      yield* TestClock.adjust("31 seconds");
-      expect(yield* resolve()).toMatchObject({
-        updatedAt: "2026-11-21T10:01:32.000Z",
-        data: { status: "failed", readAt: "2026-11-21T10:01:32.000Z" },
-      });
-      expect(calls).toHaveLength(4);
-    }),
+    replaceReply(Effect.succeed(failed));
+    yield* TestClock.adjust("1 millis");
+    const at = "2026-11-21T10:00:30.000Z";
+    expect(yield* resolve(REF, ThreadId.make("thread-c"))).toMatchObject({
+      updatedAt: at,
+      data: { status: "failed", rows: [], total: 0, readAt: at },
+    });
+    expect(calls).toHaveLength(2);
+  }),
+);
+
+it.effect("updates the open thread when another thread's first card reads again", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup({ existing: [command("reviewdesk queue --mine")] });
+    const { next } = yield* harness.openThread;
+    expect(yield* next).toStrictEqual({ threadId: THREAD, cards: [populatedCard] });
+
+    harness.replaceReply(Effect.succeed(unpaired));
+    yield* TestClock.adjust("31 seconds");
+    expect(yield* harness.resolve(REF, OTHER_THREAD)).toBeNull();
+    yield* TestClock.adjust("150 millis");
+
+    expect(yield* next).toStrictEqual({ threadId: THREAD, cards: [] });
+    expect(harness.calls).toHaveLength(2);
+  }),
+);
+
+it.effect("caches an absent reviewdesk for 30 seconds only", () =>
+  Effect.gen(function* () {
+    const { calls, resolve, replaceReply } = yield* setup();
+    replaceReply(Effect.succeed(unpaired));
+    expect(yield* resolve()).toBeNull();
+
+    replaceReply(populated);
+    yield* TestClock.adjust("29999 millis");
+    expect(yield* resolve()).toBeNull();
+    expect(calls).toHaveLength(1);
+
+    yield* TestClock.adjust("1 millis");
+    expect(yield* resolve()).toMatchObject({ data: { status: "ok", rows: [ROW] } });
+    expect(calls).toHaveLength(2);
+  }),
 );
 
 it.effect.each([
-  ["an unchanged queue", queue(CLI_ROW), { status: "ok", rows: [ROW], total: 1 }],
-  ["updated rows", queue(CLI_OTHER_ROW), { status: "ok", rows: [OTHER_ROW], total: 1 }],
-  ["empty queue", queue(), { status: "ok", rows: [], total: 0 }],
-  ["failed card", failed, { status: "failed", rows: [], total: 0 }],
-  ["no card", unpaired, null],
-] as const)("refreshes the open thread to show %s", ([, reply, data]) =>
+  ["an unchanged queue", Effect.succeed(queue(CLI_ROW)), { status: "ok", rows: [ROW], total: 1 }],
+  [
+    "updated rows",
+    Effect.succeed(queue(CLI_OTHER_ROW)),
+    { status: "ok", rows: [OTHER_ROW], total: 1 },
+  ],
+  ["empty queue", Effect.succeed(queue()), { status: "ok", rows: [], total: 0 }],
+  ["failed card", Effect.succeed(failed), { status: "failed", rows: [], total: 0 }],
+  ["no card", Effect.succeed(unpaired), null],
+  ["no card when missing", missing, null],
+  ["no card when unsupported", Effect.succeed(unsupported), null],
+] as const)("refreshes an old card with one read to show %s", ([, reply, data]) =>
   Effect.gen(function* () {
     const harness = yield* setup({ existing: [command("reviewdesk queue --mine")] });
     const { cards, next } = yield* harness.openThread;
     expect(yield* next).toStrictEqual({ threadId: THREAD, cards: [populatedCard] });
 
-    harness.replaceReply(Effect.succeed(reply));
-    yield* TestClock.adjust("1 second");
+    harness.replaceReply(reply);
+    yield* TestClock.adjust("31 seconds");
     const input = { threadId: THREAD, cardId: "reviewdesk.queue:mine", actionId: "refresh" };
     yield* cards.runAction(input);
     expect(harness.calls).toHaveLength(1);
     yield* TestClock.adjust("150 millis");
 
-    const at = "2026-11-21T10:00:01.150Z";
+    const at = "2026-11-21T10:00:31.150Z";
     expect(yield* next).toStrictEqual({
       threadId: THREAD,
       cards: data === null ? [] : [placedCard({ ...data, readAt: at }, 1, at)],
@@ -492,6 +525,16 @@ it.effect("adds and removes the card on the same open thread when the flag chang
     expect(yield* next).toStrictEqual({ threadId: THREAD, cards: [] });
     expect(yield* Queue.size(snapshots)).toBe(0);
     expect(harness.calls).toHaveLength(1);
+
+    harness.replaceReply(Effect.succeed(queue()));
+    yield* harness.updateSettings({ reviewdeskQueueCardEnabled: true });
+    yield* TestClock.adjust("150 millis");
+    const again = "2026-11-21T10:00:00.450Z";
+    expect(yield* next).toStrictEqual({
+      threadId: THREAD,
+      cards: [placedCard({ status: "ok", rows: [], total: 0, readAt: again }, 1, again)],
+    });
+    expect(harness.calls).toHaveLength(2);
   }),
 );
 
