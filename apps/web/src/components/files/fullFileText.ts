@@ -59,6 +59,7 @@ function unfinishedUtf8(bytes: Uint8Array): Uint8Array {
 }
 
 const lastBytes = (tail: Uint8Array, bytes: Uint8Array) => {
+  if (bytes.length >= 3) return bytes.slice(-3);
   const joined = new Uint8Array(tail.length + bytes.length);
   joined.set(tail);
   joined.set(bytes, tail.length);
