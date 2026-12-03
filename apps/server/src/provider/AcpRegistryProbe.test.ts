@@ -418,18 +418,18 @@ describe("ACP Registry probe", () => {
   });
 
   it.effect.each([
-    { name: "a long cursor verbatim", cursor: "c".repeat(2_049), expected: "c".repeat(2_049) },
     {
       name: "a cursor at the limit",
       cursor: "c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH),
       expected: "c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH),
     },
+    { name: "a cursor with surrounding spaces", cursor: " c c ", expected: " c c " },
+    { name: "no cursor for an empty one", cursor: "", expected: null },
     {
-      name: "no cursor past the limit",
+      name: "an error for a cursor past the limit",
       cursor: "c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH + 1),
-      expected: null,
+      expected: "The ACP agent returned a session page cursor that is too long.",
     },
-    { name: "no empty cursor", cursor: "", expected: null },
   ])("returns $name for the next session page", ({ cursor, expected }) => {
     const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
       search: () => Effect.die("unused search"),
@@ -466,7 +466,11 @@ describe("ACP Registry probe", () => {
       cwd: process.cwd(),
       environment: process.env,
     }).pipe(
-      Effect.map((listed) => expect(listed.nextCursor).toBe(expected)),
+      Effect.match({
+        onSuccess: (listed) => listed.nextCursor,
+        onFailure: (error) => error.message,
+      }),
+      Effect.map((nextCursor) => expect(nextCursor).toBe(expected)),
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
       Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );

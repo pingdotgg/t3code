@@ -156,7 +156,7 @@ export const AcpRegistrySession = Schema.Struct({
 export type AcpRegistrySession = typeof AcpRegistrySession.Type;
 
 // ACP cursors are opaque; agents may encode the pages they already returned in them.
-export const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH = 16_384;
+export const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH = 65_536;
 const AcpRegistrySessionCursor = Schema.String.check(
   Schema.isMaxLength(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH),
 );
