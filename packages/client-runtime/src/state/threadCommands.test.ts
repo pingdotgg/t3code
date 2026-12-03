@@ -459,6 +459,11 @@ describe("remote thread lifecycle commands", () => {
     ["unsnooze", { reason: "user" }, { snoozedUntil: null, snoozedAt: null }],
     ["pin", { orderKey: "a" }, { pinnedAt: expect.any(Object), pinOrderKey: "a" }],
     ["unpin", {}, { pinnedAt: null, pinOrderKey: null }],
+    [
+      "hide",
+      {},
+      { hiddenAt: expect.any(Object), settledOverride: null, settledAt: null, pinnedAt: null },
+    ],
     ["setAutoSettle", { enabled: false }, { autoSettleDisabledAt: expect.any(Object) }],
     ["reorderPin", { orderKey: "b" }, { pinOrderKey: "b" }],
     ["reorderActive", { orderKey: "b" }, { activeOrderKey: "b" }],
@@ -475,13 +480,13 @@ describe("remote thread lifecycle commands", () => {
           threads: [
             {
               ...SNAPSHOT.threads[0]!,
-              ...(action === "unsettle" || action === "pin"
+              ...(action === "unsettle" || action === "pin" || action === "hide"
                 ? { settledOverride: "settled" as const, settledAt: NOW }
                 : {}),
               ...(action === "unsnooze" || action === "settle" || action === "pin"
                 ? { snoozedUntil: FUTURE, snoozedAt: NOW }
                 : {}),
-              ...(action === "unpin" || action === "settle"
+              ...(action === "unpin" || action === "settle" || action === "hide"
                 ? { pinnedAt: NOW, pinOrderKey: "a" }
                 : {}),
             },

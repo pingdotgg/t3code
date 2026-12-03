@@ -628,6 +628,10 @@ export function createThreadEnvironmentAtoms<R, E>(
     pinOrderKey: null,
     snoozedUntil: null,
     snoozedAt: null,
+    settledOverride: thread.settledOverride === "settled" ? null : thread.settledOverride,
+    settledAt: thread.settledOverride === "settled" ? null : thread.settledAt,
+    unsettledAt: thread.settledOverride === "active" ? (thread.unsettledAt ?? null) : null,
+    ...(thread.limitRecovery ? { limitRecovery: { ...thread.limitRecovery, snooze: false } } : {}),
   }));
   const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
