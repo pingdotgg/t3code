@@ -8,6 +8,7 @@ import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { toastManager } from "~/components/ui/toast";
 
 import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
@@ -107,6 +108,13 @@ function ExtendedOfficeViewer(props: {
   const [page, setPage] = useState(0);
   const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
+  const copyWaiters = useRef(
+    new Set<{
+      readonly sheet: number;
+      readonly resolve: (text: string) => void;
+      readonly reject: (error: Error) => void;
+    }>(),
+  );
   const selectedSheet = useRef(0);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,7 +130,12 @@ function ExtendedOfficeViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
+    const rejectCopies = (message: string) => {
+      for (const waiter of copyWaiters.current) waiter.reject(new Error(message));
+      copyWaiters.current.clear();
+    };
     const fail = (message: string) => {
+      rejectCopies(message);
       if (!controller.signal.aborted) setError(message);
       controller.abort();
       worker.terminate();
@@ -167,6 +180,11 @@ function ExtendedOfficeViewer(props: {
         worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current });
       } else if (result.type === "sheet-copy") {
         setSheetCopy(result);
+        for (const waiter of copyWaiters.current) {
+          if (waiter.sheet !== result.sheet) continue;
+          waiter.resolve(result.text);
+          copyWaiters.current.delete(waiter);
+        }
       } else if (result.type === "sheet-page") {
         const key = `${result.sheet}:${result.index}`;
         pendingPages.current.delete(key);
@@ -189,6 +207,7 @@ function ExtendedOfficeViewer(props: {
         fail(thrownErrorMessage(cause, m) ?? m(msg("Could not read this file."))),
       );
     return () => {
+      rejectCopies(m(msg("Preview closed.")));
       submitPassword.current = null;
       controller.abort();
       worker.terminate();
@@ -202,6 +221,32 @@ function ExtendedOfficeViewer(props: {
       workerRef.current?.postMessage({ type: "sheet-copy", sheet: index });
     }
     setPage(index);
+  };
+  const copySheet = async (clipboard: DataTransfer, sheet: number, text: string | undefined) => {
+    if (text !== undefined) {
+      clipboard.setData("text/plain", text);
+      return;
+    }
+    const pending = new Promise<string>((resolve, reject) =>
+      copyWaiters.current.add({ sheet, resolve, reject }),
+    );
+    void pending.catch(() => undefined);
+    try {
+      if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+        try {
+          // Start the write within the copy gesture while the worker prepares the sheet text.
+          const data = pending.then((value) => new Blob([value], { type: "text/plain" }));
+          await navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]);
+          return;
+        } catch {
+          // A fresh native copy gesture can write the text once it is ready.
+        }
+      }
+      await pending;
+      toastManager.add({ type: "info", title: gt`File ready to copy. Press Copy again.` });
+    } catch {
+      // The preview failed or closed, which it already shows.
+    }
   };
   const loadEpubPage = useStableCallback((index: number) =>
     workerRef.current?.postMessage({ type: "epub-page", index }),
@@ -398,9 +443,7 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                {...(copyText === undefined
-                  ? {}
-                  : { onCopyAll: (clipboard) => clipboard.setData("text/plain", copyText) })}
+                onCopyAll={(clipboard) => void copySheet(clipboard, page, copyText)}
                 getRows={(index) => (index === 0 ? sheet.rows : sheetPages.get(`${page}:${index}`))}
                 loadPage={(index) => {
                   const key = `${page}:${index}`;
