@@ -553,6 +553,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
+    ...(settings.sidebarWorkingShelfAtTop !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfAtTop
+      ? [gt`Working section below pinned`]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
@@ -750,6 +753,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarWorkingShelfAtTop: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfAtTop,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -996,6 +1000,38 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt`Working section`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("working-shelf-at-top")}
+          description={
+            <T>
+              Show the Working section right below pinned threads instead of at the bottom of the
+              sidebar.
+            </T>
+          }
+          resetAction={
+            settings.sidebarWorkingShelfAtTop !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfAtTop ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset working section position to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarWorkingShelfAtTop: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfAtTop,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarWorkingShelfAtTop}
+              disabled={!settings.sidebarWorkingShelfEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarWorkingShelfAtTop: Boolean(checked) })
+              }
+              aria-label={gt`Working section below pinned`}
             />
           }
         />
