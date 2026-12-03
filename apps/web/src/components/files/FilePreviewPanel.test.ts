@@ -806,8 +806,6 @@ Third}`;
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
       [{ kernelspec: { name: "Python3" } }, "python"],
       [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
-      [{ kernelspec: { name: "julia-debug-1.11" } }, "julia"],
-      [{ kernelspec: { name: "julia-(4-threads)-1.11" } }, "julia"],
       [{ kernelspec: { name: "Julia" } }, "julia"],
       [{ language_info: { name: "python" }, kernelspec: { name: "julia-1.11" } }, "python"],
       [{ kernelspec: { name: "juliaish-1.0" } }, "text"],
