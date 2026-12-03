@@ -23,9 +23,10 @@ table inet invci {
   }
   chain in {
     type filter hook input priority 0; policy accept;
-    # A connection the runner's user opened on loopback lands on a socket of the runner's own unit: accepted. Any other
-    # (another user's, init.scope's, one with no cgroup at that level): refused.
-    iifname "lo" ct mark 0x696e7663 ct direction original socket cgroupv2 level 2 "system.slice/@UNIT@" accept
-    iifname "lo" ct mark 0x696e7663 ct direction original reject with tcp reset
+    # A connection the runner's user opened on loopback, judged once on its first packet (whose lookup finds the full
+    # listening socket): a listener of the runner's own unit is accepted, any other (another user's, init.scope's, one with
+    # no cgroup at that level) refused.
+    iifname "lo" ct mark 0x696e7663 ct state new socket cgroupv2 level 2 "system.slice/@UNIT@" accept
+    iifname "lo" ct mark 0x696e7663 ct state new reject with tcp reset
   }
 }
