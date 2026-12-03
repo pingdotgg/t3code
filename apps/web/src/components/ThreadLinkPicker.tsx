@@ -61,7 +61,9 @@ export function ThreadLinkPicker({
                 disabled={pending || linked}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+                <span className="flex h-lh shrink-0 items-center self-start">
+                  <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+                </span>
                 <span className="flex min-w-0 flex-1 flex-col">
                   <span className="truncate">{thread.title || gt`Untitled thread`}</span>
                   <span className="truncate text-meta text-muted-foreground">

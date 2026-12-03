@@ -5,7 +5,6 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   EnvironmentId,
   ProjectId,
@@ -39,7 +38,11 @@ import {
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
-import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListPreferences,
+  type PullRequestListSort,
+} from "./pullRequestListPreferences";
 import {
   pullRequestProjectQueries,
   type PullRequestHostAvailability,
@@ -368,10 +371,6 @@ export function usePullRequestDisplayGroups({
 
 const MAX_SEARCH_LABEL_CANDIDATES = 100;
 
-function sliceSearchText(value: string) {
-  return value.slice(0, splitsSurrogatePair(value, 200) ? 199 : 200);
-}
-
 function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const values = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : []).slice(
     0,
@@ -381,7 +380,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = sliceSearchText(rawValue.trim());
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -421,14 +420,18 @@ export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRe
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
     ...(projectEnvironmentId ? { projectEnvironmentId } : {}),
-    host: searchString(raw.host, 200),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
     // Keep every query as text so a numeric or structured value still searches.
     q:
       raw.q !== undefined && raw.q !== null && raw.q !== ""
-        ? sliceSearchText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q))
+        ? boundPullRequestFilterText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)) ||
+          undefined
         : undefined,
     draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
     review:
@@ -440,7 +443,9 @@ export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRe
         : undefined,
     checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" ? sliceSearchText(raw.author.trim()) || undefined : undefined,
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
+        : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   };
 }

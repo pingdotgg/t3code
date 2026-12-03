@@ -18,7 +18,7 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
+import { markdownProseDirection } from "~/textDirection";
 import { useTerminalLabelsByThreadKey } from "~/state/terminalSessions";
 import { resolveSidebarRowAccessibility } from "../Sidebar.logic";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -230,7 +230,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
         ),
         shape.titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
       )}
-      dir={textDirection(preview)}
+      dir={markdownProseDirection(preview)}
     >
       {preview}
     </span>

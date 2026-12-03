@@ -110,6 +110,7 @@ import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import {
+  openSummaryParts,
   PullRequestCommentTime,
   PullRequestConversationFold,
   PullRequestResolvedThreadRow,
@@ -353,6 +354,7 @@ export function PullRequestSection({
   name,
   count,
   meta,
+  openKey,
   defaultOpen = true,
   keepMounted = false,
   revealCount = 0,
@@ -366,6 +368,7 @@ export function PullRequestSection({
   count?: number | undefined;
   /** A quiet summary at the heading's far end. */
   meta?: ReactNode;
+  openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
   /** Reopens the section each time a link reveals it. */
@@ -374,13 +377,16 @@ export function PullRequestSection({
   children: ReactNode;
 }) {
   // A reveal opens at once: the opening animation would move what was just scrolled to.
-  const [open, setOpen] = useState<boolean | "revealed">(
-    revealCount > 0 ? "revealed" : defaultOpen,
+  const [open, setOpen] = useState<boolean | "revealed">(() =>
+    openKey === undefined ? defaultOpen : (openSummaryParts.get(openKey) ?? defaultOpen),
   );
-  const [seenRevealCount, setSeenRevealCount] = useState(revealCount);
+  const [seenRevealCount, setSeenRevealCount] = useState(0);
   if (revealCount !== seenRevealCount) {
     setSeenRevealCount(revealCount);
-    setOpen("revealed");
+    if (revealCount > seenRevealCount) {
+      if (openKey !== undefined) openSummaryParts.set(openKey, true, 8 + openKey.length * 2);
+      setOpen("revealed");
+    }
   }
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
@@ -399,6 +405,7 @@ export function PullRequestSection({
         if (target !== null) scroller.scrollTop = target;
       }
     }
+    if (openKey !== undefined) openSummaryParts.set(openKey, nextOpen, 8 + openKey.length * 2);
     setOpen(nextOpen);
   };
   return (
@@ -693,16 +700,33 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [descriptionRoom, setDescriptionRoom] = useState(0);
-  const [checksReveals, setChecksReveals] = useState(0);
-  const [descriptionReveals, setDescriptionReveals] = useState(0);
-  const [seenSectionUrl, setSeenSectionUrl] = useState<string | undefined>(undefined);
-  if (revealUrl !== seenSectionUrl) {
-    setSeenSectionUrl(revealUrl);
-    if (location?.kind === "checks") setChecksReveals((count) => count + 1);
-    if (location?.kind === "summary" && location.anchor !== "top") {
-      setDescriptionReveals((count) => count + 1);
-    }
-  }
+  const nextChecksReveal = location?.kind === "checks" ? 1 : 0;
+  const nextDescriptionReveal = location?.kind === "summary" && location.anchor !== "top" ? 1 : 0;
+  const [reveals, setReveals] = useState(() => ({
+    viewKey,
+    seenRevealUrl: revealUrl,
+    checks: nextChecksReveal,
+    description: nextDescriptionReveal,
+  }));
+  const currentReveals =
+    reveals.viewKey !== viewKey
+      ? {
+          viewKey,
+          seenRevealUrl: revealUrl,
+          checks: nextChecksReveal,
+          description: nextDescriptionReveal,
+        }
+      : reveals.seenRevealUrl !== revealUrl
+        ? {
+            viewKey,
+            seenRevealUrl: revealUrl,
+            checks: reveals.checks + nextChecksReveal,
+            description: reveals.description + nextDescriptionReveal,
+          }
+        : reveals;
+  if (currentReveals !== reveals) setReveals(currentReveals);
+  const checksReveals = currentReveals.checks;
+  const descriptionReveals = currentReveals.description;
   const stopHolding = useRef<(() => void) | null>(null);
   // A restore clamped by content still loading must not overwrite the saved position.
   const restoringScroll = useRef(false);
@@ -1277,6 +1301,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 
         <PullRequestSection
           key={`description:${detail.url}`}
+          openKey={`${viewKey}:description`}
           title={gt`Description`}
           keepMounted
           revealCount={descriptionReveals}
@@ -1372,6 +1397,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         {attachments.length > 0 ? (
           <PullRequestSection
             key={`attachments:${detail.url}`}
+            openKey={`${viewKey}:attachments`}
             title={gt`Attachments`}
             count={attachments.length}
           >
@@ -1407,6 +1433,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
 
         <PullRequestSection
           key={`conversation:${detail.url}`}
+          openKey={`${viewKey}:comments`}
           title={gt`Conversation`}
           revealCount={linked?.url === detail.url ? linked.count : 0}
           count={
