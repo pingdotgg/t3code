@@ -239,6 +239,9 @@ describe("tool text output formatting", () => {
     '{"ratio":1e-400}',
     '{"price":123456789012345.6789}',
     '{"ratio":0.1234567890123456789}',
+    '{"reading":-0}',
+    '{"reading":-0.0e9}',
+    "[1,-0,2]",
   ])("keeps %j as returned when parsing would change a number", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(text);
   });
@@ -263,6 +266,7 @@ describe("tool text output formatting", () => {
     '[{"port":80},{"port":443,"note":"port"}]',
     '{"price":1.50,"rate":25e-1}',
     '{"ratio":0.00e-400}',
+    '{"reading":0,"note":"-0"}',
     '{"2":1,"10":2,"a":3}',
   ])("still pretty-prints %j", (text) => {
     expect(turnItemOutputText(toolItem({ content: [{ type: "text", text }] }))).toBe(
