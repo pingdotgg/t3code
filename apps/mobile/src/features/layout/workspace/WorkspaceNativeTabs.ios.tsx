@@ -37,9 +37,14 @@ import { useDeviceType } from "../../../native/native-layout-metrics";
 import { WorkspaceTabDock } from "./WorkspaceTabDock";
 import { useAdaptiveWorkspaceLayout, useWorkspacePaneState } from "../AdaptiveWorkspaceLayout";
 import { useSelectWorkspaceTab } from "./useSelectWorkspaceTab";
+import { markPerfProbe } from "../../../connection/app-state-wakeups";
 
 const PULL_REQUEST_ICON = require("../../../../assets/icons/pull-request.png");
 const ISSUE_ICON = require("../../../../assets/icons/issue.png");
+
+// The JS thread is idle between a launch's native layout passes, long before the first screen
+// has its rows. The hidden tabs wait this long first, so they do not mount in those gaps.
+const PREWARM_DELAY_MS = 1_500;
 
 /** Retain each native controller tree; removing its root can leave RNS's stack empty. */
 function RetainedWorkspaceTab(props: {
@@ -205,11 +210,23 @@ export function WorkspaceNativeTabs(props: {
     () => new Map(),
   );
   const prewarmReady = mountedSlots.size > 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the JS thread to go idle after the first tab mounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the first screen to settle and the JS thread to go idle after the first tab mounts
   useEffect(() => {
     if (!prewarmReady || prewarm) return;
-    const handle = requestIdleCallback(() => setPrewarm(true), { timeout: 2_000 });
-    return () => cancelIdleCallback(handle);
+    let idle: ReturnType<typeof requestIdleCallback> | null = null;
+    const delay = setTimeout(() => {
+      idle = requestIdleCallback(
+        () => {
+          markPerfProbe("tabs-prewarm");
+          setPrewarm(true);
+        },
+        { timeout: 2_000 },
+      );
+    }, PREWARM_DELAY_MS);
+    return () => {
+      clearTimeout(delay);
+      if (idle !== null) cancelIdleCallback(idle);
+    };
   }, [prewarmReady, prewarm]);
   const request = { selectedScreenKey, baseProvenance: provenance };
   return (

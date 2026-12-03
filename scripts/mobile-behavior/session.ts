@@ -5,6 +5,7 @@
  * on it and paired with the server. Everything stops when the caller's scope closes.
  */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ThreadId } from "@t3tools/contracts";
@@ -14,14 +15,9 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
-import {
-  freePort,
-  spawnLogged,
-  startEnvironment,
-  uuid,
-  type EnvironmentOptions,
-} from "./environment.ts";
-import { serveReleaseBytecode } from "./release-bytecode.ts";
+import { spawnLogged, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import { releaseMinifyEnabled, serveReleaseBytecode } from "./release-bytecode.ts";
+import { freePort } from "./route.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 
@@ -50,9 +46,14 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
   readonly checkout?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly build?: Build;
+  readonly platform?: "ios" | "android";
+  readonly releaseMinify?: boolean;
+  /** Optional cached `.hbc` path reused across A/B rounds. */
+  readonly releaseBytecodeCachePath?: string;
 }) {
   const checkout = input.checkout ?? REPO_ROOT;
   const release = input.build === "release";
+  const minify = input.releaseMinify ?? releaseMinifyEnabled();
   const port = yield* freePort();
   // In release mode the app opens the bytecode proxy on `port`, which fronts Metro.
   const metroPort = release ? yield* freePort() : port;
@@ -69,7 +70,7 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
         "--lan",
         "--port",
         String(metroPort),
-        ...(release ? ["--no-dev", "--minify"] : []),
+        ...(release ? ["--no-dev", ...(minify ? ["--minify"] : [])] : []),
       ],
       {
         cwd: NodePath.join(checkout, "apps/mobile"),
@@ -105,9 +106,24 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
     yield* Effect.sleep("1 second");
   }
   if (!release) return metro;
-  yield* Console.error("Compiling the production bundle to Hermes bytecode (a few minutes)...");
-  const bytes = yield* serveReleaseBytecode({ port, metroPort, checkout, out: input.out });
-  yield* Console.error(`Serving ${Math.round(bytes / 1024)} KB of release bytecode on ${metro}.`);
+  const hasCache =
+    input.releaseBytecodeCachePath !== undefined &&
+    NodeFS.existsSync(input.releaseBytecodeCachePath);
+  if (!hasCache) {
+    yield* Console.error("Compiling the production bundle to Hermes bytecode (a few minutes)...");
+  }
+  const { bytes, cached } = yield* serveReleaseBytecode({
+    port,
+    metroPort,
+    checkout,
+    out: input.out,
+    platform: input.platform ?? "ios",
+    minify,
+    ...(input.releaseBytecodeCachePath ? { cachePath: input.releaseBytecodeCachePath } : {}),
+  });
+  yield* Console.error(
+    `Serving ${Math.round(bytes / 1024)} KB of ${cached ? "cached " : ""}release bytecode on ${metro}.`,
+  );
   return metro;
 });
 
@@ -126,6 +142,8 @@ export interface SessionOptions {
   readonly checkout?: string;
   readonly metroEnv?: Readonly<Record<string, string>>;
   readonly build?: Build;
+  readonly releaseMinify?: boolean;
+  readonly releaseBytecodeCachePath?: string;
   readonly environment?: EnvironmentOptions;
 }
 
@@ -149,6 +167,11 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     ...(options.checkout ? { checkout: options.checkout } : {}),
     ...(options.metroEnv ? { env: options.metroEnv } : {}),
     ...(options.build ? { build: options.build } : {}),
+    ...(options.platform ? { platform: options.platform } : {}),
+    ...(options.releaseMinify !== undefined ? { releaseMinify: options.releaseMinify } : {}),
+    ...(options.releaseBytecodeCachePath
+      ? { releaseBytecodeCachePath: options.releaseBytecodeCachePath }
+      : {}),
   });
   const device = makeDevice({
     agentDevice: options.agentDevice,
@@ -160,7 +183,8 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
   const metroUrl = new URL(metro);
   const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(metro)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
-  yield* device
+  /** Starts the app's process again on this run's Metro, ending the one that runs. */
+  const relaunch = device
     .run(
       [
         "open",
@@ -176,6 +200,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       240_000,
     )
     .pipe(Effect.retry({ times: 2 }));
+  yield* relaunch;
   for (let attempt = 0; ; attempt++) {
     const loaded = yield* device
       .evaluate("typeof __t3Behavior")
@@ -226,7 +251,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       message: `The app has ${others.length} other saved environment(s). Use a device with no other connections, or pass --forget-other-environments on a disposable device.`,
     });
   if (others.length > 0) yield* forget(others);
-  return { env, device, metro, longThread, longTitle, seeded };
+  return { env, device, metro, longThread, longTitle, seeded, relaunch };
 });
 
 export type Session = Effect.Success<ReturnType<typeof startSession>>;

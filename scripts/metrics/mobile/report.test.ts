@@ -2,11 +2,17 @@ import { expect, it } from "@effect/vitest";
 
 import {
   flatten,
+  PROBE_KEYS,
+  reopenOf,
   soakCaseDeltas,
   soakGrowth,
   stepOf,
+  summaryTable,
+  WORKLOAD_KEYS,
+  workloadDifferences,
   type MobileMetrics,
   type PerfWindow,
+  type Timeline,
 } from "./report.ts";
 
 const frames = (from: number, count: number, gap = 1000 / 60) =>
@@ -117,4 +123,172 @@ it("fits soak growth past warm-up per iteration, and names the case that grew th
   ];
   expect(soakGrowth(samples)).toMatchObject({ heapMB: 2 });
   expect(soakCaseDeltas(samples).find((entry) => entry.case === "b")?.medianMB).toBe(2);
+});
+
+it("measures cold reopen from min(jsStart, bundleStart) with pre-JS native time and home row paint", () => {
+  const timeline: Timeline = {
+    nativeStart: 100,
+    bundleStart: 350,
+    marks: [
+      { at: 360, mark: "js-start" },
+      { at: 500, mark: "home-rows-committed" },
+      { at: 540, mark: "home-rows-loaded" },
+      { at: 560, mark: "splash-hidden" },
+      { at: 610, mark: "content:env1:t:sub" },
+      { at: 720, mark: "connection:env1:connected" },
+      { at: 850, mark: "shell:env1:live" },
+      { at: 910, mark: "thread:t:sub:synchronizing:2" },
+      { at: 990, mark: "thread:t:sub:live:4" },
+    ],
+  };
+  const measured = reopenOf(
+    timeline,
+    { case: "reopen-cold", round: 1 },
+    { thread: "t:sub", messages: 4 },
+  );
+  expect(measured).toEqual({
+    case: "reopen-cold",
+    round: 1,
+    nativePreJsMs: 250,
+    splashMs: 210,
+    homeRowsCommittedMs: 150,
+    homeRowsMs: 190,
+    contentMs: 260,
+    connectedMs: 370,
+    shellMs: 500,
+    freshMs: 640,
+  });
+
+  // Falls back to home-rows-committed when home-rows-loaded is absent.
+  const withoutLoaded = reopenOf(
+    {
+      marks: [
+        { at: 200, mark: "js-start" },
+        { at: 320, mark: "home-rows-committed" },
+        { at: 400, mark: "shell:env1:live" },
+      ],
+    },
+    { case: "reopen-cold", round: 1 },
+    { thread: "t1" },
+  );
+  expect(withoutLoaded).toMatchObject({
+    nativePreJsMs: null,
+    homeRowsCommittedMs: 120,
+    homeRowsMs: 120,
+    shellMs: 200,
+  });
+});
+
+it("measures warm reopen from app:active after background and flattens/summarizes reopen metrics", () => {
+  const timeline: Timeline = {
+    nativeStart: 0,
+    bundleStart: 100,
+    marks: [
+      { at: 110, mark: "js-start" },
+      // Round 1 marks should be ignored when afterAt points to Round 2's background.
+      { at: 1_000, mark: "app:background" },
+      { at: 2_000, mark: "app:active" },
+      { at: 2_100, mark: "connection:env1:connected" },
+      { at: 2_200, mark: "shell:env1:live" },
+      // Round 2: background -> disconnect -> active -> reconnect -> live -> thread fresh
+      { at: 5_000, mark: "app:background" },
+      { at: 5_200, mark: "connection:env1:backoff" },
+      { at: 5_200, mark: "shell:env1:cached" },
+      { at: 8_000, mark: "app:active" },
+      { at: 8_180, mark: "connection:env1:connected" },
+      { at: 8_340, mark: "shell:env1:live" },
+      { at: 8_490, mark: "thread:t1:live:6" },
+    ],
+  };
+  const homeWarm = reopenOf(
+    timeline,
+    { case: "reopen-warm", round: 2 },
+    { origin: "app:active", afterAt: 5_000 },
+  );
+  expect(homeWarm).toEqual({
+    case: "reopen-warm",
+    round: 2,
+    nativePreJsMs: null,
+    splashMs: null,
+    homeRowsCommittedMs: null,
+    homeRowsMs: null,
+    contentMs: null,
+    connectedMs: 180,
+    shellMs: 340,
+    freshMs: null,
+  });
+
+  const threadWarm = reopenOf(
+    timeline,
+    { case: "reopen-warm-thread", round: 2 },
+    { origin: "app:active", afterAt: 5_000, thread: "t1", messages: 6 },
+  );
+  expect(threadWarm).toMatchObject({
+    connectedMs: 180,
+    shellMs: 340,
+    freshMs: 490,
+  });
+
+  const metrics: MobileMetrics = {
+    meta: { commit: "abc1234", device: "iPhone 18 Pro", build: "release" },
+    runs: [{ steps: [], memory: [], reopens: [homeWarm, threadWarm] }],
+  };
+  const flat = flatten(metrics);
+  expect(flat.get("reopen-warm.connectedMs")).toEqual([180]);
+  expect(flat.get("reopen-warm.shellMs")).toEqual([340]);
+  expect(flat.has("reopen-warm.splashMs")).toBe(false);
+  expect(flat.get("reopen-warm-thread.freshMs")).toEqual([490]);
+
+  const table = summaryTable(metrics);
+  expect(table).toContain("| reopen | n | pre-JS p50 | splash p50 | home rows p50 |");
+  expect(table).toContain("| reopen-warm | 1 | – | – | – | – | 180 | 340 | – | – |");
+  expect(table).toContain("| reopen-warm-thread | 1 | – | – | – | – | 180 | 340 | 490 | 490 |");
+});
+
+it("tracks minify, reopenThread, and seedFingerprint in WORKLOAD_KEYS and profile in PROBE_KEYS", () => {
+  expect(WORKLOAD_KEYS).toContain("minify");
+  expect(WORKLOAD_KEYS).toContain("reopenThread");
+  expect(WORKLOAD_KEYS).toContain("seedFingerprint");
+  expect(PROBE_KEYS).toContain("profile");
+
+  const base: MobileMetrics = {
+    meta: {
+      cases: "reopen-cold",
+      rounds: 3,
+      longTurns: 40,
+      device: "iPhone 18 Pro",
+      build: "release",
+      minify: true,
+      platform: "ios-simulator",
+      seeded: true,
+      seedFingerprint: "aaaabbbbccccdddd",
+      reopenThread: "thread-1",
+      latencyMs: 50,
+      https: true,
+      renders: false,
+      profile: false,
+    },
+    runs: [],
+  };
+  const changedWorkload: MobileMetrics = {
+    ...base,
+    meta: {
+      ...base.meta,
+      minify: false,
+      seedFingerprint: "1111222233334444",
+      reopenThread: "thread-2",
+    },
+  };
+  expect(workloadDifferences(base, changedWorkload).differ).toEqual([
+    "minify true vs false",
+    "seedFingerprint aaaabbbbccccdddd vs 1111222233334444",
+    "reopenThread thread-1 vs thread-2",
+  ]);
+
+  const profiled: MobileMetrics = {
+    ...base,
+    meta: { ...base.meta, profile: true },
+  };
+  expect(workloadDifferences(base, profiled).differ).toEqual([]);
+  expect(workloadDifferences(base, profiled, PROBE_KEYS).differ).toEqual(["profile false vs true"]);
 });

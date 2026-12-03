@@ -34,7 +34,7 @@ import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
   sortPinnedThreadsByOrderKey,
-  sortSettledThreads,
+  type SettledThreadTimestampInput,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { isListedThreadLineage, type EnvironmentId, type ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -418,6 +418,64 @@ function sortThreadsForListV2<
   return sortActiveThreadsByOrderKey(threads);
 }
 
+export function getThreadListV2OrderedSections(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly includePinned: boolean;
+  readonly includeActive: boolean;
+  readonly pendingOrder?: PendingThreadOrder | null;
+  readonly now: string;
+  readonly settlementEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
+  readonly queuedThreadKeys?: ReadonlySet<string>;
+}): {
+  readonly pinned: EnvironmentThreadShell[];
+  readonly active: EnvironmentThreadShell[];
+} {
+  if (!input.includePinned && !input.includeActive) {
+    return { pinned: [], active: [] };
+  }
+  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  const pinnedRaw: EnvironmentThreadShell[] = [];
+  const activeRaw: EnvironmentThreadShell[] = [];
+  for (const thread of input.threads) {
+    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) continue;
+    const isPinned = thread.pinnedAt != null;
+    if (isPinned ? !input.includePinned : !input.includeActive) continue;
+    if (
+      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
+      thread.settledOverride === "settled" &&
+      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
+    ) {
+      continue;
+    }
+    if (
+      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
+      effectiveSnoozed(thread, { now: input.now })
+    ) {
+      continue;
+    }
+    if (isPinned) pinnedRaw.push(thread);
+    else activeRaw.push(thread);
+  }
+  const orderSection = (
+    section: "pinned" | "active",
+    raw: EnvironmentThreadShell[],
+  ): EnvironmentThreadShell[] => {
+    if (raw.length === 0) return raw;
+    const ordered =
+      section === "pinned" ? sortPinnedThreadsByOrderKey(raw) : sortActiveThreadsByOrderKey(raw);
+    const pending =
+      input.pendingOrder?.section === section
+        ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
+        : null;
+    return applyPendingThreadOrder(ordered, section, pending);
+  };
+  return {
+    pinned: input.includePinned ? orderSection("pinned", pinnedRaw) : [],
+    active: input.includeActive ? orderSection("active", activeRaw) : [],
+  };
+}
+
 export function getThreadListV2OrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly section: "pinned" | "active";
@@ -427,33 +485,12 @@ export function getThreadListV2OrderedSection(input: {
   readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
-  const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threads = input.threads.filter((thread) => {
-    if (thread.archivedAt !== null || !isListedThreadLineage(thread.lineage)) return false;
-    if (
-      (input.settlementEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      thread.settledOverride === "settled" &&
-      queuedThreadKeys?.has(`${thread.environmentId}:${thread.id}`) !== true
-    ) {
-      return false;
-    }
-    if (
-      (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
-      effectiveSnoozed(thread, { now: input.now })
-    ) {
-      return false;
-    }
-    return (thread.pinnedAt != null) === (input.section === "pinned");
+  const sections = getThreadListV2OrderedSections({
+    ...input,
+    includePinned: input.section === "pinned",
+    includeActive: input.section === "active",
   });
-  const ordered =
-    input.section === "pinned"
-      ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads);
-  const pending =
-    input.pendingOrder?.section === input.section
-      ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
-      : null;
-  return applyPendingThreadOrder(ordered, input.section, pending);
+  return input.section === "pinned" ? sections.pinned : sections.active;
 }
 
 export interface ThreadListV2Item {
@@ -644,10 +681,13 @@ export function buildThreadListV2ListItems(input: {
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly resolve?: MessageResolver;
+  /** Cap emitted rows (e.g. first paint) to avoid formatting off-screen rows before splash hides. */
+  readonly maxItems?: number;
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threadItems = input.items.map((item): ThreadListV2ListItem => {
+  const maxItems = input.maxItems ?? Number.POSITIVE_INFINITY;
+  const toThreadItem = (item: ThreadListV2Item): ThreadListV2ListItem => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
@@ -677,26 +717,36 @@ export function buildThreadListV2ListItems(input: {
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
     };
-  });
-  const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
-    type: "v2-pending",
-    key: `v2-${pendingTask.key}`,
-    pendingTask,
-    showPendingDivider: index === 0,
-    showTrailingDivider: false,
-  }));
+  };
+  const result: ThreadListV2ListItem[] = [];
+  const pushThreadRange = (start: number, end: number) => {
+    const limit = Math.min(end, start + Math.max(0, maxItems - result.length));
+    for (let index = start; index < limit; index += 1) {
+      result.push(toThreadItem(input.items[index]!));
+    }
+  };
+  for (let index = 0; index < input.pendingTasks.length && result.length < maxItems; index += 1) {
+    const pendingTask = input.pendingTasks[index]!;
+    result.push({
+      type: "v2-pending",
+      key: `v2-${pendingTask.key}`,
+      pendingTask,
+      showPendingDivider: index === 0,
+      showTrailingDivider: false,
+    });
+  }
   const workingCount = input.workingCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
   const snoozedShelfHeaderIndex = input.snoozedShelfHeaderIndex ?? null;
   const settledCount = input.settledCount ?? 0;
   const settledShelfHeaderIndex = input.settledShelfHeaderIndex ?? null;
-  const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
+  const snoozedEnd = settledShelfHeaderIndex ?? input.items.length;
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
-  const result: ThreadListV2ListItem[] = [...pendingItems, ...threadItems.slice(0, activeEnd)];
+  pushThreadRange(0, activeEnd);
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  if (workingShelfHeaderIndex !== null && workingCount > 0) {
+  if (result.length < maxItems && workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
       type: "v2-working-shelf",
       key: "v2-working-shelf",
@@ -704,9 +754,9 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.workingShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd));
+    pushThreadRange(workingShelfHeaderIndex, workingEnd);
   }
-  if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
+  if (result.length < maxItems && snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
       type: "v2-snoozed-shelf",
       key: "v2-snoozed-shelf",
@@ -714,9 +764,9 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.snoozedShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(snoozedShelfHeaderIndex, snoozedEnd));
+    pushThreadRange(snoozedShelfHeaderIndex, snoozedEnd);
   }
-  if (settledShelfHeaderIndex !== null && settledCount > 0) {
+  if (result.length < maxItems && settledShelfHeaderIndex !== null && settledCount > 0) {
     result.push({
       type: "v2-settled-shelf",
       key: "v2-settled-shelf",
@@ -724,7 +774,7 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.settledShelfExpanded !== false,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(settledShelfHeaderIndex));
+    pushThreadRange(settledShelfHeaderIndex, input.items.length);
   }
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
@@ -737,14 +787,107 @@ export function buildThreadListV2ListItems(input: {
   });
 }
 
+// Cache numeric settled timestamps per immutable shell so repeated selections skip Date.parse.
+const settledTimestampMsCache = new WeakMap<object, number>();
+
+function settledThreadTimestampMs<T extends SettledThreadTimestampInput>(thread: T): number {
+  const cached = settledTimestampMsCache.get(thread);
+  if (cached !== undefined) return cached;
+  const timestamp = resolveSettledThreadTimestamp(thread);
+  const parsed = timestamp === null ? 0 : Date.parse(timestamp);
+  const normalized = Number.isNaN(parsed) ? 0 : parsed;
+  settledTimestampMsCache.set(thread, normalized);
+  return normalized;
+}
+
+interface SettledSortEntry<T extends { readonly id: string }> {
+  readonly thread: T;
+  readonly timestampMs: number;
+}
+
+// < 0 means `left` ranks ahead of `right` (newer timestamp first; ties broken by plain ascending id).
+function compareSettledEntries<T extends { readonly id: string }>(
+  left: SettledSortEntry<T>,
+  right: SettledSortEntry<T>,
+): number {
+  const diff = right.timestampMs - left.timestampMs;
+  if (diff !== 0) return diff;
+  return left.thread.id < right.thread.id ? -1 : left.thread.id > right.thread.id ? 1 : 0;
+}
+
+/**
+ * Selects the top `limit` settled threads in exact `sortSettledThreads` order in O(N log K) time
+ * via a bounded heap instead of sorting all N settled threads.
+ */
+export function selectTopSettledThreads<
+  T extends SettledThreadTimestampInput & { readonly id: string },
+>(threads: readonly T[], limit: number): T[] {
+  if (limit <= 0 || threads.length === 0) return [];
+  if (!Number.isFinite(limit) || limit >= threads.length) {
+    return threads
+      .map((thread) => ({ thread, timestampMs: settledThreadTimestampMs(thread) }))
+      .sort(compareSettledEntries)
+      .map((entry) => entry.thread);
+  }
+  // Max-heap under compareSettledEntries: heap[0] is the worst (lowest-priority) entry in top-K.
+  const heap: SettledSortEntry<T>[] = [];
+  const siftUp = (startIndex: number) => {
+    let index = startIndex;
+    while (index > 0) {
+      const parent = (index - 1) >> 1;
+      if (compareSettledEntries(heap[index]!, heap[parent]!) <= 0) break;
+      const temp = heap[parent]!;
+      heap[parent] = heap[index]!;
+      heap[index] = temp;
+      index = parent;
+    }
+  };
+  const siftDown = (startIndex: number) => {
+    let index = startIndex;
+    const length = heap.length;
+    while (true) {
+      const left = (index << 1) + 1;
+      if (left >= length) break;
+      const right = left + 1;
+      let worst = left;
+      if (right < length && compareSettledEntries(heap[right]!, heap[left]!) > 0) {
+        worst = right;
+      }
+      if (compareSettledEntries(heap[worst]!, heap[index]!) <= 0) break;
+      const temp = heap[index]!;
+      heap[index] = heap[worst]!;
+      heap[worst] = temp;
+      index = worst;
+    }
+  };
+  for (let i = 0; i < threads.length; i += 1) {
+    const thread = threads[i]!;
+    const entry: SettledSortEntry<T> = {
+      thread,
+      timestampMs: settledThreadTimestampMs(thread),
+    };
+    if (heap.length < limit) {
+      heap.push(entry);
+      siftUp(heap.length - 1);
+    } else if (compareSettledEntries(entry, heap[0]!) < 0) {
+      heap[0] = entry;
+      siftDown(0);
+    }
+  }
+  heap.sort(compareSettledEntries);
+  return heap.map((entry) => entry.thread);
+}
+
 // Immutable shells and field-only sorting make element-identical inputs produce identical output.
 let lastSettledInput: ReadonlyArray<EnvironmentThreadShell> = [];
+let lastSettledLimit = -1;
 let lastSettledOutput: ReadonlyArray<EnvironmentThreadShell> = [];
 
-function sortSettledThreadsReusingLast(
+function selectTopSettledThreadsReusingLast(
   settled: ReadonlyArray<EnvironmentThreadShell>,
+  limit: number,
 ): ReadonlyArray<EnvironmentThreadShell> {
-  if (settled.length === lastSettledInput.length) {
+  if (limit === lastSettledLimit && settled.length === lastSettledInput.length) {
     let same = true;
     for (let index = 0; index < settled.length; index += 1) {
       if (settled[index] !== lastSettledInput[index]) {
@@ -755,7 +898,8 @@ function sortSettledThreadsReusingLast(
     if (same) return lastSettledOutput;
   }
   lastSettledInput = settled;
-  lastSettledOutput = sortSettledThreads(settled);
+  lastSettledLimit = limit;
+  lastSettledOutput = selectTopSettledThreads(settled, limit);
   return lastSettledOutput;
 }
 
@@ -811,14 +955,16 @@ export function buildThreadListV2Items(input: {
   const settled: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
   let nextSnoozeWakeAt: string | null = null;
+  let nextSnoozeWakeAtMs = Number.POSITIVE_INFINITY;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const listedThreads = input.threads.filter(
-    (thread) =>
-      thread.archivedAt === null &&
-      isListedThreadLineage(thread.lineage) &&
-      (input.environmentId === null || thread.environmentId === input.environmentId) &&
-      (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
-  );
+  const isWorkingThread = input.isWorking ?? isThreadWorking;
+  const isListedScopeThread = (thread: EnvironmentThreadShell) =>
+    thread.archivedAt === null &&
+    isListedThreadLineage(thread.lineage) &&
+    (input.environmentId === null || thread.environmentId === input.environmentId) &&
+    (projectKeys === null || projectKeys.has(`${thread.environmentId}:${thread.projectId}`));
+  const listedThreads =
+    query.length > 0 ? input.threads.filter(isListedScopeThread) : input.threads;
   // The same matches as the command palette, typo fallback included. Only
   // listed threads are ranked: a hidden exact match must not turn typos off.
   const rankedMatches =
@@ -834,7 +980,9 @@ export function buildThreadListV2Items(input: {
   // Threads listed only because their messages match; only their rows show
   // the message and open at it.
   const contentOnlyThreadKeys = new Set<string>();
+  const needsScopeFilter = query.length === 0;
   for (const thread of listedThreads) {
+    if (needsScopeFilter && !isListedScopeThread(thread)) continue;
     if (matchingThreads !== null && !matchingThreads.has(thread)) {
       const key = threadSearchMatchKey({
         environmentId: thread.environmentId,
@@ -847,12 +995,12 @@ export function buildThreadListV2Items(input: {
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
     if (supportsSnooze && effectiveSnoozed(thread, { now })) {
       snoozed.push(thread);
-      if (
-        thread.snoozedUntil != null &&
-        (nextSnoozeWakeAt === null ||
-          parseTimestampMs(thread.snoozedUntil) < parseTimestampMs(nextSnoozeWakeAt))
-      ) {
-        nextSnoozeWakeAt = thread.snoozedUntil;
+      if (thread.snoozedUntil != null) {
+        const wakeMs = parseTimestampMs(thread.snoozedUntil);
+        if (nextSnoozeWakeAt === null || wakeMs < nextSnoozeWakeAtMs) {
+          nextSnoozeWakeAt = thread.snoozedUntil;
+          nextSnoozeWakeAtMs = wakeMs;
+        }
       }
       continue;
     }
@@ -862,7 +1010,7 @@ export function buildThreadListV2Items(input: {
       settled.push(thread);
     } else if (thread.pinnedAt != null) {
       pinned.push(thread);
-    } else if (workingShelfEnabled && (input.isWorking ?? isThreadWorking)(thread)) {
+    } else if (workingShelfEnabled && isWorkingThread(thread)) {
       working.push(thread);
     } else {
       active.push(thread);
@@ -930,30 +1078,33 @@ export function buildThreadListV2Items(input: {
       : orderedSnoozed.filter(
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
-  const orderedSettled = sortSettledThreadsReusingLast(settled);
+  const settledTotal = settled.length + (input.unloadedSettledCount ?? 0);
   const listedSettled =
-    input.isListedSettled === undefined
-      ? orderedSettled
-      : orderedSettled.filter(input.isListedSettled);
-  const settledTotal = orderedSettled.length + (input.unloadedSettledCount ?? 0);
+    input.isListedSettled === undefined ? settled : settled.filter(input.isListedSettled);
   const settledLimit = input.settledLimit ?? Number.POSITIVE_INFINITY;
-  const limitedSettled =
-    listedSettled.length > settledLimit ? listedSettled.slice(0, settledLimit) : listedSettled;
-  const selectedSettled =
-    selectedThreadKey === null ||
-    limitedSettled.some((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey)
-      ? undefined
-      : orderedSettled.find(
-          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
-        );
-  const pagedSettled =
-    selectedSettled === undefined ? limitedSettled : [...limitedSettled, selectedSettled];
-  const visibleSettled =
-    input.settledShelfExpanded !== false
-      ? pagedSettled
-      : pagedSettled.filter(
-          (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
-        );
+  const settledShelfExpanded = input.settledShelfExpanded !== false;
+  let visibleSettled: ReadonlyArray<EnvironmentThreadShell>;
+  let pagedSettledCount: number;
+  if (!settledShelfExpanded) {
+    // Collapsed shelf needs no sorting across thousands of settled threads; only surface the selected row if any.
+    const selectedSettled =
+      selectedThreadKey === null
+        ? undefined
+        : settled.find((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey);
+    visibleSettled = selectedSettled === undefined ? [] : [selectedSettled];
+    pagedSettledCount = Math.min(listedSettled.length, settledLimit);
+  } else {
+    const limitedSettled = selectTopSettledThreadsReusingLast(listedSettled, settledLimit);
+    const selectedSettled =
+      selectedThreadKey === null ||
+      limitedSettled.some((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey)
+        ? undefined
+        : settled.find((thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey);
+    const pagedSettled =
+      selectedSettled === undefined ? limitedSettled : [...limitedSettled, selectedSettled];
+    visibleSettled = pagedSettled;
+    pagedSettledCount = pagedSettled.length;
+  }
 
   const items: ThreadListV2Item[] = [];
   for (const thread of applyPendingThreadOrder(
@@ -1019,7 +1170,7 @@ export function buildThreadListV2Items(input: {
   }
   return {
     items,
-    hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
+    hiddenSettledCount: Math.max(0, settledTotal - pagedSettledCount),
     listedSettledThreads: listedSettled,
     workingCount: orderedWorking.length,
     workingShelfHeaderIndex,

@@ -62,6 +62,46 @@ const Step = Schema.Struct({
 });
 export type Step = typeof Step.Type;
 
+/** The probe's marks since the app's process started (see behavior-probe.ts). */
+export interface Timeline {
+  /** Unique id generated once per JS runtime boot; changes if JS reloads. */
+  readonly bootId?: string | null;
+  /** React Native's launch and the bundle's first statement, on the marks' clock. */
+  readonly nativeStart?: number | null;
+  readonly bundleStart?: number | null;
+  readonly now?: number;
+  /** Latest observed sync values by key (`connection:<env>`, `shell:<env>`, `thread:<id>`). */
+  readonly sync?: Readonly<Record<string, string>>;
+  readonly marks: ReadonlyArray<{ readonly at: number; readonly mark: string }>;
+}
+
+/**
+ * One launch after the app's process was ended in the background (cold) or one return from
+ * background sleep without reloading JS (warm). Cold times count from the bundle's first
+ * statement; warm times count from `app:active`.
+ */
+const Reopen = Schema.Struct({
+  case: Schema.String,
+  round: Schema.Number,
+  /** Native launch time before JS started (`bundleStart - nativeStart`), for cold launches. */
+  nativePreJsMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** The launch splash hid; null on warm resumes. */
+  splashMs: Schema.NullOr(Schema.Number),
+  /** Home's thread list rows committed in React; null on warm resumes. */
+  homeRowsCommittedMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** Home's thread list rows loaded/painted (`home-rows-loaded`, falling back to `home-rows-committed`). */
+  homeRowsMs: Schema.optional(Schema.NullOr(Schema.Number)),
+  /** The thread's rows were on screen, from the cache. */
+  contentMs: Schema.NullOr(Schema.Number),
+  /** The environment connected; null when the connection never dropped. */
+  connectedMs: Schema.NullOr(Schema.Number),
+  /** The thread list was live; null when it never left live. */
+  shellMs: Schema.NullOr(Schema.Number),
+  /** The open thread held the message sent while the app was away; null when Home opened. */
+  freshMs: Schema.NullOr(Schema.Number),
+});
+export type Reopen = typeof Reopen.Type;
+
 const Memory = Schema.Struct({
   label: Schema.String,
   /** Hermes heap after a collection. */
@@ -84,6 +124,7 @@ export type SoakSample = typeof SoakSample.Type;
 const Run = Schema.Struct({
   steps: Schema.Array(Step),
   memory: Schema.Array(Memory),
+  reopens: Schema.optional(Schema.Array(Reopen)),
   soak: Schema.optional(Schema.Array(SoakSample)),
   skipped: Schema.optional(
     Schema.Array(Schema.Struct({ case: Schema.String, reason: Schema.String })),
@@ -108,10 +149,16 @@ export const WORKLOAD_KEYS = [
   "longTurns",
   "device",
   "build",
+  "minify",
   "platform",
+  "seeded",
+  "seedFingerprint",
+  "reopenThread",
+  "latencyMs",
+  "https",
 ] as const;
 /** Settings that change timing without changing the workload. */
-export const PROBE_KEYS = ["renders"] as const;
+export const PROBE_KEYS = ["renders", "profile"] as const;
 
 /**
  * Where a tap's latency counts from: the first touch's end, or a native menu item's JS handler
@@ -191,6 +238,100 @@ export function stepOf(
   };
 }
 
+export interface ReopenInput {
+  /** The open thread to measure; omitted/null when resuming Home. */
+  readonly thread?: string | null;
+  /** Absent when no message was sent: the thread then counts as fresh once it is live. */
+  readonly messages?: number;
+  /**
+   * Which milestone starts the clock:
+   * - `"js-start"` (default, cold launch): counts from `Math.min(jsStart, bundleStart ?? jsStart)`.
+   * - `"app:active"` (warm resume): counts from the first `app:active` after `afterAt` (or last if omitted).
+   */
+  readonly origin?: "js-start" | "app:active";
+  /** For warm resumes, ignore marks at or before this timestamp (e.g. `app:background` of this round). */
+  readonly afterAt?: number;
+}
+
+/**
+ * One reopen's times from the probe's timeline. `thread` is the open thread and `messages` the
+ * count it holds once the message sent while the app was away has arrived.
+ */
+export function reopenOf(
+  timeline: Timeline,
+  reopen: Pick<Reopen, "case" | "round">,
+  input: ReopenInput = {},
+): Reopen {
+  const warm = input.origin === "app:active";
+  let start: number | undefined;
+  if (warm) {
+    start =
+      input.afterAt !== undefined
+        ? timeline.marks.find((entry) => entry.at > input.afterAt! && entry.mark === "app:active")
+            ?.at
+        : timeline.marks.findLast((entry) => entry.mark === "app:active")?.at;
+  } else {
+    const jsStart = timeline.marks.findLast((entry) => entry.mark === "js-start")?.at;
+    // The bundle's first statement runs a few milliseconds before the probe's own first mark.
+    start = jsStart === undefined ? undefined : Math.min(jsStart, timeline.bundleStart ?? jsStart);
+  }
+  const since = (found: (mark: string) => boolean) => {
+    if (start === undefined) return null;
+    const at = timeline.marks.find((entry) => entry.at >= start && found(entry.mark))?.at;
+    return at === undefined ? null : round(Math.max(0, at - start), 0);
+  };
+  const nativePreJsMs =
+    !warm &&
+    typeof timeline.nativeStart === "number" &&
+    typeof timeline.bundleStart === "number" &&
+    Number.isFinite(timeline.nativeStart) &&
+    Number.isFinite(timeline.bundleStart) &&
+    timeline.bundleStart >= timeline.nativeStart
+      ? round(timeline.bundleStart - timeline.nativeStart, 0)
+      : null;
+  const homeRowsCommittedMs = warm ? null : since((mark) => mark === "home-rows-committed");
+  const homeRowsMs = warm
+    ? null
+    : (since((mark) => mark === "home-rows-loaded") ?? homeRowsCommittedMs);
+  const targetThread = input.thread ?? null;
+  return {
+    ...reopen,
+    nativePreJsMs,
+    splashMs: warm ? null : since((mark) => mark === "splash-hidden"),
+    homeRowsCommittedMs,
+    homeRowsMs,
+    contentMs: targetThread
+      ? since((mark) => mark.startsWith("content:") && mark.endsWith(targetThread))
+      : null,
+    connectedMs: since((mark) => mark.startsWith("connection:") && mark.endsWith(":connected")),
+    shellMs: since((mark) => mark.startsWith("shell:") && mark.endsWith(":live")),
+    freshMs: targetThread
+      ? since((mark) => {
+          const prefix = `thread:${targetThread}:`;
+          if (!mark.startsWith(prefix)) return false;
+          const rest = mark.slice(prefix.length);
+          const sep = rest.indexOf(":");
+          if (sep < 0) return false;
+          const status = rest.slice(0, sep);
+          const count = Number(rest.slice(sep + 1));
+          return input.messages === undefined ? status === "live" : count >= input.messages;
+        })
+      : null,
+  };
+}
+
+// nativePreJsMs reflects Tailscale .hbc download jitter rather than JS/app work, so keep it in
+// JSON and summary tables without letting it fail A/B regression gating.
+const REOPEN_NUMERIC = [
+  "splashMs",
+  "homeRowsCommittedMs",
+  "homeRowsMs",
+  "contentMs",
+  "connectedMs",
+  "shellMs",
+  "freshMs",
+] as const;
+
 const NUMERIC = [
   "contentMs",
   "settledMs",
@@ -219,6 +360,8 @@ export function flatten(metrics: MobileMetrics): Map<string, number[]> {
       for (const field of NUMERIC) add(`${key}.${field}`, entry[field]);
       add(`${key}.renders`, entry.renders?.renders);
     }
+    for (const entry of run.reopens ?? [])
+      for (const field of REOPEN_NUMERIC) add(`${entry.case}.${field}`, entry[field]);
     for (const entry of run.memory) {
       add(`memory.${entry.label}.heapMB`, entry.heapMB);
       add(`memory.${entry.label}.processMB`, entry.processMB);
@@ -323,6 +466,22 @@ export function summaryTable(metrics: MobileMetrics) {
         present(rows.map((entry) => entry[field] ?? null));
       lines.push(
         `| ${name} | ${step} | ${visit === "step" ? "" : visit} | ${rows.length} | ${cell(median(pick("contentMs")))} | ${cell(percentile(pick("contentMs"), 90))} | ${cell(median(pick("settledMs")))} | ${cell(percentile(pick("settledMs"), 90))} | ${cell(median(pick("commits")))} | ${cell(median(pick("commitMs")))} | ${cell(median(pick("jsDroppedPct")), 1)} | ${cell(median(pick("jsMaxFrameMs")))} | ${cell(median(pick("uiDroppedPct")), 1)} | ${cell(median(pick("nativeDroppedPct")), 1)} | ${cell(median(pick("keyP50Ms")), 1)} |`,
+      );
+    }
+  }
+  const reopens = metrics.runs.flatMap((run) => run.reopens ?? []);
+  if (reopens.length > 0) {
+    lines.push(
+      "",
+      "| reopen | n | pre-JS p50 | splash p50 | home rows p50 | cached rows p50 | connected p50 | list live p50 | thread fresh p50 | thread fresh p90 |",
+      "| :-- | --: | --: | --: | --: | --: | --: | --: | --: | --: |",
+    );
+    for (const name of new Set(reopens.map((entry) => entry.case))) {
+      const rows = reopens.filter((entry) => entry.case === name);
+      const pick = (field: (typeof REOPEN_NUMERIC)[number] | "nativePreJsMs") =>
+        present(rows.map((entry) => entry[field] ?? null));
+      lines.push(
+        `| ${name} | ${rows.length} | ${cell(median(pick("nativePreJsMs")))} | ${cell(median(pick("splashMs")))} | ${cell(median(pick("homeRowsMs")))} | ${cell(median(pick("contentMs")))} | ${cell(median(pick("connectedMs")))} | ${cell(median(pick("shellMs")))} | ${cell(median(pick("freshMs")))} | ${cell(percentile(pick("freshMs"), 90))} |`,
       );
     }
   }
