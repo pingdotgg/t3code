@@ -19,6 +19,7 @@ import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import { leadProjectId } from "../lead/leadProject.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinSchedules from "./kinSchedules.ts";
@@ -39,9 +40,9 @@ const configured = ConfigProvider.layer(
 const database = KinPersistence.layer.pipe(
   Layer.provideMerge(Sqlite.layerMemory),
   Layer.provideMerge(configured),
+  withFixtureClock(1794009600000),
 );
 const seed = Effect.gen(function* () {
-  yield* TestClock.setTime(1794009600000);
   const sql = yield* SqlClient.SqlClient;
   for (const org of [orgA, orgB]) {
     yield* sql`INSERT INTO kin_orgs VALUES (${org}, 'Kin', ${timestamp})`;

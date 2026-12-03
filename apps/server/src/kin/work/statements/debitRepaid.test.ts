@@ -22,6 +22,7 @@ import { KinWorkspace } from "../../gendocs/workspace.ts";
 import { KinBudget } from "../../lead/KinBudget.ts";
 import * as KinEventQueue from "../../lead/KinEventQueue.ts";
 import { KinLevelGate } from "../../lead/LevelGate.ts";
+import { withFixtureClock } from "../../fixtureClock.testkit.ts";
 import * as KinPersistence from "../../persistence/KinPersistence.ts";
 import * as KinRecords from "../KinRecords.ts";
 import { presetDefinition } from "../registers.ts";
@@ -356,7 +357,7 @@ const repaymentReview = Effect.fn("test.repaymentReview")(function* (
   };
 });
 
-it.layer(layer)((it) => {
+it.layer(layer.pipe(withFixtureClock(NOW)))((it) => {
   it.effect("newer unexplained credits do not hide a repayment debit", () =>
     Effect.gen(function* () {
       const org = KinOrgId.make("ambermill-bank-window");
@@ -1316,7 +1317,7 @@ const fieldsOf = Effect.fn("test.fieldsOf")(function* (org: KinOrgId, key: strin
   return JSON.parse((yield* records.get(org, key))!.fieldsJson) as Record<string, unknown>;
 });
 
-it.layer(layer)((it) => {
+it.layer(layer.pipe(withFixtureClock(NOW)))((it) => {
   it.effect.each([
     // [case, marks [key, rupees, expense day, repaid on], owed [key, rupees], rows, ties, owed after, repaid on after]
     [
