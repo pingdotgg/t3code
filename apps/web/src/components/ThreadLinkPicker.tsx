@@ -47,33 +47,27 @@ export function ThreadLinkPicker({
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
-  const searchStatus = localSearch.isPending
-    ? gt`Searching…`
-    : localSearch.failed
-      ? gt`Search failed`
-      : null;
+  // Until the local search settles, an older local match may still be on its way.
+  const explainElsewhere = matchesElsewhere && !localSearch.isPending && !localSearch.failed;
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
-          <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {searchStatus ??
-              (matchesElsewhere ? (
-                query.trim() === "" ? (
-                  <T>
-                    No active threads on <Var>{environmentLabel}</Var>. Threads on other
-                    environments can't be linked here.
-                  </T>
-                ) : (
-                  <T>
-                    No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
-                    environments can't be linked here.
-                  </T>
-                )
-              ) : (
-                <T>No active threads found.</T>
-              ))}
+          <div className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {!explainElsewhere ? (
+              <T>No active threads found.</T>
+            ) : query.trim() === "" ? (
+              <T>
+                No active threads on <Var>{environmentLabel}</Var>. Threads on other environments
+                can't be linked here.
+              </T>
+            ) : (
+              <T>
+                No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                environments can't be linked here.
+              </T>
+            )}
           </div>
         ) : (
           candidates.map((thread) => {

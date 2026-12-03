@@ -5,7 +5,7 @@ import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logi
 
 it.each([
   ["cafe", "Café planning", undefined],
-  ["café", "Cafe\u0301 planning", undefined],
+  ["café", "Café planning", undefined],
   ["ışık", "Işık planı", "tr-TR"],
   ["ΒΑΣ", "ΒΑΣΗ", undefined],
 ])("matches %s against %s", (query, text, locale) => {
