@@ -5,7 +5,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import type { VisitThreadInput } from "../operations/commands.ts";
-import { claimThreadOpen, pickThreadOpen, takePickedThreadQuery } from "./threadSearch.ts";
+import { claimThreadOpen } from "./threadSearch.ts";
 import { createThreadVisitTracker, VISIT_DISPATCH_THROTTLE_MS } from "./threadVisits.ts";
 
 const environmentId = EnvironmentId.make("env-visits");
@@ -117,47 +117,11 @@ it("sends an unseen completion without waiting for the throttle", () => {
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
-it("does not resend an open already claimed within the dedupe window", () => {
+it("does not resend the open a palette pick already sent", () => {
   using t = setup("thread-palette", { updatedAt: at(10), lastVisitedAt: at(0), latestRun: null });
   claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
   t.mount();
   expect(t.visits).toEqual([{ threadId: t.ref.threadId, visitedAt: at(10) }]);
-});
-
-it("sends a palette pick's open with its query, once", () => {
-  using t = setup("thread-palette-pick", {
-    updatedAt: at(10),
-    lastVisitedAt: at(0),
-    latestRun: null,
-  });
-  claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
-  pickThreadOpen(environmentId, t.ref.threadId, "notes");
-  t.mount();
-  expect(t.visits).toEqual([
-    { threadId: t.ref.threadId, visitedAt: at(10), opened: true, searchQuery: "notes" },
-  ]);
-  expect(takePickedThreadQuery(environmentId, t.ref.threadId)).toBeUndefined();
-});
-
-it("retries a palette pick's open with its query at once on reconnect", async () => {
-  using t = setup("thread-palette-pick-retry", {
-    updatedAt: at(10),
-    lastVisitedAt: at(0),
-    latestRun: null,
-  });
-  claimThreadOpen(environmentId, t.ref.threadId, Date.UTC(2026, 0, 1));
-  pickThreadOpen(environmentId, t.ref.threadId, "notes");
-  t.setOnline(false);
-  t.mount();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.visits).toEqual([]);
-
-  t.setOnline(true);
-  t.reconnect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(t.visits).toEqual([
-    { threadId: t.ref.threadId, visitedAt: at(10), opened: true, searchQuery: "notes" },
-  ]);
 });
 
 it("keeps a mark-unread on the open thread until new activity lands", () => {

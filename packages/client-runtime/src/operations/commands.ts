@@ -724,7 +724,7 @@ export const unsnoozeThread = Effect.fn("EnvironmentCommands.unsnoozeThread")(fu
 export const visitThread = Effect.fn("EnvironmentCommands.visitThread")(function* (
   input: VisitThreadInput,
 ) {
-  return yield* dispatch({
+  const send = dispatch({
     type: "thread.visit",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
@@ -732,6 +732,8 @@ export const visitThread = Effect.fn("EnvironmentCommands.visitThread")(function
     ...(input.opened ? { opened: true } : {}),
     ...(input.searchQuery ? { searchQuery: input.searchQuery } : {}),
   });
+  // Nothing else records a search pick, and the thread view skips its open.
+  return yield* input.searchQuery ? resendAfterSocketLoss(send) : send;
 });
 
 export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread")(function* (

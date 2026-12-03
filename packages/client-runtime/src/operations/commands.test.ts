@@ -52,6 +52,7 @@ import {
   revertThreadCheckpoint,
   resumeThreadQueue,
   startThreadTurn,
+  visitThread,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -702,6 +703,18 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
           queuedRunId: RunId.make("queued"),
           targetRunId: RunId.make("running"),
+        }),
+    },
+    {
+      name: "search pick's open",
+      method: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      send: (commandId: CommandId) =>
+        visitThread({
+          commandId,
+          threadId: v2ThreadId,
+          visitedAt: "2026-06-20T00:00:00.000Z",
+          opened: true,
+          searchQuery: "notes",
         }),
     },
   ] as const;

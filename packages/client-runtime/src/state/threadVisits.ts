@@ -4,7 +4,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
-import { claimThreadOpen, releaseThreadOpen, takePickedThreadQuery } from "./threadSearch.ts";
+import { claimThreadOpen, releaseThreadOpen } from "./threadSearch.ts";
 import type { VisitThreadInput } from "../operations/commands.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -65,10 +65,8 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
       // Showing the thread is the open, whether or not its shell has arrived;
       // the shell only decides when the server hears about it.
       // Recorded even when the server cannot take opens, so recents follow
-      // it. A palette pick always sends its open, with its query.
-      const searchQuery = takePickedThreadQuery(ref.environmentId, ref.threadId);
-      let openPending =
-        claimThreadOpen(ref.environmentId, ref.threadId, Date.now()) || searchQuery !== undefined;
+      // it. A palette pick already sent the open with its query.
+      let openPending = claimThreadOpen(ref.environmentId, ref.threadId, Date.now());
       // Dedupe per watermark: the shell updates again before the command's echo
       // lands. It also keeps a mark-unread on the open thread sticky, since the
       // rewind leaves updatedAt untouched.
@@ -161,7 +159,6 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
               threadId: shell.id,
               visitedAt: requestVisitedAt,
               ...(opened ? { opened: true } : {}),
-              ...(opened && searchQuery ? { searchQuery } : {}),
             },
           },
           { reportFailure: false },
@@ -236,9 +233,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         // A rejected visit waits for a new session, even if streaming changes the shell.
         if (retryPending && registry.get(sessionGenerationAtom) === lastDispatchGeneration) return;
         const elapsed = Date.now() - lastDispatchAt;
-        // A lost open goes out once the new session starts: leaving the
-        // thread before the throttle ends would drop it.
-        if (retryPending && !openPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
+        if (retryPending && elapsed < VISIT_DISPATCH_THROTTLE_MS) {
           timer = setTimeout(
             () => onShell(registry.get(options.threadShellAtom(ref))),
             VISIT_DISPATCH_THROTTLE_MS - elapsed,
