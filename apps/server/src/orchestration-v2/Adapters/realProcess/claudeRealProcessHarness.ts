@@ -45,7 +45,7 @@ export const claudeRealProcessProbeEnabled = (env: NodeJS.ProcessEnv) =>
 
 type AppContext = NonNullable<ProviderAdapter.ProviderAdapterV2TurnInput["appContext"]>;
 
-export interface ClaudeRealProcessHarness {
+interface ClaudeRealProcessHarness {
   readonly cliVersion: string;
   readonly binaryPath: string;
   readonly configDir: string;
