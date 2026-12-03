@@ -1,3 +1,4 @@
+import { isSvgAttachment } from "@t3tools/shared/image";
 import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
@@ -38,7 +39,7 @@ export default function PreviewImageContent(props: {
     return observeResize(node, update);
   }, []);
   // A vector scales without loss, and an SVG without width and height reports a 300 x 150 default.
-  const vector = props.mimeType === "image/svg+xml" || /\.svg$/i.test(props.name);
+  const vector = isSvgAttachment({ name: props.name, mimeType: props.mimeType ?? "" });
   const fit = natural.width
     ? Math.min(
         vector ? Infinity : 1,
