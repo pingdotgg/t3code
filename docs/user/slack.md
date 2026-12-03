@@ -2,13 +2,13 @@
 
 RuCode can show what needs you in Slack and hand a Slack conversation to an agent, without leaving the
 app. You can read your mentions, direct messages, threads and recent channels, and search your
-messages. RuCode only reads Slack: it never posts, replies, reacts, or marks anything read there.
+messages. On web and desktop, you can also ask for a code review in Slack.
 
 ## Connect
 
-RuCode reads Slack through the MCP gateway CLI and uses that CLI's own login. On the machine that
-runs the RuCode server, install the CLI and run `mcp-gateway auth login`. For a remote or T3 Connect
-environment, that is the remote machine, not the one you are sitting at.
+RuCode connects to Slack through the MCP gateway CLI and uses that CLI's own login. Install the CLI
+and run `mcp-gateway auth login` on the machine that runs the RuCode server. For a remote or T3
+Connect environment, use the remote machine.
 
 If the CLI is installed under another name or path, enter it under **Settings → Source control &
 issues → Slack → CLI command**. It takes one executable name or path, with no arguments. The same
@@ -74,8 +74,26 @@ Select a chip in a sent message to open the conversation in the panel.
 On mobile, a Slack chip in a message shows its label, and tapping it opens the conversation in Slack
 when the chip carries a link. There is no Slack page or inbox on mobile.
 
+The linked pull request shows its review status, including **Approved**. Use web or desktop to send
+a review request.
+
+## Ask for review (Labs)
+
+On web or desktop, turn on **Ask for review** under **Settings → Labs**. It is off by default.
+Open **Ask for review** from the thread's linked pull request, choose a reviewer, and edit the message.
+You can send it in a direct message or reply to the Slack thread that started the work, if one is
+attached. RuCode sends from your Slack account, and only when you click to send.
+
+For GitLab merge requests, reviewer suggestions come from reviewdesk when it is installed, paired,
+and can provide suggestions. Otherwise, RuCode uses the merge request's GitLab approval rules.
+
+You can also save the message as a Slack draft. RuCode notices that you sent it only after you send
+it from Slack, within 24 hours of saving it.
+
 ## Limits
 
+- Slack tools for agents can read conversations. Posting review requests requires your action in
+  **Ask for review**.
 - **Channels** lists only channels you have been active in recently, not every channel you belong to.
 - Search is shared with agents and limited, and lists refresh only every few minutes. When the limit is
   reached, a list says it may be out of date while it shows what RuCode last had. If Slack says it is
