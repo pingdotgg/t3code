@@ -32,6 +32,7 @@ import {
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
+  KeyRoundIcon,
   LockIcon,
   MinusIcon,
   ShieldCheckIcon,
@@ -45,6 +46,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
 import { WorkLogRow } from "./WorkLog";
 
@@ -316,9 +318,20 @@ function SecretRequestField(props: {
 }) {
   const { input } = props;
   const gt = useGT();
+  const autofillLabel = gt`Fill from Passwords`;
   const [revealed, setRevealed] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const masked = input.secret && !revealed;
+  const showPasswordAutofillMenu = window.desktopBridge?.showPasswordAutofillMenu;
+  const openPasswordAutofill = () => {
+    const field = inputRef.current;
+    if (field === null || showPasswordAutofillMenu === undefined) return;
+    if (revealed) flushSync(() => setRevealed(false));
+    field.focus();
+    field.select();
+    const { left, bottom } = field.getBoundingClientRect();
+    void showPasswordAutofillMenu({ x: left, y: bottom }).catch(() => undefined);
+  };
   const toggleRevealed = () => {
     const field = inputRef.current;
     const start = field?.selectionStart ?? null;
@@ -352,6 +365,20 @@ function SecretRequestField(props: {
       />
       {input.secret ? (
         <InputGroupAddon align="inline-end">
+          {showPasswordAutofillMenu !== undefined ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button type="button" size="icon-xs" variant="ghost" />}
+                aria-label={autofillLabel}
+                disabled={props.disabled}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={openPasswordAutofill}
+              >
+                <KeyRoundIcon aria-hidden />
+              </TooltipTrigger>
+              <TooltipPopup>{autofillLabel}</TooltipPopup>
+            </Tooltip>
+          ) : null}
           <Button
             type="button"
             size="icon-xs"
