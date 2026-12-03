@@ -292,6 +292,7 @@ export function makeMemory(initial?: {
             };
           });
         }),
+        setThreadBranch: Effect.fn("T3ServerMemory.setThreadBranch")(function* () {}),
         renameThread: Effect.fn("T3ServerMemory.renameThread")(function* (input: {
           readonly threadId: ThreadId;
           readonly title: string;

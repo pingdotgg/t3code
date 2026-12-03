@@ -47,6 +47,7 @@ import {
   type PanelStores,
   rightPanelOpenIn,
   terminalOpenIn,
+  terminalOpenedIn,
   threadContextOf,
 } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
@@ -277,6 +278,7 @@ export function AppView(
       modelOptions: modelOptionsFor(ref.environmentId),
       diffPanelOpen: activeThread !== null && rightPanelOpenIn(model.panels, key),
       terminalOpen: terminalOpenIn(model.panels, key),
+      terminalMounted: terminalOpenedIn(model.panels, key),
       theme: model.theme,
       request:
         request?.ask._tag === "Thread" && request.ask.threadKey === key

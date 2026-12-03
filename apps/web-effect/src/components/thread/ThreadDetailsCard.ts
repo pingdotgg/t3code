@@ -334,6 +334,23 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
   );
 }
 
+// apps/web writes the branch without waiting on or surfacing the result; a failure is logged.
+class FollowBranch extends Command.Service<FollowBranch>()("t3/thread/FollowBranch", {
+  args: { threadId: ThreadId, branch: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      return ({ threadId, branch }) =>
+        server.setThreadBranch({ threadId, branch }).pipe(
+          Effect.catch((error) => Effect.logWarning("Following the new branch failed", error)),
+          Effect.as(Component.noop),
+        );
+    }),
+  );
+}
+
 class RefreshVcsStatus extends Command.Service<RefreshVcsStatus>()("t3/thread/RefreshVcsStatus", {
   args: { cwd: Schema.String },
   success: Component.Noop,
@@ -964,12 +981,25 @@ export const ThreadDetailsCard = Html.component({
       ProgressedGitAction: ($, { progress }) => $.evolve({ gitProgress: progress }),
       SucceededGitAction: ($, { success }) => {
         const id = $.model.gitSuccessId + 1;
+        const threadId = $.props.threadId;
+        const follow =
+          success._tag === "Action" &&
+          success.createdBranch !== null &&
+          threadId !== null &&
+          success.createdBranch !== $.props.branch &&
+          accessOf($.queries.access).orchestrationOperate
+            ? [FollowBranch.make({ threadId, branch: success.createdBranch })]
+            : [];
         return $.evolve({
           gitProgress: null,
           gitSuccess: success,
           gitSuccessId: id,
           commitInFlight: null,
-        }).run(ExpireGitSuccess.make({ id }), RefreshVcsStatus.make({ cwd: $.props.cwd }));
+        }).run(
+          ExpireGitSuccess.make({ id }),
+          RefreshVcsStatus.make({ cwd: $.props.cwd }),
+          ...follow,
+        );
       },
       // As apps/web: a failed commit's typed message waits in the dialog unless a new one started.
       FailedGitAction: ($, { pull, message }) =>
@@ -1444,6 +1474,7 @@ export const ThreadDetailsCard = Html.component({
     Component.provide(GetGitAccess.layer),
     Component.provide(SwitchThreadRef.layer),
     Component.provide(RefreshVcsStatus.layer),
+    Component.provide(FollowBranch.layer),
     Component.provide(UpdateItemSettings.layer),
     Component.provide(RunLineageAction.layer),
     // Built under the thread's environment Layer: each query's args name that same environment,

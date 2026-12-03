@@ -223,6 +223,10 @@ function foldProgress(
               title: event.result.toast.title,
               description: event.result.toast.description ?? null,
               createdChangeRequest: event.result.pr.status === "created",
+              createdBranch:
+                event.result.branch.status === "created" && event.result.branch.name
+                  ? event.result.branch.name
+                  : null,
             },
           }),
         ],

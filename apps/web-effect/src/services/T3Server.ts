@@ -82,6 +82,7 @@ const T3_SERVER_FAILURES = {
   forkThread: "Fork thread failed",
   deleteThread: "Delete thread failed",
   renameThread: "Rename thread failed",
+  setThreadBranch: "Set thread branch failed",
   setModel: "Set model failed",
   setInteractionMode: "Set interaction mode failed",
   setRuntimeMode: "Set runtime mode failed",
@@ -124,6 +125,7 @@ export class T3ServerRequestError extends Schema.TaggedError<T3ServerRequestErro
       "forkThread",
       "deleteThread",
       "renameThread",
+      "setThreadBranch",
       "setModel",
       "setInteractionMode",
       "setRuntimeMode",
@@ -212,6 +214,11 @@ export class T3Server extends Context.Service<
     readonly renameThread: (input: {
       readonly threadId: ThreadId;
       readonly title: string;
+    }) => Effect.Effect<void, T3ServerError>;
+    /** apps/web's branch follower: the thread records a branch its folder moved to. */
+    readonly setThreadBranch: (input: {
+      readonly threadId: ThreadId;
+      readonly branch: string;
     }) => Effect.Effect<void, T3ServerError>;
     readonly setModelSelection: (input: {
       readonly threadId: ThreadId;
@@ -654,6 +661,11 @@ const make = Effect.gen(function* () {
         title: input.title.trim() || mFallback(msg("Untitled thread")),
       }),
     );
+  const setThreadBranch = (input: { readonly threadId: ThreadId; readonly branch: string }) =>
+    command(
+      "setThreadBranch",
+      input.threadId,
+    )(Operations.updateThreadMetadata({ threadId: input.threadId, branch: input.branch }));
   const setModelSelection = (input: {
     readonly threadId: ThreadId;
     readonly provider: ProviderInstanceId;
@@ -807,6 +819,7 @@ const make = Effect.gen(function* () {
     forkThread,
     deleteThread,
     renameThread,
+    setThreadBranch,
     setModelSelection,
     setInteractionMode,
     setRuntimeMode,

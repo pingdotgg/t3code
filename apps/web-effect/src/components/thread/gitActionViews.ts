@@ -62,6 +62,8 @@ export const GitSuccess = Schema.Union([
     title: Schema.String,
     description: Schema.NullOr(Schema.String),
     createdChangeRequest: Schema.Boolean,
+    /** The feature branch the action made, which the thread follows (apps/web's branchFollower). */
+    createdBranch: Schema.NullOr(Schema.String),
   }),
   Schema.TaggedStruct("Pull", {
     pulled: Schema.Boolean,

@@ -86,7 +86,11 @@ export const DevicePanelMessage = UiSchema.TaggedEnum({
 });
 export type DevicePanelMessage = typeof DevicePanelMessage.Type;
 
-export const DevicePanelEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
+export const DevicePanelEvents = UiSchema.TaggedEnum({
+  RequestedClose: {},
+  /** The open device's "host · version", for apps/web's device tab tooltip; null with none. */
+  ChangedDevice: { detail: Schema.NullOr(Schema.String) },
+});
 export type DevicePanelEvents = typeof DevicePanelEvents.Type;
 
 const Platform = Schema.Literals(["ios", "android"]);
@@ -211,6 +215,20 @@ const stopTarget = (device: DeviceSummary) => ({
   platform: device.platform,
 });
 
+/** apps/web's DeviceTabTooltip second line for the open device of `threadId`, if any. */
+const deviceDetail = (
+  model: DevicePanelModel,
+  threadId: ThreadId | null,
+  m: ReturnType<typeof messagesFor>,
+): string | null => {
+  const device = activeDevice(model, threadId);
+  if (device === null || model.state === null) return null;
+  const host =
+    model.state.hosts.find((entry) => entry.id === device.hostId)?.label ?? m(msg("Device host"));
+  const version = device.version || (device.platform === "ios" ? "iOS" : "Android");
+  return `${host} · ${version}`;
+};
+
 /** The open device of `threadId`, while its session lasts. */
 const activeDevice = (model: DevicePanelModel, threadId: ThreadId | null) => {
   if (threadId === null || model.state === null) return null;
@@ -250,7 +268,14 @@ export const DevicePanel = Html.component({
       warningDetails: null,
     }),
     update: {
-      ReceivedDeviceState: ($, { state }) => $.evolve({ state, loadError: null }),
+      ReceivedDeviceState: ($, { state }) => {
+        const step = $.evolve({ state, loadError: null });
+        const m = messagesFor($.reads.i18n.locale);
+        const detail = deviceDetail({ ...$.model, state }, $.props.threadId, m);
+        return detail === deviceDetail($.model, $.props.threadId, m)
+          ? step
+          : step.emit(DevicePanelEvents.ChangedDevice({ detail }));
+      },
       FailedDeviceState: ($, { message }) => $.evolve({ loadError: message }),
       PressedRetryState: ($) =>
         $.evolve({ loadError: null, stateAttempt: (attempt) => attempt + 1 }),
@@ -262,11 +287,18 @@ export const DevicePanel = Html.component({
           OpenDevice.make({ threadId, key, ...stopTarget(device) }),
         );
       },
-      SucceededOpenDevice: ($, { threadId, key }) =>
-        $.evolve({
+      SucceededOpenDevice: ($, { threadId, key }) => {
+        const step = $.evolve({
           targets: (targets) => ({ ...targets, [threadId]: key }),
           opening: (opening) => (opening?.threadId === threadId ? null : opening),
-        }),
+        });
+        const m = messagesFor($.reads.i18n.locale);
+        const next = { ...$.model, targets: { ...$.model.targets, [threadId]: key } };
+        const detail = deviceDetail(next, $.props.threadId, m);
+        return detail === deviceDetail($.model, $.props.threadId, m)
+          ? step
+          : step.emit(DevicePanelEvents.ChangedDevice({ detail }));
+      },
       FailedOpenDevice: ($, { threadId, message }) =>
         $.evolve({
           opening: (opening) => (opening?.threadId === threadId ? null : opening),
