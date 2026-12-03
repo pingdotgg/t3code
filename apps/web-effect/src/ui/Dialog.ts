@@ -57,7 +57,7 @@ const POPUP =
 
 /**
  * The backdrop, viewport and popup, with apps/web's corner close button unless `showClose` is
- * false. `position: "top"` is apps/web's command dialog: 10vh from the top, at most 420px tall.
+ * false. `position: "top"` is apps/web's command dialog: a quarter down (at least 10vh), at most 420px tall.
  */
 export const Content = <M, C extends View.Children<M>>(
   h: Html.H<M>,
@@ -104,7 +104,7 @@ export const Content = <M, C extends View.Children<M>>(
             .class(
               mergeClasses(
                 options.position === "top"
-                  ? "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 pt-[max(--spacing(4),4vh)] pb-[max(--spacing(4),4vh)] sm:pt-[10vh] sm:pb-[10vh] [&>[data-slot=dialog-popup]]:pointer-events-auto [&>[data-slot=dialog-popup]]:max-h-105 [&>[data-slot=dialog-popup]]:max-sm:rounded-2xl [&>[data-slot=dialog-popup]]:max-sm:border"
+                  ? "pointer-events-none fixed inset-0 z-50 flex flex-col items-center px-4 pt-[max(--spacing(4),4vh)] pb-[max(--spacing(4),4vh)] sm:pt-[max(min(25vh,calc(90vh-26.25rem)),10vh)] sm:pb-[10vh] [&>[data-slot=dialog-popup]]:pointer-events-auto [&>[data-slot=dialog-popup]]:max-h-105 [&>[data-slot=dialog-popup]]:max-sm:rounded-2xl [&>[data-slot=dialog-popup]]:max-sm:border"
                   : "fixed inset-0 z-50 grid grid-rows-[1fr_auto_1fr] justify-items-center p-4 max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
               ),
             ),
