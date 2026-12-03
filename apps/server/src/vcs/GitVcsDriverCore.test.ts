@@ -10574,10 +10574,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     const commitWithHooks = (
       hooks: Record<string, string>,
-      concurrent?: "add" | "commit",
-      splitIndex = false,
+      options: {
+        concurrent?: "add" | "commit";
+        splitIndex?: boolean;
+        truncate?: "committed" | "staged";
+      } = {},
     ) =>
       Effect.gen(function* () {
+        const { concurrent, splitIndex, truncate } = options;
         const cwd = yield* makeTmpDir();
         yield* writeTextFile(cwd, "format[1].txt", "original\n");
         yield* initRepoWithCommit(cwd);
@@ -10605,7 +10609,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!concurrent || !ChildProcess.isStandardCommand(command)) return handle;
+            if (!ChildProcess.isStandardCommand(command)) return handle;
+            if (
+              truncate &&
+              command.args.includes("--name-only") &&
+              command.args.includes("-z") &&
+              command.args.includes("--cached") === (truncate === "staged")
+            ) {
+              const padding = new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20);
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                stdout: Stream.concat(Stream.make(padding), handle.stdout),
+              });
+            }
+            if (!concurrent) return handle;
             const after =
               concurrent === "add"
                 ? ["--cached", "--name-only", head]
@@ -10660,12 +10677,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           head,
           events,
           committed: Result.isSuccess(result),
+          indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
           concurrentExit: yield* Ref.get(concurrentExit),
         };
       });
 
     const formatExcludedFiles =
       "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
+
+    it.effect.each(["committed", "staged"] as const)(
+      "reports incomplete index sync when the %s path list is truncated",
+      (truncate) =>
+        Effect.gen(function* () {
+          const { cwd, committed, indexSyncFailed } = yield* commitWithHooks(
+            { "pre-commit": formatExcludedFiles },
+            { truncate },
+          );
+          assert.isTrue(committed);
+          assert.isTrue(indexSyncFailed);
+          assert.equal(yield* git(cwd, ["show", "HEAD:format[1].txt"]), "formatted");
+          assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "original");
+          assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        }),
+    );
 
     it.effect("keeps the real split-index base through scratch reconciliation", () =>
       Effect.gen(function* () {
@@ -10675,8 +10709,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             "post-commit":
               "git rev-parse --shared-index-path > .git/original-index-base\ngit config splitIndex.sharedIndexExpire now",
           },
-          undefined,
-          true,
+          { splitIndex: true },
         );
         assert.isTrue(committed);
         const fs = yield* FileSystem.FileSystem;
@@ -10693,7 +10726,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         const { cwd, committed, concurrentExit } = yield* commitWithHooks(
           { "pre-commit": formatExcludedFiles },
-          "add",
+          { concurrent: "add" },
         );
         assert.isTrue(committed);
         assert.equal(concurrentExit, 128);
@@ -10708,7 +10741,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       Effect.gen(function* () {
         const { cwd, committed, concurrentExit } = yield* commitWithHooks(
           { "pre-commit": formatExcludedFiles },
-          "commit",
+          { concurrent: "commit" },
         );
         assert.isTrue(committed);
         assert.equal(concurrentExit, 0);
