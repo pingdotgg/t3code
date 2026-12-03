@@ -366,6 +366,10 @@ const stashStore = storedJson("t3code.effect.prompt-stash.v1", Schema.Array(Stas
 const DraftJson = Schema.fromJsonString(StoredDraft);
 const draftStore = (key: string) => storedString(`t3code.effect.draft.${key}`, DraftJson);
 
+/** The saved draft under `key`, read synchronously: a composer seeds its first frame with it. */
+export const readStoredDraft = (key: string): StoredDraft | null =>
+  Option.getOrNull(draftStore(key).read());
+
 const isRuntimeMode = (mode: string): mode is RuntimeModeValue => KNOWN_RUNTIME_MODES.has(mode);
 
 // The diagnosis resolver: each headline is one marked `msg`, which the view resolves in its locale.

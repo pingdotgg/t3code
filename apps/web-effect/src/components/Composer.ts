@@ -2322,11 +2322,13 @@ const runShortcut = ($: ComposerStep, command: string) => {
 export const ComposerNoDeps = ComposerDef.make({
   init: ($) => {
     const key = storageKeyOf($.props);
+    // The saved draft is there from the first frame, so a long one never grows the composer late.
+    const saved = key === null ? null : ComposerApi.readStoredDraft(key);
     return $.set({
-      draft: "",
-      cursor: null,
+      draft: saved?.text ?? "",
+      cursor: saved === null ? null : saved.text.length,
       unsavedEdits: 0,
-      attachments: [],
+      attachments: saved?.attachments ?? [],
       previews: {},
       uploading: 0,
       uploadError: null,
@@ -3589,6 +3591,16 @@ export const ComposerNoDeps = ComposerDef.make({
                     )
                     .on("keydown", keydown, { preventDefault: true })
                     .on("focusout", ComposerMessage.LeftPrompt()),
+                  // The host shows none of the draft until the editor loads; this holds its text
+                  // and height meanwhile, so a saved draft is there from the first frame.
+                  model.draft.length > 0 &&
+                    h.div
+                      .key("draft-preview")
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                      )
+                      .children(model.draft),
                   model.draft.length === 0 &&
                     h.div
                       .key("placeholder")
