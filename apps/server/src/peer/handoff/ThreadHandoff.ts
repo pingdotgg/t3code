@@ -193,6 +193,13 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Whether the other environment keeps the pin. One from before refuses it, which would fail the whole move. */
+  const takesPin = (environmentId: EnvironmentId) =>
+    links.resolve(environmentId).pipe(
+      Effect.map((peer) => peer.capabilities.threadImportPin === true),
+      Effect.orElseSucceed(() => false),
+    );
+
   const inspectRemoteProject = Effect.fn("ThreadHandoff.inspectRemoteProject")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
@@ -422,7 +429,9 @@ const make = Effect.gen(function* () {
           modelSelection: thread.modelSelection,
           runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
           interactionMode: thread.interactionMode,
-          ...(thread.pinnedAt == null ? {} : { pin: { orderKey: thread.pinOrderKey ?? null } }),
+          ...(thread.pinnedAt != null && (yield* takesPin(handoff.environmentId))
+            ? { pin: { orderKey: thread.pinOrderKey ?? null } }
+            : {}),
           messages: yield* conversation(threadId),
           continuationPrompt:
             handoff.continuationPrompt ??
