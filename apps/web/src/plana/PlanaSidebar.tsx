@@ -4,7 +4,8 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -12,7 +13,6 @@ import {
   Building2Icon,
   ChevronsUpDownIcon,
   LayoutDashboardIcon,
-  MessageSquareIcon,
   PlusIcon,
   SettingsIcon,
   SquarePenIcon,
@@ -37,6 +37,7 @@ import {
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
+import { useClientSettings } from "../hooks/useSettings";
 import { useVisibleThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import {
@@ -44,7 +45,9 @@ import {
   buildThreadRouteParams,
   isThreadRoutePathname,
 } from "../threadRoutes";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { PlanaLogo } from "./PlanaLogo";
+import { PlanaThreadRow } from "./PlanaThreadRow";
 import { populatedDraftIds } from "./planaDrafts";
 import { useActiveProperty } from "./useActiveProperty";
 import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
@@ -102,6 +105,7 @@ function DraftRow({
 function ConversationList({
   threads,
   draftIds,
+  projectCwd,
   pathname,
   emptyLabel,
   onOpenThread,
@@ -109,9 +113,10 @@ function ConversationList({
 }: {
   threads: ReadonlyArray<SidebarThread>;
   draftIds: ReadonlyArray<DraftId>;
+  projectCwd: string | null;
   pathname: string;
   emptyLabel?: string;
-  onOpenThread: (thread: SidebarThread) => void;
+  onOpenThread: (ref: ScopedThreadRef) => void;
   onOpenDraft: (draftId: DraftId) => void;
 }): ReactNode {
   const [expanded, setExpanded] = useState(false);
@@ -134,20 +139,13 @@ function ConversationList({
       {visibleThreads.map((thread) => {
         const ref = scopeThreadRef(thread.environmentId, thread.id);
         return (
-          <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
-            <SidebarMenuButton
-              isActive={isThreadRoutePathname(pathname, ref)}
-              onClick={() => onOpenThread(thread)}
-            >
-              <MessageSquareIcon className="size-4" />
-              <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
-              {isThreadWorking(thread) ? (
-                <Badge size="sm" variant="info">
-                  Pågår
-                </Badge>
-              ) : null}
-            </SidebarMenuButton>
-          </SidebarMenuItem>
+          <PlanaThreadRow
+            isActive={isThreadRoutePathname(pathname, ref)}
+            key={`${thread.environmentId}:${thread.id}`}
+            onOpen={() => onOpenThread(ref)}
+            projectCwd={projectCwd}
+            thread={thread}
+          />
         );
       })}
       {threads.length > CONVERSATION_ROW_LIMIT ? (
@@ -172,6 +170,8 @@ export function PlanaSidebar(): ReactNode {
     useActiveProperty();
   const threads = useVisibleThreadShells();
   const handleNewThread = useNewThreadHandler();
+  const threadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
+  const devVisible = usePrimaryUiSurfaces().visible("dev");
   const openOverview = useOpenPropertyOverview();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, startScratchThread } = useScratchProject();
@@ -207,25 +207,32 @@ export function PlanaSidebar(): ReactNode {
     }
   };
 
+  const openThread = (ref: ScopedThreadRef) => {
+    closeMobileSidebar();
+    void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) });
+  };
+
   const propertyThreads = activeProperty
-    ? threads
-        .filter(
+    ? sortThreads(
+        threads.filter(
           (thread) =>
             thread.environmentId === activeProperty.environmentId &&
             thread.projectId === activeProperty.id,
-        )
-        .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+        ),
+        threadSortOrder,
+      )
     : [];
 
   const generalThreads =
     activeProperty === null
-      ? threads
-          .filter((thread) =>
+      ? sortThreads(
+          threads.filter((thread) =>
             scratchProjectKeys.has(
               scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
             ),
-          )
-          .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+          ),
+          threadSortOrder,
+        )
       : [];
 
   const draftProjectKeys = activeProperty
@@ -234,14 +241,6 @@ export function PlanaSidebar(): ReactNode {
   const draftIds = useComposerDraftStore(
     useShallow((store) => populatedDraftIds(store, draftProjectKeys)),
   );
-
-  const openThread = (thread: SidebarThread) => {
-    closeMobileSidebar();
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-    });
-  };
 
   const openDraft = (draftId: DraftId) => {
     closeMobileSidebar();
@@ -310,9 +309,11 @@ export function PlanaSidebar(): ReactNode {
                   <span className="truncate text-sm font-medium text-foreground">
                     {activeProperty.title}
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {activeProperty.workspaceRoot}
-                  </span>
+                  {devVisible ? (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {activeProperty.workspaceRoot}
+                    </span>
+                  ) : null}
                 </span>
               </SelectTrigger>
               <SelectPopup>
@@ -355,6 +356,7 @@ export function PlanaSidebar(): ReactNode {
                   onOpenDraft={openDraft}
                   onOpenThread={openThread}
                   pathname={pathname}
+                  projectCwd={activeProperty.workspaceRoot}
                   threads={propertyThreads}
                 />
               </SidebarMenu>
@@ -425,6 +427,7 @@ export function PlanaSidebar(): ReactNode {
                     onOpenDraft={openDraft}
                     onOpenThread={openThread}
                     pathname={pathname}
+                    projectCwd={null}
                     threads={generalThreads}
                   />
                 </SidebarMenu>

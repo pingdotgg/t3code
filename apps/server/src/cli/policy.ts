@@ -26,6 +26,7 @@ const describePolicy = (
     return "No managed policy on this machine. Every setting belongs to the user.\n";
   }
   const settings = Object.entries(document.settings ?? {});
+  const clientSettings = Object.entries(document.clientSettings ?? {});
   const lines = [
     `Managed by ${document.organization} (${policy.path}, fingerprint ${loaded.fingerprint}).`,
     ...(document.supportUrl === undefined ? [] : [`Support: ${document.supportUrl}`]),
@@ -36,6 +37,16 @@ const describePolicy = (
         `  ${path} = ${JSON.stringify(setting.value)} (${setting.locked ? "locked" : "default"})`,
     ),
   ];
+  if (clientSettings.length > 0) {
+    lines.push(
+      "",
+      "Client settings:",
+      ...clientSettings.map(
+        ([path, setting]) =>
+          `  ${path} = ${JSON.stringify(setting.value)} (${setting.locked ? "locked" : "default"})`,
+      ),
+    );
+  }
   if (document.limits !== undefined) {
     lines.push("", "Limits:", JSON.stringify(document.limits, null, 2));
   }

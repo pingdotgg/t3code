@@ -429,6 +429,14 @@ export const withLateConfigDiscovery = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated":
             return [{ ...current, settings: event.payload.settings }, [event]];
+          case "managedPolicyUpdated": {
+            const { managedPolicy: _previous, ...rest } = current;
+            const next =
+              event.payload.managedPolicy === undefined
+                ? rest
+                : { ...rest, managedPolicy: event.payload.managedPolicy };
+            return [next, [event]];
+          }
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
           default:
             return [current, [event]];
@@ -3711,6 +3719,11 @@ export const layerWsRpc = (
               const keybindingsChanges =
                 input.omitKeybindings === true ? Stream.empty : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const managedPolicyChanges =
+                input.managedPolicyUpdates === true &&
+                serverSettings.subscribeManagedPolicyChanges !== undefined
+                  ? yield* serverSettings.subscribeManagedPolicyChanges
+                  : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -3826,6 +3839,13 @@ export const layerWsRpc = (
                   payload: { settings },
                 })),
               );
+              const managedPolicyUpdates = managedPolicyChanges.pipe(
+                Stream.map((managedPolicy) => ({
+                  version: 1 as const,
+                  type: "managedPolicyUpdated" as const,
+                  payload: managedPolicy === undefined ? {} : { managedPolicy },
+                })),
+              );
 
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
@@ -3834,8 +3854,11 @@ export const layerWsRpc = (
                   Stream.merge(
                     settingsUpdates,
                     Stream.merge(
-                      environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      managedPolicyUpdates,
+                      Stream.merge(
+                        environmentThemeUpdates,
+                        Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      ),
                     ),
                   ),
                 ),

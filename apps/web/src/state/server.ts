@@ -37,6 +37,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  managedPolicyUpdates: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
@@ -190,7 +191,11 @@ export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom(global
 
 const globalConfigAtom = createGlobalConfigAtom(globalConfigSources);
 
-export const globalUiPolicyAtom = Atom.make((get) => get(globalConfigAtom)?.managedPolicy?.ui).pipe(
+export const globalManagedPolicyAtom = Atom.make(
+  (get) => get(globalConfigAtom)?.managedPolicy,
+).pipe(Atom.withLabel("web-global-managed-policy"));
+
+export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom)?.ui).pipe(
   Atom.withLabel("web-global-ui-policy"),
 );
 

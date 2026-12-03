@@ -6,6 +6,7 @@ import { useServerConfigs } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import {
   DEFAULT_SERVER_SETTINGS,
+  isManagedClientSettingPath,
   isManagedSettingPath,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -374,7 +375,10 @@ export function SettingsRow({
           .find(
             (policy) =>
               policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+              lockablePaths.some(
+                (path) =>
+                  isManagedSettingPath(policy, path) || isManagedClientSettingPath(policy, path),
+              ),
           )?.organization;
   const clearOverrides = useClearScopedSettings();
   const clearProjectOverrides = useClearProjectOverrides();

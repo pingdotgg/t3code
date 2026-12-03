@@ -1,4 +1,8 @@
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  PLANA_DEFAULT_CLIENT_SETTINGS,
+  ProviderInstanceId,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -34,6 +38,7 @@ afterEach(() => {
 });
 
 describe("client settings hydration", () => {
+  const effectiveDefaults = { ...DEFAULT_CLIENT_SETTINGS, ...PLANA_DEFAULT_CLIENT_SETTINGS };
   const savedSettings = {
     ...DEFAULT_CLIENT_SETTINGS,
     timestampFormat: "12-hour" as const,
@@ -54,7 +59,7 @@ describe("client settings hydration", () => {
       setModelFavorites: [{ provider, model: "new", favorite: true }],
       setModelsHidden: [{ provider, model: "new", hidden: true }],
     });
-    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
+    expect(getClientSettings()).toEqual(effectiveDefaults);
     finishRead({
       ...savedSettings,
       providerModelPreferences: {
@@ -90,7 +95,7 @@ describe("client settings hydration", () => {
 
     await expect(persistClientSettingsUpdate(complete)).rejects.toBe(failure);
     expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
-    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
+    expect(getClientSettings()).toEqual(effectiveDefaults);
 
     const completedSettings = { ...savedSettings, onboardingCompletedAt };
     await expect(persistClientSettingsUpdate(complete)).resolves.toEqual(completedSettings);
@@ -114,7 +119,7 @@ describe("client settings hydration", () => {
 
     const hydration = ensureClientSettingsHydrated();
     persistClientSettingsPatch({ wordWrap: false });
-    expect(getClientSettings()).toBe(DEFAULT_CLIENT_SETTINGS);
+    expect(getClientSettings()).toEqual(effectiveDefaults);
     expect(persistenceMocks.setClientSettings).not.toHaveBeenCalled();
 
     finishRead(savedSettings);
@@ -161,7 +166,7 @@ describe("client settings hydration", () => {
     await finalWrite;
 
     const expected = { ...savedSettings, onboardingCompletedAt, wordWrap: true };
-    expect(getClientSettings()).toEqual(expected);
+    expect(getClientSettings()).toEqual({ ...expected, ...PLANA_DEFAULT_CLIENT_SETTINGS });
     expect(durableSettings).toEqual(expected);
   });
 });
@@ -357,4 +362,39 @@ it("uses the environment's model preferences after migration, including empty li
   );
   expect(merged.favorites).toEqual([]);
   expect(merged.providerModelPreferences).toEqual({});
+});
+
+it("keeps an explicitly chosen built-in default value across reload in the Plana shell", async () => {
+  const storage = new Map<string, string>();
+  const target = new EventTarget();
+  vi.stubGlobal(
+    "window",
+    Object.assign(target, {
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+        removeItem: (key: string) => storage.delete(key),
+      },
+    }),
+  );
+  try {
+    let durable = DEFAULT_CLIENT_SETTINGS;
+    persistenceMocks.getClientSettings.mockImplementation(async () => durable);
+    persistenceMocks.setClientSettings.mockImplementation(async (next) => {
+      durable = next;
+    });
+
+    await ensureClientSettingsHydrated();
+    expect(getClientSettings().language).toBe("sv");
+
+    await persistClientSettingsPatch({ language: "en" });
+    expect(getClientSettings().language).toBe("en");
+
+    // Simulate reload: in-memory state resets, durable settings + explicit keys remain in storage.
+    __resetClientSettingsPersistenceForTests();
+    await ensureClientSettingsHydrated();
+    expect(getClientSettings().language).toBe("en");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

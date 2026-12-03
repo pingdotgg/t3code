@@ -1,12 +1,15 @@
 import {
+  effectiveHiddenSurfaces,
   isSettingsSectionVisible,
-  isUiSurfaceVisible,
+  PLANA_DEFAULT_HIDDEN_SURFACES,
   type KeybindingCommand,
   type ManagedPolicyUi,
   type ResolvedKeybindingsConfig,
   type UiShell,
   type UiSurface,
 } from "@t3tools/contracts";
+
+export { effectiveHiddenSurfaces, PLANA_DEFAULT_HIDDEN_SURFACES };
 
 export interface UiSurfaces {
   readonly shell: UiShell;
@@ -15,10 +18,12 @@ export interface UiSurfaces {
 }
 
 export function resolveUiSurfaces(ui: ManagedPolicyUi | undefined): UiSurfaces {
+  const shell = ui?.shell ?? "plana";
+  const hidden = effectiveHiddenSurfaces(ui);
   return {
     // This fork ships Plana; a policy can still choose the default T3 Code shell.
-    shell: ui?.shell ?? "plana",
-    visible: (surface) => isUiSurfaceVisible(ui, surface),
+    shell,
+    visible: (surface) => !hidden.includes(surface),
     settingsSectionVisible: (pathname) => isSettingsSectionVisible(ui, pathname),
   };
 }
@@ -58,9 +63,10 @@ export function withoutHiddenKeybindings(
   keybindings: ResolvedKeybindingsConfig,
   ui: ManagedPolicyUi | undefined,
 ): ResolvedKeybindingsConfig {
-  if (ui?.hidden === undefined) return keybindings;
+  const hidden = effectiveHiddenSurfaces(ui);
+  if (hidden.length === 0) return keybindings;
   return keybindings.filter((binding) => {
     const surface = keybindingCommandSurface(binding.command);
-    return surface === undefined || isUiSurfaceVisible(ui, surface);
+    return surface === undefined || !hidden.includes(surface);
   });
 }

@@ -952,6 +952,20 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
+export const ServerConfigManagedPolicyUpdatedPayload = Schema.Struct({
+  managedPolicy: Schema.optionalKey(ManagedPolicySummary),
+});
+export type ServerConfigManagedPolicyUpdatedPayload =
+  typeof ServerConfigManagedPolicyUpdatedPayload.Type;
+
+export const ServerConfigStreamManagedPolicyUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("managedPolicyUpdated"),
+  payload: ServerConfigManagedPolicyUpdatedPayload,
+});
+export type ServerConfigStreamManagedPolicyUpdatedEvent =
+  typeof ServerConfigStreamManagedPolicyUpdatedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
@@ -961,6 +975,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
+  ServerConfigStreamManagedPolicyUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 

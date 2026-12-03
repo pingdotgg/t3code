@@ -170,3 +170,41 @@ describe("applyServerConfigProjection hostPressureUpdated", () => {
     expect(Option.getOrThrow(ended).config.hostPressure).toBeUndefined();
   });
 });
+
+describe("applyServerConfigProjection managedPolicyUpdated", () => {
+  it("applies, deduplicates, and clears managed policy updates", () => {
+    const initial = Option.some({
+      config: { settings: DEFAULT_SERVER_SETTINGS } as unknown as ServerConfig,
+      latestEvent: {} as ServerConfigStreamEvent,
+      source: "live" as const,
+    });
+    const policy = {
+      organization: "Plana",
+      lockedSettings: ["defaultRuntimeMode"],
+      clientSettings: {
+        toolCallVisibility: { value: "zen", locked: false },
+      },
+      ui: { shell: "plana" as const, hidden: ["git" as const] },
+    };
+    const applied = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "managedPolicyUpdated",
+      payload: { managedPolicy: policy },
+    });
+    expect(Option.getOrThrow(applied).config.managedPolicy).toEqual(policy);
+
+    const repeated = applyServerConfigProjection(applied, {
+      version: 1,
+      type: "managedPolicyUpdated",
+      payload: { managedPolicy: structuredClone(policy) },
+    });
+    expect(Option.getOrThrow(repeated).config).toBe(Option.getOrThrow(applied).config);
+
+    const cleared = applyServerConfigProjection(applied, {
+      version: 1,
+      type: "managedPolicyUpdated",
+      payload: {},
+    });
+    expect(Option.getOrThrow(cleared).config.managedPolicy).toBeUndefined();
+  });
+});

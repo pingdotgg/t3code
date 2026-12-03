@@ -148,7 +148,7 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await page.viewport(1600, 1000);
   await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
-  stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  stack.use(installFakeEnvironment(threads, { acceptCommands: true, shell: "default" }));
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",

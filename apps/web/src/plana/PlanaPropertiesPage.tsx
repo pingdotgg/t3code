@@ -2,6 +2,7 @@ import { scopeProjectRef, scopedProjectKey } from "@t3tools/client-runtime/envir
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import { Building2Icon, ChevronRightIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
+import { useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { openCommandPalette } from "../commandPaletteBus";
@@ -16,6 +17,7 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAllEnvironmentShellsBootstrapped, useVisibleThreadShells } from "../state/entities";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { usePlanaProperties } from "./useActiveProperty";
 import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
@@ -30,15 +32,14 @@ interface PropertyRowSummary {
   readonly lastActivityMs: number;
 }
 
-const DATE_FORMATTER = new Intl.DateTimeFormat("sv-SE", { dateStyle: "medium" });
-
-function formatLastActivity(timestampMs: number): string {
+function formatLastActivity(timestampMs: number, messages: ReturnType<typeof useMessages>): string {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) return "";
-  return DATE_FORMATTER.format(new Date(timestampMs));
+  return formatRelativeTimeLabel(new Date(timestampMs).toISOString(), undefined, messages);
 }
 
 /* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain copy */
 export function PlanaPropertiesPage(): ReactNode {
+  const messages = useMessages();
   const { properties } = usePlanaProperties();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
@@ -92,7 +93,8 @@ export function PlanaPropertiesPage(): ReactNode {
       if (!normalizedQuery) return true;
       return (
         row.project.title.toLocaleLowerCase("sv-SE").includes(normalizedQuery) ||
-        row.project.workspaceRoot.toLocaleLowerCase("sv-SE").includes(normalizedQuery)
+        (devVisible &&
+          row.project.workspaceRoot.toLocaleLowerCase("sv-SE").includes(normalizedQuery))
       );
     })
     .toSorted((a, b) => {
@@ -133,16 +135,14 @@ export function PlanaPropertiesPage(): ReactNode {
                   Välj en fastighet för att arbeta med samtal och underlag.
                 </p>
               </div>
-              {devVisible ? (
-                <Button
-                  onClick={() => openCommandPalette({ open: "add-project" })}
-                  size="sm"
-                  type="button"
-                >
-                  <PlusIcon className="size-4" />
-                  Lägg till fastighet
-                </Button>
-              ) : null}
+              <Button
+                onClick={() => openCommandPalette({ open: "add-project" })}
+                size="sm"
+                type="button"
+              >
+                <PlusIcon className="size-4" />
+                Lägg till fastighet
+              </Button>
             </header>
 
             {properties.length === 0 ? (
@@ -153,18 +153,16 @@ export function PlanaPropertiesPage(): ReactNode {
                     Lägg till en fastighetsmapp för att komma igång med utredningar, handlingar och
                     samtal.
                   </EmptyDescription>
-                  {devVisible ? (
-                    <div className="mt-5 flex justify-center">
-                      <Button
-                        onClick={() => openCommandPalette({ open: "add-project" })}
-                        size="sm"
-                        type="button"
-                      >
-                        <PlusIcon className="size-4" />
-                        Lägg till fastighet
-                      </Button>
-                    </div>
-                  ) : null}
+                  <div className="mt-5 flex justify-center">
+                    <Button
+                      onClick={() => openCommandPalette({ open: "add-project" })}
+                      size="sm"
+                      type="button"
+                    >
+                      <PlusIcon className="size-4" />
+                      Lägg till fastighet
+                    </Button>
+                  </div>
                 </EmptyHeader>
               </Empty>
             ) : (
@@ -178,7 +176,7 @@ export function PlanaPropertiesPage(): ReactNode {
                       <InputGroupInput
                         aria-label="Sök fastighet"
                         onChange={(event) => setQuery(event.target.value)}
-                        placeholder="Sök fastighet eller sökväg…"
+                        placeholder={devVisible ? "Sök fastighet eller sökväg…" : "Sök fastighet…"}
                         type="text"
                         value={query}
                       />
@@ -254,12 +252,12 @@ export function PlanaPropertiesPage(): ReactNode {
                                   : `${row.threadCount} samtal`}
                             </span>
                             <span className="hidden w-24 text-right tabular-nums sm:inline">
-                              {formatLastActivity(row.lastActivityMs)}
+                              {formatLastActivity(row.lastActivityMs, messages)}
                             </span>
                             <ChevronRightIcon aria-hidden="true" className="size-4" />
                           </span>
                         }
-                        description={row.project.workspaceRoot}
+                        description={devVisible ? row.project.workspaceRoot : null}
                         icon={
                           <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
                             <Building2Icon className="size-4" />

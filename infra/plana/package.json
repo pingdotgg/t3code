@@ -1,0 +1,28 @@
+{
+  "name": "t3code-plana-policy",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "alchemy deploy",
+    "destroy": "alchemy destroy",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "typecheck": "effect-tsgo tsrs --noEmit"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/drizzle": "catalog:",
+    "@alchemy.run/planetscale": "catalog:",
+    "@effect/sql-pg": "catalog:",
+    "@t3tools/contracts": "workspace:*",
+    "alchemy": "catalog:",
+    "drizzle-orm": "1.0.0-rc.5",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260601.1",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

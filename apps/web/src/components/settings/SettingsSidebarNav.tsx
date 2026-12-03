@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArchiveIcon,
+  Building2Icon,
   FlaskConicalIcon,
   BotIcon,
   createLucideIcon,
@@ -111,6 +112,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
+  "/settings/organization": Building2Icon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,

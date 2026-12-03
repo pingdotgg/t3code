@@ -2,14 +2,20 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import {
   DEFAULT_SERVER_SETTINGS,
+  type ManagedPolicyDocument,
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ManagedPolicy from "./ManagedPolicy.ts";
@@ -505,5 +511,102 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           );
         }
       }),
+  );
+
+  it.effect("validates and projects managed clientSettings in the summary", () =>
+    Effect.gen(function* () {
+      const base = { schemaVersion: 1, organization: "Plana" };
+      const clientSettings = {
+        toolCallVisibility: { value: "zen", locked: false },
+        language: { value: "sv", locked: true },
+      };
+      const policy = yield* loadFrom(JSON.stringify({ ...base, clientSettings }));
+      assert.deepEqual(policy.summary?.clientSettings, clientSettings);
+
+      for (const invalid of [
+        { notAClientSetting: { value: true, locked: false } },
+        { toolCallVisibility: { value: "not-a-mode", locked: false } },
+      ]) {
+        yield* loadFrom(JSON.stringify({ ...base, clientSettings: invalid })).pipe(Effect.flip);
+      }
+    }),
+  );
+
+  it.effect("reloads live from a PolicySource and keeps last valid policy on error", () =>
+    Effect.gen(function* () {
+      const stateRef = yield* Ref.make<{
+        readonly document: ManagedPolicyDocument | undefined;
+        readonly fail?: boolean;
+      }>({
+        document: {
+          schemaVersion: 1,
+          organization: "Plana",
+          ui: { shell: "plana", hidden: ["git"] },
+        },
+      });
+      const triggerQueue = yield* Queue.unbounded<void>();
+      const sourceLayer = Layer.succeed(
+        ManagedPolicy.PolicySource,
+        ManagedPolicy.PolicySource.of({
+          read: Ref.get(stateRef).pipe(
+            Effect.flatMap((state) =>
+              state.fail
+                ? Effect.fail(new ManagedPolicyFileError({ path: "/live", reason: "broken" }))
+                : Effect.succeed({ path: "/live", document: state.document }),
+            ),
+          ),
+          watch: Stream.fromQueue(triggerQueue),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git"] });
+
+        const changeQueue = yield* policy.changes.pipe(Stream.toQueue({ capacity: 16 }));
+        yield* policy.watch;
+        // Let the forked PubSub subscription and watcher fiber settle before triggering.
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+
+        yield* Ref.set(stateRef, {
+          document: {
+            schemaVersion: 1,
+            organization: "Plana",
+            ui: { shell: "plana", hidden: ["git", "dev"] },
+            clientSettings: { toolCallVisibility: { value: "zen", locked: true } },
+          },
+        });
+        yield* Queue.offer(triggerQueue, undefined);
+        const updated = yield* Queue.take(changeQueue);
+        assert.deepEqual(updated.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
+        assert.deepEqual(policy.summary?.clientSettings, {
+          toolCallVisibility: { value: "zen", locked: true },
+        });
+
+        // A failing reload keeps the previous valid snapshot active.
+        yield* Ref.set(stateRef, { document: undefined, fail: true });
+        yield* Queue.offer(triggerQueue, undefined);
+        yield* policy.reload.pipe(Effect.flip);
+        assert.deepEqual(policy.summary?.ui, { shell: "plana", hidden: ["git", "dev"] });
+
+        // Changing startup-only limits during live reload keeps startup limits pinned while
+        // still applying live settings and UI updates.
+        yield* Ref.set(stateRef, {
+          document: {
+            schemaVersion: 1,
+            organization: "Plana",
+            ui: { shell: "default", hidden: [] },
+            limits: { telemetry: false },
+          },
+        });
+        const reloadedWithPinnedLimits = yield* policy.reload;
+        assert.deepEqual(reloadedWithPinnedLimits.summary?.ui, { shell: "default", hidden: [] });
+        assert.strictEqual(policy.summary?.limits, undefined);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+      );
+    }),
   );
 });

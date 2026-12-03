@@ -1,13 +1,17 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  DERIVED_SERVER_SETTING_KEYS,
+  ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS,
   isRuntimeModeAbove,
   type ManagedPolicySetting,
   ProjectSettingsOverrides,
   type RuntimeMode,
   ServerSettings,
+  UNMANAGEABLE_SERVER_SETTING_KEYS,
+  validateManagedServerSettings,
+  type ValidatedManagedSettingEntry,
   withIdleCompaction,
 } from "@t3tools/contracts";
-import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 
@@ -15,40 +19,11 @@ import { mapSettingsSecrets } from "../settingsSecrets.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeUnknownSync(ServerSettings);
-const decodeSettingsExit = Schema.decodeUnknownExit(ServerSettings);
 
 /** Project overrides mirror these top-level keys, so a lock on one applies inside each project. */
 const PROJECT_OVERRIDE_KEYS: ReadonlySet<string> = new Set(
   Object.keys(ProjectSettingsOverrides.fields),
 );
-/** Per-project stores; admins lock the top-level key and the lock reaches every project. */
-const UNMANAGEABLE_KEYS: ReadonlySet<string> = new Set([
-  "projectSettingsOverrides",
-  "projectAgentBrowserAccessOverrides",
-  "projectAutoPullOverrides",
-  "projectScriptOverrides",
-]);
-
-/**
- * Startup resolves OTLP endpoints from the settings file and desktop bootstrap input before the policy
- * loads, and the user's OTLP environment variables outrank them, so a managed value would look
- * enforced without being.
- */
-const ENVIRONMENT_OVERRIDDEN_KEYS: ReadonlySet<string> = new Set(["observability"]);
-
-/** Legacy settings the server derives from another on every write; manage that one instead. */
-const DERIVED_FROM: ReadonlyMap<string, string> = new Map([
-  ["compactIdleThreads", "idleCompaction"],
-]);
-
-/**
- * Settings another one overrides when it is set: `worktreeCleanup`, also per project, wins over
- * the worktree rules in `storageCleanup`. A lock on the first alone would look enforced without
- * being, so the second must be locked too.
- */
-const OVERRIDDEN_BY: ReadonlyArray<readonly [overridden: string, by: string]> = [
-  ["storageCleanup.worktree", "worktreeCleanup"],
-];
 
 type Segments = ReadonlyArray<string>;
 
@@ -121,14 +96,6 @@ const matchesLock = (value: unknown, lock: unknown): boolean =>
       )
     : jsonEqual(value, lock);
 
-/** Whether `value` holds a key `existing` does not, at any depth. */
-const addsKeys = (existing: unknown, value: unknown): boolean =>
-  isRecord(existing) &&
-  isRecord(value) &&
-  Object.entries(value).some(([key, child]) =>
-    key in existing ? addsKeys(existing[key], child) : true,
-  );
-
 /**
  * How a policy's `settings` shape the server's settings. Policy values are never written to
  * the user's settings file: defaults fill keys the file leaves out, and locks are laid over the
@@ -183,12 +150,7 @@ export const unmanagedSettings: ManagedSettings = {
   lockedPaths: [],
 };
 
-interface Entry {
-  readonly path: string;
-  readonly segments: Segments;
-  /** As written in the policy, the encoded form. */
-  readonly value: unknown;
-}
+type Entry = ValidatedManagedSettingEntry;
 
 interface Lock extends Entry {
   /** The decoded form, which is what patches carry. */
@@ -268,9 +230,9 @@ export function listManageableSettings() {
   return Object.entries(ServerSettings.fields)
     .filter(
       ([key]) =>
-        !UNMANAGEABLE_KEYS.has(key) &&
-        !ENVIRONMENT_OVERRIDDEN_KEYS.has(key) &&
-        !DERIVED_FROM.has(key),
+        !UNMANAGEABLE_SERVER_SETTING_KEYS.has(key) &&
+        !ENVIRONMENT_OVERRIDDEN_SERVER_SETTING_KEYS.has(key) &&
+        !DERIVED_SERVER_SETTING_KEYS.has(key),
     )
     .flatMap(([key, field]) => leaves(key, getPath(builtIn, [key]), field.ast))
     .toSorted(([left], [right]) => left.localeCompare(right));
@@ -283,129 +245,18 @@ export function makeManagedSettings(
 ):
   | { readonly _tag: "Valid"; readonly settings: ManagedSettings }
   | { readonly _tag: "Invalid"; readonly reason: string } {
-  const defaults: Entry[] = [];
-  const locks: Entry[] = [];
-  for (const [path, setting] of Object.entries(settings)) {
-    const segments = path.split(".");
-    const [head] = segments;
-    if (head === undefined || segments.some((segment) => segment.length === 0)) {
-      return { _tag: "Invalid", reason: `"${path}" is not a settings path` };
-    }
-    if (!(head in ServerSettings.fields) || UNMANAGEABLE_KEYS.has(head)) {
-      return { _tag: "Invalid", reason: `"${path}" is not a setting this version can manage` };
-    }
-    if (ENVIRONMENT_OVERRIDDEN_KEYS.has(head)) {
-      return {
-        _tag: "Invalid",
-        reason: `"${path}" is resolved at startup from each user's environment, settings file and desktop bootstrap input, which a policy cannot override`,
-      };
-    }
-    const source = DERIVED_FROM.get(head);
-    if (source !== undefined) {
-      return {
-        _tag: "Invalid",
-        reason: `"${head}" follows "${source}"; manage "${source}" instead`,
-      };
-    }
-    (setting.locked ? locks : defaults).push({ path, segments, value: setting.value });
-  }
-
-  for (const lock of locks) {
-    const unheld = OVERRIDDEN_BY.find(
-      ([overridden, by]) =>
-        (lock.path.startsWith(overridden) || overridden.startsWith(`${lock.path}.`)) &&
-        !locks.some((other) => other.path === by),
-    );
-    if (unheld !== undefined) {
-      return {
-        _tag: "Invalid",
-        reason: `"${lock.path}" can be overridden by "${unheld[1]}"; lock "${unheld[1]}" too`,
-      };
-    }
-    // An instance's fields override each other: a variable replaces launch arguments, a home
-    // path rewrites a home variable, and a setup mode brings its own runtime.
-    const [head, instanceId] = lock.segments;
-    if (head === "providerInstances" && instanceId !== undefined && lock.segments.length > 2) {
-      return {
-        _tag: "Invalid",
-        reason: `"${lock.path}" is one field of a provider instance whose fields override each other; lock "providerInstances.${instanceId}" as a whole, or pin fields with limits.providers.instances`,
-      };
-    }
-  }
-
-  // Apply every entry to the built-in defaults at once, and read each value back: a typo in a
-  // nested key or a value of the wrong type does not survive the round trip.
-  const builtIn = encodeSettings(DEFAULT_SERVER_SETTINGS);
-  const all = [...defaults, ...locks];
-  // A user's stored null would leave a nested lock building a partial object, so lock the whole
-  // setting instead.
-  const insideNullable = all.find((entry) =>
-    entry.segments
-      .slice(0, -1)
-      .some((_, index) =>
-        Exit.isSuccess(
-          decodeSettingsExit(setPath(builtIn, entry.segments.slice(0, index + 1), null)),
-        ),
-      ),
-  );
-  if (insideNullable !== undefined) {
-    return {
-      _tag: "Invalid",
-      reason: `"${insideNullable.path}" is inside a setting that can be empty; manage "${insideNullable.segments[0]}" as a whole`,
-    };
-  }
-  const applied = all.reduce<unknown>(
-    (tree, entry) => setPath(tree, entry.segments, entry.value),
-    builtIn,
-  );
-  const decoded = decodeSettingsExit(applied);
-  if (Exit.isFailure(decoded)) {
-    return { _tag: "Invalid", reason: "a managed setting has a value of the wrong type" };
-  }
-  const roundTrip = encodeSettings(decoded.value);
-  const lost = all.find((entry) => !jsonEqual(getPath(roundTrip, entry.segments), entry.value));
-  if (lost !== undefined) {
-    return {
-      _tag: "Invalid",
-      reason: `"${lost.path}" is not a setting this version can manage, or its value is invalid`,
-    };
-  }
-  // The server moves a credential it finds in settings into the user's secret store, where a
-  // policy's would outlive the policy. Built-in defaults hold none, so any found is the policy's.
-  let holdsCredential = false;
-  mapSettingsSecrets(decoded.value, (secret) => {
-    if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
-    return secret;
+  const validated = validateManagedServerSettings(settings, maxRuntimeMode, {
+    hasCredential: (decoded) => {
+      let holdsCredential = false;
+      mapSettingsSecrets(decoded, (secret) => {
+        if (secret.sensitive && !secret.redacted && secret.value.length > 0) holdsCredential = true;
+        return secret;
+      });
+      return holdsCredential;
+    },
   });
-  if (holdsCredential) {
-    return {
-      _tag: "Invalid",
-      reason:
-        "a managed setting holds a credential, which every user can read in the policy; deploy credentials another way",
-    };
-  }
-  // Defaults fill in what the file leaves out, so an entry a default adds to a record such as
-  // `providerInstances` would come back each time the user removed it.
-  const addsEntry = defaults.find((entry) => {
-    const existing = getPath(builtIn, entry.segments);
-    return existing === undefined ? entry.segments.length > 1 : addsKeys(existing, entry.value);
-  });
-  if (addsEntry !== undefined) {
-    return {
-      _tag: "Invalid",
-      reason: `"${addsEntry.path}" adds entries users could not remove; lock it instead`,
-    };
-  }
-  // A managed default above the ceiling would start every thread in a mode the policy refuses.
-  if (
-    all.some((entry) => entry.path === "defaultRuntimeMode") &&
-    isRuntimeModeAbove(decoded.value.defaultRuntimeMode, maxRuntimeMode)
-  ) {
-    return {
-      _tag: "Invalid",
-      reason: `"defaultRuntimeMode" is above "limits.maxRuntimeMode"`,
-    };
-  }
+  if (validated._tag === "Invalid") return validated;
+  const { defaults, locks, decoded, builtIn } = validated;
 
   const defaultsTree = defaults.reduce<unknown>(
     (tree, entry) => setPath(tree, entry.segments, entry.value),
@@ -413,7 +264,7 @@ export function makeManagedSettings(
   );
   const lockEntries: ReadonlyArray<Lock> = locks.map((entry) => ({
     ...entry,
-    decodedValue: getPath(decoded.value, entry.segments),
+    decodedValue: getPath(decoded, entry.segments),
   }));
   const lockedPaths = locks.map((entry) => entry.path);
   const idleCompactionLocked = lockedPaths.includes("idleCompaction");
@@ -487,7 +338,7 @@ export function makeManagedSettings(
   const withoutLegacyChoices = (persisted: unknown): unknown => {
     if (!isRecord(persisted) || !isRecord(defaultsTree)) return defaultsTree;
     const kept = { ...defaultsTree };
-    for (const [legacy, source] of DERIVED_FROM) {
+    for (const [legacy, source] of DERIVED_SERVER_SETTING_KEYS) {
       if (persisted[legacy] !== undefined && persisted[source] === undefined) delete kept[source];
     }
     return kept;
@@ -500,7 +351,7 @@ export function makeManagedSettings(
       const atomicAt = entry.segments.findIndex(isAtomic);
       return atomicAt === -1 ? entry.segments : entry.segments.slice(0, atomicAt + 1);
     }),
-    ...[...DERIVED_FROM]
+    ...[...DERIVED_SERVER_SETTING_KEYS]
       .filter(([, source]) => defaults.some((entry) => entry.path === source))
       .map(([legacy]) => [legacy]),
   ];

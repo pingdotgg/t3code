@@ -329,6 +329,13 @@ export class ServerSettingsService extends Context.Service<
     /** The administrator's policy as clients see it; absent when unmanaged. */
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
+    /** Live updates whenever the active managed policy changes while running. */
+    readonly subscribeManagedPolicyChanges?: Effect.Effect<
+      Stream.Stream<ManagedPolicySummary | undefined>,
+      never,
+      Scope.Scope
+    >;
+
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateSettings: (
@@ -878,17 +885,16 @@ const make = Effect.gen(function* () {
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const sql = yield* SqlClient.SqlClient;
-  const {
-    settings: managed,
-    providers: managedProviders,
-    summary: managedPolicy,
-  } = yield* ManagedPolicy.ManagedPolicy;
+  const managedPolicyService = yield* ManagedPolicy.ManagedPolicy;
   // Locks are laid over every settings value that leaves this service, never persisted.
-  const toEffective = (settings: ServerSettings) =>
-    resolveTextGenerationProvider(
+  const toEffective = (settings: ServerSettings) => {
+    const managed = managedPolicyService.settings;
+    const managedProviders = managedPolicyService.providers;
+    return resolveTextGenerationProvider(
       managedProviders.applyLimits(managed.applyLocks(settings)),
       managedProviders.isDriverAllowed,
     );
+  };
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
@@ -931,6 +937,7 @@ const make = Effect.gen(function* () {
 
   const writeSettingsAtomically = Effect.fnUntraced(
     function* (settings: ServerSettings) {
+      const managed = managedPolicyService.settings;
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
       const sparseSettingsJson = yield* encodeServerSettingsJson(
         managed.keepStored === undefined
@@ -1006,6 +1013,7 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
+    const managed = managedPolicyService.settings;
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
     let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
@@ -1455,6 +1463,9 @@ const make = Effect.gen(function* () {
           withEchoedSecretReferences(current, yield* update(current)),
         );
         // Vet before secrets: a variable the policy hides from clients is not one they removed.
+        const managed = managedPolicyService.settings;
+        const managedProviders = managedPolicyService.providers;
+        const managedPolicy = managedPolicyService.summary;
         const vetted = managed.vetWrite(current, yield* normalizeServerSettings(updated), patch);
         if (vetted._tag === "Locked") {
           return yield* new ServerSettingsError({
@@ -1645,6 +1656,14 @@ const make = Effect.gen(function* () {
     );
     // Edits made once `start` returns must reach a registered watch.
     yield* Deferred.await(linkTargetReady);
+
+    // Watch live managed-policy updates and re-apply effective server settings when policy shifts.
+    yield* managedPolicyService.watch.pipe(Effect.provideService(Scope.Scope, watcherScope));
+    yield* managedPolicyService.changes.pipe(
+      Stream.runForEach(() => revalidateAndEmitSafely),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkIn(watcherScope),
+    );
   });
 
   const start = Effect.gen(function* () {
@@ -1668,7 +1687,14 @@ const make = Effect.gen(function* () {
   });
 
   return {
-    managedPolicy,
+    get managedPolicy() {
+      return managedPolicyService.summary;
+    },
+    get subscribeManagedPolicyChanges() {
+      return managedPolicyService.subscribeChanges.pipe(
+        Effect.map((stream) => stream.pipe(Stream.map((snapshot) => snapshot.summary))),
+      );
+    },
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,

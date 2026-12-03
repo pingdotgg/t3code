@@ -145,9 +145,13 @@ describe("createShortcutKeybindingsAtom", () => {
     const terminalOnCmdN: KeybindingRule[] = [{ key: "mod+n", command: "terminal.toggle" }];
     const harness = makeHarness({
       primaryEnvironmentId: PRIMARY,
-      primaryConfig: config(terminalOnCmdN),
+      primaryConfig: config(terminalOnCmdN, undefined, { shell: "default" }),
     });
     expect(harness.cmdN()).toBe("terminal.toggle");
+
+    // Without a policy, Plana's default hidden surfaces drop dev shortcuts too.
+    harness.registry.set(harness.primaryConfigAtom, config(terminalOnCmdN));
+    expect(harness.cmdN()).toBe("chat.new");
 
     harness.registry.set(
       harness.primaryConfigAtom,
