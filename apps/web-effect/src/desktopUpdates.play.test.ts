@@ -1,19 +1,15 @@
-import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { DesktopUpdateSettingsRows } from "./components/desktop/updates/DesktopUpdateSettingsRows.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { AppRoute } from "./routes.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as Toast from "./ui/Toast.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const idle: DesktopUpdateState = {
@@ -98,13 +94,7 @@ it.effect("Settings → About checks, then downloads, then offers to install the
     assert.deepStrictEqual(updater.calls, ["check", "download"]);
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        LayersFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/settings/about" }),
-        // After layerMemory, so it replaces the bridgeless DesktopHost there.
-        DesktopHost.layerFor(updater.bridge),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      LayersFixtures.makeTestWith({ url: "/settings/about" }, DesktopHost.layerFor(updater.bridge)),
     ),
   );
 });

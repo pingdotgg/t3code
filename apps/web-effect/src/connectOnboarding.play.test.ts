@@ -1,8 +1,8 @@
 import { Html } from "effect/ui/html";
 import type { ServerConfig as ServerConfigValue } from "@t3tools/contracts";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
-import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -17,32 +17,23 @@ import { Toast } from "./ui/index.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as layersFixtures from "./services/layers.test-fixtures.ts";
 
-const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
-
-const FakeHtmlHost = Layer.succeed(Html.Host, {
-  focus: () => {},
-  blur: () => {},
-  scrollIntoView: () => {},
-  measure: () => rect,
-  select: () => {},
-  requestSubmit: () => true,
-  showPicker: () => true,
-});
-
-// The opt-out lives in localStorage, which node tests lack.
-const storage = new Map<string, string>();
-beforeEach(() => {
-  storage.clear();
-  vi.stubGlobal("window", {
-    location: new URL("http://localhost/"),
-    localStorage: {
-      getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => void storage.set(key, value),
-      removeItem: (key: string) => void storage.delete(key),
-    },
-  });
-});
-afterEach(() => vi.unstubAllGlobals());
+// The opt-out is read from `window.localStorage` directly, so this test gives it one, for its
+// own scope only.
+const browserStorage = Effect.acquireRelease(
+  Effect.sync(() => {
+    const storage = new Map<string, string>();
+    Reflect.set(globalThis, "window", {
+      location: new URL("http://localhost/"),
+      localStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => void storage.set(key, value),
+        removeItem: (key: string) => void storage.delete(key),
+      },
+    });
+    return storage;
+  }),
+  () => Effect.sync(() => Reflect.deleteProperty(globalThis, "window")),
+);
 
 const SIGNED_OUT: CloudAuth.CloudAuthState = { status: "signed-out", account: null };
 const signedIn = (accountId: string): CloudAuth.CloudAuthState => ({
@@ -60,7 +51,7 @@ const cloudAuthFrom = (state: SubscriptionRef.SubscriptionRef<CloudAuth.CloudAut
         state: SubscriptionRef.changes(state),
       }),
     ),
-  ).pipe(Layer.provide(CloudAuth.layerDisabled));
+  );
 
 // This session may manage the relay, so the wizard starts on the publish step.
 const RelayManager = Layer.effect(
@@ -87,7 +78,7 @@ const RelayManager = Layer.effect(
       discovery: Stream.never,
     }),
   ),
-).pipe(Layer.provide(T3Connect.layerUnavailable));
+);
 
 const approvalOff = ServerConfigFixtures.makeMemory({
   settings: { requireConnectDeviceApproval: false },
@@ -110,6 +101,7 @@ const Hosted = Html.component({
 
 it.effect("opens after a fresh sign-in and stays closed once dismissed for good", () =>
   Effect.gen(function* () {
+    const storage = yield* browserStorage;
     const auth = yield* SubscriptionRef.make(SIGNED_OUT);
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(Hosted, {});
@@ -121,12 +113,10 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
       yield* play.expect(Locator.text("Publish agent activity")).toExist();
       yield* play.expect(Locator.text("Require approval for new devices")).toExist();
 
-      yield* play.click(HtmlLocator.role("button", { name: "Not now", hidden: true }));
+      yield* play.click(HtmlLocator.role("button", { name: "Not now" }));
       yield* play.expect(Locator.text("Publish agent activity")).toBeAbsent();
-      yield* play.click(
-        HtmlLocator.role("checkbox", { name: "Don't show this again", hidden: true }),
-      );
-      yield* play.click(HtmlLocator.role("button", { name: "Done", hidden: true }));
+      yield* play.click(HtmlLocator.role("checkbox", { name: "Don't show this again" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Done" }));
       yield* play.expect(title).toBeAbsent();
       assert.deepStrictEqual(
         JSON.parse(storage.get("t3code:connect-onboarding-opt-out:v1") ?? "null"),
@@ -141,12 +131,13 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
       yield* SubscriptionRef.set(auth, SIGNED_OUT);
       yield* signIn("user_2");
       yield* play.expect(title).toExist();
-    }).pipe(Effect.provide(Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff)));
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(layersFixtures.layerMemory, FakeHtmlHost).pipe(
-        Layer.provideMerge(TestHost.layer()),
+    }).pipe(
+      Effect.provide(
+        layersFixtures.makeTestWith(
+          {},
+          Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff),
+        ),
       ),
-    ),
-  ),
+    );
+  }),
 );

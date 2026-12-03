@@ -1,11 +1,9 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
-import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
@@ -13,7 +11,6 @@ import type { ShellState, ThreadItem } from "./model.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { AppRoute } from "./routes.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
@@ -51,21 +48,10 @@ const shell: ShellState = {
   ],
 };
 
-const testLayer = Layer.mergeAll(
-  T3ServerFixtures.makeMemory({ shell }),
-  LayersFixtures.layerMemory,
-  Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
+const testLayer = LayersFixtures.makeTestWith(
+  { server: { shell }, url: "/threads/thread-1" },
   TestGlobalEvents.layer,
-  Layer.succeed(Html.Host, {
-    focus: () => undefined,
-    blur: () => undefined,
-    scrollIntoView: () => undefined,
-    measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
-    select: () => undefined,
-    requestSubmit: () => false,
-    showPicker: () => false,
-  }),
-).pipe(Layer.provideMerge(TestHost.layer()));
+);
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
@@ -138,9 +124,7 @@ it.effect("runs current-thread actions, submenus and fuzzy thread search from th
     const router = yield* Router.Router;
     const search = HtmlLocator.label("Command palette search");
     const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
-    // The kit Dialog keeps its popup inert on TestHost, so rows are found by label, not role.
-    const option = (name: string) =>
-      Locator.inside(Locator.attr("id", "command-palette-results"), HtmlLocator.label(name));
+    const option = (name: string) => HtmlLocator.role("option", { name });
 
     yield* play.press("k", mod);
     yield* play.expect(Locator.text("Recent Threads")).toExist();

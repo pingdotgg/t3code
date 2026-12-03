@@ -1,12 +1,11 @@
-import { Query, Router } from "effect/ui";
+import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -21,19 +20,11 @@ import { ScheduledTasksSettings } from "./components/settings/ScheduledTasksSett
 import { SettingsSectionProps } from "./components/settings/SettingsSectionProps.ts";
 import { ThreadsSettings } from "./components/settings/ThreadsSettings.ts";
 import { WorktreesSettings } from "./components/settings/WorktreesSettings.ts";
-import { AppRoute } from "./routes.ts";
 import * as SettingsDataApi from "./services/SettingsDataApi.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as Toast from "./ui/Toast.ts";
-import * as DesktopHost from "./services/DesktopHost.ts";
-import * as DesktopShell from "./services/desktop/DesktopShell.ts";
-import * as T3Connect from "./services/T3Connect.ts";
-import * as ProjectFaviconsFixtures from "./services/ProjectFavicons.test-fixtures.ts";
-import * as T3RpcFixtures from "./services/T3Rpc.test-fixtures.ts";
-import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
 import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 const props: SettingsSectionProps = {
@@ -101,22 +92,7 @@ const projectScripts = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
 const makeTestLayer = (
   seed?: SettingsDataApiFixtures.SettingsDataMemorySeed,
   url = "/settings/threads",
-) =>
-  Layer.mergeAll(
-    SettingsDataApiFixtures.makeMemory(seed),
-    SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-      Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-    ),
-    ServerConfigFixtures.layerMemory,
-    FilesApiFixtures.layerMemory,
-    ProjectFaviconsFixtures.layerMemory,
-    T3RpcFixtures.layerUnavailable,
-    T3Connect.layerUnavailable,
-    DesktopHost.layerUnavailable,
-    DesktopShell.layerFor(undefined),
-    Router.memory({ routes: AppRoute, url }),
-    Query.layer(),
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+) => LayersFixtures.makeTestWith({ url }, SettingsDataApiFixtures.makeMemory(seed));
 
 const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
   api.settings.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),
@@ -158,12 +134,8 @@ it.effect("text generation settings skip a provider the project turned off (#466
 
     yield* play.expect(picker).toHaveText("Claude Haiku");
     yield* play.click(picker);
-    yield* play
-      .expect(HtmlLocator.role("option", { name: "Claude Haiku, Claude", hidden: true }))
-      .toExist();
-    yield* play
-      .expect(HtmlLocator.role("option", { name: "GPT-5.5, Codex", hidden: true }))
-      .toBeAbsent();
+    yield* play.expect(HtmlLocator.role("option", { name: "Claude Haiku, Claude" })).toExist();
+    yield* play.expect(HtmlLocator.role("option", { name: "GPT-5.5, Codex" })).toBeAbsent();
   }).pipe(
     Effect.provide(
       makeTestLayer({

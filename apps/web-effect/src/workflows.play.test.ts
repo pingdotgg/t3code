@@ -1,10 +1,9 @@
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ServerProvider, type ProviderUsageAccess } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { TestClock } from "effect/testing";
@@ -16,16 +15,10 @@ import { AppRoute } from "./routes.ts";
 import * as WorkflowsApi from "./services/WorkflowsApi.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
-const makeTestLayer = (url: string) =>
-  Layer.mergeAll(
-    T3ServerFixtures.makeMemory(),
-    LayersFixtures.layerMemory,
-    Router.memory({ routes: AppRoute, url }),
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+const makeTestLayer = (url: string) => LayersFixtures.makeTest({ url });
 
 it.effect("answers a workflow question that requires a reason, then lists the run as done", () =>
   Effect.gen(function* () {
@@ -148,18 +141,13 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
     yield* play.expect(Locator.text("Daily processed tokens")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: /claude-opus-4-5/ }));
     yield* play.expect(Locator.text("Cache hit")).toExist();
-    const modelDialog = HtmlLocator.role("dialog", { name: "claude-opus-4-5", hidden: true });
-    yield* play.click(
-      Locator.inside(modelDialog, HtmlLocator.role("button", { name: "Close", hidden: true })),
-    );
+    const modelDialog = HtmlLocator.role("dialog", { name: "claude-opus-4-5" });
+    yield* play.click(Locator.inside(modelDialog, HtmlLocator.role("button", { name: "Close" })));
 
     yield* play.click(HtmlLocator.role("button", { name: /All environments/ }));
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Model prices", hidden: true }));
-    const applyTo = HtmlLocator.role("button", { name: /^Apply to/, hidden: true });
-    const allEnvironments = HtmlLocator.role("menuitemcheckbox", {
-      name: "All environments",
-      hidden: true,
-    });
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Model prices" }));
+    const applyTo = HtmlLocator.role("button", { name: /^Apply to/ });
+    const allEnvironments = HtmlLocator.role("menuitemcheckbox", { name: "All environments" });
     yield* play.click(applyTo);
     yield* play.click(allEnvironments);
     yield* play
@@ -167,7 +155,7 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
       .toExist();
     yield* play.click(allEnvironments);
     yield* play.keydown(allEnvironments, "Escape");
-    yield* play.click(HtmlLocator.role("button", { name: "Add model price", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Add model price" }));
     yield* play.type(HtmlLocator.label("New model ID"), "gpt-x");
     yield* play
       .expect(HtmlLocator.label("New model ID"))
@@ -184,17 +172,15 @@ it.effect("shows usage totals, switches metrics, opens a model, and lists limits
     yield* play.expect(Locator.text("Use non-negative numbers for prices.")).toExist();
     yield* play.type(HtmlLocator.label("Input price for gpt-x"), "1.5");
     yield* play.type(HtmlLocator.label("Output price for gpt-x"), "6");
-    yield* play.click(HtmlLocator.role("button", { name: "Save changes", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Save changes" }));
     yield* play.expect(Locator.text("Saved")).toExist();
-    const pricesDialog = HtmlLocator.role("dialog", { name: "Custom model prices", hidden: true });
-    yield* play.click(
-      Locator.inside(pricesDialog, HtmlLocator.role("button", { name: "Close", hidden: true })),
-    );
+    const pricesDialog = HtmlLocator.role("dialog", { name: "Custom model prices" });
+    yield* play.click(Locator.inside(pricesDialog, HtmlLocator.role("button", { name: "Close" })));
 
     yield* play.click(HtmlLocator.role("button", { name: "Limits" }));
     yield* play.click(HtmlLocator.role("button", { name: /Weekly|35% left/ }));
-    yield* play.click(HtmlLocator.role("button", { name: "Use reset", hidden: true }));
-    yield* play.click(HtmlLocator.role("button", { name: "Use credit", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Use reset" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Use credit" }));
     yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
   }).pipe(Effect.provide(makeTestLayer("/usage"))),
 );
@@ -214,8 +200,8 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
       yield* play.expect(Locator.text("Show agent usage?")).toBeAbsent();
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          makeTestLayer("/usage"),
+        LayersFixtures.makeTestWith(
+          { url: "/usage" },
           WorkflowsApiFixtures.makeMemory({
             ...WorkflowsApiFixtures.defaultWorkflowsMemoryState,
             usage: { access },
@@ -230,10 +216,7 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
   }),
 );
 
-const onboardingLayer = Layer.mergeAll(
-  LayersFixtures.layerMemory,
-  T3ServerFixtures.makeMemory(),
-).pipe(Layer.provideMerge(TestHost.layer()));
+const onboardingLayer = LayersFixtures.makeTest();
 
 it.effect("pairs with a token after a rejected one", () =>
   Effect.gen(function* () {
@@ -280,8 +263,17 @@ const readyClaude = Schema.decodeSync(ServerProvider)({
 
 it.effect("welcome reads no agent history until asked, then lists the projects it found", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute)).pipe(
-      Effect.provide(
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+
+    yield* play.expect(Locator.text("Bring in your projects")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /Review all/ })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Find my projects" }));
+    yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
+    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/welcome" },
         OnboardingApiFixtures.makeMemory({
           ...OnboardingApiFixtures.defaultOnboardingMemoryState,
           welcome: {
@@ -290,14 +282,8 @@ it.effect("welcome reads no agent history until asked, then lists the projects i
           },
         }),
       ),
-    );
-
-    yield* play.expect(Locator.text("Bring in your projects")).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: /Review all/ })).toBeAbsent();
-    yield* play.click(HtmlLocator.role("button", { name: "Find my projects" }));
-    yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
-    yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
-  }).pipe(Effect.provide(makeTestLayer("/welcome"))),
+    ),
+  ),
 );
 
 it.effect("welcome without an agent scans nothing and starts", () =>

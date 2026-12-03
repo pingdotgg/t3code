@@ -1,9 +1,8 @@
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -22,15 +21,9 @@ import { I18n } from "./i18n/I18n.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { AppRoute } from "./routes.ts";
 import * as Toast from "./ui/Toast.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
-// The kit Dialog keeps its popup inert on TestHost, so controls are found by label or text.
-const testLayer = Layer.mergeAll(
-  T3ServerFixtures.makeMemory(),
-  LayersFixtures.layerMemory,
-  Router.memory({ routes: AppRoute, url: "/settings" }),
-).pipe(Layer.provideMerge(TestHost.layer()));
+const testLayer = LayersFixtures.makeTest({ url: "/settings" });
 
 // App owns the UI language; the harness stands in for it and passes SettingsView's events up.
 const SettingsHarness = Html.component({
@@ -250,15 +243,7 @@ it.effect("General's Language row switches the app's language live", () =>
     yield* play.type(HtmlLocator.label("Einstellungen durchsuchen"), "Tastenkürzel zum Senden");
     yield* play.expect(Locator.text("Chat")).toExist();
     yield* play.expect(Locator.text("Tastenkürzel zum Senden")).toExist();
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        LayersFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/settings/general" }),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
-  ),
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings/general" }))),
 );
 
 it.effect("a server setting saves on the machine the scope picker chose", () => {
@@ -296,15 +281,7 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
     );
     assert.isTrue(workflowsOn(onOther));
     assert.isFalse(workflowsOn(onPrimary));
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        LayersFixtures.makeMemory(environments),
-        Router.memory({ routes: AppRoute, url: "/settings" }),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
-  );
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/settings", environments })));
 });
 
 it.effect("moving between pages of different scopes paints each page whole", () =>

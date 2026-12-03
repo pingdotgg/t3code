@@ -5,13 +5,11 @@ import {
   type PreviewAnnotationPayload,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
-import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -20,8 +18,6 @@ import { Composer, ComposerProps } from "./components/Composer.ts";
 import type { SendPromptInput } from "./domain/composer/composerSchemas.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as DesktopPreviewHost from "./services/desktop/DesktopPreviewHost.ts";
-import * as PortForwards from "./services/desktop/PortForwards.ts";
-import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { previewAnnotationContextRecord } from "./components/preview/previewAnnotation.ts";
 import {
   PreviewComposerInbox,
@@ -29,16 +25,9 @@ import {
 } from "./components/preview/PreviewComposerInbox.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { AppRoute } from "./routes.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { Toast } from "./ui/index.ts";
-import * as PreviewApiFixtures from "./services/PreviewApi.test-fixtures.ts";
-import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
-import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
-import * as EnvironmentServicesFixtures from "./services/EnvironmentServices.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-preview");
@@ -187,17 +176,7 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
     assert.strictEqual(deliveries.length, 2);
     assert.strictEqual(deliveries[1]?.files[0]?.name, "shot-1.png");
     assert.strictEqual(deliveries[1]?.files[0]?.type, "image/png");
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        fakeHost,
-        PreviewApiFixtures.layerMemory,
-        SettingsCoreApiFixtures.layerMemory,
-        ComposerApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/" }),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
-  ),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost))),
 );
 
 it.effect("a preview annotation's Send cites it in the draft and sends its record", () => {
@@ -227,24 +206,10 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
     assert.deepStrictEqual(sent[0]?.annotations, [record]);
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-        ),
+      LayersFixtures.makeTestWith(
+        { url: "/" },
         ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-        // The composer's queries route by environment.
-        EnvironmentServicesFixtures.makeMemory().pipe(
-          Layer.provideMerge(
-            EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT]),
-          ),
-        ),
-        SourceControlApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/" }),
-        SnapShots.layerUnavailable,
-        PortForwards.layerUnavailable,
-        AtomRegistry.layer,
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
     ),
   );
 });
@@ -270,15 +235,5 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toExist();
     yield* play.keydown(find, "Escape");
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toBeAbsent();
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        fakeHost,
-        PreviewApiFixtures.layerMemory,
-        SettingsCoreApiFixtures.layerMemory,
-        ComposerApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/" }),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
-  ),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost))),
 );

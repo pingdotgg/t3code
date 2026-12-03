@@ -10,11 +10,10 @@ import {
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -30,7 +29,6 @@ import {
   MountPromptEditor,
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
@@ -41,16 +39,10 @@ const edited = (value: string): PromptEditorEvent => ({
   textChanged: true,
 });
 
-// Kit dialogs open with showModal, which TestHost does not model, so their content reads as hidden.
-const settingsButton = (name: string) => HtmlLocator.role("button", { name, hidden: true });
+const button = (name: string) => HtmlLocator.role("button", { name });
 
-const makeTestLayer = (
-  options?: Parameters<typeof T3ServerFixtures.makeMemory>[0] & { readonly url?: string },
-) =>
-  Layer.mergeAll(
-    LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory(options))),
-    Router.memory({ routes: AppRoute, url: options?.url ?? "/" }),
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+const makeTestLayer = (server?: LayersFixtures.AppTestOptions["server"], url = "/") =>
+  LayersFixtures.makeTest({ server, url });
 
 it.effect("renders projects, threads, routes to thread URL, and sends a prompt", () =>
   Effect.gen(function* () {
@@ -140,65 +132,67 @@ it.effect("handles interactive approvals, agent questions, and changes diff pane
       .toExist();
   }).pipe(
     Effect.provide(
-      makeTestLayer({
-        url: "/local/thread-1",
-        threads: {
-          "thread-1": {
-            threadId: ThreadId.make("thread-1"),
-            title: "Interactive test",
-            status: "waiting",
-            provider: ProviderInstanceId.make("devReplay"),
-            model: "showcase",
-            interactionMode: "default",
-            runtimeMode: "approval-required",
-            branch: "main",
-            items: [
-              TimelineItem.ApprovalRequest({
-                id: TurnItemId.make("appr-1"),
-                requestId: RuntimeRequestId.make("req-1"),
-                requestKind: "file_change",
-                prompt: "Write src/math.ts",
-                reason: "Add clamp helper",
-                status: "pending",
-              }),
-              TimelineItem.UserInputRequest({
-                id: TurnItemId.make("q-1"),
-                requestId: RuntimeRequestId.make("req-2"),
-                status: "pending",
-                questions: [
-                  {
-                    id: "db",
-                    header: "Database",
-                    question: "Which database should we use?",
-                    options: [
-                      { label: "SQLite", description: "Local embedded DB", value: "SQLite" },
-                      { label: "Postgres", description: "Networked SQL", value: "Postgres" },
-                    ],
-                    multiSelect: false,
-                    allowCustomAnswer: true,
-                  },
-                ],
-              }),
-              TimelineItem.FileChange({
-                id: TurnItemId.make("fc-1"),
-                fileName: "src/math.ts",
-                additions: 1,
-                deletions: 0,
-                diffStr: "@@ -1,1 +1,2 @@\n+export const clamp = () => {};",
-                oldStr: "",
-                newStr: "",
-                status: "completed",
-              }),
-              TimelineItem.Checkpoint({
-                id: TurnItemId.make("cp-1"),
-                checkpointId: CheckpointId.make("checkpoint-1"),
-                scopeId: CheckpointScopeId.make("scope-1"),
-                fileCount: 1,
-              }),
-            ],
+      makeTestLayer(
+        {
+          threads: {
+            "thread-1": {
+              threadId: ThreadId.make("thread-1"),
+              title: "Interactive test",
+              status: "waiting",
+              provider: ProviderInstanceId.make("devReplay"),
+              model: "showcase",
+              interactionMode: "default",
+              runtimeMode: "approval-required",
+              branch: "main",
+              items: [
+                TimelineItem.ApprovalRequest({
+                  id: TurnItemId.make("appr-1"),
+                  requestId: RuntimeRequestId.make("req-1"),
+                  requestKind: "file_change",
+                  prompt: "Write src/math.ts",
+                  reason: "Add clamp helper",
+                  status: "pending",
+                }),
+                TimelineItem.UserInputRequest({
+                  id: TurnItemId.make("q-1"),
+                  requestId: RuntimeRequestId.make("req-2"),
+                  status: "pending",
+                  questions: [
+                    {
+                      id: "db",
+                      header: "Database",
+                      question: "Which database should we use?",
+                      options: [
+                        { label: "SQLite", description: "Local embedded DB", value: "SQLite" },
+                        { label: "Postgres", description: "Networked SQL", value: "Postgres" },
+                      ],
+                      multiSelect: false,
+                      allowCustomAnswer: true,
+                    },
+                  ],
+                }),
+                TimelineItem.FileChange({
+                  id: TurnItemId.make("fc-1"),
+                  fileName: "src/math.ts",
+                  additions: 1,
+                  deletions: 0,
+                  diffStr: "@@ -1,1 +1,2 @@\n+export const clamp = () => {};",
+                  oldStr: "",
+                  newStr: "",
+                  status: "completed",
+                }),
+                TimelineItem.Checkpoint({
+                  id: TurnItemId.make("cp-1"),
+                  checkpointId: CheckpointId.make("checkpoint-1"),
+                  scopeId: CheckpointScopeId.make("scope-1"),
+                  fileCount: 1,
+                }),
+              ],
+            },
           },
         },
-      }),
+        "/local/thread-1",
+      ),
     ),
   ),
 );
@@ -255,11 +249,11 @@ it.effect("navigates to Settings via Command Palette and toggles theme", () =>
     const router = yield* Router.Router;
     assert.strictEqual(router.location().url, "/settings/general");
     yield* play.expect(Locator.text("Thread notifications")).toExist();
-    yield* play.click(settingsButton("Appearance"));
+    yield* play.click(button("Appearance"));
     assert.strictEqual(router.location().url, "/settings/appearance");
-    yield* play.click(settingsButton("Scheduled tasks"));
+    yield* play.click(button("Scheduled tasks"));
     assert.strictEqual(router.location().url, "/settings/scheduled-tasks");
-    yield* play.click(settingsButton("Providers"));
+    yield* play.click(button("Providers"));
     assert.strictEqual(router.location().url, "/settings/providers");
   }).pipe(Effect.provide(makeTestLayer())),
 );
@@ -308,7 +302,7 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
       yield* play.expect(Locator.text("All projects")).toExist();
       // The scope picker is a popover, so its options are hidden from role queries in the test host.
-      yield* play.click(HtmlLocator.role("option", { name: "All projects", hidden: true }));
+      yield* play.click(HtmlLocator.role("option", { name: "All projects" }));
 
       // New thread opens the palette's project picker, as apps/web does
       yield* play.click(HtmlLocator.role("button", { name: "New thread" }));
@@ -395,10 +389,10 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
 
     // Settings -> Archive section
     yield* play.click(HtmlLocator.role("button", { name: "Settings" }));
-    yield* play.click(settingsButton("Archive"));
+    yield* play.click(button("Archive"));
     const router = yield* Router.Router;
     assert.strictEqual(router.location().url, "/settings/archived");
-    yield* play.click(settingsButton("Close settings"));
+    yield* play.click(button("Close settings"));
 
     // Pull Requests -> Approve & Merge
     yield* play.click(HtmlLocator.role("button", { name: "Pull requests" }));
@@ -419,54 +413,37 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
 
 /** The primary environment's "Try Effect UI" and a second environment's "Remote work", at `url`. */
 const twoEnvironmentLayer = (url: string) =>
-  Layer.mergeAll(
-    LayersFixtures.makeMemory(
-      [
-        LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-        {
-          environmentId: EnvironmentId.make("remote-env"),
-          label: "Build box",
-          primary: false,
-          phase: "connected",
-          error: null,
-          address: "https://build-box.example",
-        },
-      ],
+  LayersFixtures.makeTest({
+    url,
+    environments: [
+      LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
       {
-        "remote-env": {
-          shell: {
-            projects: [
-              {
-                id: ProjectId.make("proj-1"),
-                environmentId: EnvironmentId.make("remote-env"),
-                title: "build-box-app",
-                workspaceRoot: "/srv/build-box-app",
-                defaultProvider: ProviderInstanceId.make("devReplay"),
-                defaultModel: "showcase",
-              },
-            ],
-            threads: [
-              {
-                id: ThreadId.make("thread-1"),
-                environmentId: EnvironmentId.make("remote-env"),
-                projectId: ProjectId.make("proj-1"),
-                title: "Remote work",
-                status: "idle",
-                provider: ProviderInstanceId.make("devReplay"),
-                model: "showcase",
-                interactionMode: "default",
-                runtimeMode: "full-access",
-                branch: "main",
-                updatedAt: "2026-11-25T21:00:00.000Z",
-                latestMessagePreview: null,
-                hasPendingApproval: false,
-                lastError: null,
-              },
-            ],
-          },
-          threads: {
-            "thread-1": {
-              threadId: ThreadId.make("thread-1"),
+        environmentId: EnvironmentId.make("remote-env"),
+        label: "Build box",
+        primary: false,
+        phase: "connected",
+        error: null,
+        address: "https://build-box.example",
+      },
+    ],
+    seeds: {
+      "remote-env": {
+        shell: {
+          projects: [
+            {
+              id: ProjectId.make("proj-1"),
+              environmentId: EnvironmentId.make("remote-env"),
+              title: "build-box-app",
+              workspaceRoot: "/srv/build-box-app",
+              defaultProvider: ProviderInstanceId.make("devReplay"),
+              defaultModel: "showcase",
+            },
+          ],
+          threads: [
+            {
+              id: ThreadId.make("thread-1"),
+              environmentId: EnvironmentId.make("remote-env"),
+              projectId: ProjectId.make("proj-1"),
               title: "Remote work",
               status: "idle",
               provider: ProviderInstanceId.make("devReplay"),
@@ -474,20 +451,35 @@ const twoEnvironmentLayer = (url: string) =>
               interactionMode: "default",
               runtimeMode: "full-access",
               branch: "main",
-              items: [
-                TimelineItem.UserMessage({
-                  id: TurnItemId.make("r-1"),
-                  text: "Hello from the build box",
-                  createdAt: "2026-11-25T21:00:00.000Z",
-                }),
-              ],
+              updatedAt: "2026-11-25T21:00:00.000Z",
+              latestMessagePreview: null,
+              hasPendingApproval: false,
+              lastError: null,
             },
+          ],
+        },
+        threads: {
+          "thread-1": {
+            threadId: ThreadId.make("thread-1"),
+            title: "Remote work",
+            status: "idle",
+            provider: ProviderInstanceId.make("devReplay"),
+            model: "showcase",
+            interactionMode: "default",
+            runtimeMode: "full-access",
+            branch: "main",
+            items: [
+              TimelineItem.UserMessage({
+                id: TurnItemId.make("r-1"),
+                text: "Hello from the build box",
+                createdAt: "2026-11-25T21:00:00.000Z",
+              }),
+            ],
           },
         },
       },
-    ).pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
-    Router.memory({ routes: AppRoute, url }),
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+    },
+  });
 
 it.effect(
   "keeps two environments' threads apart, even with equal ids, and starts threads in either",

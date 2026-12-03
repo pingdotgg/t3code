@@ -1,11 +1,9 @@
 import { Route, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { TestHost } from "effect/ui/testing";
 import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { PairingScreen } from "./components/PairingScreen.ts";
@@ -16,7 +14,6 @@ import {
 import { ProvidersSettingsModel } from "./components/settings/AgentsProvidersState.ts";
 import { restoreProvidersSettings } from "./components/settings/ProvidersSettings.ts";
 import { SecretRequestCard } from "./components/thread/RequestCards.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
@@ -97,10 +94,7 @@ it.effect(
       yield* play.expect(requestedSecret).toHaveValue("");
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
-          Router.memory({ routes: TestRoute, history }),
-        ).pipe(Layer.provideMerge(TestHost.layer())),
+        LayersFixtures.makeTestWith({}, Router.memory({ routes: TestRoute, history })),
       ),
     );
   },

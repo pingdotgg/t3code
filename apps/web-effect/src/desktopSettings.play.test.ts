@@ -1,7 +1,6 @@
-import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import {
   type DesktopBridge,
@@ -23,11 +22,9 @@ import * as UpdateFleet from "./services/desktop/UpdateFleet.ts";
 import type { FleetMachine } from "./services/desktop/UpdateFleet.ts";
 import * as UpdateTracks from "./services/desktop/UpdateTracks.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { AppRoute } from "./routes.ts";
 import * as DesktopHost from "./services/DesktopHost.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const NIGHTLY = "9.9.0-nightly.20261130.1";
@@ -186,21 +183,20 @@ it.effect(
       assert.deepStrictEqual(calls.at(-1), `install ${NIGHTLY}`);
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          T3ServerFixtures.makeMemory(),
-          LayersFixtures.layerMemory,
-          Router.memory({ routes: AppRoute, url: "/settings/about" }),
-          // After layerMemory, so these replace its bridgeless host and empty fleet.
-          UpdateEverything.layerFor(fleet, DesktopHost.layerFor(bridge as DesktopBridge)),
-          UpdateTracks.layerFor({
-            release: (channel) => ({
-              channel,
-              version: NIGHTLY,
-              databaseMigration: releaseMigration,
+        LayersFixtures.makeTestWith(
+          { url: "/settings/about" },
+          Layer.mergeAll(
+            UpdateEverything.layerFor(fleet, DesktopHost.layerFor(bridge as DesktopBridge)),
+            UpdateTracks.layerFor({
+              release: (channel) => ({
+                channel,
+                version: NIGHTLY,
+                databaseMigration: releaseMigration,
+              }),
+              hosted: [{ connected: true, databaseMigration: 60 }],
             }),
-            hosted: [{ connected: true, databaseMigration: 60 }],
-          }),
-        ).pipe(Layer.provideMerge(TestHost.layer())),
+          ),
+        ),
       ),
     );
   },
@@ -240,13 +236,13 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
     assert.deepStrictEqual(calls, ["suppress true", "suppress false", "check"]);
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        LayersFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/settings/snapshots" }),
-        SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
-        SnapShots.layerFor(bridge as DesktopBridge),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      LayersFixtures.makeTestWith(
+        { url: "/settings/snapshots" },
+        Layer.mergeAll(
+          SettingsCoreApiFixtures.makeMemory({ client: { snapShotEnabled: true } }),
+          SnapShots.layerFor(bridge as DesktopBridge),
+        ),
+      ),
     ),
   );
 });

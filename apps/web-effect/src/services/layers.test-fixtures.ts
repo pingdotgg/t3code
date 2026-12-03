@@ -1,5 +1,10 @@
 import * as Layer from "effect/Layer";
 import { AtomRegistry } from "effect/reactivity";
+import { Router } from "effect/ui";
+import { TestHtmlHost } from "effect/ui/html/testing";
+import { TestHost } from "effect/ui/testing";
+import { AppRoute } from "../routes.ts";
+import * as T3ServerFixtures from "./T3Server.test-fixtures.ts";
 import * as SettingsDataAcrossEnvironments from "./SettingsDataAcrossEnvironments.ts";
 import * as SourceControlAcrossEnvironments from "./SourceControlAcrossEnvironments.ts";
 import * as RelayClientInstall from "./RelayClientInstall.ts";
@@ -105,3 +110,33 @@ export const makeMemory = (
   );
 
 export const layerMemory = makeMemory();
+
+export interface AppTestOptions {
+  /** The primary environment's memory server. */
+  readonly server?: Parameters<typeof T3ServerFixtures.makeMemory>[0];
+  readonly environments?: Parameters<typeof makeMemory>[0];
+  readonly seeds?: Parameters<typeof makeMemory>[1];
+  readonly sidebarApi?: Parameters<typeof makeMemory>[2];
+  /** Where `Router.memory` starts; `/` when omitted. */
+  readonly url?: string;
+}
+
+// `TestHtmlHost` follows focus, so a Play can read what `HtmlCommand.focus` focused.
+const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
+
+const appServices = (options: AppTestOptions) =>
+  makeMemory(options.environments, options.seeds, options.sidebarApi).pipe(
+    Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
+    Layer.merge(Router.memory({ routes: AppRoute, url: options.url ?? "/" })),
+  );
+
+/**
+ * The one test composition for Plays: every memory service over the memory server and a
+ * memory Router, with `TestHost` and `TestHtmlHost` beneath.
+ */
+export const makeTest = (options: AppTestOptions = {}) =>
+  appServices(options).pipe(Layer.provideMerge(testHost));
+
+/** `makeTest`, with `overrides` replacing any of its services; they may read the others. */
+export const makeTestWith = <A, E, R>(options: AppTestOptions, overrides: Layer.Layer<A, E, R>) =>
+  overrides.pipe(Layer.provideMerge(appServices(options)), Layer.provideMerge(testHost));

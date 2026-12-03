@@ -1,6 +1,5 @@
-import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { Router } from "effect/ui";
 import { assert, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -16,11 +15,9 @@ import {
 } from "./components/pullRequest/pullRequestListQueries.ts";
 import { PullRequestsView } from "./components/PullRequestsView.ts";
 import * as EnvironmentServices from "./services/EnvironmentServices.ts";
-import * as DesktopShell from "./services/desktop/DesktopShell.ts";
 import * as SourceControlApi from "./services/SourceControlApi.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { underI18n } from "./i18n/I18n.test-fixtures.ts";
@@ -36,31 +33,15 @@ const listQueries = Layer.mergeAll(
 ).pipe(Layer.provideMerge(SourceControlApiFixtures.layerMemory));
 
 // Records where each focus command lands, by the element's accessible name.
-const focused: Array<string | undefined> = [];
-const recordingHost = Layer.succeed(Html.Host, {
-  focus: (element) => {
-    focused.push((element as unknown as TestHost.TestElement).attrs["aria-label"]);
-  },
-  blur: () => undefined,
-  scrollIntoView: () => undefined,
-  measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
-  select: () => undefined,
-  requestSubmit: () => false,
-  showPicker: () => false,
-});
 
-const testLayer = Layer.mergeAll(
-  // The detail panel reads its keymap from the environment's server config.
-  LayersFixtures.layerMemory,
-  listQueries,
-  recordingHost,
-  ImageLightbox.layer,
-  SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-    Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
+const testLayer = LayersFixtures.makeTestWith(
+  {},
+  Layer.mergeAll(
+    listQueries,
+    ImageLightbox.layer,
+    Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
   ),
-  DesktopShell.layerFor(undefined),
-  Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
-).pipe(Layer.provideMerge(TestHost.layer()));
+);
 
 it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
   Effect.gen(function* () {
@@ -310,25 +291,25 @@ it.effect("pull requests: a picked label applies alongside a typed one", () =>
 
 it.effect("pull requests: closing the title editor returns focus to Edit title", () =>
   Effect.gen(function* () {
-    focused.length = 0;
+    const host = yield* TestHtmlHost.TestHtmlHost;
+    const focused = () => host.activeElement()?.attrs["aria-label"];
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     // apps/web's autoFocus: the list opens with its search focused.
-    assert.deepStrictEqual(focused, ["Search pull requests"]);
-    focused.length = 0;
+    assert.strictEqual(focused(), "Search pull requests");
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     const title = HtmlLocator.label("Pull request title");
 
     yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
     yield* play.expect(title).toBeAbsent();
-    assert.deepStrictEqual(focused, ["Edit title"]);
+    assert.strictEqual(focused(), "Edit title");
 
     // An unchanged title closes without a write.
     yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
     yield* play.keydown(title, "Enter");
     yield* play.expect(title).toBeAbsent();
     yield* play.expect(Locator.text("Title saved")).toBeAbsent();
-    assert.deepStrictEqual(focused, ["Edit title", "Edit title"]);
+    assert.strictEqual(focused(), "Edit title");
 
     // Escape from the editor's buttons closes the editor.
     yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
@@ -339,17 +320,19 @@ it.effect("pull requests: closing the title editor returns focus to Edit title",
 
 it.effect("issues: cancelling an edit returns focus to its Edit button", () =>
   Effect.gen(function* () {
-    focused.length = 0;
+    const host = yield* TestHtmlHost.TestHtmlHost;
+    const focused = () => host.activeElement()?.attrs["aria-label"];
     const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
     yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
 
     yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
     yield* play.keydown(HtmlLocator.label("Issue title"), "Escape");
     yield* play.expect(HtmlLocator.label("Issue title")).toBeAbsent();
+    assert.strictEqual(focused(), "Edit title");
 
     yield* play.click(HtmlLocator.role("button", { name: "Edit description" }));
     yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
-    assert.deepStrictEqual(focused, ["Edit title", "Edit description"]);
+    assert.strictEqual(focused(), "Edit description");
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -386,16 +369,14 @@ it.effect("issues: a failed refresh keeps the issue and says why", () =>
     yield* play.expect(Locator.text("Closes this issue")).toExist();
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        ListIssues.layer.pipe(Layer.provideMerge(failingRefresh)),
-        recordingHost,
-        ImageLightbox.layer,
-        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.mergeAll(
+          ListIssues.layer.pipe(Layer.provideMerge(failingRefresh)),
+          ImageLightbox.layer,
+          Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
         ),
-        DesktopShell.layerFor(undefined),
-        Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
     ),
   ),
 );

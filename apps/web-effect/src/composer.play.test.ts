@@ -10,11 +10,9 @@ import {
 import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -39,30 +37,11 @@ import type {
   SendPromptInput,
 } from "./domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
-import { AppRoute } from "./routes.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
-import * as PortForwards from "./services/desktop/PortForwards.ts";
-import * as SnapShots from "./services/desktop/SnapShots.ts";
 import { Toast } from "./ui/index.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
-import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
-import * as T3RpcFixtures from "./services/T3Rpc.test-fixtures.ts";
-import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import * as LinkedThreadsApiFixtures from "./services/LinkedThreadsApi.test-fixtures.ts";
-import * as DeviceApiFixtures from "./services/DeviceApi.test-fixtures.ts";
-import * as PreviewApiFixtures from "./services/PreviewApi.test-fixtures.ts";
-import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
-import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
-import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
-import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
-import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixtures.ts";
-import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
-import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
-import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
-import * as EnvironmentServicesFixtures from "./services/EnvironmentServices.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // The composer toasts through the Toast owner App puts above it.
@@ -137,11 +116,6 @@ const modelOptions = [
   },
 ];
 
-// The composer's queries route by environment, so its tests provide the primary one.
-const primaryEnvironment = EnvironmentServicesFixtures.makeMemory().pipe(
-  Layer.provideMerge(EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT])),
-);
-
 it.effect("composer inserts @ and # mentions, and sends model options and thread context", () => {
   const sent: Array<SendPromptInput> = [];
   return Effect.gen(function* () {
@@ -195,37 +169,16 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
     assert.strictEqual(sent[0]?.dispatchMode, "auto");
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        primaryEnvironment,
-        T3ServerFixtures.makeMemory(),
-        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-        ),
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
         ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-        SourceControlApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-        SnapShots.layerUnavailable,
-        PortForwards.layerUnavailable,
-        AtomRegistry.layer,
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
     ),
   );
 });
 
 const composerLayers = (voice: ComposerApiFixtures.ComposerApiMemoryOptions) =>
-  Layer.mergeAll(
-    primaryEnvironment,
-    T3ServerFixtures.makeMemory(),
-    SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-      Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-    ),
-    ComposerApiFixtures.makeMemory(voice),
-    SourceControlApiFixtures.layerMemory,
-    Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-    SnapShots.layerUnavailable,
-    PortForwards.layerUnavailable,
-    AtomRegistry.layer,
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+  LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, ComposerApiFixtures.makeMemory(voice));
 
 const threadComposerProps = {
   threadId: ThreadId.make("thread-1"),
@@ -327,22 +280,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
       .toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Remove big.png" })).toBeAbsent();
   }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        primaryEnvironment,
-        T3ServerFixtures.makeMemory(),
-        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-        ),
-        ComposerApiFixtures.layerMemory,
-        SourceControlApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-        SnapShots.layerUnavailable,
-        PortForwards.layerUnavailable,
-        AtomRegistry.layer,
-        TestFiles.layer,
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, TestFiles.layer)),
   ),
 );
 
@@ -389,35 +327,10 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     assert.strictEqual(router.location().url, "/local/thread-launched-1");
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        T3ServerFixtures.makeMemory(),
-        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-          Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-        ),
+      LayersFixtures.makeTestWith(
+        { url: "/new" },
         ComposerApiFixtures.makeMemory({ onLaunch: (input) => launched.push(input) }),
-        // NewThreadView passes the parent's environment services through.
-        EnvironmentServicesFixtures.makeMemory().pipe(
-          Layer.provideMerge(
-            EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT]),
-          ),
-        ),
-        FilesApiFixtures.layerMemory,
-        ServerConfigFixtures.layerMemory,
-        SourceControlApiFixtures.layerMemory,
-        T3RpcFixtures.layerUnavailable,
-        ThreadApiFixtures.layerMemory,
-        SidebarApiFixtures.layerMemory,
-        LinkedThreadsApiFixtures.layerMemory,
-        WorkflowsApiFixtures.layerMemory,
-        SettingsDataApiFixtures.layerMemory,
-        SettingsAgentsApiFixtures.layerMemory,
-        DeviceApiFixtures.layerMemory,
-        PreviewApiFixtures.layerMemory,
-        Router.memory({ routes: AppRoute, url: "/new" }),
-        SnapShots.layerUnavailable,
-        PortForwards.layerUnavailable,
-        AtomRegistry.layer,
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+      ),
     ),
   );
 });
@@ -487,22 +400,13 @@ it.effect("composer banners follow the environment's connection and server updat
       yield* play.expect(Locator.text("Could not update server")).toBeAbsent();
     }).pipe(
       Effect.provide(
-        Layer.mergeAll(
-          primaryEnvironment,
-          T3ServerFixtures.makeMemory(),
-          SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
-            Layer.provideMerge(SettingsCoreApiFixtures.makeMemory()),
-          ),
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
           ComposerApiFixtures.makeMemory({
             notices: SubscriptionRef.changes(notices),
             onRetryConnection: (id) => retried.push(id),
           }),
-          SourceControlApiFixtures.layerMemory,
-          Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-          SnapShots.layerUnavailable,
-          PortForwards.layerUnavailable,
-          AtomRegistry.layer,
-        ).pipe(Layer.provideMerge(TestHost.layer())),
+        ),
       ),
     );
   }),

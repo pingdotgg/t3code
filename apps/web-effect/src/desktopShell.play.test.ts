@@ -1,15 +1,13 @@
 import type { DesktopBridge } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "./components/App.ts";
 import { AppRoute } from "./routes.ts";
 import * as DesktopShell from "./services/desktop/DesktopShell.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 /** The bridge calls App's window shell makes, with the menu listener kept to drive it. */
@@ -58,12 +56,6 @@ it.effect("runs the desktop app menu and shortcuts a focused preview forwards", 
     yield* play.expect(HtmlLocator.role("button", { name: "Cost" })).toExist();
     assert.strictEqual(router.location().url, "/usage");
   }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
-        DesktopShell.layerFor(fake.bridge),
-        Router.memory({ routes: AppRoute, url: "/" }),
-      ).pipe(Layer.provideMerge(TestHost.layer())),
-    ),
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, DesktopShell.layerFor(fake.bridge))),
   );
 });

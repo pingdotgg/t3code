@@ -1,7 +1,6 @@
 import { Router } from "effect/ui";
-import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import {
   missingWorkspaceMessage,
@@ -25,8 +24,6 @@ import * as SidebarApi from "./services/SidebarApi.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
-import * as EnvironmentsFixtures from "./services/Environments.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -88,32 +85,17 @@ const readOnlySession = Layer.effect(
       sessionGrants: () => Effect.succeed({ authenticated: true, scopes: [] }),
     }),
   ),
-).pipe(Layer.provide(EnvironmentsFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT])));
-
-const FakeHtmlHost = Layer.succeed(Html.Host, {
-  focus: () => undefined,
-  blur: () => undefined,
-  scrollIntoView: () => undefined,
-  measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
-  select: () => undefined,
-  requestSubmit: () => false,
-  showPicker: () => false,
-});
+);
 
 /** `override` replaces one of the app's memory services, such as the session or the timeline. */
-const appLayer = <Override = never>(
-  sidebar: Layer.Layer<SidebarApi.SidebarApi>,
-  override?: Layer.Layer<Override>,
+const appLayer = <Override, R>(
+  sidebarApi: Layer.Layer<SidebarApi.SidebarApi>,
+  override: Layer.Layer<Override, never, R>,
 ) =>
-  Layer.mergeAll(
-    LayersFixtures.makeMemory([LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT], {}, sidebar).pipe(
-      Layer.provideMerge(T3ServerFixtures.makeMemory({ shell })),
-    ),
-    Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-    TestGlobalEvents.layer,
-    FakeHtmlHost,
-    override ?? Layer.empty,
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+  LayersFixtures.makeTestWith(
+    { server: { shell }, url: "/threads/thread-1", sidebarApi },
+    Layer.merge(TestGlobalEvents.layer, override),
+  );
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
@@ -130,7 +112,7 @@ it.effect("offers Move to project… only when the server moves workspaces", () 
   Effect.gen(function* () {
     const play = yield* openThreadMenu;
     yield* play.expect(moveItem).toBeAbsent();
-  }).pipe(Effect.provide(appLayer(sidebarApi({ capable: false })))),
+  }).pipe(Effect.provide(appLayer(sidebarApi({ capable: false }), Layer.empty))),
 );
 
 it.effect("offers Move to project… only when the session may change threads", () =>
@@ -165,7 +147,7 @@ it.effect("moves a thread to another project from the sidebar's dialog", () => {
     yield* play.expect(Locator.text("Move thread to project")).toExist();
     yield* router.push(AppRoute.Thread({ params: { threadId: ThreadId.make("thread-2") } }));
     yield* play.expect(Locator.text("Move thread to project")).toBeAbsent();
-  }).pipe(Effect.provide(appLayer(sidebarApi({ capable: true, moves }))));
+  }).pipe(Effect.provide(appLayer(sidebarApi({ capable: true, moves }), Layer.empty)));
 });
 
 const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));

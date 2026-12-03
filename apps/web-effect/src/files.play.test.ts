@@ -1,8 +1,8 @@
 import { ThreadId } from "@t3tools/contracts";
-import { Component, Router } from "effect/ui";
+import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,38 +16,17 @@ import { DiffView, DiffViewProps } from "./components/DiffView.ts";
 import { previewKindOf } from "./components/files/FilePreview.ts";
 import { TerminalDrawer, TerminalDrawerProps } from "./components/TerminalDrawer.ts";
 import { I18n } from "./i18n/I18n.ts";
-import { AppRoute } from "./routes.ts";
 import { Toast } from "./ui/index.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as FilesApi from "./services/FilesApi.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
-import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "./lib/keybindings.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
-const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
-
-// TestHost has no element operations; the ref Commands (focus the find field) need one.
-const FakeHtmlHost = Layer.succeed(Html.Host, {
-  focus: () => {},
-  blur: () => {},
-  scrollIntoView: () => {},
-  measure: () => rect,
-  select: () => {},
-  requestSubmit: () => true,
-  showPicker: () => true,
-});
-
-const testLayer = Layer.mergeAll(
-  T3ServerFixtures.makeMemory(),
-  LayersFixtures.layerMemory,
-  FakeHtmlHost,
-  // Side chat tabs hold a composer, which links to the threads it starts.
-  Router.memory({ routes: AppRoute, url: "/" }),
-).pipe(Layer.provideMerge(TestHost.layer()));
+// Side chat tabs hold a composer, which links to the threads it starts, so a Router is there.
+const testLayer = LayersFixtures.makeTest({ url: "/" });
 
 // Both components read the UI locale from the I18n owner App puts above them.
 const HostedDiffView = Html.component({
@@ -234,7 +213,7 @@ it.effect("loads a deferred branch file's patch when it is expanded", () =>
       .expect(HtmlLocator.role("region", { name: "src/file5.ts" }))
       .toHaveText(/patch of src\/file5\.ts/);
     yield* play.expect(HtmlLocator.role("button", { name: "Collapse src/file5.ts" })).toExist();
-  }).pipe(Effect.provide(DeferredDiffFiles.pipe(Layer.provideMerge(testLayer)))),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, DeferredDiffFiles))),
 );
 
 const untrackedFile = (path: string) => ({
@@ -298,7 +277,7 @@ it.effect("keeps tracked changes when untracked files fail, and a refresh reads 
     yield* play.click(HtmlLocator.role("button", { name: "Refresh diff" }));
     yield* play.expect(HtmlLocator.role("region", { name: "src/untracked.ts" })).toExist();
     yield* play.expect(Locator.text("Showing tracked changes")).toBeAbsent();
-  }).pipe(Effect.provide(TrackedFirstDiffFiles.pipe(Layer.provideMerge(testLayer)))),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, TrackedFirstDiffFiles))),
 );
 
 it.effect("shows the thread's tool-call edits as one patch per workspace file", () =>
@@ -484,8 +463,8 @@ it.effect("starts a side chat after the first message and closes it", () =>
     yield* started.expect(HtmlLocator.role("tab", { name: /Side chat/ })).toBeAbsent();
   }).pipe(
     Effect.provide(
-      Layer.merge(
-        testLayer,
+      LayersFixtures.makeTestWith(
+        { url: "/" },
         // FileBrowser reads `availableEditors` and the panel its keymap, which every config carries.
         ServerConfigFixtures.makeMemory({
           availableEditors: [],
@@ -514,7 +493,7 @@ const multiRepositoryFiles = Layer.effect(
     getTurnDiff: () =>
       Effect.succeed([patch("src/app.ts", "web"), patch("src/server.ts", "server")]),
   })),
-).pipe(Layer.provide(FilesApiFixtures.layerMemory));
+);
 
 it.effect("narrows a multi-repository turn diff to one repository", () =>
   Effect.gen(function* () {
@@ -533,7 +512,7 @@ it.effect("narrows a multi-repository turn diff to one repository", () =>
     yield* play.expect(HtmlLocator.role("button", { name: "Repository: server" })).toExist();
     yield* play.expect(HtmlLocator.role("region", { name: "web/src/app.ts" })).toBeAbsent();
     yield* play.expect(HtmlLocator.role("region", { name: "server/src/server.ts" })).toExist();
-  }).pipe(Effect.provide(Layer.provideMerge(multiRepositoryFiles, testLayer))),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, multiRepositoryFiles))),
 );
 
 it("routes Office documents, archives and databases to apps/web's worker previews", () => {

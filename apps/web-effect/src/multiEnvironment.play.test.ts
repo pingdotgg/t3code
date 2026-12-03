@@ -1,11 +1,9 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId, ProjectId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
-import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
@@ -13,21 +11,7 @@ import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-
-const rect = { x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 };
-
-// TestHost has no element operations; the rename dialog's focus handling needs one.
-const FakeHtmlHost = Layer.succeed(Html.Host, {
-  focus: () => {},
-  blur: () => {},
-  scrollIntoView: () => {},
-  measure: () => rect,
-  select: () => {},
-  requestSubmit: () => true,
-  showPicker: () => true,
-});
 
 // One repository, cloned on this machine and on the build box.
 const repository = {
@@ -127,40 +111,32 @@ it.effect("groups one repository across machines and filters pull requests by se
     yield* play.expect(Locator.inside(pullRequest, Locator.text("Local"))).toBeAbsent();
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        LayersFixtures.makeMemory(
-          [
-            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
-            {
-              environmentId: EnvironmentId.make("remote-env"),
-              label: "Build box",
-              primary: false,
-              phase: "connected",
-              error: null,
-              address: "https://build-box.example",
-            },
-          ],
+      LayersFixtures.makeTest({
+        url: "/",
+        environments: [
+          LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
           {
-            "remote-env": {
-              shell: shellOn(
-                EnvironmentId.make("remote-env"),
-                "proj-box",
-                "t3code-box",
-                "Build box thread",
-              ),
-            },
+            environmentId: EnvironmentId.make("remote-env"),
+            label: "Build box",
+            primary: false,
+            phase: "connected",
+            error: null,
+            address: "https://build-box.example",
           },
-          SidebarApiFixtures.makeMemory((input) => updates.push(input)),
-        ).pipe(
-          Layer.provideMerge(
-            T3ServerFixtures.makeMemory({
-              shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread"),
-            }),
-          ),
-        ),
-        Router.memory({ routes: AppRoute, url: "/" }),
-        FakeHtmlHost,
-      ).pipe(Layer.provideMerge(TestHost.layer())),
+        ],
+        seeds: {
+          "remote-env": {
+            shell: shellOn(
+              EnvironmentId.make("remote-env"),
+              "proj-box",
+              "t3code-box",
+              "Build box thread",
+            ),
+          },
+        },
+        sidebarApi: SidebarApiFixtures.makeMemory((input) => updates.push(input)),
+        server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+      }),
     ),
   );
 });

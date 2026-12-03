@@ -1,7 +1,6 @@
-import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import {
   GitRefName,
@@ -33,7 +32,6 @@ import { CiteSelectionReport, WatchCiteSelection } from "./components/thread/mou
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
 import { ThreadTimeline, ThreadTimelineProps } from "./components/thread/ThreadTimeline.ts";
 import { projectThreadSnapshot, ThreadRow, type ThreadSnapshot } from "./domain/thread/timeline.ts";
-import { AppRoute } from "./routes.ts";
 import { GuestView } from "./components/auth/GuestView.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -45,7 +43,6 @@ import { ThreadAsk } from "./components/thread/messages.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
@@ -83,12 +80,16 @@ const HostedTimeline = Html.component({
     }),
 });
 
-const testLayer = Layer.mergeAll(
-  LayersFixtures.layerMemory.pipe(Layer.provideMerge(T3ServerFixtures.makeMemory())),
-  Confirmations.layer,
-  ImageLightbox.layer,
-  Router.memory({ routes: AppRoute, url: "/" }),
-).pipe(Layer.provideMerge(TestHost.layer()));
+const testLayer = LayersFixtures.makeTestWith(
+  { url: "/" },
+  Layer.mergeAll(Confirmations.layer, ImageLightbox.layer),
+);
+/** `testLayer`, with `override` in place of one of its memory services, such as ThreadApi. */
+const threadTestLayer = <A, E, R>(override: Layer.Layer<A, E, R>) =>
+  LayersFixtures.makeTestWith(
+    { url: "/" },
+    Layer.mergeAll(Confirmations.layer, ImageLightbox.layer, override),
+  );
 
 const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));
 const threadId = ThreadId.make("thread-1");
@@ -417,8 +418,13 @@ it.effect("details card shows git's branch", () =>
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-    }).pipe(
-      Effect.provide(
+    });
+
+    yield* play.expect(HtmlLocator.role("button", { name: "Branch: t3/feature" })).toExist();
+    yield* play.expect(Locator.text("Detached HEAD")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      threadTestLayer(
         ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(projection) },
           vcs: {
@@ -437,17 +443,13 @@ it.effect("details card shows git's branch", () =>
           },
         }),
       ),
-    );
-
-    yield* play.expect(HtmlLocator.role("button", { name: "Branch: t3/feature" })).toExist();
-    yield* play.expect(Locator.text("Detached HEAD")).toBeAbsent();
-  }).pipe(Effect.provide(testLayer)),
+    ),
+  ),
 );
 
 it.effect("cancelling a title rename returns focus to the thread title", () => {
-  // TestHost elements are plain nodes; the fake host keeps the attributes of each focused one.
-  const focused: Array<Readonly<Record<string, string>>> = [];
   return Effect.gen(function* () {
+    const host = yield* TestHtmlHost.TestHtmlHost;
     const play = yield* HtmlPlay.make(HostedThreadView, {
       threadId,
       environmentId: memoryEnvironmentId,
@@ -457,44 +459,22 @@ it.effect("cancelling a title rename returns focus to the thread title", () => {
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-    }).pipe(
-      Effect.provide(
-        ThreadApiFixtures.makeMemory({
-          snapshots: { [threadId]: projectThreadSnapshot(projection) },
-        }),
-      ),
-    );
+    });
     const title = HtmlLocator.role("button", { name: /^Thread actions for/ });
     yield* play.fire(title, "dblclick", {});
+    // The field takes focus as it opens; Escape hands it back to the title.
+    assert.strictEqual(host.activeElement()?.attrs["aria-label"], "Thread title");
     yield* play.keydown(HtmlLocator.label("Thread title"), "Escape");
     yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
-    assert.deepStrictEqual(
-      focused.map((attrs) => attrs["aria-label"]),
-      // The field takes focus as it opens; Escape hands it back to the title.
-      ["Thread title", "Thread actions for Timeline thread"],
+    assert.strictEqual(
+      host.activeElement()?.attrs["aria-label"],
+      "Thread actions for Timeline thread",
     );
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(
-        testLayer,
-        Layer.succeed(Html.Host, {
-          focus: (element) =>
-            void focused.push((element as unknown as { attrs: Record<string, string> }).attrs),
-          blur: () => undefined,
-          scrollIntoView: () => undefined,
-          measure: () => ({
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-            top: 0,
-            right: 0,
-            bottom: 0,
-            left: 0,
-          }),
-          select: () => undefined,
-          requestSubmit: () => false,
-          showPicker: () => false,
+      threadTestLayer(
+        ThreadApiFixtures.makeMemory({
+          snapshots: { [threadId]: projectThreadSnapshot(projection) },
         }),
       ),
     ),
@@ -512,8 +492,20 @@ it.effect("details card hides and restores items from its right-click menu", () 
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-    }).pipe(
-      Effect.provide(
+    });
+    const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
+    const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
+
+    yield* play.fire(branch, "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "Branch and pull request" }));
+    yield* play.expect(branch).toBeAbsent();
+
+    yield* play.fire(HtmlLocator.role("button", { name: /^Open in/ }), "contextmenu", pointer);
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Reset to default" }));
+    yield* play.expect(branch).toExist();
+  }).pipe(
+    Effect.provide(
+      threadTestLayer(
         ThreadApiFixtures.makeMemory({
           snapshots: { [threadId]: projectThreadSnapshot(projection) },
           vcs: {
@@ -532,18 +524,8 @@ it.effect("details card hides and restores items from its right-click menu", () 
           },
         }),
       ),
-    );
-    const branch = HtmlLocator.role("button", { name: "Branch: t3/feature" });
-    const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };
-
-    yield* play.fire(branch, "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "Branch and pull request" }));
-    yield* play.expect(branch).toBeAbsent();
-
-    yield* play.fire(HtmlLocator.role("button", { name: /^Open in/ }), "contextmenu", pointer);
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Reset to default" }));
-    yield* play.expect(branch).toExist();
-  }).pipe(Effect.provide(testLayer)),
+    ),
+  ),
 );
 
 it("finds matches in rows the virtual list has not rendered", () => {
@@ -713,8 +695,24 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(GuestView), {
       entry: { shareId: GuestShareId.make("share-1"), credential: "share-1.signature" },
-    }).pipe(
-      Effect.provide(
+    });
+
+    yield* play.type(HtmlLocator.label("Your name"), "Ada");
+    yield* play.click(HtmlLocator.role("button", { name: "Join" }));
+
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Load earlier turns" })).toExist();
+    yield* play.expect(Locator.text("Can you add tests too?")).toExist();
+    yield* play.expect(Locator.text("Waiting for approval")).toExist();
+    // A guest cannot act on the thread, so no control offers to.
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Fork from this response" }))
+      .toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Edit from here" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Reply to this response" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      threadTestLayer(
         OnboardingApiFixtures.makeMemory({
           ...OnboardingApiFixtures.defaultOnboardingMemoryState,
           guest: {
@@ -752,22 +750,8 @@ it.effect("shows a guest the read-only timeline with their waiting message", () 
           },
         }),
       ),
-    );
-
-    yield* play.type(HtmlLocator.label("Your name"), "Ada");
-    yield* play.click(HtmlLocator.role("button", { name: "Join" }));
-
-    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "Load earlier turns" })).toExist();
-    yield* play.expect(Locator.text("Can you add tests too?")).toExist();
-    yield* play.expect(Locator.text("Waiting for approval")).toExist();
-    // A guest cannot act on the thread, so no control offers to.
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "Fork from this response" }))
-      .toBeAbsent();
-    yield* play.expect(HtmlLocator.role("button", { name: "Edit from here" })).toBeAbsent();
-    yield* play.expect(HtmlLocator.role("button", { name: "Reply to this response" })).toBeAbsent();
-  }).pipe(Effect.provide(testLayer)),
+    ),
+  ),
 );
 
 it("times a notification-started turn from the notification and hides interrupt signals", () => {
@@ -838,16 +822,7 @@ it.effect(
         diffPanelOpen: false,
         terminalOpen: false,
         theme: "dark",
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            ThreadApiFixtures.makeMemory({
-              snapshots: { [threadId]: projectThreadSnapshot(projection) },
-            }),
-            ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
-          ),
-        ),
-      );
+      });
       yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
 
       const citation: AssistantCitation = {
@@ -878,7 +853,18 @@ it.effect(
         sent[0]?.text,
         serializeAssistantCitation({ ...citation, comment: "Why here?" }),
       );
-    }).pipe(Effect.provide(testLayer));
+    }).pipe(
+      Effect.provide(
+        threadTestLayer(
+          Layer.mergeAll(
+            ThreadApiFixtures.makeMemory({
+              snapshots: { [threadId]: projectThreadSnapshot(projection) },
+            }),
+            ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+          ),
+        ),
+      ),
+    );
   },
 );
 

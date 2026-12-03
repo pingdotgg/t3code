@@ -1,7 +1,7 @@
 import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
-import { Locator, TestHost } from "effect/ui/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,7 +23,6 @@ import * as SettingsAgentsApi from "./services/SettingsAgentsApi.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as SettingsAgentsApiFixtures from "./services/SettingsAgentsApi.test-fixtures.ts";
-import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 const props: SettingsSectionProps = { serverSummary: null, projects: [], environmentId: null };
@@ -79,10 +78,7 @@ const mount = (section: SectionName, sectionProps: SettingsSectionProps = props)
   HtmlPlay.make(HostedSection, { section, ...sectionProps });
 
 const makeTestLayer = (agents = SettingsAgentsApiFixtures.makeMemory()) =>
-  Layer.mergeAll(
-    T3ServerFixtures.makeMemory(),
-    Layer.provideMerge(agents, LayersFixtures.layerMemory),
-  ).pipe(Layer.provideMerge(TestHost.layer()));
+  LayersFixtures.makeTestWith({}, agents);
 
 /** A server that offers Linked environments, as the Environments page reads it. */
 const linksOfferedConfig = ServerConfigFixtures.makeMemory({
@@ -215,7 +211,7 @@ it.effect("secrets: add, validate and remove a 1Password provider", () =>
     if (saved.secretProviders[0]?.id !== "work-vault") throw new Error("provider id not derived");
 
     yield* play.click(HtmlLocator.role("button", { name: "Remove Work vault" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Remove provider", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Remove provider" }));
     yield* play.expect(Locator.text("No secret providers configured.")).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
 );
@@ -284,7 +280,14 @@ it.effect("connections, source control and devices render and act", () =>
     yield* devices
       .expect(HtmlLocator.role("switch", { name: "Device hub", checked: true }))
       .toExist();
-  }).pipe(Effect.provide(Layer.mergeAll(makeTestLayer(), linksOfferedConfig))),
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {},
+        Layer.merge(SettingsAgentsApiFixtures.makeMemory(), linksOfferedConfig),
+      ),
+    ),
+  ),
 );
 
 it.effect("devices: add, test, edit and remove an SSH host; check an Expo account", () =>
@@ -304,7 +307,7 @@ it.effect("devices: add, test, edit and remove an SSH host; check an Expo accoun
       .toExist();
     yield* play.type(HtmlLocator.label("Name"), "Build Mac");
     yield* play.type(HtmlLocator.label("SSH target"), "me@unreachable-mac");
-    yield* play.click(HtmlLocator.role("button", { name: "Test connection", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
     yield* play.expect(Locator.text("Can't connect: ssh: connect to host timed out")).toExist();
     yield* play.click(saveHost);
     yield* play.expect(Locator.text("me@unreachable-mac")).toExist();
@@ -323,14 +326,12 @@ it.effect("devices: add, test, edit and remove an SSH host; check an Expo accoun
 
     yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Expo Simulators" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Check account", hidden: true }));
+    yield* play.click(HtmlLocator.role("button", { name: "Check account" }));
     yield* play
       .expect(Locator.text("Signed in as expo-dev with the access token saved here."))
       .toExist();
-    yield* play.click(HtmlLocator.role("combobox", { name: "Expo project", hidden: true }));
-    yield* play
-      .expect(HtmlLocator.role("option", { name: "@expo-dev/demo", hidden: true }))
-      .toExist();
+    yield* play.click(HtmlLocator.role("combobox", { name: "Expo project" }));
+    yield* play.expect(HtmlLocator.role("option", { name: "@expo-dev/demo" })).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
