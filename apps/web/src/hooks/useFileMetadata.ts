@@ -21,7 +21,7 @@ import { useContext } from "react";
 
 import { useEnvironmentScope } from "../state/session";
 import { projectEnvironment } from "../state/projects";
-import { useEnvironmentQuery } from "../state/query";
+import { useEnvironmentQueryData } from "../state/query";
 import { FileMetadataThreadContext } from "./FileMetadataThreadProvider";
 
 export function getFileMetadataQueryAtom(
@@ -70,9 +70,11 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  return useEnvironmentQuery(
+  // The data alone: a message can hold dozens of file links, and each one rendered three
+  // times per metadata refetch on the result's `timestamp` and `waiting` flag.
+  return useEnvironmentQueryData(
     environmentId && canRead
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
       : null,
-  ).data;
+  );
 }
