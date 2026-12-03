@@ -76,12 +76,12 @@ const stopTracks = (stream: MediaStream) =>
   Effect.sync(() => stream.getTracks().forEach((track) => track.stop()));
 
 /**
- * Opens the microphone while mounted, meters it, and records until the time runs out or `stop`
- * changes. Unmounting releases the microphone, which is how cancel works.
+ * Opens the microphone while mounted, meters it, and records until the time runs out or
+ * `stopping` turns on. Unmounting releases the microphone, which is how cancel works.
  */
 const RecordMicrophone = Mount.makeStream(
   "RecordMicrophone",
-  { args: { microphoneId: Schema.String, stop: Schema.Number } },
+  { args: { microphoneId: Schema.String, stopping: Schema.Boolean } },
   (_node: HTMLElement, { microphoneId }, changes) =>
     Stream.callback<CaptureEvent>((queue) =>
       Effect.gen(function* () {
@@ -168,7 +168,8 @@ const RecordMicrophone = Mount.makeStream(
         yield* Effect.forkScoped(measure.pipe(Effect.delay("100 millis"), Effect.forever));
         yield* Effect.forkScoped(stopRecorder.pipe(Effect.delay(`${LOOPBACK_SECONDS} seconds`)));
         yield* changes.pipe(
-          Stream.drop(1),
+          Stream.filter(({ stopping }) => stopping),
+          Stream.take(1),
           Stream.runForEach(() => stopRecorder),
         );
       }),
@@ -202,27 +203,36 @@ const Model = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   level: Schema.Number,
   elapsed: Schema.Number,
-  stop: Schema.Number,
+  /** The user asked to stop recording early. */
+  stopping: Schema.Boolean,
   recording: Schema.NullOr(Schema.Struct({ url: Schema.String, duration: Schema.Number })),
   playing: Schema.Boolean,
   position: Schema.Number,
   playbackFailed: Schema.Boolean,
-  playRequest: Schema.Number,
+  /** Whether the user wants the recording playing; the element follows it and reports back. */
+  wantsPlaying: Schema.Boolean,
 });
 
 /**
- * Plays or pauses the recording when `request` changes and reports what the element does. The
+ * Plays or pauses the recording to match `playing` and reports what the element does. The
  * recording's object URL lives as long as its element, so unmounting it revokes the URL.
  */
 const DrivePlayback = Mount.makeStream(
   "DrivePlayback",
-  { args: { url: Schema.String, request: Schema.Number } },
+  { args: { url: Schema.String, playing: Schema.Boolean } },
   (node: HTMLAudioElement, { url }, changes) =>
     Stream.merge(
       changes.pipe(
-        Stream.drop(1),
-        Stream.mapEffect(() => {
-          if (!node.paused) return Effect.sync(() => node.pause()).pipe(Effect.as(null));
+        Stream.map(({ playing }) => playing),
+        Stream.changes,
+        Stream.mapEffect((playing) => {
+          if (!playing) {
+            return Effect.sync(() => {
+              if (!node.paused) node.pause();
+              return null;
+            });
+          }
+          if (!node.paused) return Effect.succeed(null);
           if (node.ended) node.currentTime = 0;
           return Effect.tryPromise({ try: () => node.play(), catch: toMediaError }).pipe(
             Effect.match({
@@ -268,7 +278,14 @@ export const MicrophoneTest = Html.component({
   message: MicrophoneTestMessage,
   events: MicrophoneTestEvents,
   reads: { i18n: { owner: I18n, optional: true } },
-  restore: (model) => ({ ...model, phase: "idle" as const, recording: null, playing: false }),
+  restore: (model) => ({
+    ...model,
+    phase: "idle" as const,
+    recording: null,
+    playing: false,
+    wantsPlaying: false,
+    stopping: false,
+  }),
 }).make({
   init: ($) =>
     $.set({
@@ -276,12 +293,12 @@ export const MicrophoneTest = Html.component({
       error: null,
       level: 0,
       elapsed: 0,
-      stop: 0,
+      stopping: false,
       recording: null,
       playing: false,
       position: 0,
       playbackFailed: false,
-      playRequest: 0,
+      wantsPlaying: false,
     }),
   update: {
     PressedRecord: ($) =>
@@ -294,20 +311,30 @@ export const MicrophoneTest = Html.component({
         playing: false,
         position: 0,
         playbackFailed: false,
+        stopping: false,
+        wantsPlaying: false,
       }),
-    PressedStop: ($) => $.evolve({ stop: (stop) => stop + 1 }),
+    PressedStop: ($) => $.evolve({ stopping: true }),
     PressedCancel: ($) =>
-      $.evolve({ phase: "idle", error: null, level: 0, recording: null, playing: false }),
+      $.evolve({
+        phase: "idle",
+        error: null,
+        level: 0,
+        recording: null,
+        playing: false,
+        wantsPlaying: false,
+      }),
     StartedCapture: ($) =>
       $.evolve({ phase: "recording" }).emit(MicrophoneTestEvents.GrantedMicrophone()),
     MeasuredLevel: ($, { level, elapsed }) => $.evolve({ level, elapsed }),
     RecordedClip: ($, { url, duration }) =>
       $.evolve({ phase: "ready", level: 0, recording: { url, duration }, position: 0 }),
     FailedCapture: ($, { message }) => $.evolve({ phase: "idle", level: 0, error: message }),
-    PressedPlay: ($) => $.evolve({ playbackFailed: false, playRequest: (request) => request + 1 }),
-    ChangedPlayback: ($, { playing }) => $.evolve({ playing }),
+    PressedPlay: ($) => $.evolve({ playbackFailed: false, wantsPlaying: !$.model.playing }),
+    // The element pausing or ending by itself is what the user now has, so a press resumes it.
+    ChangedPlayback: ($, { playing }) => $.evolve({ playing, wantsPlaying: playing }),
     MovedPlayback: ($, { position }) => $.evolve({ position }),
-    FailedPlayback: ($) => $.evolve({ playing: false, playbackFailed: true }),
+    FailedPlayback: ($) => $.evolve({ playing: false, wantsPlaying: false, playbackFailed: true }),
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
@@ -334,7 +361,7 @@ export const MicrophoneTest = Html.component({
           .key("recorder")
           .attr("hidden", "")
           .onMount(
-            RecordMicrophone({ microphoneId: h.props.microphoneId, stop: model.stop }).pipe(
+            RecordMicrophone({ microphoneId: h.props.microphoneId, stopping: model.stopping }).pipe(
               Mount.map((event: CaptureEvent) =>
                 event._tag === "Started"
                   ? MicrophoneTestMessage.StartedCapture()
@@ -413,7 +440,7 @@ export const MicrophoneTest = Html.component({
                   .key(recording.url)
                   .attr("src", recording.url)
                   .attr("preload", "metadata")
-                  .onMount(DrivePlayback({ url: recording.url, request: model.playRequest })),
+                  .onMount(DrivePlayback({ url: recording.url, playing: model.wantsPlaying })),
                 Button(h, {
                   size: "icon-sm-round",
                   variant: "outline",

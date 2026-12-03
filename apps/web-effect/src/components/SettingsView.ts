@@ -282,8 +282,8 @@ class RestoreDeviceDefaults extends Command.Service<RestoreDeviceDefaults>()(
 const RevealSettingsTarget = Mount.makeStream(
   "RevealSettingsTarget",
   { args: { targetId: Schema.String } },
-  (node: HTMLElement, initial, changes) =>
-    Stream.concat(Stream.succeed(initial), changes).pipe(
+  (node: HTMLElement, _args, changes) =>
+    changes.pipe(
       Stream.map(({ targetId }) => targetId),
       Stream.changes,
       Stream.switchMap((targetId) =>
