@@ -196,7 +196,9 @@ it.effect.each([
   }),
 );
 
-it.effect("answers a port nothing listens on with 403, marked as about the port", () =>
+// The desktop's locality probe dials a free port on every connect, so this answer is routine.
+// 403 trips IDS signatures (GPL WEB_SERVER 403 Forbidden), and Cloudflare rewrites a 5xx.
+it.effect("answers a port nothing listens on with a non-403 4xx, marked as about the port", () =>
   Effect.gen(function* () {
     const closed = yield* Effect.promise(
       () =>
@@ -211,7 +213,10 @@ it.effect("answers a port nothing listens on with 403, marked as about the port"
     const tunnel = yield* serveTunnel();
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${closed}`);
     const response = yield* refusal(client);
-    expect(response).toEqual({ status: 403, portRefused: true });
+    expect(response.portRefused).toBe(true);
+    expect(response.status).not.toBe(403);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(response.status).toBeLessThan(500);
   }),
 );
 
