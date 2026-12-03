@@ -158,6 +158,12 @@ import {
   VcsCreateWorktreeInput,
   VcsCreateWorktreeResult,
   VcsInitInput,
+  VcsOriginInput,
+  VcsOriginResult,
+  VcsSetOriginInput,
+  VcsSetOriginResult,
+  VcsTestRemoteInput,
+  VcsTestRemoteResult,
   VcsListRefsInput,
   VcsListRefsResult,
   GitManagerServiceError,
@@ -578,6 +584,9 @@ export const WS_METHODS = {
   vcsCreateRef: "vcs.createRef",
   vcsSwitchRef: "vcs.switchRef",
   vcsInit: "vcs.init",
+  vcsOrigin: "vcs.origin",
+  vcsSetOrigin: "vcs.setOrigin",
+  vcsTestRemote: "vcs.testRemote",
 
   gitRunStackedAction: "git.runStackedAction",
   gitResolvePullRequest: "git.resolvePullRequest",
@@ -1981,6 +1990,24 @@ const WsVcsInitRpc = Rpc.make(WS_METHODS.vcsInit, {
   error: Schema.Union([VcsError, EnvironmentAuthorizationError]),
 });
 
+const WsVcsOriginRpc = Rpc.make(WS_METHODS.vcsOrigin, {
+  payload: VcsOriginInput,
+  success: VcsOriginResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsSetOriginRpc = Rpc.make(WS_METHODS.vcsSetOrigin, {
+  payload: VcsSetOriginInput,
+  success: VcsSetOriginResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
+const WsVcsTestRemoteRpc = Rpc.make(WS_METHODS.vcsTestRemote, {
+  payload: VcsTestRemoteInput,
+  success: VcsTestRemoteResult,
+  error: Schema.Union([GitCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsReviewGetBranchCommitsRpc = Rpc.make(WS_METHODS.reviewGetBranchCommits, {
   payload: ReviewBranchCommitsInput,
   success: ReviewBranchCommitsResult,
@@ -2803,6 +2830,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsVcsCreateRefRpc,
   WsVcsSwitchRefRpc,
   WsVcsInitRpc,
+  WsVcsOriginRpc,
+  WsVcsSetOriginRpc,
+  WsVcsTestRemoteRpc,
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,

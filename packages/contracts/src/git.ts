@@ -210,6 +210,59 @@ export const VcsInitInput = Schema.Struct({
 });
 export type VcsInitInput = typeof VcsInitInput.Type;
 
+export const VcsOriginInput = Schema.Struct({
+  cwd: TrimmedNonEmptyStringSchema,
+});
+export type VcsOriginInput = typeof VcsOriginInput.Type;
+
+export const VcsOriginResult = Schema.Struct({
+  /** The work tree `cwd` is in, or null outside a Git repository. */
+  repositoryRoot: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  /** `cwd` is the work tree itself, not a folder inside it. Only there is `origin` set. */
+  isRepositoryRoot: Schema.Boolean,
+  /** `origin` as configured, before any `insteadOf` rewrite, without a login an HTTP(S) address carries. */
+  url: Schema.NullOr(TrimmedNonEmptyStringSchema),
+});
+export type VcsOriginResult = typeof VcsOriginResult.Type;
+
+export const VcsSetOriginInput = Schema.Struct({
+  /** A folder that is a work tree's root, or in no repository yet: one is made there first. */
+  cwd: TrimmedNonEmptyStringSchema,
+  url: TrimmedNonEmptyStringSchema,
+});
+export type VcsSetOriginInput = typeof VcsSetOriginInput.Type;
+
+export const VcsSetOriginResult = Schema.Struct({
+  createdRepository: Schema.Boolean,
+});
+export type VcsSetOriginResult = typeof VcsSetOriginResult.Type;
+
+export const VcsTestRemoteInput = Schema.Struct({
+  /** Where Git runs, so the repository's own credential and URL settings apply. */
+  cwd: TrimmedNonEmptyStringSchema,
+  url: TrimmedNonEmptyStringSchema,
+});
+export type VcsTestRemoteInput = typeof VcsTestRemoteInput.Type;
+
+export const VcsRemoteTestFailure = Schema.Literals([
+  /** Not an address of a repository on a host, such as a local path. */
+  "invalid-address",
+  "authentication",
+  "host-key",
+  /** The host answered: no such repository, or none this machine may read. */
+  "not-found",
+  /** No answer: the host is unknown, offline or too slow. */
+  "unreachable",
+]);
+export type VcsRemoteTestFailure = typeof VcsRemoteTestFailure.Type;
+
+export const VcsTestRemoteResult = Schema.Struct({
+  failure: Schema.NullOr(VcsRemoteTestFailure),
+  /** The branch the remote's HEAD names. Null on failure and for an empty repository. */
+  defaultBranch: Schema.NullOr(TrimmedNonEmptyStringSchema),
+});
+export type VcsTestRemoteResult = typeof VcsTestRemoteResult.Type;
+
 const VcsStatusChangeRequest = Schema.Struct({
   number: PositiveInt,
   title: TrimmedNonEmptyStringSchema,

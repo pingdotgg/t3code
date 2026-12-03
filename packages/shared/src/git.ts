@@ -199,6 +199,16 @@ export function parseGitRemoteRepository(
 }
 
 /**
+ * Whether a value is the address of a repository on a host, as `origin` takes it. A local path,
+ * anything with whitespace, and anything Git could read as an option are refused.
+ */
+export function isHostedGitRemote(value: string): boolean {
+  if (value.length === 0 || value.startsWith("-") || /\s/.test(value)) return false;
+  const repository = parseGitRemoteRepository(value);
+  return repository !== null && !repository.host.startsWith("-");
+}
+
+/**
  * `host/path` for a remote that names a host, otherwise the remote itself, lower case. A host that
  * spells repositories differently over SSH or treats `.git` literally has its source control registry's
  * `repositoryKeyFromRemote` rewrite this, so persisted keys come from that, not from here.

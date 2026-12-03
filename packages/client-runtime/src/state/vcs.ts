@@ -19,6 +19,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
 } from "./runtime.ts";
@@ -408,6 +409,23 @@ export function createVcsEnvironmentAtoms<R, E>(
       scheduler: vcsCommandScheduler,
       concurrency: vcsCommandConcurrency,
       onSettled: invalidateRefs,
+    }),
+    /** Where a folder's `origin` points, read fresh each time a view asks. */
+    origin: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:vcs:origin",
+      tag: WS_METHODS.vcsOrigin,
+      staleTimeMs: 0,
+    }),
+    setOrigin: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:set-origin",
+      tag: WS_METHODS.vcsSetOrigin,
+      scheduler: vcsCommandScheduler,
+      concurrency: vcsCommandConcurrency,
+      onSettled: invalidateRefs,
+    }),
+    testRemote: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:vcs:test-remote",
+      tag: WS_METHODS.vcsTestRemote,
     }),
   };
 }
