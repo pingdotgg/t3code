@@ -830,6 +830,46 @@ describe("prepareTurnAttachments", () => {
     }),
   );
 
+  it.effect("checks the HTTP origin while a native upload makes no progress", () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      let started!: () => void;
+      const uploadStarted = new Promise<void>((resolve) => (started = resolve));
+      let finish = () => {};
+      let reportProgress: (event: { bytesSent: unknown; totalBytes: unknown }) => void = () => {};
+      mocks.upload.mockImplementation(
+        (
+          _uri: string,
+          _url: string,
+          options: { onProgress: (event: { bytesSent: unknown; totalBytes: unknown }) => void },
+        ) => {
+          reportProgress = options.onProgress;
+          started();
+          return new Promise((resolve) => {
+            finish = () => resolve({ status: 204, body: "", headers: {} });
+          });
+        },
+      );
+      const originChecks = () =>
+        mocks.runAtomCommand.mock.calls.filter((call) => call[1] === mocks.checkHttpOrigin).length;
+
+      const fiber = yield* prepare({ environmentId, attachments: [file] }).pipe(Effect.forkChild);
+      yield* Effect.promise(() => uploadStarted);
+      vi.advanceTimersByTime(9_999);
+      reportProgress({ bytesSent: BigInt(1), totalBytes: BigInt(4) });
+      vi.advanceTimersByTime(9_999);
+      expect(originChecks()).toBe(0);
+
+      vi.advanceTimersByTime(1);
+      expect(originChecks()).toBe(1);
+
+      finish();
+      yield* Fiber.join(fiber);
+      vi.advanceTimersByTime(20_000);
+      expect(originChecks()).toBe(1);
+    }).pipe(Effect.ensuring(Effect.sync(() => vi.useRealTimers()))),
+  );
+
   it.effect("keeps a previously persisted upload when a later attachment fails", () =>
     Effect.gen(function* () {
       const previouslyUploaded = {
