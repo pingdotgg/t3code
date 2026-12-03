@@ -441,3 +441,18 @@ it("retries an incorrect password and renders the encrypted PDF", async () => {
   await userEvent.keyboard("{Enter}");
   await expect.element(screen.getByText("Unlocked PDF")).toBeVisible();
 });
+
+it("keeps keyboard focus in the PDF region when retrying a failed load", async () => {
+  const url = URL.createObjectURL(new Blob(["not a real pdf\n"], { type: "application/pdf" }));
+  try {
+    await using screen = await render(<PdfViewer src={url} title="Broken PDF" />);
+    const retry = screen.getByRole("button", { name: "Try again", exact: true });
+    await expect.element(retry).toBeVisible();
+    (retry.element() as HTMLElement).focus();
+    await expect.element(retry).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("region", { name: "Broken PDF" })).toHaveFocus();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
