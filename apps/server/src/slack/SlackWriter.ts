@@ -1,9 +1,11 @@
-import { SlackChannelId, type SlackError, SlackTs, SlackUserId } from "@t3tools/contracts";
+import { SlackChannelId, SlackError, SlackTs, SlackUserId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+
+import * as ProcessRunner from "../processRunner.ts";
 
 import {
   decodeGatewayStderr,
@@ -63,6 +65,17 @@ const decodeUser = Schema.decodeUnknownResult(
   ]),
 );
 
+const failedAfterSpawn = Schema.is(
+  Schema.Union([
+    ProcessRunner.ProcessStdinError,
+    ProcessRunner.ProcessOutputLimitError,
+    ProcessRunner.ProcessReadError,
+  ]),
+);
+
+// Slack may already hold the message, so this must not read as a refusal.
+const unknownOutcome = (message: string) => new SlackError({ reason: "unavailable", message });
+
 type SlackWriteTool = (typeof SLACK_WRITE_TOOLS)[number];
 type WriteError = SlackError | SlackDraftExists;
 type MessageInput = { readonly channelId: string; readonly text: string };
@@ -100,7 +113,12 @@ const make = Effect.fn("SlackWriter.make")(function* (options: {
     args: object,
     decode: (body: unknown) => Result.Result<A, Schema.SchemaError>,
   ): Effect.fn.Return<A, WriteError> {
-    const { code, stdout, stderr } = yield* run(tool, args);
+    const leavesMessage = tool !== "slack_open_dm" && tool !== "slack_find_user";
+    const { code, stdout, stderr } = yield* run(tool, args).pipe(
+      Effect.mapError((error) =>
+        leavesMessage && failedAfterSpawn(error.cause) ? unknownOutcome(error.message) : error,
+      ),
+    );
     const message = `Slack CLI call to ${tool} failed (exit code ${code ?? "unavailable"}).`;
     const json = decodeJson(stdout);
     const body = Result.isSuccess(json) ? json.success : undefined;
@@ -119,7 +137,8 @@ const make = Effect.fn("SlackWriter.make")(function* (options: {
       const decoded = decode(stripGatewayFrames(body));
       if (Result.isSuccess(decoded)) return decoded.success;
     }
-    return yield* exitError(code, message);
+    const error = exitError(code, message);
+    return yield* leavesMessage && error.reason === "failed" ? unknownOutcome(message) : error;
   });
 
   const postMessage = Effect.fn("SlackWriter.postMessage")(function* (input: MessageInput) {

@@ -208,3 +208,23 @@ describe("SlackPeople.resolve", () => {
     }),
   );
 });
+
+describe("SlackPeople.resolve with a shared email local part", () => {
+  const staff = member("U0000000021", "Sam Rivera", { email: "sam@example.com" });
+  const contractor = member("U0000000022", "Sam Okafor", { email: "sam@contractor.example.com" });
+
+  it.effect.each([
+    ["staff first", staff, contractor],
+    ["contractor first", contractor, staff],
+  ] as const)("leaves the reviewer unresolved across pages, %s", ([, first, second]) =>
+    Effect.gen(function* () {
+      const { people } = yield* setup((args) =>
+        args.cursor === undefined
+          ? { members: [first], response_metadata: { next_cursor: "page-2" } }
+          : { members: [second] },
+      );
+
+      expect(yield* people.resolve({ gitlabUsername: "sam", name: "Sam Okafor" })).toBeNull();
+    }),
+  );
+});

@@ -103,8 +103,10 @@ const make = Effect.gen(function* () {
   }: Parameters<SlackPeople["Service"]["resolve"]>[0]) {
     const members = yield* directory;
     const username = normalize(gitlabUsername);
-    const emailMatch = members.find(({ emailLocalPart }) => emailLocalPart === username);
-    if (emailMatch) return emailMatch.person.slackUserId;
+    const emailMatches = members.filter(({ emailLocalPart }) => emailLocalPart === username);
+    if (emailMatches.length > 0) {
+      return emailMatches.length === 1 ? (emailMatches[0]?.person.slackUserId ?? null) : null;
+    }
 
     const realName = normalize(name);
     if (!realName) return null;

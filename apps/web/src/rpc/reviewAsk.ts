@@ -3,15 +3,33 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentRpcStreamValue } from "@t3tools/client-runtime/rpc";
 import { WS_METHODS } from "@t3tools/contracts";
+import * as Stream from "effect/Stream";
 
 import { connectionAtomRuntime } from "../connection/runtime";
+
+type ReviewAskRecord = EnvironmentRpcStreamValue<typeof WS_METHODS.reviewAskSubscribe>;
 
 export const reviewAskAtomFamily = createEnvironmentRpcSubscriptionAtomFamily(
   connectionAtomRuntime,
   {
     label: "environment-data:review-ask:thread",
     tag: WS_METHODS.reviewAskSubscribe,
+    // Each event is one merge request's record, and an atom keeps only the last value.
+    transform: (stream) =>
+      stream.pipe(
+        Stream.mapAccum(
+          (): ReadonlyMap<string, ReviewAskRecord> => new Map(),
+          (records, record) => {
+            const next: ReadonlyMap<string, ReviewAskRecord> = new Map(records).set(
+              record.prUrl,
+              record,
+            );
+            return [next, [next]] as const;
+          },
+        ),
+      ),
   },
 );
 

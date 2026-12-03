@@ -136,8 +136,10 @@ function setup({
   const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
   registry.set(settingsAtom, { ...DEFAULT_SERVER_SETTINGS, reviewAskEnabled: enabled });
 
-  const recordAtom = Atom.make<AsyncResult.AsyncResult<ReviewAskRecord>>(
-    record === null ? AsyncResult.initial(true) : AsyncResult.success(record),
+  const recordAtom = Atom.make<AsyncResult.AsyncResult<ReadonlyMap<string, ReviewAskRecord>>>(
+    record === null
+      ? AsyncResult.initial(true)
+      : AsyncResult.success(new Map([[record.prUrl, record]])),
   );
   stack.use(vi.spyOn(rpc, "reviewAskAtomFamily").mockReturnValue(recordAtom as never));
 
@@ -195,7 +197,13 @@ function setup({
     undismiss,
     stop,
     publish: (next: ReviewAskRecord) =>
-      act(() => registry.set(recordAtom, AsyncResult.success(next))),
+      act(() =>
+        registry.update(recordAtom, (current) =>
+          AsyncResult.success(
+            new Map(AsyncResult.getOrElse(current, () => undefined)).set(next.prUrl, next),
+          ),
+        ),
+      ),
     resolveSuggestions: (next: Suggestions) =>
       act(() => registry.set(suggestState, AsyncResult.success(next))),
     answerSearch: (query: string, result: AsyncResult.AsyncResult<unknown, FakeFailure>) =>
@@ -574,6 +582,25 @@ it("clears the ask on Stop watching and leaves Ask for review on both entry poin
   await screen.getByRole("button", { name: "Palette: Ask for review" }).click();
   await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Fielding/);
   await expect.element(screen.getByLabelText(/^Where\b/)).toMatchTextContent(/Slack thread/);
+});
+
+it("shows another client's Stop watching after this client's send, also after a reconnect", async () => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+  await sendButton(screen).click();
+  const sent: ReviewAskRecord = { ...emptyRecord, ask: askedBefore };
+  await env.settleSend(0, Effect.succeed(sent));
+  const waiting = screen.getByText(/^Waiting on Ada Fielding, asked/);
+  await expect.element(waiting).toBeVisible();
+
+  await env.publish({ ...sent });
+  await env.publish({ ...emptyRecord });
+  await expect.element(waiting).not.toBeInTheDocument();
+  await expect.element(screen.getByText(/^!42 passed its pipeline$/)).toBeVisible();
+
+  await env.publish({ ...emptyRecord });
+  await expect.element(waiting).not.toBeInTheDocument();
 });
 
 it("renders no bar, panel, row item or palette entry while review asks are off", async () => {

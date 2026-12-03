@@ -106,6 +106,13 @@ const slackFailure = (error: SlackError | SlackDraftExists) =>
     ? fail("draft-exists", "Slack already has a draft in this conversation.")
     : fail("slack", error.message, error);
 
+const escapeSlackText = (text: string) =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+
+// A GitLab username can be someone else on another host, and a Slack id belongs to one workspace.
+const mappingKey = (teamId: string | undefined, prUrl: string, gitlabUsername: string) =>
+  JSON.stringify([teamId, URL.canParse(prUrl) ? new URL(prUrl).host : prUrl, gitlabUsername]);
+
 const sameAsk = (record: ReviewAskRecord, input: ThreadInput) =>
   record.threadId === input.threadId && record.prUrl === input.prUrl;
 
@@ -131,11 +138,15 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  const workspaceId = slack.status.pipe(
+    Effect.map((status) => (status._tag === "not-connected" ? undefined : status.teamId)),
+  );
+
   const save = (
     input: ThreadInput,
     change: (record: ReviewAskRecord) => ReviewAskRecord,
     mapping?: {
-      readonly gitlabUsername: string;
+      readonly key: string;
       readonly slackUserId: Ask["reviewer"]["slackUserId"];
     },
   ) =>
@@ -155,7 +166,7 @@ export const make = Effect.gen(function* () {
             mappings:
               mapping === undefined
                 ? data.mappings
-                : { ...data.mappings, [mapping.gitlabUsername]: mapping.slackUserId },
+                : { ...data.mappings, [mapping.key]: mapping.slackUserId },
           },
         ] as const;
       })
@@ -168,13 +179,15 @@ export const make = Effect.gen(function* () {
       authorUsername: input.authorUsername,
     });
     const { mappings } = yield* store.read;
+    const teamId = yield* workspaceId;
     // The directory read is cached only when it succeeds, so one failure means every later
     // lookup in this call would fail the same way.
     let slackDown = false;
     const resolved = yield* Effect.forEach(found.people, (person) =>
       Effect.gen(function* () {
-        if (Object.hasOwn(mappings, person.gitlabUsername)) {
-          return { ...person, slackUserId: mappings[person.gitlabUsername] ?? null };
+        const key = mappingKey(teamId, input.prUrl, person.gitlabUsername);
+        if (Object.hasOwn(mappings, key)) {
+          return { ...person, slackUserId: mappings[key] ?? null };
         }
         if (slackDown) return { ...person, slackUserId: null };
         const slackUserId = yield* people.resolve(person).pipe(
@@ -221,6 +234,8 @@ export const make = Effect.gen(function* () {
     const { reviewer, where } = input;
     const mention = `<@${reviewer.slackUserId}>`;
     const text = input.message.includes(mention) ? input.message : `${mention} ${input.message}`;
+    // The message carries the merge request's title, so only the reviewer mention stays live markup.
+    const markup = text.split(mention).map(escapeSlackText).join(mention);
     const channelId =
       where.kind === "dm"
         ? (yield* writer.openDm({ userId: reviewer.slackUserId })).channelId
@@ -234,19 +249,21 @@ export const make = Effect.gen(function* () {
       askedHeadSha: input.headSha,
       askedAt: now,
     };
+    // Marking ready and opening the DM take time in which the setting can be turned off.
+    yield* requireEnabled;
     if (input.mode === "draft") {
       yield* writer.draftMessage({
         channelId,
-        text,
+        text: markup,
         ...(where.kind === "thread" ? { threadTs: where.threadTs } : {}),
       });
       return { ...base, state: "draft-saved", savedAt: now } satisfies Ask;
     }
     const posted =
       where.kind === "thread"
-        ? yield* writer.replyToThread({ channelId, threadTs: where.threadTs, text })
+        ? yield* writer.replyToThread({ channelId, threadTs: where.threadTs, text: markup })
         : // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Slack post, not a window message.
-          yield* writer.postMessage({ channelId, text });
+          yield* writer.postMessage({ channelId, text: markup });
     return {
       ...base,
       state: "waiting",
@@ -258,12 +275,18 @@ export const make = Effect.gen(function* () {
   const send = Effect.fn("ReviewAsk.send")(function* (input: SendInput) {
     yield* requireEnabled;
     if (input.markReadyFirst) yield* markReady(input);
-    const ask = yield* deliver(input).pipe(Effect.mapError(slackFailure));
+    const ask = yield* deliver(input).pipe(
+      Effect.mapError((error) => (error._tag === "ReviewAskError" ? error : slackFailure(error))),
+    );
     const { gitlabUsername, slackUserId } = input.reviewer;
+    const mapping =
+      gitlabUsername === undefined
+        ? undefined
+        : { key: mappingKey(yield* workspaceId, input.prUrl, gitlabUsername), slackUserId };
     const record = yield* save(
       input,
       (current) => ({ ...current, dismissed: false, ask }),
-      gitlabUsername === undefined ? undefined : { gitlabUsername, slackUserId },
+      mapping,
     );
     yield* Effect.logInfo("Review ask delivered.", {
       mode: input.mode,

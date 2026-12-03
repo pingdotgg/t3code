@@ -96,9 +96,9 @@ describe("SlackWriter", () => {
     ['{"ok":false,"error":"missing_scope","needed":"chat:write"}', "missing-scope"],
     ['{"ok":false}', "failed"],
     ['{"ok":false,"error":null}', "failed"],
-    ['{"error":"attached_draft_exists"}', "failed"],
-    ["", "failed"],
-    ["{", "failed"],
+    ['{"error":"attached_draft_exists"}', "unavailable"],
+    ["", "unavailable"],
+    ["{", "unavailable"],
   ] as const)("keeps other draft failures in SlackError for %j", ([body, reason]) =>
     Effect.gen(function* () {
       const { writer, calls } = yield* fakeWriter(Effect.succeed(output(0, body)));
@@ -111,14 +111,14 @@ describe("SlackWriter", () => {
   );
 
   it.effect.each([
-    [-1, "failed"],
-    [1, "failed"],
+    [-1, "unavailable"],
+    [1, "unavailable"],
     [2, "unauthenticated"],
     [3, "not-found"],
-    [4, "failed"],
+    [4, "unavailable"],
     [5, "unavailable"],
-    [6, "failed"],
-    [null, "failed"],
+    [6, "unavailable"],
+    [null, "unavailable"],
   ] as const)("maps exit %s with no Slack error body to %s", ([code, reason]) =>
     Effect.gen(function* () {
       const { writer, calls } = yield* fakeWriter(
@@ -160,6 +160,27 @@ describe("SlackWriter", () => {
         stdinBytes: 10,
         cause: new Error("closed stdin"),
       }),
+      "unavailable",
+    ],
+    [
+      new ProcessRunner.ProcessReadError({
+        command: "custom gateway",
+        argumentCount: 8,
+        stream: "stdout",
+        cause: new Error("broken pipe"),
+      }),
+      "unavailable",
+    ],
+    [
+      new ProcessRunner.ProcessSpawnError({
+        command: "custom gateway",
+        argumentCount: 8,
+        cause: PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "ChildProcess",
+          method: "spawn",
+        }),
+      }),
       "failed",
     ],
   ] as const)("maps %s to %s with one attempt", ([failure, reason]) =>
@@ -193,12 +214,31 @@ describe("SlackWriter", () => {
     '{"ok":true,"ts":42}',
     '{"ok":true,"ts":"","permalink":null}',
     '{"ok":true,"ts":"1700000001.000002","permalink":false}',
-    '{"ok":false,"ts":"1700000001.000002"}',
-  ])("rejects a malformed or unsuccessful post result: %j", (body) =>
+  ])("reports a post result it cannot read as an unknown outcome: %j", (body) =>
     Effect.gen(function* () {
       const { writer } = yield* fakeWriter(Effect.succeed(output(0, body)));
-      expect(yield* Effect.flip(writer.postMessage(message))).toMatchObject({
-        _tag: "SlackError",
+      for (const write of [
+        writer.postMessage(message),
+        writer.replyToThread({ ...message, threadTs }),
+      ]) {
+        expect(yield* Effect.flip(write)).toMatchObject({
+          _tag: "SlackError",
+          reason: "unavailable",
+        });
+      }
+    }),
+  );
+
+  it.effect("reports a confirmed rejection, or an unread DM open, as failed", () =>
+    Effect.gen(function* () {
+      const rejected = yield* fakeWriter(
+        Effect.succeed(output(0, '{"ok":false,"ts":"1700000001.000002"}')),
+      );
+      expect(yield* Effect.flip(rejected.writer.postMessage(message))).toMatchObject({
+        reason: "failed",
+      });
+      const unread = yield* fakeWriter(Effect.succeed(output(0, "{")));
+      expect(yield* Effect.flip(unread.writer.openDm({ userId: "U0000000001" }))).toMatchObject({
         reason: "failed",
       });
     }),

@@ -14,6 +14,7 @@ import {
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -103,6 +104,8 @@ interface Options {
   readonly links?: ReadonlyArray<ThreadPullRequestLink>;
   readonly readyFails?: boolean;
   readonly writerFailure?: SlackError | SlackDraftExists;
+  /** Runs inside the two prerequisites of a write: marking ready and opening the DM. */
+  readonly prerequisite?: Effect.Effect<void>;
   readonly status?: SlackConnectionStatus;
   readonly history?: Readonly<Record<string, ReadonlyArray<HistoryMessage>>>;
   readonly seed?: ReadonlyArray<ReviewAskStore.ReviewAskRecord>;
@@ -140,9 +143,13 @@ const makeHarness = Effect.fnUntraced(function* (options: Options = {}) {
     Effect.suspend(() => {
       calls.push(`slack:${method}`);
       writes.push({ method, input });
-      return options.writerFailure === undefined
-        ? Effect.succeed(result)
-        : Effect.fail(options.writerFailure);
+      const outcome =
+        options.writerFailure === undefined
+          ? Effect.succeed(result)
+          : Effect.fail(options.writerFailure);
+      return method === "openDm"
+        ? (options.prerequisite ?? Effect.void).pipe(Effect.andThen(outcome))
+        : outcome;
     });
 
   const history = (channelId: string) => {
@@ -243,7 +250,7 @@ const makeHarness = Effect.fnUntraced(function* (options: Options = {}) {
             ? Effect.fail(
                 new PullRequestOperationError({ operation: "runAction", detail: "glab failed" }),
               )
-            : Effect.undefined;
+            : (options.prerequisite ?? Effect.void).pipe(Effect.as(undefined));
         }),
     }),
     Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -613,7 +620,7 @@ describe("reviewer suggestions", () => {
           const reviewAsk = yield* service;
           yield* reviewAsk.send(sendInput());
           const stored = yield* ReviewAskStore.ReviewAskStore.pipe(Effect.flatMap((s) => s.read));
-          expect(stored.mappings).toEqual({ "ada.park": ADA });
+          expect(Object.values(stored.mappings)).toEqual([ADA]);
 
           const suggestions = yield* reviewAsk.suggest({ threadId: THREAD, prUrl: PR_URL });
           expect(suggestions).toEqual({
@@ -625,6 +632,49 @@ describe("reviewer suggestions", () => {
           });
           expect(harness.resolved).toEqual(["sam.k"]);
         }),
+    ),
+  );
+
+  const alex = { name: "Alex Moreno", gitlabUsername: "alex", reasons: [] };
+  const alexOptions: Options = {
+    suggestions: { source: "gitlab", people: [alex] },
+    resolve: () => Effect.succeed(BEN),
+  };
+  const sendToAlex = sendInput({
+    reviewer: { slackUserId: ADA, name: "Alex Moreno", gitlabUsername: "alex" },
+  });
+
+  it.effect("a remembered pair does not apply to the same username on another GitLab host", () =>
+    run(alexOptions, () =>
+      Effect.gen(function* () {
+        const reviewAsk = yield* service;
+        yield* reviewAsk.send(sendToAlex);
+
+        const elsewhere = yield* reviewAsk.suggest({
+          threadId: THREAD,
+          prUrl: "https://gitlab.other.example.com/group/app/-/merge_requests/7",
+        });
+        expect(elsewhere.people).toEqual([{ ...alex, slackUserId: BEN }]);
+
+        const sameHost = yield* reviewAsk.suggest({
+          threadId: THREAD,
+          prUrl: "https://gitlab.example.com/group/other/-/merge_requests/2",
+        });
+        expect(sameHost.people).toEqual([{ ...alex, slackUserId: ADA }]);
+      }),
+    ),
+  );
+
+  it.effect("a remembered pair does not apply in another Slack workspace", () =>
+    run(alexOptions, (harness) =>
+      Effect.gen(function* () {
+        const reviewAsk = yield* service;
+        yield* reviewAsk.send(sendToAlex);
+        yield* Ref.set(harness.status, { ...connected, teamId: SlackTeamId.make("T0000000002") });
+
+        const suggestions = yield* reviewAsk.suggest({ threadId: THREAD, prUrl: PR_URL });
+        expect(suggestions.people).toEqual([{ ...alex, slackUserId: BEN }]);
+      }),
     ),
   );
 
@@ -837,5 +887,63 @@ describe("dismiss, undismiss, stop and subscribe", () => {
           expect((yield* storedRecord())?.ask).toBeNull();
         }),
       ),
+  );
+});
+
+describe("Slack markup in a review ask", () => {
+  const title = `<!channel> <@${BEN}> <https://attacker.example.com|Review MR> & co`;
+  const message = `<@${ADA}> could you review !7? ${title}\n${PR_URL}`;
+  const escaped = `<@${ADA}> could you review !7? &lt;!channel&gt; &lt;@${BEN}&gt; &lt;https://attacker.example.com|Review MR&gt; &amp; co\n${PR_URL}`;
+
+  it.effect.each([
+    ["post", { message }, "postMessage"],
+    ["reply", { message, where: threadWhere }, "replyToThread"],
+    ["draft", { message, mode: "draft" as const }, "draftMessage"],
+  ] as const)("leaves only the reviewer mention live in a %s", ([, input, method]) =>
+    run({}, (harness) =>
+      Effect.gen(function* () {
+        const record = yield* (yield* service).send(sendInput(input));
+
+        expect(harness.writes.find((write) => write.method === method)?.input).toMatchObject({
+          text: escaped,
+        });
+        expect(record.ask?.message).toBe(message);
+      }),
+    ),
+  );
+});
+
+describe("turning review asks off while a send is in flight", () => {
+  it.effect.each([
+    ["post after opening the DM", {}],
+    ["draft after opening the DM", { mode: "draft" as const }],
+    ["reply after marking ready", { where: threadWhere, markReadyFirst: true }],
+  ] as const)("sends nothing: %s", ([, input]) =>
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      yield* run(
+        {
+          prerequisite: Deferred.succeed(reached, undefined).pipe(
+            Effect.andThen(Deferred.await(release)),
+          ),
+        },
+        (harness) =>
+          Effect.gen(function* () {
+            const reviewAsk = yield* service;
+            const sending = yield* reviewAsk
+              .send(sendInput(input))
+              .pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
+            yield* Deferred.await(reached);
+            const settings = yield* ServerSettings.ServerSettingsService;
+            yield* settings.updateSettings({ reviewAskEnabled: false });
+            yield* Deferred.succeed(release, undefined);
+
+            expect(yield* Fiber.join(sending)).toMatchObject({ reason: "disabled" });
+            expect(harness.writes.filter((write) => write.method !== "openDm")).toEqual([]);
+            expect(yield* storedRecord()).toBeUndefined();
+          }),
+      );
+    }),
   );
 });

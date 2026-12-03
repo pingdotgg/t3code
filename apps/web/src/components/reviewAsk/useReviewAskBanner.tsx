@@ -28,8 +28,11 @@ export type ReviewerSuggestions = EnvironmentRpcSuccess<typeof WS_METHODS.review
 interface ReviewAskUi {
   readonly editing: boolean;
   readonly prefill: ReviewAskPrefill | null;
-  /** The record a send returned, shown until the subscription catches up with it. */
-  readonly sent: ReviewAskRecord | null;
+  /** The record a send returned, shown only while the subscription still holds `replaces`. */
+  readonly sent: {
+    readonly record: ReviewAskRecord;
+    readonly replaces: ReviewAskRecord | undefined;
+  } | null;
 }
 
 const IDLE: ReviewAskUi = { editing: false, prefill: null, sent: null };
@@ -39,16 +42,9 @@ const reviewAskUiAtom = Atom.family((_key: string) =>
   Atom.make<ReviewAskUi>(IDLE).pipe(Atom.keepAlive),
 );
 
-const NO_RECORD = Atom.make(AsyncResult.initial<ReviewAskRecord, never>(false));
-
-function freshestRecord(
-  subscribed: ReviewAskRecord | undefined,
-  sent: ReviewAskRecord | null,
-): ReviewAskRecord | undefined {
-  if (sent?.ask == null) return subscribed;
-  const caughtUp = subscribed?.ask != null && subscribed.ask.askedAt >= sent.ask.askedAt;
-  return caughtUp ? subscribed : sent;
-}
+const NO_RECORDS = Atom.make(
+  AsyncResult.initial<ReadonlyMap<string, ReviewAskRecord>, never>(false),
+);
 
 export function pullRequestRefLabel(link: Pick<ThreadPullRequestLink, "url" | "number">): string {
   return `${link.url.includes("/-/merge_requests/") ? "!" : "#"}${link.number}`;
@@ -93,16 +89,17 @@ export function useReviewAsk(
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId },
         })
-      : NO_RECORD,
+      : NO_RECORDS,
   );
   const [ui, setUi] = useAtom(
     reviewAskUiAtom(JSON.stringify([threadRef?.environmentId, threadRef?.threadId])),
   );
-  const subscribed = AsyncResult.getOrElse(recordResult, () => undefined);
-  const record = freshestRecord(
-    link !== undefined && subscribed?.prUrl === link.url ? subscribed : undefined,
-    link !== undefined && ui.sent?.prUrl === link.url ? ui.sent : null,
-  );
+  const records = AsyncResult.getOrElse(recordResult, () => undefined);
+  const subscribed = link === undefined ? undefined : records?.get(link.url);
+  const record =
+    ui.sent !== null && ui.sent.record.prUrl === link?.url && ui.sent.replaces === subscribed
+      ? ui.sent.record
+      : subscribed;
   const view: ReviewAskView = deriveReviewAskView({
     enabled: live,
     link,
@@ -138,7 +135,8 @@ export function useReviewAsk(
     entryAvailable: live && view.kind !== "editing",
     openEditor,
     closeEditor: () => setUi({ ...ui, editing: false }),
-    settle: (sent: ReviewAskRecord) => setUi({ editing: false, prefill: ui.prefill, sent }),
+    settle: (sent: ReviewAskRecord) =>
+      setUi({ editing: false, prefill: ui.prefill, sent: { record: sent, replaces: subscribed } }),
     forget: (prefill: ReviewAskPrefill | null) => setUi({ editing: false, prefill, sent: null }),
   };
 }

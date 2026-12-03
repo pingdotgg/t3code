@@ -24,7 +24,7 @@ export type ReviewAskError = InstanceType<typeof ReviewAskError>;
 
 export interface ReviewAskData {
   readonly records: ReadonlyArray<ReviewAskRecord>;
-  /** GitLab username to the Slack user the owner last sent an ask to. */
+  /** Slack workspace, GitLab host and username to the Slack user last sent an ask. */
   readonly mappings: Readonly<Record<string, SlackUserId>>;
 }
 
