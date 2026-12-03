@@ -930,6 +930,7 @@ function splitMarkdownBlocks(
     heldCut = 0;
   };
 
+  // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
   const isBodyLine = mayHaveFootnotes ? new Uint8Array(sourceLines.length) : null;
 
   let flowStart = 0;
