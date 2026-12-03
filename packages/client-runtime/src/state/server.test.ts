@@ -1592,6 +1592,8 @@ describe("launcher update resume", () => {
     readonly accepting: Stream.Stream<ServerLifecycleStreamEvent>;
     readonly resumed: Stream.Stream<ServerLifecycleStreamEvent>;
     readonly reconnectAfterBaseline?: boolean;
+    /** False when no screen reads the update state, as on mobile after leaving the environment. */
+    readonly mountState?: boolean;
   }) {
     const started = yield* Deferred.make<void>();
     const resumeSubscribed = yield* Deferred.make<void>();
@@ -1685,7 +1687,7 @@ describe("launcher update resume", () => {
       Effect.sync(() => registry.dispose()),
     );
     const updateStateAtom = serverUpdateStateAtom(TARGET.environmentId);
-    yield* AtomRegistry.mount(registry, updateStateAtom);
+    if (host.mountState !== false) yield* AtomRegistry.mount(registry, updateStateAtom);
 
     yield* Effect.promise((signal) =>
       runAtomCommand(
@@ -1710,6 +1712,24 @@ describe("launcher update resume", () => {
     targetVersion: "0.0.31",
     message: "The service launcher resumed without committing the requested server version.",
   };
+
+  it.effect("keeps a running update visible to a screen opened after the update started", () =>
+    Effect.gen(function* () {
+      const update = yield* launchUpdate({
+        accepting: Stream.make(ACCEPTING),
+        resumed: Stream.never,
+        mountState: false,
+      });
+      yield* update.resumeSubscribed;
+
+      expect(update.state()).toMatchObject({
+        status: "running",
+        stage: "resuming",
+        fromVersion: "0.0.30",
+        targetVersion: "0.0.31",
+      });
+    }),
+  );
 
   it.effect("fails promptly when a server the launcher did not start comes back", () =>
     Effect.gen(function* () {
