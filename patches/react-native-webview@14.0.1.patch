@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
-index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247e8ef8550 100644
+index 80c68034b193a47bedb56ca527352de9548e8ac6..b52cde1ec982529b8bbfd5f00642b0e486337b77 100644
 --- a/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 +++ b/android/src/main/java/com/reactnativecommunity/webview/RNCWebView.java
 @@ -9,6 +9,7 @@ import android.view.Menu;
@@ -69,3 +69,171 @@ index 80c68034b193a47bedb56ca527352de9548e8ac6..1fac4b40c9f376a4f6d6b7fa60e4d247
      @Override
      protected void onSizeChanged(int w, int h, int ow, int oh) {
          super.onSizeChanged(w, h, ow, oh);
+diff --git a/apple/RNCWebViewImpl.m b/apple/RNCWebViewImpl.m
+index 38904266dc37b006274104f4680778ffbfece369..f657ca89e49296a5e6242d8b13df57031088091e 100644
+--- a/apple/RNCWebViewImpl.m
++++ b/apple/RNCWebViewImpl.m
+@@ -114,6 +114,153 @@ NSString *const CUSTOM_SELECTOR = @"_CUSTOM_SELECTOR_";
+ #endif // TARGET_OS_OSX
+ @end
+ 
++#if TARGET_OS_IOS
++#import <UIKit/UIGestureRecognizerSubclass.h>
++
++// CSS touch-action only restricts WKWebView's own scroll view; WebKit does not
++// defer pans installed above the web view (a parent scroll view, swipe-back).
++// This recognizer makes those pans wait until the touched element's
++// touch-action is known, then keeps the drag when the page claims its axis.
++@interface RNCTouchActionGestureRecognizer : UIGestureRecognizer <UIGestureRecognizerDelegate>
++- (instancetype)initWithWebView:(WKWebView *)webView;
++@end
++
++@implementation RNCTouchActionGestureRecognizer {
++  __weak WKWebView *_webView;
++  UITouch *_touch;
++  CGPoint _start;
++  CGPoint _last;
++  NSUInteger _generation;
++  BOOL _known;
++  // Bit 1: the page keeps horizontal drags. Bit 2: vertical drags.
++  NSInteger _pageAxes;
++}
++
++static NSString *const TouchActionScript =
++  @"var e=document.elementFromPoint(x-window.scrollX,y-window.scrollY),h=1,v=1;"
++  @"for(;e;e=e.parentElement){var t=getComputedStyle(e).touchAction;"
++  @"if(t==='none'){h=0;v=0;break;}"
++  @"if(t!=='auto'&&t!=='manipulation'){if(!/pan-(x|left|right)/.test(t))h=0;if(!/pan-(y|up|down)/.test(t))v=0;}}"
++  @"return (h?0:1)|(v?0:2);";
++
++- (instancetype)initWithWebView:(WKWebView *)webView
++{
++  if (self = [super initWithTarget:nil action:nil]) {
++    _webView = webView;
++    self.delegate = self;
++    self.cancelsTouchesInView = NO;
++    self.delaysTouchesEnded = NO;
++  }
++  return self;
++}
++
++- (void)reset
++{
++  [super reset];
++  _generation += 1;
++  _touch = nil;
++  _known = NO;
++  _pageAxes = 0;
++}
++
++- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
++{
++  [super touchesBegan:touches withEvent:event];
++  WKWebView *webView = _webView;
++  if (_touch != nil || webView == nil) return;
++  _touch = touches.anyObject;
++  _start = [_touch locationInView:self.view];
++  _last = _start;
++  UIScrollView *scrollView = webView.scrollView;
++  CGPoint point = [_touch locationInView:scrollView];
++  CGFloat zoom = scrollView.zoomScale > 0 ? scrollView.zoomScale : 1;
++  NSUInteger generation = _generation;
++  __weak RNCTouchActionGestureRecognizer *weakSelf = self;
++  [webView callAsyncJavaScript:TouchActionScript
++                     arguments:@{@"x": @(point.x / zoom), @"y": @(point.y / zoom)}
++                       inFrame:nil
++                inContentWorld:WKContentWorld.defaultClientWorld
++             completionHandler:^(id result, NSError *error) {
++    RNCTouchActionGestureRecognizer *strongSelf = weakSelf;
++    if (strongSelf == nil || strongSelf->_generation != generation) return;
++    strongSelf->_known = YES;
++    strongSelf->_pageAxes = [result isKindOfClass:NSNumber.class] ? [result integerValue] : 0;
++    [strongSelf decide];
++  }];
++}
++
++- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
++{
++  [super touchesMoved:touches withEvent:event];
++  if (![touches containsObject:_touch]) return;
++  _last = [_touch locationInView:self.view];
++  if (self.state == UIGestureRecognizerStatePossible) {
++    [self decide];
++  } else if (self.state == UIGestureRecognizerStateBegan || self.state == UIGestureRecognizerStateChanged) {
++    self.state = UIGestureRecognizerStateChanged;
++  }
++}
++
++- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
++{
++  [super touchesEnded:touches withEvent:event];
++  if ([touches containsObject:_touch]) [self finish:UIGestureRecognizerStateEnded];
++}
++
++- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event
++{
++  [super touchesCancelled:touches withEvent:event];
++  if ([touches containsObject:_touch]) [self finish:UIGestureRecognizerStateCancelled];
++}
++
++- (void)finish:(UIGestureRecognizerState)state
++{
++  if (self.state == UIGestureRecognizerStatePossible) {
++    self.state = UIGestureRecognizerStateFailed;
++  } else if (self.state == UIGestureRecognizerStateBegan || self.state == UIGestureRecognizerStateChanged) {
++    self.state = state;
++  }
++}
++
++- (void)decide
++{
++  if (self.state != UIGestureRecognizerStatePossible || !_known) return;
++  if (_pageAxes == 0) {
++    self.state = UIGestureRecognizerStateFailed;
++    return;
++  }
++  CGFloat dx = fabs(_last.x - _start.x);
++  CGFloat dy = fabs(_last.y - _start.y);
++  if (MAX(dx, dy) < 10) return;
++  BOOL horizontal = dx > dy;
++  self.state = (_pageAxes & (horizontal ? 1 : 2)) ? UIGestureRecognizerStateBegan : UIGestureRecognizerStateFailed;
++}
++
++- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other
++{
++  return YES;
++}
++
++- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other
++{
++  WKWebView *webView = _webView;
++  if (webView == nil || [other.view isDescendantOfView:webView]) return NO;
++  if ([other isKindOfClass:UIPanGestureRecognizer.class]) return YES;
++  for (UIResponder *responder = webView; responder != nil; responder = responder.nextResponder) {
++    if (![responder isKindOfClass:UINavigationController.class]) continue;
++    UINavigationController *navigation = (UINavigationController *)responder;
++    if (other == navigation.interactivePopGestureRecognizer) return YES;
++#if defined(__IPHONE_OS_VERSION_MAX_ALLOWED) && __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
++    if (@available(iOS 26.0, *)) {
++      if (other == navigation.interactiveContentPopGestureRecognizer) return YES;
++    }
++#endif
++  }
++  return NO;
++}
++@end
++#endif // TARGET_OS_IOS
++
+ @interface RNCWebViewImpl () <WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, WKHTTPCookieStoreObserver,
+ #if !TARGET_OS_OSX
+ UIScrollViewDelegate,
+@@ -585,6 +732,9 @@ RCTAutoInsetsProtocol>
+       _webView.inspectable = _webviewDebuggingEnabled;
+ #endif
+ 
++#if TARGET_OS_IOS
++    [_webView addGestureRecognizer:[[RNCTouchActionGestureRecognizer alloc] initWithWebView:_webView]];
++#endif // TARGET_OS_IOS
+     [self addSubview:_webView];
+     [self setHideKeyboardAccessoryView: _savedHideKeyboardAccessoryView];
+     [self setKeyboardDisplayRequiresUserAction: _savedKeyboardDisplayRequiresUserAction];
