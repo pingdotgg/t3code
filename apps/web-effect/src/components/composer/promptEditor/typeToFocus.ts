@@ -40,6 +40,24 @@ export const FLOATING_LAYER = [
   ].map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`),
   '[data-context-menu="true"]',
 ].join(",");
+
+/**
+ * The first element matching `selector` outside a `hidden` subtree: recent threads stay mounted
+ * hidden, and a menu or launcher left in one must not act for the thread on screen.
+ */
+export const queryOnScreen = (
+  selector: string,
+  document: Document | undefined = globalThis.document,
+): Element | null => {
+  for (const element of document?.querySelectorAll(selector) ?? []) {
+    if (element.closest("[hidden]") === null) return element;
+  }
+  return null;
+};
+
+/** An open menu, popup or dialog on screen. */
+export const openFloatingLayer = (document?: Document) => queryOnScreen(FLOATING_LAYER, document);
+
 const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "rightPanel.close",
   "rightPanel.toggle",
@@ -48,7 +66,7 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
 
 /** apps/web's useChatShortcuts: these keys pass through while a menu or dialog is open. */
 export const isShortcutBlockedByOpenLayer = (command: string) =>
-  LAYER_BLOCKED_COMMANDS.has(command) && document.querySelector(FLOATING_LAYER) !== null;
+  LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer() !== null;
 
 /** The part of a key press type-to-focus reads: the document listener's payload. */
 export interface TypedKey {
@@ -88,10 +106,9 @@ export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | nu
   }
   // Tests run without a document.
   const document: Document | undefined = focused?.ownerDocument ?? globalThis.document;
-  if (document?.querySelector(FLOATING_LAYER)) return false;
+  if (openFloatingLayer(document) !== null) return false;
   // The right-panel launcher takes its own letters.
-  const launcherKeys = document
-    ?.querySelector("[data-surface-launcher-keys]")
+  const launcherKeys = queryOnScreen("[data-surface-launcher-keys]", document)
     ?.getAttribute("data-surface-launcher-keys")
     ?.toLowerCase();
   if (launcherKeys?.includes(shortcutKey(press))) return false;

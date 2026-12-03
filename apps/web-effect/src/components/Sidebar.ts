@@ -35,7 +35,7 @@ import {
   SIDEBAR_SHORTCUT_COMMANDS,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
+import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
@@ -912,7 +912,7 @@ export const SidebarNoDeps = SidebarDef.make({
             if (command !== null && THREAD_TRAVERSAL_COMMANDS.has(command)) return undefined;
             if (
               (command === "thread.settle" || command === "thread.pin") &&
-              document.querySelector(FLOATING_LAYER) !== null
+              openFloatingLayer() !== null
             ) {
               return undefined;
             }

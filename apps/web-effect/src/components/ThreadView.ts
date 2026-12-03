@@ -131,7 +131,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
+import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 
 export { ThreadViewMessage };
 
@@ -1534,7 +1534,7 @@ const ThreadViewBase = Html.component({
               // Bindable through the user's keymap, as in apps/web; neither has a default key.
               case "thread.stop": {
                 // apps/web: an Escape binding first closes an open dialog or menu.
-                if (press.key === "Escape" && document.querySelector(FLOATING_LAYER) !== null) {
+                if (press.key === "Escape" && openFloatingLayer() !== null) {
                   return undefined;
                 }
                 const detail = snapshot?.detail ?? null;
@@ -1543,7 +1543,7 @@ const ThreadViewBase = Html.component({
                   : undefined;
               }
               case "thread.regenerateTitle":
-                return document.querySelector(FLOATING_LAYER) !== null
+                return openFloatingLayer() !== null
                   ? undefined
                   : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
               default:
