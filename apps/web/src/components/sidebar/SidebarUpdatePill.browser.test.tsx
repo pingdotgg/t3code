@@ -3,9 +3,12 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { act, render, stubGlobal } from "../../../test/render";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
+
+vi.mock("../../hooks/useNowMinute", { spy: true });
 
 const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
@@ -143,20 +146,28 @@ describe("SidebarUpdatePill release notes", () => {
 
   it("names the app update and its age while other machines have updates", async () => {
     using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T22:30:00Z"));
-    setup(
-      {
-        ...nightlyUpdate([{ ...RELEASE_NOTES[0]!, releasedAt: "2026-12-01T17:25:38.754Z" }]),
-        status: "downloaded",
-        downloadedVersion: "0.0.50-nightly.2",
-      },
-      { hasUpdates: true },
-    );
-    await using _screen = await render(<SidebarUpdatePill />);
-    await userEvent.tab();
+    // The redesign reads release ages off the shared minute clock.
+    vi.mocked(useNowMinute).mockReturnValue("2026-12-01T22:30");
+    try {
+      setup(
+        {
+          ...nightlyUpdate([{ ...RELEASE_NOTES[0]!, releasedAt: "2026-12-01T17:25:38.754Z" }]),
+          status: "downloaded",
+          downloadedVersion: "0.0.50-nightly.2",
+        },
+        { hasUpdates: true },
+      );
+      await using _screen = await render(<SidebarUpdatePill />);
+      await userEvent.tab();
 
-    await expect.element(page.getByText("Update ready to install")).toBeVisible();
-    await expect.element(page.getByText("0.0.50-nightly.2 · 5h ago")).toBeVisible();
-    expect(releaseNotes()?.textContent).not.toContain("Update everything");
+      await expect.element(page.getByText("Update ready to install")).toBeVisible();
+      // The redesign stacks the version over its age.
+      await expect.element(page.getByText("0.0.50-nightly.2", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("5h ago", { exact: true })).toBeVisible();
+      expect(releaseNotes()?.textContent).not.toContain("Update everything");
+    } finally {
+      vi.mocked(useNowMinute).mockReset();
+    }
   });
 });
 

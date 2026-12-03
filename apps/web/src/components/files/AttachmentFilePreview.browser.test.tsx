@@ -1168,9 +1168,8 @@ describe("large text preview recovery", () => {
       await act(() => vi.advanceTimersByTimeAsync(1_000));
       // The stalled request must release its connection once the worker takes over.
       expect(stalledSignals[0]!.aborted).toBe(true);
-      await vi.waitFor(() =>
-        expect(screen.container.textContent).toContain("5,000 rows · 2 columns"),
-      );
+      // The redesigned status line shows the row count; columns sit in its tooltip.
+      await vi.waitFor(() => expect(screen.container.textContent).toContain("5,000 rows"));
     } finally {
       URL.revokeObjectURL(src);
     }
