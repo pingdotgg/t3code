@@ -38,6 +38,7 @@ import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { AppMessage } from "./appSchema.ts";
 import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
+import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
@@ -573,6 +574,7 @@ export function AppView(
         ? T3ConnectGlobalDialogs(h, { key: "t3-connect-dialogs", props: {} })
         : null,
       ConnectDeviceNotices(h, { key: "connect-device-notices" }),
+      AppearanceShortcut(h, { props: { keybindings: model.keybindings } }),
 
       ConfirmationsRelay(h, {}),
       ImageLightboxRelay(h, {}),

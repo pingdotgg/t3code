@@ -277,7 +277,6 @@ export const APP_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set<string>([
   "navigation.back",
   "navigation.forward",
   "theme.select",
-  "appearance.cycle",
   "chat.find",
   "filePicker.toggle",
   "projectSearch.toggle",

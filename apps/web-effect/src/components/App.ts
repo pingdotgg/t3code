@@ -56,7 +56,6 @@ import {
   RunThreadAction,
   SidebarOpenPreference,
   TerminalStore,
-  CycleAppearance,
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
@@ -933,8 +932,6 @@ export const AppNoDeps = Html.component({
               commandPaletteMode: "change-theme",
               commandPaletteQuery: null,
             });
-          case "appearance.cycle":
-            return $.run(CycleAppearance.make({}));
           case "themeEditor.toggle":
             return $.evolve({
               ...ask($.model, PageAsk.JumpToSetting({ targetId: "theme-editor" })),
@@ -1282,7 +1279,7 @@ export const AppNoDeps = Html.component({
     Component.provide(CreateThread.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide(ForkThread.layer),
-    Component.provide(Layer.mergeAll(UpdateTheme.layer, CycleAppearance.layer)),
+    Component.provide(UpdateTheme.layer),
     Component.provide(LaunchCheckoutThread.layer),
     Component.provide(BackInSession.layer),
     // App-wide, so leaving the page doesn't cancel a slow list read; nothing fetches until a
