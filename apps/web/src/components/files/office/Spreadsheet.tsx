@@ -84,7 +84,9 @@ export default function Spreadsheet(props: {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
-        if (resume && resume.sheet !== value.layout.info.activeSheet) {
+        if (resume?.sheet === value.layout.info.activeSheet)
+          opened = { ...opened, target: resume.target };
+        else if (resume) {
           const layout = await engine
             .call("show", { sheet: resume.sheet }, { signal: controller.signal })
             .catch(() => undefined);
