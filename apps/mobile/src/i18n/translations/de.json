@@ -12859,5 +12859,11 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "e20c080e1e45a3f1": "Ausgaben",
+  "e905ab928b6dcf73": [
+    "Ausgaben in diesem Abrechnungszeitraum im Verhältnis zu deinem ",
+    ["provider"],
+    "-Ausgabenlimit."
+  ]
 }
