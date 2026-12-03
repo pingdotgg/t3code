@@ -70,6 +70,7 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffe
   [msg("Prompt font"), ["fontFamilyComposer", "fontSizePrompt"]],
   [msg("Code font"), ["fontFamilyCode", "fontSizeCode"]],
   [msg("Terminal font"), ["fontFamilyTerminal", "fontSizeTerminal"]],
+  [msg("Font smoothing"), ["fontSmoothing"]],
   [msg("Sidebar thread rows"), ["sidebarRowLayout"], sidebarRowsDiffer],
   [
     msg("Thread details"),

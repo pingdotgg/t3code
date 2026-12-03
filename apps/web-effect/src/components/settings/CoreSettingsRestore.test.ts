@@ -13,17 +13,19 @@ const labels = (sources: Partial<Parameters<typeof changedDeviceSettingLabels>[0
   });
 
 describe("Restore device defaults", () => {
-  it("lists and resets sidebar thread rows and thread details", () => {
+  it("lists and resets font smoothing, sidebar thread rows and thread details", () => {
     const client = {
       ...DEFAULT_CLIENT_SETTINGS,
+      fontSmoothing: !DEFAULT_CLIENT_SETTINGS.fontSmoothing,
       sidebarRowLayout: { hidden: ["status"] },
       threadDetailsOrder: ["git", "environment"],
     };
     assert.includeMembers(
       [...labels({ client })],
-      [msg("Sidebar thread rows"), msg("Thread details")],
+      [msg("Font smoothing"), msg("Sidebar thread rows"), msg("Thread details")],
     );
     assert.deepInclude(deviceDefaultsPatches().client, {
+      fontSmoothing: DEFAULT_CLIENT_SETTINGS.fontSmoothing,
       sidebarRowLayout: {},
       threadDetailsItems: {},
       threadDetailsOrder: [],
