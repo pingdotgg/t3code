@@ -104,6 +104,15 @@ describe("composer attachment files", () => {
     ]);
   });
 
+  it.each(["notes.constructor", "notes.__proto__"])(
+    "keeps %s with no MIME type on the file path",
+    (name) => {
+      const file = new File(["plain text"], name, { type: "" });
+      expect(classifyComposerAttachmentFile(file)).toBe("file");
+      expect(normalizeComposerImageFileMimeType(file)).toBe(file);
+    },
+  );
+
   it("preserves text paste when an application adds a synthetic generic file", () => {
     const file = new File(["clipboard"], "clipboard.rtf", { type: "application/rtf" });
 
@@ -115,11 +124,32 @@ describe("composer attachment files", () => {
     ).toBe(false);
   });
 
+  it("attaches a pasted PDF when its filename is the only text", () => {
+    const file = new File(["%PDF-1.4"], "report.pdf", { type: "application/pdf" });
+    const input = { files: [file], plainText: file.name };
+
+    expect(shouldHandleComposerAttachmentPaste(input)).toBe(true);
+    expect(shouldHandleComposerAttachmentPaste({ ...input, bypassAutoAttachment: true })).toBe(
+      false,
+    );
+    expect(shouldHandleComposerAttachmentPaste({ ...input, plainText: "\r\n" })).toBe(false);
+  });
+
   it("claims SVG pastes even when text is present", () => {
     const image = new File(["svg"], "diagram.svg", { type: "image/svg+xml" });
     expect(
       shouldHandleComposerAttachmentPaste({ files: [image], plainText: "Image caption" }),
     ).toBe(true);
+  });
+
+  it("attaches images with only blank clipboard lines unless pasting as text", () => {
+    const image = new File(["png"], "image.png", { type: "image/png" });
+    const input = { files: [image], plainText: "\r\n\n" };
+
+    expect(shouldHandleComposerAttachmentPaste(input)).toBe(true);
+    expect(shouldHandleComposerAttachmentPaste({ ...input, bypassAutoAttachment: true })).toBe(
+      false,
+    );
   });
 
   it("leaves a Word image-and-text clipboard to the text path, with or without Paste as Text", () => {
