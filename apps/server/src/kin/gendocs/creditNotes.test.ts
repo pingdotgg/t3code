@@ -7,10 +7,10 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as TestClock from "effect/testing/TestClock";
 
 import { ServerConfig } from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import * as KinRecords from "../work/KinRecords.ts";
@@ -32,11 +32,11 @@ const layer = KinRecords.layer.pipe(
   Layer.provideMerge(ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: true }))),
   Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "kin-credit-notes-" })),
   Layer.provideMerge(NodeServices.layer),
+  withFixtureClock(now),
 );
 
 it.effect("issues and voids a credit note without changing cash received or tax withheld", () =>
   Effect.gen(function* () {
-    yield* TestClock.setTime(now);
     const sql = yield* SqlClient.SqlClient;
     const records = yield* KinRecords.KinRecords;
     yield* sql`INSERT INTO kin_orgs VALUES (${orgId}, 'Ambermill', '2026-11-12T06:00:00Z')`;

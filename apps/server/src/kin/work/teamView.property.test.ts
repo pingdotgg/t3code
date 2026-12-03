@@ -35,6 +35,7 @@ import * as Tracer from "effect/Tracer";
 import { ServerConfig } from "../../config.ts";
 import * as Sqlite from "../../persistence/Sqlite.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
@@ -122,6 +123,7 @@ const world = Arbitrary.all({
 type World = typeof world extends Arbitrary.Arbitrary<infer A> ? A : never;
 
 const at = 1_800_000_000_000;
+const streamStart = at + 3_600_000;
 const principal = (who: Who) =>
   who === "agent" ? (["agent", "lead"] as const) : (["person", who] as const);
 
@@ -1255,7 +1257,7 @@ type Step = { readonly op: Op; readonly away: Viewing | null };
 const streamCase = ([w, ops]: readonly [World, ReadonlyArray<Step>]) =>
   Effect.scoped(
     Effect.gen(function* () {
-      yield* TestClock.setTime(at + 3_600_000);
+      yield* TestClock.setTime(streamStart);
       yield* install(w, [
         {
           ...rowsOf(emptyWorld)[0]!,
@@ -1615,7 +1617,7 @@ const streamCase = ([w, ops]: readonly [World, ReadonlyArray<Step>]) =>
     }),
   );
 
-layer(testLayer)("Work's live stream", (it) => {
+layer(testLayer.pipe(withFixtureClock(streamStart)))("Work's live stream", (it) => {
   it.effect.prop(
     "folding each viewer's stream equals a fresh read, and names nothing they may not see",
     [world, history],
@@ -1634,7 +1636,7 @@ layer(testLayer)("Work's live stream", (it) => {
   it.effect("a shared receipt follows its payment's invoice and client visibility", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* TestClock.setTime(at + 3_600_000);
+        yield* TestClock.setTime(streamStart);
         const entry = {
           ...rowsOf(emptyWorld)[0]!,
           owner: "owner",
@@ -1698,7 +1700,7 @@ layer(testLayer)("Work's live stream", (it) => {
   it.effect("a late tick can't let a resume skip its change, or use up a removal", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* TestClock.setTime(at + 3_600_000);
+        yield* TestClock.setTime(streamStart);
         yield* install(emptyWorld);
         const records = yield* KinRecords.KinRecords;
         const pull = yield* Stream.toPull(records.changes(orgId));
@@ -1777,7 +1779,7 @@ layer(testLayer)("Work's live stream", (it) => {
   it.effect("one change is counted once for every owner-level screen, and a member her own", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* TestClock.setTime(at + 3_600_000);
+        yield* TestClock.setTime(streamStart);
         yield* install(emptyWorld);
         const records = yield* KinRecords.KinRecords;
         const pull = yield* Stream.toPull(records.changes(orgId));
@@ -1837,7 +1839,7 @@ layer(testLayer)("Work's live stream", (it) => {
   it.effect("a project she joins shows on her tasks, its ticks arriving one by one", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        yield* TestClock.setTime(at + 3_600_000);
+        yield* TestClock.setTime(streamStart);
         yield* install(emptyWorld);
         const records = yield* KinRecords.KinRecords;
         const sql = yield* SqlClient.SqlClient;
