@@ -4967,7 +4967,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         else NodeFS.rmSync(lockPath, { force: true });
         held = false;
       },
-      catch: lockFailed,
+      catch: (cause) =>
+        new GitCommandError({
+          operation,
+          command: "unlock index",
+          cwd,
+          detail: `Git could not install the updated index. It was kept at ${lockPath}.`,
+          cause,
+        }),
     });
     yield* Effect.acquireRelease(
       Effect.try({
@@ -4996,10 +5003,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           return lockFailed(cause);
         },
       }),
-      () =>
-        unlock.pipe(
-          Effect.catch(() => Effect.sync(() => NodeFS.rmSync(lockPath, { force: true }))),
-        ),
+      // A lock that cannot be installed holds the only copy of the index Git just wrote.
+      () => Effect.ignore(unlock),
     );
     if (!valid) {
       yield* executeGit(`${operation}.emptyIndex`, cwd, ["read-tree", "--empty"], {
