@@ -18,6 +18,7 @@ import { expect, it, vi } from "vite-plus/test";
 const state = vi.hoisted(() => ({
   issuesSupported: false,
   detailPending: false,
+  title: "Test PR",
   isDraft: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
@@ -59,7 +60,7 @@ const queryData = () => ({
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
-  title: "Test PR",
+  title: state.title,
   state: "open",
   isDraft: state.isDraft,
   headSha: state.headSha,
@@ -263,9 +264,10 @@ it("requires a new merge click after passing checks become pending and pass agai
   expect(state.perform).not.toHaveBeenCalled();
 });
 
-it("keeps the row's height when its details finish loading", async () => {
+it("keeps the row's height when an uncached title that wraps finishes loading", async () => {
   await using screen = await setup();
   state.detailPending = true;
+  state.title = "feat(web): a pull request title long enough to wrap ".repeat(8).trim();
   const render = () => (
     <ThreadDetailsPrRow
       environmentId={EnvironmentId.make("environment")}
@@ -284,7 +286,7 @@ it("keeps the row's height when its details finish loading", async () => {
     state.detailPending = false;
     await screen.rerender(render());
   });
-  expect(screen.container.textContent).toContain("Test PR");
+  expect(screen.container.textContent).toContain(state.title);
   expect(height()).toBe(loadingHeight);
 });
 
@@ -301,6 +303,7 @@ async function setup() {
 
   state.issuesSupported = false;
   state.detailPending = false;
+  state.title = "Test PR";
   state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";

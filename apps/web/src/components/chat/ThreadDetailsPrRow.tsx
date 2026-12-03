@@ -579,7 +579,15 @@ export function ThreadDetailsPrRow({
         <div className="pb-1.5">
           {openRow(
             title ||
-              (detailPending ? <Skeleton aria-hidden className="my-0.75 h-3 w-3/4" /> : label),
+              (detailPending ? (
+                // Two lines, like most titles here, so the common title fits without a shift.
+                <span aria-hidden className="flex flex-col">
+                  <Skeleton className="my-0.75 h-3" />
+                  <Skeleton className="my-0.75 h-3 w-1/2" />
+                </span>
+              ) : (
+                label
+              )),
             "row",
             true,
           )}
