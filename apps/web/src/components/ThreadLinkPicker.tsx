@@ -29,14 +29,12 @@ export function ThreadLinkPicker({
   const gt = useGT();
   const threads = useVisibleThreadShells();
   const projects = useProjects();
-  const connectedEnvironmentIds = useConnectedEnvironmentIds();
-  const searchEnvironmentIds = connectedEnvironmentIds.includes(environmentId)
-    ? connectedEnvironmentIds
-    : [environmentId, ...connectedEnvironmentIds];
+  const otherEnvironmentIds = useConnectedEnvironmentIds().filter((id) => id !== environmentId);
   const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch(searchEnvironmentIds, query, { titlesOnly: true });
+  const localSearch = useThreadSearch([environmentId], query, { titlesOnly: true });
+  useThreadSearch(otherEnvironmentIds, query, { titlesOnly: true });
   const projectNames = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
@@ -49,27 +47,33 @@ export function ThreadLinkPicker({
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
+  const searchStatus = localSearch.isPending
+    ? gt`Searching…`
+    : localSearch.failed
+      ? gt`Search failed`
+      : null;
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
       <CommandInput placeholder={gt`Search threads or projects...`} disabled={pending} />
       <CommandList className="max-h-80 overflow-y-auto">
         {candidates.length === 0 ? (
-          <div className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {matchesElsewhere ? (
-              query.trim() === "" ? (
-                <T>
-                  No active threads on <Var>{environmentLabel}</Var>. Threads on other environments
-                  can't be linked here.
-                </T>
+          <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {searchStatus ??
+              (matchesElsewhere ? (
+                query.trim() === "" ? (
+                  <T>
+                    No active threads on <Var>{environmentLabel}</Var>. Threads on other
+                    environments can't be linked here.
+                  </T>
+                ) : (
+                  <T>
+                    No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                    environments can't be linked here.
+                  </T>
+                )
               ) : (
-                <T>
-                  No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
-                  environments can't be linked here.
-                </T>
-              )
-            ) : (
-              <T>No active threads found.</T>
-            )}
+                <T>No active threads found.</T>
+              ))}
           </div>
         ) : (
           candidates.map((thread) => {
