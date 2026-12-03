@@ -679,6 +679,33 @@ describe("wordsHast", () => {
     );
   });
 
+  it("leaves spaced paths alone where they would not become a link or image", () => {
+    for (const [markdown, options] of [
+      ["<div>\n[x](/tmp/a b.png)\n</div>", {}],
+      ['<span title="[x](/tmp/a b.png)">hi</span>', { escapeHtml: true }],
+      ["`a` \\``` ![x](/tmp/a b.png) ``", {}],
+      ["[label\n# heading\n](/tmp/a b.ts)", {}],
+      ["[label\n---\n](/tmp/a b.ts)", {}],
+      ["[unclosed\\\n\nfoo](/tmp/a b.png)", {}],
+    ] as const) {
+      expect(wordsHtml(markdown, options)).not.toContain("&#x3C;/tmp/");
+    }
+    // A failed candidate does not stop a later one from repairing.
+    expect(wordsHtml("[label\n# heading\n](/tmp/a b.ts) ![ok](/tmp/c d.png)")).toContain(
+      `src="/tmp/c%20d.png"`,
+    );
+
+    // Existing links keep their labels and autolinks, and an image inside one still repairs.
+    expect(wordsHtml("[![Shot](/tmp/my shot.png)](https://example.test)")).toContain(
+      `<a href="https://example.test"><img src="/tmp/my%20shot.png" alt="Shot" data-standalone></a>`,
+    );
+    expect(wordsHtml("[a <https://example.com> c](/tmp/My Folder/a.ts)")).not.toContain(
+      "My%20Folder",
+    );
+
+    expect(wordsHtml(String.raw`![x](.\My Folder\(1)\a.png)`)).not.toContain(String.raw`)\a.png`);
+  });
+
   it("supports chunked footnote modes (omit, omit-seeded, only)", () => {
     const chunk0 = toHtml(
       wordsHast("[^a]: .\n[^b]: .\n\nFirst[^a].", {

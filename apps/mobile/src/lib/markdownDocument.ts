@@ -566,7 +566,7 @@ function markdownWithImageParagraphs(markdown: string): string {
 function normalizedMarkdown(markdown: string): string {
   const content = markdownWithHtml(markdown);
   return markdownWithWindowsPathDestinations(
-    markdownWithSpacedFilePaths(content, () => parser.parse(content)),
+    markdownWithSpacedFilePaths(content, (markdown) => parser.parse(markdown)),
   );
 }
 

@@ -908,7 +908,9 @@ export function spacedFilePathDestinationEnd(
 ): { readonly hrefEnd: number; readonly end: number } | null {
   if (markdown[start] === "<" || markdown[start] === "#") return null;
   const prefix = EXPLICIT_SPACED_PATH_PREFIX.exec(markdown.slice(start, start + 3))?.[0];
-  const isWindows = prefix !== undefined && prefix.length === 3 && prefix[1] === ":";
+  // Backslashes after `C:`, `.\` or `~\` are separators, not escapes.
+  const isWindows =
+    prefix !== undefined && (prefix.endsWith("\\") || (prefix.length === 3 && prefix[1] === ":"));
   let parenDepth = 0;
   let closeParen = -1;
   let pathEnd = -1;

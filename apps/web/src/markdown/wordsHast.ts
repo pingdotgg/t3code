@@ -19,6 +19,7 @@ import {
   countSpacedFilePathInsertionsBefore,
   hasSpacedFilePathCandidate,
   wrapSpacedFilePathsInProtectedRanges,
+  wrapSpacedFilePathsThatRender,
 } from "@t3tools/shared/markdownSpacedFilePaths";
 import {
   rehypeNormalizeLocalFileLinks,
@@ -1198,7 +1199,23 @@ function makeInert(node: Root | Element) {
   }
 }
 
-const SPACED_PATH_PROTECTED_TAGS = new Set(["pre", "img", "a", "svg", "script", "style"]);
+const SPACED_PATH_PROTECTED_TAGS = new Set(["pre", "img", "svg", "script", "style"]);
+
+function hastLinkStarts(tree: Root): ReadonlySet<number> {
+  const starts = new Set<number>();
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      const start = child.position?.start.offset;
+      if ((child.tagName === "a" || child.tagName === "img") && start !== undefined) {
+        starts.add(start);
+      }
+      visit(child);
+    }
+  };
+  visit(tree);
+  return starts;
+}
 
 function repairSpacedFilePaths(
   source: string,
@@ -1213,10 +1230,14 @@ function repairSpacedFilePaths(
   const protectedRanges: Array<readonly [number, number]> = markdownHtmlComments(source).map(
     ({ start, end }) => [start, end] as const,
   );
+  // Existing links keep their labels; an image inside one can still be repaired.
+  const linkRanges: Array<readonly [number, number]> = [];
   const collectProtected = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      if (SPACED_PATH_PROTECTED_TAGS.has(child.tagName) && child.position) {
+      if (child.tagName === "a" && child.position) {
+        linkRanges.push([child.position.start.offset!, child.position.end.offset!]);
+      } else if (SPACED_PATH_PROTECTED_TAGS.has(child.tagName) && child.position) {
         protectedRanges.push([child.position.start.offset!, child.position.end.offset!]);
         continue;
       }
@@ -1224,12 +1245,24 @@ function repairSpacedFilePaths(
     }
   };
   collectProtected(tree);
-  const repaired = wrapSpacedFilePathsInProtectedRanges(source, protectedRanges);
+  const repaired = wrapSpacedFilePathsThatRender(
+    (skipOpeners) =>
+      wrapSpacedFilePathsInProtectedRanges(
+        source,
+        protectedRanges,
+        undefined,
+        linkRanges,
+        undefined,
+        skipOpeners,
+      ),
+    (markdown) => parse(markdown, options),
+    hastLinkStarts,
+  );
   if (!repaired) return null;
   const { markdown, insertions } = repaired;
   return {
     source: markdown,
-    tree: parse(markdown, options),
+    tree: repaired.tree,
     toOriginal: (offset) => offset - countSpacedFilePathInsertionsBefore(insertions, offset),
   };
 }

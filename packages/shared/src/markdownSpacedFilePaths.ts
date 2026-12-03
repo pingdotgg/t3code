@@ -222,6 +222,8 @@ function* spacedFilePathCandidates(
 export interface WrappedSpacedFilePaths {
   readonly markdown: string;
   readonly insertions: readonly number[];
+  /** Each wrapped candidate's `[` or `!` offset in the original source. */
+  readonly openers: readonly number[];
 }
 
 export function hasSpacedFilePathCandidate(source: string): boolean {
@@ -239,6 +241,7 @@ export function wrapSpacedFilePathsInProtectedRanges(
   allowedOpenerRanges?: ReadonlyArray<OffsetRange>,
   protectedLinkRanges?: ReadonlyArray<OffsetRange>,
   inlineProtectedRanges?: ReadonlyArray<OffsetRange>,
+  skipOpeners?: ReadonlySet<number>,
 ): WrappedSpacedFilePaths | undefined {
   const mergedProtected = mergeRanges(protectedRanges);
   const mergedInlineProtected = inlineProtectedRanges
@@ -251,10 +254,12 @@ export function wrapSpacedFilePathsInProtectedRanges(
 
   const parts: string[] = [];
   const insertions: number[] = [];
+  const openers: number[] = [];
   let writtenTo = 0;
   for (const { isImage, opener, start, end } of candidates) {
     if (
       start < writtenTo ||
+      skipOpeners?.has(opener) ||
       (mergedAllowed !== undefined && !containsMergedOffset(mergedAllowed, opener)) ||
       containsMergedOffset(mergedProtected, opener) ||
       overlapsMergedRanges(mergedProtected, start, end) ||
@@ -269,14 +274,59 @@ export function wrapSpacedFilePathsInProtectedRanges(
     }
     parts.push(source.slice(writtenTo, start), "<", source.slice(start, end), ">");
     insertions.push(start + insertions.length, end + insertions.length + 1);
+    openers.push(opener);
     writtenTo = end;
   }
   if (insertions.length === 0) return undefined;
   parts.push(source.slice(writtenTo));
-  return { markdown: parts.join(""), insertions };
+  return { markdown: parts.join(""), insertions, openers };
 }
 
-function wrapSpacedFilePaths(source: string, readTree: () => Root) {
+/**
+ * Wraps, reparses, and keeps only wraps that became a link or image, so input the scanner misreads
+ * (raw HTML, code, or a label broken across blocks) renders as it would without the repair.
+ */
+export function wrapSpacedFilePathsThatRender<T>(
+  wrap: (skipOpeners?: ReadonlySet<number>) => WrappedSpacedFilePaths | undefined,
+  parse: (markdown: string) => T,
+  renderedStarts: (tree: T) => ReadonlySet<number>,
+): (WrappedSpacedFilePaths & { readonly tree: T }) | undefined {
+  const wrapped = wrap();
+  if (!wrapped) return undefined;
+  const tree = parse(wrapped.markdown);
+  const starts = renderedStarts(tree);
+  const original = wrapped.insertions.map((offset, index) => offset - index);
+  const failed = wrapped.openers.filter((opener) => {
+    let low = 0;
+    let high = original.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (original[middle]! <= opener) low = middle + 1;
+      else high = middle;
+    }
+    return !starts.has(opener + low);
+  });
+  if (failed.length === 0) return { ...wrapped, tree };
+  const retried = wrap(new Set(failed));
+  return retried && { ...retried, tree: parse(retried.markdown) };
+}
+
+function mdastLinkStarts(tree: Root): ReadonlySet<number> {
+  const starts = new Set<number>();
+  const visit = (node: Root | RootContent) => {
+    if (
+      (node.type === "link" || node.type === "image") &&
+      node.position?.start.offset !== undefined
+    ) {
+      starts.add(node.position.start.offset);
+    }
+    if ("children" in node) node.children.forEach(visit);
+  };
+  visit(tree);
+  return starts;
+}
+
+function wrapSpacedFilePaths(source: string, tree: Root, parse: (markdown: string) => Root) {
   if (!hasSpacedFilePathCandidate(source)) return undefined;
 
   const textRanges: OffsetRange[] = [];
@@ -305,19 +355,29 @@ function wrapSpacedFilePaths(source: string, readTree: () => Root) {
       else literalRanges.push([start, end]);
     }
   };
-  visit(readTree());
+  visit(tree);
 
-  return wrapSpacedFilePathsInProtectedRanges(
-    source,
-    literalRanges,
-    textRanges,
-    linkRanges,
-    inlineCodeRanges,
+  return wrapSpacedFilePathsThatRender(
+    (skipOpeners) =>
+      wrapSpacedFilePathsInProtectedRanges(
+        source,
+        literalRanges,
+        textRanges,
+        linkRanges,
+        inlineCodeRanges,
+        skipOpeners,
+      ),
+    parse,
+    mdastLinkStarts,
   );
 }
 
-export function markdownWithSpacedFilePaths(source: string, readTree: () => Root): string {
-  return wrapSpacedFilePaths(source, readTree)?.markdown ?? source;
+export function markdownWithSpacedFilePaths(
+  source: string,
+  parse: (markdown: string) => Root,
+): string {
+  if (!hasSpacedFilePathCandidate(source)) return source;
+  return wrapSpacedFilePaths(source, parse(source), parse)?.markdown ?? source;
 }
 
 export function countSpacedFilePathInsertionsBefore(
@@ -340,10 +400,9 @@ export const remarkSpacedFilePaths: Plugin<[], Root> = function () {
   if (!parse) return;
   this.parser = (source, file) => {
     const tree = parse(source, file) as Root;
-    const repaired = wrapSpacedFilePaths(source, () => tree);
+    const repaired = wrapSpacedFilePaths(source, tree, (markdown) => parse(markdown, file) as Root);
     if (!repaired) return tree;
-    const { markdown, insertions } = repaired;
-    const parsed = parse(markdown, file) as Root;
+    const { insertions, tree: parsed } = repaired;
     const moved = new Set<object>();
     const restorePositions = (node: Root | RootContent) => {
       if (node.position) {

@@ -1214,7 +1214,7 @@ it("repairs bare local media embeds and file links with spaces across Windows, P
 
   const codeSpan = "![`label](/work/c d.png)`";
   expect(
-    markdownWithSpacedFilePaths(codeSpan, () => unified().use(remarkParse).parse(codeSpan)),
+    markdownWithSpacedFilePaths(codeSpan, (markdown) => unified().use(remarkParse).parse(markdown)),
   ).toBe(codeSpan);
 
   // Backticks inside a fenced code block must not pair with later prose backticks.
@@ -1250,8 +1250,29 @@ it("repairs bare local media embeds and file links with spaces across Windows, P
   const titled = `[Report](/tmp/My Project/report.pdf "Revision )") ![Shot](C:/My Shots/a.png 'Shot')`;
   expect(linkUrlsOf(titled)).toEqual(["/tmp/My Project/report.pdf"]);
   expect(chatMarkdownImageSources(titled).map(decodeURI)).toEqual(["C:/My Shots/a.png"]);
-  expect(markdownWithSpacedFilePaths(titled, () => unified().use(remarkParse).parse(titled))).toBe(
-    `[Report](</tmp/My Project/report.pdf> "Revision )") ![Shot](<C:/My Shots/a.png> 'Shot')`,
+  expect(
+    markdownWithSpacedFilePaths(titled, (markdown) => unified().use(remarkParse).parse(markdown)),
+  ).toBe(`[Report](</tmp/My Project/report.pdf> "Revision )") ![Shot](<C:/My Shots/a.png> 'Shot')`);
+
+  // A label broken by a block never becomes a link, so its destination keeps its authored text.
+  const parseMarkdown = (markdown: string) => unified().use(remarkParse).parse(markdown);
+  for (const broken of [
+    "[label\n# heading\n](/tmp/a b.ts)",
+    "[label\n---\n](/tmp/a b.ts)",
+    "[unclosed\\\n\nfoo](/tmp/a b.png)",
+  ]) {
+    expect(markdownWithSpacedFilePaths(broken, parseMarkdown)).toBe(broken);
+  }
+  expect(
+    markdownWithSpacedFilePaths(
+      "[label\n# heading\n](/tmp/a b.ts) ![ok](/tmp/c d.png)",
+      parseMarkdown,
+    ),
+  ).toBe("[label\n# heading\n](/tmp/a b.ts) ![ok](</tmp/c d.png>)");
+
+  // Backslashes in a relative Windows path are separators, so `\(` does not end the path early.
+  expect(markdownWithSpacedFilePaths(String.raw`![x](.\My Folder\(1)\a.png)`, parseMarkdown)).toBe(
+    String.raw`![x](<.\My Folder\(1)\a.png>)`,
   );
 });
 
