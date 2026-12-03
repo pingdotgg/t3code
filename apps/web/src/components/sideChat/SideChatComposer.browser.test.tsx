@@ -298,6 +298,22 @@ it.each([
     "queued_turn",
   ],
   [
+    "queues on Enter once Stop reaches the run",
+    {
+      projection: {
+        thread: { id: "side-chat", activeProviderThreadId: null },
+        runs: [{ id: "active", ordinal: 1, status: "running" }],
+        messages: [],
+        providerThreads: [],
+        providerSessions: [],
+        turnItems: [{ runId: "active", type: "run_interrupt_request", status: "completed" }],
+      } as never,
+    },
+    "{Enter}",
+    "queue",
+    "queued_turn",
+  ],
+  [
     "queues on Enter behind a preparing or starting run",
     { turnRunning: false, sendQueuesBehindSetup: true },
     "{Enter}",
