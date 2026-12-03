@@ -255,6 +255,19 @@ export function flattenProcessList(
     }));
 }
 
+export function findProcessNode(
+  forest: ReadonlyArray<ProcessNode>,
+  targetKey: string,
+): ProcessNode | null {
+  const stack = [...forest];
+  while (stack.length > 0) {
+    const node = stack.pop()!;
+    if (node.key === targetKey) return node;
+    stack.push(...node.children);
+  }
+  return null;
+}
+
 function findAncestorPath(
   nodes: ReadonlyArray<ProcessNode>,
   targetKey: string,

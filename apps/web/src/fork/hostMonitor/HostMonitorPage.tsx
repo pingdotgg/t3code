@@ -8,7 +8,6 @@ import { type ReactNode, useState, useSyncExternalStore } from "react";
 
 import { AppRouteModal, AppRouteModalClose } from "../../components/AppRouteModal";
 import { Button } from "../../components/ui/button";
-import { ScrollArea } from "../../components/ui/scroll-area";
 import {
   Select,
   SelectItem,
@@ -93,14 +92,18 @@ function LastUpdated({
   const now = useSyncExternalStore(secondTick.subscribe, secondTick.getSnapshot);
   if (!paused && !isSnapshotStale(shown, pollFailed, now)) return null;
   return (
-    <p className="text-xs text-muted-foreground tabular-nums">
+    <p className="shrink-0 border-b bg-muted/30 px-4 py-1 text-xs text-muted-foreground tabular-nums sm:px-5">
       {`Last updated ${formatDuration(Math.max(0, (now - shown.receivedAt) / 1000))} ago`}
     </p>
   );
 }
 
 function CenteredText({ children }: { children: string }) {
-  return <p className="py-16 text-center text-sm text-muted-foreground">{children}</p>;
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto px-4">
+      <p className="py-16 text-center text-sm text-muted-foreground">{children}</p>
+    </div>
+  );
 }
 
 function HostMonitorBody({
@@ -178,24 +181,22 @@ function HostMonitorBody({
         </Button>
         <AppRouteModalClose />
       </header>
-      <ScrollArea className="min-h-0 flex-1" observeContent>
-        <div className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
-          {unavailableText !== null ? (
-            <CenteredText>{unavailableText}</CenteredText>
-          ) : shown === null ? (
-            <CenteredText>Collecting system metrics...</CenteredText>
-          ) : (
-            <>
-              <LastUpdated shown={shown} paused={paused} pollFailed={view.stale} />
-              <HostMonitorCards snapshot={shown.snapshot} mode={mode} />
-              <HostMonitorProcessTable
-                forest={forest}
-                memoryTotalBytes={shown.snapshot.memoryTotalBytes}
-              />
-            </>
-          )}
-        </div>
-      </ScrollArea>
+      {unavailableText !== null ? (
+        <CenteredText>{unavailableText}</CenteredText>
+      ) : shown === null ? (
+        <CenteredText>Collecting system metrics...</CenteredText>
+      ) : (
+        <>
+          <LastUpdated shown={shown} paused={paused} pollFailed={view.stale} />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[17rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)]">
+            <HostMonitorCards snapshot={shown.snapshot} mode={mode} />
+            <HostMonitorProcessTable
+              forest={forest}
+              memoryTotalBytes={shown.snapshot.memoryTotalBytes}
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }

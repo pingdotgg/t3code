@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
+  findProcessNode,
   flattenFocusedProcessTree,
   flattenProcessList,
   formatDuration,
@@ -213,6 +214,16 @@ describe("flattenFocusedProcessTree", () => {
       targetKey: "999:9990",
     });
     expect(rows).toEqual([]);
+  });
+});
+
+describe("findProcessNode", () => {
+  const forest = buildProcessTree(processes, "live");
+
+  it("finds roots and deep descendants by stable row key", () => {
+    expect(findProcessNode(forest, "1:10")?.process.pid).toBe(1);
+    expect(findProcessNode(forest, "4:40")?.process.command).toBe("/opt/tool --serve");
+    expect(findProcessNode(forest, "999:9990")).toBeNull();
   });
 });
 
