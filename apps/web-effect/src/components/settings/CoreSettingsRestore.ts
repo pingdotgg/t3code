@@ -21,6 +21,7 @@ import {
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
 } from "../thread/details/items.ts";
+import { sameSnoozeChoices } from "./DataSnoozeEditor.ts";
 
 // apps/web's "Restore device defaults" (useSettingsRestore in SettingsPanels.tsx): the theme, the
 // device's client settings and the primary environment's server settings it lists, in its order.
@@ -142,6 +143,8 @@ const current = (sources: RestoreSources, key: Key): unknown => {
 const differs = (sources: RestoreSources, key: Key) => {
   const value = current(sources, key);
   if (value === undefined) return false;
+  // Row order is only display order, so reordered snooze options still match the defaults.
+  if (key === "snoozePresets") return !sameSnoozeChoices(sources.server?.snoozePresets ?? []);
   return !Equal.equals(value ?? null, DEFAULT_UNIFIED_SETTINGS[key] ?? null);
 };
 

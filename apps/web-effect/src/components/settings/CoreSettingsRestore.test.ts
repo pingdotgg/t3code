@@ -30,4 +30,12 @@ describe("Restore device defaults", () => {
       threadDetailsUsageEnabled: false,
     });
   });
+
+  it("ignores snooze option row order", () => {
+    const server = {
+      ...DEFAULT_SERVER_SETTINGS,
+      snoozePresets: DEFAULT_SERVER_SETTINGS.snoozePresets.toReversed(),
+    };
+    assert.notInclude(labels({ server }), msg("Snooze options"));
+  });
 });
