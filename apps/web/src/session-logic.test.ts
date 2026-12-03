@@ -1,4 +1,6 @@
 import {
+  ContextHandoffId,
+  SIDE_CHAT_SUMMARY_HANDOFF_TITLE,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
@@ -1390,6 +1392,30 @@ describe("native provider presentation in the v2 timeline", () => {
       supportsConversationRollback: false,
     });
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
+  });
+
+  it("removes a cancelled side-chat handoff from the feed", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base,
+      type: "handoff",
+      title: SIDE_CHAT_SUMMARY_HANDOFF_TITLE,
+      contextHandoffId: ContextHandoffId.make("late-summary"),
+      fromProviderThreadIds: [],
+      toProviderThreadId: ProviderThreadId.make("provider-thread"),
+      fromProviderInstanceIds: [],
+      toProviderInstanceId: ProviderInstanceId.make("codex"),
+      fromModelSelections: [],
+      toModel: "gpt-5.4",
+      strategy: "manual_context",
+    };
+    const input = { visibleTurnItems: [visible(item)], optimisticMessages: [] };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    expect(previous.entries).toHaveLength(1);
+    const cancelled = { ...input, visibleTurnItems: [visible({ ...item, status: "cancelled" })] };
+    expect(deriveTimelineEntriesFromVisibleTurnItems(cancelled)).toEqual([]);
+    expect(deriveTimelineEntriesFromVisibleTurnItemsWithState(cancelled, previous).entries).toEqual(
+      [],
+    );
   });
 
   it("removes a withdrawn streaming reply without leaving an empty message", () => {
