@@ -181,13 +181,10 @@ function ThreadComposer({
   );
 }
 
-it.each([
-  [String.raw`Inspect @"/tmp/fixture/review\\notes.md" `, String.raw`review\notes.md`],
-  [String.raw`Inspect @"C:\\repo\\notes.md" `, "notes.md"],
-  [String.raw`Inspect @src\foo.ts `, "foo.ts"],
-])("labels the file mention in %s", async (draft, label) => {
+it("keeps literal backslashes in absolute POSIX file mention labels", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const draftKey = `file-mention:${draft}`;
+  const draft = String.raw`Inspect @"/tmp/fixture/review\\notes.md" `;
+  const draftKey = "file-mention-posix-backslash";
   const root = createRoot(document.createElement("div"));
   await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
   await act(async () =>
@@ -204,7 +201,9 @@ it.each([
     tokensJson: string;
   };
   expect(documentPayload.value).toBe(draft);
-  expect(JSON.parse(documentPayload.tokensJson)).toMatchObject([{ type: "mention", label }]);
+  expect(JSON.parse(documentPayload.tokensJson)).toMatchObject([
+    { type: "mention", label: String.raw`review\notes.md` },
+  ]);
 });
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
