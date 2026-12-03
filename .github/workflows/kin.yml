@@ -8,10 +8,10 @@ name: Kin
 on:
   pull_request:
     branches:
-      - kin
+      - main
   push:
     branches:
-      - kin
+      - main
   schedule:
     - cron: "17 2 * * *"
 
@@ -46,7 +46,7 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      # A pull request is checked against the branch it merges into; a push against what kin was.
+      # A pull request is checked against the branch it merges into; a push against the previous main tip.
       - name: Resolve base
         id: base
         env:
@@ -86,7 +86,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: kin
+          ref: main
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps
@@ -129,7 +129,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: kin
+          ref: main
 
       - name: Setup Vite+
         uses: ./.github/actions/setup-ci-deps

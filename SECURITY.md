@@ -163,7 +163,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   following a link); and an effect limited to resource use or a stalled
   client. A finding that needs none of these, or that yields a session, a
   credential, or code execution above the actor's grant, keeps its severity.
-- Check the reported commit against the trunk, `kin` on this fork. Reports often trail fixes.
+- Check the reported commit against the trunk, `main` on this fork. Reports often trail fixes.
 - Prove a finding with a failing test at the lowest layer that shows it, as
   [Verifying](AGENTS.md#verifying) describes. Do not run a PoC against
   `~/.t3/userdata` or any live environment; use a dev server on seeded data.
