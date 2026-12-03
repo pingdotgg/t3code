@@ -126,7 +126,7 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
       environmentId === EnvironmentId.make("environment") &&
       resource !== null &&
       (resource._tag === "draft-workspace-file"
-        ? resource.cwd === cwd && resource.path.startsWith(`${cwd}/`)
+        ? resource.cwd === cwd && resource.path.startsWith("./")
         : (resource._tag === "workspace-file" || resource._tag === "media-file") &&
           state.thread !== null &&
           resource.threadId === state.thread.id &&
