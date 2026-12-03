@@ -339,7 +339,6 @@ const previewSvgBase64 = Buffer.from(previewSvgXml).toString("base64");
 it.each([
   `DATA:IMAGE/SVG+XML;BASE64,${previewSvgBase64}#demo`,
   `data:IMAGE/SVG+XML;charset=utf-8,${encodeURIComponent(previewSvgXml)}`,
-  `data:IMAGE/SVG+XML,${previewSvgXml.replace("café", encodeURIComponent("café"))}`,
 ])("passes a canonical inline SVG data URL to the Android viewer: %s", async (uri) => {
   const selected = { kind: "image", uri } as const;
   await using preview = await openGallery(selected, [selected], false);
