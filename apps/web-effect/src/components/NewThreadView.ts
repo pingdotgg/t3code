@@ -427,6 +427,7 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
   PickedAutoEnvironment: {},
   /** The interval at which an unbalanced draft checks the machines again (apps/web's freshness). */
   ElapsedMachineCheckInterval: {},
+  FocusedWindow: {},
   CheckedMachines: {
     environmentId: Schema.NullOr(EnvironmentId),
     failed: Schema.Boolean,
@@ -729,7 +730,7 @@ export class RememberWorktreeChoice extends Command.Service<RememberWorktreeChoi
   );
 }
 
-class RefreshWorktreeRepositories extends Command.Service<RefreshWorktreeRepositories>()(
+export class RefreshWorktreeRepositories extends Command.Service<RefreshWorktreeRepositories>()(
   "t3/NewThreadRefreshWorktreeRepositories",
   { args: LiveWorktreeRepositories.args, success: Component.Noop },
 ) {
@@ -979,6 +980,22 @@ const projectOf = (model: NewThreadModel, props: NewThreadProps, facts: Environm
     scratchRootFor: () => facts.scratchRoot,
     preferred: null,
   })[0]?.target;
+};
+
+/** The repositories read for the draft's project, if it has one. */
+const repositoriesArgsOf = (
+  model: NewThreadModel,
+  props: NewThreadProps,
+  queries: EnvironmentResults,
+) => {
+  const project = projectOf(model, props, environmentFactsOf(queries));
+  return project === undefined
+    ? undefined
+    : {
+        environmentId: model.selectedEnvironmentId,
+        projectId: project.id,
+        workspaceRoot: project.workspaceRoot,
+      };
 };
 
 /** Extra models apply only where the environment can start several in worktrees. */
@@ -1858,16 +1875,7 @@ export const NewThreadViewNoDeps = Html.component({
     },
     repositories: {
       query: LiveWorktreeRepositories,
-      args: ({ model, props, queries }) => {
-        const project = projectOf(model, props, environmentFactsOf(queries));
-        return project === undefined
-          ? undefined
-          : {
-              environmentId: model.selectedEnvironmentId,
-              projectId: project.id,
-              workspaceRoot: project.workspaceRoot,
-            };
-      },
+      args: ({ model, props, queries }) => repositoriesArgsOf(model, props, queries),
       restore: false,
       dropPrevious: true,
     },
@@ -2167,6 +2175,10 @@ export const NewThreadViewNoDeps = Html.component({
             }),
           )
         : opened;
+    },
+    FocusedWindow: ($) => {
+      const args = repositoriesArgsOf($.model, $.props, $.queries);
+      return args === undefined ? $.model : $.run(RefreshWorktreeRepositories.make(args));
     },
     RequestedClosePicker: ($) =>
       $.evolve({ picker: "none", branchQuery: "", projectQuery: "", repositoryFilter: "" }),
@@ -2507,7 +2519,15 @@ export const NewThreadViewNoDeps = Html.component({
       automaticEnvironmentOf(model, props, facts, balancing) &&
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
+    const startsNewWorktree =
+      (extraModelsOf(model, facts).length > 0 || model.envMode === "worktree") &&
+      model.worktreePath === null;
     return [
+      // apps/web's WorktreeRepositoriesControl: while the picker has no repository to offer, the
+      // folders are read again when the user comes back, as one may have had its first commit.
+      startsNewWorktree &&
+        repositoriesOf(queries.repositories).choices?.length === 0 &&
+        HtmlSubscription.onWindow("focus", () => NewThreadMessage.FocusedWindow()),
       // apps/web's useLoadBalancedEnvironment: while no machine is picked, the machines are checked
       // now and again whenever their last report ages out of its freshness window.
       balances &&

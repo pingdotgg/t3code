@@ -38,6 +38,7 @@ import {
   MintDraftThread,
   NewThreadMessage,
   NewThreadViewNoDeps,
+  RefreshWorktreeRepositories,
   RememberWorktreeChoice,
 } from "./NewThreadView.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
@@ -658,6 +659,21 @@ describe("NewThreadView", () => {
         repositories: [{ path: "/workspace/app/web" }],
       });
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("re-reads the folders on return while no repository has a commit", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory({
+        repositories: { choices: [], tracksGitRepositories: true },
+      });
+      const windowFocus = 'effect/ui/html/window:"focus"';
+      assert.notInclude(s.subscriptions, windowFocus);
+      s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }));
+      assert.include(s.subscriptions, windowFocus);
+      s.subscription(windowFocus, NewThreadMessage.FocusedWindow())
+        .expectExact(RefreshWorktreeRepositories)
+        .resolve(RefreshWorktreeRepositories, Component.noop);
     }),
   );
 
