@@ -137,7 +137,11 @@ fork edits against the table above, runs the fork's own tests (the wording's rul
 source defaults, the test renames, the gate, signing, the phone config), and, with `INVAPP_BUILD_HOST`, builds on that
 machine and looks through the build with `fork/check-dist.mjs`. Then `fork/sync-ultra.sh --gate`. On GitHub, `.github/workflows/upstream-sync.yml` does the merge once a day and opens it as
 a pull request: a clean one whose required checks pass lands by itself; a conflict, or a merge whose fork checks failed,
-waits for a person.
+waits for a person. A sync branch carries upstream's workflows, new ones included, and its checks run them before anyone
+has read them: so the repository keeps no secret of its own (the sync App's key is a secret of the `upstream-sync`
+environment, which takes main alone), workflow tokens are read-only by default, and the release runner refuses every job
+that isn't a tag's release. To hold the syncs, disable the workflow (`gh workflow disable "Upstream sync"`): a sync pull
+request closed unmerged is opened again by the next run.
 
 ## Building, testing, releasing
 

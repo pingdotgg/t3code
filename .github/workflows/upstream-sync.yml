@@ -7,9 +7,10 @@ name: Upstream sync
 #
 # Two jobs, so that no job that runs the repository's code holds a key: "merge" merges and checks (fork/upstream-merge.sh)
 # with no token that can write; "publish" makes the same merge of the same two commits with git alone, pushes it and opens
-# its pull request with the sync App's token (vars.SYNC_APP_ID, secrets.SYNC_APP_PRIVATE_KEY). Without the App the
-# workflow is skipped. GITHUB_TOKEN can't push a merge that changes upstream's workflows, and its pull request would start
-# no checks.
+# its pull request with the sync App's token (vars.SYNC_APP_ID; the key is the upstream-sync environment's secret
+# SYNC_APP_PRIVATE_KEY, which only main may use, so no workflow of a sync branch, upstream's changes included, can read it).
+# Without the App the workflow is skipped. GITHUB_TOKEN can't push a merge that changes upstream's workflows, and its pull
+# request would start no checks.
 
 on:
   schedule:
@@ -37,6 +38,7 @@ jobs:
       branch: ${{ steps.merge.outputs.branch }}
       main: ${{ steps.merge.outputs.main }}
       upstream: ${{ steps.merge.outputs.upstream }}
+      tree: ${{ steps.merge.outputs.tree }}
     steps:
       # main, whichever branch the run was started from.
       - name: Checkout
@@ -95,9 +97,10 @@ jobs:
           git rev-parse -q --verify HEAD^2 > /dev/null || { echo "no merge was made" >&2; exit 1; }
           [ "$(git rev-parse HEAD^1)" = "$main" ] || { echo "the merge isn't on main's head" >&2; exit 1; }
           {
-            echo "branch=$branch"
+            echo "branch=upstream-sync/$(git rev-parse HEAD^2 | cut -c1-12)"
             echo "main=$main"
             echo "upstream=$(git rev-parse HEAD^2)"
+            echo "tree=$(git rev-parse 'HEAD^{tree}')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Keep the merge's log
@@ -116,6 +119,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
+    # The App's key lives here, and the environment takes main alone.
+    environment: upstream-sync
     steps:
       - name: Sync App token
         id: app
@@ -147,10 +152,10 @@ jobs:
       - name: Merge, push and open the pull request
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          BRANCH: ${{ needs.merge.outputs.branch }}
           STATE: ${{ needs.merge.outputs.state }}
           UPSTREAM: ${{ needs.merge.outputs.upstream }}
           MAIN: ${{ needs.merge.outputs.main }}
+          TREE: ${{ needs.merge.outputs.tree }}
         run: |
           git config user.name "invincible-upstream-sync"
           git config user.email "upstream-sync@users.noreply.github.com"
@@ -158,23 +163,46 @@ jobs:
           git config remote.upstream.promisor true
           git config remote.upstream.partialclonefilter blob:none
           git fetch -q --no-tags upstream
+          git fetch -q --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          # The merge job ran upstream's code (the fork's checks), so what it hands over is checked here: two commits of
+          # upstream's main and of main, a tree, a state; the branch is named here.
+          for sha in "$UPSTREAM" "$MAIN" "$TREE"; do [[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "not a commit id: $sha" >&2; exit 1; }; done
+          case "$STATE" in clean | conflict | failed) ;; *) echo "not a state: $STATE" >&2; exit 1 ;; esac
+          git merge-base --is-ancestor "$UPSTREAM" upstream/main || { echo "$UPSTREAM isn't upstream's" >&2; exit 1; }
+          git merge-base --is-ancestor "$MAIN" origin/main || { echo "$MAIN isn't main's" >&2; exit 1; }
+          BRANCH="upstream-sync/${UPSTREAM:0:12}"
+          # The merge job's upstream commit, under the name it merged (a conflict's markers carry it).
+          git update-ref refs/remotes/upstream/main "$UPSTREAM"
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           push() { git -c "http.extraheader=AUTHORIZATION: basic $auth" push -q "$@" "https://github.com/$GITHUB_REPOSITORY.git" "$BRANCH:refs/heads/$BRANCH"; }
           # A run before may have pushed this branch and stopped before its pull request: the same merge is used as it is;
-          # one of an older main is replaced, and only if it is still what was found here.
+          # this sync's own merge of the same upstream onto an older main is replaced, with a lease on it; anything else
+          # (a person's commit on it) stops the run.
           existing=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | cut -f1)
           if [ -n "$existing" ]; then git fetch -q --no-tags origin "$existing"; fi
-          if [ -n "$existing" ] && [ "$(git rev-parse "$existing^1")" = "$MAIN" ] && [ "$(git rev-parse "$existing^2" 2> /dev/null)" = "$UPSTREAM" ]; then
+          parent() { git rev-parse -q --verify "$existing^$1" 2> /dev/null || true; }
+          fresh=1
+          if [ -n "$existing" ] && [ "$(parent 1)" = "$MAIN" ] && [ "$(parent 2)" = "$UPSTREAM" ]; then
             echo "$BRANCH is pushed already, as this merge: opening its pull request"
+            git switch -q --detach "$existing"
+            fresh=
+          elif [ -n "$existing" ] && ! { [ "$(parent 2)" = "$UPSTREAM" ] &&
+            git merge-base --is-ancestor "$(parent 1)" "$MAIN" &&
+            [ "$(git log -1 --format=%an "$existing")" = "invincible-upstream-sync" ]; }; then
+            echo "$BRANCH holds commits that aren't this sync's merge: left as it is" >&2; exit 1
           else
             git switch -q -c "$BRANCH"
-            if ! git merge -q --no-ff --no-edit -m "Merge upstream/main ${UPSTREAM:0:12}" "$UPSTREAM"; then
+            if ! git merge -q --no-ff --no-edit -m "Merge upstream/main ${UPSTREAM:0:12}" upstream/main; then
               [ "$STATE" = conflict ] || { echo "this merge conflicts, but the merge job's didn't" >&2; exit 1; }
               git add -A
               git commit -q --no-edit --no-verify -m "Merge upstream/main ${UPSTREAM:0:12}, with conflicts to resolve"
             fi
-            if [ -n "$existing" ]; then push "--force-with-lease=refs/heads/$BRANCH:$existing"; else push; fi
           fi
+          # Only the tree the merge job made, and checked, is published.
+          if [ "$(git rev-parse 'HEAD^{tree}')" != "$TREE" ]; then
+            echo "this isn't the tree the merge job made: nothing published" >&2; exit 1
+          fi
+          if [ -n "$fresh" ] && [ -n "$existing" ]; then push "--force-with-lease=refs/heads/$BRANCH:$existing"; elif [ -n "$fresh" ]; then push; fi
           {
             echo "Upstream's main merged by \`fork/upstream-merge.sh\` ($STATE)."
             echo
