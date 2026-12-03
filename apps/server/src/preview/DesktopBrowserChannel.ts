@@ -21,7 +21,6 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as Ndjson from "effect/encoding/Ndjson";
-import { SocketOpenError, SocketWriteError } from "effect/socket/Socket";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 
@@ -29,6 +28,18 @@ import * as ServerConfig from "../config.ts";
 
 const decodeEvent = Schema.decodeUnknownEffect(DesktopBrowserEvent);
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(DesktopBrowserCommand));
+
+class DesktopBrowserControlError extends Schema.TaggedError<DesktopBrowserControlError>()(
+  "DesktopBrowserControlError",
+  {
+    operation: Schema.Literals(["open", "write"]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Desktop browser control ${this.operation} failed.`;
+  }
+}
 
 export interface DesktopTabKey {
   readonly threadId: string;
@@ -120,7 +131,7 @@ const make = Effect.gen(function* () {
           "error",
           constVoid,
         ),
-      catch: (cause) => new SocketOpenError({ kind: "Unknown", cause }),
+      catch: (cause) => new DesktopBrowserControlError({ operation: "open", cause }),
     }),
     (socket) => Effect.sync(() => socket.destroy()),
   ).pipe(Effect.result);
@@ -128,9 +139,13 @@ const make = Effect.gen(function* () {
     function* (message: DesktopBrowserCommandType) {
       const socket = yield* Effect.fromResult(control);
       const line = yield* encodeCommand(message);
-      yield* Effect.callback<void, SocketWriteError>((resume) => {
+      yield* Effect.callback<void, DesktopBrowserControlError>((resume) => {
         socket.write(`${line}\n`, (cause) =>
-          resume(cause ? Effect.fail(new SocketWriteError({ cause })) : Effect.void),
+          resume(
+            cause
+              ? Effect.fail(new DesktopBrowserControlError({ operation: "write", cause }))
+              : Effect.void,
+          ),
         );
       });
     },

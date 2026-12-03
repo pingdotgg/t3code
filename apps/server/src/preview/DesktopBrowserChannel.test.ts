@@ -162,12 +162,7 @@ it.live.each(["failed write", "unavailable control fd"] as const)(
         Effect.provide(
           DesktopBrowserChannel.layer.pipe(
             Layer.provide(
-              ServerConfig.layer({
-                ...config,
-                desktopBrowserFd: 41,
-                // Also fail the legacy fs.write path without touching a live process fd.
-                desktopBrowserControlFd: 1_000_000,
-              }),
+              ServerConfig.layer({ ...config, desktopBrowserFd: 41, desktopBrowserControlFd: 42 }),
             ),
           ),
         ),
