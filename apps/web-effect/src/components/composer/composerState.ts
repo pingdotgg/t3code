@@ -5,6 +5,8 @@ import {
   PreviewAnnotationContextRecord,
   ProjectId,
   ProviderInstanceId,
+  ScopedThreadRef,
+  SnapShotSource,
   SpeechBenchmarkTier,
   SpeechStreamText,
   TerminalContextRecord,
@@ -35,19 +37,38 @@ import {
   ThreadMention,
 } from "../../domain/composer/composerSchemas.ts";
 
+/** A sent message's file put back in the draft, and the context ids its old copy had. */
+export const RestoredFile = Schema.Struct({
+  file: Schema.instanceOf(File),
+  replaces: Schema.Array(Schema.String),
+});
+export type RestoredFile = typeof RestoredFile.Type;
+
 /** What a parent asks of the composer. */
 export const ComposerAsk = UiSchema.TaggedEnum({
   /**
    * Append `text`, or with `thread` link that thread as a picked `@` mention does. `attachments`
-   * come back with a prompt whose send was called off.
+   * come back with a prompt whose send was called off; `restore` puts back a sent message's files,
+   * each standing in for the references its old copy had in `text`.
    */
   Insert: {
     text: Schema.String,
     thread: Schema.optional(ThreadMention),
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+    restore: Schema.optional(Schema.Array(RestoredFile)),
   },
-  /** Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`. */
-  Replace: { id: Schema.String, text: Schema.String },
+  /**
+   * Load `text` to replace something, such as a queued message; sending emits `SubmittedReplacement`.
+   * `attachments` are the message's own, which the edit can drop; without them the edit is text only.
+   */
+  Replace: {
+    id: Schema.String,
+    text: Schema.String,
+    attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+    previews: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  },
+  /** apps/web's rewind checks: whether the draft has room for `count` more attachments now. */
+  CheckRoom: { count: Schema.Number },
   /** Hand focus back to the prompt. */
   Focus: {},
   /** Files dropped on the chat around the composer, attached as a drop on it would be. */
@@ -81,6 +102,8 @@ export const ComposerProps = Schema.Struct({
   modelSelectionOptions: Schema.optional(Schema.Array(ModelOptionSelection)),
   interactionMode: Schema.String,
   modelOptions: Schema.Array(ProviderModelOption),
+  /** The app's appearance, for the file preview a staged file opens in. */
+  theme: Schema.optional(Schema.Literals(["dark", "light"])),
   /** Shows the permissions control; with a `threadId` the composer applies changes itself. */
   runtimeMode: Schema.optional(Schema.String),
   /** Draft storage key when there is no `threadId`, such as a new-thread draft. */
@@ -129,7 +152,7 @@ export const ComposerProps = Schema.Struct({
 });
 export type ComposerProps = typeof ComposerProps.Type;
 
-export const ComposerPanel = Schema.Literals(["none", "model", "runtime", "stash"]);
+export const ComposerPanel = Schema.Literals(["none", "model", "runtime", "stash", "attach"]);
 export type ComposerPanel = typeof ComposerPanel.Type;
 
 /** apps/web's dictation phases; `cleaning` is transcript cleanup, which the user can skip. */
@@ -190,6 +213,8 @@ export const PendingAttachment = Schema.Struct({
   pastedText: Schema.Boolean,
   /** The preview annotation whose screenshot this is: it travels hidden, with the annotation. */
   annotation: Schema.NullOr(Schema.String),
+  /** References already in the draft that this file takes over when it lands, as a rewind's. */
+  replaces: Schema.Array(Schema.String),
 });
 export type PendingAttachment = typeof PendingAttachment.Type;
 
@@ -214,8 +239,17 @@ export const ComposerModel = Schema.Struct({
    * shows the capture once it arrives, until its upload settles.
    */
   snapShotLandings: Schema.Array(
-    Schema.Struct({ id: Schema.String, previewUrl: Schema.NullOr(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      previewUrl: Schema.NullOr(Schema.String),
+      source: Schema.optional(SnapShotSource),
+    }),
   ),
+  /** Desktop captures' window details, by attachment id, which their tiles show. */
+  /** The staged file whose preview dialog is open: an attachment id or a pending id. */
+  previewing: Schema.NullOr(Schema.String),
+  /** A folder picked on this computer can be mentioned, so Attach offers Files / Folder. */
+  folderPickable: Schema.Boolean,
   dismissedTrigger: Schema.NullOr(Schema.String),
   /** A trigger the caret moved into, which stays closed until the next edit. */
   caretClosedTrigger: Schema.NullOr(Schema.String),
@@ -306,6 +340,9 @@ export const ComposerModel = Schema.Struct({
       previousDraft: Schema.String,
       previousAttachments: Schema.Array(UploadedAttachment),
       previousPreviews: Schema.Record(Schema.String, Schema.String),
+      /** The replaced message's own attachments still kept; null when the edit is text only. */
+      existing: Schema.NullOr(Schema.Array(UploadedAttachment)),
+      existingPreviews: Schema.Record(Schema.String, Schema.String),
     }),
   ),
   /**
@@ -336,7 +373,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     thread: Schema.optional(ThreadMention),
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
+    restore: Schema.optional(Schema.Array(RestoredFile)),
   },
+  ReceivedRoomCheck: { seq: Schema.Number, count: Schema.Number },
   ReceivedFocusRequest: { seq: Schema.Number },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
@@ -428,12 +467,34 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   RemovedPendingAttachment: { id: Schema.String },
   /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
   PressedAttachmentImage: { id: Schema.String },
+  /** A file tile or chip pressed: its preview opens, or a video plays in the lightbox. */
+  PressedAttachmentFile: { id: Schema.String },
+  /** An attachment's chip in the prompt pressed, by its context id. */
+  PressedAttachmentChip: { contextId: Schema.String },
+  /** A staged file's object URL, made to preview or play it. */
+  ReceivedLocalPreview: { id: Schema.String, url: Schema.String, open: Schema.Boolean },
+  ClosedAttachmentPreview: {},
+  /** The replaced message's own attachment removed from the edit. */
+  RemovedReplacedAttachment: { id: ChatAttachmentId },
+  ToggledAttachMenu: { open: Schema.Boolean },
+  PressedPickFolder: {},
+  ReceivedFolderPickable: { pickable: Schema.Boolean },
+  FailedFolderPicker: {},
+  /** Threads dragged in from the sidebar. */
+  DroppedThreads: { threads: Schema.Array(ScopedThreadRef) },
+  /** Dropped threads resolved: same-machine ones as mentions, others as transcript files. */
+  ResolvedDroppedThreads: {
+    mentions: Schema.Array(ThreadMention),
+    files: Schema.Array(Schema.instanceOf(File)),
+    failure: Schema.NullOr(Schema.Literals(["unreadable", "too-large"])),
+  },
   /** The desktop app began a window capture, which can fly into the attachment row. */
   StartedSnapShot: { id: Schema.String },
   ReceivedSnapShot: {
     id: Schema.String,
     file: Schema.instanceOf(File),
     previewUrl: Schema.NullOr(Schema.String),
+    source: Schema.optional(SnapShotSource),
   },
   /** A capture's tile waited out the desktop's flight without the capture arriving. */
   ExpiredSnapShotLanding: { id: Schema.String },
@@ -548,7 +609,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   DismissedServerUpdate: { key: Schema.String },
   ElapsedDisconnectDelay: { environmentId: EnvironmentId },
   PressedDisconnectServer: { environmentId: EnvironmentId },
-  ReceivedReplaceRequest: { seq: Schema.Number, id: Schema.String, text: Schema.String },
+  ReceivedReplaceRequest: {
+    seq: Schema.Number,
+    id: Schema.String,
+    text: Schema.String,
+    attachments: Schema.NullOr(Schema.Array(UploadedAttachment)),
+    previews: Schema.Record(Schema.String, Schema.String),
+  },
   CancelledReplacement: {},
   ReceivedLimitRecovery: { notice: Schema.NullOr(LimitRecoveryNotice) },
   PassedRecoveryDeadline: { at: Schema.String },
@@ -594,8 +661,20 @@ export const ComposerEvents = UiSchema.TaggedEnum({
    * `thread.editQueuedMessage`, `thread.steerQueuedMessage`.
    */
   PressedCommand: { command: Schema.String },
-  /** The prompt edited after a `Replace` request, sent in its place. */
-  SubmittedReplacement: { id: Schema.String, text: Schema.String },
+  /**
+   * The prompt edited after a `Replace` request, sent in its place, with the replaced message's
+   * attachments still kept (null for a text-only edit) and those added meanwhile.
+   */
+  SubmittedReplacement: {
+    id: Schema.String,
+    text: Schema.String,
+    existing: Schema.NullOr(Schema.Array(UploadedAttachment)),
+    attachments: Schema.Array(UploadedAttachment),
+    threadMentions: Schema.Array(ThreadMention),
+    annotations: Schema.Array(CitedContextRecord),
+  },
+  /** Answers `CheckRoom`: why the draft cannot take the files now, or null. */
+  CheckedRoom: { error: Schema.NullOr(Schema.String) },
   CancelledReplacement: { id: Schema.String },
   RequestedStop: {},
   /** ArrowUp went past the oldest loaded prompt; load `promptHistoryEarlier`. */

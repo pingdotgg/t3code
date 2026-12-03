@@ -132,6 +132,40 @@ export const attachmentMessage = (() => {
   ]);
 })();
 
+/** A Snap Shot capture sent alone, which shows its app and window over the image. */
+export const snapShotMessage = (() => {
+  const capture = image("capture", "Finder window.png");
+  const source = {
+    kind: "snap-shot" as const,
+    capturedAt: "2026-11-01T12:00:00.000Z",
+    appName: "Finder",
+    windowTitle: "Downloads",
+    accessibleText: "Downloads folder, 3 items",
+  };
+  return projectWith([
+    item(0, {
+      id: "user-snap-shot",
+      type: "user_message",
+      messageId: "msg-snap-shot",
+      inputIntent: "turn_start",
+      text: reference(capture),
+      attachments: [
+        {
+          type: "image",
+          id: capture.attachmentId,
+          name: capture.name,
+          mimeType: capture.mimeType,
+          sizeBytes: capture.sizeBytes,
+          source,
+        },
+      ],
+      context: { version: 1, records: [{ ...capture, source }] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  ]);
+})();
+
 function projectWith(visibleTurnItems: ReadonlyArray<ReturnType<typeof item>>) {
   return {
     ...projection,

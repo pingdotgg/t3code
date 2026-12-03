@@ -16,8 +16,10 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
 import { UploadedAttachment } from "../../model.ts";
-import { PanelAsk } from "../panel/panelRequest.ts";
+import { RestoredFile } from "../composer/composerState.ts";
+import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -106,8 +108,13 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     scopeId: CheckpointScopeId,
     restoreFiles: Schema.Boolean,
     text: Schema.String,
+    messageId: Schema.String,
   },
-  SucceededRewind: { text: Schema.String },
+  /** The rewound message has `count` attachments, which the composer must have room for. */
+  CountedRewindAttachments: { count: Schema.Number },
+  /** The composer's answer to the rewind's room check. */
+  CheckedRewindRoom: { error: Schema.NullOr(Schema.String) },
+  SucceededRewind: { text: Schema.String, restore: Schema.Array(RestoredFile) },
   PressedLoadEarlier: {},
   PressedLoadGap: { seamItemId: Schema.String },
   OpenedDeferredFold: { anchorIds: Schema.Array(TurnItemId) },
@@ -150,6 +157,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   RequestedOpenPreviewInPanel: { tabId: Schema.String },
   RequestedToolCallDiffInPanel: { itemId: Schema.String, path: Schema.String },
+  RequestedOpenAttachment: { attachment: AttachmentTarget },
   /** The right panel's pull request actions, which the app routes as the pull request page's. */
   ForwardedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
   ForwardedOpenThread: { thread: ScopedThreadRef },
@@ -172,8 +180,22 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   PressedEditNewestQueued: {},
   ToggledShowAllQueued: {},
   PressedEditQueued: { runId: RunId, text: Schema.String },
+  /** The queued message's own attachments, read to load it for editing; null when unknown. */
+  LoadedQueuedEdit: {
+    runId: RunId,
+    text: Schema.String,
+    attachments: Schema.NullOr(Schema.Array(UploadedAttachment)),
+    previews: Schema.Record(Schema.String, Schema.String),
+  },
   /** The composer's edit of a queued message (its `replaceRequest`) was sent or dropped. */
-  SubmittedQueuedEdit: { id: Schema.String, text: Schema.String },
+  SubmittedQueuedEdit: {
+    id: Schema.String,
+    text: Schema.String,
+    existing: Schema.NullOr(Schema.Array(UploadedAttachment)),
+    attachments: Schema.Array(UploadedAttachment),
+    threadMentions: Schema.Array(ThreadMention),
+    annotations: Schema.Array(CitedContextRecord),
+  },
   CancelledQueuedEdit: {},
   PressedResumeQueue: {},
   /** The missing-workspace warning's actions, and a check of the folder for one failure. */

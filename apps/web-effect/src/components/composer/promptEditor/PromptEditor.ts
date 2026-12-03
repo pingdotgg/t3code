@@ -33,6 +33,8 @@ const PromptEditorArgs = {
       contextId: Schema.String,
       title: Schema.NullOr(Schema.String),
       previewUrl: Schema.NullOr(Schema.String),
+      size: Schema.optional(Schema.NullOr(Schema.String)),
+      video: Schema.optional(Schema.Boolean),
     }),
   ),
   openCitationStart: Schema.NullOr(Schema.Number),

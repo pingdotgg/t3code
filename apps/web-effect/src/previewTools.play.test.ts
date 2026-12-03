@@ -5,6 +5,7 @@ import {
   type PreviewAnnotationPayload,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { Component } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -25,6 +26,7 @@ import {
 } from "./components/preview/PreviewComposerInbox.ts";
 import { PreviewSurface, PreviewSurfaceProps } from "./components/preview/PreviewSurface.ts";
 import { I18n } from "./i18n/I18n.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { Toast } from "./ui/index.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
@@ -123,15 +125,17 @@ const HostedComposer = Html.component({
   props: ComposerProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
 
 it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () => {
   const pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [];

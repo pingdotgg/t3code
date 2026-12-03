@@ -766,7 +766,7 @@ export function removeAttachmentReference(text: string, attachment: AttachmentRe
 /** apps/web's attachmentContextRecord for each attachment the text still references. */
 export function attachmentContextRecords(
   text: string,
-  attachments: ReadonlyArray<AttachmentRef>,
+  attachments: ReadonlyArray<AttachmentRef & Pick<UploadedAttachment, "source">>,
   /** Context ids linked from elsewhere, such as an annotation's screenshot. */
   alsoLinked: ReadonlyArray<string> = [],
 ): ReadonlyArray<ImageContextRecord | FileContextRecord> {
@@ -789,7 +789,11 @@ export function attachmentContextRecords(
     };
     return [
       attachment.type === "image"
-        ? { ...base, kind: "image" as const }
+        ? {
+            ...base,
+            kind: "image" as const,
+            ...(attachment.source === undefined ? {} : { source: attachment.source }),
+          }
         : { ...base, kind: "file" as const },
     ];
   });

@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   RuntimeRequestId,
   ScopedProjectRef,
+  SnapShotSource,
   type ScopedThreadRef,
   ThreadId,
   ThreadIssueLink,
@@ -194,6 +195,8 @@ export const UploadedAttachment = Schema.Struct({
   name: Schema.String,
   mimeType: Schema.String,
   sizeBytes: Schema.Number,
+  /** A desktop capture's window and contents, sent on its image record. */
+  source: Schema.optional(SnapShotSource),
 });
 export type UploadedAttachment = typeof UploadedAttachment.Type;
 

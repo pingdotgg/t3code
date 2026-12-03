@@ -67,8 +67,8 @@ export class ExpandImages extends Command.Service<ExpandImages>()("t3/thread/Exp
 }
 
 /**
- * A sent file, opened in a new tab or downloaded. apps/web previews it in the right panel, which
- * has no attachment view here yet.
+ * A sent file, downloaded, or opened in a new tab where there is no right panel to preview it in
+ * (the guest page).
  */
 export class OpenAttachment extends Command.Service<OpenAttachment>()("t3/thread/OpenAttachment", {
   args: {

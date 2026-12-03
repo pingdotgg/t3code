@@ -8,6 +8,7 @@ import type {
   DesktopSnapShotShortcutAvailability,
   DesktopSnapShotState,
   SnapShotShortcut,
+  SnapShotSource,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -36,7 +37,12 @@ export class SnapShotError extends Schema.TaggedError<SnapShotError>()("SnapShot
  */
 export type SnapShotArrival =
   | { readonly _tag: "Started"; readonly id: string }
-  | { readonly _tag: "Captured"; readonly id: string; readonly file: File }
+  | {
+      readonly _tag: "Captured";
+      readonly id: string;
+      readonly file: File;
+      readonly source: SnapShotSource;
+    }
   | { readonly _tag: "Failed"; readonly id: string | null; readonly message: string | null };
 
 /** apps/web's desktop SnapShot bridge: window captures the desktop app hands to the draft. */
@@ -174,6 +180,7 @@ const makeFor = Effect.fnUntraced(function* (bridge: DesktopBridge | undefined) 
             _tag: "Captured",
             id: item.id,
             file: toFile(capture.dataUrl, capture.name, capture.mimeType),
+            source: capture.source,
           });
           const landing = destinations.get(item.id);
           destinations.delete(item.id);

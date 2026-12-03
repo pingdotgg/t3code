@@ -1,4 +1,4 @@
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
@@ -12,8 +12,10 @@ import {
   LoadComposerState,
   SendPrompt,
 } from "./Composer.ts";
+import { CheckFolderPicking } from "./composer/attachmentCommands.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
 import type { ProviderStatusNotice, SendPromptInput } from "../domain/composer/composerSchemas.ts";
+import { attachmentContextRecords, attachmentReference } from "../domain/composer/composerLogic.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -97,6 +99,11 @@ describe("Composer send", () => {
           ],
         },
       ],
+      // A browser has no folder picker.
+      [
+        CheckFolderPicking,
+        { success: () => [ComposerMessage.ReceivedFolderPickable({ pickable: false })] },
+      ],
       [
         SendPrompt,
         {
@@ -156,3 +163,47 @@ it("a recalled prompt brings back the threads it linked", () => {
   assert.strictEqual(s.current.model.draft, "Compare with @thread");
   assert.deepStrictEqual(s.current.model.threadMentions, [linked]);
 });
+
+it.effect("a desktop capture keeps its window details once its upload lands", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    const source = {
+      kind: "snap-shot" as const,
+      capturedAt: "2026-12-01T12:00:00.000Z",
+      appName: "Safari",
+      windowTitle: "Docs",
+    };
+    s.send(ComposerMessage.StartedSnapShot({ id: "cap-1" })).send(
+      ComposerMessage.ReceivedSnapShot({
+        id: "cap-1",
+        file: new File([new Uint8Array(4)], "shot.png", { type: "image/png" }),
+        previewUrl: "blob:shot",
+        source,
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const attachment = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-shot"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 4,
+    };
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment,
+        previewUrl: "blob:shot",
+        snapShotId: "cap-1",
+      }),
+    );
+    const landed = s.current.model.attachments.find((entry) => entry.id === attachment.id);
+    assert.deepStrictEqual(landed?.source, source);
+    // The capture's window details go out on its image record, so the sent message keeps them.
+    assert.deepInclude(attachmentContextRecords(attachmentReference(landed!), [landed!])[0], {
+      kind: "image",
+      source,
+    });
+  }),
+);

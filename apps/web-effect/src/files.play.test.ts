@@ -18,6 +18,7 @@ import { Toast } from "./ui/index.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as FilesApi from "./services/FilesApi.ts";
+import * as ThreadApi from "./services/ThreadApi.ts";
 import { PanelAsk } from "./components/panel/panelRequest.ts";
 import { LiveServerConfig } from "./queries/LiveServerConfig.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
@@ -171,6 +172,45 @@ it.effect("keeps a requested test file shown while test files are hidden", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Hide test files" }));
     yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+// A sent attachment's URL is minted from its id.
+const AttachmentUrls = Layer.effect(
+  ThreadApi.ThreadApi,
+  Effect.map(ThreadApi.ThreadApi, (api) => ({
+    ...api,
+    assetUrl: (resource: Parameters<typeof api.assetUrl>[0]) =>
+      resource._tag === "attachment"
+        ? Effect.succeed(`/assets/${resource.attachmentId}`)
+        : api.assetUrl(resource),
+  })),
+);
+
+it.effect("a sent file opens in its own tab with apps/web's attachment header", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      request: {
+        seq: 1,
+        ask: PanelAsk.OpenAttachment({
+          attachment: {
+            attachmentId: "shot",
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 2048,
+          },
+        }),
+      },
+    });
+
+    yield* play.expect(HtmlLocator.role("tab", { name: /shot\.png/ })).toExist();
+    yield* play.expect(Locator.text("Attachment")).toExist();
+    yield* play.expect(Locator.text("2 KB")).toExist();
+    yield* play.expect(HtmlLocator.role("img", { name: "shot.png" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Save file" })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close shot.png" }));
+    yield* play.expect(HtmlLocator.role("tab", { name: /shot\.png/ })).toBeAbsent();
+  }).pipe(Effect.provide(AttachmentUrls.pipe(Layer.provideMerge(testLayer)))),
 );
 
 // The wire schema refuses a blank cwd, which a thread has until its workspace loads.

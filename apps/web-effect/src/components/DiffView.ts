@@ -61,7 +61,8 @@ import { fileBaseName } from "./files/fileActions.ts";
 import { FilePreview } from "./files/FilePreview.ts";
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
-import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import { AttachmentTarget, PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { ThreadRelations } from "../domain/thread/detailsData.ts";
 import { closedTooltip, IconToggle, OpenTooltip, type Tips } from "./panel/chrome.ts";
@@ -164,6 +165,8 @@ const Surface = Schema.Union([
     revealLine: Schema.Number,
     /** A device tab's name, as the user renamed it. */
     title: Schema.optional(Schema.String),
+    /** A file tab showing a sent attachment rather than a workspace file; `path` is its name. */
+    attachment: Schema.optional(AttachmentTarget),
   }),
   Schema.Struct({
     id: Schema.String,
@@ -271,6 +274,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedPreviewToggle: { show: Schema.Boolean },
   PressedToggleTerminal: {},
   RequestedOpenFileFromPanel: { path: Schema.String, line: Schema.Number },
+  RequestedOpenAttachment: { attachment: AttachmentTarget },
   ReceivedOpenChanges: {},
   RequestedMentionFromPanel: { path: Schema.String },
   RequestedToggleExplorerFilePreview: {},
@@ -645,7 +649,9 @@ const tabMenuItems = (
       ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
       : []),
     ...(surface.kind === "device" ? [{ id: "rename", label: m(msg("Rename")) }] : []),
-    ...(surface.kind === "file" ? [{ id: "copy-path", label: m(msg("Copy path")) }] : []),
+    ...(surface.kind === "file" && surface.attachment === undefined
+      ? [{ id: "copy-path", label: m(msg("Copy path")) }]
+      : []),
     ...(surface.kind === "preview"
       ? [
           {
@@ -886,6 +892,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
         ? DiffViewMessage.RequestedRevealFolder({ path })
         : DiffViewMessage.RequestedOpenFileFromPanel({ path, line }),
     RevealDiff: ({ path, scope }) => DiffViewMessage.ReceivedDiffReveal({ path, scope }),
+    OpenAttachment: ({ attachment }) => DiffViewMessage.RequestedOpenAttachment({ attachment }),
     OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
@@ -1204,7 +1211,9 @@ export const DiffViewNoDeps = Html.component({
               )
             : step;
         case "copy-path":
-          return surface.kind === "file" ? step.run(CopyText.make({ text: surface.path })) : step;
+          return surface.kind === "file" && surface.attachment === undefined
+            ? step.run(CopyText.make({ text: surface.path }))
+            : step;
         case "rename":
           return surface.kind === "device"
             ? step.evolve({
@@ -1280,6 +1289,22 @@ export const DiffViewNoDeps = Html.component({
       const next = { ...$.model, surfaces, activeId: id };
       return $.evolve({ surfaces, activeId: id }).run(
         persistPanel($.props, next),
+        ...focusChanged($.model.activeId, id),
+      );
+    },
+    // apps/web's openAttachment: like a file tab, it takes the Files tab's place.
+    RequestedOpenAttachment: ($, { attachment }) => {
+      const id = `attachment:${attachment.attachmentId}`;
+      const kept = $.model.surfaces.filter((surface) => surface.kind !== "files");
+      const surfaces = kept.some((surface) => surface.id === id)
+        ? kept
+        : [
+            ...kept,
+            { id, kind: "file" as const, path: attachment.name, revealLine: 0, attachment },
+          ];
+      const closed = $.model.closed.filter((surface) => surface.id !== id);
+      return $.evolve({ surfaces, activeId: id, addMenuOpen: false, closed }).run(
+        persistPanel($.props, { surfaces, activeId: id, closed }),
         ...focusChanged($.model.activeId, id),
       );
     },
@@ -1764,7 +1789,10 @@ export const DiffViewNoDeps = Html.component({
                   title: tabTitle(surface),
                   icon: surfaceIcon(surface),
                   closable: true,
-                  hint: surface.kind === "file" ? surface.path : undefined,
+                  hint:
+                    surface.kind === "file" && surface.attachment === undefined
+                      ? surface.path
+                      : undefined,
                   dirty: model.pendingSaves.includes(surface.id),
                   selected: selectedIds.includes(surface.id),
                 })),
@@ -1882,6 +1910,12 @@ export const DiffViewNoDeps = Html.component({
                 : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
           });
         case "file":
+          if (surface.attachment !== undefined) {
+            return AttachmentPreview(h, {
+              key: surface.id,
+              props: { attachment: surface.attachment, theme: props.theme },
+            });
+          }
           // A tab restored on load opens before the thread's workspace is known; reading a file
           // with no workspace fails, so the tab waits for it.
           if (props.cwd.length === 0) return Spinner(h, { size: 14 });
@@ -2009,6 +2043,8 @@ export const DiffViewNoDeps = Html.component({
                     threadId: event.threadId,
                     title: event.title,
                   });
+                case "RequestedOpenAttachment":
+                  return DiffViewMessage.RequestedOpenAttachment({ attachment: event.attachment });
               }
             },
           });

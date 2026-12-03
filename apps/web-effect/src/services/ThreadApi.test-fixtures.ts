@@ -11,7 +11,7 @@ import { type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import { type ThreadRelations } from "../domain/thread/detailsData.ts";
 import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import * as Environments from "./Environments.ts";
-import { type ThreadApiCall, ThreadApi } from "./ThreadApi.ts";
+import { type ThreadApiCall, ThreadApi, type UserMessageSource } from "./ThreadApi.ts";
 
 /** Records every call; `snapshots` seeds a fixed timeline per thread for play tests. */
 export const makeMemory = (options?: {
@@ -24,6 +24,10 @@ export const makeMemory = (options?: {
   readonly search?: OrchestrationV2SearchThreadResult;
   /** Each thread's worktree setup; without one a thread has none. */
   readonly worktreeSetup?: Readonly<Record<string, WorktreeSetupState>>;
+  /** User messages the projection holds, found by message id or by the run they start. */
+  readonly userMessages?: ReadonlyArray<UserMessageSource & { readonly runId?: string }>;
+  /** Asset URLs by attachment id; others are unavailable. */
+  readonly assetUrls?: Readonly<Record<string, string>>;
 }) =>
   Layer.effect(
     ThreadApi,
@@ -54,8 +58,14 @@ export const makeMemory = (options?: {
           record({ _tag: "cancelQueuedRun", threadId, runId }),
         startQueuedRun: ({ threadId, runId }) =>
           record({ _tag: "startQueuedRun", threadId, runId }),
-        editQueuedRun: ({ threadId, runId, text }) =>
-          record({ _tag: "editQueuedRun", threadId, runId, text }),
+        editQueuedRun: ({ threadId, runId, text, edit }) =>
+          record({ _tag: "editQueuedRun", threadId, runId, text, ...(edit ? { edit } : {}) }),
+        userMessage: ({ messageId, runId }) =>
+          Effect.succeed(
+            options?.userMessages?.find((message) =>
+              messageId === undefined ? message.runId === runId : message.messageId === messageId,
+            ) ?? null,
+          ),
         resumeQueue: (threadId) => record({ _tag: "resumeQueue", threadId }),
         worktreeSetup: (threadId) => Stream.succeed(options?.worktreeSetup?.[threadId] ?? null),
         cancelWorktreeSetup: (threadId) =>
@@ -83,7 +93,15 @@ export const makeMemory = (options?: {
         prefetch: () => Effect.void,
         projectFavicon: () => Stream.succeed(null),
         threadTitle: () => Stream.empty,
-        assetUrl: () => Effect.fail(new Environments.RpcUnavailableError()),
+        assetUrl: (resource) => {
+          const url =
+            resource._tag === "attachment"
+              ? options?.assetUrls?.[resource.attachmentId]
+              : undefined;
+          return url === undefined
+            ? Effect.fail(new Environments.RpcUnavailableError())
+            : Effect.succeed(url);
+        },
         answerSecret: (input) => record({ _tag: "answerSecret", input }),
         answerFeedback: (input) => record({ _tag: "answerFeedback", input }),
         answerLink: (input) => record({ _tag: "answerLink", input }),

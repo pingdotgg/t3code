@@ -3,7 +3,8 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
-import { ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import { attachmentMessage } from "../../domain/thread/timeline.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { TimelineRow, TimelineRowEvents, TimelineRowMessage } from "./TimelineRow.ts";
@@ -142,6 +143,33 @@ describe("TimelineRow worktree preparation", () => {
       });
       s.send(TimelineRowMessage.PressedRetryWorkspacePreparation({ runId })).emitted(
         TimelineRowEvents.RequestedRetryWorkspacePreparation({ runId }),
+      );
+    }),
+  );
+});
+
+describe("TimelineRow sent files", () => {
+  const row = projectThreadSnapshot(attachmentMessage).rows.find(
+    (candidate) => candidate._tag === "UserMessage",
+  )!;
+  const preview = TimelineRowMessage.PressedAttachment({
+    attachmentId: "notes",
+    name: "notes.pdf",
+    download: false,
+  });
+
+  it.effect("a file's preview asks for the right panel's attachment tab, as apps/web's", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, { ...props, row });
+      s.send(preview).emitted(
+        TimelineRowEvents.RequestedOpenAttachment({
+          attachment: {
+            attachmentId: "notes",
+            name: "notes.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 1_300_000,
+          },
+        }),
       );
     }),
   );

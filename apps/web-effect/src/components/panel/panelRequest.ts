@@ -4,6 +4,15 @@ import * as Schema from "effect/Schema";
 
 import { SurfaceKind } from "./SurfaceLauncher.ts";
 
+/** A sent attachment, as the right panel's attachment tab shows it. */
+export const AttachmentTarget = Schema.Struct({
+  attachmentId: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+});
+export type AttachmentTarget = typeof AttachmentTarget.Type;
+
 /** What the thread asks of its right panel. */
 export const PanelAsk = UiSchema.TaggedEnum({
   /** Open a file tab; a folder (or a trailing slash) opens the Files tab on it instead. */
@@ -14,6 +23,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
   },
   /** apps/web's chat diff link: the Diff tab, showing `path` in `scope`. */
   RevealDiff: { path: Schema.String, scope: Schema.String },
+  /** apps/web's openAttachment: a sent file in its own tab. */
+  OpenAttachment: { attachment: AttachmentTarget },
   OpenSideChat: { threadId: ThreadId },
   /** apps/web's details-card Changes row: the Diff tab. */
   OpenChanges: {},

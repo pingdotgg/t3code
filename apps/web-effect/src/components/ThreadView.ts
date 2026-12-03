@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   CheckpointId,
   CheckpointScopeId,
   GuestMessageId,
@@ -21,6 +22,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import {
@@ -34,6 +36,10 @@ import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/setting
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
+import {
+  collectComposerContextReferences,
+  restoreAttachmentOnlyBootstrapPrompt,
+} from "@t3tools/shared/composerContextReferences";
 import {
   ArrowUpLeft,
   CircleAlert,
@@ -50,7 +56,10 @@ import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thre
 import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
-import { messagesFor } from "../i18n/messages.ts";
+import { asText, messagesFor } from "../i18n/messages.ts";
+import { attachmentContextId } from "../domain/composer/composerLogic.ts";
+import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
+import { messageContext } from "../services/ComposerApi.ts";
 
 import {
   isThreadActiveStatus,
@@ -272,6 +281,16 @@ export const ThreadViewModel = Schema.Struct({
   /** The last `seq` given to a composer or panel ask. */
   requestSeq: Schema.Number,
   editingQueuedRunId: Schema.NullOr(RunId),
+  /** A rewind waiting on the composer's room for its message's attachments. */
+  pendingRewind: Schema.NullOr(
+    Schema.Struct({
+      checkpointId: CheckpointId,
+      scopeId: CheckpointScopeId,
+      restoreFiles: Schema.Boolean,
+      text: Schema.String,
+      messageId: Schema.String,
+    }),
+  ),
   /** The queue lists every message instead of the first few. */
   showAllQueued: Schema.Boolean,
   /** Files are dragged over the chat, which shows apps/web's "Drop files to attach". */
@@ -649,6 +668,82 @@ class RetryWorkspacePreparation extends Command.Service<RetryWorkspacePreparatio
   );
 }
 
+/** The rewound message's attachments, which must fit in the composer before the rewind runs. */
+class CountRewindAttachments extends Command.Service<CountRewindAttachments>()(
+  "t3/CountRewindAttachments",
+  { args: { threadId: ThreadId, messageId: Schema.String }, success: ThreadViewMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, messageId }) =>
+        api.userMessage({ threadId, messageId }).pipe(
+          Effect.map((source) =>
+            ThreadViewMessage.CountedRewindAttachments({
+              count: source?.attachments.length ?? 0,
+            }),
+          ),
+          Effect.orElseSucceed(() => ThreadViewMessage.CountedRewindAttachments({ count: 0 })),
+        );
+    }),
+  );
+}
+
+const isChatFileOrImage = (
+  attachment: ChatAttachment,
+): attachment is Extract<ChatAttachment, { readonly type: "image" | "file" }> =>
+  attachment.type === "image" || attachment.type === "file";
+
+/** apps/web's prepareRevertedMessageAttachments: a sent attachment read back as a file. */
+const restoreAttachment = Effect.fn("ThreadView.restoreAttachment")(function* (
+  api: ThreadApi.ThreadApi["Service"],
+  client: HttpClient.HttpClient,
+  attachment: ChatAttachment,
+  context: ThreadApi.UserMessageSource["context"],
+) {
+  if (!isChatFileOrImage(attachment)) {
+    return yield* Effect.fail(
+      asText(msg("This message has an attachment that cannot be restored.")),
+    );
+  }
+  const unreadable = asText(msg`Could not restore attachment: ${{ name: attachment.name }}`);
+  const url = yield* api
+    .assetUrl({
+      _tag: "attachment",
+      attachmentId: attachment.id,
+      fileName: attachment.name,
+      mimeType: attachment.mimeType,
+    })
+    .pipe(Effect.mapError(() => asText(msg("The environment is not connected."))));
+  const bytes = yield* client.get(url).pipe(
+    Effect.flatMap(HttpClientResponse.filterStatusOk),
+    Effect.flatMap((response) => response.arrayBuffer),
+    Effect.mapError(() => unreadable),
+    Effect.timeoutOrElse({ duration: "30 seconds", orElse: () => Effect.fail(unreadable) }),
+  );
+  // The sent text names the attachment by its records' context ids; the copy takes them over.
+  const replaces = [
+    ...new Set([
+      attachmentContextId(attachment),
+      ...(context?.records ?? []).flatMap((record) =>
+        (record.kind === "image" || record.kind === "file") &&
+        "attachmentId" in record &&
+        record.attachmentId === attachment.id
+          ? [record.contextId as string]
+          : [],
+      ),
+    ]),
+  ];
+  return {
+    file: new File([bytes], attachment.name, { type: attachment.mimeType }),
+    replaces,
+  };
+});
+
+/**
+ * apps/web's rewindToMessage: the message's attachments are read back first, so a failure leaves
+ * the thread as it was; then the thread rewinds and the draft takes the text and the files.
+ */
 class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
   args: {
     threadId: ThreadId,
@@ -656,20 +751,93 @@ class RewindThread extends Command.Service<RewindThread>()("t3/RewindThread", {
     scopeId: CheckpointScopeId,
     restoreFiles: Schema.Boolean,
     restoredText: Schema.String,
+    /** The message rewound to, when its attachments go back in the draft. */
+    messageId: Schema.optional(Schema.String),
   },
   success: ThreadViewMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ restoredText, ...args }) =>
-        api.rewind(args).pipe(
-          Effect.match({
-            onSuccess: () => ThreadViewMessage.SucceededRewind({ text: restoredText }),
-            onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
-          }),
+      const client = yield* HttpClient.HttpClient;
+      return ({ restoredText, messageId, ...args }) =>
+        Effect.gen(function* () {
+          const source =
+            messageId === undefined
+              ? null
+              : yield* api
+                  .userMessage({ threadId: args.threadId, messageId })
+                  .pipe(Effect.orElseSucceed(() => null));
+          const restore = yield* Effect.forEach(source?.attachments ?? [], (attachment) =>
+            restoreAttachment(api, client, attachment, source?.context),
+          );
+          return yield* api.rewind(args).pipe(
+            Effect.match({
+              onSuccess: () => ThreadViewMessage.SucceededRewind({ text: restoredText, restore }),
+              onFailure: (error) =>
+                ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+            }),
+          );
+        }).pipe(
+          Effect.catch((message) => Effect.succeed(ThreadViewMessage.FailedAction({ message }))),
         );
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
+}
+
+/** apps/web's beginEdit: a queued message loads with its own attachments, already uploaded. */
+class LoadQueuedEdit extends Command.Service<LoadQueuedEdit>()("t3/LoadQueuedEdit", {
+  args: { threadId: ThreadId, runId: RunId, text: Schema.String },
+  success: ThreadViewMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, runId, text }) =>
+        Effect.gen(function* () {
+          const source = yield* api
+            .userMessage({ threadId, runId })
+            .pipe(Effect.orElseSucceed(() => null));
+          const own = source?.attachments ?? [];
+          // An attachment this client cannot hold would be lost by a save, so the edit stays text.
+          if (source === null || !own.every(isChatFileOrImage)) {
+            return ThreadViewMessage.LoadedQueuedEdit({
+              runId,
+              text,
+              attachments: null,
+              previews: {},
+            });
+          }
+          const attachments = own.filter(isChatFileOrImage).map((attachment) => ({
+            type: attachment.type,
+            id: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          }));
+          const previews = yield* Effect.forEach(
+            attachments.filter((attachment) => attachment.type === "image"),
+            (attachment) =>
+              api
+                .assetUrl({
+                  _tag: "attachment",
+                  attachmentId: attachment.id,
+                  fileName: attachment.name,
+                  mimeType: attachment.mimeType,
+                })
+                .pipe(
+                  Effect.map((url) => [[attachment.id, url] as const]),
+                  Effect.orElseSucceed(() => []),
+                ),
+            { concurrency: 4 },
+          );
+          return ThreadViewMessage.LoadedQueuedEdit({
+            runId,
+            text,
+            attachments,
+            previews: Object.fromEntries(previews.flat()),
+          });
+        });
     }),
   );
 }
@@ -683,20 +851,32 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
     text: Schema.String,
     /** For "start": the active turn to steer it into, else it starts its own turn. */
     targetRunId: Schema.optional(RunId),
+    /** For "edit": the message's kept and added attachments and its context, saved together. */
+    edit: Schema.optional(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        existing: Schema.Array(UploadedAttachment),
+        attachments: Schema.Array(UploadedAttachment),
+        threadMentions: Schema.Array(ThreadMention),
+        annotations: Schema.Array(CitedContextRecord),
+      }),
+    ),
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      return ({ threadId, runId, action, text, targetRunId }) =>
+      return ({ threadId, runId, action, text, targetRunId, edit }) =>
         (runId === null || action === "resume"
           ? api.resumeQueue(threadId)
           : action === "cancel"
             ? api.cancelQueuedRun({ threadId, runId })
             : action === "start"
               ? api.startQueuedRun({ threadId, runId, targetRunId })
-              : api.editQueuedRun({ threadId, runId, text })
+              : edit === undefined
+                ? api.editQueuedRun({ threadId, runId, text })
+                : saveQueuedEdit(api, { threadId, runId, text, ...edit })
         ).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
@@ -707,6 +887,79 @@ class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/UpdateQueue
     }),
   );
 }
+
+/**
+ * apps/web's submitQueuedRunEdit: the edit replaces the message's attachments with the kept and the
+ * new ones, keeps the records the draft does not own unless their attachment went, and adds the
+ * draft's own.
+ */
+const saveQueuedEdit = Effect.fn("ThreadView.saveQueuedEdit")(function* (
+  api: ThreadApi.ThreadApi["Service"],
+  input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly text: string;
+    readonly environmentId: EnvironmentId;
+    readonly existing: ReadonlyArray<UploadedAttachment>;
+    readonly attachments: ReadonlyArray<UploadedAttachment>;
+    readonly threadMentions: ReadonlyArray<ThreadMention>;
+    readonly annotations: ReadonlyArray<CitedContextRecord>;
+  },
+) {
+  const source = yield* api.userMessage({ threadId: input.threadId, runId: input.runId });
+  if (source === null) {
+    return yield* api.editQueuedRun({
+      threadId: input.threadId,
+      runId: input.runId,
+      text: input.text,
+    });
+  }
+  const keptIds = new Set<string>(input.existing.map((attachment) => attachment.id));
+  const referenced = new Set<string>(
+    collectComposerContextReferences(input.text).map((reference) => reference.contextId),
+  );
+  // Thread and machine mentions belong to the draft, so a chip removed while editing is dropped.
+  const kept = (source.context?.records ?? []).filter((record) =>
+    record.kind === "thread" || record.kind === "environment"
+      ? referenced.has(record.contextId)
+      : !("attachmentId" in record) || keptIds.has(record.attachmentId),
+  );
+  const added =
+    messageContext(
+      input.text,
+      input.environmentId,
+      input.threadMentions,
+      input.attachments,
+      input.annotations,
+    ).context?.records ?? [];
+  const attachments: ReadonlyArray<ChatAttachment> = [
+    ...source.attachments.filter((attachment) => keptIds.has(attachment.id)),
+    ...input.attachments.map(({ type, id, name, mimeType, sizeBytes }) => ({
+      type,
+      id,
+      name,
+      mimeType,
+      sizeBytes,
+    })),
+  ];
+  return yield* api.editQueuedRun({
+    threadId: input.threadId,
+    runId: input.runId,
+    text: restoreAttachmentOnlyBootstrapPrompt(input.text, attachments.length > 0),
+    edit: {
+      messageId: source.messageId,
+      attachments,
+      context: {
+        version: 1,
+        records: [
+          ...new Map(
+            [...kept, ...added].map((record) => [record.contextId, record] as const),
+          ).values(),
+        ],
+      },
+    },
+  });
+});
 
 /** apps/web GuestPendingMessages and GuestShareIndicator: answer a guest's message, or end the link. */
 class GuestShareAction extends Command.Service<GuestShareAction>()("t3/GuestShareAction", {
@@ -990,6 +1243,8 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.PressedRunScript({ command: event.command });
     case "RequestedFileDrag":
       return ThreadViewMessage.StartedFileDrag({ path: event.path });
+    case "RequestedOpenAttachment":
+      return ThreadViewMessage.RequestedOpenAttachment({ attachment: event.attachment });
     case "RequestedOpenChangeRequest":
       return ThreadViewMessage.RequestedOpenChangeRequest({
         url: event.url,
@@ -1081,6 +1336,7 @@ const ThreadViewBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     confirmingArchive: null,
+    pendingRewind: null,
   }),
 })
   .make({
@@ -1115,6 +1371,7 @@ const ThreadViewBase = Html.component({
         parentTitle: null,
         panelRequest: null,
         requestSeq: 0,
+        pendingRewind: null,
         editingQueuedRunId: null,
         showAllQueued: false,
         fileDragActive: false,
@@ -1527,16 +1784,29 @@ const ThreadViewBase = Html.component({
         ),
       RequestedOpenSetupTerminal: ($, { terminalId }) =>
         revealTerminal($, terminalId, $.props.terminalOpen),
-      RequestedRewind: ($, { checkpointId, scopeId, restoreFiles, text }) =>
-        $.evolve({ actionError: null }).run(
-          RewindThread.make({
+      RequestedRewind: ($, rewind) =>
+        $.evolve({ actionError: null, pendingRewind: rewind }).run(
+          CountRewindAttachments.make({
             threadId: $.props.threadId,
-            checkpointId,
-            scopeId,
-            restoreFiles,
-            restoredText: text,
+            messageId: rewind.messageId,
           }),
         ),
+      // apps/web checks the draft has room for the message's attachments before rewinding.
+      CountedRewindAttachments: ($, { count }) => {
+        const rewind = $.model.pendingRewind;
+        if (rewind === null) return $;
+        return count === 0
+          ? $.evolve({ pendingRewind: null }).run(rewindCommand($.props.threadId, rewind, false))
+          : askComposer($, ComposerAsk.CheckRoom({ count }));
+      },
+      CheckedRewindRoom: ($, { error }) => {
+        const rewind = $.model.pendingRewind;
+        if (rewind === null) return $;
+        const step = $.evolve({ pendingRewind: null });
+        return error !== null
+          ? step.evolve({ actionError: error })
+          : step.run(rewindCommand($.props.threadId, rewind, true));
+      },
       PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
       PressedLoadGap: ($, { seamItemId }) =>
         $.run(LoadEarlier.make({ threadId: $.props.threadId, gapSeamItemId: seamItemId })),
@@ -1546,8 +1816,13 @@ const ThreadViewBase = Html.component({
         rowId === $.model.minimapHover ? $ : $.evolve({ minimapHover: rowId }),
       SelectedMinimapTurn: ($, { rowId }) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId, nonce: nonce + 1 }) }),
-      SucceededRewind: ($, { text }) =>
-        text.length === 0 ? $ : askComposer($, ComposerAsk.Insert({ text })),
+      SucceededRewind: ($, { text, restore }) =>
+        text.length === 0 && restore.length === 0
+          ? $
+          : askComposer(
+              $,
+              ComposerAsk.Insert({ text, ...(restore.length > 0 ? { restore } : {}) }),
+            ),
       RequestedOpenFileInPanel: ($, { path, line, directory }) =>
         askPanel(
           $,
@@ -1562,6 +1837,8 @@ const ThreadViewBase = Html.component({
         ),
       RequestedOpenPreviewInPanel: ($, { tabId }) =>
         askPanel($, PanelAsk.OpenPreviewTab({ tabId }), $.props.diffPanelOpen),
+      RequestedOpenAttachment: ($, { attachment }) =>
+        askPanel($, PanelAsk.OpenAttachment({ attachment }), $.props.diffPanelOpen),
       CitedSelection: ($, { citation }) =>
         $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
       ReceivedCitationLocation: ($, { pathname, hash }) => {
@@ -1690,28 +1967,56 @@ const ThreadViewBase = Html.component({
         );
         return newest === undefined
           ? $
-          : askComposer(
-              $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }),
-              ComposerAsk.Replace({ id: newest.runId, text: newest.text }),
+          : $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }).run(
+              LoadQueuedEdit.make({
+                threadId: $.props.threadId,
+                runId: newest.runId,
+                text: newest.text,
+              }),
             );
       },
       ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
       PressedEditQueued: ($, { runId, text }) =>
-        askComposer(
-          $.evolve({ editingQueuedRunId: runId }),
-          ComposerAsk.Replace({ id: runId, text }),
+        $.evolve({ editingQueuedRunId: runId }).run(
+          LoadQueuedEdit.make({ threadId: $.props.threadId, runId, text }),
         ),
-      SubmittedQueuedEdit: ($, { id, text }) => {
+      LoadedQueuedEdit: ($, { runId, text, attachments, previews }) =>
+        $.model.editingQueuedRunId !== runId
+          ? $
+          : askComposer(
+              $,
+              ComposerAsk.Replace({
+                id: runId,
+                text,
+                ...(attachments === null ? {} : { attachments, previews }),
+              }),
+            ),
+      SubmittedQueuedEdit: (
+        $,
+        { id, text, existing, attachments, threadMentions, annotations },
+      ) => {
         const runId = $.model.editingQueuedRunId;
         const trimmed = text.trim();
         const done = $.evolve({ editingQueuedRunId: null });
-        if (runId === null || runId !== id || trimmed.length === 0) return done;
+        if (runId === null || runId !== id) return done;
+        if (existing === null && trimmed.length === 0) return done;
         return done.run(
           UpdateQueuedRun.make({
             threadId: $.props.threadId,
             runId,
             action: "edit",
             text: trimmed,
+            ...(existing === null
+              ? {}
+              : {
+                  edit: {
+                    environmentId: $.props.environmentId,
+                    existing,
+                    attachments,
+                    threadMentions,
+                    annotations,
+                  },
+                }),
           }),
         );
       },
@@ -2469,10 +2774,9 @@ const ThreadViewBase = Html.component({
                           onEmit: (event) => {
                             switch (event._tag) {
                               case "SubmittedReplacement":
-                                return ThreadViewMessage.SubmittedQueuedEdit({
-                                  id: event.id,
-                                  text: event.text,
-                                });
+                                return ThreadViewMessage.SubmittedQueuedEdit(event);
+                              case "CheckedRoom":
+                                return ThreadViewMessage.CheckedRewindRoom({ error: event.error });
                               case "CancelledReplacement":
                                 return ThreadViewMessage.CancelledQueuedEdit();
                               case "HandledRequest":
@@ -2635,7 +2939,7 @@ const ThreadViewBase = Html.component({
     Component.provide(RespondUserInput.layer),
     Component.provide(DismissUserInput.layer),
     Component.provide([ForkFromRun.layer, RetryWorkspacePreparation.layer]),
-    Component.provide(RewindThread.layer),
+    Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
     Component.provide(UpdateQueuedRun.layer),
     Component.provide(GuestShareAction.layer),
     Component.provide([LoadEarlier.layer, RetryThreadStream.layer]),
@@ -3035,6 +3339,21 @@ const PASTE_TARGETS = [
 ].join(",");
 
 /** Hands the composer an ask. */
+function rewindCommand(
+  threadId: ThreadId,
+  rewind: NonNullable<ThreadViewModel["pendingRewind"]>,
+  withAttachments: boolean,
+) {
+  return RewindThread.make({
+    threadId,
+    checkpointId: rewind.checkpointId,
+    scopeId: rewind.scopeId,
+    restoreFiles: rewind.restoreFiles,
+    restoredText: rewind.text,
+    ...(withAttachments ? { messageId: rewind.messageId } : {}),
+  });
+}
+
 function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
   const seq = step.model.requestSeq + 1;
   return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });

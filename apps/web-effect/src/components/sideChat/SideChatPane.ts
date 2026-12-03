@@ -36,6 +36,7 @@ import { Composer } from "../Composer.ts";
 import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
+import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar } from "../thread/mounts.ts";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
@@ -130,6 +131,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   LeftFileDrop: {},
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
+  PressedAttachment: { attachment: AttachmentTarget },
 });
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
@@ -140,6 +142,8 @@ export const SideChatPaneEvents = UiSchema.TaggedEnum({
   /** The pane deleted its side chat; the tab closes without another delete. */
   Deleted: {},
   RequestedAddToChat: { threadId: ThreadId, title: Schema.String },
+  /** A sent file pressed in the side chat, which the right panel opens in its own tab. */
+  RequestedOpenAttachment: { attachment: AttachmentTarget },
 });
 export type SideChatPaneEvents = typeof SideChatPaneEvents.Type;
 
@@ -507,6 +511,8 @@ const SideChatPaneBase = Html.component({
     },
     CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
     PressedClose: ($) => $.emit(SideChatPaneEvents.RequestedClose()),
+    PressedAttachment: ($, { attachment }) =>
+      $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
@@ -675,6 +681,10 @@ const SideChatPaneBase = Html.component({
                           });
                         case "RequestedLoadEarlier":
                           return SideChatPaneMessage.PressedLoadEarlier();
+                        case "RequestedOpenAttachment":
+                          return SideChatPaneMessage.PressedAttachment({
+                            attachment: event.attachment,
+                          });
                         default:
                           return undefined;
                       }
@@ -707,6 +717,7 @@ const SideChatPaneBase = Html.component({
                   ? {}
                   : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),
                 cwd: snapshot.meta.worktreePath ?? props.cwd,
+                theme: props.theme,
                 isRunning,
                 isSending: false,
                 runtimeMode: snapshot.detail.runtimeMode,

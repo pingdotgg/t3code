@@ -146,6 +146,7 @@ export type PromptEditorEvent =
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
+  | { readonly _tag: "PressedAttachment"; readonly contextId: string }
   | { readonly _tag: "AnchoredCitation"; readonly start: number | null };
 
 export interface PromptEditorController {

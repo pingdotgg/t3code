@@ -28,7 +28,7 @@ const isLoopbackAddress = (address: string | null) => {
  * running on it. The primary is this computer's unless the local environment is off; a saved
  * loopback connection shares its disk. A primary running in WSL takes a converted path.
  */
-const folderDropTarget = Effect.fn("ComposerFolderDrop.target")(function* (
+export const folderDropTarget = Effect.fn("ComposerFolderDrop.target")(function* (
   environments: Environments.Environments["Service"],
   environmentId: EnvironmentId,
 ) {

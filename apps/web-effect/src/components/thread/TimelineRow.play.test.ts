@@ -7,7 +7,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
-import { attachmentMessage, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
+import {
+  attachmentMessage,
+  snapShotMessage,
+  threadId,
+} from "../../domain/thread/timeline.test-fixtures.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
@@ -86,6 +90,38 @@ it.effect("draws a sent message's references as chips and opens its images in th
       HtmlLocator.role("button", { name: "Preview annotation, Sidebar feedback. Show details" }),
     );
     yield* play.expect(Locator.text("Leave more space by the sidebar")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.mergeAll(Confirmations.layer, ImageLightbox.layer, assets),
+      ),
+    ),
+  ),
+);
+
+it.effect("a sent Snap Shot shows its app and window, and its accessibility data", () =>
+  Effect.gen(function* () {
+    const capture = projectThreadSnapshot(snapShotMessage).rows.find(
+      (candidate) => candidate._tag === "UserMessage",
+    )!;
+    const play = yield* HtmlPlay.make(Hosted, {
+      row: capture,
+      threadId,
+      theme: "dark",
+      busy: false,
+      findQuery: "",
+      readOnly: false,
+      guestShareId: null,
+      timestampFormat: "locale",
+      cwd: "/repo",
+    });
+
+    yield* play.expect(Locator.text("Finder")).toExist();
+    yield* play.expect(Locator.text("Downloads")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "View accessibility data" }));
+    yield* play.expect(Locator.text("Downloads folder, 3 items")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Copy snapshot" })).toExist();
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(

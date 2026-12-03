@@ -108,6 +108,7 @@ import {
   Toast,
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
+import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
 import {
   BUBBLE_CHIP_INK,
@@ -232,6 +233,8 @@ export const timelineRowEventFields = {
     scopeId: CheckpointScopeId,
     restoreFiles: Schema.Boolean,
     text: Schema.String,
+    /** The message rewound to, whose attachments go back in the draft. */
+    messageId: Schema.String,
   },
   RequestedReply: { text: Schema.String },
   DecidedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
@@ -265,6 +268,8 @@ export const timelineRowEventFields = {
   RequestedOpenChangeRequest: { url: Schema.String },
   /** apps/web's "Open diff" on a file edit: the Diff tab on that one tool call. */
   RequestedToolCallDiff: { itemId: Schema.String, path: Schema.String },
+  /** A sent file's preview: the right panel's attachment tab. */
+  RequestedOpenAttachment: { attachment: AttachmentTarget },
 } as const;
 
 export const TimelineRowEvents = UiSchema.TaggedEnum({
@@ -519,6 +524,12 @@ function userMessageText<C>(h: H, m: M, text: string, chip: ReferenceChip<C>) {
   );
 }
 
+// apps/web's SNAP_SHOT_ATTACHMENT_FRAME_CLASS: a capture beside the message's words.
+const SNAP_SHOT_FRAME =
+  "relative h-28 w-52 max-w-full overflow-hidden rounded-lg border border-border/80";
+// apps/web's guest timeline names this environment in a copied snapshot.
+const GUEST_ENVIRONMENT_ID = EnvironmentId.make("guest");
+
 const CHIP_ATTRS = { "data-slot": "context-chip", "data-thread-find-ignore": "" };
 
 function downloadButton(h: H, m: M, file: FileRef) {
@@ -750,7 +761,16 @@ function renderUserMessage(
   const mediaAboveText = ownShape && !mediaOnly && mediaCount > 0;
   const standalone = mediaOnly || mediaAboveText;
   const loneImage = standalone && videos.length === 0 && images.length === 1;
-  const collage = standalone && videos.length === 0 && images.length > 1;
+  // apps/web keeps captures out of a collage: each shows at its own shape with its details.
+  const collage =
+    standalone &&
+    videos.length === 0 &&
+    images.length > 1 &&
+    images.every((image) => image.snapShot === undefined);
+  const sentIn = {
+    environmentId: props.environmentId ?? GUEST_ENVIRONMENT_ID,
+    messageId: row.messageId,
+  };
   const fileCardsOnly =
     ownShape &&
     files.length > 0 &&
@@ -790,21 +810,27 @@ function renderUserMessage(
             .key(`image:${image.attachmentId}`)
             .class(
               "bg-background/70",
-              loneImage
-                ? `${MEDIA_EDGE} overflow-hidden rounded-2xl`
-                : collage
-                  ? `overflow-hidden bg-background ${
-                      images.length === 3 && index === 0
-                        ? "row-span-2"
-                        : images.length > 3 &&
-                            images.length % 2 === 1 &&
-                            index === images.length - 1
-                          ? "col-span-2"
-                          : ""
-                    }`
-                  : standalone
-                    ? `${MEDIA_EDGE} aspect-[4/3] overflow-hidden rounded-2xl`
-                    : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
+              image.snapShot !== undefined
+                ? `col-span-2 ${
+                    standalone
+                      ? `${MEDIA_EDGE} min-h-16 justify-self-end overflow-hidden rounded-2xl`
+                      : SNAP_SHOT_FRAME
+                  }`
+                : loneImage
+                  ? `${MEDIA_EDGE} overflow-hidden rounded-2xl`
+                  : collage
+                    ? `overflow-hidden bg-background ${
+                        images.length === 3 && index === 0
+                          ? "row-span-2"
+                          : images.length > 3 &&
+                              images.length % 2 === 1 &&
+                              index === images.length - 1
+                            ? "col-span-2"
+                            : ""
+                      }`
+                    : standalone
+                      ? `${MEDIA_EDGE} aspect-[4/3] overflow-hidden rounded-2xl`
+                      : "aspect-[4/3] overflow-hidden rounded-lg border border-border/80",
             )
             .children(
               AttachmentImage(h, {
@@ -812,8 +838,14 @@ function renderUserMessage(
                 props: {
                   ...image,
                   guestShareId: props.guestShareId,
-                  fit: loneImage ? "contain" : "cover",
+                  fit:
+                    standalone && image.snapShot !== undefined
+                      ? "snap-shot"
+                      : loneImage
+                        ? "contain"
+                        : "cover",
                   gallery: images,
+                  sentIn,
                 },
               }),
             ),
@@ -2664,6 +2696,7 @@ export const TimelineRow = Html.component({
             scopeId: row.rewind.scopeId,
             restoreFiles,
             text: row.text,
+            messageId: row.messageId,
           }),
         );
       },
@@ -2719,8 +2752,21 @@ export const TimelineRow = Html.component({
             guestShareId: $.props.guestShareId,
           }),
         ),
-      PressedAttachment: ($, { attachmentId, name, download }) =>
-        $.run(
+      PressedAttachment: ($, { attachmentId, name, download }) => {
+        // apps/web previews a sent file in the right panel; the guest page has none.
+        const file =
+          $.props.row._tag === "UserMessage"
+            ? $.props.row.attachments.find((entry) => entry.attachmentId === attachmentId)
+            : undefined;
+        if (!download && $.props.guestShareId === null && file !== undefined) {
+          const { mimeType, sizeBytes } = file;
+          return $.emit(
+            TimelineRowEvents.RequestedOpenAttachment({
+              attachment: { attachmentId, name, mimeType, sizeBytes },
+            }),
+          );
+        }
+        return $.run(
           OpenAttachment.make({
             attachmentId,
             name,
@@ -2731,7 +2777,8 @@ export const TimelineRow = Html.component({
               TimelineRowMessage.SettledAttachment({ name, download, opened }),
             ),
           ),
-        ),
+        );
+      },
       SettledAttachment: ($, { name, download, opened }) => {
         if (opened) return $;
         const m = messagesFor($.reads.i18n.locale);

@@ -64,6 +64,8 @@ import {
   TurnItemId,
   ProviderThreadId,
   ThreadGuestShare,
+  ImageContextRecord,
+  SnapShotSource,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   WorktreeSetupSnapshot,
   ProviderApprovalFullAccessOverride,
@@ -167,10 +169,21 @@ export const RewindTarget = Schema.Struct({
 });
 export type RewindTarget = typeof RewindTarget.Type;
 
+/**
+ * A Snap Shot capture's window and accessibility data, and the image's context record, which
+ * copying the snapshot puts on the clipboard.
+ */
+export const SnapShotDetail = Schema.Struct({
+  source: SnapShotSource,
+  record: Schema.NullOr(ImageContextRecord),
+});
+export type SnapShotDetail = typeof SnapShotDetail.Type;
+
 export const ImageRef = Schema.Struct({
   attachmentId: Schema.String,
   name: Schema.String,
   sizeBytes: Schema.Number,
+  snapShot: Schema.optional(SnapShotDetail),
 });
 export type ImageRef = typeof ImageRef.Type;
 
@@ -1293,6 +1306,8 @@ function annotationScreenshot(
     : null;
 }
 
+const isSnapShotSource = Schema.is(SnapShotSource);
+
 // apps/web isImageAttachment: legacy file attachments with an image type are images too.
 const isImageAttachment = (attachment: ChatAttachment) =>
   attachment.type === "image" || (attachment.type === "file" && imageMimeType(attachment) !== null);
@@ -1300,16 +1315,38 @@ const isImageAttachment = (attachment: ChatAttachment) =>
 function contextImages(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
 ): ReadonlyArray<ImageRef> {
+  const imageRecords = (item.context?.records ?? []).flatMap((record) =>
+    !("payload" in record) && record.kind === "image" ? [record] : [],
+  );
+  // apps/web reads the capture from the attachment; the image's record is what a copy carries.
+  const snapShotOf = (attachmentId: string, source: SnapShotSource | undefined) => {
+    const record = imageRecords.find((candidate) => candidate.attachmentId === attachmentId);
+    const capture = source ?? record?.source;
+    return capture === undefined ? {} : { snapShot: { source: capture, record: record ?? null } };
+  };
   const attached = item.attachments.flatMap((attachment) =>
     isImageAttachment(attachment)
-      ? [{ attachmentId: attachment.id, name: attachment.name, sizeBytes: attachment.sizeBytes }]
+      ? [
+          {
+            attachmentId: attachment.id,
+            name: attachment.name,
+            sizeBytes: attachment.sizeBytes,
+            ...snapShotOf(
+              attachment.id,
+              "source" in attachment && isSnapShotSource(attachment.source)
+                ? attachment.source
+                : undefined,
+            ),
+          },
+        ]
       : [],
   );
-  const fromContext = (item.context?.records ?? []).flatMap((record) =>
-    !("payload" in record) && record.kind === "image"
-      ? [{ attachmentId: record.attachmentId, name: record.name, sizeBytes: record.sizeBytes }]
-      : [],
-  );
+  const fromContext = imageRecords.map((record) => ({
+    attachmentId: record.attachmentId,
+    name: record.name,
+    sizeBytes: record.sizeBytes,
+    ...snapShotOf(record.attachmentId, record.source),
+  }));
   // A preview annotation's screenshot shows in its chip, not again beside the message.
   const seen = new Set(
     (item.context?.records ?? []).flatMap((record) =>

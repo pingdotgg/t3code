@@ -8,7 +8,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Router } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -23,7 +23,10 @@ import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+} from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Composer, ComposerProps } from "./components/Composer.ts";
 import { ComposerAsk } from "./components/composer/composerState.ts";
@@ -40,11 +43,13 @@ import type {
   SendPromptInput,
 } from "./domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
+import { THREAD_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import * as T3Server from "./services/T3Server.ts";
 import { Toast } from "./ui/index.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
+import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
@@ -54,15 +59,17 @@ const HostedComposer = Html.component({
   props: ComposerProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
 const edited = (value: string): PromptEditorEvent => ({
@@ -95,15 +102,17 @@ const HostedNewThreadView = Html.component({
   props: NewThreadProps,
   model: Schema.Null,
   message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    I18n(h, {
-      props: {},
-      view: () => Toast.Provider(h, { children: [NewThreadView(h, { props: h.props })] }),
-    }),
-});
+})
+  .make({
+    init: () => null,
+    update: ($) => $.model,
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () => Toast.Provider(h, { children: [NewThreadView(h, { props: h.props })] }),
+      }),
+  })
+  .pipe(Component.provide(ImageLightbox.layer));
 
 const modelOptions = [
   {
@@ -293,7 +302,7 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });
     yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
-    yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
     yield* play.expect(Locator.text("Type the folder path with @ instead.")).toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
 );
@@ -323,7 +332,7 @@ it.effect("a failed upload keeps its tile, and Retry uploads it again", () => {
     yield* play
       .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
       .toBeAbsent();
-    yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
     assert.strictEqual(attempts, 2);
   }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, flakyUploads)));
 });
@@ -369,8 +378,8 @@ it.effect("two long pastes attach under their own names", () =>
     });
     yield* play.mounted(MountPromptEditor, paste());
     yield* play.mounted(MountPromptEditor, paste());
-    yield* play.expect(HtmlLocator.role("button", { name: "Remove pasted-text.txt" })).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "Remove pasted-text-2.txt" })).toExist();
+    yield* play.expect(Locator.text("[pasted-text.txt](t3-context:")).toExist();
+    yield* play.expect(Locator.text("[pasted-text-2.txt](t3-context:")).toExist();
     yield* play.expect(Locator.text("Large paste attached as pasted-text.txt")).toExist();
   }).pipe(Effect.provide(composerLayers({}))),
 );
@@ -736,4 +745,46 @@ it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
     yield* play.keydown(HtmlLocator.label("Message"), "Escape");
     yield* play.expect(Locator.text("Run the tests")).toBeAbsent();
   }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+);
+
+it.effect("a staged file opens its preview with Remove, and a video gets a play tile", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
+    const clip = new File([new Uint8Array(8)], "clip.mp4", { type: "video/mp4" });
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [notes, clip] });
+    yield* play.expect(HtmlLocator.role("button", { name: "Play clip.mp4" })).toExist();
+    // A file the prompt shows inline has no tile, as in apps/web: its chip opens the preview.
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toBeAbsent();
+    const api = yield* ComposerApi.ComposerApi;
+    const draft = yield* api.loadDraft(
+      threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
+    );
+    const text = Option.match(draft, { onNone: () => "", onSome: (d) => d.text });
+    const chip = collectComposerContextReferences(text).find((ref) => ref.kind === "file");
+    assert.isDefined(chip);
+    yield* play.mounted(MountPromptEditor, {
+      _tag: "PressedAttachment",
+      contextId: chip!.contextId,
+    });
+    yield* play.click(HtmlLocator.role("button", { name: "Remove from draft" }));
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Play clip.mp4" })).toExist();
+  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+);
+
+it.effect(
+  "a thread from another machine dropped on the composer reports when it can't be read",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const elsewhere = threadKey({
+        environmentId: EnvironmentId.make("other-machine"),
+        threadId: ThreadId.make("thread-9"),
+      });
+      yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
+        data: { [THREAD_DRAG_TYPE]: elsewhere },
+      });
+      yield* play.expect(Locator.text("Unable to read the dropped thread")).toExist();
+    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
 );

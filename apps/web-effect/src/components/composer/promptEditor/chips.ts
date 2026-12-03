@@ -6,6 +6,7 @@ import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-i18n";
 import {
   Bot,
+  Film,
   createElement,
   File as FileIcon,
   Image as ImageIcon,
@@ -42,6 +43,9 @@ export interface PromptEditorRecord {
   readonly contextId: string;
   readonly title: string | null;
   readonly previewUrl: string | null;
+  /** An attachment's formatted size; its chip opens it. */
+  readonly size?: string | null | undefined;
+  readonly video?: boolean | undefined;
 }
 
 interface ChipState {
@@ -54,7 +58,8 @@ interface ChipState {
 type ChipEvent =
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
-  | { readonly _tag: "PressedMention"; readonly path: string };
+  | { readonly _tag: "PressedMention"; readonly path: string }
+  | { readonly _tag: "PressedAttachment"; readonly contextId: string };
 
 /** What the chips share with their editor. */
 export interface ChipContext {
@@ -267,7 +272,10 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     const label = String(current.attrs.label ?? "");
     const record = context.state().records.find((entry) => entry.contextId === contextId);
     const m = messagesFor(context.state().locale);
-    const chip = chipShell("span", record ? kind : "unresolved");
+    const size = record?.size ?? null;
+    // apps/web's ImageChipButton and FileChip: an attachment's chip shows its size and opens it.
+    const opens = record !== undefined && size !== null && (kind === "image" || kind === "file");
+    const chip = chipShell(opens ? "button" : "span", record ? kind : "unresolved");
     if (!record) chip.dataset.state = "unresolved";
     chip.title =
       record?.title ??
@@ -281,8 +289,30 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
             alt: "",
             className: "size-[1em] shrink-0 self-center rounded-sm object-cover",
           })
-        : icon(CONTEXT_ICON[kind] ?? FileIcon);
-    chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
+        : icon(record?.video === true ? Film : (CONTEXT_ICON[kind] ?? FileIcon));
+    if (opens) {
+      chip.setAttribute(
+        "aria-label",
+        kind === "image"
+          ? m(msg`Image attachment, ${{ name: label }}, ${{ size }}`)
+          : record.video === true
+            ? m(msg`Preview video attachment, ${{ name: label }}, ${{ size }}`)
+            : m(msg`File attachment, ${{ name: label }}, ${{ size }}`),
+      );
+      chip.title = `${record.title ?? label}\n${size}`;
+      chip.append(
+        glyph,
+        el(
+          "span",
+          `${CHIP_LABEL} flex items-baseline gap-[0.33em]`,
+          el("span", "min-w-0 max-w-72 overflow-x-clip text-ellipsis whitespace-nowrap", label),
+          el("span", "shrink-0 text-3xs text-current", size),
+        ),
+      );
+      chip.addEventListener("click", () => context.emit({ _tag: "PressedAttachment", contextId }));
+    } else {
+      chip.append(glyph, el("span", `${CHIP_LABEL} max-w-72`, label));
+    }
     // Paste and drop still add chips while dictation makes the editor read-only; a focused chip
     // removes itself.
     chip.tabIndex = -1;

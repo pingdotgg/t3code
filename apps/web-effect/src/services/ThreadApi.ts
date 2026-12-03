@@ -23,6 +23,9 @@ import {
   TurnItemId,
   WS_METHODS,
   type AgentFeedbackAnswerInput,
+  type ChatAttachment,
+  type MessageId,
+  type OrchestrationMessageContext,
   type GitStackedAction,
   type AssetResource,
   type McpAppCallToolResult,
@@ -86,6 +89,7 @@ export type ThreadApiCall =
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly text: string;
+      readonly edit?: QueuedRunEdit | undefined;
     }
   | { readonly _tag: "resumeQueue"; readonly threadId: ThreadId }
   | { readonly _tag: "cancelWorktreeSetup"; readonly threadId: ThreadId }
@@ -118,6 +122,24 @@ export type ThreadApiCall =
 export interface EarlierHistoryRange {
   readonly throughEntryId?: string;
   readonly gapSeamItemId?: string;
+}
+
+/**
+ * A queued message's full replacement, as apps/web's queued edit saves it: its attachments (kept
+ * ones and new uploads) and context records. Without one, an edit changes the text only.
+ */
+export interface QueuedRunEdit {
+  readonly messageId: MessageId;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext;
+}
+
+/** A user message as the thread's projection holds it, for editing or rewinding to it. */
+export interface UserMessageSource {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly context: OrchestrationMessageContext | undefined;
 }
 
 /** Which MCP app a call is for: the tool item that produced it. */
@@ -258,7 +280,14 @@ export class ThreadApi extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: RunId;
       readonly text: string;
+      readonly edit?: QueuedRunEdit | undefined;
     }) => Effect.Effect<void, RequestError>;
+    /** A user message of the open thread, by its id or by the queued run it starts. */
+    readonly userMessage: (input: {
+      readonly threadId: ThreadId;
+      readonly messageId?: string | undefined;
+      readonly runId?: RunId | undefined;
+    }) => Effect.Effect<UserMessageSource | null, Environments.ClientError>;
     readonly resumeQueue: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
     /**
      * The thread's worktree setup as its timeline shows it, live (apps/web useWorktreeSetup);
@@ -698,8 +727,40 @@ const make = Effect.gen(function* () {
           ? Operations.resumeThreadQueue({ threadId, runId })
           : Operations.promoteQueuedRun({ threadId, queuedRunId: runId, targetRunId }),
       ),
-    editQueuedRun: ({ threadId, runId, text }) =>
-      command("editQueuedRun", threadId)(Operations.editQueuedRun({ threadId, runId, text })),
+    editQueuedRun: ({ threadId, runId, text, edit }) =>
+      command(
+        "editQueuedRun",
+        threadId,
+      )(
+        Operations.editQueuedRun({
+          threadId,
+          runId,
+          text,
+          ...(edit === undefined ? {} : { edit }),
+        }),
+      ),
+    userMessage: ({ threadId, messageId, runId }) =>
+      Effect.flatMap(refOf(threadId), (ref) =>
+        threads.changes(ref).pipe(
+          Stream.filterMap((state) => Result.fromOption(state.data, () => undefined)),
+          Stream.runHead,
+        ),
+      ).pipe(
+        Effect.map((projection) => {
+          if (Option.isNone(projection)) return null;
+          const { messages, runs } = projection.value;
+          const id = messageId ?? runs.find((run) => run.id === runId)?.userMessageId;
+          const message = messages.find((candidate) => candidate.id === id);
+          return message === undefined
+            ? null
+            : {
+                messageId: message.id,
+                text: message.text,
+                attachments: message.attachments ?? [],
+                context: message.context,
+              };
+        }),
+      ),
     resumeQueue: (threadId) =>
       command("resumeQueue", threadId)(Operations.resumeThreadQueue({ threadId })),
     worktreeSetup: (threadId) =>

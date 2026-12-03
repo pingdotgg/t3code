@@ -1,6 +1,6 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { GuestShareId } from "@t3tools/contracts";
+import { EnvironmentId, GuestShareId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -12,6 +12,7 @@ import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Skeleton } from "../../ui/index.ts";
 import { ImageRef } from "../../domain/thread/timeline.ts";
 import { attachmentUrl, ExpandImages, guestAttachmentUrl } from "./attachmentCommands.ts";
+import { SnapShotDetails } from "./SnapShotDetails.ts";
 
 const AttachmentImageMessage = UiSchema.TaggedEnum({
   SucceededResolveImage: { url: Schema.String },
@@ -47,8 +48,15 @@ export const AttachmentImage = Html.component({
     ...ImageRef.fields,
     guestShareId: Schema.NullOr(GuestShareId),
     media: Schema.optional(Schema.Literals(["image", "video", "audio"])),
-    /** `contain` keeps a lone image's own shape; `cover` fills a tile. Unset is a thumbnail. */
-    fit: Schema.optional(Schema.Literals(["contain", "cover"])),
+    /**
+     * `contain` keeps a lone image's own shape; `cover` fills a tile; `snap-shot` is a standalone
+     * capture at its own shape, at most 12rem tall. Unset is a thumbnail.
+     */
+    fit: Schema.optional(Schema.Literals(["contain", "cover", "snap-shot"])),
+    /** Where a sent capture came from, which its details overlay copies with it. */
+    sentIn: Schema.optional(
+      Schema.Struct({ environmentId: EnvironmentId, messageId: Schema.String }),
+    ),
     gallery: Schema.optional(Schema.Array(ImageRef)),
   }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
@@ -96,7 +104,7 @@ export const AttachmentImage = Html.component({
           : Skeleton(h, { shape: "card" }).class(
               fit === undefined
                 ? "h-16 w-24"
-                : fit === "contain"
+                : fit === "contain" || fit === "snap-shot"
                   ? "h-48 w-64 max-w-full"
                   : "size-full",
             );
@@ -122,7 +130,8 @@ export const AttachmentImage = Html.component({
               .class("w-64 max-w-full"),
           );
       }
-      return h.button
+      const { snapShot, sentIn } = h.props;
+      const preview = h.button
         .attr("type", "button")
         .attr("aria-label", m(msg`Preview ${{ label: name }}`))
         .class(
@@ -139,11 +148,29 @@ export const AttachmentImage = Html.component({
             .class(
               fit === "contain"
                 ? "block h-48 w-auto min-w-24 max-w-full object-contain"
-                : fit === "cover"
-                  ? "block size-full object-cover"
-                  : "max-h-40 max-w-56 object-cover",
+                : fit === "snap-shot"
+                  ? "block h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                  : fit === "cover"
+                    ? "block size-full object-cover"
+                    : "max-h-40 max-w-56 object-cover",
             ),
         );
+      // apps/web draws a capture's details once its image has a URL.
+      return snapShot === undefined || sentIn === undefined
+        ? preview
+        : h.span.class("contents").children(
+            preview,
+            SnapShotDetails(h, {
+              key: "snap-shot",
+              props: {
+                source: snapShot.source,
+                url: model.url,
+                record: snapShot.record,
+                environmentId: sentIn.environmentId,
+                messageId: sentIn.messageId,
+              },
+            }),
+          );
     },
   })
   .pipe(Component.provide([ResolveImage.layer, ExpandImages.layer]));

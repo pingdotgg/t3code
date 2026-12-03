@@ -20,6 +20,7 @@ import {
   type PreviewAnnotationContextRecord,
   ProjectId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type SnapShotSource,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   type PullRequestListEntry,
@@ -34,9 +35,11 @@ import {
   collectComposerContextReferences,
   formatComposerContextReference,
   replaceComposerContextReferences,
+  stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -48,7 +51,9 @@ import {
   Check,
   CornerUpRight,
   File as FileIcon,
+  Folder as FolderIcon,
   Image as ImageIcon,
+  Play,
   ListPlus,
   Mic,
   Minimize2,
@@ -63,6 +68,15 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { ResolveComposerDrop } from "./desktop/drag/composerFolderDrop.ts";
+import {
+  CheckFolderPicking,
+  MakeLocalPreview,
+  PickComposerFolder,
+  PlayUploadedVideo,
+  ResolveDroppedThreads,
+} from "./composer/attachmentCommands.ts";
+import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
+import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import {
@@ -94,7 +108,18 @@ import {
   ListMentionablePullRequests,
   mentionQueryArgs,
 } from "./pullRequest/pullRequestListQueries.ts";
-import { Alert, fileTypeIconStyle, Kbd, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
+import {
+  Alert,
+  Dialog,
+  fileTypeIconStyle,
+  Kbd,
+  LucideIcon,
+  type LucideIconNode,
+  Menu,
+  Spinner,
+  Toast,
+  Tooltip,
+} from "../ui/index.ts";
 import {
   awaitingReconnectGrace,
   ComposerBannerStack,
@@ -126,6 +151,7 @@ import {
   modelKey,
   attachmentContextId,
   attachmentContextRecords,
+  attachmentReference,
   insertAttachmentReferences,
   insertContextReference,
   atomicReferenceDeletion,
@@ -879,14 +905,23 @@ class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerD
 /** The message that acts on a parent's pending ask. */
 const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
   ComposerAsk.match(ask, {
-    Insert: ({ text, thread, attachments }) =>
+    Insert: ({ text, thread, attachments, restore }) =>
       ComposerMessage.ReceivedInsert({
         seq,
         text,
         ...(thread ? { thread } : {}),
         ...(attachments ? { attachments } : {}),
+        ...(restore ? { restore: [...restore] } : {}),
       }),
-    Replace: ({ id, text }) => ComposerMessage.ReceivedReplaceRequest({ seq, id, text }),
+    Replace: ({ id, text, attachments, previews }) =>
+      ComposerMessage.ReceivedReplaceRequest({
+        seq,
+        id,
+        text,
+        attachments: attachments === undefined ? null : [...attachments],
+        previews: previews ?? {},
+      }),
+    CheckRoom: ({ count }) => ComposerMessage.ReceivedRoomCheck({ seq, count }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
     PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
@@ -925,6 +960,8 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PressedCitationSource({ path: event.path });
     case "PressedMention":
       return ComposerMessage.PressedMention({ path: event.path });
+    case "PressedAttachment":
+      return ComposerMessage.PressedAttachmentChip({ contextId: event.contextId });
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
   }
@@ -1186,10 +1223,18 @@ const promptEditorArgs = (
     })),
   ),
   records: [
-    ...attachmentContextRecords(model.draft, model.attachments).map((record) => ({
+    ...attachmentContextRecords(model.draft, [
+      ...model.attachments,
+      ...(model.replacing?.existing ?? []),
+    ]).map((record) => ({
       contextId: record.contextId,
       title: record.name,
-      previewUrl: model.previews[record.attachmentId] ?? null,
+      previewUrl:
+        model.previews[record.attachmentId] ??
+        model.replacing?.existingPreviews[record.attachmentId] ??
+        null,
+      size: formatAttachmentSize(record.sizeBytes, messagesFor(locale)),
+      video: videoMimeType(record) !== null,
     })),
     ...model.annotations.map((record) => ({
       contextId: record.contextId,
@@ -1266,6 +1311,7 @@ const FOOTER_FIELDS = [
   "replacing",
   "stopPhase",
   "alternateHeld",
+  "folderPickable",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -1276,6 +1322,89 @@ const footerInputs = (model: ComposerView) => FOOTER_FIELDS.map((field) => model
 
 const footerModelFrom = (inputs: ReadonlyArray<unknown>) =>
   Object.fromEntries(FOOTER_FIELDS.map((field, index) => [field, inputs[index]])) as FooterModel;
+
+const attachIcon = (h: Html.H<ComposerMessage>) =>
+  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
+  LucideIcon(h, Paperclip, { size: 16 }).attr(
+    "class",
+    "pointer-events-none size-4 shrink-0 translate-y-px",
+  );
+
+/**
+ * apps/web's ComposerAttachButton: one button that picks files, or a Files / Folder menu when a
+ * folder on this computer can be mentioned.
+ */
+function AttachButton(
+  h: Html.H<ComposerMessage>,
+  model: Pick<ComposerView, "folderPickable" | "panel">,
+  m: Messages,
+) {
+  if (!model.folderPickable) {
+    return WithTooltip(h, {
+      id: "attach",
+      label: m(msg("Attach files")),
+      element: h.button
+        .attr("type", "button")
+        .attr("aria-label", m(msg("Attach files")))
+        .class(COMPOSER_ICON_BUTTON)
+        .on("click", ComposerMessage.PressedAttach())
+        .children(attachIcon(h)),
+    });
+  }
+  const label = m(msg("Attach files or a folder"));
+  const item = (icon: LucideIconNode, text: string) => [
+    LucideIcon(h, icon, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0"),
+    h.span.children(text),
+  ];
+  return Menu.Root(h, {
+    key: "attach-menu",
+    props: {
+      open: model.panel === "attach",
+      items: [
+        {
+          value: "files",
+          label: m(msg({ context: "attach menu item, opens a file picker" })`Files…`),
+        },
+        {
+          value: "folder",
+          label: m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
+        },
+      ],
+      side: "top",
+      align: "start",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => ComposerMessage.ToggledAttachMenu({ open: true }),
+      onClose: () => ComposerMessage.ToggledAttachMenu({ open: false }),
+      onPick: (value) =>
+        value === "folder" ? ComposerMessage.PressedPickFolder() : ComposerMessage.PressedAttach(),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        WithTooltip(h, {
+          id: "attach",
+          label,
+          element: menu
+            .trigger({ element: h.button })
+            .attr("type", "button")
+            .attr("aria-label", label)
+            .class(COMPOSER_ICON_BUTTON)
+            .children(attachIcon(h)),
+        }),
+        Menu.Popup(h, menu).children(
+          Menu.Item(h, menu, { value: "files" }).children(
+            ...item(FileIcon, m(msg({ context: "attach menu item, opens a file picker" })`Files…`)),
+          ),
+          Menu.Item(h, menu, { value: "folder" }).children(
+            ...item(
+              FolderIcon,
+              m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
+            ),
+          ),
+        ),
+      ),
+  });
+}
 
 /**
  * The composer's footer: attach, pickers, voice and send. Built through `h.lazy` from everything
@@ -1420,24 +1549,7 @@ function ComposerFooter(
           // apps/web hides Attach when the server takes no uploads.
           fileAttachmentStagingLimit(
             model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
-          ) !== null &&
-            h.div.class("me-2", takesFooter).children(
-              WithTooltip(h, {
-                id: "attach",
-                label: m(msg("Attach files")),
-                element: h.button
-                  .attr("type", "button")
-                  .attr("aria-label", m(msg("Attach files")))
-                  .class(COMPOSER_ICON_BUTTON)
-                  .on("click", ComposerMessage.PressedAttach())
-                  .children(
-                    LucideIcon(h, Paperclip, { size: 16 }).attr(
-                      "class",
-                      "pointer-events-none size-4 shrink-0 translate-y-px",
-                    ),
-                  ),
-              }),
-            ),
+          ) !== null && h.div.class("me-2", takesFooter).children(AttachButton(h, model, m)),
           h.div
             .attr("data-chat-composer-actions", "right")
             .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
@@ -1615,9 +1727,23 @@ const TILE_BUTTON =
  * apps/web's ComposerAttachmentStrip: image tiles open the lightbox, file rows name their type
  * and size, and a staged file shows its upload or, failed, Retry with the reason.
  */
-function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messages) {
+function AttachmentRow(
+  h: Html.H<ComposerMessage>,
+  model: ComposerView,
+  props: ComposerProps,
+  m: Messages,
+) {
+  const isVideo = (name: string, mimeType: string) => videoMimeType({ name, mimeType }) !== null;
+  // apps/web's composerOtherFilesForPresentation: a file the prompt shows inline has no tile.
+  const inline = new Set(
+    collectComposerContextReferences(model.draft).map((reference) => reference.contextId),
+  );
   const attachments = model.attachments.filter(
-    (attachment) => model.screenshots[attachment.id] === undefined,
+    (attachment) =>
+      model.screenshots[attachment.id] === undefined &&
+      (attachment.type === "image" ||
+        isVideo(attachment.name, attachment.mimeType) ||
+        !inline.has(attachmentContextId(attachment))),
   );
   const pending = model.pending.filter((entry) => entry.annotation === null);
   if (attachments.length === 0 && pending.length === 0 && model.snapShotLandings.length === 0) {
@@ -1637,6 +1763,7 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
     status: View.Children<ComposerMessage, never>,
     removeButton: View.Content<ComposerMessage, never>,
   ) => {
+    const open = ComposerMessage.PressedAttachmentFile({ id: key });
     const style = fileTypeIconStyle(name, 14);
     return h.span
       .key(key)
@@ -1650,7 +1777,13 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
               "class",
               "pointer-events-none size-3.5 shrink-0 text-[#24a0dd]",
             ),
-        h.span.class("min-w-0 truncate").children(name),
+        h.button
+          .attr("type", "button")
+          .class(
+            "min-w-0 cursor-pointer truncate text-start hover:underline focus-visible:outline-2",
+          )
+          .on("click", open)
+          .children(name),
         h.span
           .class("shrink-0 text-muted-foreground tabular-nums")
           .children(formatAttachmentSize(sizeBytes, m)),
@@ -1687,6 +1820,87 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
         h.span
           .class(
             "absolute right-1 top-1 rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100",
+          )
+          .children(removeButton),
+      );
+  // apps/web's video tile: the first frame under a play button, which opens the player.
+  const videoTile = (
+    key: string,
+    name: string,
+    src: string | null,
+    overlay: View.Children<ComposerMessage, never>,
+    removeButton: View.Content<ComposerMessage, never>,
+  ) =>
+    h.div
+      .key(key)
+      .class("relative size-16 shrink-0 overflow-hidden rounded-lg border border-border bg-black")
+      .children(
+        h.button
+          .attr("type", "button")
+          .attr("aria-label", m(msg`Play ${{ name }}`))
+          .class(
+            "flex size-full cursor-zoom-in flex-col items-center justify-center gap-1 px-1 text-white",
+          )
+          .on("click", ComposerMessage.PressedAttachmentFile({ id: key }))
+          .children(
+            src !== null &&
+              h.video
+                .key("thumbnail")
+                .attr("src", `${src}#t=0.001`)
+                .attr("muted", "")
+                .attr("playsinline", "")
+                .attr("preload", "metadata")
+                .attr("aria-hidden", "true")
+                .class("pointer-events-none absolute inset-0 size-full object-cover"),
+            src !== null &&
+              h.span
+                .key("shade")
+                .class(
+                  "pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/10",
+                ),
+            LucideIcon(h, Play, { size: 16 }).attr(
+              "class",
+              "pointer-events-none relative z-10 size-4 fill-current drop-shadow-md",
+            ),
+          ),
+        ...overlay,
+        h.span.class("absolute right-1 top-1 rounded-full bg-background/80").children(removeButton),
+      );
+  // apps/web's SnapShotAttachmentFrame: a capture keeps its app and window details.
+  const snapShotTile = (
+    att: UploadedAttachment,
+    source: SnapShotSource,
+    src: string,
+    removeButton: View.Content<ComposerMessage, never>,
+  ) =>
+    h.div
+      .key(att.id)
+      .class(
+        "group/attachment relative h-28 w-52 max-w-full shrink-0 overflow-hidden rounded-lg border border-border/80 bg-background",
+      )
+      .children(
+        h.button
+          .attr("type", "button")
+          .attr("aria-label", m(msg`Preview ${{ name: att.name }}`))
+          .class("block size-full cursor-zoom-in")
+          .on("click", ComposerMessage.PressedAttachmentImage({ id: att.id }))
+          .children(h.img.attr("src", src).attr("alt", att.name).class("size-full object-cover")),
+        SnapShotDetails(h, {
+          key: `snap-shot-${att.id}`,
+          props: {
+            source,
+            url: src,
+            record:
+              attachmentContextRecords(attachmentReference(att), [att]).find(
+                (record) => record.kind === "image",
+              ) ?? null,
+            environmentId: props.environmentId,
+            ...(props.threadId === undefined ? {} : { threadId: props.threadId }),
+          },
+        }),
+        h.span
+          .class(
+            "absolute right-1 top-1 flex rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover/attachment:opacity-100 group-focus-within/attachment:opacity-100",
           )
           .children(removeButton),
       );
@@ -1733,6 +1947,10 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
               m(msg`Remove ${{ name: att.name }}`),
               ComposerMessage.RemovedAttachment({ id: att.id }),
             );
+            const source = att.type === "image" ? att.source : undefined;
+            if (att.type === "image" && source !== undefined && preview !== undefined) {
+              return snapShotTile(att, source, preview, removeButton);
+            }
             return att.type === "image"
               ? imageTile(
                   att.id,
@@ -1744,7 +1962,9 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
                   [],
                   removeButton,
                 )
-              : fileRow(att.id, att.name, att.sizeBytes, [], removeButton);
+              : isVideo(att.name, att.mimeType)
+                ? videoTile(att.id, att.name, preview ?? null, [], removeButton)
+                : fileRow(att.id, att.name, att.sizeBytes, [], removeButton);
           }),
           pending.map((entry) => {
             const removeButton = remove(
@@ -1754,7 +1974,9 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
             const status = pendingStatus(entry, entry.type === "image");
             return entry.type === "image"
               ? imageTile(entry.id, entry.file.name, entry.previewUrl, null, status, removeButton)
-              : fileRow(entry.id, entry.file.name, entry.file.size, status, removeButton);
+              : isVideo(entry.file.name, entry.file.type)
+                ? videoTile(entry.id, entry.file.name, entry.previewUrl, status, removeButton)
+                : fileRow(entry.id, entry.file.name, entry.file.size, status, removeButton);
           }),
           model.snapShotLandings.map((landing) =>
             h.div
@@ -1775,6 +1997,143 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
         ),
   });
 }
+
+/** apps/web's ComposerQueuedAttachmentRow: the edited queued message's own attachments. */
+function ReplacedAttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messages) {
+  const existing = model.replacing?.existing ?? [];
+  if (existing.length === 0) return null;
+  const previews = model.replacing?.existingPreviews ?? {};
+  return h.div
+    .key("replaced-attachments")
+    .attr("aria-label", m(msg("Queued message attachments")))
+    .class("mb-3 flex flex-wrap gap-2")
+    .children(
+      existing.map((attachment) => {
+        const url = previews[attachment.id];
+        return h.div
+          .key(attachment.id)
+          .class(
+            "relative size-16 overflow-hidden rounded-lg border border-border/80 bg-background",
+          )
+          .children(
+            attachment.type === "image" && url !== undefined
+              ? h.button
+                  .attr("type", "button")
+                  .attr("aria-label", m(msg`Preview ${{ name: attachment.name }}`))
+                  .class("block size-full cursor-zoom-in")
+                  .on("click", ComposerMessage.PressedAttachmentImage({ id: attachment.id }))
+                  .children(
+                    h.img
+                      .attr("src", url)
+                      .attr("alt", attachment.name)
+                      .class("size-full object-cover"),
+                  )
+              : h.button
+                  .attr("type", "button")
+                  .class(
+                    "flex size-full cursor-pointer items-center justify-center px-1 text-center text-3xs text-muted-foreground",
+                  )
+                  .on("click", ComposerMessage.PressedAttachmentFile({ id: attachment.id }))
+                  .children(attachment.name),
+            h.span.class("absolute right-1 top-1 rounded-full bg-background/80").children(
+              h.button
+                .attr("type", "button")
+                .attr("aria-label", m(msg`Remove ${{ name: attachment.name }}`))
+                .class(TILE_BUTTON)
+                .on("click", ComposerMessage.RemovedReplacedAttachment({ id: attachment.id }))
+                .children(LucideIcon(h, X, { size: 12 })),
+            ),
+          );
+      }),
+    );
+}
+
+/**
+ * apps/web's ComposerFilePreviewDialog: a staged file in the shared attachment preview, with
+ * Remove; one not uploaded yet reads from its local copy.
+ */
+function AttachmentPreviewDialog(
+  h: Html.H<ComposerMessage>,
+  model: ComposerView,
+  props: ComposerProps,
+  m: Messages,
+) {
+  const id = model.previewing;
+  if (id === null) return null;
+  const pending = model.pending.find((entry) => entry.id === id);
+  const replaced = model.replacing?.existing?.find((attachment) => attachment.id === id);
+  const attachment = model.attachments.find((candidate) => candidate.id === id) ?? replaced;
+  const target =
+    pending !== undefined
+      ? {
+          attachmentId: pending.uploaded?.id ?? pending.id,
+          name: pending.file.name,
+          mimeType: pending.file.type || "application/octet-stream",
+          sizeBytes: pending.file.size,
+        }
+      : attachment !== undefined
+        ? {
+            attachmentId: attachment.id,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          }
+        : null;
+  if (target === null) return null;
+  const local = pending?.previewUrl ?? model.previews[id];
+  const remove =
+    pending !== undefined
+      ? ComposerMessage.RemovedPendingAttachment({ id })
+      : replaced !== undefined
+        ? ComposerMessage.RemovedReplacedAttachment({ id: replaced.id })
+        : attachment !== undefined
+          ? ComposerMessage.RemovedAttachment({ id: attachment.id })
+          : ComposerMessage.ClosedAttachmentPreview();
+  const theme =
+    props.theme ??
+    (typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+      ? "dark"
+      : "light");
+  return Dialog.Root(h, {
+    key: `attachment-preview-${id}`,
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => ComposerMessage.ClosedAttachmentPreview() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "4xl",
+        showClose: false,
+        resolve: m,
+        children: [
+          h.div.class("sr-only").children(Dialog.Title(h, dialog).children(target.name)),
+          h.div.class("flex h-[min(85vh,52rem)] min-h-0 flex-col overflow-hidden").children(
+            AttachmentPreview(h, {
+              key: id,
+              fallback: () => h.div.class("min-h-0 flex-1"),
+              props: {
+                attachment: target,
+                theme,
+                origin: m(
+                  msg({ context: "where an attachment comes from: the unsent message" })`Draft`,
+                ),
+                removable: true,
+                closable: true,
+                ...(local !== undefined && local.startsWith("blob:") ? { localUrl: local } : {}),
+              },
+              onEmit: (event) =>
+                event._tag === "RequestedRemove"
+                  ? remove
+                  : ComposerMessage.ClosedAttachmentPreview(),
+            }),
+          ),
+        ],
+      }),
+  });
+}
+
+// The previewer brings the file viewers, so it loads with the first staged file opened.
+const AttachmentPreview = Component.lazy("ComposerAttachmentPreview", () =>
+  import("./files/AttachmentPreview.ts").then((module) => module.AttachmentPreview),
+);
 
 // Marked once: `msg` encodes its message on every call, and the view runs on every keystroke.
 const PROMPT_LABEL = msg({ context: "noun, label of the message input" })`Message`;
@@ -2198,6 +2557,8 @@ interface IntakeOptions {
   readonly annotation?: string;
   /** The prompt the files join, when the same update rewrites it first. */
   readonly draft?: string;
+  /** For each file, the references already in the draft it takes over when it lands. */
+  readonly replaces?: ReadonlyArray<ReadonlyArray<string>>;
 }
 
 /**
@@ -2220,7 +2581,8 @@ const intake = (
   let reserved = $.model.attachments.length + $.model.pending.length;
   let error: string | null = null;
   const accepted: Array<PendingAttachment> = [];
-  for (const source of files) {
+  for (const [index, source] of files.entries()) {
+    const replaces = options.replaces?.[index] ?? [];
     if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
@@ -2266,9 +2628,13 @@ const intake = (
       uploaded: null,
       previewUrl: null,
       dedupKey: null,
-      inlineChip: options.annotation === undefined && (kind !== "image" || imageChips),
+      inlineChip:
+        options.annotation === undefined &&
+        replaces.length === 0 &&
+        (kind !== "image" || imageChips),
       pastedText: options.pastedText === true,
       annotation: options.annotation ?? null,
+      replaces: [...replaces],
     });
     reserved += 1;
   }
@@ -2279,7 +2645,15 @@ const intake = (
       uploadError: error,
       dragActive: false,
     },
-    uploads: accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })),
+    uploads: [
+      ...accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })),
+      // apps/web's video tiles show a first frame from the start.
+      ...accepted.flatMap((entry) =>
+        videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) === null
+          ? []
+          : [MakeLocalPreview.make({ id: entry.id, file: entry.file, open: false })],
+      ),
+    ],
   };
 };
 
@@ -2326,6 +2700,7 @@ type LandedAttachment = {
   readonly inlineChip: boolean;
   readonly annotation?: string | null;
   readonly dedupKey?: string | null;
+  readonly replaces?: ReadonlyArray<string>;
 };
 
 /**
@@ -2348,14 +2723,32 @@ const landAttachments = (
   }
   const next = { ...fields, attachments, previews, screenshots, imageKeys };
   if (landed.length === 0) return $.evolve(fields);
+  // A restored file takes over the chips its sent copy had in the text.
+  const takeovers = new Map(
+    landed.flatMap(({ attachment, replaces }) =>
+      (replaces ?? []).map((contextId) => [contextId, attachmentReference(attachment)] as const),
+    ),
+  );
+  const draft =
+    takeovers.size === 0
+      ? $.model.draft
+      : replaceComposerContextReferences(
+          $.model.draft,
+          (occurrence) => takeovers.get(occurrence.contextId) ?? occurrence.source,
+        );
   const referenced = landed.filter((entry) => entry.inlineChip).map((entry) => entry.attachment);
   if (referenced.length === 0) {
+    if (draft !== $.model.draft) {
+      return writeDraft($, draft, Math.min($.model.cursor ?? draft.length, draft.length), {
+        stored: { attachments, previews },
+      }).evolve(next);
+    }
     const persist = persistAttachments($, attachments, $.model.draft, previews);
     return $.evolve(next).run(...(persist === null ? [] : [persist]));
   }
   const inserted = insertAttachmentReferences(
-    $.model.draft,
-    $.model.cursor ?? $.model.draft.length,
+    draft,
+    Math.min($.model.cursor ?? draft.length, draft.length),
     referenced,
   );
   return writeDraft($, inserted.text, inserted.cursor, {
@@ -2484,6 +2877,7 @@ const flushPending = (
       annotation: entry.annotation,
       dedupKey: entry.dedupKey,
       pastedText: entry.pastedText,
+      replaces: entry.replaces,
     });
   }
   const step = landAttachments($, landing, {
@@ -2611,14 +3005,132 @@ const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: 
       );
 };
 
-/** Back to the draft a replacement set aside, keeping anything attached meanwhile. */
-const endReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel["replacing"]>) => {
+/**
+ * Back to the draft a replacement set aside. What was attached during the edit went with the save,
+ * or with a cancel is dropped, as apps/web's separate edit draft.
+ */
+const endReplacement = (
+  $: ComposerStep,
+  replacing: NonNullable<ComposerModel["replacing"]>,
+  saved: boolean,
+) => {
   const text = replacing.previousDraft;
-  return writeDraft($, text, text.length).evolve({
-    replacing: null,
-    attachments: (list) => [...replacing.previousAttachments, ...list],
-    previews: (map) => ({ ...replacing.previousPreviews, ...map }),
+  const revoke = saved
+    ? []
+    : Object.values($.model.previews)
+        .filter((url) => url.startsWith("blob:"))
+        .map((url) => RevokePreview.make({ url }));
+  return writeDraft($, text, text.length)
+    .evolve({
+      replacing: null,
+      attachments: replacing.previousAttachments,
+      previews: replacing.previousPreviews,
+      pending: [],
+      uploading: 0,
+      sendAfterUpload: false,
+      uploadError: null,
+      threadMentions: [],
+      annotations: [],
+      previewing: null,
+    })
+    .run(...revoke);
+};
+
+/** apps/web's queued edit save: text, the kept and new attachments, and the context, together. */
+const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel["replacing"]>) => {
+  // The alert resolves these when it draws.
+  const edited = $.model.draft.trim();
+  const existing = replacing.existing;
+  if ($.model.uploading > 0) return $.model;
+  if ($.model.pending.some((entry) => entry.status === "failed")) {
+    return $.evolve({ uploadError: msg("Retry or remove failed uploads before saving.") });
+  }
+  const added = existing === null ? [] : $.model.attachments;
+  if ((existing?.length ?? 0) + added.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+    return $.evolve({
+      uploadError: asText(
+        msg`A message can have at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
+      ),
+    });
+  }
+  if (edited.length === 0 && (existing?.length ?? 0) === 0 && added.length === 0) return $.model;
+  return endReplacement($, replacing, true).emit(
+    ComposerEvents.SubmittedReplacement({
+      id: replacing.id,
+      text: edited,
+      existing: existing === null ? null : [...existing],
+      attachments: [...added],
+      threadMentions: [...$.model.threadMentions],
+      annotations: [...$.model.annotations],
+    }),
+  );
+};
+
+/** The lightbox on the draft's image `id`, with its other images, as apps/web's tiles open it. */
+const openImage = ($: ComposerStep, id: string) => {
+  const existing = $.model.replacing?.existing ?? [];
+  const previews = { ...$.model.replacing?.existingPreviews, ...$.model.previews };
+  const images = [...existing, ...$.model.attachments].flatMap((attachment) => {
+    const src = previews[attachment.id];
+    return attachment.type === "image" &&
+      src !== undefined &&
+      $.model.screenshots[attachment.id] === undefined
+      ? [
+          {
+            id: attachment.id,
+            item: { src, name: attachment.name, kind: "image" as const, remote: false },
+          },
+        ]
+      : [];
   });
+  const index = images.findIndex((image) => image.id === id);
+  return index < 0
+    ? $.model
+    : $.run(ShowComposerLightbox.make({ items: images.map((image) => image.item), index }));
+};
+
+/**
+ * apps/web's file chip and tile press: a video plays in the lightbox, any other file opens the
+ * preview dialog, read from the staged file while it has not uploaded.
+ */
+const openAttachment = ($: ComposerStep, id: string) => {
+  const pending = $.model.pending.find((entry) => entry.id === id);
+  if (pending !== undefined) {
+    const video = videoMimeType({ name: pending.file.name, mimeType: pending.file.type }) !== null;
+    if (pending.previewUrl === null) {
+      return $.run(MakeLocalPreview.make({ id, file: pending.file, open: true }));
+    }
+    return video
+      ? $.run(
+          ShowComposerLightbox.make({
+            items: [
+              { src: pending.previewUrl, name: pending.file.name, kind: "video", remote: false },
+            ],
+            index: 0,
+          }),
+        )
+      : $.evolve({ previewing: id });
+  }
+  const attachment = [...$.model.attachments, ...($.model.replacing?.existing ?? [])].find(
+    (candidate) => candidate.id === id,
+  );
+  if (attachment === undefined) return $.model;
+  if (videoMimeType(attachment) === null) return $.evolve({ previewing: id });
+  const local = $.model.previews[id];
+  return local !== undefined
+    ? $.run(
+        ShowComposerLightbox.make({
+          items: [{ src: local, name: attachment.name, kind: "video", remote: false }],
+          index: 0,
+        }),
+      )
+    : $.run(
+        PlayUploadedVideo.make({
+          attachmentId: attachment.id,
+          name: attachment.name,
+          mimeType: attachment.mimeType,
+        }),
+      );
 };
 
 const retryUpload = (entry: PendingAttachment) =>
@@ -2626,13 +3138,7 @@ const retryUpload = (entry: PendingAttachment) =>
 
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
-  if (replacing !== null) {
-    const edited = $.model.draft.trim();
-    if (edited.length === 0) return $.model;
-    return endReplacement($, replacing).emit(
-      ComposerEvents.SubmittedReplacement({ id: replacing.id, text: edited }),
-    );
-  }
+  if (replacing !== null) return submitReplacement($, replacing);
   const text = $.model.draft.trim();
   const linked = new Set<string>(
     collectComposerContextReferences(text).map((ref) => ref.contextId),
@@ -3025,6 +3531,8 @@ export const ComposerNoDeps = ComposerDef.make({
       pastedNames: [],
       uploadError: null,
       snapShotLandings: [],
+      previewing: null,
+      folderPickable: false,
       dismissedTrigger: null,
       caretClosedTrigger: null,
       menuIndex: 0,
@@ -3074,18 +3582,23 @@ export const ComposerNoDeps = ComposerDef.make({
       replacing: null,
       stopPhase: null,
       alternateHeld: false,
-    }).run(LoadComposerState.make({ draftKey: key }));
+    }).run(
+      LoadComposerState.make({ draftKey: key }),
+      CheckFolderPicking.make({ environmentId: $.props.environmentId }),
+    );
   },
   update: {
-    ReceivedInsert: ($, { seq, text, thread, attachments }) => {
+    ReceivedInsert: ($, { seq, text, thread, attachments, restore }) => {
       const inserted = thread === undefined ? text : threadReference($.props.environmentId, thread);
       const current = $.model.draft;
       const next =
-        current.trim().length === 0
-          ? inserted
-          : thread === undefined
-            ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
-            : `${current.replace(/\s+$/, "")} ${inserted}`;
+        inserted.length === 0 && thread === undefined
+          ? current
+          : current.trim().length === 0
+            ? inserted
+            : thread === undefined
+              ? `${current.replace(/\s+$/, "")}\n\n${inserted}`
+              : `${current.replace(/\s+$/, "")} ${inserted}`;
       const step = writeDraft($, next, next.length)
         .evolve({
           panel: "none",
@@ -3099,7 +3612,32 @@ export const ComposerNoDeps = ComposerDef.make({
               }),
         })
         .emit(ComposerEvents.HandledRequest({ seq }));
-      return thread === undefined ? step : step.evolve({ threadMentions: withMention(thread) });
+      if (thread !== undefined) return step.evolve({ threadMentions: withMention(thread) });
+      if (restore === undefined || restore.length === 0) return step;
+      // apps/web's rewind: the message's files go back in the draft, under their old chips.
+      const { fields, uploads } = intake(
+        $,
+        messagesFor($.reads.i18n.locale),
+        restore.map((entry) => entry.file),
+        {
+          draft: next,
+          replaces: restore.map((entry) => entry.replaces),
+        },
+      );
+      return step.evolve(fields).run(...uploads);
+    },
+    ReceivedRoomCheck: ($, { seq, count }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const error =
+        $.model.pending.some((entry) => entry.status === "uploading") || $.model.uploading > 0
+          ? m(msg("Wait for attachments to finish preparing before rewinding."))
+          : $.model.attachments.length + $.model.pending.length + count >
+              PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+            ? m(msg("Make room for this message's attachments in the composer before rewinding."))
+            : null;
+      return $.emit(ComposerEvents.CheckedRoom({ error })).emit(
+        ComposerEvents.HandledRequest({ seq }),
+      );
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
@@ -3196,7 +3734,8 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.stopPhase === "landed" ? $.evolve({ stopPhase: null }) : $.model,
     ChangedAlternateModifier: ($, { held }) =>
       $.model.alternateHeld === held ? $.model : $.evolve({ alternateHeld: held }),
-    PressedAttach: ($) => $.run(pickFiles()),
+    PressedAttach: ($) =>
+      ($.model.panel === "attach" ? $.evolve({ panel: "none" }) : $).run(pickFiles()),
     MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
     PickedMenuItem: ($, { id }) => {
       const item = menuStateOf(viewOf($), $.props, $.queries.pullRequests).items.find(
@@ -3278,6 +3817,21 @@ export const ComposerNoDeps = ComposerDef.make({
                 payload.pendingId,
                 payload,
               ),
+        ($) => {
+          const source = $.model.snapShotLandings.find(
+            (landing) => landing.id === payload.snapShotId,
+          )?.source;
+          return source === undefined
+            ? $.model
+            : $.evolve({
+                attachments: (list) =>
+                  list.map((attachment) =>
+                    attachment.id === payload.attachment.id
+                      ? { ...attachment, source }
+                      : attachment,
+                  ),
+              });
+        },
         ($) => endSnapShotLanding($, payload.snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
@@ -3317,42 +3871,47 @@ export const ComposerNoDeps = ComposerDef.make({
           ),
       }).run(retryUpload(entry));
     },
-    RemovedPendingAttachment: ($, { id }) =>
-      flushPending(
-        $,
-        messagesFor($.reads.i18n.locale),
-        $.model.pending.filter((entry) => entry.id !== id),
-        $.model.uploading,
-      ),
-    PressedAttachmentImage: ($, { id }) => {
-      const images = $.model.attachments.flatMap((attachment) => {
-        const src = $.model.previews[attachment.id];
-        return attachment.type === "image" &&
-          src !== undefined &&
-          $.model.screenshots[attachment.id] === undefined
-          ? [
-              {
-                id: attachment.id,
-                item: { src, name: attachment.name, kind: "image" as const, remote: false },
-              },
-            ]
+    RemovedPendingAttachment: ($, { id }) => {
+      const removed = $.model.pending.find((entry) => entry.id === id);
+      const gone = new Set(removed?.replaces ?? []);
+      const text =
+        gone.size === 0
+          ? $.model.draft
+          : replaceComposerContextReferences($.model.draft, (occurrence) =>
+              gone.has(occurrence.contextId) ? "" : occurrence.source,
+            );
+      const revoke =
+        removed?.previewUrl?.startsWith("blob:") === true
+          ? [RevokePreview.make({ url: removed.previewUrl })]
           : [];
-      });
-      const index = images.findIndex((image) => image.id === id);
-      return index < 0
-        ? $.model
-        : $.run(ShowComposerLightbox.make({ items: images.map((image) => image.item), index }));
+      return $.combine(
+        ($) =>
+          text === $.model.draft
+            ? $.model
+            : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length)),
+        ($) =>
+          flushPending(
+            $,
+            messagesFor($.reads.i18n.locale),
+            $.model.pending.filter((entry) => entry.id !== id),
+            $.model.uploading,
+          ).run(...revoke),
+        ($) => ($.model.previewing === id ? $.evolve({ previewing: null }) : $.model),
+      );
     },
+    PressedAttachmentImage: ($, { id }) => openImage($, id),
     StartedSnapShot: ($, { id }) =>
       $.model.snapShotLandings.some((landing) => landing.id === id)
         ? $.model
         : $.evolve({ snapShotLandings: (list) => [...list, { id, previewUrl: null }] }),
-    ReceivedSnapShot: ($, { id, file, previewUrl }) =>
+    ReceivedSnapShot: ($, { id, file, previewUrl, source }) =>
       $.evolve({
         uploading: (n) => n + 1,
         uploadError: null,
         snapShotLandings: (list) =>
-          list.map((entry) => (entry.id === id ? { id, previewUrl } : entry)),
+          list.map((entry) =>
+            entry.id === id ? { id, previewUrl, ...(source ? { source } : {}) } : entry,
+          ),
       }).run(
         UploadFile.make({ file, snapShotId: id, ...(previewUrl === null ? {} : { previewUrl }) }),
       ),
@@ -3390,8 +3949,127 @@ export const ComposerNoDeps = ComposerDef.make({
           previews: without,
           screenshots: without,
           imageKeys: without,
+          previewing: (current) => (current === id ? null : current),
         })
         .run(...commands);
+    },
+    RemovedReplacedAttachment: ($, { id }) => {
+      const replacing = $.model.replacing;
+      const removed = replacing?.existing?.find((attachment) => attachment.id === id);
+      if (replacing === null || replacing.existing === null || removed === undefined) {
+        return $.model;
+      }
+      const text = removeAttachmentReference($.model.draft, removed);
+      const step =
+        text === $.model.draft
+          ? $
+          : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length));
+      return step.evolve({
+        replacing: {
+          ...replacing,
+          existing: replacing.existing.filter((attachment) => attachment.id !== id),
+        },
+        previewing: (current) => (current === id ? null : current),
+      });
+    },
+    PressedAttachmentFile: ($, { id }) => openAttachment($, id),
+    PressedAttachmentChip: ($, { contextId }) => {
+      const attachment = [...$.model.attachments, ...($.model.replacing?.existing ?? [])].find(
+        (candidate) => attachmentContextId(candidate) === contextId,
+      );
+      if (attachment === undefined) return $.model;
+      return attachment.type === "image"
+        ? openImage($, attachment.id)
+        : openAttachment($, attachment.id);
+    },
+    ReceivedLocalPreview: ($, { id, url, open }) => {
+      const pending = $.model.pending.some((entry) => entry.id === id);
+      const step = pending
+        ? $.evolve({
+            pending: (list) =>
+              list.map((entry) => (entry.id === id ? { ...entry, previewUrl: url } : entry)),
+          })
+        : $.evolve({ previews: (map) => ({ ...map, [id]: url }) });
+      if (!open) return step;
+      const entry = $.model.pending.find((candidate) => candidate.id === id);
+      const name = entry?.file.name ?? $.model.attachments.find((a) => a.id === id)?.name ?? "";
+      const mimeType =
+        entry?.file.type ?? $.model.attachments.find((a) => a.id === id)?.mimeType ?? "";
+      return videoMimeType({ name, mimeType }) !== null
+        ? step.run(
+            ShowComposerLightbox.make({
+              items: [{ src: url, name, kind: "video", remote: false }],
+              index: 0,
+            }),
+          )
+        : step.evolve({ previewing: id });
+    },
+    ClosedAttachmentPreview: ($) => $.evolve({ previewing: null }),
+    ToggledAttachMenu: ($, { open }) =>
+      open
+        ? $.evolve({ panel: "attach" })
+        : $.model.panel === "attach"
+          ? $.evolve({ panel: "none" })
+          : $.model,
+    PressedPickFolder: ($) =>
+      $.evolve({ panel: "none" }).run(
+        PickComposerFolder.make({ environmentId: $.props.environmentId, cwd: $.props.cwd }),
+      ),
+    ReceivedFolderPickable: ($, { pickable }) =>
+      pickable === $.model.folderPickable ? $.model : $.evolve({ folderPickable: pickable }),
+    FailedFolderPicker: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "composer-folder-picker",
+          variant: "error",
+          title: m(msg("Couldn't open the folder picker")),
+        }),
+      );
+    },
+    DroppedThreads: ($, { threads }) =>
+      $.evolve({ dragActive: false }).run(
+        ResolveDroppedThreads.make({ environmentId: $.props.environmentId, threads: [...threads] }),
+      ),
+    ResolvedDroppedThreads: ($, { mentions, files, failure }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const current = $.model.draft;
+      const added = mentions
+        .map((mention) => threadReference($.props.environmentId, mention))
+        .join("");
+      const next =
+        added.length === 0
+          ? current
+          : current.trim().length === 0
+            ? added
+            : `${current.replace(/\s+$/, "")} ${added}`;
+      const { fields, uploads } = intake($, m, files);
+      const step = (next === current ? $ : writeDraft($, next, next.length))
+        .evolve({
+          ...fields,
+          threadMentions: (list) =>
+            mentions.reduce((acc, mention) => withMention(mention)(acc), list),
+        })
+        .run(...uploads);
+      return failure === null
+        ? step
+        : step.send(
+            Toast.Owner,
+            Toast.add({
+              id: "composer-thread-drop",
+              variant: "error",
+              title: m(msg("Unable to read the dropped thread")),
+              description:
+                failure === "too-large"
+                  ? m(msg("This thread exceeds the attachment size limit. Try a shorter thread."))
+                  : m(
+                      msg(
+                        "Check that its environment is connected and up to date, then try again.",
+                      ),
+                    ),
+            }),
+          );
     },
     EnteredDropZone: ($) => $.evolve({ dragActive: true }),
     LeftDropZone: ($) => $.evolve({ dragActive: false }),
@@ -3789,8 +4467,11 @@ export const ComposerNoDeps = ComposerDef.make({
       $.run(DisconnectServer.make({ environmentId })),
     SucceededDisconnectServer: ($) =>
       $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
-    ReceivedReplaceRequest: ($, { seq, id, text: sentText }) => {
-      const text = restoreTrailingTokenSpace(sentText, collectComposerPromptInlineTokens);
+    ReceivedReplaceRequest: ($, { seq, id, text: sentText, attachments: existing, previews }) => {
+      const text = restoreTrailingTokenSpace(
+        stripAttachmentOnlyBootstrapPrompt(sentText),
+        collectComposerPromptInlineTokens,
+      );
       // The draft's own attachments wait with its text until the edit ends.
       const previous = $.model.replacing ?? {
         previousDraft: $.model.draft,
@@ -3807,6 +4488,8 @@ export const ComposerNoDeps = ComposerDef.make({
                 previousDraft: previous.previousDraft,
                 previousAttachments: previous.previousAttachments,
                 previousPreviews: previous.previousPreviews,
+                existing,
+                existingPreviews: previews,
               },
               attachments: [],
               previews: {},
@@ -3817,7 +4500,7 @@ export const ComposerNoDeps = ComposerDef.make({
     CancelledReplacement: ($) => {
       const replacing = $.model.replacing;
       if (replacing === null) return $.model;
-      return endReplacement($, replacing).emit(
+      return endReplacement($, replacing, false).emit(
         ComposerEvents.CancelledReplacement({ id: replacing.id }),
       );
     },
@@ -4367,8 +5050,15 @@ export const ComposerNoDeps = ComposerDef.make({
                   ? "after:border-dashed after:border-ring"
                   : "after:border-(--chat-composer-outline)",
               )
-              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-              .on("drop", ({ files }) => ComposerMessage.DroppedFiles({ files: [...files] }))
+              // A sidebar thread drags as a move, so the browser picks the effect each source allows.
+              .dropTarget({ accepts: ["Files", THREAD_DRAG_TYPE] })
+              .on("drop", ({ files, data }) => {
+                if (files.length > 0) return ComposerMessage.DroppedFiles({ files: [...files] });
+                const thread = threadOfDomKey(data[THREAD_DRAG_TYPE]);
+                return thread === undefined
+                  ? ComposerMessage.LeftDropZone()
+                  : ComposerMessage.DroppedThreads({ threads: [thread] });
+              })
               .on("dragenter", ComposerMessage.EnteredDropZone())
               .on("dragleave", ComposerMessage.LeftDropZone())
               .children(
@@ -4377,7 +5067,8 @@ export const ComposerNoDeps = ComposerDef.make({
                     Alert(h, { variant: "error", size: "sm" })
                       .class("mb-2")
                       .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                  AttachmentRow(h, model, m),
+                  ReplacedAttachmentRow(h, model, m),
+                  AttachmentRow(h, model, props, m),
                   h.div.class("relative grid text-sm leading-relaxed").children(
                     h.div
                       .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
@@ -4452,6 +5143,7 @@ export const ComposerNoDeps = ComposerDef.make({
                 // One tooltip group for the footer's controls, as apps/web's shared tooltip.
                 h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
               ),
+            AttachmentPreviewDialog(h, model, props, m),
             model.voiceSetup !== null &&
               VoiceSetupDialog(h, {
                 setup: model.voiceSetup,
@@ -4509,6 +5201,10 @@ export const Composer = ComposerNoDeps.pipe(
       RetryConnection.layer,
       DisconnectServer.layer,
       ResolveComposerDrop.layer,
+      CheckFolderPicking.layer,
+      PickComposerFolder.layer,
+      PlayUploadedVideo.layer,
+      ResolveDroppedThreads.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
       LiveComposerNotices.layer,
