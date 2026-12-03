@@ -1156,6 +1156,44 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("a merge whose state cannot be read back is reported as done", () =>
+    Effect.gen(function* () {
+      const unreadable = new PullRequestOperationError({
+        operation: "summary",
+        detail: "GitHub returned an unreadable getPullRequestSummary response.",
+      });
+      const harness = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          runAction: () => Effect.undefined,
+          summary: () => Effect.fail(unreadable),
+        },
+      });
+      const merged = yield* harness.call("pull_request_merge", { expectedHeadSha: "abc123" });
+      expect(merged).toMatchObject({ number: 42, state: null });
+      expect(merged.note).toContain("The host accepted the merge");
+      expect(merged.note).toContain(unreadable.message);
+      expect(merged.note).toContain("Do not merge again");
+      const auto = yield* harness.call("pull_request_merge", {
+        expectedHeadSha: "abc123",
+        auto: true,
+      });
+      expect(auto.note).toContain("Auto-merge is on");
+
+      const refused = yield* makeHarness({
+        thread: branchThread,
+        pullRequests: {
+          runAction: () => Effect.fail(unreadable),
+          summary: () => Effect.die("a refused merge has nothing to read back"),
+        },
+      });
+      const error = yield* refused
+        .call("pull_request_merge", { expectedHeadSha: "abc123" })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PullRequestForgeError");
+    }),
+  );
+
   it.effect("a stack merge pins every open layer up to the PR", () =>
     Effect.gen(function* () {
       const actions: Array<PullRequestActionInput> = [];

@@ -339,6 +339,10 @@
       "types": "./src/composerContextReferences.ts",
       "import": "./src/composerContextReferences.ts"
     },
+    "./diffExcerpt": {
+      "types": "./src/diffExcerpt.ts",
+      "import": "./src/diffExcerpt.ts"
+    },
     "./composerContextLegacy": {
       "types": "./src/composerContextLegacy.ts",
       "import": "./src/composerContextLegacy.ts"

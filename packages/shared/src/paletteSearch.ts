@@ -14,7 +14,10 @@ const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
 const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
-const DOT_FROM_LOWERCASED_I = /(?<=i)\u0307/g;
+// Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
+const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
+// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
+const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const APOSTROPHE = /['’]/;
@@ -74,6 +77,10 @@ function foldInPlace(text: string): string {
     .toLowerCase();
 }
 
+function stripCombiningAccents(word: string): string {
+  return word.replace(COMBINING_ACCENTS, "");
+}
+
 // Chinese and Japanese text has no spaces, so each ideograph or kana starts a word.
 function isCjk(character: string): boolean {
   const code = character.codePointAt(0)!;
@@ -130,12 +137,18 @@ function isWordStart(
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
   const characters = Array.from(source);
+  // A decomposed accent takes its letter's place, so "Cafe\u0301Tools" splits as "CaféTools" does.
+  let beforePrevious = "";
+  let previous = "";
   let index = 0;
   for (const [position, character] of characters.entries()) {
-    const previous = characters[position - 1] ?? "";
     const next = characters[position + 1] ?? "";
-    if (isWordStart(characters[position - 2] ?? "", previous, character, next)) {
+    if (isWordStart(beforePrevious, previous, character, next)) {
       wordStarts[index] = 1;
+    }
+    if (!COMBINING_ACCENT.test(character) || previous === "") {
+      beforePrevious = previous;
+      previous = character;
     }
     index += character.length;
   }
@@ -464,11 +477,16 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     if (!field.wordStarts[start] && !ownBoundary) continue;
     let end = start + first.length;
     for (let word = 1; word < words.length && end !== -1; word++) {
-      let next = end;
+      let separator = end;
+      while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
+      let next = separator;
       while (next < text.length && WHITESPACE.test(text[next]!)) next++;
-      end = next > end && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
+      end =
+        next > separator && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
     }
     if (end === -1) continue;
+    // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
+    while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
     const endsWord =
       end >= text.length || field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!);
     if (endsWord) return { start, end };
@@ -617,14 +635,24 @@ export function messageSearchTokens(query: string): {
  * the matcher must not accept more.
  */
 export const EXACT_PHRASE_GAP = 16;
+/** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
+export const PHRASE_WORD_ACCENTS = 3;
 
-// An exact pattern is global and leaves word boundaries to `findExactPhrase`.
+// An exact pattern leaves word boundaries to `findPhrase`.
 function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
-  if (words.length < 2) return null;
+  // A word that folds to nothing would match anywhere.
+  if (words.length < 2 || words.some((word) => word.length === 0)) return null;
   const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // Decomposed accents stay in folded text. Only a letter takes them, so a run of marks
+  // is read once from where a word ends rather than from each mark in it.
+  const accents = (most: string) => `(?:(?<=[\\p{L}\\p{N}])${COMBINING_ACCENT.source}{1,${most}})?`;
+  const between = accents(String(PHRASE_WORD_ACCENTS));
   return exact
-    ? new RegExp(escaped.join(`\\s{1,${EXACT_PHRASE_GAP}}`), "giu")
-    : new RegExp(`(?<![\\p{L}\\p{N}])${escaped.join("\\s+")}(?![\\p{L}\\p{N}])`, "iu");
+    ? new RegExp(`${escaped.join(`${between}\\s{1,${EXACT_PHRASE_GAP}}`)}${accents("")}`, "giu")
+    : new RegExp(
+        `(?<![\\p{L}\\p{N}])${escaped.join(`${between}\\s+`)}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+        "giu",
+      );
 }
 
 /**
@@ -667,14 +695,9 @@ function endsWordAt(text: string, end: number): boolean {
   return end >= text.length || !ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end);
 }
 
-// Where an exact phrase sits in `text` at or after `from` as whole words, by the rule single
+// Where a phrase sits in `text` at or after `from` as whole words, by the rule single
 // words follow: "JSON" is a word in "JSONSchema". `searched` is `text` folded in place.
-function findExactPhrase(
-  text: string,
-  searched: string,
-  pattern: RegExp,
-  from = 0,
-): SearchRange | null {
+function findPhrase(text: string, searched: string, pattern: RegExp, from = 0): SearchRange | null {
   pattern.lastIndex = from;
   for (let match = pattern.exec(searched); match !== null; match = pattern.exec(searched)) {
     const end = match.index + match[0].length;
@@ -690,6 +713,23 @@ function findExactPhrase(
 // A commit SHA or UUID part: seven or more hex characters with a digit.
 const HEX_ID = /^(?=[a-f]*\d)[0-9a-f]{7,}$/i;
 
+function makeInteriorHexHitCheck(text: string) {
+  // The letters-and-digits run around the hit, kept for later hits in the
+  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
+  // hex dump).
+  let run = { start: 0, end: -1, hex: false };
+  return (index: number, hitEnd: number) => {
+    if (hitEnd > run.end) {
+      let start = index;
+      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
+      let end = hitEnd;
+      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
+      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
+    }
+    return run.hex && run.start < index;
+  };
+}
+
 // Where `token` best sits in `folded`, a fold of `text`: every place it is a
 // whole word, else a word start, else inside a word. Hits past the start of a
 // hex ID do not count ("cafe" in "7cafe52bb8"), though a pasted SHA prefix
@@ -702,19 +742,9 @@ function findMessageToken(
 ): { readonly at: ReadonlyArray<number>; readonly quality: number } | null {
   let quality = 0;
   let at: number[] = [];
-  // The letters-and-digits run around the hit, kept for later hits in the
-  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
-  // hex dump).
-  let run = { start: 0, end: -1, hex: false };
+  const isInteriorHexHit = makeInteriorHexHitCheck(text);
   for (let index = folded.indexOf(token); index !== -1; index = folded.indexOf(token, index + 1)) {
-    if (index + token.length > run.end) {
-      let start = index;
-      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
-      let end = index + token.length;
-      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
-      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
-    }
-    if (run.hex && run.start < index) continue;
+    if (isInteriorHexHit(index, index + token.length)) continue;
     const found = !startsWordAt(text, index)
       ? MID_WORD
       : endsWordAt(text, index + token.length)
@@ -753,8 +783,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   const { long, short, words, exact } = messageSearchTokens(query);
   const tokens = [...long, ...short].map((token) => ({
     token,
-    // Marks go from the folded token: lowercasing "İ" adds one.
-    folded: foldInPlace(token).replace(COMBINING_MARKS, ""),
+    folded: stripCombiningAccents(foldInPlace(token)),
     nonAscii: NON_ASCII.test(token),
     mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
     // Too short to search, so it only narrows: grading by it would reorder
@@ -765,7 +794,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
   const foldedPhrase = wordsTogether(
-    words.map((word) => foldInPlace(word).replace(COMBINING_MARKS, "")),
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
   );
   const queryNonAscii = NON_ASCII.test(query);
@@ -780,14 +809,15 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, tokens.length === 1);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        // Folding keeps Thai and Indic vowel signs in the text, so the bare token can miss there.
-        found =
-          findMessageToken(
-            text,
-            (folded ??= foldInPlace(text)),
-            foldedToken,
-            tokens.length === 1,
-          ) ?? found;
+        const foldedFound = findMessageToken(
+          text,
+          (folded ??= foldInPlace(text)),
+          foldedToken,
+          tokens.length === 1,
+        );
+        if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
+          found = foldedFound;
+        }
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;
@@ -798,11 +828,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     // straight in the query, and straightening keeps offsets.
     const straight = (value: string) => value.replace(CURLY_APOSTROPHES, "'");
     const phraseAt = (pattern: RegExp | null, searched: string) =>
-      pattern === null
-        ? null
-        : exact
-          ? (findExactPhrase(text, searched, pattern)?.start ?? null)
-          : (pattern.exec(searched)?.index ?? null);
+      pattern === null ? null : (findPhrase(text, searched, pattern)?.start ?? null);
     const together =
       phraseAt(phrase, straight(plain)) ??
       (queryNonAscii || NON_ASCII.test(text)
@@ -813,14 +839,18 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
     // there, so it shows them all, and words close together rank above words
-    // far apart ("lakebed perf").
+    // far apart ("lakebed perf"). A short filter word far from the rest would
+    // push the highlighted words out of the snippet, so then it starts at them.
     const near = shortestSpan(positions);
     return {
       quality:
         long.length > 1 && near.length <= MESSAGE_NEAR_SPAN
           ? quality + MESSAGE_NEAR_BONUS
           : quality,
-      offset: near.start,
+      offset:
+        short.length > 0 && long.length > 0 && near.length > MESSAGE_NEAR_SPAN
+          ? shortestSpan(positions.slice(0, long.length)).start
+          : near.start,
     };
   };
 }
@@ -862,22 +892,19 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
  */
 export function findSearchTokenRanges(text: string, query: string): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
-  // Each word also without the dot lowercasing "İ" adds, which the text,
-  // folded in place, does not have. Other marks stay: dropping a Hindi vowel
-  // sign would leave a lone consonant lighting up word starts.
-  const undotted = (word: string) => word.replace(DOT_FROM_LOWERCASED_I, "");
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
     const folded = words.map((word) => foldInPlace(word));
-    const bare = folded.map(undotted);
+    const bare = folded.map(stripCombiningAccents);
     const searched = foldInPlace(text);
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
-      const phrase = wordsTogether(phraseWords, true)!;
+      const phrase = wordsTogether(phraseWords, true);
+      if (phrase === null) continue;
       for (
-        let found = findExactPhrase(text, searched, phrase);
+        let found = findPhrase(text, searched, phrase);
         found !== null;
-        found = findExactPhrase(text, searched, phrase, found.end)
+        found = findPhrase(text, searched, phrase, found.end)
       ) {
         ranges.push(found);
       }
@@ -890,7 +917,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   for (const token of long) {
     const short = Array.from(token).length < MESSAGE_WORD_START_LENGTH;
     const word = foldWords(token);
-    for (const key of [word, undotted(word)]) {
+    for (const key of [word, stripCombiningAccents(word)]) {
       // Some tokens fold to nothing ("´´´"), which would match everywhere.
       if (key.length > 0) tokens.set(key, short && (tokens.get(key) ?? true));
     }
@@ -899,6 +926,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   const field = foldSearchField(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
+    const isInteriorHexHit = makeInteriorHexHitCheck(text);
     // A token that opens with punctuation brings its own boundary, as in scoring.
     const ownBoundary = !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!);
     for (let index = field.text.indexOf(token); index !== -1;) {
@@ -906,7 +934,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       const skipped = exact
         ? !startsWordAt(text, index) || !endsWordAt(text, index + token.length)
         : needsWordStart && !ownBoundary && !field.wordStarts[index];
-      if (skipped) {
+      if (skipped || isInteriorHexHit(index, index + token.length)) {
         index = field.text.indexOf(token, index + 1);
         continue;
       }

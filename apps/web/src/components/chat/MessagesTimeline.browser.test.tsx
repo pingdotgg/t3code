@@ -1033,6 +1033,34 @@ describe("MessagesTimeline work rows", () => {
     await click(screen.button(/Searched needle/));
     await vi.waitFor(() => expect(screen.text()).toContain("const needle = 1;"));
   });
+
+  it("keeps a standalone tool row expanded across thread switches", async () => {
+    setup();
+    const props = baseProps();
+    const entries = [
+      work("standalone-tool", {
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "npm test",
+        detail: "STANDALONE_TOOL_DETAIL",
+      }),
+    ];
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} />,
+    );
+    const toggle = screen.getByRole("button", { name: /npm test/ });
+    await toggle.click();
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={`${props.routeThreadKey}-other`}
+        timelineEntries={[message("Other thread")]}
+      />,
+    );
+    await screen.rerender(<MessagesTimeline {...props} timelineEntries={entries} />);
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  });
 });
 
 describe("MessagesTimeline messages", () => {
