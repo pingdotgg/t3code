@@ -1,20 +1,31 @@
 import type { Html } from "effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { ExternalLink, Plus } from "lucide";
+import { ExternalLink, Plus, Search } from "lucide";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
+  ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
+  officialAcpRegistryIconUrlForAgentId,
+  resolveOfficialAcpRegistryIconUrl,
+  type ManagedPolicySummary,
+} from "@t3tools/contracts";
+
+import {
   Alert,
+  AlertDescription,
   Button,
   Input,
+  InputGroup,
   LinkButton,
   LucideIcon,
   Settings,
   Switch,
   Textarea,
+  Tooltip,
   buttonClass,
 } from "../../ui/index.ts";
+import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
   managedLocks,
@@ -29,12 +40,13 @@ import {
   type ProvidersSettingsModel,
 } from "./AgentsProvidersState.ts";
 import { SettingsSelect } from "./DataSelect.ts";
-import type { ManagedPolicySummary } from "@t3tools/contracts";
 
 // apps/web's AddProviderInstanceDialog Config step, accent picker and AcpRegistrySearchStep.
 
 type H = Html.H<ProvidersSettingsMessage>;
 type Draft = ProvidersSettingsModel["addConfig"];
+
+export const ACP_REGISTRY_DRIVER = "acpRegistry";
 
 const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
   providerClients.definitions.flatMap((definition) => definition.acpRegistryAgentIds ?? []),
@@ -79,17 +91,83 @@ export function draftConfig(
   return config;
 }
 
-/** Why an ACP instance configured by hand can't be added yet, or null. */
+const textValue = (draft: Draft, key: string) => {
+  const raw = draft[key];
+  return typeof raw === "string" ? raw.trim() : "";
+};
+
+/** apps/web: an ACP Registry instance needs a picked agent, an id typed by hand, or a local executable. */
 export function acpSelectionError(model: ProvidersSettingsModel, m: M): string | null {
-  if (model.addAcpMode === null) return null;
-  const value = (key: string) => {
-    const raw = model.addConfig[key];
-    return typeof raw === "string" ? raw.trim() : "";
-  };
+  if (model.addDriver !== ACP_REGISTRY_DRIVER) return null;
   if (model.addAcpMode === "local") {
-    return value("commandPath").length > 0 ? null : m(msg("Executable is required."));
+    return textValue(model.addConfig, "commandPath").length > 0
+      ? null
+      : m(msg("Executable is required."));
   }
-  return value("agentId").length > 0 ? null : m(msg("Select an ACP or configure one manually."));
+  return (model.addAcpMode === null && model.addAcpAgent !== null) ||
+    (model.addAcpMode === "manual" && textValue(model.addConfig, "agentId").length > 0)
+    ? null
+    : m(msg("Select an ACP or configure one manually."));
+}
+
+const PROVIDER_STEP = msg({ context: "wizard step" })`Provider`;
+const IDENTITY_STEP = msg({ context: "wizard step" })`Identity`;
+export const ADD_STEPS = [PROVIDER_STEP, IDENTITY_STEP, msg({ context: "wizard step" })`Config`];
+const ACP_REGISTRY_STEPS = [PROVIDER_STEP, IDENTITY_STEP, msg({ context: "wizard step" })`Sign in`];
+const LOCAL_ACP_STEPS = [PROVIDER_STEP, IDENTITY_STEP];
+
+/** apps/web's three wizards: a driver's Config, a registry agent's Sign in, or a local ACP's two steps. */
+export const addWizardSteps = (model: ProvidersSettingsModel) =>
+  model.addDriver !== ACP_REGISTRY_DRIVER
+    ? ADD_STEPS
+    : model.addAcpMode === "local"
+      ? LOCAL_ACP_STEPS
+      : ACP_REGISTRY_STEPS;
+
+/** The registry flow saves on leaving Identity and signs in afterwards, instead of a Config step. */
+export const savesBeforeLastStep = (model: ProvidersSettingsModel) =>
+  model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode !== "local";
+
+export type AddWizardNavigation =
+  | { readonly kind: "navigate"; readonly step: number }
+  | { readonly kind: "blocked"; readonly step: number };
+
+/** apps/web's resolveWizardNavigation: forward moves stop at the first step whose check fails. */
+export function resolveAddNavigation(
+  current: number,
+  requested: number,
+  stepCount: number,
+  checks: { readonly selectionError: string | null; readonly instanceIdError: string | null },
+): AddWizardNavigation {
+  const last = Math.max(0, stepCount - 1);
+  const target = Math.max(0, Math.min(last, requested));
+  if (checks.selectionError !== null && current <= 0 && target > 0) {
+    return { kind: "blocked", step: 0 };
+  }
+  if (checks.instanceIdError !== null && current <= 1 && target > 1) {
+    return { kind: "blocked", step: Math.min(1, last) };
+  }
+  return { kind: "navigate", step: target };
+}
+
+/** What each finished step chose, read out in the step's label (apps/web's step summaries). */
+export function addStepSummaries(
+  model: ProvidersSettingsModel,
+  driverLabel: string,
+  m: M,
+): ReadonlyArray<string | null> {
+  const label = model.addLabel.trim() || m(msg`${{ provider: driverLabel }} Workspace`);
+  if (model.addDriver !== ACP_REGISTRY_DRIVER) return [driverLabel, label, null];
+  const agentId = textValue(model.addConfig, "agentId");
+  return [
+    model.addAcpMode === "local"
+      ? m(msg("Local ACP command"))
+      : model.addAcpMode === null
+        ? (model.addAcpAgent?.name ?? null)
+        : agentId || null,
+    label,
+    null,
+  ];
 }
 
 const fieldControl = (
@@ -217,32 +295,68 @@ const isConfiguredAgent = (environment: AgentsEnvironment, agentId: string) =>
     );
   });
 
+/** The allowlisted registry CDN icon for an agent, or null for the ACP Registry mark. */
+export const acpAgentIconUrl = (agent: Pick<AgentsAcpAgent, "id" | "icon">) =>
+  resolveOfficialAcpRegistryIconUrl(agent.icon) ??
+  resolveOfficialAcpRegistryIconUrl(officialAcpRegistryIconUrlForAgentId(agent.id));
+
+const AgentIcon = (h: H, agent: AgentsAcpAgent) => {
+  const url = acpAgentIconUrl(agent);
+  return url === null
+    ? ProviderIcon(h, { driver: ACP_REGISTRY_DRIVER, displayName: agent.name, size: 24 })
+    : h.img
+        .attr("src", url)
+        .attr("alt", "")
+        .attr("referrerpolicy", "no-referrer")
+        .class("size-6 shrink-0 rounded-md");
+};
+
 /** apps/web's AcpRegistrySearchStep. */
 export const AcpRegistryStep = (
   h: H,
   m: M,
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
-  agents: ReadonlyArray<AgentsAcpAgent> | null,
-  failed: boolean,
+  search: {
+    readonly agents: ReadonlyArray<AgentsAcpAgent> | null;
+    readonly refreshing: boolean;
+    readonly error: string | null;
+  },
 ) => {
-  const results = agents?.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
+  const results =
+    search.agents?.filter((agent) => !FIRST_CLASS_REGISTRY_AGENT_IDS.has(agent.id)) ?? null;
   const busy = model.acpPreparing !== null;
+  const initial = results === null && search.error === null;
+  const problem = model.acpPrepareError ?? search.error;
   return h.section.class("grid gap-3").children(
     h.h3.class("sr-only").children(m(msg("Choose an agent"))),
     h.div.class("flex flex-wrap items-center gap-2").children(
-      Input(h, {
-        value: model.acpQuery,
-        onUpdate: (value) => Msg.ChangedAcpQuery({ value }),
-        size: "sm",
-        width: "min-w-40 flex-1",
-        disabled: busy,
-      })
-        .attr("type", "search")
-        .attr("role", "searchbox")
-        .attr("aria-label", m(msg("Search ACP Registry")))
-        .attr("placeholder", m(msg("Search agents…")))
-        .attr("enterkeyhint", "search"),
+      InputGroup.Root(h, { size: "sm" })
+        .class("min-w-40 flex-1")
+        .children(
+          InputGroup.Addon(h).children(LucideIcon(h, Search, { size: 16 })),
+          InputGroup.Input(h, {
+            value: model.acpQuery,
+            onUpdate: (value) =>
+              Msg.ChangedAcpQuery({ value: value.slice(0, ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH) }),
+            disabled: busy,
+          })
+            .attr("type", "text")
+            .attr("role", "searchbox")
+            .attr("maxlength", String(ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH))
+            .attr("aria-label", m(msg("Search ACP Registry")))
+            .attr("placeholder", m(msg("Search agents…")))
+            .attr("enterkeyhint", "search")
+            // Escape clears the query first.
+            .on(
+              "keydown",
+              ({ key, composing }) =>
+                key === "Escape" && !composing && model.acpQuery !== ""
+                  ? Msg.ChangedAcpQuery({ value: "" })
+                  : undefined,
+              { preventDefault: true },
+            ),
+        ),
       Button(h, {
         variant: "ghost-muted",
         size: "sm",
@@ -260,25 +374,29 @@ export const AcpRegistryStep = (
       .attr("role", "status")
       .class("sr-only")
       .children(
-        results === null
-          ? failed
-            ? ""
-            : m(msg("Searching the ACP Registry."))
-          : m(
-              msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} compatible agent found.`, other: part`${{ count: results.length }} compatible agents found.` })}`,
-            ),
+        initial
+          ? m(msg("Searching the ACP Registry."))
+          : search.refreshing && results !== null
+            ? m(msg("Refreshing ACP Registry results."))
+            : results === null
+              ? ""
+              : m(
+                  msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} compatible agent found.`, other: part`${{ count: results.length }} compatible agents found.` })}`,
+                ),
       ),
-    failed
-      ? Alert(h, { variant: "error", size: "sm" }).children(
-          m(msg("Could not search the ACP Registry.")),
-        )
+    problem === null
+      ? null
+      : Alert(h, { variant: "error" })
+          .attr("role", "status")
+          .attr("aria-live", "polite")
+          .children(AlertDescription(h).children(problem)),
+    initial
+      ? h.div
+          .class("flex min-h-20 items-center justify-center text-sm text-muted-foreground")
+          .children(m(msg("Searching the registry...")))
       : null,
     results === null
-      ? failed
-        ? null
-        : h.div
-            .class("flex min-h-20 items-center justify-center text-sm text-muted-foreground")
-            .children(m(msg("Searching the registry...")))
+      ? null
       : results.length === 0
         ? h.div
             .class(
@@ -301,12 +419,7 @@ export const AcpRegistryStep = (
                   h.div
                     .class("flex min-w-0 flex-1 items-center gap-3")
                     .children(
-                      agent.icon
-                        ? h.img
-                            .attr("src", agent.icon)
-                            .attr("alt", "")
-                            .class("size-6 shrink-0 rounded-md")
-                        : h.span.class("size-6 shrink-0 rounded-md bg-muted"),
+                      AgentIcon(h, agent),
                       h.div
                         .class("min-w-0 flex-1")
                         .children(
@@ -322,24 +435,26 @@ export const AcpRegistryStep = (
                     ),
                   h.div.class("flex shrink-0 items-center gap-1.5").children(
                     agent.website
-                      ? LinkButton(h, {
-                          href: agent.website,
-                          variant: "ghost-muted",
-                          size: "icon-xs",
+                      ? Tooltip.Trigger(h, {
+                          key: `acp-about:${agent.id}`,
+                          label: m(msg`About ${{ name: agent.name }}`),
+                          render: (trigger) =>
+                            trigger(
+                              LinkButton(h, {
+                                href: agent.website ?? "",
+                                variant: "ghost-muted",
+                                size: "icon-xs",
+                              }),
+                            )
+                              .attr("aria-label", m(msg`About ${{ name: agent.name }}`))
+                              .children(LucideIcon(h, ExternalLink, { size: 14 })),
                         })
-                          .attr("aria-label", m(msg`About ${{ name: agent.name }}`))
-                          .attr("title", m(msg`About ${{ name: agent.name }}`))
-                          .children(LucideIcon(h, ExternalLink, { size: 14 }))
                       : null,
                     Button(h, {
                       variant: preparing ? "secondary" : "outline",
                       size: "xs",
                       disabled: busy || added,
-                      onPress: Msg.PressedAddAcpAgent({
-                        agentId: agent.id,
-                        name: agent.name,
-                        icon: agent.icon,
-                      }),
+                      onPress: Msg.PressedAddAcpAgent({ agent }),
                     })
                       .attr(
                         "aria-label",
@@ -360,7 +475,13 @@ export const AcpRegistryStep = (
                 );
             }),
           ),
+    model.addAttempted ? SelectionError(h, m, model, "mt-2") : null,
   );
+};
+
+const SelectionError = (h: H, m: M, model: ProvidersSettingsModel, spacing: string) => {
+  const error = acpSelectionError(model, m);
+  return error === null ? null : h.p.class(spacing, "text-2xs text-destructive").children(error);
 };
 
 /** apps/web's manual ACP form: a registry id or a local executable, typed by hand. */
@@ -373,7 +494,6 @@ export const AcpManualStep = (
   policy: ManagedPolicySummary | null,
 ) => {
   const local = model.addAcpMode === "local";
-  const error = model.addAttempted ? acpSelectionError(model, m) : null;
   return h.div.class("grid gap-4").children(
     h.div.class("flex items-start justify-between gap-3").children(
       h.div.children(
@@ -397,6 +517,6 @@ export const AcpManualStep = (
       }).children(m(msg("Search registry"))),
     ),
     h.div.children(AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted)),
-    error === null ? null : h.p.class("text-2xs text-destructive").children(error),
+    model.addAttempted ? SelectionError(h, m, model, "") : null,
   );
 };

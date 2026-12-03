@@ -4,6 +4,7 @@ import type { Html } from "effect/ui/html";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  isProviderDriverKind,
   isSecretReference,
   type ProjectId,
   type ProviderInstanceId,
@@ -580,7 +581,9 @@ export const ModelsList = (
       .map((entry) => entry.model),
   );
   const all = displayModels(row, order);
-  const filter = model.modelFilter.trim().toLowerCase();
+  // apps/web's FILTER_THRESHOLD: a short list needs no filter.
+  const showFilter = all.length > 8;
+  const filter = showFilter ? model.modelFilter.trim().toLowerCase() : "";
   const shown =
     filter.length === 0
       ? all
@@ -801,15 +804,22 @@ export const ModelsList = (
         ),
       ),
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-      Input(h, {
-        value: model.modelFilter,
-        onUpdate: (value) => Msg.ChangedModelFilter({ value }),
-        size: "sm",
-        width: "w-56 max-w-full",
-      })
-        .attr("aria-label", m(msg("Filter models")))
-        .attr("placeholder", m(msg("Filter models")))
-        .attr("spellcheck", "false"),
+      showFilter
+        ? Input(h, {
+            value: model.modelFilter,
+            onUpdate: (value) => Msg.ChangedModelFilter({ value }),
+            size: "sm",
+            width: "w-56 max-w-full",
+          })
+            .attr("aria-label", m(msg("Filter models")))
+            .attr("placeholder", m(msg("Filter models")))
+            .attr("spellcheck", "false")
+            .on("keydown", ({ key, composing }) =>
+              key === "Escape" && !composing && model.modelFilter !== ""
+                ? Msg.ChangedModelFilter({ value: "" })
+                : undefined,
+            )
+        : null,
       h.div.class("flex items-center gap-2").children(
         builtIn.length > 0
           ? Button(h, {
@@ -830,43 +840,6 @@ export const ModelsList = (
             .children(LucideIcon(h, Plus, { size: 12 }), m(msg("Add custom model")))
         : null,
     ),
-    draft
-      ? h.div
-          .attr("role", "group")
-          .attr("aria-label", m(msg("Add custom model")))
-          .class("mt-2 flex flex-wrap items-center gap-2")
-          .children(
-            Input(h, {
-              value: draft.slug,
-              onUpdate: (value) => Msg.ChangedCustomModelSlug({ value }),
-              size: "sm",
-              width: "w-48",
-              monospace: true,
-            })
-              .attr("aria-label", m(msg("Custom model slug")))
-              .attr("placeholder", "model-slug")
-              .attr("spellcheck", "false"),
-            Input(h, {
-              value: draft.name,
-              onUpdate: (value) => Msg.ChangedCustomModelName({ value }),
-              size: "sm",
-              width: "w-48",
-            })
-              .attr("aria-label", m(msg("Custom model name")))
-              .attr("placeholder", m(msg("Display name (optional)"))),
-            Button(h, {
-              variant: "default",
-              size: "xs",
-              disabled: draft.slug.trim().length === 0,
-              onPress: Msg.PressedSaveCustomModel(),
-            }).children(m(msg({ context: "verb, adds a custom model" })`Add`)),
-            Button(h, {
-              variant: "ghost-muted",
-              size: "xs",
-              onPress: Msg.PressedCancelCustomModel(),
-            }).children(m(msg("Cancel"))),
-          )
-      : null,
     h.div
       .class("mt-2 -mx-2 max-h-64 overflow-y-auto lg:max-h-none")
       .children(
@@ -880,7 +853,62 @@ export const ModelsList = (
               )
           : grouped.map((entry, index) => ModelRow(entry, index)),
       ),
+    draft && row.driver !== "antigravity"
+      ? h.div
+          .attr("role", "group")
+          .attr("aria-label", m(msg("Add custom model")))
+          .class("mt-3 flex flex-col gap-2 sm:flex-row")
+          .children(
+            Input(h, {
+              value: draft.slug,
+              onUpdate: (value) => Msg.ChangedCustomModelSlug({ value }),
+              size: "sm",
+            })
+              .attr("aria-label", m(msg("Custom model slug")))
+              .attr(
+                "placeholder",
+                isProviderDriverKind(row.driver)
+                  ? CUSTOM_MODEL_PLACEHOLDERS[row.driver]
+                  : "model-slug",
+              )
+              .attr("spellcheck", "false")
+              .attr("autofocus", "")
+              .on("keydown", ({ key, composing }) =>
+                composing
+                  ? undefined
+                  : key === "Enter"
+                    ? Msg.PressedSaveCustomModel()
+                    : key === "Escape"
+                      ? Msg.PressedCancelCustomModel()
+                      : undefined,
+              ),
+            h.div.class("flex shrink-0 gap-2").children(
+              Button(h, {
+                variant: "outline",
+                size: "sm",
+                onPress: Msg.PressedSaveCustomModel(),
+              }).children(m(msg({ context: "verb, adds a custom model" })`Add`)),
+              Button(h, {
+                variant: "ghost",
+                size: "sm",
+                onPress: Msg.PressedCancelCustomModel(),
+              }).children(m(msg("Cancel"))),
+            ),
+          )
+      : null,
+    draft?.error && row.driver !== "antigravity"
+      ? h.p.class("mt-2 text-xs text-destructive").children(draft.error)
+      : null,
   );
+};
+
+/** apps/web's CUSTOM_MODEL_PLACEHOLDER_BY_KIND. */
+const CUSTOM_MODEL_PLACEHOLDERS: Partial<Record<string, string>> = {
+  codex: "gpt-6.7-codex-ultra-preview",
+  claudeAgent: "claude-sonnet-5",
+  cursor: "claude-sonnet-4-6",
+  opencode: "openai/gpt-5",
+  pi: "anthropic/claude-sonnet-5",
 };
 
 const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {

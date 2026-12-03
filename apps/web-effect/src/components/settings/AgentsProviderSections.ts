@@ -3,7 +3,9 @@ import { Html } from "effect/ui/html";
 import {
   ClientServerSettingsPatch,
   EnvironmentId,
+  DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
+  idleCompactionPatch,
   ProjectId,
   ProviderInstanceId,
   UsageLimitSourceId,
@@ -16,7 +18,7 @@ import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
 } from "@t3tools/shared/backgroundActivitySettings";
-import { Check, Info, Server } from "lucide";
+import { Check, EllipsisVertical, Info, RefreshCw, Server } from "lucide";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
@@ -40,15 +42,20 @@ import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironmen
 import { formatAccessTimestamp, AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
+import { EnvironmentRow, projectScopeMembers } from "./DataProjectScope.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import {
   Badge,
   Button,
+  ConfirmDialog,
   Dialog,
   LucideIcon,
+  Menu,
   NumberField,
   Settings,
+  Spinner,
   Switch,
+  Tooltip,
   Field,
   Input,
   RadioGroup,
@@ -81,7 +88,7 @@ const UsageSourceDraft = Schema.Struct({
 });
 type UsageSourceDraft = typeof UsageSourceDraft.Type;
 
-class SaveServerSettings extends Command.Service<SaveServerSettings>()(
+export class SaveServerSettings extends Command.Service<SaveServerSettings>()(
   "settings/AgentsProviderSections/SaveServerSettings",
   {
     args: { patch: ClientServerSettingsPatch },
@@ -95,6 +102,26 @@ class SaveServerSettings extends Command.Service<SaveServerSettings>()(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       return ({ patch }) => api.saveServerSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+/** apps/web's refreshTextGeneratorModels: asks the API again, then rereads the cached list. */
+class RefreshTextGeneratorModels extends Command.Service<RefreshTextGeneratorModels>()(
+  "settings/AgentsProviderSections/RefreshTextGeneratorModels",
+  {
+    args: { environmentId: Schema.NullOr(EnvironmentId), id: ProviderInstanceId },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ environmentId, id }) =>
+        api
+          .listTextGeneratorModels({ id, refresh: true })
+          .pipe(Effect.andThen(GetTextGeneratorModels.invalidate({ environmentId, id })));
     }),
   );
 }
@@ -153,7 +180,6 @@ const UsageSourcesMessage = UiSchema.TaggedEnum({
   ChangedDraftKey: { value: Schema.Redacted(Schema.String) },
   PressedCancelDraft: {},
   PressedSaveDraft: {},
-  ToggledSource: { id: UsageLimitSourceId, enabled: Schema.Boolean },
   PressedRemove: { id: UsageLimitSourceId },
   PressedCancelRemove: {},
   PressedConfirmRemove: {},
@@ -252,16 +278,6 @@ export const UsageSourcesSettings = Html.component({
         }),
       );
     },
-    ToggledSource: ($, { id, enabled }) => {
-      const source = settingsOf($.queries.settings)?.usageLimitSources[id];
-      return source
-        ? $.run(
-            saveUsage({
-              usageLimitSources: { [id]: { ...source, enabled } },
-            }),
-          )
-        : $.model;
-    },
     PressedRemove: ($, { id }) => $.evolve({ removing: id }),
     PressedCancelRemove: ($) => $.evolve({ removing: null }),
     PressedConfirmRemove: ($) =>
@@ -308,46 +324,50 @@ export const UsageSourcesSettings = Html.component({
             return h.div.key(id).children(
               Settings.Row(h, {
                 title: label,
-                description: `${source.enabled ? kindLabel : m(msg`${{ name: kindLabel }} · Disabled`)}${label !== source.url ? ` · ${source.url}` : ""}`,
-                control:
-                  model.removing === id
-                    ? [
-                        h.span
-                          .class("text-xs text-muted-foreground")
-                          .children(m(msg`Remove ${{ label }}?`)),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: UsageSourcesMessage.PressedCancelRemove(),
-                        }).children(m(msg("Cancel"))),
-                        Button(h, {
-                          variant: "destructive-outline",
-                          size: "compact",
-                          onPress: UsageSourcesMessage.PressedConfirmRemove(),
-                        }).children(m(msg("Remove"))),
-                      ]
-                    : [
-                        Switch(h, {
-                          checked: source.enabled,
-                          label: m(msg`Enable ${{ name: label }}`),
-                          onToggle: UsageSourcesMessage.ToggledSource({
-                            id,
-                            enabled: !source.enabled,
-                          }),
-                        }),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: UsageSourcesMessage.PressedRemove({ id }),
-                        })
-                          .attr("aria-label", m(msg`Remove ${{ label }}`))
-                          .children(m(msg("Remove"))),
-                      ],
+                description: h.span
+                  .class("break-all")
+                  .children(
+                    `${source.enabled ? kindLabel : m(msg`${{ name: kindLabel }} · Disabled`)}${label !== source.url ? ` · ${source.url}` : ""}`,
+                  ),
+                control: Button(h, {
+                  variant: "ghost",
+                  size: "xs",
+                  onPress: UsageSourcesMessage.PressedRemove({ id }),
+                }).children(m(msg("Remove"))),
               }),
             );
           }),
         ],
       }),
+      (() => {
+        const removing =
+          model.removing === null ? undefined : settings?.usageLimitSources[model.removing];
+        // Mounted only while asked: a closed dialog's node would take the wrapper's spacing.
+        return removing === undefined
+          ? null
+          : ConfirmDialog.Root(h, {
+              key: "remove-usage-source",
+              m,
+              state:
+                removing === undefined
+                  ? null
+                  : {
+                      open: true,
+                      question: {
+                        title: m(msg`Remove ${{ label: removing.label?.trim() || removing.url }}?`),
+                        description: m(
+                          msg(
+                            "The saved connection and its credentials are removed from this environment.",
+                          ),
+                        ),
+                        confirmLabel: m(msg("Remove")),
+                        destructive: true,
+                      },
+                    },
+              onConfirm: UsageSourcesMessage.PressedConfirmRemove(),
+              onCancel: UsageSourcesMessage.PressedCancelRemove(),
+            });
+      })(),
       model.draft === null ? null : UsageSourceDialog(h, m, model.draft, environmentLabel),
       model.error === null
         ? null
@@ -450,7 +470,8 @@ const DialogField = <M>(
     key: options.label,
     props: { disabled: options.disabled === true },
     view: (field) =>
-      Field.Item(h, field).children(
+      // apps/web stacks a plain Label and Input with gap-1.5, tighter than Field.Item's gap-2.
+      field.root(h.div.attr("data-slot", "field").class("grid gap-1.5")).children(
         Field.Label(h, field).children(options.label),
         Input(h, {
           element: field.control(h.input),
@@ -541,6 +562,13 @@ const TextGeneratorsMessage = UiSchema.TaggedEnum({
   PressedCancelRemove: {},
   PressedConfirmRemove: {},
   PressedShowModels: { id: ProviderInstanceId },
+  PressedCloseModels: {},
+  ChangedModelsQuery: { query: Schema.String },
+  PressedRefreshModels: {},
+  CompletedRefreshModels: { error: Schema.NullOr(Schema.String) },
+  RequestedOpenMenu: { id: ProviderInstanceId },
+  RequestedCloseMenu: {},
+  PickedMenuItem: { id: ProviderInstanceId, value: Schema.String },
   ChangedTaskModel: { task: Schema.String, value: Schema.String },
   CompletedSave: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
@@ -558,12 +586,26 @@ function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl"
   return "openaiCompatible";
 }
 
-const brandIcon = <M>(h: Html.H<M>, brand: string, displayName: string) =>
-  ProviderIcon(h, {
-    driver: brand === "anthropic" ? "claudeAgent" : brand,
-    displayName,
-    size: 20,
-  });
+// apps/web's AnthropicIcon and OpenRouterIcon (Simple Icons, CC0), which the composer's
+// ProviderIcon doesn't draw: it would show Claude's mark and initials instead.
+const TEXT_GENERATOR_MARKS: Record<string, string> = {
+  anthropic:
+    "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z",
+  openrouter:
+    "M16.778 1.844v1.919q-.569-.026-1.138-.032-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237-2.911 2.066-2.731 1.95-4.14 2.75-.396.223-1.342.574-2.185.798-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799 1.41.798 1.228.683 4.14 2.75 2.126 1.509 4.22 2.11 6.148 2.236.88.058 1.716.041 2.555.005v1.918l7.222-4.168-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021-1.364-.09-2.417-.357-3.979-1.465-2.244-1.593-2.866-2.027-3.68-2.508.889-.518 1.449-.906 3.822-2.59 1.56-1.109 2.614-1.377 3.978-1.466.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z",
+};
+
+const brandIcon = <M>(h: Html.H<M>, brand: string, displayName: string) => {
+  const mark = TEXT_GENERATOR_MARKS[brand];
+  return mark === undefined
+    ? ProviderIcon(h, { driver: brand, displayName, size: 20 })
+    : h
+        .el("svg")
+        .attrs({ viewBox: "0 0 24 24", width: "20", height: "20", "aria-hidden": "true" })
+        .attr("data-provider-icon", brand)
+        .attr("class", "shrink-0 fill-current text-black dark:text-white")
+        .children(h.el("path").attrs({ d: mark }));
+};
 
 function nextGeneratorId(base: string, settings: ServerSettings, environment: AgentsEnvironment) {
   const taken = new Set<string>([
@@ -640,10 +682,26 @@ const newDraft = (
   modelCount: 0,
 });
 
+const editDraft = (id: ProviderInstanceId, config: TextGeneratorConfig) =>
+  newDraft({
+    editingId: id,
+    preset:
+      TEXT_GENERATOR_PRESETS.find(
+        (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
+      )?.id ?? "custom",
+    baseUrl: config.baseUrl,
+    label: config.label ?? "",
+  });
+
 export const TextGeneratorsModel = Schema.Struct({
   draft: Schema.NullOr(GeneratorDraft),
   removing: Schema.NullOr(ProviderInstanceId),
+  /** The generator whose models dialog is open. */
   showingModels: Schema.NullOr(ProviderInstanceId),
+  modelsQuery: Schema.String,
+  refreshingModels: Schema.Boolean,
+  /** The generator whose "More actions" menu is open. */
+  menu: Schema.NullOr(ProviderInstanceId),
   error: Schema.NullOr(Schema.String),
 });
 type TextGeneratorsModel = typeof TextGeneratorsModel.Type;
@@ -655,6 +713,8 @@ type TextGeneratorsModel = typeof TextGeneratorsModel.Type;
 export const restoreTextGenerators = (model: TextGeneratorsModel): TextGeneratorsModel => ({
   ...model,
   draft: model.draft === null ? null : { ...model.draft, apiKey: "", checking: false },
+  refreshingModels: false,
+  menu: null,
 });
 
 export const TextGeneratorsSettings = Html.component({
@@ -683,7 +743,15 @@ export const TextGeneratorsSettings = Html.component({
   },
   restore: restoreTextGenerators,
 }).make({
-  init: () => ({ draft: null, removing: null, showingModels: null, error: null }),
+  init: () => ({
+    draft: null,
+    removing: null,
+    showingModels: null,
+    modelsQuery: "",
+    refreshingModels: false,
+    menu: null,
+    error: null,
+  }),
   update: {
     PressedAdd: ($) =>
       $.evolve({
@@ -696,19 +764,7 @@ export const TextGeneratorsSettings = Html.component({
       }),
     PressedEdit: ($, { id }) => {
       const config = settingsOf($.queries.settings)?.textGenerators[id];
-      if (!config) return $.model;
-      const preset =
-        TEXT_GENERATOR_PRESETS.find(
-          (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
-        )?.id ?? "custom";
-      return $.evolve({
-        draft: newDraft({
-          editingId: id,
-          preset,
-          baseUrl: config.baseUrl,
-          label: config.label ?? "",
-        }),
-      });
+      return config ? $.evolve({ draft: editDraft(id, config) }) : $.model;
     },
     ChangedPreset: ($, { preset }) => {
       const found = TEXT_GENERATOR_PRESETS.find((candidate) => candidate.id === preset);
@@ -798,8 +854,43 @@ export const TextGeneratorsSettings = Html.component({
               textGenerators: { [$.model.removing]: null },
             }),
           ),
-    PressedShowModels: ($, { id }) =>
-      $.evolve({ showingModels: (current) => (current === id ? null : id) }),
+    PressedShowModels: ($, { id }) => $.evolve({ showingModels: id, modelsQuery: "" }),
+    PressedCloseModels: ($) => $.evolve({ showingModels: null }),
+    ChangedModelsQuery: ($, { query }) => $.evolve({ modelsQuery: query }),
+    PressedRefreshModels: ($) => {
+      const id = $.model.showingModels;
+      return id === null || $.model.refreshingModels
+        ? $.model
+        : $.evolve({ refreshingModels: true }).run(
+            RefreshTextGeneratorModels.make({ environmentId: $.props.environmentId, id }).pipe(
+              agentsResult((error) => TextGeneratorsMessage.CompletedRefreshModels({ error })),
+            ),
+          );
+    },
+    CompletedRefreshModels: ($, { error }) => {
+      const config =
+        $.model.showingModels === null
+          ? undefined
+          : settingsOf($.queries.settings)?.textGenerators[$.model.showingModels];
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        refreshingModels: false,
+        error:
+          error === null
+            ? null
+            : `${m(msg`Couldn't load ${{ name: config ? textGeneratorName(config, m) : "" }} models`)}: ${error}`,
+      });
+    },
+    RequestedOpenMenu: ($, { id }) => $.evolve({ menu: id }),
+    RequestedCloseMenu: ($) => $.evolve({ menu: null }),
+    PickedMenuItem: ($, { id, value }) => {
+      if (value === "models") return $.evolve({ menu: null, showingModels: id, modelsQuery: "" });
+      if (value === "remove") return $.evolve({ menu: null, removing: id });
+      const config = settingsOf($.queries.settings)?.textGenerators[id];
+      return value === "edit" && config
+        ? $.evolve({ menu: null, draft: editDraft(id, config) })
+        : $.evolve({ menu: null });
+    },
     ChangedTaskModel: ($, { task, value }) => {
       const [instanceId, ...rest] = value.split(" ");
       const selection =
@@ -871,119 +962,113 @@ export const TextGeneratorsSettings = Html.component({
                 ),
               })
             : null,
-          ...generatorIds.map((id, index) => {
+          ...generatorIds.map((id) => {
             const config = settings.textGenerators[id]!;
             const name = textGeneratorName(config, m);
-            const result = h.queries.models[index]?.result;
             return h.div.key(id).children(
               Settings.Row(h, {
-                title: name,
-                description: `${config.enabled ? "" : m(msg("Off · "))}${config.baseUrl}`,
-                control:
-                  model.removing === id
-                    ? [
-                        h.span
-                          .class("text-xs text-muted-foreground")
-                          .children(m(msg`Remove ${{ label: name }}?`)),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: TextGeneratorsMessage.PressedCancelRemove(),
-                        }).children(m(msg("Cancel"))),
-                        Button(h, {
-                          variant: "destructive-outline",
-                          size: "compact",
-                          onPress: TextGeneratorsMessage.PressedConfirmRemove(),
-                        }).children(m(msg("Remove"))),
-                      ]
-                    : [
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: TextGeneratorsMessage.PressedShowModels({ id }),
-                        }).children(
-                          model.showingModels === id
-                            ? m(msg("Hide models"))
-                            : m(msg("Show models")),
-                        ),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: TextGeneratorsMessage.PressedEdit({ id }),
-                        })
-                          .attr("aria-label", m(msg`Edit ${{ name }}`))
-                          .children(m(msg("Edit"))),
-                        Button(h, {
-                          variant: "ghost-muted",
-                          size: "compact",
-                          onPress: TextGeneratorsMessage.PressedRemove({ id }),
-                        })
-                          .attr("aria-label", m(msg`Remove ${{ label: name }}`))
-                          .children(m(msg("Remove"))),
-                        Switch(h, {
-                          checked: config.enabled,
-                          label: m(msg`Enable ${{ name }}`),
-                          onToggle: TextGeneratorsMessage.ToggledGenerator({
-                            id,
-                            enabled: !config.enabled,
-                          }),
-                        }),
+                title: h.span
+                  .class("inline-flex items-center gap-2.5")
+                  .children(brandIcon(h, textGeneratorBrand(config), name), name),
+                // Indented past the icon so it lines up with the name.
+                description: h.span
+                  .class("block truncate ps-7.5")
+                  .children(
+                    `${config.enabled ? "" : m(msg("Off · "))}${config.baseUrl.replace(/^https?:\/\//, "")}`,
+                  ),
+                control: h.div.class("flex items-center gap-2").children(
+                  Menu.Root(h, {
+                    key: `generator-menu-${id}`,
+                    props: {
+                      open: model.menu === id,
+                      items: [
+                        { value: "edit", label: m(msg("Edit")) },
+                        {
+                          value: "models",
+                          label: m(msg("Show models")),
+                          disabled: !config.enabled,
+                        },
+                        { value: "remove", label: m(msg("Remove")) },
                       ],
-                children:
-                  model.showingModels === id
-                    ? [
-                        h.div.class("pb-2").children(
-                          result === undefined || AsyncResult.isInitial(result)
-                            ? h.p
-                                .class("text-xs text-muted-foreground")
-                                .children(m(msg("Loading the model list.")))
-                            : AsyncResult.isFailure(result)
-                              ? h.p
-                                  .class("text-xs text-destructive")
-                                  .children(m(msg("The model list couldn't load.")))
-                              : h.ul.class("max-h-48 overflow-auto text-xs").children(
-                                  result.value.map((entry) =>
-                                    h.li
-                                      .key(entry.id)
-                                      .class("flex gap-2 py-0.5")
-                                      .children(
-                                        h.span.class("text-foreground").children(entry.name),
-                                        entry.name !== entry.id
-                                          ? h.code
-                                              .class("text-2xs text-muted-foreground")
-                                              .children(entry.id)
-                                          : null,
-                                      ),
-                                  ),
-                                ),
+                      side: "bottom",
+                      align: "end",
+                    },
+                    onEmit: Menu.events(h, {
+                      onOpen: () => TextGeneratorsMessage.RequestedOpenMenu({ id }),
+                      onClose: () => TextGeneratorsMessage.RequestedCloseMenu(),
+                      onPick: (value) => TextGeneratorsMessage.PickedMenuItem({ id, value }),
+                    }),
+                    view: (menu) =>
+                      h.div.class("contents").children(
+                        Button(h, {
+                          variant: "ghost-muted",
+                          size: "icon-sm",
+                          element: menu.trigger({ element: h.button }),
+                        })
+                          .attr("aria-label", m(msg`More actions for ${{ name }}`))
+                          .children(LucideIcon(h, EllipsisVertical)),
+                        Menu.Popup(h, menu).children(
+                          Menu.Item(h, menu, { value: "edit" }).children(m(msg("Edit"))),
+                          Menu.Item(h, menu, { value: "models" }).children(m(msg("Show models"))),
+                          Menu.Item(h, menu, { value: "remove", variant: "destructive" }).children(
+                            m(msg("Remove")),
+                          ),
                         ),
-                      ]
-                    : [],
+                      ),
+                  }),
+                  Switch(h, {
+                    checked: config.enabled,
+                    label: m(msg`Enable ${{ name }}`),
+                    onToggle: TextGeneratorsMessage.ToggledGenerator({
+                      id,
+                      enabled: !config.enabled,
+                    }),
+                  }),
+                ),
               }),
             );
           }),
         ],
       }),
-      generatorIds.length === 0
-        ? null
-        : Settings.Section(h, {
-            title: m(msg("Text generation models")),
-            children: TASKS.map((task) => {
-              const picker = taskPicker(task);
-              return h.div.key(task.key).children(
-                Settings.Row(h, {
-                  title: m(task.label),
-                  description: picker.follows
-                    ? m(msg("Follows the text generation model"))
-                    : undefined,
-                  control: picker.control,
-                }),
-              );
-            }),
-          }),
       model.draft
         ? GeneratorWizard(h, model.draft, settings, m, (task) => taskPicker(task).control)
         : null,
+      (() => {
+        const removingConfig =
+          model.removing === null ? undefined : settings.textGenerators[model.removing];
+        // Mounted only while asked: a closed dialog's node would take the wrapper's spacing.
+        return removingConfig === undefined
+          ? null
+          : ConfirmDialog.Root(h, {
+              key: "remove-text-generator",
+              m,
+              state:
+                removingConfig === undefined
+                  ? null
+                  : {
+                      open: true,
+                      question: {
+                        title: m(msg`Remove ${{ label: textGeneratorName(removingConfig, m) }}?`),
+                        description: m(
+                          msg`This deletes the API key stored on ${{ environment: environment?.environmentLabel ?? "" }}. Anything set to use this generator falls back to the text generation model.`,
+                        ),
+                        confirmLabel: m(msg("Remove")),
+                        destructive: true,
+                      },
+                    },
+              onConfirm: TextGeneratorsMessage.PressedConfirmRemove(),
+              onCancel: TextGeneratorsMessage.PressedCancelRemove(),
+            });
+      })(),
+      (() => {
+        const id = model.showingModels;
+        const config = id === null ? undefined : settings.textGenerators[id];
+        const index = id === null ? -1 : generatorIds.indexOf(id);
+        const result = index < 0 ? undefined : h.queries.models[index]?.result;
+        return config === undefined
+          ? null
+          : GeneratorModelsDialog(h, m, textGeneratorName(config, m), result, model);
+      })(),
       model.error === null
         ? null
         : AgentsBanner(h, {
@@ -994,6 +1079,135 @@ export const TextGeneratorsSettings = Html.component({
     );
   },
 });
+
+/** apps/web's TextGeneratorModelsDialog: a saved generator's models, searchable past eight. */
+const GeneratorModelsDialog = (
+  h: Html.H<GeneratorMsg>,
+  m: Messages,
+  name: string,
+  result:
+    | AsyncResult.AsyncResult<
+        ReadonlyArray<{ readonly id: string; readonly name: string }>,
+        SettingsAgentsApi.SettingsAgentsError
+      >
+    | undefined,
+  model: TextGeneratorsModel,
+) => {
+  const models = result !== undefined && AsyncResult.isSuccess(result) ? result.value : null;
+  const error =
+    result !== undefined && AsyncResult.isFailure(result)
+      ? Option.match(AsyncResult.error(result), {
+          onNone: () => m(msg("The model list couldn't load.")),
+          onSome: SettingsAgentsApi.settingsAgentsErrorText,
+        })
+      : null;
+  const needle = model.modelsQuery.trim().toLowerCase();
+  const shown =
+    models === null
+      ? []
+      : needle === ""
+        ? models
+        : models.filter(
+            (entry) =>
+              entry.id.toLowerCase().includes(needle) || entry.name.toLowerCase().includes(needle),
+          );
+  return Dialog.Root(h, {
+    key: "text-generator-models",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => TextGeneratorsMessage.PressedCloseModels() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "md",
+        resolve: m,
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(m(msg`${{ name }} models`)),
+            Dialog.Description(h, dialog).children(
+              models === null
+                ? error !== null
+                  ? m(msg("The model list couldn't load."))
+                  : m(msg("Loading the model list."))
+                : m(
+                    msg`${plural({ count: models.length }, { one: part`${{ count: models.length }} model available. Pick one in a text generation model picker.`, other: part`${{ count: models.length }} models available. Pick one in a text generation model picker.` })}`,
+                  ),
+            ),
+          ),
+          Dialog.Panel(h).children(
+            error !== null
+              ? h.p.attr("role", "alert").class("text-sm text-destructive").children(error)
+              : models === null
+                ? Spinner(h, { tone: "muted" })
+                : h.div.class("grid gap-2").children(
+                    models.length > 8
+                      ? Input(h, {
+                          element: h.input,
+                          value: model.modelsQuery,
+                          onUpdate: (query) => TextGeneratorsMessage.ChangedModelsQuery({ query }),
+                        })
+                          .attr("type", "text")
+                          .attr("role", "searchbox")
+                          .attr("enterkeyhint", "search")
+                          .attr("placeholder", m(msg("Search models")))
+                          .attr("aria-label", m(msg("Search models")))
+                          .attr("autofocus", "")
+                      : null,
+                    h.div
+                      .class("max-h-80 overflow-y-auto rounded-lg border divide-y divide-border/60")
+                      .children(
+                        shown.length === 0
+                          ? h.p
+                              .class("px-3 py-2 text-sm text-muted-foreground")
+                              .children(m(msg("No models match.")))
+                          : h.ul
+                              .attr("aria-label", m(msg("Models")))
+                              .children(
+                                shown.map((entry) =>
+                                  h.li
+                                    .key(entry.id)
+                                    .children(
+                                      h.div
+                                        .class("flex items-center gap-2 px-3 py-2 text-sm")
+                                        .children(
+                                          h.span
+                                            .class("grid min-w-0 flex-1")
+                                            .children(
+                                              h.span.class("truncate").children(entry.name),
+                                              entry.name !== entry.id
+                                                ? h.span
+                                                    .class(
+                                                      "truncate font-mono text-xs text-muted-foreground",
+                                                    )
+                                                    .children(entry.id)
+                                                : null,
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                              ),
+                      ),
+                  ),
+          ),
+          Dialog.Footer(h, { variant: "bare" }).children(
+            Button(h, {
+              variant: "outline",
+              disabled: model.refreshingModels,
+              onPress: TextGeneratorsMessage.PressedRefreshModels(),
+            })
+              .attr("aria-busy", model.refreshingModels ? "true" : "false")
+              .children(
+                h.span
+                  .class(model.refreshingModels ? "inline-flex animate-spin" : "inline-flex")
+                  .children(LucideIcon(h, RefreshCw)),
+                m(msg("Refresh")),
+              ),
+            Button(h, { onPress: TextGeneratorsMessage.PressedCloseModels() }).children(
+              m(msg("Done")),
+            ),
+          ),
+        ],
+      }),
+  });
+};
 
 const GeneratorSteps = (h: Html.H<GeneratorMsg>, m: Messages, step: number) =>
   h.ol
@@ -1161,7 +1375,10 @@ const GeneratorWizard = (
                     DialogField(h, {
                       label: keyRequired ? m(msg("API key")) : m(msg("API key (optional)")),
                       value: draft.apiKey,
-                      placeholder: storedKey !== "" ? m(msg("Saved. Type to replace.")) : "",
+                      placeholder:
+                        storedKey !== ""
+                          ? m(msg("Stored secret, enter a new value to replace"))
+                          : m(msg("Not set")),
                       type: "password",
                       disabled: draft.checking,
                       autofocus: existing === undefined && preset.id !== "custom",
@@ -1257,7 +1474,7 @@ const IDLE_COMPACTION_MODES: ReadonlyArray<{
 const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
 
 const AdvancedMessage = UiSchema.TaggedEnum({
-  ChangedHealthInterval: { value: Schema.String },
+  ChangedHealthInterval: { seconds: Schema.Number },
   PressedResetHealthInterval: {},
   ChangedIdleCompaction: { mode: Schema.String },
   PressedResetIdleCompaction: {},
@@ -1268,11 +1485,14 @@ const saveAdvanced = saveWith((error) => AdvancedMessage.CompletedSave({ error }
 
 const secondsOf = (duration: Duration.Duration) => Math.round(Duration.toMillis(duration) / 1000);
 
+type BackgroundOverrides = NonNullable<Patch["backgroundActivity"]>["overrides"];
+
+/** apps/web's backgroundActivityOverrideSettings: pins the resolved intervals, then applies one. */
 function healthIntervalPatch(settings: ServerSettings, seconds: number | undefined): Patch {
   const resolved = resolveServerBackgroundActivitySettings(settings);
-  const overrides: Record<string, unknown> = {
+  const overrides: BackgroundOverrides = {
     automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-    providerHealthRefreshInterval: seconds === undefined ? undefined : Duration.seconds(seconds),
+    ...(seconds === undefined ? {} : { providerHealthRefreshInterval: Duration.seconds(seconds) }),
     hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
     hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
     pauseWhenHostLocked: resolved.pauseWhenHostLocked,
@@ -1280,9 +1500,6 @@ function healthIntervalPatch(settings: ServerSettings, seconds: number | undefin
     pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
     pauseWhenOnBattery: resolved.pauseWhenOnBattery,
   };
-  for (const key of Object.keys(overrides)) {
-    if (overrides[key] === undefined) delete overrides[key];
-  }
   return {
     backgroundActivity: {
       schemaVersion: 1,
@@ -1290,7 +1507,7 @@ function healthIntervalPatch(settings: ServerSettings, seconds: number | undefin
       baseProfile: getBackgroundActivityBaseProfile(settings.backgroundActivity),
       overrides,
     },
-  } as Patch;
+  };
 }
 
 export const ProviderAdvancedSettings = Html.component({
@@ -1308,30 +1525,31 @@ export const ProviderAdvancedSettings = Html.component({
 }).make({
   init: () => ({ error: null }),
   update: {
-    ChangedHealthInterval: ($, { value }) => {
+    ChangedHealthInterval: ($, { seconds }) => {
       const settings = settingsOf($.queries.settings);
-      const seconds = Math.max(0, Math.round(Number(value)));
-      return settings && Number.isFinite(seconds)
-        ? $.run(saveAdvanced(healthIntervalPatch(settings, seconds)))
-        : $.model;
+      return settings ? $.run(saveAdvanced(healthIntervalPatch(settings, seconds))) : $.model;
     },
     PressedResetHealthInterval: ($) => {
       const settings = settingsOf($.queries.settings);
       return settings ? $.run(saveAdvanced(healthIntervalPatch(settings, undefined))) : $.model;
     },
     ChangedIdleCompaction: ($, { mode }) => {
+      const settings = settingsOf($.queries.settings);
       const picked = IDLE_COMPACTION_MODES.find((entry) => entry.value === mode);
-      return picked
+      return settings && picked
+        ? $.run(saveAdvanced(idleCompactionPatch(settings, picked.value)))
+        : $.model;
+    },
+    PressedResetIdleCompaction: ($) => {
+      const settings = settingsOf($.queries.settings);
+      return settings
         ? $.run(
-            saveAdvanced({
-              idleCompaction: picked.value,
-              compactIdleThreads: picked.value === "beforeCacheExpires",
-            } as Patch),
+            saveAdvanced(
+              idleCompactionPatch(settings, globalIdleCompaction(DEFAULT_SERVER_SETTINGS)),
+            ),
           )
         : $.model;
     },
-    PressedResetIdleCompaction: ($) =>
-      $.run(saveAdvanced({ idleCompaction: "onReturn", compactIdleThreads: false } as Patch)),
     CompletedSave: ($, { error }) => $.evolve({ error }),
     DismissedError: ($) => $.evolve({ error: null }),
   },
@@ -1353,17 +1571,22 @@ export const ProviderAdvancedSettings = Html.component({
             id: "provider-health-check-interval",
             title: h.span.class("inline-flex items-center gap-1.5").children(
               m(msg("Health check interval")),
-              h.span
-                .attr(
-                  "title",
-                  m(
-                    msg(
-                      "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
-                    ),
+              Tooltip.Trigger(h, {
+                key: "health-interval-policy",
+                label: m(
+                  msg(
+                    "This interval is configured here, then the shared Background activity policy decides whether provider probes may run when the timer fires. Custom intervals appear as Advanced in Maintenance settings.",
                   ),
-                )
-                .class("inline-flex text-muted-foreground")
-                .children(LucideIcon(h, Info, { size: 14 })),
+                ),
+                render: (trigger) =>
+                  Button(h, {
+                    variant: "ghost-muted",
+                    size: "icon-micro",
+                    element: trigger(h.button),
+                  })
+                    .attr("aria-label", m(msg("Background policy details")))
+                    .children(LucideIcon(h, Info, { size: 14 })),
+              }),
             ),
             description: m(
               msg(
@@ -1386,21 +1609,46 @@ export const ProviderAdvancedSettings = Html.component({
                   onCommit: (value) =>
                     value === null
                       ? undefined
-                      : AdvancedMessage.ChangedHealthInterval({ value: String(value) }),
+                      : AdvancedMessage.ChangedHealthInterval({
+                          seconds: Math.max(0, Math.round(value)),
+                        }),
                 }),
                 view: (numberField) =>
-                  numberField.root(h.div.class("w-28")).children(
-                    NumberField.Group(h, numberField, {
-                      label: m(msg("Provider health check interval in seconds")),
-                      size: "sm",
-                      resolve: m,
-                    }),
+                  numberField.root(h.div.class("w-32")).children(
+                    NumberField.Group(
+                      h,
+                      {
+                        ...numberField,
+                        // apps/web names the steppers after the setting, not a bare "Decrease".
+                        decrement: (options) =>
+                          numberField.decrement({
+                            ...options,
+                            element: options.element.attr(
+                              "aria-label",
+                              m(msg("Decrease provider health check interval")),
+                            ),
+                          }),
+                        increment: (options) =>
+                          numberField.increment({
+                            ...options,
+                            element: options.element.attr(
+                              "aria-label",
+                              m(msg("Increase provider health check interval")),
+                            ),
+                          }),
+                      },
+                      {
+                        label: m(msg("Provider health check interval in seconds")),
+                        size: "sm",
+                        resolve: m,
+                      },
+                    ),
                   ),
               }),
               h.span.class("text-xs text-muted-foreground").children(m(msg("seconds"))),
             ),
           }),
-          Settings.Row(h, {
+          EnvironmentRow(h, m, projectScopeMembers(h.props).length > 0, {
             id: "compact-idle-threads",
             title: m(msg("Compact idle threads")),
             badge: InheritanceBadge(h, m, h.props, settings, "idleCompaction"),
@@ -1624,5 +1872,6 @@ export const AcpSessionsSettings = Html.component({
 export const AgentsProviderSectionsLayers = [
   SaveServerSettings.layer,
   CheckTextGenerator.layer,
+  RefreshTextGeneratorModels.layer,
   RunAcpSessionAction.layer,
 ] as const;

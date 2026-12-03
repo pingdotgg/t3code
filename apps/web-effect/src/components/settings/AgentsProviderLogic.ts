@@ -235,50 +235,6 @@ export function providerVersionLabel(version: string | null | undefined): string
   return /^\d/.test(version) ? `v${version}` : version;
 }
 
-const COMPATIBILITY_TITLES: Record<string, string> = {
-  graceful: msg("Limited support"),
-  unsupported: msg("Unsupported version"),
-  broken: msg("Known broken version"),
-};
-
-export interface AgentsVersionPresentation {
-  readonly title: string;
-  readonly detail: string;
-  readonly updateCommand: string | null;
-  readonly canUpdate: boolean;
-}
-
-export function providerVersionPresentation(
-  row: AgentsProviderRow,
-  resolve: M = mFallback,
-): AgentsVersionPresentation | null {
-  const provider = row.live;
-  if (!provider) return null;
-  const advisory = provider.versionAdvisory;
-  const compatibility = row.enabled ? provider.compatibilityStatus : null;
-  const compatibilityTitle = compatibility ? COMPATIBILITY_TITLES[compatibility] : undefined;
-  if (compatibilityTitle !== undefined) {
-    return {
-      title: resolve(compatibilityTitle),
-      detail: provider.compatibilityMessage ?? resolve(msg("Update for full support.")),
-      updateCommand: advisory?.status === "current" ? null : (advisory?.updateCommand ?? null),
-      canUpdate: advisory?.canUpdate === true && advisory.status !== "current",
-    };
-  }
-  if (!advisory || advisory.status === "current" || advisory.status === "unknown") return null;
-  const latest = providerVersionLabel(advisory.latestVersion);
-  return {
-    title: resolve(msg("Update available")),
-    detail:
-      advisory.message ??
-      (latest
-        ? resolve(msg`Update available: install ${{ version: latest }}.`)
-        : resolve(msg("Update available: install the latest provider version."))),
-    updateCommand: advisory.updateCommand,
-    canUpdate: advisory.canUpdate,
-  };
-}
-
 export function isProviderUpdateRunning(row: AgentsProviderRow): boolean {
   return row.live?.updateStatus === "queued" || row.live?.updateStatus === "running";
 }

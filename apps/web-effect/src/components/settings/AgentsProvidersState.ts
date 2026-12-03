@@ -3,7 +3,7 @@ import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contra
 import * as Schema from "effect/Schema";
 
 import { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
-import { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
+import { AgentsAcpAgent, AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
 
 const Removal = Schema.Struct({
   instanceId: ProviderInstanceId,
@@ -20,7 +20,18 @@ const VariableDraft = Schema.Struct({
 const CustomModelDraft = Schema.Struct({
   instanceId: ProviderInstanceId,
   slug: Schema.String,
-  name: Schema.String,
+  /** Why the last Add was refused, shown under the field until the slug changes. */
+  error: Schema.NullOr(Schema.String),
+});
+
+const AddConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean]));
+
+/** One driver's wizard identity and config, kept while another driver is picked (as apps/web). */
+const AddDraft = Schema.Struct({
+  label: Schema.String,
+  instanceId: Schema.NullOr(Schema.String),
+  accentColor: Schema.String,
+  config: AddConfig,
 });
 
 export const SecretTarget = Schema.Literals(["config", "environment"]);
@@ -30,6 +41,10 @@ export const ProvidersSettingsModel = Schema.Struct({
   selectedInstanceId: Schema.NullOr(ProviderInstanceId),
   refreshing: Schema.Boolean,
   updating: Schema.Array(ProviderInstanceId),
+  /** "Update all" is running across the connected machines. */
+  updatingAll: Schema.Boolean,
+  /** The version advisory popover that is open, as `${instanceId}:list` or `:editor`. */
+  advisoryOpen: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
   auth: Schema.Record(ProviderInstanceId, AgentsAuthState),
@@ -56,9 +71,16 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** The new instance's accent color, "" for none. */
   addAccentColor: Schema.String,
   /** The new instance's Config step values, by settings field key. */
-  addConfig: Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean])),
+  addConfig: AddConfig,
+  /** Other drivers' drafts, restored when the wizard switches back to them. */
+  addDrafts: Schema.Record(Schema.String, AddDraft),
   /** An ACP Registry instance configured by hand instead of picked from search. */
   addAcpMode: Schema.NullOr(Schema.Literals(["manual", "local"])),
+  /** The registry agent picked and prepared in the Provider step. */
+  addAcpAgent: Schema.NullOr(AgentsAcpAgent),
+  addSaving: Schema.Boolean,
+  /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
+  addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
   /** The "Add ChatGPT account" step's name while it shows, else null. */
   chatGptAccountName: Schema.NullOr(Schema.String),
   /** The account's new Codex instance once created; the dialog then runs its sign-in. */
@@ -66,6 +88,8 @@ export const ProvidersSettingsModel = Schema.Struct({
   chatGptCreating: Schema.Boolean,
   acpQuery: Schema.String,
   acpPreparing: Schema.NullOr(Schema.String),
+  /** Why the registry agent picked last could not be prepared. */
+  acpPrepareError: Schema.NullOr(Schema.String),
   removal: Schema.NullOr(Removal),
   /** Secret provider picked for a field before its reference is typed, keyed by field slot. */
   secretSource: Schema.Record(Schema.String, Schema.NullOr(SecretProviderId)),
@@ -87,7 +111,19 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedRefresh: {},
   CompletedRefresh: NullableError,
   PressedUpdate: { ...Instance, driver: Schema.String },
-  CompletedUpdate: { ...Instance, ...NullableError },
+  CompletedUpdate: { ...Instance, driver: Schema.String, ...NullableError },
+  PressedUpdateAll: {},
+  CompletedUpdateAll: {
+    toast: Schema.NullOr(
+      Schema.Struct({
+        variant: Schema.Literals(["success", "error"]),
+        title: Schema.String,
+        description: Schema.String,
+      }),
+    ),
+  },
+  ToggledAdvisory: { key: Schema.String, open: Schema.Boolean },
+  FailedCopyUpdateCommand: { provider: Schema.String, message: Schema.String },
   ChangedDisplayName: { ...Instance, value: Schema.String },
   ChangedAccentColor: { ...Instance, value: Schema.String },
   PressedClearAccentColor: Instance,
@@ -136,7 +172,6 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedModelFilter: { value: Schema.String },
   PressedAddCustomModel: Instance,
   ChangedCustomModelSlug: { value: Schema.String },
-  ChangedCustomModelName: { value: Schema.String },
   PressedSaveCustomModel: {},
   PressedCancelCustomModel: {},
   PressedRemoveCustomModel: { ...Instance, slug: Schema.String },
@@ -188,18 +223,10 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   RequestedCreateChatGptAccount: {},
   CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
   PressedCreateProvider: {},
+  CompletedCreateProvider: { ...Instance, ...NullableError },
   ChangedAcpQuery: { value: Schema.String },
-  PressedAddAcpAgent: {
-    agentId: Schema.String,
-    name: Schema.String,
-    icon: Schema.NullOr(Schema.String),
-  },
-  CompletedPrepareAcp: {
-    agentId: Schema.String,
-    name: Schema.String,
-    icon: Schema.NullOr(Schema.String),
-    ...NullableError,
-  },
+  PressedAddAcpAgent: { agent: AgentsAcpAgent },
+  CompletedPrepareAcp: { agent: AgentsAcpAgent, ...NullableError },
   DismissedBanner: {},
   Ticked: { nowMs: Schema.Number },
 });

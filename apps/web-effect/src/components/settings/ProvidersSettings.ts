@@ -3,14 +3,18 @@ import { Html } from "effect/ui/html";
 import {
   ClientServerSettingsPatch,
   isSecretReference,
+  resolveOfficialAcpRegistryIconUrl,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderInstanceMutation,
+  PROVIDER_DISPLAY_NAMES,
   type ProjectId,
   type ProviderInstanceConfig,
   type SecretReference,
+  type ServerConfig,
+  type ServerProvider,
 } from "@t3tools/contracts";
-import { CircleArrowUp, Plus, RefreshCw, TriangleAlert } from "lucide";
+import { CircleArrowUp, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
 import * as Effect from "effect/Effect";
 import * as EffectRecord from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -24,6 +28,7 @@ import { formatRelativeTime, msUntilRelativeTimeChange } from "../../lib/time.ts
 import { messagesFor } from "../../i18n/messages.ts";
 
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { projectAgentsEnvironment } from "../../services/SettingsAgentsApi.ts";
 import { Icons } from "../Icons.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import {
@@ -49,12 +54,12 @@ import {
   managedLocks,
   MAX_CUSTOM_MODEL_LENGTH,
   movedModelOrder,
+  addDialogInstanceId,
   addDialogInstanceIdError,
   nextInstanceId,
   providerStatusKey,
   providerSummary,
   providerVersionLabel,
-  providerVersionPresentation,
   runtimeFields,
   showsCommandArguments,
   STATUS_DOT_CLASS,
@@ -85,6 +90,22 @@ import {
   type ProvidersSettingsMessage as ProvidersMessage,
 } from "./AgentsProvidersState.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import {
+  canUpdateFromSettings,
+  providerAdvisory,
+  providerRestartNotice,
+  providerUpdateProblem,
+  factsOfProjection,
+  type ProviderAdvisory,
+  type ProviderVersionFacts,
+} from "./AgentsProviderVersion.ts";
+import {
+  LiveProviderUpdateMachines,
+  UpdateAllProviders,
+  updatableMachineLine,
+  type ProviderUpdateMachine,
+} from "./AgentsProviderUpdates.ts";
 import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -92,7 +113,6 @@ import { PROVIDER_PRESENTATION } from "../usage/usagePresentation.ts";
 import { usageAccessReadsText } from "../usage/UsageAccess.ts";
 import {
   ACP_REGISTRY_DRIVER,
-  ADD_STEPS,
   ADDABLE_DRIVERS,
   AddProviderDialog,
   addInstanceIdOf,
@@ -102,18 +122,25 @@ import {
 } from "./AgentsProviderAddDialog.ts";
 import {
   acpSelectionError,
+  addWizardSteps,
   draftConfig,
   invalidDraftField,
   LOCAL_ACP_DRAFT,
+  resolveAddNavigation,
+  savesBeforeLastStep,
 } from "./AgentsProviderAddSteps.ts";
 import {
   Alert,
   Badge,
   Button,
+  CopyButton,
   LucideIcon,
+  Popover,
   Settings,
   Skeleton,
+  Spinner,
   Switch,
+  Toast,
   Tooltip,
   buttonClass,
 } from "../../ui/index.ts";
@@ -376,9 +403,39 @@ const installResult = (instanceId: ProviderInstanceId) =>
       }),
   });
 
-const environmentOf = (
-  result: AsyncResult.AsyncResult<AgentsEnvironment, SettingsAgentsApi.SettingsAgentsError>,
-) => (AsyncResult.isSuccess(result) ? result.value : null);
+const providerDisplayName = (driver: string) =>
+  PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(driver)] ?? driver;
+
+const projectedEnvironments = new WeakMap<ServerConfig, AgentsEnvironment>();
+
+/** The environment as the server last pushed it, else the fetched snapshot. */
+const environmentOf = (queries: {
+  readonly environment: AsyncResult.AsyncResult<
+    AgentsEnvironment,
+    SettingsAgentsApi.SettingsAgentsError
+  >;
+  readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
+}): AgentsEnvironment | null => {
+  if (!AsyncResult.isSuccess(queries.environment)) return null;
+  if (!AsyncResult.isSuccess(queries.config)) return queries.environment.value;
+  const config = queries.config.value;
+  const cached = projectedEnvironments.get(config);
+  if (cached !== undefined) return cached;
+  const projected = projectAgentsEnvironment(config);
+  projectedEnvironments.set(config, projected);
+  return projected;
+};
+
+/** The pushed provider when the page follows the server, else the fetched projection. */
+const liveProviderOf = (
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  row: AgentsProviderRow,
+): ProviderVersionFacts | undefined => {
+  const pushed = AsyncResult.isSuccess(config)
+    ? config.value.providers.find((provider) => provider.instanceId === row.instanceId)
+    : undefined;
+  return pushed ?? (row.live ? factsOfProjection(row.live) : undefined);
+};
 
 const providerSettingsOf = (
   result: AsyncResult.AsyncResult<AgentsProviderSettings, SettingsAgentsApi.SettingsAgentsError>,
@@ -388,6 +445,77 @@ const rowOf = (environment: AgentsEnvironment | null, instanceId: ProviderInstan
   environment === null
     ? undefined
     : buildProviderRows(environment).find((row) => row.instanceId === instanceId);
+
+/** Leaves the wizard's current driver draft aside and loads `driver`'s, as apps/web keeps one per driver. */
+const switchAddDriver = (model: ProvidersSettingsModel, driver: string) => {
+  if (driver === model.addDriver) return {};
+  const draft = model.addDrafts[driver];
+  return {
+    addDrafts: {
+      ...model.addDrafts,
+      [model.addDriver]: {
+        label: model.addLabel,
+        instanceId: model.addInstanceId,
+        accentColor: model.addAccentColor,
+        config: model.addConfig,
+      },
+    },
+    addDriver: driver,
+    addLabel: draft?.label ?? driverLabelOf(driver),
+    addInstanceId: draft?.instanceId ?? null,
+    addAccentColor: draft?.accentColor ?? "",
+    addConfig: draft?.config ?? {},
+  };
+};
+
+type CreatePlan =
+  | { readonly kind: "blocked"; readonly step: number }
+  | {
+      readonly kind: "create";
+      readonly instanceId: ProviderInstanceId;
+      readonly instance: ProviderInstanceConfig;
+    };
+
+/** The wizard's new instance, or the step whose check stops it. */
+const planCreateProvider = (
+  model: ProvidersSettingsModel,
+  environment: AgentsEnvironment | null,
+  m: M,
+): CreatePlan => {
+  if (environment === null) return { kind: "blocked", step: model.addStep };
+  const typed = addInstanceIdOf(model, environment);
+  if (addDialogInstanceIdError(m, typed, environment) !== null) return { kind: "blocked", step: 1 };
+  if (acpSelectionError(model, m) !== null) return { kind: "blocked", step: 0 };
+  const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === model.addDriver);
+  if (invalidDraftField(definition, model.addConfig) !== null) return { kind: "blocked", step: 2 };
+  const label = model.addLabel.trim();
+  // A picked registry agent's config is already what apps/web saves.
+  const drafted =
+    model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
+      ? model.addConfig
+      : draftConfig(definition, model.addConfig);
+  const config = model.addDriver === "codex" ? { ...drafted, setupMode: "existing" } : drafted;
+  const accentColor = normalizeProviderAccentColor(model.addAccentColor);
+  return {
+    kind: "create",
+    // addDialogInstanceIdError has checked the typed or derived id.
+    instanceId: ProviderInstanceId.make(typed),
+    instance: {
+      driver: ProviderDriverKind.make(model.addDriver),
+      enabled: true,
+      ...(label.length > 0 ? { displayName: label } : {}),
+      ...(accentColor ? { accentColor } : {}),
+      ...(Object.keys(config).length > 0 ? { config } : {}),
+    },
+  };
+};
+
+const createProvider = (plan: Extract<CreatePlan, { readonly kind: "create" }>) =>
+  MutateProviderInstance.make({
+    mutation: { operation: "create", instanceId: plan.instanceId, instance: plan.instance },
+  }).pipe(
+    agentsResult((error) => Msg.CompletedCreateProvider({ instanceId: plan.instanceId, error })),
+  );
 
 const mutate = (mutation: ProviderInstanceMutation) =>
   MutateProviderInstance.make({ mutation }).pipe(
@@ -587,10 +715,13 @@ const ListRow = (
   selected: boolean,
   updating: boolean,
   switchDisabled: boolean,
+  live: ProviderVersionFacts | undefined,
+  openKey: string | null,
 ) => {
   const summary = providerSummary(row, m);
   const version = providerVersionLabel(row.live?.version);
-  const advisory = providerVersionPresentation(row, m);
+  const advisory = providerAdvisory(live, row.enabled, m);
+  const detail = inlineStatusDetail(m, row, live, summary.detail);
   const key = providerStatusKey(row);
   const needsAttention = key === "warning" || key === "error";
   return h.div
@@ -627,18 +758,14 @@ const ListRow = (
                     .children(version)
                 : null,
               advisory
-                ? h.span
-                    .attr("title", advisory.title)
-                    .class(
-                      "pointer-events-auto relative inline-flex size-5 shrink-0 items-center justify-center text-muted-foreground",
-                      row.live?.compatibilityStatus ? "text-warning" : "",
-                    )
-                    .children(
-                      LucideIcon(h, row.live?.compatibilityStatus ? TriangleAlert : CircleArrowUp, {
-                        size: 14,
-                        label: advisory.title,
-                      }),
-                    )
+                ? AdvisoryPopover(h, m, {
+                    row,
+                    live,
+                    advisory,
+                    updating,
+                    mode: "list",
+                    openKey,
+                  })
                 : null,
             ),
             h.span
@@ -654,8 +781,8 @@ const ListRow = (
                       ? m(
                           msg`Updating · ${{ progress: row.live?.updateMessage ?? m(msg("Starting update")) }}`,
                         )
-                      : needsAttention && summary.detail
-                        ? `${summary.headline} · ${summary.detail}`
+                      : needsAttention && detail
+                        ? `${summary.headline} · ${detail}`
                         : summary.headline,
                   ),
               ),
@@ -673,6 +800,33 @@ const ListRow = (
         }),
       ),
     );
+};
+
+/** apps/web's ProviderUpdatesAction: every one-click provider update on every machine. */
+const UpdateAllButton = (
+  h: H,
+  m: M,
+  result: AsyncResult.AsyncResult<ReadonlyArray<ProviderUpdateMachine>, unknown>,
+  updatingAll: boolean,
+) => {
+  const machines = AsyncResult.isSuccess(result) ? result.value : [];
+  if (machines.length === 0 && !updatingAll) return null;
+  return Tooltip.Trigger(h, {
+    key: "update-all-providers-tip",
+    label: h.span.children(
+      machines.map((machine) =>
+        h.div.key(machine.environmentId).children(updatableMachineLine(machine)),
+      ),
+    ),
+    render: (trigger) =>
+      Button(h, {
+        variant: "ghost-muted",
+        size: "xs",
+        element: trigger(h.button),
+        disabled: updatingAll,
+        onPress: Msg.PressedUpdateAll(),
+      }).children(updatingAll ? m(msg("Updating…")) : m(msg("Update all"))),
+  });
 };
 
 const lastCheckedAt = (environment: AgentsEnvironment) =>
@@ -703,62 +857,276 @@ const LastChecked = (h: H, m: M, environment: AgentsEnvironment, nowMs: number) 
   );
 };
 
-const StatusRow = (h: H, m: M, row: AgentsProviderRow, updating: boolean) => {
+/** apps/web's inline status detail: a compatibility problem names itself instead of the message. */
+const inlineStatusDetail = (
+  m: M,
+  row: AgentsProviderRow,
+  live: ProviderVersionFacts | undefined,
+  detail: string | null,
+) => {
+  const compatibility = row.enabled ? live?.compatibilityAdvisory?.status : undefined;
+  if (compatibility === undefined || compatibility === "supported" || compatibility === "unknown") {
+    return detail;
+  }
+  return compatibility === "broken"
+    ? m(msg("Incompatible"))
+    : compatibility === "unsupported"
+      ? m(msg("Unsupported"))
+      : m(msg("Limited support"));
+};
+
+/** What the version action runs, or null when apps/web offers no button for it. */
+const advisoryAction = (
+  row: AgentsProviderRow,
+  live: ProviderVersionFacts | undefined,
+  advisory: ProviderAdvisory,
+) =>
+  // "Install vX" needs a target version the update RPC can't take from this page yet.
+  advisory.targetVersion === null && (advisory.isReinstall || canUpdateFromSettings(live))
+    ? Msg.PressedUpdate({ instanceId: row.instanceId, driver: row.driver })
+    : null;
+
+const updateProgressOf = (m: M, live: ProviderVersionFacts | undefined, updating: boolean) =>
+  updating
+    ? ((live?.updateState?.status === "queued" || live?.updateState?.status === "running"
+        ? live.updateState.message
+        : null) ?? m(msg("Starting update")))
+    : null;
+
+/** apps/web's ProviderVersionUpdateAction: the button, then its progress or problem line. */
+const VersionUpdateAction = (
+  h: H,
+  m: M,
+  options: {
+    readonly advisory: ProviderAdvisory;
+    readonly updating: boolean;
+    readonly progress: string | null;
+    readonly problem: string | null;
+    readonly stretch: boolean;
+    readonly onRun: ProvidersMessage;
+  },
+) => [
+  Button(h, {
+    variant: "outline",
+    size: "xs",
+    disabled: options.updating,
+    onPress: options.onRun,
+  })
+    .class(options.stretch ? "w-full" : "w-fit")
+    .children(
+      options.updating ? Spinner(h, { resolve: m }) : LucideIcon(h, Download),
+      options.updating
+        ? m(msg("Updating"))
+        : options.advisory.targetVersion
+          ? m(
+              msg`Install ${{ version: providerVersionLabel(options.advisory.targetVersion) ?? options.advisory.targetVersion }}`,
+            )
+          : options.advisory.isReinstall
+            ? m(msg("Reinstall"))
+            : m(msg("Update now")),
+    ),
+  options.progress || options.problem
+    ? h.p
+        .attr("aria-live", "polite")
+        .class(
+          "text-xs leading-snug [overflow-wrap:anywhere]",
+          options.problem && !options.progress ? "text-warning" : "text-muted-foreground",
+        )
+        .children(options.progress ?? options.problem)
+    : null,
+];
+
+/** apps/web's version advisory icon: a popover with the advisory, the update and its command. */
+const AdvisoryPopover = (
+  h: H,
+  m: M,
+  options: {
+    readonly row: AgentsProviderRow;
+    readonly live: ProviderVersionFacts | undefined;
+    readonly advisory: ProviderAdvisory;
+    readonly updating: boolean;
+    readonly mode: "list" | "editor";
+    readonly openKey: string | null;
+  },
+) => {
+  const { row, live, advisory, updating, mode } = options;
+  const key = `${row.instanceId}:${mode}`;
+  const open = options.openKey === key;
+  const progress = updateProgressOf(m, live, updating);
+  const problem = updating ? null : providerUpdateProblem(live);
+  const action = advisoryAction(row, live, advisory);
+  const status = progress ? m(msg("Updating")) : advisory.title;
+  return Popover.Root(h, {
+    key: `advisory-${key}`,
+    props: { open, side: "bottom", align: "end" },
+    onEmit: Popover.events(h, {
+      onOpen: () => Msg.ToggledAdvisory({ key, open: true }),
+      onClose: () => Msg.ToggledAdvisory({ key, open: false }),
+    }),
+    view: (popover) =>
+      h.span
+        .class(
+          mode === "list" ? "pointer-events-auto relative inline-flex shrink-0" : "inline-flex",
+        )
+        .children(
+          Tooltip.Trigger(h, {
+            key: `advisory-tip-${key}`,
+            label: status,
+            render: (trigger) =>
+              Button(h, {
+                variant: "ghost-muted",
+                size: mode === "list" ? "icon-micro" : "icon-xs",
+                element: popover.trigger({ element: trigger(h.button) }),
+              })
+                .attr("aria-label", m(msg`${{ status }}, view details`))
+                .children(
+                  progress
+                    ? Spinner(h, { resolve: m, tone: "muted", size: mode === "list" ? 12 : 14 })
+                    : h.span
+                        .class("inline-flex", advisory.isWarning ? "text-warning" : "")
+                        .children(
+                          LucideIcon(h, advisory.isWarning ? TriangleAlert : CircleArrowUp, {
+                            size: 14,
+                          }),
+                        ),
+                ),
+          }),
+          Popover.Content(h, popover, {
+            popupClass: "w-80",
+            children: [
+              h.div
+                .attr("aria-label", advisory.title)
+                .class("grid min-w-0 gap-3")
+                .children(
+                  h.div
+                    .class("grid gap-0.5")
+                    .children(
+                      h.p
+                        .class("text-sm font-semibold leading-tight text-foreground")
+                        .children(advisory.title),
+                      h.p
+                        .class(
+                          "text-xs leading-snug [overflow-wrap:anywhere]",
+                          advisory.emphasis === "strong" ? "text-warning" : "text-muted-foreground",
+                        )
+                        .children(advisory.detail),
+                    ),
+                  action === null
+                    ? null
+                    : VersionUpdateAction(h, m, {
+                        advisory,
+                        updating,
+                        progress,
+                        problem,
+                        stretch: true,
+                        onRun: action,
+                      }),
+                  action !== null && advisory.updateCommand
+                    ? h.div
+                        .class(
+                          "flex items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground",
+                        )
+                        .children(
+                          h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
+                          m(msg("or, update manually using")),
+                          h.span.attr("aria-hidden", "true").class("h-px flex-1 bg-border"),
+                        )
+                    : null,
+                  advisory.updateCommand
+                    ? h.div
+                        .class(
+                          "flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-0.5 pr-0.5 pl-2",
+                        )
+                        .children(
+                          h.code
+                            .class("min-w-0 flex-1 truncate font-mono text-2xs text-foreground")
+                            .children(advisory.updateCommand),
+                          CopyButton(h, {
+                            key: `copy-update-${key}`,
+                            text: advisory.updateCommand,
+                            label: m(msg("Copy update command")),
+                            tooltip: m(msg("Copy command")),
+                            iconOnly: true,
+                            onFailed: (message) =>
+                              Msg.FailedCopyUpdateCommand({ provider: row.displayName, message }),
+                          }),
+                        )
+                    : null,
+                ),
+            ],
+          }),
+        ),
+  });
+};
+
+/** apps/web's AcpSessionManagementSection renders nothing an agent can't do. */
+// The fetched projection lacks these capabilities, so without a pushed provider it shows.
+const showsAcpSessions = (
+  live: ProviderVersionFacts &
+    Partial<Pick<ServerProvider, "nativeSessions" | "auth" | "setup" | "configurableProviders">>,
+) =>
+  live.auth === undefined ||
+  live.nativeSessions?.canList === true ||
+  (live.auth.canLogout === true && live.setup?.canAuthenticate !== true) ||
+  live.configurableProviders === true;
+
+const StatusRow = (
+  h: H,
+  m: M,
+  row: AgentsProviderRow,
+  live: ProviderVersionFacts | undefined,
+  updating: boolean,
+) => {
   const summary = providerSummary(row, m);
-  const advisory = providerVersionPresentation(row, m);
+  const advisory = providerAdvisory(live, row.enabled, m);
+  const action = advisory === null ? null : advisoryAction(row, live, advisory);
+  const key = providerStatusKey(row);
+  const needsAttention = key === "warning" || key === "error";
+  const detail = inlineStatusDetail(m, row, live, summary.detail);
+  const restartNotice = row.enabled && !updating ? providerRestartNotice(live) : null;
+  const detailNode = detail
+    ? h.span.class("min-w-0 [overflow-wrap:anywhere]").children(`· ${detail}`)
+    : null;
   return Settings.Row(h, {
     title: m(msg("Status")),
     status: [
       h.div
         .class("flex min-w-0 flex-wrap items-baseline gap-x-1.5")
+        .attr(
+          "title",
+          advisory?.isWarning && needsAttention ? (summary.detail ?? undefined) : undefined,
+        )
         .children(
-          StatusDot(h, row),
           row.enabled && row.live?.authStatus === "authenticated" && row.live.authEmail
             ? [
+                needsAttention ? StatusDot(h, row) : null,
                 h.span
                   .class("min-w-0 max-w-full")
                   .children(m(msg`Authenticated as ${{ email: row.live.authEmail }}`)),
                 row.live.authLabel ? h.span.children(`· ${row.live.authLabel}`) : null,
+                detailNode,
               ]
-            : h.span.children(summary.headline),
-          (providerStatusKey(row) === "warning" || providerStatusKey(row) === "error") &&
-            summary.detail
-            ? h.span.class("min-w-0 [overflow-wrap:anywhere]").children(`· ${summary.detail}`)
-            : null,
+            : [StatusDot(h, row), h.span.children(summary.headline), detailNode],
         ),
-      advisory
-        ? h.span
-            .class("mt-2 block")
-            .children(
-              h.span.class("block font-medium text-warning").children(advisory.title),
-              h.span.class("block").children(advisory.detail),
-              advisory.updateCommand
-                ? h.span
-                    .class("mt-1 block")
-                    .children(
-                      m(msg("or, update manually using")),
-                      " ",
-                      h.code
-                        .class("rounded bg-muted px-1 font-mono text-foreground")
-                        .children(advisory.updateCommand),
-                    )
-                : null,
-            )
+      restartNotice
+        ? h.p
+            .attr("aria-live", "polite")
+            .class("text-xs leading-snug [overflow-wrap:anywhere]")
+            .children(restartNotice)
         : null,
-      !updating &&
-      (row.live?.updateStatus === "failed" || row.live?.updateStatus === "unchanged") &&
-      row.live.updateMessage
-        ? h.span.class("mt-1 block text-destructive").children(row.live.updateMessage)
+      advisory !== null && action !== null
+        ? h.div.class("flex flex-wrap items-center gap-2 pt-1").children(
+            VersionUpdateAction(h, m, {
+              advisory,
+              updating,
+              progress: updateProgressOf(m, live, updating),
+              problem: updating ? null : providerUpdateProblem(live),
+              stretch: false,
+              onRun: action,
+            }),
+          )
         : null,
     ],
-    control: advisory?.canUpdate
-      ? Button(h, {
-          variant: "default",
-          size: "compact",
-          disabled: updating,
-          onPress: Msg.PressedUpdate({ instanceId: row.instanceId, driver: row.driver }),
-        }).children(updating ? m(msg("Updating")) : m(msg("Update now")))
-      : undefined,
   });
 };
 
@@ -829,9 +1197,11 @@ const Editor = (
   settings: AgentsProviderSettings | null,
   model: ProvidersSettingsModel,
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
+  live: ProviderVersionFacts | undefined,
 ) => {
   const version = providerVersionLabel(row.live?.version);
   const updating = model.updating.includes(row.instanceId) || isProviderUpdateRunning(row);
+  const advisory = providerAdvisory(live, row.enabled, m);
   const removal = model.removal?.instanceId === row.instanceId ? model.removal : null;
   const locks = managedLocks(settings?.managedPolicy ?? null, row.driver, m);
   const codexManaged =
@@ -855,6 +1225,16 @@ const Editor = (
           ? Badge(h, { variant: "warning", size: "sm" }).children(row.definition.badgeLabel)
           : null,
         version ? h.code.class("text-xs text-muted-foreground").children(version) : null,
+        advisory
+          ? AdvisoryPopover(h, m, {
+              row,
+              live,
+              advisory,
+              updating,
+              mode: "editor",
+              openKey: model.advisoryOpen,
+            })
+          : null,
         row.isDirty
           ? Button(h, {
               variant: "ghost-muted",
@@ -912,7 +1292,7 @@ const Editor = (
                 ),
               )
           : null,
-        StatusRow(h, m, row, updating),
+        StatusRow(h, m, row, live, updating),
         ...IdentityRows(h, m, row),
       ],
     }),
@@ -940,7 +1320,7 @@ const Editor = (
       title: m(msg("Environment")),
       children: [VariablesEditor(h, m, row, environment, model, locks)],
     }),
-    row.driver === "acpRegistry" && row.live
+    row.driver === "acpRegistry" && live !== undefined && showsAcpSessions(live)
       ? AcpSessionsSettings(h, {
           key: row.instanceId,
           props: { environmentId: environment.environmentId, instanceId: row.instanceId, projects },
@@ -969,8 +1349,11 @@ export const restoreProvidersSettings = (
   installWatching: null,
   terminalError: {},
   acpPreparing: null,
+  addSaving: false,
   refreshing: false,
   updating: [],
+  updatingAll: false,
+  advisoryOpen: null,
 });
 
 const ProvidersSettingsDefinition = Html.component({
@@ -988,6 +1371,14 @@ const ProvidersSettingsDefinition = Html.component({
       query: GetAgentsProviderSettings,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    // The fetched environment is a snapshot; status pushes (checks, updates) arrive here.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === null ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
+    updateMachines: { query: LiveProviderUpdateMachines, args: () => ({}), restore: false },
     acpResults: {
       query: SearchAcpRegistry,
       debounce: "300 millis",
@@ -1007,6 +1398,7 @@ const withRow = <
         AgentsEnvironment,
         SettingsAgentsApi.SettingsAgentsError
       >;
+      readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
     };
   },
   R,
@@ -1015,7 +1407,7 @@ const withRow = <
   instanceId: ProviderInstanceId,
   next: (row: AgentsProviderRow, environment: AgentsEnvironment) => R,
 ): R | S["model"] => {
-  const environment = environmentOf($.queries.environment);
+  const environment = environmentOf($.queries);
   const row = rowOf(environment, instanceId);
   return row && environment ? next(row, environment) : $.model;
 };
@@ -1040,6 +1432,8 @@ export const ProvidersSettingsLayers = [
   PrepareAcpAgent.layer,
   UninstallAcpManagedBinary.layer,
   GetTextGeneratorModels.layer,
+  LiveProviderUpdateMachines.layer,
+  UpdateAllProviders.layer,
   GetAcpSessions.layer,
 ] as const;
 
@@ -1049,6 +1443,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     selectedInstanceId: null,
     refreshing: false,
     updating: [],
+    updatingAll: false,
+    advisoryOpen: null,
     error: null,
     notice: null,
     auth: {},
@@ -1069,12 +1465,17 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addAttempted: false,
     addAccentColor: "",
     addConfig: {},
+    addDrafts: {},
     addAcpMode: null,
+    addAcpAgent: null,
+    addSaving: false,
+    addCreatedInstanceId: null,
     chatGptAccountName: null,
     chatGptInstanceId: null,
     chatGptCreating: false,
     acpQuery: "",
     acpPreparing: null,
+    acpPrepareError: null,
     removal: null,
     secretSource: {},
     variableDraft: null,
@@ -1108,11 +1509,55 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ updating: (ids) => [...ids, instanceId] }).run(
             UpdateProvider.make({ instanceId, driver }).pipe(
-              agentsResult((error) => Msg.CompletedUpdate({ instanceId, error })),
+              agentsResult((error) => Msg.CompletedUpdate({ instanceId, driver, error })),
             ),
           ),
-    CompletedUpdate: ($, { instanceId, error }) =>
-      $.evolve({ updating: (ids) => ids.filter((id) => id !== instanceId), error }),
+    CompletedUpdate: ($, { instanceId, driver, error }) => {
+      const next = $.evolve({ updating: (ids) => ids.filter((id) => id !== instanceId) });
+      if (error === null) return next;
+      const m = messagesFor($.reads.i18n.locale);
+      return next.send(
+        Toast.Owner,
+        Toast.add({
+          id: `provider-update-failed:${instanceId}`,
+          variant: "error",
+          title: m(msg`Could not update ${{ provider: providerDisplayName(driver) }}`),
+          description: error,
+        }),
+      );
+    },
+    PressedUpdateAll: ($) =>
+      $.model.updatingAll
+        ? $.model
+        : $.evolve({ updatingAll: true }).run(
+            UpdateAllProviders.make({ locale: $.reads.i18n.locale }).pipe(
+              Command.map((toast) => Msg.CompletedUpdateAll({ toast })),
+            ),
+          ),
+    CompletedUpdateAll: ($, { toast }) => {
+      const next = $.evolve({ updatingAll: false });
+      return toast === null
+        ? next
+        : next.send(Toast.Owner, Toast.add({ id: "provider-update-all", ...toast }));
+    },
+    ToggledAdvisory: ($, { key, open }) =>
+      open
+        ? $.evolve({ advisoryOpen: key })
+        : $.model.advisoryOpen === key
+          ? $.evolve({ advisoryOpen: null })
+          : $.model,
+    FailedCopyUpdateCommand: ($, { provider, message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "provider-update-command-copy-failed",
+          variant: "error",
+          title: m(msg`Could not copy ${{ provider }} update command`),
+          description: message,
+        }),
+      );
+    },
     ChangedDisplayName: ($, { instanceId, value }) =>
       withRow($, instanceId, (row) =>
         (row.instance.displayName ?? "") !== value.trim()
@@ -1380,7 +1825,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     PressedConfirmRemoval: ($) => {
       const removal = $.model.removal;
       if (removal === null) return $.model;
-      const row = rowOf(environmentOf($.queries.environment), removal.instanceId);
+      const row = rowOf(environmentOf($.queries), removal.instanceId);
       const step = $.evolve({
         removal: null,
         selectedInstanceId: (selected) =>
@@ -1445,14 +1890,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       }),
     ChangedModelFilter: ($, { value }) => $.evolve({ modelFilter: value }),
     PressedAddCustomModel: ($, { instanceId }) =>
-      $.evolve({ customModelDraft: { instanceId, slug: "", name: "" } }),
+      $.evolve({ customModelDraft: { instanceId, slug: "", error: null } }),
     ChangedCustomModelSlug: ($, { value }) =>
       $.evolve({
-        customModelDraft: (draft) => (draft === null ? null : { ...draft, slug: value }),
-      }),
-    ChangedCustomModelName: ($, { value }) =>
-      $.evolve({
-        customModelDraft: (draft) => (draft === null ? null : { ...draft, name: value }),
+        customModelDraft: (draft) =>
+          draft === null ? null : { ...draft, slug: value, error: null },
       }),
     PressedCancelCustomModel: ($) => $.evolve({ customModelDraft: null }),
     PressedSaveCustomModel: ($) => {
@@ -1465,7 +1907,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         const error =
           slug.length === 0
             ? t(msg("Enter a model slug."))
-            : (row.live?.models ?? []).some((model) => model.slug === slug)
+            : (row.live?.models ?? []).some((model) => !model.isCustom && model.slug === slug)
               ? t(msg("That model is already built in."))
               : slug.length > MAX_CUSTOM_MODEL_LENGTH
                 ? t(
@@ -1474,21 +1916,27 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                 : existing.some((model) => model.slug === slug)
                   ? t(msg("That custom model is already saved."))
                   : null;
-        if (error !== null) return $.evolve({ error });
-        return $.evolve({ customModelDraft: null, error: null }).run(
+        if (error !== null) return $.evolve({ customModelDraft: { ...draft, error } });
+        return $.evolve({ customModelDraft: null, modelFilter: "" }).run(
           upsert(
             row,
-            withCustomModels(row.instance, [
-              ...existing,
-              { slug, name: draft.name.trim() || slug, capabilities: null },
-            ]),
+            withCustomModels(row.instance, [...existing, { slug, name: slug, capabilities: null }]),
           ),
         );
       });
     },
+    // apps/web also drops the model from the instance's order and favorites.
     PressedRemoveCustomModel: ($, { instanceId, slug }) =>
-      withRow($, instanceId, (row) =>
-        $.run(
+      withRow($, instanceId, (row) => {
+        const settings = providerSettingsOf($.queries.settings)?.settings;
+        const order = settings?.providerModelPreferences?.[instanceId]?.modelOrder ?? [];
+        const favorite = (settings?.favorites ?? []).some(
+          (entry) => entry.provider === instanceId && entry.model === slug,
+        );
+        return $.evolve({
+          customModelDraft: (draft) =>
+            draft === null || draft.instanceId !== instanceId ? draft : { ...draft, error: null },
+        }).run(
           upsert(
             row,
             withCustomModels(
@@ -1496,8 +1944,25 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               customModels(row).filter((model) => model.slug !== slug),
             ),
           ),
-        ),
-      ),
+          ...(order.includes(slug)
+            ? [
+                saveSettings({
+                  setProviderModelOrder: {
+                    provider: instanceId,
+                    modelOrder: order.filter((model) => model !== slug),
+                  },
+                }),
+              ]
+            : []),
+          ...(favorite
+            ? [
+                saveSettings({
+                  setModelFavorites: [{ provider: instanceId, model: slug, favorite: false }],
+                }),
+              ]
+            : []),
+        );
+      }),
     CompletedSaveSettings: ($, { error }) => $.evolve({ error }),
     PressedSignIn: ($, { instanceId }) =>
       $.evolve({
@@ -1644,25 +2109,28 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addAttempted: false,
         addAccentColor: "",
         addConfig: {},
+        addDrafts: {},
         addAcpMode: null,
+        addAcpAgent: null,
+        addSaving: false,
+        addCreatedInstanceId: null,
         chatGptAccountName: null,
         chatGptInstanceId: null,
         acpQuery: "",
+        acpPrepareError: null,
       });
     },
     PressedCancelAdd: ($) =>
-      $.model.chatGptCreating
+      $.model.chatGptCreating || $.model.addSaving
         ? $.model
-        : $.evolve({ adding: false, chatGptAccountName: null, chatGptInstanceId: null }),
+        : $.evolve({
+            adding: false,
+            chatGptAccountName: null,
+            chatGptInstanceId: null,
+            addCreatedInstanceId: null,
+          }),
     ChangedAddDriver: ($, { driver }) =>
-      $.evolve({
-        addDriver: driver,
-        addLabel: driverLabelOf(driver),
-        addInstanceId: null,
-        addAttempted: false,
-        addConfig: {},
-        addAcpMode: null,
-      }),
+      $.evolve({ ...switchAddDriver($.model, driver), addAcpMode: null, addAttempted: false }),
     ChangedAddAccentColor: ($, { value }) => $.evolve({ addAccentColor: value }),
     PressedClearAddAccentColor: ($) => $.evolve({ addAccentColor: "" }),
     ChangedAddConfigField: ($, { key, value }) =>
@@ -1671,8 +2139,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       $.evolve({ addConfig: (config) => ({ ...config, [key]: value }) }),
     PressedAcpManual: ($) =>
       $.evolve({
-        addDriver: ACP_REGISTRY_DRIVER,
+        ...switchAddDriver($.model, ACP_REGISTRY_DRIVER),
         addAcpMode: "manual",
+        addAcpAgent: null,
         addConfig: {},
         addLabel: "",
         addInstanceId: null,
@@ -1680,8 +2149,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       }),
     PressedAcpLocal: ($) =>
       $.evolve({
-        addDriver: ACP_REGISTRY_DRIVER,
+        ...switchAddDriver($.model, ACP_REGISTRY_DRIVER),
         addAcpMode: "local",
+        addAcpAgent: null,
         addConfig: LOCAL_ACP_DRAFT,
         addLabel: messagesFor($.reads.i18n.locale)(msg("Local ACP")),
         addInstanceId: null,
@@ -1699,7 +2169,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       }),
     ChangedChatGptAccountName: ($, { value }) => $.evolve({ chatGptAccountName: value }),
     RequestedCreateChatGptAccount: ($) => {
-      const environment = environmentOf($.queries.environment);
+      const environment = environmentOf($.queries);
       const name = $.model.chatGptAccountName?.trim() ?? "";
       if (environment === null || name.length === 0) return $.model;
       if ($.model.chatGptCreating || $.model.chatGptInstanceId !== null) return $.model;
@@ -1731,96 +2201,116 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             authPending: instanceId,
             authWatching: instanceId,
           }).run(authStep("start", instanceId, undefined)),
+    // apps/web's resolveWizardNavigation; the registry flow saves where its Sign in step starts.
     ChangedAddStep: ($, { step }) => {
-      const environment = environmentOf($.queries.environment);
-      if (
-        step > $.model.addStep &&
-        step >= 1 &&
-        acpSelectionError($.model, messagesFor($.reads.i18n.locale)) !== null
-      ) {
-        return $.evolve({ addStep: 0, addAttempted: true });
+      const model = $.model;
+      if (model.addSaving || model.acpPreparing !== null || model.addCreatedInstanceId !== null) {
+        return model;
       }
-      if (environment === null || step <= 1) return $.evolve({ addStep: Math.max(0, step) });
-      const error = addDialogInstanceIdError(
-        messagesFor($.reads.i18n.locale),
-        addInstanceIdOf($.model, environment),
-        environment,
-      );
-      return error === null
-        ? $.evolve({ addStep: Math.min(step, ADD_STEPS.length - 1) })
-        : $.evolve({ addStep: 1, addAttempted: true });
+      const m = messagesFor($.reads.i18n.locale);
+      const environment = environmentOf($.queries);
+      const navigation = resolveAddNavigation(model.addStep, step, addWizardSteps(model).length, {
+        selectionError: acpSelectionError(model, m),
+        instanceIdError:
+          environment === null
+            ? null
+            : addDialogInstanceIdError(m, addInstanceIdOf(model, environment), environment),
+      });
+      if (navigation.kind === "blocked") {
+        return $.evolve({ addStep: navigation.step, addAttempted: true });
+      }
+      if (!savesBeforeLastStep(model) || navigation.step !== 2) {
+        return $.evolve({ addStep: navigation.step });
+      }
+      const plan = planCreateProvider(model, environment, m);
+      return plan.kind === "blocked"
+        ? $.evolve({ addStep: plan.step, addAttempted: true })
+        : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
     },
     PressedCreateProvider: ($) => {
-      const environment = environmentOf($.queries.environment);
-      if (environment === null) return $.model;
-      const typed = addInstanceIdOf($.model, environment);
-      if (addDialogInstanceIdError(messagesFor($.reads.i18n.locale), typed, environment)) {
-        return $.evolve({ addStep: 1, addAttempted: true });
+      const model = $.model;
+      if (model.addSaving || model.addCreatedInstanceId !== null) return model;
+      const plan = planCreateProvider(
+        model,
+        environmentOf($.queries),
+        messagesFor($.reads.i18n.locale),
+      );
+      return plan.kind === "blocked"
+        ? $.evolve({ addStep: plan.step, addAttempted: true })
+        : $.evolve({ addSaving: true, addAttempted: true }).run(createProvider(plan));
+    },
+    CompletedCreateProvider: ($, { instanceId, error }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      if (error !== null) {
+        return $.evolve({ addSaving: false }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "provider-instance-add-failed",
+            variant: "error",
+            title: m(msg("Could not add provider instance")),
+            description: error,
+          }),
+        );
       }
-      if (acpSelectionError($.model, messagesFor($.reads.i18n.locale)) !== null) {
-        return $.evolve({ addStep: 0, addAttempted: true });
+      if (savesBeforeLastStep($.model)) {
+        return $.evolve({
+          addSaving: false,
+          addCreatedInstanceId: instanceId,
+          addStep: 2,
+          selectedInstanceId: instanceId,
+          authPending: instanceId,
+        }).run(runAuth("read", instanceId, undefined));
       }
-      const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === $.model.addDriver);
-      if (invalidDraftField(definition, $.model.addConfig) !== null) {
-        return $.evolve({ addStep: 2, addAttempted: true });
-      }
-      // addDialogInstanceIdError has checked the typed or derived id.
-      const instanceId = ProviderInstanceId.make(typed);
-      const label = $.model.addLabel.trim();
-      const drafted = draftConfig(definition, $.model.addConfig);
-      const config =
-        $.model.addDriver === "codex" ? { ...drafted, setupMode: "existing" } : drafted;
-      const accentColor = normalizeProviderAccentColor($.model.addAccentColor);
-      return $.evolve({ adding: false, selectedInstanceId: instanceId }).run(
-        mutate({
-          operation: "create",
-          instanceId,
-          instance: {
-            driver: ProviderDriverKind.make($.model.addDriver),
-            enabled: true,
-            ...(label.length > 0 ? { displayName: label } : {}),
-            ...(accentColor ? { accentColor } : {}),
-            ...(Object.keys(config).length > 0 ? { config } : {}),
-          },
+      return $.evolve({ adding: false, addSaving: false, selectedInstanceId: instanceId }).send(
+        Toast.Owner,
+        Toast.add({
+          id: "provider-instance-added",
+          variant: "success",
+          title: m(msg("Provider instance added")),
+          description: m(
+            msg`${{ provider: driverLabelOf($.model.addDriver) }} instance '${{ instanceId }}' was added.`,
+          ),
         }),
       );
     },
-    ChangedAcpQuery: ($, { value }) => $.evolve({ acpQuery: value }),
-    PressedAddAcpAgent: ($, { agentId, name, icon }) =>
+    ChangedAcpQuery: ($, { value }) => $.evolve({ acpQuery: value, acpPrepareError: null }),
+    PressedAddAcpAgent: ($, { agent }) =>
       $.model.acpPreparing !== null
         ? $.model
-        : $.evolve({ acpPreparing: agentId }).run(
-            PrepareAcpAgent.make({ agentId }).pipe(
-              agentsResult((error) => Msg.CompletedPrepareAcp({ agentId, name, icon, error })),
+        : $.evolve({ acpPreparing: agent.id, acpPrepareError: null }).run(
+            PrepareAcpAgent.make({ agentId: agent.id }).pipe(
+              agentsResult((error) => Msg.CompletedPrepareAcp({ agent, error })),
             ),
           ),
-    CompletedPrepareAcp: ($, { agentId, name, icon, error }) => {
-      const environment = environmentOf($.queries.environment);
-      if (error !== null || environment === null) return $.evolve({ acpPreparing: null, error });
-      const instanceId = nextInstanceId("acpRegistry", name, environment);
-      return $.evolve({ acpPreparing: null, adding: false, selectedInstanceId: instanceId }).run(
-        mutate({
-          operation: "create",
-          instanceId,
-          instance: {
-            driver: ProviderDriverKind.make("acpRegistry"),
-            enabled: true,
-            displayName: name,
-            config: {
-              agentId,
-              distribution: "auto",
-              ...(icon?.startsWith("https://") ? { registryIconUrl: icon } : {}),
-            },
-          },
-        }),
-      );
+    // apps/web's handleAcpPrepared: the agent is picked and the wizard moves to its Identity.
+    CompletedPrepareAcp: ($, { agent, error }) => {
+      const environment = environmentOf($.queries);
+      if (error !== null || environment === null) {
+        return $.evolve({ acpPreparing: null, acpPrepareError: error });
+      }
+      const registryIconUrl = resolveOfficialAcpRegistryIconUrl(agent.icon);
+      return $.evolve({
+        ...switchAddDriver($.model, ACP_REGISTRY_DRIVER),
+        acpPreparing: null,
+        addAcpMode: null,
+        addAcpAgent: agent,
+        addLabel: agent.name,
+        addInstanceId: addDialogInstanceId(ACP_REGISTRY_DRIVER, agent.name, "", environment),
+        addConfig: {
+          agentId: agent.id,
+          distribution: "auto",
+          ...(registryIconUrl === null ? {} : { registryIconUrl }),
+        },
+        addAttempted: false,
+        addStep: 1,
+      });
     },
     DismissedBanner: ($) => $.evolve({ error: null, notice: null }),
     Ticked: ($, { nowMs }) => $.evolve({ nowMs }),
   },
   subscriptions: ({ model, queries }) => [
     (() => {
-      const environment = environmentOf(queries.environment);
+      const environment = environmentOf(queries);
       const checkedAt = environment === null ? null : lastCheckedAt(environment);
       return checkedAt === null
         ? null
@@ -1905,6 +2395,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                   })
                 : undefined,
               headerAction: h.div.class("-me-2 flex min-w-0 items-center gap-2").children(
+                UpdateAllButton(h, m, h.queries.updateMachines, model.updatingAll),
                 Tooltip.Trigger(h, {
                   key: "refresh-providers-tip",
                   label: m(msg("Refresh provider status")),
@@ -1954,6 +2445,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             selected?.instanceId === row.instanceId,
                             model.updating.includes(row.instanceId) || isProviderUpdateRunning(row),
                             !row.enabled && !driverAllowed(policy, row.driver),
+                            liveProviderOf(h.queries.config, row),
+                            model.advisoryOpen,
                           ),
                         ),
                         !canAdd
@@ -1976,7 +2469,16 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                     )
                     .children(
                       selected
-                        ? Editor(h, m, selected, environment, settings, model, projects)
+                        ? Editor(
+                            h,
+                            m,
+                            selected,
+                            environment,
+                            settings,
+                            model,
+                            projects,
+                            liveProviderOf(h.queries.config, selected),
+                          )
                         : h.div
                             .class("p-6 text-sm text-muted-foreground")
                             .children(

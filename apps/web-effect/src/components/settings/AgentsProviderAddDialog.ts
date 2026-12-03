@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { Check, ChevronDown, Info } from "lucide";
 import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -14,19 +15,28 @@ import {
   Collapsible,
   Dialog,
   Input,
+  LinkButton,
   LucideIcon,
   Settings,
   RadioGroup,
 } from "../../ui/index.ts";
-import type * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import {
+  settingsAgentsErrorText,
+  type SettingsAgentsError,
+} from "../../services/SettingsAgentsApi.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { AccountRow } from "./AgentsProviderEditor.ts";
 import {
+  ACP_REGISTRY_DRIVER,
+  ADD_STEPS,
   AcpManualStep,
   AcpRegistryStep,
   AddAccentColorPicker,
   AddConfigFields,
+  addStepSummaries,
+  addWizardSteps,
+  savesBeforeLastStep,
 } from "./AgentsProviderAddSteps.ts";
 import {
   addDialogInstanceId,
@@ -53,15 +63,10 @@ const Msg = ProvidersSettingsMessage;
 
 export const ADDABLE_DRIVERS = providerClients.definitions;
 
-export const ACP_REGISTRY_DRIVER = "acpRegistry";
+export { ACP_REGISTRY_DRIVER, ADD_STEPS };
 export const WIZARD_DRIVERS = ADDABLE_DRIVERS.filter(
   (definition) => definition.driverKind !== ACP_REGISTRY_DRIVER,
 );
-export const ADD_STEPS = [
-  msg({ context: "wizard step" })`Provider`,
-  msg({ context: "wizard step" })`Identity`,
-  msg({ context: "wizard step" })`Config`,
-];
 const MULTIPLE_ACCOUNTS_FAQ_URL =
   "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
 const MULTIPLE_ACCOUNT_DRIVERS: Record<string, string> = { codex: "Codex", claudeAgent: "Claude" };
@@ -86,12 +91,14 @@ const ProviderOptionGrid = (
   options: typeof WIZARD_DRIVERS,
   value: string,
   label: { readonly labelledBy?: string; readonly label?: string },
+  disabled: boolean,
 ) =>
   RadioGroup.Root(h, {
     key: label.labelledBy ?? label.label ?? "provider-option-grid",
     props: {
       value: options.some((option) => option.driverKind === value) ? value : null,
       items: options.map((option) => ({ value: option.driverKind })),
+      disabled,
     },
     onEmit: ({ value: driver }) => Msg.ChangedAddDriver({ driver }),
     view: (radioGroup) =>
@@ -166,7 +173,17 @@ const MultipleAccountsNote = (h: H, m: M, driver: string, environment: AgentsEnv
     : null;
 };
 
-const WizardSteps = (h: H, m: M, step: number) =>
+// apps/web's WizardSteps: each step jumps there, unless a check on the way stops it.
+const WizardSteps = (
+  h: H,
+  m: M,
+  options: {
+    readonly steps: ReadonlyArray<string>;
+    readonly step: number;
+    readonly summaries: ReadonlyArray<string | null>;
+    readonly disabled: boolean;
+  },
+) =>
   h.ol
     .attr("role", "list")
     .attr("aria-label", m(msg("Setup progress")))
@@ -174,18 +191,26 @@ const WizardSteps = (h: H, m: M, step: number) =>
       "grid auto-cols-fr grid-flow-col gap-1 rounded-xl bg-background p-1 ring-1 ring-black/5 dark:bg-white/4 dark:ring-white/5",
     )
     .children(
-      ADD_STEPS.map((label, index) =>
-        h.li
-          .key(String(index))
+      options.steps.map((label, index) => {
+        const current = index === options.step;
+        const summary = index < options.step ? options.summaries[index] : null;
+        return h.li
+          .key(label)
           .class("min-w-0")
           .children(
             h.button
               .attr("type", "button")
-              .attr("aria-current", index === step ? "step" : undefined)
-              .attr("aria-label", m(msg`${{ step: m(label) }}, step ${{ number: index + 1 }}`))
+              .attr("aria-current", current ? "step" : undefined)
+              .attr(
+                "aria-label",
+                summary
+                  ? m(msg`${{ step: label }}, step ${{ number: index + 1 }}, ${{ summary }}`)
+                  : m(msg`${{ step: label }}, step ${{ number: index + 1 }}`),
+              )
+              .disabled(options.disabled)
               .class(
-                "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center max-sm:px-2",
-                index === step
+                "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent max-sm:justify-center max-sm:px-2",
+                current
                   ? "bg-card text-foreground shadow-xs ring-1 ring-inset ring-black/5 hover:bg-card dark:shadow-none dark:ring-white/5"
                   : "",
               )
@@ -195,22 +220,24 @@ const WizardSteps = (h: H, m: M, step: number) =>
                   .attr("aria-hidden", "true")
                   .class(
                     "grid size-5 shrink-0 place-items-center rounded-full text-sm font-medium ring-1",
-                    index < step
+                    index < options.step
                       ? "bg-primary text-primary-foreground ring-primary"
-                      : index === step
+                      : current
                         ? "bg-primary/10 text-primary ring-primary/30"
                         : "bg-card text-muted-foreground ring-black/10 dark:bg-white/5 dark:ring-white/10",
                   )
-                  .children(index < step ? LucideIcon(h, Check, { size: 16 }) : String(index + 1)),
+                  .children(
+                    index < options.step ? LucideIcon(h, Check, { size: 16 }) : String(index + 1),
+                  ),
                 h.span
                   .class(
                     "min-w-0 truncate text-sm font-medium max-sm:hidden",
-                    index === step ? "text-foreground" : "text-muted-foreground",
+                    current ? "text-foreground" : "text-muted-foreground",
                   )
-                  .children(m(label)),
+                  .children(label),
               ),
-          ),
-      ),
+          );
+      }),
     );
 
 export const chatGptAccountLabel = (name: string) => `ChatGPT - ${name.trim()}`;
@@ -316,16 +343,127 @@ const ChatGptAccountDialog = (
   });
 };
 
+/** apps/web's ProviderWizardAuthenticationStep: the new registry instance's sign-in. */
+const SignInStep = (
+  h: H,
+  m: M,
+  model: ProvidersSettingsModel,
+  environment: AgentsEnvironment,
+  instanceId: string,
+) => {
+  const row = buildProviderRows(environment).find((entry) => entry.instanceId === instanceId);
+  const state = row === undefined ? undefined : model.auth[row.instanceId];
+  const active =
+    state !== undefined &&
+    (state.phase === "starting" || state.phase === "waiting" || state.phase === "verifying");
+  const signedIn =
+    row?.live?.authStatus === "authenticated" ||
+    (row?.live?.authStatus === "unknown" && state?.phase === "succeeded");
+  const discovering = !signedIn && state?.methods === undefined && state?.message == null;
+  const canAuthenticate = (state?.methods?.length ?? 0) > 0;
+  return [
+    h.div
+      .attr("data-slot", "dialog-panel")
+      .class(`${PANEL_CLASS} min-h-72`)
+      .children(
+        row?.live && (canAuthenticate || signedIn)
+          ? AccountRow(h, m, row, model, environment.environmentLabel)
+          : Settings.Row(h, {
+              title: m(msg("Account")),
+              description: discovering
+                ? m(msg("Discovering sign-in methods…"))
+                : (state?.message ??
+                  m(
+                    msg(
+                      "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
+                    ),
+                  )),
+              control: discovering
+                ? Button(h, { variant: "outline", size: "sm", disabled: true }).children(
+                    m(msg("Sign in")),
+                  )
+                : row?.live?.documentationUrl
+                  ? LinkButton(h, {
+                      href: row.live.documentationUrl,
+                      variant: "outline",
+                      size: "sm",
+                    }).children(m(msg("Open docs")))
+                  : undefined,
+            }),
+      ),
+    Dialog.Footer(h, { variant: "bare" }).children(
+      Button(h, {
+        size: "sm",
+        variant: signedIn ? "default" : "outline",
+        disabled: active,
+        onPress: Msg.PressedCancelAdd(),
+      }).children(signedIn ? m(msg("Done")) : m(msg("Skip for now"))),
+    ),
+  ];
+};
+
+// apps/web's WizardPanel: a tinted band between header and footer. The whole popup scrolls.
+const PANEL_CLASS =
+  "min-w-0 space-y-4 bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5";
+
+/** apps/web: Enter in an Identity field moves on, or adds a registry agent. */
+const identityKeydown =
+  (model: ProvidersSettingsModel) =>
+  (event: {
+    readonly key: string;
+    readonly composing: boolean;
+    readonly repeat: boolean;
+    readonly alt: boolean;
+    readonly ctrl: boolean;
+    readonly meta: boolean;
+    readonly shift: boolean;
+  }) =>
+    event.key !== "Enter" ||
+    event.composing ||
+    event.repeat ||
+    event.alt ||
+    event.ctrl ||
+    event.meta ||
+    event.shift
+      ? undefined
+      : model.addDriver === ACP_REGISTRY_DRIVER
+        ? Msg.PressedCreateProvider()
+        : Msg.ChangedAddStep({ step: model.addStep + 1 });
+
+/** apps/web's selected-agent heading above the registry flow's Identity step. */
+const SelectedAgent = (h: H, m: M, agent: AgentsAcpAgent) =>
+  h.div
+    .class("mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3")
+    .children(
+      h.div
+        .class("min-w-0")
+        .children(
+          h.p.class("truncate text-sm font-medium text-foreground").children(agent.name),
+          h.p.class("mt-0.5 text-xs text-muted-foreground").children(`v${agent.version}`),
+        ),
+      agent.website
+        ? h.div.class("flex shrink-0 gap-2 text-2xs").children(
+            h.a
+              .attr("href", agent.website)
+              .attr("target", "_blank")
+              .attr("rel", "noreferrer")
+              .attr(
+                "aria-label",
+                m(msg`Open documentation for ${{ name: agent.name }} (${{ id: agent.id }})`),
+              )
+              .class("text-muted-foreground hover:text-foreground")
+              .children(m(msg("Docs"))),
+          )
+        : null,
+    );
+
 export const AddProviderDialog = (
   h: H,
   m: M,
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
-  acpResults: AsyncResult.AsyncResult<
-    ReadonlyArray<AgentsAcpAgent>,
-    SettingsAgentsApi.SettingsAgentsError
-  >,
+  acpResults: AsyncResult.AsyncResult<ReadonlyArray<AgentsAcpAgent>, SettingsAgentsError>,
 ) => {
   const policy = settings?.managedPolicy ?? null;
   const allowed = WIZARD_DRIVERS.filter((definition) =>
@@ -352,30 +490,18 @@ export const AddProviderDialog = (
     );
   }
   const isAcp = model.addDriver === ACP_REGISTRY_DRIVER;
+  const preparing = model.acpPreparing !== null;
+  const created = model.addCreatedInstanceId;
   const chatGptLocked = managedLocks(policy, "codex")?.configKeys.has("setupMode") === true;
-  return Dialog.Root(h, {
-    key: "add-provider",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => Msg.PressedCancelAdd() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "3xl",
-        resolve: m,
-        children: [
-          Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(m(msg("Add provider"))),
-            Dialog.Description(h, dialog).children(
-              m(
-                msg`Add an account or configure a provider on ${{ environment: environment.environmentLabel }}.`,
-              ),
-            ),
-            WizardSteps(h, m, step),
-          ),
+  const driverLabel = definition?.label ?? model.addDriver;
+  const identityKeys = identityKeydown(model);
+  const body =
+    created !== null
+      ? SignInStep(h, m, model, environment, created)
+      : [
           h.div
             .attr("data-slot", "dialog-panel")
-            .class(
-              "min-h-0 min-w-0 flex-1 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
-            )
+            .class(PANEL_CLASS, isAcp && step === 1 ? "min-h-72" : "")
             .children(
               step === 0
                 ? [
@@ -384,9 +510,13 @@ export const AddProviderDialog = (
                         .attr("id", "add-instance-driver-label")
                         .class("text-sm font-medium text-foreground")
                         .children(m(msg({ context: "wizard step" })`Provider`)),
-                      ProviderOptionGrid(h, featured, model.addDriver, {
-                        labelledBy: "add-instance-driver-label",
-                      }),
+                      ProviderOptionGrid(
+                        h,
+                        featured,
+                        model.addDriver,
+                        { labelledBy: "add-instance-driver-label" },
+                        preparing,
+                      ),
                       MultipleAccountsNote(h, m, model.addDriver, environment),
                     ),
                     more.length > 0 || acpAllowed
@@ -415,9 +545,13 @@ export const AddProviderDialog = (
                               ),
                               fold.panel(h.div.class("space-y-4 pt-4"))?.children(
                                 more.length > 0
-                                  ? ProviderOptionGrid(h, more, model.addDriver, {
-                                      label: m(msg("More providers")),
-                                    })
+                                  ? ProviderOptionGrid(
+                                      h,
+                                      more,
+                                      model.addDriver,
+                                      { label: m(msg("More providers")) },
+                                      preparing,
+                                    )
                                   : null,
                                 acpAllowed
                                   ? [
@@ -434,7 +568,7 @@ export const AddProviderDialog = (
                                             .attr("aria-hidden", "true")
                                             .class("flex-1 border-t border-border/70"),
                                         ),
-                                      model.addAcpMode !== null
+                                      isAcp && model.addAcpMode !== null
                                         ? AcpManualStep(
                                             h,
                                             m,
@@ -443,16 +577,16 @@ export const AddProviderDialog = (
                                             definition,
                                             policy,
                                           )
-                                        : AcpRegistryStep(
-                                            h,
-                                            m,
-                                            model,
-                                            environment,
-                                            AsyncResult.isSuccess(acpResults)
+                                        : AcpRegistryStep(h, m, model, environment, {
+                                            agents: AsyncResult.isSuccess(acpResults)
                                               ? acpResults.value
                                               : null,
-                                            AsyncResult.isFailure(acpResults),
-                                          ),
+                                            refreshing: acpResults.waiting,
+                                            error: Option.match(AsyncResult.error(acpResults), {
+                                              onNone: () => null,
+                                              onSome: settingsAgentsErrorText,
+                                            }),
+                                          }),
                                     ]
                                   : null,
                               ) ?? null,
@@ -461,47 +595,54 @@ export const AddProviderDialog = (
                       : null,
                   ]
                 : step === 1
-                  ? h.div.children(
-                      Settings.Row(h, {
-                        title: m(msg({ context: "noun, display name" })`Label`),
-                        description: m(msg("Shown in the provider list.")),
-                        control: Input(h, {
-                          value: model.addLabel,
-                          onUpdate: (value) => Msg.ChangedAddLabel({ value }),
-                          size: "sm",
-                          width: inputWidth,
-                        })
-                          .attr("type", "text")
-                          .attr("aria-label", m(msg({ context: "noun, display name" })`Label`))
-                          .attr("placeholder", m(msg("e.g. Work"))),
-                      }),
-                      Settings.Row(h, {
-                        title: m(msg("Instance ID")),
-                        description: m(msg("Letters, digits, '-', or '_'.")),
-                        status:
-                          instanceIdError === null
-                            ? undefined
-                            : h.span
-                                .attr("role", "alert")
-                                .class("text-destructive")
-                                .children(instanceIdError),
-                        control: Input(h, {
-                          value: instanceId,
-                          onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
-                          size: "sm",
-                          width: inputWidth,
-                          invalid: instanceIdError !== null,
-                        })
-                          .attr("type", "text")
-                          .attr("aria-label", m(msg("Instance ID")))
-                          .attr("placeholder", `${model.addDriver}_work`),
-                      }),
-                      Settings.Row(h, {
-                        title: m(msg("Accent color")),
-                        description: m(msg("Optional marker shown in the picker.")),
-                        control: AddAccentColorPicker(h, m, model.addAccentColor),
-                      }),
-                    )
+                  ? [
+                      isAcp && model.addAcpMode === null && model.addAcpAgent !== null
+                        ? SelectedAgent(h, m, model.addAcpAgent)
+                        : null,
+                      h.div.children(
+                        Settings.Row(h, {
+                          title: m(msg({ context: "noun, display name" })`Label`),
+                          description: m(msg("Shown in the provider list.")),
+                          control: Input(h, {
+                            value: model.addLabel,
+                            onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                            size: "sm",
+                            width: inputWidth,
+                          })
+                            .attr("type", "text")
+                            .attr("aria-label", m(msg({ context: "noun, display name" })`Label`))
+                            .attr("placeholder", m(msg("e.g. Work")))
+                            .on("keydown", identityKeys, { preventDefault: true }),
+                        }),
+                        Settings.Row(h, {
+                          title: m(msg("Instance ID")),
+                          description: m(msg("Letters, digits, '-', or '_'.")),
+                          status:
+                            instanceIdError === null
+                              ? undefined
+                              : h.span
+                                  .attr("role", "alert")
+                                  .class("text-destructive")
+                                  .children(instanceIdError),
+                          control: Input(h, {
+                            value: instanceId,
+                            onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
+                            size: "sm",
+                            width: inputWidth,
+                            invalid: instanceIdError !== null,
+                          })
+                            .attr("type", "text")
+                            .attr("aria-label", m(msg("Instance ID")))
+                            .attr("placeholder", `${model.addDriver}_work`)
+                            .on("keydown", identityKeys, { preventDefault: true }),
+                        }),
+                        Settings.Row(h, {
+                          title: m(msg("Accent color")),
+                          description: m(msg("Optional marker shown in the picker.")),
+                          control: AddAccentColorPicker(h, m, model.addAccentColor),
+                        }),
+                      ),
+                    ]
                   : runtimeFields(definition, model.addConfig, m).length > 0
                     ? h.div.children(
                         AddConfigFields(
@@ -527,6 +668,7 @@ export const AddProviderDialog = (
             Button(h, {
               variant: step === 0 ? "ghost-muted" : "outline",
               size: "sm",
+              disabled: model.addSaving || preparing,
               onPress: step === 0 ? Msg.PressedCancelAdd() : Msg.ChangedAddStep({ step: step - 1 }),
             }).children(step === 0 ? m(msg("Cancel")) : m(msg("Back"))),
             step === 0 && model.addDriver === "codex"
@@ -546,11 +688,49 @@ export const AddProviderDialog = (
               : step < (isAcp ? 1 : 2)
                 ? Button(h, {
                     size: "sm",
+                    disabled: preparing,
                     onPress: Msg.ChangedAddStep({ step: step + 1 }),
                   }).children(m(msg("Next")))
-                : Button(h, { size: "sm", onPress: Msg.PressedCreateProvider() }).children(
-                    m(msg("Add instance")),
+                : Button(h, {
+                    size: "sm",
+                    disabled: model.addSaving,
+                    onPress: Msg.PressedCreateProvider(),
+                  }).children(
+                    model.addSaving
+                      ? m(msg("Adding..."))
+                      : savesBeforeLastStep(model)
+                        ? m(msg("Continue to sign-in"))
+                        : m(msg("Add instance")),
                   ),
+          ),
+        ];
+  return Dialog.Root(h, {
+    key: "add-provider",
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => Msg.PressedCancelAdd() }),
+    view: (dialog) =>
+      Dialog.Content(h, dialog, {
+        size: "3xl",
+        resolve: m,
+        // apps/web's WizardPopup scrolls header, steps and footer together.
+        children: [
+          h.div.class("flex min-h-0 flex-col overflow-y-auto").children(
+            Dialog.Header(h).children(
+              Dialog.Title(h, dialog).children(m(msg("Add provider"))),
+              Dialog.Description(h, dialog).children(
+                m(
+                  msg`Add an account or configure a provider on ${{ environment: environment.environmentLabel }}.`,
+                ),
+              ),
+              WizardSteps(h, m, {
+                steps: addWizardSteps(model).map((label) => m(label)),
+                step,
+                summaries: addStepSummaries(model, driverLabel, m),
+                disabled:
+                  model.addSaving || preparing || (savesBeforeLastStep(model) && created !== null),
+              }),
+            ),
+            body,
           ),
         ],
       }),
