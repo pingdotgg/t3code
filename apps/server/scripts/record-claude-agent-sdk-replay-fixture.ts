@@ -71,6 +71,7 @@ import {
   TOOL_CALL_DENIED_WRITE_PROMPT,
   TOOL_CALL_DENIED_WRITE_TARGET,
 } from "../src/orchestration-v2/testkit/fixtures/tool_call_denied_write/input.ts";
+import { CLAUDE_MISSING_CONVERSATION_WORKSPACE_FILES } from "../src/orchestration-v2/testkit/fixtures/claude_missing_conversation/input.ts";
 import { CLAUDE_AUTO_MODE_PROMPT } from "../src/orchestration-v2/testkit/fixtures/claude_auto_mode/input.ts";
 import { CLAUDE_AUTO_MODE_UNAVAILABLE_WORKSPACE_FILES } from "../src/orchestration-v2/testkit/fixtures/claude_auto_mode_unavailable/input.ts";
 import {
@@ -278,6 +279,13 @@ const CLAUDE_RECORDINGS = {
     runtimeMode: "auto",
     workspaceFiles: CLAUDE_AUTO_MODE_UNAVAILABLE_WORKSPACE_FILES,
   },
+  claude_missing_conversation: {
+    prompts: [MULTI_TURN_FIRST_PROMPT, MULTI_TURN_SECOND_PROMPT],
+    defaultTranscriptFile: "fixtures/claude_missing_conversation/claude_transcript.ndjson",
+    queryMode: "missing_conversation",
+    enableTools: true,
+    workspaceFiles: CLAUDE_MISSING_CONVERSATION_WORKSPACE_FILES,
+  },
   subagent: {
     prompts: [SUBAGENT_PROMPT],
     defaultTranscriptFile: "fixtures/subagent/claude_transcript.ndjson",
@@ -339,6 +347,7 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
   if (
     raw === "streaming" ||
     raw === "restart" ||
+    raw === "missing_conversation" ||
     raw === "resume_at_cursor" ||
     raw === "fork_session" ||
     raw === "fork_session_prior_turn" ||
@@ -350,7 +359,7 @@ function selectedQueryMode(defaultMode: ClaudeRecordingQueryMode): ClaudeRecordi
     return raw;
   }
   throw new Error(
-    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'resume_at_cursor', 'fork_session', 'fork_session_prior_turn', 'fork_session_merge_back_siblings', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
+    `Unsupported Claude replay query mode '${raw}'. Use 'streaming', 'restart', 'missing_conversation', 'resume_at_cursor', 'fork_session', 'fork_session_prior_turn', 'fork_session_merge_back_siblings', 'active_steering', 'interrupt', or 'interrupt_restart'.`,
   );
 }
 
