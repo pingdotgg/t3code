@@ -2492,6 +2492,64 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("excludes Claude sessions started through the SDK, as Claude's /resume does", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-sdk-claude-");
+        const codexHomePath = yield* makeTempDir("t3code-sdk-codex-");
+        const workspace = yield* makeTempDir("t3code-sdk-workspace-");
+        const entrypoints = [
+          // Newer SDK runs would exhaust the 100-transcript import budget before any person's session.
+          ...Array.from({ length: 100 }, (_, index) => ["sdk-cli", "sdk-ts", "sdk-py"][index % 3]),
+          "cli",
+          "claude-vscode",
+          undefined,
+        ];
+        for (const [index, entrypoint] of entrypoints.entries()) {
+          const sessionId = `session-${index}`;
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", "-sdk", `${sessionId}.jsonl`),
+            contents: [
+              // Claude writes entrypoint before cwd.
+              {
+                type: "user",
+                entrypoint,
+                cwd: workspace,
+                sessionId,
+                timestamp: "2026-08-24T10:00:00.000Z",
+                message: { role: "user", content: "Import this prompt" },
+              },
+              {
+                type: "assistant",
+                sessionId,
+                entrypoint,
+                timestamp: "2026-08-24T10:01:00.000Z",
+                message: { role: "assistant", content: [{ type: "text", text: "Done" }] },
+              },
+            ]
+              .map((record) => encodeTranscriptRecord(record))
+              .join("\n"),
+            mtimeMs: nowMs - index * 60_000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([3]);
+        const threads = yield* runRecentThreads({
+          claudeHomePath,
+          codexHomePath,
+          workspaceRoot: workspace,
+        });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual([
+          "session-100",
+          "session-101",
+          "session-102",
+        ]);
+      }),
+    );
+
     it.effect("suppresses duplicate session copies without reporting a skipped import", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

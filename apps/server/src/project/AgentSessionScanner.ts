@@ -174,6 +174,7 @@ const selectTranscriptPath = createTranscriptJsonSelector(TranscriptRecord);
 const selectCwdPath = createTranscriptJsonSelector(
   Schema.Struct({
     cwd: Schema.String,
+    entrypoint: Schema.String,
     type: Schema.String,
     payload: Schema.Struct({
       cwd: Schema.String,
@@ -895,6 +896,12 @@ function isT3ManagedWorktree(
   );
 }
 
+// Claude Code hides sessions started through its SDK from /resume: they are other programs' runs,
+// such as one agent delegating to another, not conversations a person started.
+const CLAUDE_SDK_ENTRYPOINTS: ReadonlySet<string> = new Set(["sdk-cli", "sdk-ts", "sdk-py"]);
+const isClaudeSdkEntrypoint = (entrypoint: unknown) =>
+  typeof entrypoint === "string" && CLAUDE_SDK_ENTRYPOINTS.has(entrypoint);
+
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
 function extractCwd(parsed: unknown, source: AgentSessionSource): string | null | false {
   if (typeof parsed !== "object" || parsed === null) return null;
@@ -905,6 +912,7 @@ function extractCwd(parsed: unknown, source: AgentSessionSource): string | null 
       ? record.cwd.trim() || null
       : null;
   }
+  if (source === "claudeAgent" && isClaudeSdkEntrypoint(record.entrypoint)) return false;
   if (typeof record.cwd === "string" && record.cwd.trim().length > 0) {
     return record.cwd;
   }
@@ -1308,14 +1316,22 @@ export const make = Effect.gen(function* () {
             // Claude writes cwd before message, so a record with a large image need not be read to its end.
             // Pi uses a small header, which must be complete before its cwd is trusted.
             let topLevelCwd: string | null = null;
+            // Claude writes entrypoint before cwd, so an SDK session is known by the time its cwd is.
+            let topLevelEntrypoint: string | null = null;
             const createReader = () =>
               createTranscriptJsonReader(reserveSelected, selectCwdPath, {
                 onTopLevelString: (key, value) => {
                   if (source !== "pi" && key === "cwd" && value.trim().length > 0) {
                     topLevelCwd ??= value;
                   }
+                  if (source === "claudeAgent" && key === "entrypoint")
+                    topLevelEntrypoint ??= value;
                 },
               });
+            const earlyCwd = (): string | false | null =>
+              topLevelCwd !== null && isClaudeSdkEntrypoint(topLevelEntrypoint)
+                ? false
+                : topLevelCwd;
             let reader = createReader();
             let decoder = new TextDecoder();
             let recordStarted = false;
@@ -1348,7 +1364,8 @@ export const make = Effect.gen(function* () {
                 if (end > start) {
                   recordStarted = true;
                   reader.write(decoder.decode(chunk.subarray(start, end), { stream: true }));
-                  if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
+                  const early = earlyCwd();
+                  if (early !== null) return reserveRecord() ? early : null;
                 }
                 if (newline === -1) return undefined;
                 if (!reserveRecord()) return null;
