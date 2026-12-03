@@ -6253,6 +6253,26 @@
   "f26ab6a2e936b241": "Nummer kopieren",
   "620720c79310b6cc": "Branch-Name kopieren",
   "f02a7d2cb457ef60": "Branch-Name kopiert",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " von ", ["total"], " Pull Request geschlossen"],
+        "other": [["closed"], " von ", ["total"], " Pull Requests geschlossen"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": [["closed"], " Pull Request geschlossen"],
+        "other": [["closed"], " Pull Requests geschlossen"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Alle",
   "904ba7dd648e09c0": "Alle",
   "fe4d961437e66da1": "Status",
@@ -6298,6 +6318,29 @@
   "600af0916cb5b73a": "Server",
   "fa32ec58bd3d6125": "Alle Server",
   "3f3beaaa9958fb00": "Projekt",
+  "69f7891b457c0e93": [
+    [
+      "term",
+      "select",
+      {
+        "cr": ["Schnellaktionen für Änderungsanfrage #", ["number"]],
+        "mr": ["Schnellaktionen für Merge Request #", ["number"]],
+        "other": ["Schnellaktionen für Pull Request #", ["number"]]
+      }
+    ]
+  ],
+  "e3ba98d77eb53659": [
+    [
+      "term",
+      "select",
+      {
+        "cr": "Öffne diese Änderungsanfrage, um ihren Stack zu mergen",
+        "mr": "Öffne diesen Merge Request, um seinen Stack zu mergen",
+        "other": "Öffne diesen Pull Request, um seinen Stack zu mergen"
+      }
+    ]
+  ],
+  "4d5082ed0b0d6cfc": "Sofort schließen oder über Zeilen ziehen, um mehrere zu schließen",
   "0cded91bcc813e54": "Wird geprüft...",
   "82bae19370780d87": "Erneut prüfen",
   "40aef797726fc7a7": ["Alle Hosts werden nach „", ["query"], "“ durchsucht"],
@@ -8462,17 +8505,207 @@
   "4c5b653603802ee9": "Revert bestätigen?",
   "d795226536612d09": "Auto-Merge bestätigen?",
   "b581e95321046024": "Genehmigung bestätigen?",
-  "8486e12ddd7d2760": "Stack-Merge bestätigen?",
-  "3c40464107cb56a9": "Stack-Rebase bestätigen?",
+  "becf3e34a74397c7": "Zugehörigkeit zum Stack konnte nicht geprüft werden",
+  "6b9d2b7e175ebfa0": "Zugehörigkeit zum Stack wird geprüft…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", Ebene ", ["position"], " von ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Stack #", ["number"]],
   "1b9234e30e847471": "Stack auf dem Host öffnen",
   "23dbd63f45938119": ["Basiert auf ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["#", ["number"], " aus dem Stack öffnen"],
-  "4c4f2c77259ba591": "Stack wird gemergt...",
-  "fefdf47f5c40cc67": ["Stack bis #", ["number"], " mergen"],
-  "ed96875ff06f129b": "Stack wird rebased...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Stack rebasen",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Der Stack wird beim Host geprüft…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Stack bis #",
+          ["number"],
+          " in ",
+          ["base"],
+          " mergen (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfrage",
+              "mr": "Merge Request",
+              "other": "Pull Request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Stack bis #",
+          ["number"],
+          " in ",
+          ["base"],
+          " mergen (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfragen",
+              "mr": "Merge Requests",
+              "other": "Pull Requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Stack mergen",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfrage",
+              "mr": "Merge Request",
+              "other": "Pull Request"
+            }
+          ],
+          " mergen?"
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfragen",
+              "mr": "Merge Requests",
+              "other": "Pull Requests"
+            }
+          ],
+          " mergen?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Auto-Merge für ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfrage",
+              "mr": "Merge Request",
+              "other": "Pull Request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Auto-Merge für ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfragen",
+              "mr": "Merge Requests",
+              "other": "Pull Requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfrage",
+              "mr": "Merge Request",
+              "other": "Pull Request"
+            }
+          ],
+          " rebasen?"
+        ],
+        "other": [
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "Änderungsanfragen",
+              "mr": "Merge Requests",
+              "other": "Pull Requests"
+            }
+          ],
+          " rebasen?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "#",
+    ["number"],
+    " und die darunterliegenden nicht gemergten Ebenen per ",
+    ["method"],
+    " in ",
+    ["base"],
+    " mergen. ",
+    ["host"],
+    " prüft ihre Regeln, bevor sie gemergt oder eingereiht werden, und rebased nach dem Mergen den restlichen Stack."
+  ],
+  "e90a57c544e3bf6d": [
+    "#",
+    ["number"],
+    " und die darunterliegenden nicht gemergten Ebenen per ",
+    ["method"],
+    " in ",
+    ["base"],
+    " mergen, sobald jede davon die Anforderungen auf ",
+    ["host"],
+    " erfüllt. Das kann sofort passieren."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Die Remote-Branches von unten nach oben auf ",
+    ["base"],
+    " rebasen. Das schreibt die Branch-Historie um und kann Checks neu starten. Schlägt eine Ebene fehl, bleiben frühere Aktualisierungen bestehen."
+  ],
+  "407cf5c07f44ac11": "Auto-Merge aktivieren",
   "4b05f8685065bf28": "Aktualisieren",
   "353cf4b9aaab5043": "Eine Frage stellen",
   "a08197c08bd1a19a": [
@@ -8502,7 +8735,6 @@
   "d1def024f139f121": "Bereit für Review",
   "5a5b5cef22274c05": "In Entwurf umwandeln",
   "4da923a8a4e1a3ee": "Jetzt mergen",
-  "407cf5c07f44ac11": "Auto-Merge aktivieren",
   "817b8840be530998": "Auto-Merge deaktivieren",
   "1e849a5eb5bbdb8f": "Branch aktualisieren",
   "4126e9ffcc03ecca": "Ausführung der Workflows genehmigen",
@@ -8582,6 +8814,7 @@
     ]
   ],
   "f1a92226021b1db2": "Privat",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     [
       "term",
@@ -8871,6 +9104,8 @@
   "37305383d6d62f7a": "Andere",
   "e83073ccb3b6534b": "Pull Request mit einem Thread verknüpfen",
   "56e440e355fc998b": "Merge-Anfrage für den Stack abgeschlossen",
+  "1a3f40c2574ecb68": "Auto-Merge für den Stack aktiviert",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Rebase des Stacks abgeschlossen",
   "30f9faf608c0b074": [
     [
@@ -8890,6 +9125,8 @@
   "060ff01193b4ad9a": "Unterhaltung wieder geöffnet",
   "40cd5bf6c72971aa": "Review-Anfrage entfernt",
   "76dc133052545af2": "Der Stack konnte nicht gemergt werden",
+  "ada1e0284f14e997": "Auto-Merge für den Stack konnte nicht aktiviert werden",
+  "253b49d79f6c9a18": "Auto-Merge für den Stack konnte nicht abgebrochen werden",
   "09ffb557af18f3b8": "Der Stack konnte nicht rebased werden",
   "909ecbe2bc11a886": "Der Kommentar konnte nicht veröffentlicht werden",
   "3b15f9504d621ef8": "Das Review konnte nicht abgeschickt werden",
@@ -8899,6 +9136,20 @@
   "1ddeb314d934b01f": "Antwort konnte nicht veröffentlicht werden",
   "c2debe4f557551bb": "Die Unterhaltung konnte nicht aktualisiert werden",
   "65d90279f0233e0f": "Reviewer konnten nicht geändert werden",
+  "4a136718f03dfa56": "Schließen",
+  "e0fed7acaa0b6589": "Mergen",
+  "38164fb184cc3c21": ["#", ["number"], " schließen"],
+  "8d8ea0e6429a03f8": ["#", ["number"], " mergen"],
+  "ee3a20f49c8b9af2": ["#", ["number"], " bereit für Review"],
+  "257dd12afa7a13d4": ["#", ["number"], " wieder öffnen"],
+  "63b6d31612729cbf": "Sofort schließen",
+  "83676e3ac809d081": "Sofort mergen",
+  "e5fcab747adf049d": "Sofort bereit für Review",
+  "9cf3a541a162820a": "Sofort wieder öffnen",
+  "774af37e90d640ec": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast oder ihn selbst geöffnet hast.",
+  "2b820a4804d61410": "Der Host hat den Merge abgelehnt. Prüfe, ob du Schreibzugriff hast, die erforderlichen Checks bestanden sind und der Branch keine Konflikte hat.",
+  "e2f91d4dfb703df5": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff auf dieses Repository hast.",
+  "471da38f91b98ad2": "Der Host hat es abgelehnt. Prüfe, ob du Schreibzugriff hast und der Branch noch existiert.",
   "5e863511e8af63b1": "iPhone und iPad",
   "e14409cbc556e957": "Mit der Kamera deines Smartphones scannen.",
   "a70037f5ab490816": [["store"], "-Link"],

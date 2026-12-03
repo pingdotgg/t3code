@@ -6052,6 +6052,26 @@
   "f26ab6a2e936b241": "Copy number",
   "620720c79310b6cc": "Copy branch name",
   "f02a7d2cb457ef60": "Branch name copied",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " of ", ["total"], " pull request"],
+        "other": ["Closed ", ["closed"], " of ", ["total"], " pull requests"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " pull request"],
+        "other": ["Closed ", ["closed"], " pull requests"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "All",
   "904ba7dd648e09c0": "All",
   "fe4d961437e66da1": "State",
@@ -6097,6 +6117,34 @@
   "600af0916cb5b73a": "Server",
   "fa32ec58bd3d6125": "All servers",
   "3f3beaaa9958fb00": "Project",
+  "69f7891b457c0e93": [
+    "Quick actions for ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Open this ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " to merge its stack"
+  ],
+  "4d5082ed0b0d6cfc": "Close immediately, or drag across rows to close several",
   "0cded91bcc813e54": "Checking...",
   "82bae19370780d87": "Check again",
   "40aef797726fc7a7": ["Searching every host for “", ["query"], "”"],
@@ -8235,17 +8283,211 @@
   "4c5b653603802ee9": "Confirm revert?",
   "d795226536612d09": "Confirm auto-merge?",
   "b581e95321046024": "Confirm approve?",
-  "8486e12ddd7d2760": "Confirm stack merge?",
-  "3c40464107cb56a9": "Confirm stack rebase?",
+  "becf3e34a74397c7": "Couldn't check stack membership",
+  "6b9d2b7e175ebfa0": "Checking stack membership…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", layer ", ["position"], " of ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Stack #", ["number"]],
   "1b9234e30e847471": "Open stack on host",
   "23dbd63f45938119": ["Based on ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Open #", ["number"], " from the stack"],
-  "4c4f2c77259ba591": "Merging stack...",
-  "fefdf47f5c40cc67": ["Merge stack through #", ["number"]],
-  "ed96875ff06f129b": "Rebasing stack...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Rebase stack",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Checking the stack with the host…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Merge stack through #",
+          ["number"],
+          " into ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Merge stack through #",
+          ["number"],
+          " into ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Merge stack",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Merge ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Merge ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Auto-merge ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Auto-merge ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Merge #",
+    ["number"],
+    " and its unmerged layers below into ",
+    ["base"],
+    " using ",
+    ["method"],
+    ". ",
+    ["host"],
+    " checks their rules before merging or queueing them and rebases the remaining stack after merging."
+  ],
+  "e90a57c544e3bf6d": [
+    "Merge #",
+    ["number"],
+    " and its unmerged layers below into ",
+    ["base"],
+    " using ",
+    ["method"],
+    " once every one of them meets the requirements on ",
+    ["host"],
+    ". This may happen immediately."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Rebase the remote branches from bottom to top onto ",
+    ["base"],
+    ". This rewrites branch history and may restart checks. If a layer fails, earlier updates remain."
+  ],
+  "407cf5c07f44ac11": "Enable auto-merge",
   "4b05f8685065bf28": "Refresh",
   "353cf4b9aaab5043": "Ask a question",
   "a08197c08bd1a19a": [
@@ -8278,7 +8520,6 @@
   "d1def024f139f121": "Ready for review",
   "5a5b5cef22274c05": "Convert to draft",
   "4da923a8a4e1a3ee": "Merge now",
-  "407cf5c07f44ac11": "Enable auto-merge",
   "817b8840be530998": "Disable auto-merge",
   "1e849a5eb5bbdb8f": "Update branch",
   "4126e9ffcc03ecca": "Approve workflows to run",
@@ -8379,6 +8620,7 @@
     " on host"
   ],
   "f1a92226021b1db2": "Private",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     [
       "term",
@@ -8681,6 +8923,8 @@
   "37305383d6d62f7a": "Others",
   "e83073ccb3b6534b": "Link pull request to a thread",
   "56e440e355fc998b": "Stack merge request completed",
+  "1a3f40c2574ecb68": "Stack auto-merge enabled",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Stack rebased",
   "30f9faf608c0b074": [
     [
@@ -8701,6 +8945,8 @@
   "060ff01193b4ad9a": "Conversation reopened",
   "40cd5bf6c72971aa": "Review request removed",
   "76dc133052545af2": "Could not merge the stack",
+  "ada1e0284f14e997": "Could not enable stack auto-merge",
+  "253b49d79f6c9a18": "Could not cancel stack auto-merge",
   "09ffb557af18f3b8": "Could not rebase the stack",
   "909ecbe2bc11a886": "Could not post the comment",
   "3b15f9504d621ef8": "The review could not be submitted",
@@ -8710,6 +8956,20 @@
   "1ddeb314d934b01f": "Reply could not be posted",
   "c2debe4f557551bb": "The conversation could not be updated",
   "65d90279f0233e0f": "Could not change reviewers",
+  "4a136718f03dfa56": "Close",
+  "e0fed7acaa0b6589": "Merge",
+  "38164fb184cc3c21": ["Close #", ["number"]],
+  "8d8ea0e6429a03f8": ["Merge #", ["number"]],
+  "ee3a20f49c8b9af2": ["Ready for review #", ["number"]],
+  "257dd12afa7a13d4": ["Reopen #", ["number"]],
+  "63b6d31612729cbf": "Close immediately",
+  "83676e3ac809d081": "Merge immediately",
+  "e5fcab747adf049d": "Ready for review immediately",
+  "9cf3a541a162820a": "Reopen immediately",
+  "774af37e90d640ec": "The host refused it. Check that you have write access, or that you opened it.",
+  "2b820a4804d61410": "The host refused the merge. Check that you have write access, that the checks it requires have passed, and that the branch is not conflicting.",
+  "e2f91d4dfb703df5": "The host refused it. Check that you have write access to this repository.",
+  "471da38f91b98ad2": "The host refused it. Check that you have write access, and that the branch still exists.",
   "5e863511e8af63b1": "iPhone and iPad",
   "e14409cbc556e957": "Scan with your phone camera.",
   "a70037f5ab490816": [["store"], " link"],

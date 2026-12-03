@@ -6191,6 +6191,26 @@
   "f26ab6a2e936b241": "Copiar número",
   "620720c79310b6cc": "Copiar nome do branch",
   "f02a7d2cb457ef60": "Nome do branch copiado",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " de ", ["total"], " pull request fechado"],
+        "other": [["closed"], " de ", ["total"], " pull requests fechados"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": [["closed"], " pull request fechado"],
+        "other": [["closed"], " pull requests fechados"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Todos",
   "904ba7dd648e09c0": "Todos",
   "fe4d961437e66da1": "Estado",
@@ -6236,6 +6256,34 @@
   "600af0916cb5b73a": "Servidor",
   "fa32ec58bd3d6125": "Todos os servidores",
   "3f3beaaa9958fb00": "Projeto",
+  "69f7891b457c0e93": [
+    "Ações rápidas ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "da solicitação de alteração",
+        "mr": "do merge request",
+        "other": "do pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Abra ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "esta solicitação de alteração",
+        "mr": "este merge request",
+        "other": "este pull request"
+      }
+    ],
+    " para mesclar a pilha"
+  ],
+  "4d5082ed0b0d6cfc": "Feche imediatamente ou arraste pelas linhas para fechar vários",
   "0cded91bcc813e54": "Verificando...",
   "82bae19370780d87": "Verificar novamente",
   "40aef797726fc7a7": ["Pesquisando “", ["query"], "” em todos os hosts"],
@@ -8394,17 +8442,211 @@
   "4c5b653603802ee9": "Confirmar a reversão?",
   "d795226536612d09": "Confirmar o merge automático?",
   "b581e95321046024": "Confirmar a aprovação?",
-  "8486e12ddd7d2760": "Confirmar merge da pilha?",
-  "3c40464107cb56a9": "Confirmar rebase da pilha?",
+  "becf3e34a74397c7": "Não foi possível verificar a participação na pilha",
+  "6b9d2b7e175ebfa0": "Verificando a participação na pilha…",
   "dbf46b8a81df4b2e": ["Pilha ", ["number"], ", camada ", ["position"], " de ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Pilha #", ["number"]],
   "1b9234e30e847471": "Abrir pilha no host",
   "23dbd63f45938119": ["Baseado em ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Abrir #", ["number"], " da pilha"],
-  "4c4f2c77259ba591": "Mesclando a pilha...",
-  "fefdf47f5c40cc67": ["Fazer merge da pilha até #", ["number"]],
-  "ed96875ff06f129b": "Fazendo rebase da pilha...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Fazer rebase da pilha",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Verificando a pilha com o host…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mesclar a pilha até o #",
+          ["number"],
+          " em ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Mesclar a pilha até o #",
+          ["number"],
+          " em ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Mesclar pilha",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mesclar ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Mesclar ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Mesclar automaticamente ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Mesclar automaticamente ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Fazer rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitação de alteração",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Fazer rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitações de alteração",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Mescla o #",
+    ["number"],
+    " e as camadas não mescladas abaixo dele em ",
+    ["base"],
+    " usando ",
+    ["method"],
+    ". ",
+    ["host"],
+    " verifica as regras antes de mesclá-las ou enfileirá-las e faz rebase do restante da pilha depois do merge."
+  ],
+  "e90a57c544e3bf6d": [
+    "Mescla o #",
+    ["number"],
+    " e as camadas não mescladas abaixo dele em ",
+    ["base"],
+    " usando ",
+    ["method"],
+    " quando todas atenderem aos requisitos de ",
+    ["host"],
+    ". Isso pode acontecer imediatamente."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Faz rebase dos branches remotos, de baixo para cima, sobre ",
+    ["base"],
+    ". Isso reescreve o histórico dos branches e pode reiniciar as verificações. Se uma camada falhar, as atualizações anteriores permanecem."
+  ],
+  "407cf5c07f44ac11": "Ativar merge automático",
   "4b05f8685065bf28": "Atualizar",
   "353cf4b9aaab5043": "Fazer uma pergunta",
   "a08197c08bd1a19a": [
@@ -8437,7 +8679,6 @@
   "d1def024f139f121": "Pronto para revisão",
   "5a5b5cef22274c05": "Converter em rascunho",
   "4da923a8a4e1a3ee": "Mesclar agora",
-  "407cf5c07f44ac11": "Ativar merge automático",
   "817b8840be530998": "Desativar merge automático",
   "1e849a5eb5bbdb8f": "Atualizar branch",
   "4126e9ffcc03ecca": "Aprovar a execução dos workflows",
@@ -8523,6 +8764,7 @@
     " no host"
   ],
   "f1a92226021b1db2": "Privado",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     "Título ",
     [
@@ -8820,6 +9062,8 @@
   "37305383d6d62f7a": "Outros",
   "e83073ccb3b6534b": "Vincular pull request a uma thread",
   "56e440e355fc998b": "Pedido de merge da pilha concluído",
+  "1a3f40c2574ecb68": "Merge automático da pilha ativado",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Rebase da pilha feito",
   "30f9faf608c0b074": [
     [
@@ -8839,6 +9083,8 @@
   "060ff01193b4ad9a": "Conversa reaberta",
   "40cd5bf6c72971aa": "Solicitação de revisão removida",
   "76dc133052545af2": "Não foi possível mesclar a pilha",
+  "ada1e0284f14e997": "Não foi possível ativar o merge automático da pilha",
+  "253b49d79f6c9a18": "Não foi possível cancelar o merge automático da pilha",
   "09ffb557af18f3b8": "Não foi possível fazer rebase da pilha",
   "909ecbe2bc11a886": "Não foi possível publicar o comentário",
   "3b15f9504d621ef8": "Não foi possível enviar a revisão",
@@ -8848,6 +9094,20 @@
   "1ddeb314d934b01f": "Não foi possível publicar a resposta",
   "c2debe4f557551bb": "Não foi possível atualizar a discussão",
   "65d90279f0233e0f": "Não foi possível alterar os revisores",
+  "4a136718f03dfa56": "Fechar",
+  "e0fed7acaa0b6589": "Mesclar",
+  "38164fb184cc3c21": ["Fechar #", ["number"]],
+  "8d8ea0e6429a03f8": ["Mesclar #", ["number"]],
+  "ee3a20f49c8b9af2": ["Pronto para revisão #", ["number"]],
+  "257dd12afa7a13d4": ["Reabrir #", ["number"]],
+  "63b6d31612729cbf": "Fechar imediatamente",
+  "83676e3ac809d081": "Mesclar imediatamente",
+  "e5fcab747adf049d": "Pronto para revisão imediatamente",
+  "9cf3a541a162820a": "Reabrir imediatamente",
+  "774af37e90d640ec": "O host recusou. Verifique se você tem acesso de gravação ou se foi você quem o abriu.",
+  "2b820a4804d61410": "O host recusou o merge. Verifique se você tem acesso de gravação, se as verificações exigidas passaram e se o branch não está em conflito.",
+  "e2f91d4dfb703df5": "O host recusou. Verifique se você tem acesso de gravação a este repositório.",
+  "471da38f91b98ad2": "O host recusou. Verifique se você tem acesso de gravação e se o branch ainda existe.",
   "5e863511e8af63b1": "iPhone e iPad",
   "e14409cbc556e957": "Escaneie com a câmera do celular.",
   "a70037f5ab490816": ["Link da ", ["store"]],

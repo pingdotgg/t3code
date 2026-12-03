@@ -6191,6 +6191,26 @@
   "f26ab6a2e936b241": "Copiar número",
   "620720c79310b6cc": "Copiar nombre de la rama",
   "f02a7d2cb457ef60": "Nombre de la rama copiado",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Se cerraron ", ["closed"], " de ", ["total"], " pull request"],
+        "other": ["Se cerraron ", ["closed"], " de ", ["total"], " pull requests"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": ["Se cerró ", ["closed"], " pull request"],
+        "other": ["Se cerraron ", ["closed"], " pull requests"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Todos",
   "904ba7dd648e09c0": "Todas",
   "fe4d961437e66da1": "Estado",
@@ -6236,6 +6256,34 @@
   "600af0916cb5b73a": "Servidor",
   "fa32ec58bd3d6125": "Todos los servidores",
   "3f3beaaa9958fb00": "Proyecto",
+  "69f7891b457c0e93": [
+    "Acciones rápidas de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Abre esta ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "solicitud de cambios",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " para fusionar su pila"
+  ],
+  "4d5082ed0b0d6cfc": "Cierra inmediatamente, o arrastra por las filas para cerrar varias",
   "0cded91bcc813e54": "Comprobando...",
   "82bae19370780d87": "Volver a comprobar",
   "40aef797726fc7a7": ["Buscando «", ["query"], "» en todos los hosts"],
@@ -8400,17 +8448,211 @@
   "4c5b653603802ee9": "¿Confirmar la reversión?",
   "d795226536612d09": "¿Confirmar la fusión automática?",
   "b581e95321046024": "¿Confirmar la aprobación?",
-  "8486e12ddd7d2760": "¿Confirmar fusión del stack?",
-  "3c40464107cb56a9": "¿Confirmar rebase del stack?",
+  "becf3e34a74397c7": "No se pudo comprobar la pertenencia a la pila",
+  "6b9d2b7e175ebfa0": "Comprobando la pertenencia a la pila…",
   "dbf46b8a81df4b2e": ["Pila ", ["number"], ", capa ", ["position"], " de ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Pila #", ["number"]],
   "1b9234e30e847471": "Abrir stack en el host",
   "23dbd63f45938119": ["Basada en ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Abrir #", ["number"], " del stack"],
-  "4c4f2c77259ba591": "Fusionando la pila...",
-  "fefdf47f5c40cc67": ["Fusionar el stack hasta #", ["number"]],
-  "ed96875ff06f129b": "Haciendo rebase de la pila...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Hacer rebase de la pila",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Comprobando la pila con el host…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Fusionar la pila hasta #",
+          ["number"],
+          " en ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Fusionar la pila hasta #",
+          ["number"],
+          " en ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Fusionar pila",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "¿Fusionar ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "¿Fusionar ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "¿Fusionar automáticamente ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "¿Fusionar automáticamente ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "¿Hacer rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitud de cambios",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "¿Hacer rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "solicitudes de cambios",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Fusiona #",
+    ["number"],
+    " y sus capas sin fusionar de debajo en ",
+    ["base"],
+    " mediante ",
+    ["method"],
+    ". ",
+    ["host"],
+    " comprueba sus reglas antes de fusionarlas o ponerlas en cola, y hace rebase del resto de la pila después de fusionar."
+  ],
+  "e90a57c544e3bf6d": [
+    "Fusiona #",
+    ["number"],
+    " y sus capas sin fusionar de debajo en ",
+    ["base"],
+    " mediante ",
+    ["method"],
+    " cuando todas cumplan los requisitos de ",
+    ["host"],
+    ". Puede ocurrir de inmediato."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Hace rebase de las ramas remotas de abajo arriba sobre ",
+    ["base"],
+    ". Esto reescribe el historial de las ramas y puede reiniciar las comprobaciones. Si una capa falla, las actualizaciones anteriores se mantienen."
+  ],
+  "407cf5c07f44ac11": "Activar la fusión automática",
   "4b05f8685065bf28": "Actualizar",
   "353cf4b9aaab5043": "Hacer una pregunta",
   "a08197c08bd1a19a": [
@@ -8443,7 +8685,6 @@
   "d1def024f139f121": "Lista para revisión",
   "5a5b5cef22274c05": "Convertir en borrador",
   "4da923a8a4e1a3ee": "Fusionar ahora",
-  "407cf5c07f44ac11": "Activar la fusión automática",
   "817b8840be530998": "Desactivar la fusión automática",
   "1e849a5eb5bbdb8f": "Actualizar rama",
   "4126e9ffcc03ecca": "Aprobar la ejecución de los flujos de trabajo",
@@ -8530,6 +8771,7 @@
     " en el host"
   ],
   "f1a92226021b1db2": "Privado",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     "Título de la ",
     [
@@ -8830,6 +9072,8 @@
   "37305383d6d62f7a": "Otras",
   "e83073ccb3b6534b": "Vincular pull request a un hilo",
   "56e440e355fc998b": "Solicitud de fusión de la pila completada",
+  "1a3f40c2574ecb68": "Fusión automática de la pila activada",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Rebase de la pila hecho",
   "30f9faf608c0b074": [
     [
@@ -8850,6 +9094,8 @@
   "060ff01193b4ad9a": "Conversación reabierta",
   "40cd5bf6c72971aa": "Solicitud de revisión quitada",
   "76dc133052545af2": "No se pudo fusionar la pila",
+  "ada1e0284f14e997": "No se pudo activar la fusión automática de la pila",
+  "253b49d79f6c9a18": "No se pudo cancelar la fusión automática de la pila",
   "09ffb557af18f3b8": "No se pudo hacer rebase de la pila",
   "909ecbe2bc11a886": "No se pudo publicar el comentario",
   "3b15f9504d621ef8": "No se pudo enviar la revisión",
@@ -8859,6 +9105,20 @@
   "1ddeb314d934b01f": "No se pudo publicar la respuesta",
   "c2debe4f557551bb": "No se pudo actualizar la conversación",
   "65d90279f0233e0f": "No se pudieron cambiar los revisores",
+  "4a136718f03dfa56": "Cerrar",
+  "e0fed7acaa0b6589": "Fusionar",
+  "38164fb184cc3c21": ["Cerrar #", ["number"]],
+  "8d8ea0e6429a03f8": ["Fusionar #", ["number"]],
+  "ee3a20f49c8b9af2": ["Lista para revisión #", ["number"]],
+  "257dd12afa7a13d4": ["Reabrir #", ["number"]],
+  "63b6d31612729cbf": "Cerrar inmediatamente",
+  "83676e3ac809d081": "Fusionar inmediatamente",
+  "e5fcab747adf049d": "Lista para revisión inmediatamente",
+  "9cf3a541a162820a": "Reabrir inmediatamente",
+  "774af37e90d640ec": "El host lo rechazó. Comprueba que tienes acceso de escritura o que la abriste tú.",
+  "2b820a4804d61410": "El host rechazó la fusión. Comprueba que tienes acceso de escritura, que las comprobaciones que exige han pasado y que la rama no tiene conflictos.",
+  "e2f91d4dfb703df5": "El host lo rechazó. Comprueba que tienes acceso de escritura a este repositorio.",
+  "471da38f91b98ad2": "El host lo rechazó. Comprueba que tienes acceso de escritura y que la rama sigue existiendo.",
   "5e863511e8af63b1": "iPhone y iPad",
   "e14409cbc556e957": "Escanéalo con la cámara del teléfono.",
   "a70037f5ab490816": ["Enlace de ", ["store"]],

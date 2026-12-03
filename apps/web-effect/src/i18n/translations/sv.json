@@ -6142,6 +6142,26 @@
   "f26ab6a2e936b241": "Kopiera nummer",
   "620720c79310b6cc": "Kopiera grennamn",
   "f02a7d2cb457ef60": "Grennamnet kopierades",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Stängde ", ["closed"], " av ", ["total"], " pull request"],
+        "other": ["Stängde ", ["closed"], " av ", ["total"], " pull requests"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": ["Stängde ", ["closed"], " pull request"],
+        "other": ["Stängde ", ["closed"], " pull requests"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Alla",
   "904ba7dd648e09c0": "Alla",
   "fe4d961437e66da1": "Status",
@@ -6187,6 +6207,34 @@
   "600af0916cb5b73a": "Server",
   "fa32ec58bd3d6125": "Alla servrar",
   "3f3beaaa9958fb00": "Projekt",
+  "69f7891b457c0e93": [
+    "Snabbåtgärder för ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Öppna den här ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "ändringsbegäran",
+        "mr": "merge requesten",
+        "other": "pull requesten"
+      }
+    ],
+    " för att merga dess stack"
+  ],
+  "4d5082ed0b0d6cfc": "Stäng direkt eller dra över rader för att stänga flera",
   "0cded91bcc813e54": "Kontrollerar...",
   "82bae19370780d87": "Kontrollera igen",
   "40aef797726fc7a7": ["Söker på alla värdar efter ”", ["query"], "”"],
@@ -8336,17 +8384,211 @@
   "4c5b653603802ee9": "Bekräfta återställning?",
   "d795226536612d09": "Bekräfta automatisk merge?",
   "b581e95321046024": "Bekräfta godkännande?",
-  "8486e12ddd7d2760": "Bekräfta sammanslagning av stacken?",
-  "3c40464107cb56a9": "Bekräfta rebase av stacken?",
+  "becf3e34a74397c7": "Kunde inte kontrollera medlemskap i stacken",
+  "6b9d2b7e175ebfa0": "Kontrollerar medlemskap i stacken…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", lager ", ["position"], " av ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Stack #", ["number"]],
   "1b9234e30e847471": "Öppna stacken på värden",
   "23dbd63f45938119": ["Baserad på ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Öppna #", ["number"], " från stacken"],
-  "4c4f2c77259ba591": "Mergar stacken...",
-  "fefdf47f5c40cc67": ["Slå samman stacken till och med #", ["number"]],
-  "ed96875ff06f129b": "Rebasar stacken...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Rebasa stacken",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Kontrollerar stacken med värden…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Merga stacken till och med #",
+          ["number"],
+          " in i ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Merga stacken till och med #",
+          ["number"],
+          " in i ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Merga stacken",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Merga ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Merga ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Merga ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          " automatiskt?"
+        ],
+        "other": [
+          "Merga ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          " automatiskt?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Rebasa ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäran",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Rebasa ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "ändringsbegäranden",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Merga #",
+    ["number"],
+    " och dess omergade lager under in i ",
+    ["base"],
+    " med ",
+    ["method"],
+    ". ",
+    ["host"],
+    " kontrollerar sina regler innan de mergas eller köas och rebasar resten av stacken efter mergen."
+  ],
+  "e90a57c544e3bf6d": [
+    "Merga #",
+    ["number"],
+    " och dess omergade lager under in i ",
+    ["base"],
+    " med ",
+    ["method"],
+    " när vart och ett uppfyller kraven på ",
+    ["host"],
+    ". Det kan ske direkt."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Rebasa fjärrgrenarna nerifrån och upp på ",
+    ["base"],
+    ". Det här skriver om grenhistoriken och kan starta om kontroller. Om ett lager misslyckas finns tidigare uppdateringar kvar."
+  ],
+  "407cf5c07f44ac11": "Aktivera automatisk merge",
   "4b05f8685065bf28": "Uppdatera",
   "353cf4b9aaab5043": "Ställ en fråga",
   "a08197c08bd1a19a": [
@@ -8379,7 +8621,6 @@
   "d1def024f139f121": "Redo för granskning",
   "5a5b5cef22274c05": "Konvertera till utkast",
   "4da923a8a4e1a3ee": "Merga nu",
-  "407cf5c07f44ac11": "Aktivera automatisk merge",
   "817b8840be530998": "Inaktivera automatisk merge",
   "1e849a5eb5bbdb8f": "Uppdatera gren",
   "4126e9ffcc03ecca": "Godkänn att arbetsflöden körs",
@@ -8463,6 +8704,7 @@
     " på värden"
   ],
   "f1a92226021b1db2": "Privat",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     "Titel för ",
     [
@@ -8764,6 +9006,8 @@
   "37305383d6d62f7a": "Andra",
   "e83073ccb3b6534b": "Länka pull request till en tråd",
   "56e440e355fc998b": "Merge-begäran för stacken slutfördes",
+  "1a3f40c2574ecb68": "Automatisk merge för stacken aktiverad",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Stacken rebasades",
   "30f9faf608c0b074": [
     [
@@ -8784,6 +9028,8 @@
   "060ff01193b4ad9a": "Konversationen öppnades igen",
   "40cd5bf6c72971aa": "Granskningsbegäran togs bort",
   "76dc133052545af2": "Kunde inte merga stacken",
+  "ada1e0284f14e997": "Kunde inte aktivera automatisk merge för stacken",
+  "253b49d79f6c9a18": "Kunde inte avbryta automatisk merge för stacken",
   "09ffb557af18f3b8": "Kunde inte rebasa stacken",
   "909ecbe2bc11a886": "Kunde inte publicera kommentaren",
   "3b15f9504d621ef8": "Granskningen kunde inte skickas",
@@ -8793,6 +9039,20 @@
   "1ddeb314d934b01f": "Svaret kunde inte publiceras",
   "c2debe4f557551bb": "Konversationen kunde inte uppdateras",
   "65d90279f0233e0f": "Kunde inte ändra granskare",
+  "4a136718f03dfa56": "Stäng",
+  "e0fed7acaa0b6589": "Merga",
+  "38164fb184cc3c21": ["Stäng #", ["number"]],
+  "8d8ea0e6429a03f8": ["Merga #", ["number"]],
+  "ee3a20f49c8b9af2": ["Redo för granskning #", ["number"]],
+  "257dd12afa7a13d4": ["Öppna #", ["number"], " igen"],
+  "63b6d31612729cbf": "Stäng direkt",
+  "83676e3ac809d081": "Merga direkt",
+  "e5fcab747adf049d": "Redo för granskning direkt",
+  "9cf3a541a162820a": "Öppna igen direkt",
+  "774af37e90d640ec": "Värden nekade. Kontrollera att du har skrivåtkomst eller att det var du som öppnade den.",
+  "2b820a4804d61410": "Värden nekade mergen. Kontrollera att du har skrivåtkomst, att de kontroller som krävs har gått igenom och att grenen inte har konflikter.",
+  "e2f91d4dfb703df5": "Värden nekade. Kontrollera att du har skrivåtkomst till det här repot.",
+  "471da38f91b98ad2": "Värden nekade. Kontrollera att du har skrivåtkomst och att grenen fortfarande finns.",
   "5e863511e8af63b1": "iPhone och iPad",
   "e14409cbc556e957": "Skanna med telefonens kamera.",
   "a70037f5ab490816": ["Länk till ", ["store"]],

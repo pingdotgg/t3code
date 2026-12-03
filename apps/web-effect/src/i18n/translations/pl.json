@@ -6887,6 +6887,28 @@
   "f26ab6a2e936b241": "Kopiuj numer",
   "620720c79310b6cc": "Skopiuj nazwę gałęzi",
   "f02a7d2cb457ef60": "Skopiowano nazwę gałęzi",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Zamknięto ", ["closed"], " z ", ["total"], " pull requestu"],
+        "other": ["Zamknięto ", ["closed"], " z ", ["total"], " pull requestów"]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "few": ["Zamknięto ", ["closed"], " pull requesty"],
+        "many": ["Zamknięto ", ["closed"], " pull requestów"],
+        "one": ["Zamknięto ", ["closed"], " pull request"],
+        "other": ["Zamknięto ", ["closed"], " pull requestów"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Wszystkie",
   "904ba7dd648e09c0": "Wszystkie",
   "fe4d961437e66da1": "Stan",
@@ -6936,6 +6958,34 @@
   "600af0916cb5b73a": "Serwer",
   "fa32ec58bd3d6125": "Wszystkie serwery",
   "3f3beaaa9958fb00": "Projekt",
+  "69f7891b457c0e93": [
+    "Szybkie akcje dla ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Otwórz ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    ", aby scalić jego stack"
+  ],
+  "4d5082ed0b0d6cfc": "Zamknij natychmiast albo przeciągnij po wierszach, aby zamknąć kilka",
   "0cded91bcc813e54": "Sprawdzanie...",
   "82bae19370780d87": "Sprawdź ponownie",
   "40aef797726fc7a7": ["Przeszukiwanie wszystkich hostów pod kątem “", ["query"], "”"],
@@ -9198,17 +9248,309 @@
   "4c5b653603802ee9": "Potwierdzić cofnięcie?",
   "d795226536612d09": "Potwierdzić automatyczne scalanie?",
   "b581e95321046024": "Potwierdzić zatwierdzenie?",
-  "8486e12ddd7d2760": "Potwierdzić scalenie stosu?",
-  "3c40464107cb56a9": "Potwierdzić rebase stosu?",
+  "becf3e34a74397c7": "Nie udało się sprawdzić przynależności do stacka",
+  "6b9d2b7e175ebfa0": "Sprawdzanie przynależności do stacka…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", warstwa ", ["position"], " z ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Stos #", ["number"]],
   "1b9234e30e847471": "Otwórz stos na hoście",
   "23dbd63f45938119": ["Na bazie ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Otwórz #", ["number"], " ze stosu"],
-  "4c4f2c77259ba591": "Scalanie stacku...",
-  "fefdf47f5c40cc67": ["Scal stos do #", ["number"]],
-  "ed96875ff06f129b": "Rebase stacku...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Wykonaj rebase stacku",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Sprawdzanie stacku na hoście…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Scal stack przez #",
+          ["number"],
+          " do ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ],
+        "many": [
+          "Scal stack przez #",
+          ["number"],
+          " do ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ],
+        "one": [
+          "Scal stack przez #",
+          ["number"],
+          " do ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Scal stack przez #",
+          ["number"],
+          " do ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Scal stack",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ],
+        "many": [
+          "Scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ],
+        "one": [
+          "Scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Automatycznie scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Automatycznie scalić ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [
+          "Wykonać rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ],
+        "many": [
+          "Wykonać rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ],
+        "one": [
+          "Wykonać rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          "?"
+        ],
+        "other": [
+          "Wykonać rebase ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "change requests",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          "?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Scal #",
+    ["number"],
+    " wraz z jego nienaniesionymi warstwami poniżej do ",
+    ["base"],
+    " metodą ",
+    ["method"],
+    ". ",
+    ["host"],
+    " sprawdza swoje reguły przed scaleniem lub dodaniem do kolejki, a po scaleniu wykonuje rebase pozostałego stacku."
+  ],
+  "e90a57c544e3bf6d": [
+    "Scal #",
+    ["number"],
+    " i jego niescalone warstwy poniżej do ",
+    ["base"],
+    " metodą ",
+    ["method"],
+    ", gdy każde z nich spełni wymagania na ",
+    ["host"],
+    ". Może to nastąpić natychmiast."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Wykonaj rebase zdalnych gałęzi od dołu do góry na ",
+    ["base"],
+    ". To przepisuje historię gałęzi i może ponownie uruchomić sprawdzenia. Jeśli któraś warstwa nie powiedzie się, wcześniejsze aktualizacje pozostają."
+  ],
+  "407cf5c07f44ac11": "Włącz automatyczne scalanie",
   "4b05f8685065bf28": "Odśwież",
   "353cf4b9aaab5043": "Zadaj pytanie",
   "a08197c08bd1a19a": [
@@ -9241,7 +9583,6 @@
   "d1def024f139f121": "Gotowy do przeglądu",
   "5a5b5cef22274c05": "Przekształć w wersję roboczą",
   "4da923a8a4e1a3ee": "Scal teraz",
-  "407cf5c07f44ac11": "Włącz automatyczne scalanie",
   "817b8840be530998": "Wyłącz automatyczne scalanie",
   "1e849a5eb5bbdb8f": "Zaktualizuj gałąź",
   "4126e9ffcc03ecca": "Zatwierdź uruchomienie przepływów pracy",
@@ -9351,6 +9692,7 @@
     " na hoście"
   ],
   "f1a92226021b1db2": "Prywatne",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     "Tytuł ",
     [
@@ -9662,6 +10004,8 @@
   "37305383d6d62f7a": "Pozostali",
   "e83073ccb3b6534b": "Powiąż pull request z wątkiem",
   "56e440e355fc998b": "Ukończono merge request dla stacku",
+  "1a3f40c2574ecb68": "Włączono automatyczne scalanie stacku",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Wykonano rebase stacku",
   "30f9faf608c0b074": [
     [
@@ -9682,6 +10026,8 @@
   "060ff01193b4ad9a": "Ponownie otwarto rozmowę",
   "40cd5bf6c72971aa": "Usunięto prośbę o przegląd",
   "76dc133052545af2": "Nie udało się scalić stacku",
+  "ada1e0284f14e997": "Nie udało się włączyć automatycznego scalania stacku",
+  "253b49d79f6c9a18": "Nie udało się anulować automatycznego scalania stacku",
   "09ffb557af18f3b8": "Nie udało się wykonać rebase stacku",
   "909ecbe2bc11a886": "Nie udało się opublikować komentarza",
   "3b15f9504d621ef8": "Nie udało się przesłać przeglądu",
@@ -9691,6 +10037,20 @@
   "1ddeb314d934b01f": "Nie udało się opublikować odpowiedzi",
   "c2debe4f557551bb": "Nie udało się zaktualizować rozmowy",
   "65d90279f0233e0f": "Nie udało się zmienić recenzentów",
+  "4a136718f03dfa56": "Zamknij",
+  "e0fed7acaa0b6589": "Scal",
+  "38164fb184cc3c21": ["Zamknij #", ["number"]],
+  "8d8ea0e6429a03f8": ["Scal #", ["number"]],
+  "ee3a20f49c8b9af2": ["Gotowy do przeglądu #", ["number"]],
+  "257dd12afa7a13d4": ["Otwórz ponownie #", ["number"]],
+  "63b6d31612729cbf": "Zamknij natychmiast",
+  "83676e3ac809d081": "Scal natychmiast",
+  "e5fcab747adf049d": "Gotowy do przeglądu natychmiast",
+  "9cf3a541a162820a": "Otwórz ponownie natychmiast",
+  "774af37e90d640ec": "Host go odrzucił. Sprawdź, czy masz dostęp do zapisu lub czy to Ty go otworzyłeś.",
+  "2b820a4804d61410": "Host odmówił scalenia. Sprawdź, czy masz dostęp do zapisu, czy wymagane przez niego sprawdzenia przeszły pomyślnie i czy gałąź nie powoduje konfliktów.",
+  "e2f91d4dfb703df5": "Host go odrzucił. Sprawdź, czy masz dostęp do zapisu w tym repozytorium.",
+  "471da38f91b98ad2": "Host go odrzucił. Sprawdź, czy masz dostęp do zapisu i czy gałąź nadal istnieje.",
   "5e863511e8af63b1": "iPhone i iPad",
   "e14409cbc556e957": "Zeskanuj aparatem telefonu.",
   "a70037f5ab490816": ["Link ", ["store"]],

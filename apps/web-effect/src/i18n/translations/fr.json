@@ -6236,6 +6236,26 @@
   "f26ab6a2e936b241": "Copier le numéro",
   "620720c79310b6cc": "Copier le nom de la branche",
   "f02a7d2cb457ef60": "Nom de la branche copié",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " pull request fermée sur ", ["total"]],
+        "other": [["closed"], " pull requests fermées sur ", ["total"]]
+      }
+    ]
+  ],
+  "57ea90f3b2eb4784": [
+    [
+      "closed",
+      "plural",
+      {
+        "one": [["closed"], " pull request fermée"],
+        "other": [["closed"], " pull requests fermées"]
+      }
+    ]
+  ],
   "657a770e2786ada1": "Tous",
   "904ba7dd648e09c0": "Toutes",
   "fe4d961437e66da1": "État",
@@ -6281,6 +6301,34 @@
   "600af0916cb5b73a": "Serveur",
   "fa32ec58bd3d6125": "Tous les serveurs",
   "3f3beaaa9958fb00": "Projet",
+  "69f7891b457c0e93": [
+    "Actions rapides pour la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " #",
+    ["number"]
+  ],
+  "e3ba98d77eb53659": [
+    "Ouvrez cette ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ],
+    " pour fusionner sa pile"
+  ],
+  "4d5082ed0b0d6cfc": "Fermer immédiatement, ou faire glisser sur plusieurs lignes pour en fermer plusieurs",
   "0cded91bcc813e54": "Vérification...",
   "82bae19370780d87": "Vérifier à nouveau",
   "40aef797726fc7a7": ["Recherche de « ", ["query"], " » sur tous les hôtes"],
@@ -8452,17 +8500,211 @@
   "4c5b653603802ee9": "Confirmer l’annulation ?",
   "d795226536612d09": "Confirmer la fusion automatique ?",
   "b581e95321046024": "Confirmer l’approbation ?",
-  "8486e12ddd7d2760": "Confirmer la fusion de la pile ?",
-  "3c40464107cb56a9": "Confirmer le rebase de la pile ?",
+  "becf3e34a74397c7": "Impossible de vérifier l’appartenance à la pile",
+  "6b9d2b7e175ebfa0": "Vérification de l’appartenance à la pile…",
   "dbf46b8a81df4b2e": ["Pile ", ["number"], ", couche ", ["position"], " sur ", ["size"]],
+  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
   "0932845c9c23658a": ["Pile #", ["number"]],
   "1b9234e30e847471": "Ouvrir la pile sur l’hôte",
   "23dbd63f45938119": ["Basée sur ", ["branch"]],
+  "641a9e658502dc49": "Retry stack refresh",
   "3c7253b779930cf6": ["Ouvrir #", ["number"], " depuis la pile"],
-  "4c4f2c77259ba591": "Fusion de la pile...",
-  "fefdf47f5c40cc67": ["Fusionner la pile jusqu’à #", ["number"]],
-  "ed96875ff06f129b": "Rebase de la pile...",
+  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
+  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
+  "e001fc91ffabcc05": "Cancel stack auto-merge",
   "fcb59aa57586e96b": "Rebase de la pile",
+  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "b32d509ef232874a": "Vérification de la pile auprès de l’hôte…",
+  "b1fce9712969aab1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Fusionner la pile jusqu’à #",
+          ["number"],
+          " dans ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          ")"
+        ],
+        "other": [
+          "Fusionner la pile jusqu’à #",
+          ["number"],
+          " dans ",
+          ["base"],
+          " (",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          ")"
+        ]
+      }
+    ]
+  ],
+  "d97da94c28f2166f": "Auto-merge stack",
+  "c8b252c8b044533a": "Fusionner la pile",
+  "63c23bb70c23edaa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Fusionner ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          " ?"
+        ],
+        "other": [
+          "Fusionner ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          " ?"
+        ]
+      }
+    ]
+  ],
+  "6e566bf0514b5210": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Fusionner automatiquement ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          " ?"
+        ],
+        "other": [
+          "Fusionner automatiquement ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          " ?"
+        ]
+      }
+    ]
+  ],
+  "cf7a548595267ea0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "Faire le rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demande de modification",
+              "mr": "merge request",
+              "other": "pull request"
+            }
+          ],
+          " ?"
+        ],
+        "other": [
+          "Faire le rebase de ",
+          ["count"],
+          " ",
+          [
+            "term",
+            "select",
+            {
+              "cr": "demandes de modification",
+              "mr": "merge requests",
+              "other": "pull requests"
+            }
+          ],
+          " ?"
+        ]
+      }
+    ]
+  ],
+  "5227373022ff608b": [
+    "Fusionner #",
+    ["number"],
+    " et ses couches non fusionnées inférieures dans ",
+    ["base"],
+    " avec ",
+    ["method"],
+    ". ",
+    ["host"],
+    " vérifie leurs règles avant de les fusionner ou de les mettre en file d’attente, puis fait le rebase du reste de la pile après la fusion."
+  ],
+  "e90a57c544e3bf6d": [
+    "Fusionner #",
+    ["number"],
+    " et ses couches non fusionnées inférieures dans ",
+    ["base"],
+    " avec ",
+    ["method"],
+    " dès que chacune remplit les conditions de ",
+    ["host"],
+    ". Cela peut se produire immédiatement."
+  ],
+  "3d1fbdefaca61bc6": [
+    "Faire le rebase des branches distantes de bas en haut sur ",
+    ["base"],
+    ". Cela réécrit l’historique des branches et peut relancer les checks. Si une couche échoue, les mises à jour précédentes restent en place."
+  ],
+  "407cf5c07f44ac11": "Activer la fusion automatique",
   "4b05f8685065bf28": "Actualiser",
   "353cf4b9aaab5043": "Poser une question",
   "a08197c08bd1a19a": [
@@ -8495,7 +8737,6 @@
   "d1def024f139f121": "Prête pour la revue",
   "5a5b5cef22274c05": "Convertir en brouillon",
   "4da923a8a4e1a3ee": "Fusionner maintenant",
-  "407cf5c07f44ac11": "Activer la fusion automatique",
   "817b8840be530998": "Désactiver la fusion automatique",
   "1e849a5eb5bbdb8f": "Mettre à jour la branche",
   "4126e9ffcc03ecca": "Autoriser l’exécution des workflows",
@@ -8582,6 +8823,7 @@
     " sur l’hôte"
   ],
   "f1a92226021b1db2": "Privé",
+  "17f5121169a348db": "Retry stack lookup",
   "65532f45ab2a7a6f": [
     "Titre de la ",
     [
@@ -8879,6 +9121,8 @@
   "37305383d6d62f7a": "Autres",
   "e83073ccb3b6534b": "Associer une pull request à un fil",
   "56e440e355fc998b": "Demande de fusion de la pile terminée",
+  "1a3f40c2574ecb68": "Fusion automatique de la pile activée",
+  "b60c6f5596506089": "Stack auto-merge cancelled",
   "028adc9cc35bdcf4": "Rebase de la pile effectué",
   "30f9faf608c0b074": [
     [
@@ -8898,6 +9142,8 @@
   "060ff01193b4ad9a": "Conversation rouverte",
   "40cd5bf6c72971aa": "Demande de revue retirée",
   "76dc133052545af2": "Impossible de fusionner la pile",
+  "ada1e0284f14e997": "Impossible d’activer la fusion automatique de la pile",
+  "253b49d79f6c9a18": "Impossible d’annuler la fusion automatique de la pile",
   "09ffb557af18f3b8": "Impossible de faire le rebase de la pile",
   "909ecbe2bc11a886": "Impossible de publier le commentaire",
   "3b15f9504d621ef8": "Impossible de soumettre la revue",
@@ -8907,6 +9153,20 @@
   "1ddeb314d934b01f": "Impossible de publier la réponse",
   "c2debe4f557551bb": "Impossible de mettre à jour la conversation",
   "65d90279f0233e0f": "Impossible de modifier les relecteurs",
+  "4a136718f03dfa56": "Fermer",
+  "e0fed7acaa0b6589": "Fusionner",
+  "38164fb184cc3c21": ["Fermer #", ["number"]],
+  "8d8ea0e6429a03f8": ["Fusionner #", ["number"]],
+  "ee3a20f49c8b9af2": ["Marquer #", ["number"], " comme prête pour la revue"],
+  "257dd12afa7a13d4": ["Rouvrir #", ["number"]],
+  "63b6d31612729cbf": "Fermer immédiatement",
+  "83676e3ac809d081": "Fusionner immédiatement",
+  "e5fcab747adf049d": "Marquer comme prête pour la revue immédiatement",
+  "9cf3a541a162820a": "Rouvrir immédiatement",
+  "774af37e90d640ec": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture, ou que vous en êtes l’auteur.",
+  "2b820a4804d61410": "L’hôte a refusé la fusion. Vérifiez que vous avez l’accès en écriture, que les checks requis sont passés et que la branche n’est pas en conflit.",
+  "e2f91d4dfb703df5": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture à ce dépôt.",
+  "471da38f91b98ad2": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture et que la branche existe toujours.",
   "5e863511e8af63b1": "iPhone et iPad",
   "e14409cbc556e957": "Scannez avec l’appareil photo de votre téléphone.",
   "a70037f5ab490816": ["Lien ", ["store"]],
