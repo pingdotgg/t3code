@@ -174,6 +174,8 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   SucceededUpdateServerSettings: {},
   FailedUpdateServerSettings: { message: Schema.String },
   ToggledFold: { id: Schema.String },
+  /** A menu or dialog that reports open and close separately, such as a `Menu`'s events. */
+  ChangedFold: { id: Schema.String, open: Schema.Boolean },
   UpdatedDraft: { id: Schema.String, value: Schema.String },
   /** A settings write that also empties the drafts it came from, as a dictionary add does. */
   CommittedDrafts: {
@@ -539,6 +541,7 @@ export const setServer = (patch: typeof ClientServerSettingsPatch.Type) =>
 export const setDevice = (patch: CoreDevicePreferencesPatch) =>
   CoreFormMessage.ChangedDevicePreferences({ patch });
 export const toggleFold = (id: string) => CoreFormMessage.ToggledFold({ id });
+export const setFold = (id: string, open: boolean) => CoreFormMessage.ChangedFold({ id, open });
 export const setTheme = (patch: CoreThemeStatePatch) =>
   CoreFormMessage.ChangedThemeState({ patch });
 export const setAppearanceMode = (appearanceMode: CoreAppearanceMode) =>
@@ -641,6 +644,8 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         FailedUpdateServerSettings: ($, { message }) =>
           $.evolve({ savingServer: false, error: message }),
         ToggledFold: ($, { id }) => $.evolve({ open: (open) => ({ ...open, [id]: !open[id] }) }),
+        ChangedFold: ($, { id, open: next }) =>
+          $.evolve({ open: (open) => ({ ...open, [id]: next }) }),
         UpdatedDraft: ($, { id, value }) =>
           $.evolve({ drafts: (drafts) => ({ ...drafts, [id]: value }) }),
         CommittedDrafts: ($, { clear, client, server }) => {

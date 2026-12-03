@@ -46,6 +46,7 @@ import {
   setAppearanceMode,
   setClient,
   setDevice,
+  setFold,
   setTheme,
   toggleFold,
   type CoreFormContext,
@@ -79,10 +80,9 @@ import {
   Alert,
   Button,
   buttonClass,
-  Checkbox,
-  Collapsible,
   Dialog,
   Input,
+  Menu,
   Settings,
   Skeleton,
   Slider,
@@ -152,6 +152,7 @@ export const THREAD_DETAILS_ITEMS = [
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
+  { id: "tasks", label: msg("Agent tasks"), defaultVisible: false },
   { id: "usage", label: msg("Usage limits"), defaultVisible: false },
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
@@ -1161,89 +1162,95 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
   });
 }
 
+// apps/web ThreadDetailsItemsRow, whose menu is the card's own ThreadDetailsItemsMenuItems.
+const RESET_THREAD_DETAILS = "\u0000reset";
+
 function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
   const enabled = THREAD_DETAILS_ITEMS.filter((item) => threadDetailsVisible(item, client)).length;
-  // A saved order is never the default one: moving a block back saves `[]`.
+  const total = THREAD_DETAILS_ITEMS.length;
   const isDefault =
-    client.threadDetailsOrder.length === 0 &&
     THREAD_DETAILS_ITEMS.every(
       (item) => threadDetailsVisible(item, client) === item.defaultVisible,
-    );
-  const open = model.open["thread-details-items"] === true;
-  return Collapsible.Root(h, {
-    key: "thread-details-items",
-    props: { open },
-    onEmit: Collapsible.events(h, { onToggle: () => toggleFold("thread-details-items") }),
-    view: (fold) =>
-      fold.root(
-        Settings.Row(h, {
-          id: "thread-details-items",
-          title: settingTitle("thread-details-items", m),
-          description: m(
-            msg(
-              "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
-            ),
-          ),
-          reset: isDefault
-            ? null
-            : Settings.ResetButton(h, {
-                label: m(msg("Reset thread details to default")),
-                onPress: setClient({
-                  threadDetailsItems: {},
-                  threadDetailsOrder: [],
-                  threadDetailsUsageEnabled: false,
-                }),
-              }),
-          control: Button(h, {
+    ) && client.threadDetailsOrder.length === 0;
+  const reset = setClient({
+    threadDetailsItems: {},
+    threadDetailsOrder: [],
+    threadDetailsUsageEnabled: false,
+  });
+  return Settings.Row(h, {
+    id: "thread-details-items",
+    title: settingTitle("thread-details-items", m),
+    description: m(
+      msg(
+        "Choose what the thread details card shows. On the card, right-click for this list or drag an item to move it.",
+      ),
+    ),
+    reset: isDefault
+      ? null
+      : Settings.ResetButton(h, {
+          label: m(msg("Reset thread details to default")),
+          onPress: reset,
+        }),
+    control: Menu.Root(h, {
+      key: "thread-details-items",
+      props: {
+        open: model.open["thread-details-items"] === true,
+        items: [
+          ...THREAD_DETAILS_ITEMS.map((item) => ({
+            value: item.id,
+            label: m(item.label),
+            checked: threadDetailsVisible(item, client),
+          })),
+          { value: RESET_THREAD_DETAILS, label: m(msg("Reset to default")), disabled: isDefault },
+        ],
+        side: "bottom",
+        align: "end",
+      },
+      onEmit: Menu.events(h, {
+        onOpen: () => setFold("thread-details-items", true),
+        onClose: () => setFold("thread-details-items", false),
+        onPick: (value, checked) => {
+          if (value === RESET_THREAD_DETAILS) return reset;
+          const item = THREAD_DETAILS_ITEMS.find((entry) => entry.id === value);
+          return item === undefined
+            ? undefined
+            : setClient({
+                threadDetailsItems: setThreadDetailsItem(
+                  client,
+                  item,
+                  checked ?? !threadDetailsVisible(item, client),
+                ),
+              });
+        },
+      }),
+      view: (menu) =>
+        h.div.class("contents").children(
+          Button(h, {
             variant: "outline",
             size: "sm",
             align: "between",
-            element: fold.trigger(h.button),
+            element: menu.trigger({ element: h.button }),
           })
-            .attr(
-              "aria-label",
-              m(
-                msg`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`,
-              ),
-            )
+            .attr("aria-label", m(msg`Thread details: ${{ enabled }} of ${{ total }} on`))
             .class("w-full sm:w-40")
-            .children(
-              m(msg`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
-              Icons.chevronDown(h, 12),
+            .children(m(msg`${{ enabled }} of ${{ total }} on`), Icons.chevronDown(h, 12)),
+          Menu.Popup(h, menu).children(
+            Menu.GroupLabel(h, menu, { group: "thread-details-items" }).children(
+              m(msg("Show in thread details")),
             ),
-          children: [
-            fold
-              .panel(
-                h.div
-                  .attr("role", "group")
-                  .attr("aria-label", m(msg("Thread details items")))
-                  .class("mb-2 grid gap-1 sm:grid-cols-2"),
-              )
-              ?.children(
-                THREAD_DETAILS_ITEMS.map((item) => {
-                  const visible = threadDetailsVisible(item, client);
-                  return h.label
-                    .key(item.id)
-                    .class(
-                      "flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-accent",
-                    )
-                    .children(
-                      Checkbox(h, {
-                        key: item.id,
-                        checked: visible,
-                        label: m(item.label),
-                        onCheckedChange: (checked) =>
-                          setClient({
-                            threadDetailsItems: setThreadDetailsItem(client, item, checked),
-                          }),
-                      }),
-                      m(item.label),
-                    );
-                }),
-              ) ?? null,
-          ],
-        }),
-      ),
+            THREAD_DETAILS_ITEMS.map((item) =>
+              Menu.CheckboxItem(h, menu, { value: item.id })
+                .key(item.id)
+                .attr("aria-label", m(item.label))
+                .children(h.span.class("col-start-2").children(m(item.label))),
+            ),
+            Menu.Separator(h, menu),
+            Menu.Item(h, menu, { value: RESET_THREAD_DETAILS }).children(
+              m(msg("Reset to default")),
+            ),
+          ),
+        ),
+    }),
   });
 }
 

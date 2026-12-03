@@ -76,17 +76,6 @@ it.effect("search finds a setting on another page; settings there save and reset
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("ignores / and Mod+F while a context menu is open", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(SettingsHarness, props("archived"));
-
-    yield* play.press("/", { modal: true });
-    yield* play.expectIgnored();
-    yield* play.press("f", { ctrl: true, modal: true });
-    yield* play.expectIgnored();
-  }).pipe(Effect.provide(testLayer)),
-);
-
 it.effect("keybindings record a shortcut, build a when clause, and reset to default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("keybindings"));
@@ -141,16 +130,15 @@ it.effect("labs' skipped-runs field saves the count once the edit is committed",
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("appearance's thread details button opens and closes its item list", () =>
+it.effect("appearance's thread details menu toggles an item and resets to the default", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("appearance"));
-    const button = HtmlLocator.label("Thread details:", { exact: false });
-    const items = HtmlLocator.label("Thread details items");
-    yield* play.expect(items).toBeAbsent();
-    yield* play.click(button);
-    yield* play.expect(items).toExist();
-    yield* play.click(button);
-    yield* play.expect(items).toBeAbsent();
+    yield* play.expect(HtmlLocator.label("Thread details: 10 of 14 on")).toExist();
+    yield* play.click(HtmlLocator.label("Thread details: 10 of 14 on"));
+    yield* play.click(HtmlLocator.label("Machine load"));
+    yield* play.expect(HtmlLocator.label("Thread details: 11 of 14 on")).toExist();
+    yield* play.click(HtmlLocator.label("Reset thread details to default"));
+    yield* play.expect(HtmlLocator.label("Thread details: 10 of 14 on")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

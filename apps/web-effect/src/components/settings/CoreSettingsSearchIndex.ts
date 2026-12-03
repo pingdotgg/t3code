@@ -667,6 +667,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: ["ask before delete stop process shell console history"],
   },
   {
+    id: "quit-confirmation",
+    title: msg("Quit shortcut"),
+    to: "general",
+    searchTerms: [msg("confirmation desktop app exit direct hold double click press twice")],
+    requires: ["desktopOnly"],
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "threads",

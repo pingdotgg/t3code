@@ -4,6 +4,7 @@ import type { M } from "gt-i18n";
 import {
   DEFAULT_CLIENT_SETTINGS,
   NotificationMode,
+  QuitConfirmationMode,
   SidebarProjectSortOrder,
   TimestampFormat,
 } from "@t3tools/contracts";
@@ -17,12 +18,12 @@ import {
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
 import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
+import { isElectron } from "../../lib/desktop.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { Settings, Switch } from "../../ui/index.ts";
 
 // Port of GeneralSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
-// The quit shortcut row is desktop-only in apps/web, so the browser build leaves it out.
 
 const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
 const SYSTEM_LANGUAGE = "system";
@@ -46,7 +47,14 @@ const TIMESTAMP_FORMAT_LABELS: Record<TimestampFormat, string> = {
   "24-hour": msg("24-hour"),
 };
 
+const QUIT_CONFIRMATION_MODE_LABELS: Record<QuitConfirmationMode, string> = {
+  direct: msg("Direct"),
+  hold: msg("Hold"),
+  "double-click": msg("Double press"),
+};
+
 const isNotificationMode = Schema.is(NotificationMode);
+const isQuitConfirmationMode = Schema.is(QuitConfirmationMode);
 const isSidebarProjectSortOrder = Schema.is(SidebarProjectSortOrder);
 const isTimestampFormat = Schema.is(TimestampFormat);
 
@@ -267,6 +275,32 @@ function GeneralSettingsView(h: CoreFormH, { m, client }: CoreFormContext) {
           resetLabel: m(msg("Reset terminal close confirmation to default")),
           patch: (confirmTerminalClose) => setClient({ confirmTerminalClose }),
         }),
+        isElectron
+          ? Settings.Row(h, {
+              id: "quit-confirmation",
+              title: settingTitle("quit-confirmation", m),
+              description: m(msg("Hold mode also quits on two quick presses.")),
+              reset:
+                client.confirmQuit !== DEFAULTS.confirmQuit
+                  ? Settings.ResetButton(h, {
+                      label: m(msg("Reset quit shortcut behavior to default")),
+                      onPress: setClient({ confirmQuit: DEFAULTS.confirmQuit }),
+                    })
+                  : null,
+              control: SettingsSelect(h, {
+                key: "quit-confirmation",
+                value: client.confirmQuit,
+                label: m(msg("Quit shortcut behavior")),
+                options: QuitConfirmationMode.literals.map((mode) => ({
+                  value: mode,
+                  label: m(QUIT_CONFIRMATION_MODE_LABELS[mode]),
+                })),
+                onChange: (value) =>
+                  isQuitConfirmationMode(value) ? setClient({ confirmQuit: value }) : undefined,
+                width: "w-full sm:w-40",
+              }),
+            })
+          : null,
       ],
     }),
     Settings.Section(h, {

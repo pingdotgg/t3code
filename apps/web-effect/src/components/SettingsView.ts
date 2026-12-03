@@ -1,7 +1,9 @@
 import { msg } from "gt-i18n";
+import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
+import { ProjectsImportRow } from "./settings/ProjectsImportRow.ts";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
-import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import {
   EnvironmentCloudLinkStateResult,
   resolveEnvironmentMachineKind,
@@ -132,6 +134,20 @@ function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   return (props.environments ?? []).find((env) => env.primary)?.environmentId ?? null;
 }
 
+/** apps/web's Projects import bar names the environment in scope, or the primary one. */
+function importEnvironmentOf(
+  props: SettingsProps,
+): { readonly environmentId: EnvironmentId; readonly label: string } | null {
+  const environments = props.environments ?? [];
+  const scoped = scopedEnvironmentOf(props);
+  const environment =
+    environments.find((env) => env.environmentId === scoped) ??
+    environments.find((env) => env.primary);
+  return environment === undefined
+    ? null
+    : { environmentId: environment.environmentId, label: environment.label };
+}
+
 function scopeLayer(
   key: ScopeKey,
 ): Layer.Layer<
@@ -207,7 +223,6 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   UpdatedSearch: { value: Schema.String },
   PressedKeyInSearch: { key: Schema.String },
   PressedClearSearch: {},
-  PressedSearchShortcut: {},
   HoveredSearchResult: { index: Schema.Number },
   /** The pointer entered, or focus reached, a section's nav item. */
   IndicatedSection: { section: Schema.String },
@@ -273,6 +288,39 @@ class RestoreDeviceDefaults extends Command.Service<RestoreDeviceDefaults>()(
   );
 }
 
+// apps/web's scrollAndFocusSettingsTarget: a section scrolls by its header (or its card when the
+// title is hidden), the target takes focus, and a ring pulses twice unless motion is reduced; the
+// pulse stands in for the focus outline, so only one indicator shows at a time.
+function revealTarget(target: HTMLElement) {
+  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const group = target.querySelector<HTMLElement>(":scope > [data-slot=settings-group]");
+  const header = target.firstElementChild;
+  const scrollTarget =
+    target.tagName !== "SECTION"
+      ? target
+      : group !== null && target.querySelector(":scope > h2.sr-only") !== null
+        ? group
+        : header instanceof HTMLElement
+          ? header
+          : target;
+  scrollTarget.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  if (reduced) return;
+  const pulsed = target.tagName === "SECTION" ? scrollTarget : target;
+  const ring = "inset 0 0 0 2px color-mix(in oklab, var(--color-primary) 70%, transparent)";
+  pulsed.animate(
+    [
+      { boxShadow: "inset 0 0 0 0 transparent", borderRadius: "0.75rem" },
+      { boxShadow: ring, borderRadius: "0.75rem" },
+      { boxShadow: "inset 0 0 0 0 transparent", borderRadius: "0.75rem" },
+    ],
+    { duration: 650, easing: "ease-in-out", iterations: 2 },
+  );
+  target.style.outline = "none";
+  target.addEventListener("blur", () => target.style.removeProperty("outline"), { once: true });
+}
+
 /**
  * Brings the row a search result names into view once its page renders it, then reports it.
  * The row belongs to the page's own instance, so an `Html.ref` here can't name it (a ref resolves
@@ -294,14 +342,7 @@ const RevealSettingsTarget = Mount.makeStream(
                 const reveal = () => {
                   const target = node.querySelector<HTMLElement>(`[id="${CSS.escape(targetId)}"]`);
                   if (!target) return false;
-                  target.scrollIntoView({ block: "center" });
-                  target.animate(
-                    [
-                      { backgroundColor: "var(--t3-accent-surface)" },
-                      { backgroundColor: "transparent" },
-                    ],
-                    { duration: 1200 },
-                  );
+                  revealTarget(target);
                   return true;
                 };
                 if (reveal()) return resume(Effect.succeed(targetId));
@@ -314,6 +355,49 @@ const RevealSettingsTarget = Mount.makeStream(
                 return Effect.sync(() => observer.disconnect());
               }),
             ),
+      ),
+    ),
+);
+
+// apps/web's SettingsSidebarNav shortcut: "/" and Cmd/Ctrl+F select the settings search. The
+// dialog is itself a modal, so a document listener would hear `modal: true` for every press; this
+// listens on the popup instead, which a nested dialog or menu (drawn in its own portal) is outside.
+const SearchShortcut = Mount.makeStream(
+  "SettingsSearchShortcut",
+  { args: {} },
+  (node: HTMLElement) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onKeyDown = (event: KeyboardEvent) => {
+            if (event.defaultPrevented || event.isComposing) return;
+            const find =
+              event.key.toLowerCase() === "f" &&
+              (event.metaKey || event.ctrlKey) &&
+              !event.altKey &&
+              !event.shiftKey;
+            const slash = event.key === "/" && !event.metaKey && !event.ctrlKey && !event.altKey;
+            if (!find && !slash) return;
+            const target = event.target;
+            if (
+              target instanceof HTMLElement &&
+              ((slash &&
+                (target.tagName === "INPUT" ||
+                  target.tagName === "TEXTAREA" ||
+                  target.isContentEditable)) ||
+                target.closest("[data-keybinding-capture]") !== null)
+            )
+              return;
+            const search = node.querySelector<HTMLInputElement>("input[data-settings-search]");
+            if (search === null) return;
+            event.preventDefault();
+            search.focus();
+            search.select();
+          };
+          node.addEventListener("keydown", onKeyDown);
+          return onKeyDown;
+        }),
+        (onKeyDown) => Effect.sync(() => node.removeEventListener("keydown", onKeyDown)),
       ),
     ),
 );
@@ -495,7 +579,6 @@ const SettingsViewBase = SettingsDef.make({
         search: "",
         searchResultIndex: 0,
       }).run(...focusSearch),
-    PressedSearchShortcut: ($) => $.run(...focusSearch),
     ReceivedJump: ($, { seq, targetId }) =>
       $.evolve({ scrollTarget: targetId }).emit(SettingsEvents.HandledJump({ seq })),
     RevealedScrollTarget: ($, { targetId }) =>
@@ -621,18 +704,6 @@ const SettingsViewBase = SettingsDef.make({
         ),
       ),
     ),
-    // "/" and Cmd/Ctrl+F jump to the settings search, as SettingsSidebarNav does, but not from
-    // behind an open dialog or menu, such as an archived thread's context menu.
-    HtmlSubscription.onDocument(
-      "keydown",
-      ({ key, meta, ctrl, alt, shift, editable, defaultPrevented, modal }) => {
-        if (defaultPrevented || modal) return undefined;
-        const find = key.toLowerCase() === "f" && (meta || ctrl) && !alt && !shift;
-        const slash = key === "/" && !meta && !ctrl && !alt && !editable;
-        return find || slash ? SettingsMessage.PressedSearchShortcut() : undefined;
-      },
-      { preventDefault: true },
-    ),
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -684,6 +755,7 @@ const SettingsViewBase = SettingsDef.make({
     const body = h.div.class("relative flex min-h-0 flex-1").children(
       // Section rail and search, as apps/web's SettingsSidebarNav draws them.
       h.nav
+        .attrs(workspaceAreaAttrs("settings-nav", 0))
         .attr("aria-label", m(msg("Settings sections")))
         .class(
           "flex w-60 shrink-0 flex-col border-r border-border bg-sidebar text-sidebar-foreground max-md:w-14",
@@ -704,7 +776,7 @@ const SettingsViewBase = SettingsDef.make({
                   "flex h-8 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
                 )
                 .children(
-                  Icons.search(h, 15),
+                  Icons.search(h, 16),
                   h.input
                     .attr("type", "text")
                     .attr("placeholder", m(msg("Search")))
@@ -723,8 +795,9 @@ const SettingsViewBase = SettingsDef.make({
                         : undefined,
                     )
                     .class(
-                      "min-w-0 flex-1 bg-transparent text-sm text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
+                      "min-w-0 flex-1 bg-transparent text-sm font-medium leading-normal text-sidebar-foreground outline-none placeholder:text-sidebar-muted-foreground",
                     )
+                    .attr("data-settings-search", "")
                     .ref(SettingsSearchInput)
                     .value(model.search)
                     .on("input", ({ value }) => SettingsMessage.UpdatedSearch({ value }))
@@ -764,7 +837,7 @@ const SettingsViewBase = SettingsDef.make({
                       "aria-label",
                       results.length > 0 ? m(msg("Settings search results")) : undefined,
                     )
-                    .class("flex flex-col gap-0.5")
+                    .class("flex w-full min-w-0 flex-col gap-1")
                     .children(
                       results.map((item, index) =>
                         h.li
@@ -779,15 +852,20 @@ const SettingsViewBase = SettingsDef.make({
                               .attr("aria-selected", index === resultIndex ? "true" : "false")
                               .attr("tabindex", "-1")
                               .class(
-                                "flex min-h-10 w-full items-start gap-2 rounded-md px-2 py-1.5 text-left outline-none transition",
+                                "flex h-auto min-h-10 w-full items-start gap-[var(--sidebar-control-gap)] overflow-hidden rounded-[var(--control-radius)] px-[var(--sidebar-row-content-inset)] py-2 text-left text-xs font-medium outline-hidden transition-[width,height,padding]",
                                 index === resultIndex
-                                  ? "bg-sidebar-row-selected"
-                                  : "hover:bg-sidebar-row-hover",
+                                  ? "bg-sidebar-row-selected text-sidebar-foreground"
+                                  : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
                               )
                               .on("pointerenter", SettingsMessage.HoveredSearchResult({ index }))
                               .children(
                                 h.span
-                                  .class("mt-0.5 text-sidebar-muted-foreground")
+                                  .class(
+                                    "flex h-5 shrink-0 items-center",
+                                    index === resultIndex
+                                      ? "text-sidebar-foreground"
+                                      : "text-(--sidebar-icon-color)",
+                                  )
                                   .children(SettingsSectionIcon(h, item.to, 16)),
                                 h.span
                                   .class("min-w-0 flex-1")
@@ -799,7 +877,7 @@ const SettingsViewBase = SettingsDef.make({
                                       .children(m(item.title)),
                                     h.span
                                       .class(
-                                        "block truncate text-[11px] text-sidebar-muted-foreground/75",
+                                        "block truncate text-2xs text-sidebar-muted-foreground/75",
                                       )
                                       .children(sectionLabel(item.to, m)),
                                   ),
@@ -902,6 +980,7 @@ const SettingsViewBase = SettingsDef.make({
             ),
           ),
 
+        activeSection === "projects" ? ProjectsImportRow(h, m, importEnvironmentOf(h.props)) : null,
         h.div
           .class(
             "topbar-scroll-fade min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]",
@@ -1079,6 +1158,7 @@ const SettingsViewDialog = Html.component({
                         .attr("data-slot", "dialog-popup")
                         .attr("data-app-modal", "")
                         .attr("aria-label", m(msg("Settings")))
+                        .onMount(SearchShortcut({}))
                         .class(
                           "relative flex size-full min-h-0 min-w-0 flex-col overflow-hidden bg-background text-foreground outline-none transition-[opacity,scale] duration-150 ease-out data-ending-style:scale-[0.985] data-ending-style:opacity-0 data-starting-style:scale-[0.985] data-starting-style:opacity-0 sm:max-h-[60rem] sm:max-w-[80rem] sm:rounded-2xl sm:border sm:border-border sm:shadow-2xl/40",
                         ),
