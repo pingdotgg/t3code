@@ -8060,7 +8060,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         if (Exit.isFailure(started)) {
           assert.strictEqual(
             makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
-            refusal,
+            "Claude Code refused to start this session.",
           );
         }
         // Held as background work, the refusal would block every later provider switch.
