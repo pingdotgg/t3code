@@ -195,6 +195,28 @@ describe("NewThreadView", () => {
     }),
   );
 
+  it.effect(
+    "a New worktree send with no base branch waits for one instead of running locally",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(NewThreadViewNoDeps, {
+          ...props,
+          projects: [project("app", "/workspace/app")],
+        });
+        s.shared(I18n, { locale: "en" })
+          .shared(SidebarClock, AFTER_RESET)
+          .loaded("catalog", catalog(false))
+          .loaded("config", config({}))
+          .send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }))
+          .send(submitted)
+          .expectNone();
+        assert.strictEqual(
+          s.model.error,
+          "Select a base branch before sending in New worktree mode.",
+        );
+      }),
+  );
+
   it.effect("offers another environment's models from its own config", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(NewThreadViewNoDeps, {

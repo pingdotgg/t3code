@@ -673,6 +673,12 @@ export const NewThreadViewNoDeps = Html.component({
       const previous = $.model.previousWorktree;
       // Several models each need their own checkout of the same base.
       const worktree = ($.model.envMode === "worktree" || extras.length > 0) && branch !== null;
+      // apps/web's missingWorktreeBaseBranch: a chosen New worktree never quietly runs locally.
+      if ($.model.envMode === "worktree" && branch === null && !$.model.scratch) {
+        return $.evolve({
+          error: msg("Select a base branch before sending in New worktree mode."),
+        });
+      }
       const workspace = worktree
         ? { type: "worktree" as const, baseRef: branch }
         : $.model.envMode === "previous" && previous !== null
