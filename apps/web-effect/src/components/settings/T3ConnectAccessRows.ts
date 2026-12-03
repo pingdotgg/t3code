@@ -7,6 +7,7 @@ import {
   type EnvironmentCloudLinkStateResult,
   EnvironmentId,
   formatConnectReachable,
+  ClientServerSettingsPatch,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -37,13 +38,34 @@ import {
   relayDiscoverySubscription,
   relayProviderKind,
 } from "../cloud/t3ConnectCommands.ts";
-import { SaveServerSettings } from "./AgentsProvidersCommands.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
+import * as Effect from "effect/Effect";
 
 // Port of apps/web's CloudLinkRow / ConfiguredCloudLinkRow (settings/SavedEnvironmentRows.tsx):
 // the T3 Connect, Publish agent activity, Hold webhooks and device approval rows of Sharing &
 // access, with sign-in in place of the switches while signed out.
 
 const Change = Schema.Literals(["tunnel", "publish", "webhooks"]);
+
+class SaveServerSettings extends Command.Service<SaveServerSettings>()(
+  "settings/T3ConnectAccessRows/SaveServerSettings",
+  {
+    args: { patch: ClientServerSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveServerSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const T3ConnectAccessRowsMessage = UiSchema.TaggedEnum({
   ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
@@ -258,7 +280,7 @@ export const T3ConnectAccessRows = Html.component({
       ToggledDeviceApproval: ($, { enabled }) =>
         $.run(
           SaveServerSettings.make({ patch: { requireConnectDeviceApproval: enabled } }).pipe(
-            Command.map((error) =>
+            agentsResult((error) =>
               T3ConnectAccessRowsMessage.CompletedSaveDeviceApproval({ error }),
             ),
           ),

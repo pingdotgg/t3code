@@ -21,8 +21,6 @@ import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { isManagedTunnelActive, resolveT3ConnectTurnOn } from "../../cloud/t3ConnectState.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { MintMcpCode } from "./AgentsCommands.ts";
-import { CopyAgentsText } from "./AgentsDevicesCommands.ts";
 import {
   AGENTS_MCP_APPS,
   mcpHandoffAction,
@@ -54,6 +52,8 @@ import {
 } from "../auth/connectGate.ts";
 import { afterFailedCheck, resolveMcpGate, type McpGate } from "../auth/mcpGate.ts";
 import { cloudAuthSubscription, type CloudLinkAccess } from "../cloud/t3ConnectCommands.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsClipboardError } from "../../services/settings/AgentsDevicesApi.ts";
 
 // apps/web's UseInAnotherAppDialog ("Use T3 Code in another app (MCP)"), opened from Sharing &
 // access. Cloud apps need the environment's public T3 Connect address, so a build without T3
@@ -67,6 +67,38 @@ const STEPS = [
 ] as const;
 
 export const UseInAnotherAppDialogEvents = UiSchema.TaggedEnum({ Closed: {} });
+
+class MintMcpCode extends Command.Service<MintMcpCode>()(
+  "settings/IntegrationsSettings/MintMcpCode",
+  {
+    args: { access: AuthMcpClientAccess },
+    success: AgentsMcpCode,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ access }) => api.mintMcpCode(access);
+    }),
+  );
+}
+
+class CopyAgentsText extends Command.Service<CopyAgentsText>()(
+  "settings/IntegrationsSettings/CopyAgentsText",
+  {
+    args: { text: Schema.String, label: Schema.String },
+    success: Schema.Void,
+    error: AgentsClipboardError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ text }) => api.copyText(text);
+    }),
+  );
+}
 
 const UseInAnotherAppMessage = UiSchema.TaggedEnum({
   RequestedClose: {},
@@ -791,9 +823,15 @@ export const UseInAnotherAppDialog = Html.component({
           ? $.model
           : $.evolve({ minting: true, error: null }).run(
               MintMcpCode.make({ access: $.model.access }).pipe(
-                Command.map(({ code, error }) =>
-                  UseInAnotherAppMessage.CompletedMintCode({ code, error }),
-                ),
+                Command.match({
+                  onSuccess: (code) =>
+                    UseInAnotherAppMessage.CompletedMintCode({ code, error: null }),
+                  onFailure: (error) =>
+                    UseInAnotherAppMessage.CompletedMintCode({
+                      code: null,
+                      error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                    }),
+                }),
               ),
             ),
       CompletedMintCode: ($, { code, error }) => {
@@ -813,7 +851,11 @@ export const UseInAnotherAppDialog = Html.component({
       PressedCopy: ($, { text, label }) =>
         $.run(
           CopyAgentsText.make({ text, label }).pipe(
-            Command.map((result) => UseInAnotherAppMessage.CompletedCopy(result)),
+            Command.match({
+              onSuccess: () => UseInAnotherAppMessage.CompletedCopy({ label, error: null }),
+              onFailure: (error) =>
+                UseInAnotherAppMessage.CompletedCopy({ label, error: error.message }),
+            }),
           ),
         ),
       CompletedCopy: ($, { label, error }) =>

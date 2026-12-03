@@ -14,7 +14,7 @@ import { ChevronRight, Ellipsis, Plus, Route, X } from "lucide";
 import type { ConnectionDiagnosisView, EnvironmentEntry } from "../../../services/Environments.ts";
 import { Button, LucideIcon, Menu, NativeSelect, Switch } from "../../../ui/index.ts";
 import { MACHINE_KIND_LABELS, MachineIcon } from "../AgentsMachineIcon.ts";
-import type { SessionGrantsResult } from "./connectionsCommands.ts";
+import type { SessionGrantsResult } from "./connectionsData.ts";
 
 // apps/web/src/components/settings/itemRows.ts.
 export const ITEM_ROW = "first:rounded-t-xl last:rounded-b-xl px-3 py-3 sm:px-4";

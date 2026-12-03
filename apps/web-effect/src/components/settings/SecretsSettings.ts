@@ -12,12 +12,15 @@ import { Icons } from "../Icons.ts";
 import { OnePasswordIconImage } from "./AgentsSourceControlIcons.ts";
 import { redactedPlaceholder } from "./AgentsSourceControlLogic.ts";
 import { ENVIRONMENT_WIDE_NOTE, projectScopeMembers } from "./DataProjectScope.ts";
-import { SaveAgentsSettings } from "./AgentsCommands.ts";
 import type { AgentsEnvironment, AgentsSecretProvider } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Button, Dialog, Input, Label, Settings, Tooltip } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsSettingsPatch, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
+import * as Effect from "effect/Effect";
 
 const Draft = Schema.Struct({
   /** Null while adding; the provider id while editing. */
@@ -27,6 +30,24 @@ const Draft = Schema.Struct({
   attempted: Schema.Boolean,
 });
 type Draft = typeof Draft.Type;
+
+class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
+  "settings/SecretsSettings/SaveAgentsSettings",
+  {
+    args: { patch: AgentsSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.updateSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const SecretsSettingsMessage = UiSchema.TaggedEnum({
   PressedAdd: {},
@@ -103,7 +124,7 @@ function validateDraft(
 
 const save = (patch: Parameters<typeof SaveAgentsSettings.make>[0]["patch"]) =>
   SaveAgentsSettings.make({ patch }).pipe(
-    Command.map((error) => SecretsSettingsMessage.CompletedSaveSettings({ error })),
+    agentsResult((error) => SecretsSettingsMessage.CompletedSaveSettings({ error })),
   );
 
 const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironment, m: M) => {

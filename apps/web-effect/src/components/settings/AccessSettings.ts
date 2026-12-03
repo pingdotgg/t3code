@@ -7,6 +7,7 @@ import {
   EnvironmentMachineKind,
   isEnvironmentMachineKind,
   resolveEnvironmentMachineKind,
+  ClientServerSettingsPatch,
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
@@ -21,17 +22,17 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
-import { AccessAction, CreatePairingLink, RunAccessAction } from "./AgentsCommands.ts";
+import { AccessAction } from "./AgentsCommands.ts";
 import { MACHINE_KIND_LABELS, MachineIcon } from "./AgentsMachineIcon.ts";
-import { CopyAgentsText } from "./AgentsDevicesCommands.ts";
 import {
   AgentsCreatedPairing,
   type AgentsAccess,
   type AgentsClientSession,
   type AgentsConnectDevice,
   type AgentsPairingLink,
+  AgentsEnvironmentTag,
+  AgentsAccessTag,
 } from "../../domain/settings/AgentsModel.ts";
-import { SaveServerSettings } from "./AgentsProvidersCommands.ts";
 import { GetAgentsAccess } from "./AgentsQueries.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";
 import {
@@ -66,6 +67,9 @@ import {
   Switch,
   Tooltip,
 } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsClipboardError } from "../../services/settings/AgentsDevicesApi.ts";
 
 /** What the access page reads from the server config. */
 const AccessEnvironment = Schema.Struct({
@@ -102,6 +106,91 @@ const PairingDraft = Schema.Struct({
   label: Schema.String,
   scopes: Schema.Array(Schema.String),
 });
+
+class RunAccessAction extends Command.Service<RunAccessAction>()(
+  "settings/AccessSettings/RunAccessAction",
+  {
+    args: { action: AccessAction, id: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsAccessTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ action, id }) => {
+        switch (action) {
+          case "revokePairingLink":
+            return api.revokePairingLink(id).pipe(Effect.asVoid);
+          case "revokeClientSession":
+            return api.revokeClientSession(id).pipe(Effect.asVoid);
+          case "revokeOtherClientSessions":
+            return api.revokeOtherClientSessions.pipe(Effect.asVoid);
+          case "revokeConnectDevice":
+            return api.revokeConnectDevice(id).pipe(Effect.asVoid);
+          case "approveConnectDevice":
+            return api.approveConnectDevice(id).pipe(Effect.asVoid);
+        }
+      };
+    }),
+  );
+}
+
+class CreatePairingLink extends Command.Service<CreatePairingLink>()(
+  "settings/AccessSettings/CreatePairingLink",
+  {
+    args: { label: Schema.NullOr(Schema.String), scopes: Schema.Array(Schema.String) },
+    success: AgentsCreatedPairing,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsAccessTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ label, scopes }) =>
+        api.createPairingLink({
+          label,
+          scopes: scopes as Parameters<typeof api.createPairingLink>[0]["scopes"],
+        });
+    }),
+  );
+}
+
+class CopyAgentsText extends Command.Service<CopyAgentsText>()(
+  "settings/AccessSettings/CopyAgentsText",
+  {
+    args: { text: Schema.String, label: Schema.String },
+    success: Schema.Void,
+    error: AgentsClipboardError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ text }) => api.copyText(text);
+    }),
+  );
+}
+
+class SaveServerSettings extends Command.Service<SaveServerSettings>()(
+  "settings/AccessSettings/SaveServerSettings",
+  {
+    args: { patch: ClientServerSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveServerSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const AccessSettingsMessage = UiSchema.TaggedEnum({
   ReceivedEnvironment: { environment: AccessEnvironment },
@@ -1115,7 +1204,7 @@ const AuthorizedClients = (
 
 const accessAction = (action: typeof AccessAction.Type, id: string) =>
   RunAccessAction.make({ action, id }).pipe(
-    Command.map((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
+    agentsResult((error) => AccessSettingsMessage.CompletedAccessAction({ error })),
   );
 
 /** What `revoking` holds while an action runs: its target, or the action when it has none. */
@@ -1258,7 +1347,7 @@ export const AccessSettings = Html.component({
             patch: {
               environmentIcon: kind === (environment.detectedMachine ?? "server") ? null : kind,
             },
-          }).pipe(Command.map((error) => AccessSettingsMessage.CompletedSaveSettings({ error }))),
+          }).pipe(agentsResult((error) => AccessSettingsMessage.CompletedSaveSettings({ error }))),
         );
       },
       ToggledPreviewTunnel: ($, { enabled }) =>
@@ -1267,7 +1356,7 @@ export const AccessSettings = Html.component({
             environment === null ? null : { ...environment, previewTunnel: enabled },
         }).run(
           SaveServerSettings.make({ patch: { enablePreviewTunnel: enabled } }).pipe(
-            Command.map((error) => AccessSettingsMessage.CompletedSaveSettings({ error })),
+            agentsResult((error) => AccessSettingsMessage.CompletedSaveSettings({ error })),
           ),
         ),
       CompletedSaveSettings: ($, { error }) => (error === null ? $.model : $.evolve({ error })),
@@ -1308,9 +1397,15 @@ export const AccessSettings = Html.component({
             label: label.length > 0 ? label : null,
             scopes: draft.scopes,
           }).pipe(
-            Command.map(({ created, error }) =>
-              AccessSettingsMessage.CompletedCreatePairing({ created, error }),
-            ),
+            Command.match({
+              onSuccess: (created) =>
+                AccessSettingsMessage.CompletedCreatePairing({ created, error: null }),
+              onFailure: (error) =>
+                AccessSettingsMessage.CompletedCreatePairing({
+                  created: null,
+                  error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                }),
+            }),
           ),
         );
       },
@@ -1330,7 +1425,11 @@ export const AccessSettings = Html.component({
       PressedCopy: ($, { text, label }) =>
         $.run(
           CopyAgentsText.make({ text, label }).pipe(
-            Command.map((result) => AccessSettingsMessage.CompletedCopy(result)),
+            Command.match({
+              onSuccess: () => AccessSettingsMessage.CompletedCopy({ label, error: null }),
+              onFailure: (error) =>
+                AccessSettingsMessage.CompletedCopy({ label, error: error.message }),
+            }),
           ),
         ),
       CompletedCopy: ($, { label, error }) =>
@@ -1368,7 +1467,7 @@ export const AccessSettings = Html.component({
         return pending.turnOnApproval
           ? busy.run(
               SaveServerSettings.make({ patch: { requireConnectDeviceApproval: true } }).pipe(
-                Command.map((error) => AccessSettingsMessage.CompletedRequireApproval({ error })),
+                agentsResult((error) => AccessSettingsMessage.CompletedRequireApproval({ error })),
               ),
             )
           : busy

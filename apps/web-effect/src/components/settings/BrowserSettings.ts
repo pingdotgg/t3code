@@ -35,7 +35,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 
-import { SaveAgentsSettings } from "./AgentsCommands.ts";
 import { GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsBanner, UnavailableGroup } from "./AgentsSettingsUi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
@@ -58,6 +57,9 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsSettingsPatch, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
 
 const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, Marked>> = {
   duckduckgo: "DuckDuckGo",
@@ -188,6 +190,24 @@ const ScreenRotationIcon = <M>(h: Html.H<M>) =>
     );
 
 type BrowserSettingsMessage = typeof BrowserSettingsMessage.Type;
+class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
+  "settings/BrowserSettings/SaveAgentsSettings",
+  {
+    args: { patch: AgentsSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.updateSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
 const BrowserSettingsMessage = UiSchema.TaggedEnum({
   ToggledAgentBrowserAccess: { enabled: Schema.Boolean },
   CompletedSaveSettings: { error: Schema.NullOr(Schema.String) },
@@ -310,7 +330,7 @@ export const BrowserSettings = Html.component({
       ToggledAgentBrowserAccess: ($, { enabled }) =>
         $.run(
           SaveAgentsSettings.make({ patch: { enableAgentBrowserAccess: enabled } }).pipe(
-            Command.map((error) => BrowserSettingsMessage.CompletedSaveSettings({ error })),
+            agentsResult((error) => BrowserSettingsMessage.CompletedSaveSettings({ error })),
           ),
         ),
       CompletedSaveSettings: ($, { error }) => $.evolve({ error }),

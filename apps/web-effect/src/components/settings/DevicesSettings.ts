@@ -7,7 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { DeviceAction, RunDeviceAction } from "./AgentsCommands.ts";
+import { DeviceAction } from "./AgentsCommands.ts";
 import type { AgentsDeviceState, AgentsToolVersion } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsDevices, GetAgentsEnvironment } from "./AgentsQueries.ts";
 import { AgentsDeviceSources } from "./AgentsDevicesSources.ts";
@@ -15,8 +15,48 @@ import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Button, inlineButtonClass, Popover, Settings, Switch } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsEnvironmentTag, AgentsDevicesTag } from "../../domain/settings/AgentsModel.ts";
+import * as Effect from "effect/Effect";
 
 const ToolKind = Schema.Literals(["hub", "agent"]);
+
+class RunDeviceAction extends Command.Service<RunDeviceAction>()(
+  "settings/DevicesSettings/RunDeviceAction",
+  {
+    args: { action: DeviceAction },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsDevicesTag, AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ action }) => {
+        switch (action) {
+          case "enableHub":
+            return api.configureDevices({ enabled: true }).pipe(Effect.asVoid);
+          case "disableHub":
+            return api
+              .configureDevices({ enabled: false, agentAccessEnabled: false })
+              .pipe(Effect.asVoid);
+          case "enableAgent":
+            return api.configureDevices({ agentAccessEnabled: true }).pipe(Effect.asVoid);
+          case "disableAgent":
+            return api.configureDevices({ agentAccessEnabled: false }).pipe(Effect.asVoid);
+          case "inspect":
+            return api.inspectDeviceTools.pipe(Effect.asVoid);
+          case "updateHub":
+            return api.updateDeviceTool("hub").pipe(Effect.asVoid);
+          case "updateAgent":
+            return api.updateDeviceTool("agent").pipe(Effect.asVoid);
+        }
+      };
+    }),
+  );
+}
 
 const DevicesSettingsMessage = UiSchema.TaggedEnum({
   RequestedOpenToolVersions: { tool: ToolKind },
@@ -211,7 +251,7 @@ export const DevicesSettings = Html.component({
               error: null,
             }).run(
               RunDeviceAction.make({ action }).pipe(
-                Command.map((error) => DevicesSettingsMessage.CompletedDeviceAction({ error })),
+                agentsResult((error) => DevicesSettingsMessage.CompletedDeviceAction({ error })),
               ),
             ),
       CompletedDeviceAction: ($, { error }) => $.evolve({ pending: null, error }),

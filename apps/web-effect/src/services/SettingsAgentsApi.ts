@@ -49,7 +49,7 @@ import {
   AgentsConnectionError,
   agentsConnectionErrorText,
   makeAgentsServerConfig,
-  type AgentsSettingsUnavailableError,
+  AgentsSettingsUnavailableError,
 } from "../domain/settings/AgentsServerConfig.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -124,14 +124,16 @@ export class SettingsAgentsRequestError extends Schema.TaggedError<SettingsAgent
 }
 
 /** Every failure a SettingsAgentsApi operation reports. */
-export type SettingsAgentsError =
-  | SettingsAgentsRequestError
-  | AgentsDevicesApi.AgentsDevicesRequestError
-  | AgentsDevicesApi.AgentsClipboardError
-  | AgentsProvidersApi.AgentsProvidersRequestError
-  | AgentsSourceControlApi.AgentsSourceControlRequestError
-  | AgentsConnectionError
-  | AgentsSettingsUnavailableError;
+export const SettingsAgentsError = Schema.Union([
+  SettingsAgentsRequestError,
+  AgentsDevicesApi.AgentsDevicesRequestError,
+  AgentsDevicesApi.AgentsClipboardError,
+  AgentsProvidersApi.AgentsProvidersRequestError,
+  AgentsSourceControlApi.AgentsSourceControlRequestError,
+  AgentsConnectionError,
+  AgentsSettingsUnavailableError,
+]);
+export type SettingsAgentsError = typeof SettingsAgentsError.Type;
 
 /** The text the Agents pages show for a failure, unchanged from the string errors it replaced. */
 export const settingsAgentsErrorText = (error: SettingsAgentsError): string => {

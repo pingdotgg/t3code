@@ -10,6 +10,8 @@ import {
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import {
+  IssueTrackerBindProjectInput,
+  IssueTrackerConnectInput,
   ProjectId,
   ProviderInstanceId,
   type IssueTrackerConnection,
@@ -43,24 +45,17 @@ import { Check, Copy, ExternalLink, Eye, EyeOff } from "lucide";
 
 import appIconUrl from "../../../../../assets/prod/t3-black-web-apple-touch-180.png";
 import { Icons } from "../Icons.ts";
-import { SaveAgentsSettings } from "./AgentsCommands.ts";
 import {
+  AgentsEnvironmentTag,
+  AgentsSettingsPatch,
   AgentsSourceControlTag,
   type AgentsSourceControlItem,
 } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsEnvironment, GetAgentsSourceControl } from "./AgentsQueries.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
-import {
-  BindIssueTrackerProject,
-  CancelSourceControlSignIn,
-  ConnectIssueTracker,
-  CopySourceControlText,
-  GetIssueTrackers,
-  GetSourceControlSettings,
-  SaveSourceControlSettings,
-  StartSourceControlSignIn,
-  WaitSourceControlSignIn,
-} from "./AgentsSourceControlCommands.ts";
+import { GetIssueTrackers, GetSourceControlSettings } from "./AgentsSourceControlCommands.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import {
   groupHostAccounts,
   hasToken,
@@ -74,10 +69,12 @@ import {
 } from "./AgentsSourceControlLogic.ts";
 import { IssueTrackerIconImage, SourceControlIconImage } from "./AgentsSourceControlIcons.ts";
 import {
+  AgentsIssueTrackersTag,
   AgentsSignInPrompt,
+  AgentsSourceControlPatch,
+  AgentsSourceControlSettingsTag,
   SOURCE_CONTROL_INHERITANCE_KEYS,
   type AgentsModelChoice,
-  type AgentsSourceControlPatch,
   type AgentsSourceControlSettings,
 } from "../../domain/settings/AgentsSourceControlModel.ts";
 import { SettingsSelect } from "./DataSelect.ts";
@@ -100,6 +97,135 @@ const SignIn = Schema.Struct({
 type SignIn = typeof SignIn.Type;
 
 const TokenDraft = Schema.Struct({ host: Schema.String, token: Schema.String });
+
+class SaveSourceControlSettings extends Command.Service<SaveSourceControlSettings>()(
+  "settings/SourceControlSettings/SaveSourceControlSettings",
+  {
+    args: { patch: AgentsSourceControlPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsSourceControlSettingsTag, AgentsSourceControlTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveSourceControlSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class StartSourceControlSignIn extends Command.Service<StartSourceControlSignIn>()(
+  "settings/SourceControlSettings/StartSourceControlSignIn",
+  {
+    args: { provider: Schema.String, host: Schema.String },
+    success: AgentsSignInPrompt,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return (input) => api.startSourceControlSignIn(input);
+    }),
+  );
+}
+
+class WaitSourceControlSignIn extends Command.Service<WaitSourceControlSignIn>()(
+  "settings/SourceControlSettings/WaitSourceControlSignIn",
+  {
+    args: { provider: Schema.String, host: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsSourceControlSettingsTag, AgentsSourceControlTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return (input) => api.waitSourceControlSignIn(input).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class CancelSourceControlSignIn extends Command.Service<CancelSourceControlSignIn>()(
+  "settings/SourceControlSettings/CancelSourceControlSignIn",
+  { args: { provider: Schema.String, host: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return (input) =>
+        api.cancelSourceControlSignIn(input).pipe(Effect.ignore, Effect.as(Component.noop));
+    }),
+  );
+}
+
+class CopySourceControlText extends Command.Service<CopySourceControlText>()(
+  "settings/SourceControlSettings/CopySourceControlText",
+  { args: { text: Schema.String }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ text }) => api.copyText(text).pipe(Effect.ignore, Effect.as(Component.noop));
+    }),
+  );
+}
+
+class ConnectIssueTracker extends Command.Service<ConnectIssueTracker>()(
+  "settings/SourceControlSettings/ConnectIssueTracker",
+  {
+    args: { input: IssueTrackerConnectInput },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsIssueTrackersTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ input }) => api.connectIssueTracker(input).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class BindIssueTrackerProject extends Command.Service<BindIssueTrackerProject>()(
+  "settings/SourceControlSettings/BindIssueTrackerProject",
+  {
+    args: { input: IssueTrackerBindProjectInput },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsIssueTrackersTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ input }) => api.bindIssueTrackerProject(input).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
+  "settings/SourceControlSettings/SaveAgentsSettings",
+  {
+    args: { patch: AgentsSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.updateSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   PressedRescan: {},
@@ -170,7 +296,7 @@ type SourceControlSettingsModel = typeof SourceControlSettingsModel.Type;
 
 const saveSettings = (patch: AgentsSourceControlPatch) =>
   SaveSourceControlSettings.make({ patch }).pipe(
-    Command.map((error) => SourceControlSettingsMessage.CompletedSaveSettings({ error })),
+    agentsResult((error) => SourceControlSettingsMessage.CompletedSaveSettings({ error })),
   );
 
 const trackerKey = (tracker: Pick<IssueTrackerConnection, "tracker" | "accountId">) =>
@@ -1606,7 +1732,7 @@ export const SourceControlSettings = Html.component({
           SaveAgentsSettings.make({
             patch: { offeredSourceControlProviders: { [kind]: offered } },
           }).pipe(
-            Command.map((error) => SourceControlSettingsMessage.CompletedSaveSettings({ error })),
+            agentsResult((error) => SourceControlSettingsMessage.CompletedSaveSettings({ error })),
           ),
         ),
       ToggledDetails: ($, { key }) =>
@@ -1710,9 +1836,16 @@ export const SourceControlSettings = Html.component({
           }),
         }).run(
           StartSourceControlSignIn.make({ provider: kind, host }).pipe(
-            Command.map(({ prompt, error }) =>
-              SourceControlSettingsMessage.CompletedStartSignIn({ kind, prompt, error }),
-            ),
+            Command.match({
+              onSuccess: (prompt) =>
+                SourceControlSettingsMessage.CompletedStartSignIn({ kind, prompt, error: null }),
+              onFailure: (error) =>
+                SourceControlSettingsMessage.CompletedStartSignIn({
+                  kind,
+                  prompt: null,
+                  error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                }),
+            }),
           ),
         ),
       CompletedStartSignIn: ($, { kind, prompt, error }) => {
@@ -1730,7 +1863,7 @@ export const SourceControlSettings = Html.component({
           signIns: (signIns) => ({ ...signIns, [kind]: { ...current, status: "waiting", prompt } }),
         }).run(
           WaitSourceControlSignIn.make({ provider: kind, host: current.host }).pipe(
-            Command.map((waitError) =>
+            agentsResult((waitError) =>
               SourceControlSettingsMessage.CompletedWaitSignIn({ kind, error: waitError }),
             ),
           ),
@@ -1792,7 +1925,7 @@ export const SourceControlSettings = Html.component({
               ? { tracker: tracker.tracker, token, addAccount: true }
               : { tracker: tracker.tracker, accountId: tracker.accountId, token },
           }).pipe(
-            Command.map((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
+            agentsResult((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
           ),
         );
       },
@@ -1806,7 +1939,7 @@ export const SourceControlSettings = Html.component({
           ConnectIssueTracker.make({
             input: { tracker: tracker.tracker, accountId: tracker.accountId, token: null },
           }).pipe(
-            Command.map((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
+            agentsResult((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
           ),
         );
       },
@@ -1825,7 +1958,7 @@ export const SourceControlSettings = Html.component({
           BindIssueTrackerProject.make({
             input: issueTrackerBindInput(projectId, tracker, binding),
           }).pipe(
-            Command.map((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
+            agentsResult((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
           ),
         );
       },

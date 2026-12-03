@@ -15,6 +15,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   resolveEnvironmentMachineKind,
   EnvironmentId,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -48,7 +49,6 @@ import {
 } from "../cloud/cloudConnectionCommands.ts";
 import { RefreshRelayDiscovery } from "../cloud/t3ConnectCommands.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
-import { UnlinkPeer } from "./AgentsCommands.ts";
 import { ConnectionsMap, type PeerLinkSummary } from "./AgentsConnectionsMap.ts";
 import { MachineIcon } from "./AgentsMachineIcon.ts";
 import type { AgentsPeerLink } from "../../domain/settings/AgentsModel.ts";
@@ -56,18 +56,10 @@ import { GetAgentsPeerLinks } from "./AgentsQueries.ts";
 import { AGENTS_ACCESS_LEVELS, accessLevelLabel } from "./AgentsScopes.ts";
 import { AgentsBanner, StatusDot } from "./AgentsSettingsUi.ts";
 import {
-  COMMAND_LAYERS,
-  CopyConnectionText,
-  LoadSessionGrants,
-  RemoveEnvironmentRoute,
   SessionGrantsResult,
-  SetEnvironmentEnabled,
-  SetEnvironmentIcon,
-  SetPullRequestRouting,
-  UpdateLoadBalancing,
   loadBalancingSettings,
   savedMachine,
-} from "./connections/connectionsCommands.ts";
+} from "./connections/connectionsData.ts";
 import {
   ITEM_ROW,
   LoadBalancingSection,
@@ -108,6 +100,10 @@ import {
   Settings,
   Toast,
 } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsPeerLinksTag } from "../../domain/settings/AgentsModel.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 
 const LinkDraft = Schema.Struct({
   url: Schema.String,
@@ -143,6 +139,196 @@ const SavedMachineSchema = Schema.Struct({
 const Fold = Schema.Literals(["load-balancing", "pull-request-sharing"]);
 
 const EnvironmentsView = Schema.Literals(["map", "list"]);
+
+/** Why a connection action failed, as the page's banner shows it. */
+class ConnectionActionError extends Schema.TaggedError<ConnectionActionError>()(
+  "ConnectionActionError",
+  { message: Schema.String },
+) {}
+
+const actionError = (error: { readonly message: string }) =>
+  new ConnectionActionError({ message: error.message });
+
+/** Maps a connection action to the message the page reports it with: null, or why it failed. */
+const actionResult = <M>(toMessage: (error: string | null) => M) =>
+  Command.match({
+    onSuccess: () => toMessage(null),
+    onFailure: (error: ConnectionActionError) => toMessage(error.message),
+  });
+
+class SetEnvironmentEnabled extends Command.Service<SetEnvironmentEnabled>()(
+  "settings/ConnectionsSettings/SetEnvironmentEnabled",
+  {
+    args: { environmentId: EnvironmentId, enabled: Schema.Boolean },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, enabled }) =>
+        environments
+          .setEnabled(environmentId, enabled)
+          .pipe(Effect.asVoid, Effect.mapError(actionError));
+    }),
+  );
+}
+
+/** apps/web's route removal: asks first, with the route and its address as the question. */
+class RemoveEnvironmentRoute extends Command.Service<RemoveEnvironmentRoute>()(
+  "settings/ConnectionsSettings/RemoveEnvironmentRoute",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      routeId: Schema.String,
+      question: Schema.String,
+      confirmLabel: Schema.String,
+    },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, routeId, question, confirmLabel }) =>
+        Confirm.ask({ title: question, confirmLabel, destructive: true }).pipe(
+          Effect.flatMap((confirmed) =>
+            confirmed
+              ? environments
+                  .removeRoute(environmentId, routeId)
+                  .pipe(Effect.asVoid, Effect.mapError(actionError))
+              : Effect.void,
+          ),
+        );
+    }),
+  );
+}
+
+class ClipboardError extends Schema.TaggedError<ClipboardError>()("ClipboardError", {
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return "Could not copy to the clipboard.";
+  }
+}
+
+class CopyConnectionText extends Command.Service<CopyConnectionText>()(
+  "settings/ConnectionsSettings/CopyConnectionText",
+  { args: { text: Schema.String }, success: Schema.Void, error: ConnectionActionError },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ text }) =>
+      Effect.tryPromise({
+        try: () => navigator.clipboard.writeText(text),
+        catch: (cause) => new ClipboardError({ cause }),
+      }).pipe(Effect.mapError(actionError)),
+    ),
+  );
+}
+
+class LoadSessionGrants extends Command.Service<LoadSessionGrants>()(
+  "settings/ConnectionsSettings/LoadSessionGrants",
+  { args: { environmentId: EnvironmentId }, success: SessionGrantsResult },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId }) =>
+        environments.sessionGrants(environmentId).pipe(
+          Effect.map((grants) => ({ ...grants, failed: false })),
+          Effect.orElseSucceed(() => ({ authenticated: false, scopes: [], failed: true })),
+        );
+    }),
+  );
+}
+
+/** apps/web's EnvironmentIconMenu: `null` returns the icon to the detected machine kind. */
+class SetEnvironmentIcon extends Command.Service<SetEnvironmentIcon>()(
+  "settings/ConnectionsSettings/SetEnvironmentIcon",
+  {
+    args: { environmentId: EnvironmentId, icon: Schema.NullOr(EnvironmentMachineKind) },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, icon }) =>
+        environments.rpc(environmentId).client.pipe(
+          Effect.flatMap((client) =>
+            client[WS_METHODS.serverUpdateSettings]({ patch: { environmentIcon: icon } }),
+          ),
+          Effect.asVoid,
+          Effect.mapError(
+            (error) =>
+              new ConnectionActionError({
+                message: error instanceof Error ? error.message : String(error),
+              }),
+          ),
+        );
+    }),
+  );
+}
+
+class SetPullRequestRouting extends Command.Service<SetPullRequestRouting>()(
+  "settings/ConnectionsSettings/SetPullRequestRouting",
+  {
+    args: { environmentId: EnvironmentId, permission: PullRequestRoutingPermission },
+    success: Schema.Void,
+    error: ConnectionActionError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const environments = yield* Environments.Environments;
+      return ({ environmentId, permission }) =>
+        environments
+          .setPullRequestRouting(environmentId, permission)
+          .pipe(Effect.asVoid, Effect.mapError(actionError));
+    }),
+  );
+}
+
+class UpdateLoadBalancing extends Command.Service<UpdateLoadBalancing>()(
+  "settings/ConnectionsSettings/UpdateLoadBalancing",
+  {
+    args: {
+      enabled: Schema.optional(Schema.Boolean),
+      weights: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+    },
+    success: Component.Noop,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ enabled, weights }) =>
+        api
+          .updateClientSettings({
+            ...(enabled === undefined ? {} : { loadBalancingEnabled: enabled }),
+            ...(weights === undefined ? {} : { loadBalancingWeights: weights }),
+          })
+          .pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+class UnlinkPeer extends Command.Service<UnlinkPeer>()("settings/ConnectionsSettings/UnlinkPeer", {
+  args: { environmentId: EnvironmentId },
+  success: Schema.Void,
+  error: SettingsAgentsApi.SettingsAgentsError,
+  invalidates: () => [AgentsPeerLinksTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ environmentId }) => api.unlinkPeer(environmentId).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const ConnectionsSettingsMessage = UiSchema.TaggedEnum({
   ChangedEnvironments: { environments: Schema.Array(Environments.EnvironmentEntry) },
@@ -1497,7 +1683,7 @@ export const ConnectionsSettings = Html.component({
             const m = messagesFor($.reads.i18n.locale);
             return closed.run(
               CopyConnectionText.make({ text: url }).pipe(
-                Command.map((error) =>
+                actionResult((error) =>
                   ConnectionsSettingsMessage.CompletedCopy({
                     error,
                     title: m(msg("MCP URL copied")),
@@ -1554,7 +1740,7 @@ export const ConnectionsSettings = Html.component({
           ? $.model
           : $.evolve({ busy: environmentId }).run(
               SetEnvironmentEnabled.make({ environmentId, enabled }).pipe(
-                Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error })),
+                actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error })),
               ),
             ),
       CompletedAction: ($, { error }) => $.evolve({ busy: null, error }),
@@ -1563,7 +1749,7 @@ export const ConnectionsSettings = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         return $.run(
           CopyConnectionText.make({ text }).pipe(
-            Command.map((error) =>
+            actionResult((error) =>
               ConnectionsSettingsMessage.CompletedCopy({
                 error,
                 title: m(msg("Diagnostics copied")),
@@ -1591,7 +1777,7 @@ export const ConnectionsSettings = Html.component({
             routeId,
             question,
             confirmLabel: m(msg("Remove")),
-          }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
+          }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
         );
       },
       RequestedIconMenu: ($, { environmentId }) => $.evolve({ iconMenu: environmentId }),
@@ -1612,7 +1798,7 @@ export const ConnectionsSettings = Html.component({
           SetEnvironmentIcon.make({
             environmentId,
             icon: value === (machine.detected ?? "server") ? null : value,
-          }).pipe(Command.map((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
+          }).pipe(actionResult((error) => ConnectionsSettingsMessage.CompletedAction({ error }))),
         );
       },
       Ticked: ($, { now }) => $.evolve({ now }),
@@ -1631,7 +1817,7 @@ export const ConnectionsSettings = Html.component({
       PickedPullRequestRouting: ($, { environmentId, permission }) =>
         $.evolve({ savingRouting: true }).run(
           SetPullRequestRouting.make({ environmentId, permission }).pipe(
-            Command.map((error) =>
+            actionResult((error) =>
               ConnectionsSettingsMessage.CompletedPullRequestRouting({ error }),
             ),
           ),
@@ -1805,7 +1991,7 @@ export const ConnectionsSettings = Html.component({
           ? $.model
           : $.evolve({ forgetting: environmentId }).run(
               UnlinkPeer.make({ environmentId }).pipe(
-                Command.map((error) => ConnectionsSettingsMessage.CompletedForget({ error })),
+                agentsResult((error) => ConnectionsSettingsMessage.CompletedForget({ error })),
               ),
             ),
       CompletedForget: ($, { error }) => $.evolve({ forgetting: null, error }),
@@ -2202,6 +2388,12 @@ export const ConnectionsSettings = Html.component({
       ConnectRelayEnvironment.layer,
       RefreshRelayDiscovery.layer,
       RetrySavedEnvironment.layer,
-      ...COMMAND_LAYERS,
+      CopyConnectionText.layer,
+      SetEnvironmentEnabled.layer,
+      RemoveEnvironmentRoute.layer,
+      LoadSessionGrants.layer,
+      SetEnvironmentIcon.layer,
+      SetPullRequestRouting.layer,
+      UpdateLoadBalancing.layer,
     ]),
   );
