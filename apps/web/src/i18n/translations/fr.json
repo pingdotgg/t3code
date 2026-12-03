@@ -22345,5 +22345,9 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "83f98e70e00daf30": "Désarchivez pour envoyer des messages",
+  "33bc3084925c97a8": "Désarchiver le fil",
+  "f57123e2731cfb3e": ["Archivé ", ["time"]],
+  "9045df74197b20c5": "Désarchivage..."
 }

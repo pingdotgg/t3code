@@ -103,6 +103,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     if (
       !localApi ||
       !activeThread ||
+      activeThread.archivedAt != null ||
       isRevertingCheckpoint ||
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
     )

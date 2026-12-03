@@ -23844,5 +23844,9 @@
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
   "cf13d3cec58613fb": "Brak projektu",
-  "dbdefddd97dbdbac": "Przenieś wątek"
+  "dbdefddd97dbdbac": "Przenieś wątek",
+  "83f98e70e00daf30": "Przywróć z archiwum, aby wysyłać wiadomości",
+  "33bc3084925c97a8": "Przywróć wątek z archiwum",
+  "f57123e2731cfb3e": ["Zarchiwizowano ", ["time"]],
+  "9045df74197b20c5": "Przywracanie z archiwum..."
 }

@@ -28,13 +28,8 @@ import {
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import {
-  readProjects,
-  readThreadShell,
-  readThreadShells,
-  useProjects,
-  useQuietThreadShell,
-} from "../state/entities";
+import { readProjects, readThreadShell, readThreadShells, useProjects } from "../state/entities";
+import { readResolvedThreadShell, useResolvedThreadShell } from "./useResolvedThreadShell";
 import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
@@ -140,7 +135,9 @@ export function createNewThreadHandler(router: AnyRouter) {
     };
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
-      currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
+      currentRouteTarget?.kind === "server"
+        ? readResolvedThreadShell(currentRouteTarget.threadRef)
+        : null;
     const carrySourceDraft =
       currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
     const carrySourceComposer = currentRouteTarget
@@ -476,7 +473,6 @@ export function useHandleNewThread() {
   const routeTarget = useThreadRouteTarget();
   const routeThreadRef = routeTarget?.kind === "server" ? routeTarget.threadRef : null;
   const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
-  const activeThread = useQuietThreadShell(routeThreadRef);
   const getDraftThread = useComposerDraftStore((store) => store.getDraftThread);
   const activeDraftThread = useComposerDraftStore(() =>
     routeTarget
@@ -485,6 +481,7 @@ export function useHandleNewThread() {
         : useComposerDraftStore.getState().getDraftSession(routeTarget.draftId)
       : null,
   );
+  const activeThread = useResolvedThreadShell(routeThreadRef);
   const projects = useProjects();
   const handleNewThread = useNewThreadHandler();
   const groupingSettings = useClientSettings(selectProjectGroupingSettings);

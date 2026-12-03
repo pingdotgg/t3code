@@ -4,10 +4,6 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { msg, plural, part } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { type OrchestrationV2ProviderTurn, type RunAttemptId } from "@t3tools/contracts";
-import {
-  deriveLatestThreadRun,
-  deriveThreadRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
 import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -20,7 +16,7 @@ import type { SetStateAction } from "react";
 import { applyClaudePromptEffortPrefix, resolvePromptInjectedEffort } from "@t3tools/shared/model";
 import { getProviderModelCapabilities } from "../providerModels";
 import { sanitizeThreadErrorMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import type { EnvironmentThread, ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -110,7 +106,6 @@ import {
   type ProviderInstanceEntry,
 } from "../providerInstances";
 
-type ThreadProjection = EnvironmentThread["projection"];
 type ThreadStructureRow = ThreadStructure["visibleTurnItems"][number];
 
 export const LAST_INVOKED_SCRIPT_BY_PROJECT_KEY = "t3code:last-invoked-script-by-project";
@@ -1603,59 +1598,6 @@ export function deriveComposerSendTitle(
     { text, attachments: snapshot.attachments, fallbackLabels },
     resolve,
   );
-}
-
-/**
- * A thread shell built from its loaded detail, for direct links that hydrate the detail first.
- * `updatedAt` and `lastVisitedAt` are passed live: the thread structure leaves them out.
- */
-export function presentThreadShellFromProjection(
-  environmentId: EnvironmentId,
-  threadId: ThreadId,
-  projection: ThreadStructure,
-  live: {
-    readonly updatedAt: ThreadProjection["updatedAt"];
-    readonly lastVisitedAt: ThreadProjection["thread"]["lastVisitedAt"];
-  },
-) {
-  const { updatedAt, lastVisitedAt } = live;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadRuntime({ ...projection, updatedAt });
-  const pendingRuntimeRequest =
-    projection.runtimeRequests.findLast((request) => request.status === "pending") ?? null;
-  // Direct links can hydrate detail before the thread enters the shell index.
-  return {
-    ...presentThreadShell(environmentId, {
-      ...projection.thread,
-      lastVisitedAt,
-      latestRunId: latestRun?.runId ?? null,
-      activeRunId: runtime?.activeRunId ?? null,
-      status: runtime?.status ?? "idle",
-      pendingRuntimeRequest,
-      latestVisibleMessage: null,
-      latestUserMessageAt:
-        projection.messages.findLast((message) => message.role === "user")?.updatedAt ?? null,
-      hasActionableProposedPlan: projection.plans.some(
-        (plan) => plan.kind === "proposed_plan" && plan.status === "active",
-      ),
-      providerInstanceHistory: [
-        ...new Set(
-          projection.providerThreads
-            .filter((thread) => thread.appThreadId === threadId && thread.ownerNodeId === null)
-            .map((thread) => thread.providerInstanceId),
-        ),
-      ],
-      goal:
-        projection.providerThreads.find(
-          (thread) => thread.id === projection.thread.activeProviderThreadId,
-        )?.goal ?? null,
-      itemCount: projection.turnItems.length,
-      visibleItemCount: projection.visibleTurnItems.length,
-      updatedAt,
-    }),
-    latestRun,
-    runtime,
-  };
 }
 
 // Excludes `waiting`: that is post-terminal checkpoint drain, so its agent turn is over.

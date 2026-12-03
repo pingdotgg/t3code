@@ -22100,5 +22100,9 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "83f98e70e00daf30": "Avarkivera för att skicka meddelanden",
+  "33bc3084925c97a8": "Avarkivera tråd",
+  "f57123e2731cfb3e": ["Arkiverad ", ["time"]],
+  "9045df74197b20c5": "Avarkiverar..."
 }

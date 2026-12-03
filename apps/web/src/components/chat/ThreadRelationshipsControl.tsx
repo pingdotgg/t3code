@@ -30,6 +30,7 @@ import {
   resolveLatestMergeBackRun,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  AuthOrchestrationOperateScope,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
   NodeId,
@@ -63,6 +64,7 @@ import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { useEnvironmentScopeDenied } from "../../state/session";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useLinkedThreadOpener } from "../../state/linkedThreadView";
@@ -576,6 +578,10 @@ export function ThreadRelationshipsPanel(props: {
   const navigate = useNavigate();
   const trigger = useSideThreadTrigger();
   const mergeBack = useAtomCommand(threadEnvironment.mergeBack);
+  const canMergeBack = !useEnvironmentScopeDenied(
+    props.environmentId,
+    AuthOrchestrationOperateScope,
+  );
   const stopSession = useAtomCommand(threadEnvironment.stopSession);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow);
@@ -662,7 +668,13 @@ export function ThreadRelationshipsPanel(props: {
         ? row
         : { ...row, edge: { ...row.edge, status: workflowGroup.workflow.status } };
     });
-  const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
+  const mergeTargetThread =
+    mergeTargetThreadId === null ? undefined : graph.nodes.get(mergeTargetThreadId)?.thread;
+  const canMerge =
+    canMergeBack &&
+    mergeTargetThreadId !== null &&
+    latestMergeBackRun !== null &&
+    mergeTargetThread?.archivedAt == null;
   const unlistedThreadIds = relationshipRows
     .filter(
       ({ threadId, edge }) =>
@@ -688,7 +700,10 @@ export function ThreadRelationshipsPanel(props: {
       threadTitles.isPending ||
       Object.hasOwn(resolvedThreadTitles, threadId),
   );
-  const canDetach = projection ? canDetachThreadProviderSession(projection) : false;
+  const canDetach =
+    currentThread?.archivedAt == null && projection
+      ? canDetachThreadProviderSession(projection)
+      : false;
 
   const {
     related = [],
@@ -808,7 +823,8 @@ export function ThreadRelationshipsPanel(props: {
   };
 
   const merge = async () => {
-    if (!latestMergeBackRun || mergeTargetThreadId === null || busyAction !== null) return;
+    if (!canMerge || !latestMergeBackRun || mergeTargetThreadId === null || busyAction !== null)
+      return;
     if (mergeErrorToastId.current !== null) {
       toastManager.close(mergeErrorToastId.current);
       mergeErrorToastId.current = null;

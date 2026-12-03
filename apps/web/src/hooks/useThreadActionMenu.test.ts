@@ -4,10 +4,12 @@ import {
   ThreadId,
   type ContextMenuItem,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { ThreadActionMenuId } from "../components/threadActionMenu.logic";
+import { makeThreadProjectionFixture } from "../test-fixtures";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -21,6 +23,12 @@ const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
+  shellMissing: false,
+  detailSnapshot: null as {
+    readonly projection: ReturnType<typeof makeThreadProjectionFixture>;
+    readonly updatedAt: DateTime.Utc;
+    readonly lastVisitedAt: DateTime.Utc | null;
+  } | null,
   completed: deferred<void>(),
   show: vi.fn<
     (
@@ -36,6 +44,11 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../components/CustomSnoozeDialog", () => ({ requestCustomSnooze: vi.fn() }));
+vi.mock("../composerDraftStore", () => ({ useComposerDraftStore: () => false }));
+vi.mock("../lib/archivedThreadsState", () => ({
+  readOffShellThreadAllowed: () => true,
+  useOffShellThreadAllowed: () => true,
+}));
 vi.mock("react", () => ({
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
@@ -51,17 +64,21 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
-  readThreadShell: () => ({
-    id: "thread",
-    environmentId: "secondary",
-    projectId: "project",
-    title: "Thread",
-    branch: "main",
-    worktreePath: null,
-    lineage: { relationshipToParent: null },
-    runtime: null,
-    latestRun: state.latestRun,
-  }),
+  readThreadDetailSnapshot: () => state.detailSnapshot,
+  readThreadShell: () =>
+    state.shellMissing
+      ? null
+      : {
+          id: "thread",
+          environmentId: "secondary",
+          projectId: "project",
+          title: "Thread",
+          branch: "main",
+          worktreePath: null,
+          lineage: { relationshipToParent: null },
+          runtime: null,
+          latestRun: state.latestRun,
+        },
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
 vi.mock("../state/threadWorkspace", () => ({
@@ -142,6 +159,7 @@ vi.mock("./useThreadActions", () => ({
         "pinThread",
         "confirmAndUnpinThread",
         "archiveThread",
+        "unarchiveThread",
         "deleteThread",
       ].map((action) => [
         action,
@@ -173,6 +191,8 @@ beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
+  state.shellMissing = false;
+  state.detailSnapshot = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -223,5 +243,26 @@ describe("thread menu mark unread", () => {
     createMenu().openMenu(position);
     const items = state.show.mock.calls[0]![0];
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
+  });
+});
+
+describe("archived thread menu", () => {
+  it("falls back to loaded thread detail and runs unarchive", async () => {
+    state.granted.add("secondary");
+    state.shellMissing = true;
+    const archivedAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+    const base = makeThreadProjectionFixture();
+    state.detailSnapshot = {
+      projection: { ...base, thread: { ...base.thread, archivedAt } },
+      updatedAt: archivedAt,
+      lastVisitedAt: null,
+    };
+    state.show.mockResolvedValue("unarchive");
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    const items = state.show.mock.calls[0]![0];
+    expect(items.some((item) => item.id === "unarchive")).toBe(true);
+    expect(items.some((item) => item.id === "archive")).toBe(false);
+    expect(state.effects).toEqual(["unarchiveThread"]);
   });
 });

@@ -111,6 +111,10 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
+  options?: {
+    readonly hiddenThreadTags?: ReadonlyArray<string>;
+    readonly shellThreadFamilies?: boolean;
+  },
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
@@ -130,9 +134,15 @@ const makeServerConfig = (
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
     },
-    settings: {},
+    settings:
+      options?.hiddenThreadTags !== undefined
+        ? { hideTaggedThreads: true, hiddenThreadTags: [...options.hiddenThreadTags] }
+        : {},
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
+    ...(options?.shellThreadFamilies === undefined
+      ? {}
+      : { shellThreadFamilies: options.shellThreadFamilies }),
     shellResumeCompletionMarker: true,
   }),
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
@@ -182,6 +192,25 @@ function userItem(threadId: ThreadId, runId: RunId, id: string, ordinal: number,
     inputIntent: "turn_start",
     createdBy: "user",
     creationSource: "web",
+  } satisfies OrchestrationV2TurnItem;
+}
+
+export function threadCreatedItem(
+  threadId: ThreadId,
+  runId: RunId,
+  id: string,
+  ordinal: number,
+  targetThreadId: ThreadId,
+  title: string,
+) {
+  return {
+    ...base(threadId, runId, id, ordinal),
+    type: "thread_created",
+    targetThreadId,
+    targetRunId: null,
+    targetProviderInstanceId: MODEL.instanceId,
+    targetModel: MODEL.model,
+    title,
   } satisfies OrchestrationV2TurnItem;
 }
 
@@ -236,6 +265,9 @@ export interface FakeThread {
   readonly providerSubagentOf?: ThreadId;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
+  /** Makes this an archived thread omitted from both the active shell and family reads. */
+  readonly archived?: true;
+  readonly tags?: ReadonlyArray<string>;
   readonly id: ThreadId;
   readonly title: string;
   /** Defaults to GPT-5.4 on Codex. */
@@ -335,6 +367,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
+    ...(thread.tags === undefined ? {} : { tags: [...thread.tags] }),
     lineage: {
       rootThreadId: parentOf(thread) ?? thread.id,
       parentThreadId: parentOf(thread) ?? null,
@@ -356,7 +389,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     visibleItemCount: thread.items.length,
     createdAt: AT,
     updatedAt: AT,
-    archivedAt: null,
+    archivedAt: thread.archived ? AT : null,
     settledOverride: thread.olderSettled ? "settled" : null,
     settledAt: thread.olderSettled ? AT : null,
     lastVisitedAt: AT,
@@ -387,13 +420,14 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       branch: shell.branch,
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
+      ...(thread.tags === undefined ? {} : { tags: [...thread.tags] }),
       lineage: shell.lineage,
       forkedFrom: null,
       createdBy: shell.createdBy,
       creationSource: shell.creationSource,
       createdAt: AT,
       updatedAt: AT,
-      archivedAt: null,
+      archivedAt: thread.archived ? AT : null,
       settledOverride: shell.settledOverride,
       settledAt: shell.settledAt,
       lastVisitedAt: AT,
@@ -438,6 +472,34 @@ let pendingDispatches: Array<{
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
+type ServerConfigSnapshotEvent = {
+  readonly version: 1;
+  readonly type: "snapshot";
+  readonly config: ServerConfig;
+};
+const serverConfigSubscribers = new Set<Queue.Queue<ServerConfigSnapshotEvent>>();
+
+const pushServerConfigSnapshot = () => {
+  const snapshot: ServerConfigSnapshotEvent = {
+    version: 1,
+    type: "snapshot",
+    config: serverConfig(),
+  };
+  for (const queue of serverConfigSubscribers) {
+    Effect.runSync(Queue.offer(queue, snapshot));
+  }
+};
+
+const subscribeServerConfigStream = () =>
+  subscribe<ServerConfigSnapshotEvent>(
+    [{ version: 1, type: "snapshot", config: serverConfig() }],
+    (queue) => {
+      serverConfigSubscribers.add(queue);
+      return () => {
+        serverConfigSubscribers.delete(queue);
+      };
+    },
+  );
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
   Stream.unwrap(
@@ -459,6 +521,62 @@ const handlers: Record<string, (input: never) => unknown> = {
     Effect.suspend(() => {
       dispatched.push(command);
       if (acceptCommands && !holdCommand(command)) {
+        if (command.type === "thread.unarchive") {
+          const target = threads.find((thread) => thread.id === command.threadId);
+          if (!target) return Effect.succeed({ sequence: sequence + 1 });
+          const { archived: _archived, ...rest } = target;
+          const unarchived: FakeThread = rest;
+          threads = threads.map((thread) => (thread.id === target.id ? unarchived : thread));
+          sequence += 1;
+          const nextSequence = sequence;
+          const subscriber = threadSubscribers.get(target.id);
+          return Effect.all([
+            shellSubscriber
+              ? Queue.offer(shellSubscriber, {
+                  kind: "thread.updated",
+                  sequence: nextSequence,
+                  location: "active",
+                  thread: shellOf(unarchived),
+                })
+              : Effect.void,
+            subscriber
+              ? Queue.offer(subscriber, {
+                  kind: "event",
+                  sequence: nextSequence,
+                  event: {
+                    id: EventId.make(`event-${nextSequence}`),
+                    threadId: target.id,
+                    occurredAt: AT,
+                    type: "thread.unarchived",
+                    payload: projectionOf(unarchived).thread,
+                  },
+                })
+              : Effect.void,
+          ]).pipe(Effect.as({ sequence: nextSequence }));
+        }
+        if (command.type === "thread.delete") {
+          const target = threads.find((thread) => thread.id === command.threadId);
+          if (!target) return Effect.succeed({ sequence: sequence + 1 });
+          threads = threads.filter((thread) => thread.id !== target.id);
+          sequence += 1;
+          const nextSequence = sequence;
+          const subscriber = threadSubscribers.get(target.id);
+          return (
+            subscriber
+              ? Queue.offer(subscriber, {
+                  kind: "event",
+                  sequence: nextSequence,
+                  event: {
+                    id: EventId.make(`event-${nextSequence}`),
+                    threadId: target.id,
+                    occurredAt: AT,
+                    type: "thread.deleted",
+                    payload: { ...projectionOf(target).thread, deletedAt: AT },
+                  },
+                })
+              : Effect.void
+          ).pipe(Effect.as({ sequence: nextSequence }));
+        }
         if (command.type !== "thread.fork" || !command.sideChat || shellSubscriber === null)
           return Effect.succeed({ sequence: sequence + 1 });
         const fork: FakeThread = {
@@ -504,7 +622,9 @@ const handlers: Record<string, (input: never) => unknown> = {
             schemaVersion: 1,
             snapshotSequence: sequence,
             projects,
-            threads: threads.filter((thread) => !thread.olderSettled).map(shellOf),
+            threads: threads
+              .filter((thread) => !thread.olderSettled && !thread.archived)
+              .map(shellOf),
             archivedThreads: [],
           },
         },
@@ -535,13 +655,22 @@ const handlers: Record<string, (input: never) => unknown> = {
       },
     );
   },
+  [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: () =>
+    Effect.succeed({
+      schemaVersion: 1,
+      snapshotSequence: sequence,
+      projects,
+      threads: threads.filter((thread) => thread.archived).map(shellOf),
+    }),
   [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input: { readonly threadId: ThreadId }) => {
     const rootOf = (thread: FakeThread) => parentOf(thread) ?? thread.id;
     const requested = threads.find((candidate) => candidate.id === input.threadId);
     return Effect.succeed({
       snapshotSequence: sequence,
       threads: requested
-        ? threads.filter((thread) => rootOf(thread) === rootOf(requested)).map(shellOf)
+        ? threads
+            .filter((thread) => !thread.archived && rootOf(thread) === rootOf(requested))
+            .map(shellOf)
         : [],
     });
   },
@@ -552,8 +681,7 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.subscribeServerConfig]: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  [WS_METHODS.subscribeServerConfig]: subscribeServerConfigStream,
 };
 
 // Unanswered calls stay pending, like a server that has not replied yet.
@@ -569,8 +697,7 @@ const client = new Proxy(handlers, {
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
   initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: () =>
-    subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
+  subscribeServerConfig: subscribeServerConfigStream,
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
@@ -624,6 +751,8 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly hiddenThreadTags?: ReadonlyArray<string>;
+    readonly shellThreadFamilies?: boolean;
   },
 ): Disposable {
   threads = fixtures;
@@ -631,6 +760,14 @@ export function installFakeEnvironment(
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
+      {
+        ...(options?.hiddenThreadTags === undefined
+          ? {}
+          : { hiddenThreadTags: options.hiddenThreadTags }),
+        ...(options?.shellThreadFamilies === undefined
+          ? {}
+          : { shellThreadFamilies: options.shellThreadFamilies }),
+      },
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
   };
@@ -663,11 +800,13 @@ export function installFakeEnvironment(
     return realFetch(input, init);
   };
   releaseFirstDiscovery();
+  pushServerConfigSnapshot();
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
       baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+      pushServerConfigSnapshot();
       dispatched = [];
       acceptCommands = false;
       projects = [project];
@@ -676,6 +815,19 @@ export function installFakeEnvironment(
       pendingAssetUrls = [];
     },
   };
+}
+
+/** Updates the active hidden-thread tag filter on the fake server config stream. */
+export function setFakeHiddenThreadTags(hiddenThreadTags: ReadonlyArray<string> | null): void {
+  baseServerConfig = {
+    ...baseServerConfig,
+    settings: {
+      ...baseServerConfig.settings,
+      hideTaggedThreads: hiddenThreadTags !== null,
+      hiddenThreadTags: hiddenThreadTags ? [...hiddenThreadTags] : [],
+    },
+  };
+  pushServerConfigSnapshot();
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
@@ -743,4 +895,15 @@ export async function emitThreadEvent(
       event: { ...event, id: EventId.make(`event-${sequence}`), threadId, occurredAt: AT },
     } as OrchestrationV2ThreadStreamItem),
   );
+}
+
+/** Delivers a remote `thread.deleted` event to an open thread's detail subscription. */
+export async function emitFakeThreadDeleted(threadId: ThreadId): Promise<void> {
+  const target = threads.find((thread) => thread.id === threadId);
+  if (!target) throw new Error(`Unknown thread ${threadId}`);
+  threads = threads.filter((thread) => thread.id !== threadId);
+  await emitThreadEvent(threadId, {
+    type: "thread.deleted",
+    payload: { ...projectionOf(target).thread, deletedAt: AT },
+  });
 }

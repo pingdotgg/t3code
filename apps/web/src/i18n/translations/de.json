@@ -22304,5 +22304,9 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "83f98e70e00daf30": "Aus dem Archiv holen, um Nachrichten zu senden",
+  "33bc3084925c97a8": "Thread aus dem Archiv holen",
+  "f57123e2731cfb3e": ["Archiviert ", ["time"]],
+  "9045df74197b20c5": "Wird aus dem Archiv geholt..."
 }

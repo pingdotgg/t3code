@@ -12,6 +12,7 @@ import type {
 } from "@t3tools/client-runtime/state/shell";
 import {
   EMPTY_THREAD_HISTORY_META,
+  type EnvironmentThreadState,
   type EnvironmentThreadStatus,
   type ThreadHistoryMeta,
 } from "@t3tools/client-runtime/state/threads";
@@ -23,6 +24,7 @@ import {
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  OrchestrationV2AppThread,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
@@ -31,7 +33,8 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
 import { environmentPresentations } from "./presentation";
@@ -40,7 +43,11 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  environmentThreadStateAtom,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { m } from "../i18n/messages";
 
@@ -358,6 +365,18 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | 
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
+export function readThreadDetailSnapshot(ref: ScopedThreadRef) {
+  const projection = appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(ref))?.projection;
+  const updatedAt = appAtomRegistry.get(environmentThreadDetails.updatedAtAtom(ref));
+  if (projection == null || updatedAt === null) return null;
+  return {
+    projection,
+    status: appAtomRegistry.get(environmentThreadDetails.statusAtom(ref)),
+    updatedAt,
+    lastVisitedAt: appAtomRegistry.get(environmentThreadDetails.lastVisitedAtAtom(ref)),
+  };
+}
+
 export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
   return waitForAtomValue({
     registry: appAtomRegistry,
@@ -365,6 +384,66 @@ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Pro
     predicate: (thread) => thread !== null,
     timeoutMs,
   });
+}
+
+export type ThreadDetailAvailability =
+  | { readonly status: "available"; readonly thread: OrchestrationV2AppThread | null }
+  | { readonly status: "missing" }
+  | { readonly status: "unknown" };
+
+/**
+ * Waits for an unlisted thread to confirm availability or deletion via either the active shell
+ * or its detail stream. Keeps waiting through initial 404 (`status: "deleted"`) so a
+ * just-launched child can still arrive via shell or retry, and treats persistent 404 at timeout
+ * as `"missing"`.
+ */
+export async function waitForThreadDetailAvailability(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+): Promise<ThreadDetailAvailability> {
+  const shellAtom = environmentThreadShells.threadShellAtom(ref);
+  const detailAtom = environmentThreadStateAtom(ref.environmentId, ref.threadId);
+  const combinedAtom = Atom.make((get) => ({
+    shell: get(shellAtom),
+    detail: get(detailAtom),
+  })).pipe(Atom.setIdleTTL(0));
+  let outcome: ThreadDetailAvailability | null = null;
+  const last: { status: EnvironmentThreadState["status"] } = { status: "empty" };
+  const classify = (value: {
+    readonly shell: EnvironmentThreadShell | null;
+    readonly detail: AsyncResult.AsyncResult<EnvironmentThreadState, unknown>;
+  }): ThreadDetailAvailability | null => {
+    if (value.shell !== null) {
+      return value.shell.deletedAt != null
+        ? { status: "missing" }
+        : { status: "available", thread: null };
+    }
+    const state = AsyncResult.getOrElse(value.detail, () => null);
+    if (state === null) return null;
+    last.status = state.status;
+    if (state.status === "deleted") return null;
+    const projection = Option.getOrNull(state.data);
+    if (projection !== null) {
+      if (projection.thread.deletedAt !== null) return { status: "missing" };
+      if (state.status === "live" || state.status === "cached") {
+        return { status: "available", thread: projection.thread };
+      }
+      return null;
+    }
+    if (Option.isSome(state.error)) return { status: "unknown" };
+    return null;
+  };
+  await waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: combinedAtom,
+    predicate: (value) => {
+      const next = classify(value);
+      if (next !== null) outcome = next;
+      return next !== null;
+    },
+    timeoutMs,
+  });
+  return outcome ?? (last.status === "deleted" ? { status: "missing" } : { status: "unknown" });
 }
 
 /** Waits for removal from the live store; delete replies arrive before the shell stream. */

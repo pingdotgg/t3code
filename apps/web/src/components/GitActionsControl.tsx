@@ -2106,6 +2106,7 @@ export default function ThreadGitActionsControl({
     if (activeServerThread) {
       if (
         !readEnvironmentScope(activeThreadRef.environmentId, AuthOrchestrationOperateScope) ||
+        activeServerThread.archivedAt != null ||
         activeServerThread.branch === branch
       ) {
         return;
@@ -2189,6 +2190,7 @@ export default function ThreadGitActionsControl({
         canFollow: () =>
           isLocalDraftThread ||
           (activeEnvironmentId !== null &&
+            activeServerThread?.archivedAt == null &&
             readEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope)),
         follow: (branch) => persistThreadBranchSync(branch, true),
       }}

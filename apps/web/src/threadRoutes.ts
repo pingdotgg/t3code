@@ -44,20 +44,24 @@ export function resolveThreadRouteRenderState(input: {
   if (input.environmentUnreachable) {
     return "unreachable";
   }
+  // The shell omits new and archived threads; loaded non-deleted detail keeps them open even
+  // across shell reconnects, while deleted threads still wait for bootstrap to redirect.
+  const unlistedProjection =
+    !input.serverThreadExists && input.unlistedThreadDetail.status !== "deleted"
+      ? Option.getOrNull(input.unlistedThreadDetail.data)
+      : null;
+  if (unlistedProjection !== null && unlistedProjection.thread.deletedAt === null) {
+    return "ready";
+  }
   if (!input.bootstrapComplete) {
     return "loading";
   }
   if (input.serverThreadExists || input.unlistedThreadDetail.status === "deleted") {
     return "missing";
   }
-  // Shell membership can lag a new thread; its detail decides.
-  const projection = Option.getOrNull(input.unlistedThreadDetail.data);
-  if (projection === null) {
-    return "loading";
-  }
-  return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
+  return unlistedProjection !== null && unlistedProjection.thread.deletedAt !== null
     ? "missing"
-    : "ready";
+    : "loading";
 }
 
 export function buildThreadRouteParams(ref: ScopedThreadRef): {

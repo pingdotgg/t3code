@@ -540,6 +540,7 @@ function OpenCommandPaletteDialog(props: {
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const activeThreadArchived = activeThread?.archivedAt != null;
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const referenceThreadRef =
@@ -591,7 +592,7 @@ function OpenCommandPaletteDialog(props: {
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
-    activeThread: activeThread ?? null,
+    activeThread: activeThreadArchived ? null : (activeThread ?? null),
     query: deferredQuery,
   });
   const currentView = viewStack.at(-1)?.view ?? null;
@@ -1633,16 +1634,18 @@ function OpenCommandPaletteDialog(props: {
     threadPullRequestLinkMode(activeThreadServerConfig?.environment.capabilities) !== "unsupported"
   ) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
-    actionItems.push({
-      kind: "action",
-      value: "action:link-pull-request",
-      searchTerms: ["link", "pull request", "pr", "attach", "stack"],
-      title: gt`Link pull request to thread`,
-      icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        openLinkPullRequestDialog(threadRef);
-      },
-    });
+    if (!activeThreadArchived) {
+      actionItems.push({
+        kind: "action",
+        value: "action:link-pull-request",
+        searchTerms: ["link", "pull request", "pr", "attach", "stack"],
+        title: gt`Link pull request to thread`,
+        icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          openLinkPullRequestDialog(threadRef);
+        },
+      });
+    }
     actionItems.push({
       kind: "action",
       value: "action:open-thread-pull-requests",
@@ -1658,7 +1661,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null && canShareActiveThreadWithGuest) {
+  if (activeThread !== null && !activeThreadArchived && canShareActiveThreadWithGuest) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     actionItems.push({
       kind: "action",
@@ -1672,7 +1675,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThread !== null) {
+  if (activeThread !== null && !activeThreadArchived) {
     const thread = activeThread;
     actionItems.push({
       kind: "action",

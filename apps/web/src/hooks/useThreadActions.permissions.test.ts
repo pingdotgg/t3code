@@ -50,6 +50,7 @@ const state = vi.hoisted(() => ({
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
+  draftIdByRef: null as string | null,
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
 }));
@@ -153,9 +154,10 @@ vi.mock("../components/Sidebar.logic", () => ({
 vi.mock("../composerDraftStore", () => ({
   useComposerDraftStore: (select: (store: unknown) => unknown) =>
     select({
-      clearDraftThread: (ref: ScopedThreadRef) =>
-        state.localEffects.push(`clear-draft:${ref.threadId}`),
+      clearDraftThread: (ref: ScopedThreadRef | string) =>
+        state.localEffects.push(`clear-draft:${typeof ref === "string" ? ref : ref.threadId}`),
       clearProjectDraftThreadById: () => state.localEffects.push("clear-project-draft"),
+      getDraftIdByRef: () => state.draftIdByRef,
     }),
 }));
 vi.mock("../terminalUiStateStore", () => ({
@@ -174,8 +176,8 @@ vi.mock("../lib/archivedThreadsState", () => ({
   refreshArchivedThreadsForEnvironment: () => state.localEffects.push("refresh-archive"),
 }));
 vi.mock("../lib/composerDraftUploads", () => ({
-  releaseComposerDraftUploads: (ref: ScopedThreadRef) =>
-    state.localEffects.push(`release-uploads:${ref.threadId}`),
+  releaseComposerDraftUploads: (ref: ScopedThreadRef | string) =>
+    state.localEffects.push(`release-uploads:${typeof ref === "string" ? ref : ref.threadId}`),
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
@@ -321,6 +323,21 @@ describe("thread action permissions", () => {
       ]);
     },
   );
+
+  it("archive leaves unsent server-thread composer drafts alone and clears only a lingering draftId", async () => {
+    state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
+    state.draftIdByRef = null;
+    expect((await useThreadActions().archiveThread(target))._tag).toBe("Success");
+    expect(state.localEffects).not.toContain(`clear-draft:${target.threadId}`);
+    expect(state.localEffects).not.toContain(`release-uploads:${target.threadId}`);
+
+    state.localEffects.length = 0;
+    state.draftIdByRef = "draft-lingering";
+    expect((await useThreadActions().archiveThread(target))._tag).toBe("Success");
+    expect(state.localEffects).toContain("release-uploads:draft-lingering");
+    expect(state.localEffects).toContain("clear-draft:draft-lingering");
+    state.draftIdByRef = null;
+  });
 
   it.each(["confirmAndDeleteThread", "confirmAndUnpinThread"] as const)(
     "%s blocks a forbidden confirmation",
