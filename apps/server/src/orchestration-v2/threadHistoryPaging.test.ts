@@ -1,6 +1,7 @@
 import {
   MessageId,
   NodeId,
+  ProviderDriverKind,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -706,5 +707,288 @@ describe("threadHistoryPaging", () => {
       markdown: "",
       detailInTurnItem: true,
     });
+  });
+
+  it("prunes off-window completed assistant messages from running turns only when opted in", () => {
+    const activeRunId = RunId.make("run-running");
+    const queuedRunId = RunId.make("run-queued");
+    const visibleAssistantId = MessageId.make("msg-visible");
+    const streamingAssistantId = MessageId.make("msg-streaming");
+    const latestAssistantId = MessageId.make("msg-latest");
+    const activeUserId = MessageId.make("msg-active-user");
+    const steerUserId = MessageId.make("msg-steer-user");
+    const queuedUserId = MessageId.make("msg-queued-user");
+    const delegatedId = MessageId.make("msg-delegated");
+    const scriptId = MessageId.make("msg-workflow-script");
+
+    const rows: OrchestrationV2ProjectedTurnItem[] = [
+      ...Array.from({ length: 10 }, (_, index) => makeRow(index)),
+      {
+        position: 10,
+        visibility: "local",
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make("item-visible-assistant"),
+        item: {
+          id: TurnItemId.make("item-visible-assistant"),
+          threadId: THREAD,
+          runId: activeRunId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 11,
+          status: "completed",
+          title: null,
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+          type: "assistant_message",
+          messageId: visibleAssistantId,
+          text: "Visible prose",
+          streaming: false,
+        },
+      },
+    ];
+    const message = (
+      id: MessageId,
+      role: "user" | "assistant",
+      runId: RunId | null,
+      extra?: Record<string, unknown>,
+    ) => ({
+      id,
+      threadId: THREAD,
+      runId,
+      nodeId: null,
+      role,
+      text: `body:${id}`,
+      attachments: [],
+      streaming: false,
+      createdBy: role === "user" ? "user" : "agent",
+      creationSource: role === "user" ? "web" : "provider",
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...extra,
+    });
+
+    const offWindowIds = Array.from({ length: 20 }, (_, index) =>
+      MessageId.make(`msg-off-window-${index}`),
+    );
+    const base = makeProjection(rows);
+    const full = {
+      ...base,
+      runs: [
+        { id: activeRunId, ordinal: 1, status: "running", userMessageId: activeUserId },
+        { id: queuedRunId, ordinal: 2, status: "queued", userMessageId: queuedUserId },
+      ],
+      messages: [
+        message(activeUserId, "user", activeRunId),
+        ...offWindowIds.map((id) => message(id, "assistant", activeRunId)),
+        message(steerUserId, "user", activeRunId),
+        message(visibleAssistantId, "assistant", activeRunId),
+        message(streamingAssistantId, "assistant", activeRunId, { streaming: true }),
+        message(delegatedId, "user", null, {
+          delegatedCompletion: { parentRunId: activeRunId, generation: 1, taskIds: [NODE] },
+        }),
+        message(scriptId, "user", null, { workflowScript: true }),
+        message(latestAssistantId, "assistant", activeRunId),
+        message(queuedUserId, "user", queuedRunId),
+      ],
+    } as unknown as typeof base;
+
+    const policy = { maxItems: 2, maxEncodedBytes: 10_000_000 };
+    const legacy = buildBoundedThreadProjection({ projection: full, snapshotSequence: 9, policy });
+    expect(legacy.projection.messages).toHaveLength(full.messages.length);
+
+    const pruned = buildBoundedThreadProjection({
+      projection: full,
+      snapshotSequence: 9,
+      policy,
+      pruneOffWindowMessages: true,
+    });
+    expect(pruned.projection.messages.map((entry) => entry.id)).toEqual([
+      activeUserId,
+      steerUserId,
+      visibleAssistantId,
+      streamingAssistantId,
+      delegatedId,
+      scriptId,
+      latestAssistantId,
+      queuedUserId,
+    ]);
+  });
+
+  it("retains pending background task, checkpoint, handoff, and open-request references when pruning", () => {
+    const settledBgRunId = RunId.make("run-bg-task");
+    const settledCheckpointRunId = RunId.make("run-checkpoint");
+    const activeRunId = RunId.make("run-active");
+    const bgUserId = MessageId.make("msg-bg-user");
+    const bgOlderAssistantId = MessageId.make("msg-bg-older-assistant");
+    const bgLatestAssistantId = MessageId.make("msg-bg-latest-assistant");
+    const cpUserId = MessageId.make("msg-cp-user");
+    const cpLatestAssistantId = MessageId.make("msg-cp-latest-assistant");
+    const activeUserId = MessageId.make("msg-active-user");
+    const activeDeliveryId = MessageId.make("msg-active-delivery");
+    const handoffSummaryId = MessageId.make("msg-handoff-summary");
+    const activeOffWindowId = MessageId.make("msg-active-off-window");
+    const activeLatestAssistantId = MessageId.make("msg-active-latest");
+    const pendingRequestId = RuntimeRequestId.make("req-pending-input");
+
+    const bgCommandRow: OrchestrationV2ProjectedTurnItem = {
+      position: 0,
+      visibility: "local",
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make("item-bg-cmd"),
+      item: {
+        id: TurnItemId.make("item-bg-cmd"),
+        threadId: THREAD,
+        runId: settledBgRunId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          nativeId: "bg_task_1",
+          strength: "strong",
+        },
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: "tail -f server.log",
+        startedAt: NOW,
+        completedAt: NOW,
+        updatedAt: NOW,
+        type: "command_execution",
+        input: "tail -f server.log",
+        exitCode: 0,
+      },
+    };
+    const pendingQuestionRow: OrchestrationV2ProjectedTurnItem = {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make("item-pending-question"),
+      item: {
+        id: TurnItemId.make("item-pending-question"),
+        threadId: THREAD,
+        runId: activeRunId,
+        nodeId: NODE,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "running",
+        title: null,
+        startedAt: NOW,
+        completedAt: null,
+        updatedAt: NOW,
+        type: "user_input_request",
+        requestId: pendingRequestId,
+        responseMode: "message",
+        questions: [{ id: "q1", header: "Check", question: "Proceed?", options: [] }],
+      },
+    };
+    const rows: OrchestrationV2ProjectedTurnItem[] = [
+      bgCommandRow,
+      pendingQuestionRow,
+      ...Array.from({ length: 10 }, (_, index) => makeRow(index + 3)),
+    ];
+    const message = (
+      id: MessageId,
+      role: "user" | "assistant",
+      runId: RunId | null,
+      extra?: Record<string, unknown>,
+    ) => ({
+      id,
+      threadId: THREAD,
+      runId,
+      nodeId: null,
+      role,
+      text: `body:${id}`,
+      attachments: [],
+      streaming: false,
+      createdBy: role === "user" ? "user" : "agent",
+      creationSource: role === "user" ? "web" : "provider",
+      createdAt: NOW,
+      updatedAt: NOW,
+      ...extra,
+    });
+
+    const base = makeProjection(rows);
+    const full = {
+      ...base,
+      runs: [
+        { id: settledBgRunId, ordinal: 1, status: "completed", userMessageId: bgUserId },
+        { id: settledCheckpointRunId, ordinal: 2, status: "completed", userMessageId: cpUserId },
+        {
+          id: activeRunId,
+          ordinal: 3,
+          status: "running",
+          userMessageId: activeUserId,
+          delegatedCompletion: {
+            disposition: "open",
+            nextGeneration: 2,
+            delivery: { generation: 1, messageId: activeDeliveryId, taskIds: [NODE] },
+          },
+        },
+      ],
+      providerThreads: [
+        {
+          id: "pt-active",
+          pendingBackgroundTasks: [{ kind: "command", taskId: "bg_task_1", runId: settledBgRunId }],
+        },
+      ],
+      checkpoints: [
+        {
+          id: "cp-settled",
+          runId: settledCheckpointRunId,
+          appRunOrdinal: 2,
+          status: "ready",
+          files: [],
+        },
+      ],
+      contextHandoffs: [
+        {
+          id: "handoff-ready",
+          status: "ready",
+          summaryMessageId: handoffSummaryId,
+          summaryText: "",
+        },
+      ],
+      runtimeRequests: [{ id: pendingRequestId, status: "pending", kind: "user_input" }],
+      messages: [
+        message(bgUserId, "user", settledBgRunId),
+        message(bgOlderAssistantId, "assistant", settledBgRunId),
+        message(bgLatestAssistantId, "assistant", settledBgRunId),
+        message(cpUserId, "user", settledCheckpointRunId),
+        message(cpLatestAssistantId, "assistant", settledCheckpointRunId),
+        message(handoffSummaryId, "assistant", null),
+        message(activeUserId, "user", activeRunId),
+        message(activeDeliveryId, "user", null),
+        message(activeOffWindowId, "assistant", activeRunId),
+        message(activeLatestAssistantId, "assistant", activeRunId),
+      ],
+    } as unknown as typeof base;
+
+    const pruned = buildBoundedThreadProjection({
+      projection: full,
+      snapshotSequence: 12,
+      policy: { maxItems: 3, maxEncodedBytes: 10_000_000 },
+      pruneOffWindowMessages: true,
+    });
+    expect(pruned.projection.messages.map((entry) => entry.id)).toEqual([
+      bgUserId,
+      bgLatestAssistantId,
+      cpUserId,
+      cpLatestAssistantId,
+      handoffSummaryId,
+      activeUserId,
+      activeDeliveryId,
+      activeLatestAssistantId,
+    ]);
+    expect(pruned.projection.turnItems.some((item) => item.id === pendingQuestionRow.item.id)).toBe(
+      true,
+    );
   });
 });

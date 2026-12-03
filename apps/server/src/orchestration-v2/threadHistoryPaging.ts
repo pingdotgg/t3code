@@ -1,9 +1,10 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -681,11 +682,16 @@ function localTurnItemsForVisibleWindow(
 function messagesForBoundedProjection(
   projection: OrchestrationV2ThreadProjection,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  pruneOffWindowMessages: boolean,
 ): OrchestrationV2ThreadProjection["messages"] {
   const retainedMessageIds = new Set<string>();
+  const turnItemRunIds = new Set<string>();
   for (const item of turnItems) {
     if ("messageId" in item) {
       retainedMessageIds.add(String(item.messageId));
+    }
+    if (item.runId !== null) {
+      turnItemRunIds.add(String(item.runId));
     }
   }
 
@@ -694,26 +700,91 @@ function messagesForBoundedProjection(
     null,
   );
   const retainedRunIds = new Set<string>();
+  const activeOrQueuedRunIds = new Set<string>();
   for (const run of projection.runs) {
-    if (
-      run.id === latestRun?.id ||
+    const activeOrQueued =
       run.status === "preparing" ||
       run.status === "starting" ||
       run.status === "running" ||
       run.status === "waiting" ||
-      run.status === "queued"
-    ) {
+      run.status === "queued";
+    if (run.id === latestRun?.id || activeOrQueued) {
       retainedRunIds.add(String(run.id));
       retainedMessageIds.add(String(run.userMessageId));
     }
+    if (activeOrQueued) {
+      activeOrQueuedRunIds.add(String(run.id));
+    }
+  }
+
+  if (!pruneOffWindowMessages) {
+    return projection.messages.filter(
+      (message) =>
+        retainedMessageIds.has(String(message.id)) ||
+        (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
+        message.delegatedCompletion !== undefined ||
+        // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
+        message.workflowScript === true,
+    );
+  }
+
+  const latestAssistantRunIds = new Set<string>(retainedRunIds);
+  for (const providerThread of projection.providerThreads) {
+    for (const task of providerThread.pendingBackgroundTasks ?? []) {
+      if (task.runId !== undefined) latestAssistantRunIds.add(String(task.runId));
+    }
+  }
+  for (const checkpoint of projection.checkpoints) {
+    if (checkpoint.runId !== null) latestAssistantRunIds.add(String(checkpoint.runId));
+  }
+  for (const handoff of projection.contextHandoffs) {
+    if (handoff.summaryMessageId !== null) {
+      retainedMessageIds.add(String(handoff.summaryMessageId));
+    }
+  }
+  for (const run of projection.runs) {
+    const runId = String(run.id);
+    if (!latestAssistantRunIds.has(runId) && !turnItemRunIds.has(runId)) continue;
+    retainedMessageIds.add(String(run.userMessageId));
+    if (run.delegatedCompletion?.delivery?.messageId !== undefined) {
+      retainedMessageIds.add(String(run.delegatedCompletion.delivery.messageId));
+    }
+  }
+
+  // Keep the latest assistant message per active/latest/checkpoint/pending-task run so summaries resolve off-window.
+  const latestAssistantByRun = new Map<string, string>();
+  let latestUserMessageId: string | undefined;
+  for (const message of projection.messages) {
+    if (message.role === "user") {
+      latestUserMessageId = String(message.id);
+    }
+    if (
+      message.role === "assistant" &&
+      message.runId !== null &&
+      latestAssistantRunIds.has(String(message.runId))
+    ) {
+      latestAssistantByRun.set(String(message.runId), String(message.id));
+    }
+  }
+  if (latestUserMessageId !== undefined) {
+    retainedMessageIds.add(latestUserMessageId);
+  }
+  for (const messageId of latestAssistantByRun.values()) {
+    retainedMessageIds.add(messageId);
+  }
+  if (isProviderNativeSubagentThread(projection.thread)) {
+    const firstUser = projection.messages.find((message) => message.role === "user");
+    if (firstUser !== undefined) retainedMessageIds.add(String(firstUser.id));
   }
 
   return projection.messages.filter(
     (message) =>
       retainedMessageIds.has(String(message.id)) ||
-      (message.runId !== null && retainedRunIds.has(String(message.runId))) ||
+      message.streaming ||
+      (message.role === "user" &&
+        message.runId !== null &&
+        latestAssistantRunIds.has(String(message.runId))) ||
       message.delegatedCompletion !== undefined ||
-      // Keep the workflow script outside the history window; clients use it to open the coordinator thread.
       message.workflowScript === true,
   );
 }
@@ -749,6 +820,7 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
+  readonly pruneOffWindowMessages?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -861,7 +933,11 @@ export function buildBoundedThreadProjection(input: {
     ...controlProjection,
     plans,
     contextHandoffs,
-    messages: messagesForBoundedProjection(controlProjection, turnItems),
+    messages: messagesForBoundedProjection(
+      controlProjection,
+      turnItems,
+      input.pruneOffWindowMessages === true,
+    ),
     turnItems,
     visibleTurnItems,
   };

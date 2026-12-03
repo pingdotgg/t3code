@@ -126,10 +126,10 @@ const LONG_TURN_PAGE_BUDGET = {
   rows: 845,
 };
 
-// About 7% above the observed 290 KB. The window holds 75 rows, but every message of a running
-// turn rides along with it: 196 KB here. Without body dedupe or the ID table it is 354 KB.
+// About 11% above the observed 103 KB. The window holds 75 rows and prunes off-window completed
+// assistant prose from running turns; without pruning it is 290 KB (357 KB without dedupe/IDs).
 const LONG_TURN_RUNNING_BUDGET = {
-  decodedBytes: 310_000,
+  decodedBytes: 115_000,
   rows: 75,
 };
 
