@@ -209,7 +209,7 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
-const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^\s\\[\]]|\\.)+)\]:/;
+const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^\s\\[\]]|\\\S)+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
 // Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
@@ -473,7 +473,7 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
         const c = text[j]!;
         if (c === "\\") {
           const next = text[j + 1];
-          if (next === undefined || next === "\n" || next === "\r") break;
+          if (next === undefined || /\s/.test(next)) break;
           j += 2;
           continue;
         }

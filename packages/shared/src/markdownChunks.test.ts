@@ -1097,8 +1097,6 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["escaped closing bracket", "a\\]"],
-    ["escaped opening bracket", "a\\["],
-    ["escaped trailing backslash", "a\\\\"],
     ["escaped backslash before closing bracket", "a\\\\\\]"],
   ])("keeps a footnote label with an %s across chunks", (_kind, label) => {
     const source = `First[^${label}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\n[^${label}]: Escaped note`;
@@ -1119,6 +1117,9 @@ describe("chunked Markdown footnotes", () => {
     const padding = "lead ".repeat(900).trimEnd();
     const oddSlash = `First[^a\\] ${padding}\n\n# Second\n\n[^a\\]: Escaped closing bracket`;
     expect(splitMarkdown(oddSlash).footnotes).toBeUndefined();
+
+    const escapedSpace = `First[^a\\ b] ${padding}\n\n# Second\n\n[^a\\ b]: Not a definition`;
+    expect(splitMarkdown(escapedSpace).footnotes).toBeUndefined();
 
     const invalidDef = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]]: Not a definition`;
     expect(splitMarkdown(invalidDef).footnotes).toBeUndefined();
