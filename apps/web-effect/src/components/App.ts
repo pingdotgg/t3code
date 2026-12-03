@@ -61,6 +61,7 @@ import {
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
 import { ThreadAsk } from "./thread/messages.ts";
+import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -977,6 +978,13 @@ export const AppNoDeps = Html.component({
         }
       },
       // The device's toast closes once the access list drops the request.
+      PressedReplaceLinkedDraft: ($, { threadKey }) =>
+        $.evolve(
+          ask(
+            $.model,
+            PageAsk.Thread({ threadKey, ask: ThreadAsk.ReplaceDraftWithLinkedPrompt() }),
+          ),
+        ),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
         $.run(
           RunAccessAction.make({
@@ -1301,6 +1309,14 @@ export const AppNoDeps = Html.component({
                         }),
                       },
                     ];
+              }
+              // apps/web's linkedPrompt toast offers to replace the thread's draft.
+              const linkedThreadKey = parseLinkedPromptReadyToastId(toast.id);
+              if (linkedThreadKey !== null) {
+                return {
+                  label: messagesFor(model.locale)(msg("Replace draft")),
+                  onPress: AppMessage.PressedReplaceLinkedDraft({ threadKey: linkedThreadKey }),
+                };
               }
               const ref = parseThreadToastId(toast.id);
               return ref === null

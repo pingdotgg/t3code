@@ -286,6 +286,8 @@ export const ThreadViewModel = Schema.Struct({
   firstVisibleRowId: Schema.NullOr(Schema.String),
   /** An ask of the composer it has not reported handled: insert, load a queued message, focus. */
   composerRequest: Schema.NullOr(ComposerRequest),
+  /** The last linked prompt given to the composer, for its "Replace draft" toast action. */
+  linkedPrompt: Schema.NullOr(Schema.String),
   floatingPreviewTabId: Schema.NullOr(Schema.String),
   /** The project's own icon file for the header, from the shared favicon atoms. */
   faviconUrl: Schema.NullOr(Schema.String),
@@ -1435,6 +1437,7 @@ const ThreadViewBase = Html.component({
         findRevealEntryId: null,
         firstVisibleRowId: null,
         composerRequest: null,
+        linkedPrompt: null,
         floatingPreviewTabId: null,
         faviconUrl: null,
         parentTitle: null,
@@ -1504,7 +1507,20 @@ const ThreadViewBase = Html.component({
             ),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
           PlacePrompt: ({ text, hiddenCharacters }) =>
-            askComposer($, ComposerAsk.PlacePrompt({ text, hiddenCharacters })),
+            askComposer(
+              $.evolve({ linkedPrompt: text }),
+              ComposerAsk.PlacePrompt({ text, hiddenCharacters }),
+            ),
+          // apps/web's Replace draft action places the prompt without asking or warning again.
+          ReplaceDraftWithLinkedPrompt: () => {
+            const text = $.model.linkedPrompt;
+            return text === null
+              ? $
+              : askComposer(
+                  $.evolve({ linkedPrompt: null }),
+                  ComposerAsk.PlacePrompt({ text, hiddenCharacters: 0, replace: true }),
+                );
+          },
           LinkedPromptFailed: ({ message }) =>
             askComposer($, ComposerAsk.LinkedPromptFailed({ message })),
           RevealTerminal: ({ terminalId }) => revealTerminal($, terminalId, $.props.terminalOpen),

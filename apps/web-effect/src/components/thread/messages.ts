@@ -44,6 +44,8 @@ export const ThreadAsk = UiSchema.TaggedEnum({
   PlacePrompt: { text: Schema.String, hiddenCharacters: Schema.Number },
   /** A linked prompt could not be placed; the composer says why. */
   LinkedPromptFailed: { message: Schema.String },
+  /** The "Linked prompt ready" toast's Replace draft: the waiting linked prompt replaces the draft. */
+  ReplaceDraftWithLinkedPrompt: {},
   /** Open the terminal drawer on this terminal. */
   RevealTerminal: { terminalId: Schema.String },
 });

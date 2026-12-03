@@ -170,6 +170,41 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect(
+    "the linked prompt toast's Replace draft places the waiting prompt over the draft",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* Story.make(ThreadView, props);
+        s.loaded("worktreeSetup", null)
+          .loaded("childInputs", [])
+          .keepPending("settings")
+          .keepPending("config")
+          .loaded("thread", snapshot([["m-1", "hello"]]))
+          .send(
+            ThreadViewMessage.ReceivedRequest({
+              seq: 1,
+              ask: ThreadAsk.PlacePrompt({ text: "Review the diff", hiddenCharacters: 2 }),
+            }),
+          )
+          .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }));
+        assert.deepStrictEqual(
+          s.model.composerRequest?.ask,
+          ComposerAsk.PlacePrompt({ text: "Review the diff", hiddenCharacters: 2 }),
+        );
+
+        s.send(
+          ThreadViewMessage.ReceivedRequest({
+            seq: 2,
+            ask: ThreadAsk.ReplaceDraftWithLinkedPrompt(),
+          }),
+        ).emitted(ThreadViewEvents.HandledRequest({ seq: 2 }));
+        assert.deepStrictEqual(
+          s.model.composerRequest?.ask,
+          ComposerAsk.PlacePrompt({ text: "Review the diff", hiddenCharacters: 0, replace: true }),
+        );
+      }),
+  );
+
   it.effect("Escape closes find into the composer; the close button leaves focus be", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);

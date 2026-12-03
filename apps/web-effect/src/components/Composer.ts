@@ -221,6 +221,7 @@ import {
   ComposerProps,
   DismissedPromptSuggestions,
   DismissedProviderStatuses,
+  linkedPromptReadyToastId,
   promptSuggestionKey,
   type PendingAttachment,
   type VoiceSetupModel,
@@ -3665,9 +3666,6 @@ const blockedSideChat = ($: ComposerStep) =>
 
 type SendVariant = "background" | "newThread" | undefined;
 
-/** The "Linked prompt ready" toast; the Toast provider's owner gives it the Replace draft action. */
-export const LINKED_PROMPT_READY_TOAST_ID = "composer-linked-prompt-ready";
-
 /** The composer's thread as a toast scope (`scopedThreadKey`); null on a new-thread draft. */
 const threadScopeOf = (props: ComposerProps) =>
   props.threadId === undefined
@@ -3680,11 +3678,12 @@ const threadScopeOf = (props: ComposerProps) =>
  */
 const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: boolean) => {
   const existing = $.model.draft;
+  const readyId = linkedPromptReadyToastId(threadScopeOf($.props));
   if (!replace && existing.trim().length > 0 && existing !== text) {
     return $.send(
       Toast.Owner,
       Toast.add({
-        id: LINKED_PROMPT_READY_TOAST_ID,
+        id: readyId,
         variant: "info",
         title: m(msg("Linked prompt ready")),
         description: m(msg("This thread already has a draft. Replace it with the linked prompt?")),
@@ -3693,7 +3692,7 @@ const placeLinkedPrompt = ($: ComposerStep, m: Messages, text: string, replace: 
     );
   }
   return writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length))
-    .send(Toast.Owner, Toast.close(LINKED_PROMPT_READY_TOAST_ID))
+    .send(Toast.Owner, Toast.close(readyId))
     .send(
       Toast.Owner,
       Toast.add({

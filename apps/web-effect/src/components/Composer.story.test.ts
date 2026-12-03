@@ -512,6 +512,8 @@ it("a model picked in a thread's composer becomes the sticky model new drafts st
 });
 
 describe("Composer linked prompt", () => {
+  // The id names the thread, so App's Replace draft action knows where to place the prompt.
+  const linkedPromptReadyId = `composer-linked-prompt-ready:${threadScope}`;
   const start = () => {
     const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
     for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -541,7 +543,7 @@ describe("Composer linked prompt", () => {
         timeout: 0,
       }),
     )
-      .sent(Toast.Owner, Toast.close("composer-linked-prompt-ready"))
+      .sent(Toast.Owner, Toast.close(linkedPromptReadyId))
       .sent(
         Toast.Owner,
         Toast.add({
@@ -570,7 +572,7 @@ describe("Composer linked prompt", () => {
       .sent(
         Toast.Owner,
         Toast.add({
-          id: "composer-linked-prompt-ready",
+          id: linkedPromptReadyId,
           variant: "info",
           title: "Linked prompt ready",
           description: "This thread already has a draft. Replace it with the linked prompt?",
@@ -587,7 +589,7 @@ describe("Composer linked prompt", () => {
         replace: true,
       }),
     )
-      .sent(Toast.Owner, Toast.close("composer-linked-prompt-ready"))
+      .sent(Toast.Owner, Toast.close(linkedPromptReadyId))
       .sent(
         Toast.Owner,
         Toast.add({

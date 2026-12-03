@@ -962,3 +962,16 @@ export const promptSuggestionKey = (
   threadId: string | undefined,
   text: string,
 ) => `${environmentId}\u0000${threadId ?? ""}\u0000${text}`;
+
+/** The "Linked prompt ready" toast; the Toast provider's owner gives it the Replace draft action. */
+export const LINKED_PROMPT_READY_TOAST_ID = "composer-linked-prompt-ready";
+
+/** A thread's "Linked prompt ready" toast id, naming the thread its Replace draft action is for. */
+export const linkedPromptReadyToastId = (scope: string | null) =>
+  scope === null ? LINKED_PROMPT_READY_TOAST_ID : `${LINKED_PROMPT_READY_TOAST_ID}:${scope}`;
+
+/** The thread key a "Linked prompt ready" toast is for; null for any other toast. */
+export const parseLinkedPromptReadyToastId = (id: string) =>
+  id.startsWith(`${LINKED_PROMPT_READY_TOAST_ID}:`)
+    ? id.slice(LINKED_PROMPT_READY_TOAST_ID.length + 1)
+    : null;
