@@ -363,36 +363,227 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
+const TABLE_EMAIL_AUTOLINK =
+  /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
+const TABLE_HTML_OPEN_TAG =
+  /<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>/y;
+const TABLE_HTML_CLOSE_TAG = /<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>/y;
+const TABLE_HTML_DECLARATION = /<![A-Za-z][^>]*>/y;
+
+function isAsciiDigit(ch: string | undefined): boolean {
+  return ch !== undefined && ch >= "0" && ch <= "9";
+}
+
+function isDollarMathCloser(
+  before: string | undefined,
+  after: string | undefined,
+  openWhitespace: boolean,
+): boolean {
+  if (isAsciiDigit(after)) return false;
+  if (before === "," && !openWhitespace && after !== undefined && !" \t.,;:)]}".includes(after)) {
+    return false;
+  }
+  const closeWhitespace = before === " " || before === "\t" || (before === "," && openWhitespace);
+  return openWhitespace === closeWhitespace;
+}
+
+function matchStickyAt(pattern: RegExp, text: string, start: number): number {
+  pattern.lastIndex = start;
+  return pattern.exec(text) ? pattern.lastIndex : -1;
+}
+
+function tableLinkResourceEnd(text: string, parenStart: number, lastCloseParen: number): number {
+  let j = parenStart + 1;
+  while (text[j] === " " || text[j] === "\t") j++;
+  if (text[j] === ")") return j;
+  if (j > lastCloseParen) return -1;
+  if (text[j] === "<") {
+    for (j++; j < text.length && text[j] !== ">"; j++) {
+      if (text[j] === "<") return -1;
+      if (text[j] === "\\") j++;
+    }
+    if (text[j] !== ">") return -1;
+    j++;
+  } else {
+    let parens = 0;
+    for (; j < text.length; j++) {
+      const c = text[j]!;
+      if (c === "\\") {
+        j++;
+        continue;
+      }
+      if (c === "(") {
+        if (++parens > 32) return -1;
+        continue;
+      }
+      if (c === ")") {
+        if (parens === 0) break;
+        parens--;
+        continue;
+      }
+      if (c === " " || c === "\t") break;
+      if (c < " ") return -1;
+    }
+    if (parens !== 0) return -1;
+  }
+  const spaceStart = j;
+  while (text[j] === " " || text[j] === "\t") j++;
+  if (text[j] === ")") return j;
+  if (j === spaceStart) return -1;
+  const quote = text[j];
+  if (quote !== '"' && quote !== "'" && quote !== "(") return -1;
+  const closeQuote = quote === "(" ? ")" : quote;
+  for (j++; j < text.length && text[j] !== closeQuote; j++) {
+    if (text[j] === "\\") j++;
+    else if (quote === "(" && text[j] === "(") return -1;
+  }
+  if (text[j] !== closeQuote) return -1;
+  j++;
+  while (text[j] === " " || text[j] === "\t") j++;
+  return text[j] === ")" ? j : -1;
+}
+
+/** Ranges on a table row where inline parsing (`codeText`, `resource`, `autolink`, `htmlText`) suppresses math. */
+function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  const unclosedBackticks = new Set<number>();
+  const lastCloseParen = text.lastIndexOf(")");
+  const lastCloseAngle = text.lastIndexOf(">");
+  let openBrackets = 0;
+  let unclosedComment = false;
+  let unclosedPi = false;
+  let unclosedCdata = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i++;
+      continue;
+    }
+    if (ch === "`") {
+      let ticks = 1;
+      while (text[i + ticks] === "`") ticks++;
+      if (!unclosedBackticks.has(ticks)) {
+        let j = i + ticks;
+        let closed = -1;
+        while (j < text.length) {
+          if (text[j] === "`") {
+            let run = 1;
+            while (text[j + run] === "`") run++;
+            if (run === ticks) {
+              closed = j + run;
+              break;
+            }
+            j += run;
+            continue;
+          }
+          j++;
+        }
+        if (closed !== -1) {
+          ranges.push([i, closed]);
+          i = closed - 1;
+          continue;
+        }
+        unclosedBackticks.add(ticks);
+      }
+      i += ticks - 1;
+      continue;
+    }
+    if (ch === "<") {
+      let end = -1;
+      if (text.startsWith("<!--", i)) {
+        if (!unclosedComment) {
+          const close = text.indexOf("-->", i + 4);
+          if (close !== -1) end = close + 3;
+          else unclosedComment = true;
+        }
+      } else if (text.startsWith("<?", i)) {
+        if (!unclosedPi) {
+          const close = text.indexOf("?>", i + 2);
+          if (close !== -1) end = close + 2;
+          else unclosedPi = true;
+        }
+      } else if (text.startsWith("<![CDATA[", i)) {
+        if (!unclosedCdata) {
+          const close = text.indexOf("]]>", i + 9);
+          if (close !== -1) end = close + 3;
+          else unclosedCdata = true;
+        }
+      } else {
+        end = matchStickyAt(TABLE_URI_AUTOLINK, text, i);
+        if (end === -1) end = matchStickyAt(TABLE_EMAIL_AUTOLINK, text, i);
+        if (end === -1) end = matchStickyAt(TABLE_HTML_OPEN_TAG, text, i);
+        if (end === -1) end = matchStickyAt(TABLE_HTML_CLOSE_TAG, text, i);
+        if (end === -1 && i < lastCloseAngle) {
+          end = matchStickyAt(TABLE_HTML_DECLARATION, text, i);
+        }
+      }
+      if (end !== -1) {
+        ranges.push([i, end]);
+        i = end - 1;
+        continue;
+      }
+    }
+    if (ch === "[") openBrackets++;
+    else if (ch === "]" && openBrackets > 0) {
+      openBrackets--;
+      if (text[i + 1] === "(") {
+        const end = tableLinkResourceEnd(text, i + 1, lastCloseParen);
+        if (end !== -1) {
+          ranges.push([i + 1, end + 1]);
+          i = end;
+        }
+      }
+    }
+  }
+  return ranges;
+}
+
 function splitTableCells(line: string): string[] {
   const trimmed = line.trim();
   const cells: string[] = [];
   let cellStart = 0;
   let singleMathUnclosed = false;
   let doubleMathUnclosed = false;
-  let parenMathUnclosed = false;
-  let bracketMathUnclosed = false;
+  let parenMathFailedUntil = 0;
+  let bracketMathFailedUntil = 0;
+  let literalRanges: ReadonlyArray<readonly [number, number]> | undefined;
+  let literalCursor = 0;
+  const isInLiteralRange = (pos: number) => {
+    literalRanges ??= findTableRowLiteralRanges(trimmed);
+    while (literalCursor < literalRanges.length && literalRanges[literalCursor]![1] <= pos) {
+      literalCursor++;
+    }
+    return literalCursor < literalRanges.length && literalRanges[literalCursor]![0] <= pos;
+  };
   for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if ((next === "(" && !parenMathUnclosed) || (next === "[" && !bracketMathUnclosed)) {
+      if (
+        ((next === "(" && i >= parenMathFailedUntil) ||
+          (next === "[" && i >= bracketMathFailedUntil)) &&
+        !isInLiteralRange(i)
+      ) {
         const closeChar = next === "(" ? ")" : "]";
         let closed = -1;
-        for (let j = i + 2; j < trimmed.length; j++) {
+        let j = i + 2;
+        for (; j < trimmed.length; j++) {
+          if (trimmed[j] === "`") break;
           if (trimmed[j] === "\\") {
             if (trimmed[j + 1] === closeChar) {
               closed = j + 1;
               break;
             }
-            j++;
+            if (trimmed[j + 1] === "\\") j++;
           }
         }
         if (closed !== -1) {
           i = closed;
           continue;
         }
-        if (next === "(") parenMathUnclosed = true;
-        else bracketMathUnclosed = true;
+        if (next === "(") parenMathFailedUntil = j;
+        else bracketMathFailedUntil = j;
       }
       i++;
       continue;
@@ -400,20 +591,54 @@ function splitTableCells(line: string): string[] {
     if (ch === "$") {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
-      if (run === 1 && !singleMathUnclosed) {
-        const next = trimmed[i + 1];
-        if (next !== undefined && next !== " " && next !== "\t") {
+      if (!isInLiteralRange(i)) {
+        if (run === 1 && !singleMathUnclosed) {
+          const next = trimmed[i + 1];
+          if (next !== undefined && next !== " " && next !== "\t" && next !== ",") {
+            let closed = -1;
+            let j = i + 1;
+            for (; j < trimmed.length; j++) {
+              if (trimmed[j] === "`" || trimmed.startsWith("://", j)) break;
+              if (trimmed[j] === "\\" && (trimmed[j + 1] === "\\" || trimmed[j + 1] === "$")) {
+                j++;
+                continue;
+              }
+              if (trimmed[j] === "$") {
+                let endRun = 1;
+                while (trimmed[j + endRun] === "$") endRun++;
+                if (endRun === 1) {
+                  if (isDollarMathCloser(trimmed[j - 1], trimmed[j + 1], false)) {
+                    closed = j;
+                  }
+                  break;
+                }
+                j += endRun - 1;
+              }
+            }
+            if (closed !== -1) {
+              i = closed;
+              continue;
+            }
+            if (j >= trimmed.length) singleMathUnclosed = true;
+          }
+        } else if (run === 2 && !doubleMathUnclosed) {
+          const next = trimmed[i + 2];
+          const openWhitespace = next === " " || next === "\t" || next === ",";
           let closed = -1;
-          for (let j = i + 1; j < trimmed.length; j++) {
-            if (trimmed[j] === "\\") {
+          let j = i + 2;
+          for (; j < trimmed.length; j++) {
+            if (trimmed[j] === "`" || trimmed.startsWith("://", j)) break;
+            if (trimmed[j] === "\\" && (trimmed[j + 1] === "\\" || trimmed[j + 1] === "$")) {
               j++;
               continue;
             }
             if (trimmed[j] === "$") {
               let endRun = 1;
               while (trimmed[j + endRun] === "$") endRun++;
-              if (endRun === 1 && trimmed[j - 1] !== " " && trimmed[j - 1] !== "\t") {
-                closed = j;
+              if (endRun === 2) {
+                if (isDollarMathCloser(trimmed[j - 1], trimmed[j + 2], openWhitespace)) {
+                  closed = j + 1;
+                }
                 break;
               }
               j += endRun - 1;
@@ -423,30 +648,8 @@ function splitTableCells(line: string): string[] {
             i = closed;
             continue;
           }
-          singleMathUnclosed = true;
+          if (j >= trimmed.length) doubleMathUnclosed = true;
         }
-      } else if (run === 2 && !doubleMathUnclosed) {
-        let closed = -1;
-        for (let j = i + 2; j < trimmed.length; j++) {
-          if (trimmed[j] === "\\") {
-            j++;
-            continue;
-          }
-          if (trimmed[j] === "$") {
-            let endRun = 1;
-            while (trimmed[j + endRun] === "$") endRun++;
-            if (endRun === 2) {
-              closed = j + 1;
-              break;
-            }
-            j += endRun - 1;
-          }
-        }
-        if (closed !== -1) {
-          i = closed;
-          continue;
-        }
-        doubleMathUnclosed = true;
       }
       i += run - 1;
       continue;

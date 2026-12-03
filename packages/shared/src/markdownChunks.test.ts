@@ -1096,6 +1096,53 @@ describe("chunked Markdown footnotes", () => {
     ["double-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$|x|$$ | [^1] |", ["1"]],
     ["inline math pipes in header", "| $|x|$ | [^1] |\n| --- | --- |\n| y | z |", ["1"]],
     ["unclosed dollar before pipes", "| a | b |\n| --- | --- |\n| $|x | [^1] |", []],
+    ["math pipes inside code span", "| `$|$` | b |\n| --- | --- |\n| y | z | [^1] |", ["1"]],
+    [
+      "math pipes inside link destination",
+      "| [a](https://example.com/$|$) | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "math pipes inside autolink",
+      "| <https://example.com/$|$> | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "math pipes inside HTML text",
+      '| <span data-x="$|$">a</span> | b |\n| --- | --- |\n| y | z | [^1] |',
+      ["1"],
+    ],
+    [
+      "numeric closer after single dollar",
+      "| $x|y$2 | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "numeric closer after double dollar",
+      "| $$x|y$$2 | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    ["URL in single-dollar math", "| $https://x|y$ | b |\n| --- | --- |\n| y | z | [^1] |", ["1"]],
+    [
+      "URL in double-dollar math",
+      "| $$https://x|y$$ | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "comma before single-dollar closer followed by text",
+      "| $x|y,$z | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "comma before double-dollar closer followed by text",
+      "| $$x|y,$$z | b |\n| --- | --- |\n| y | z | [^1] |",
+      ["1"],
+    ],
+    [
+      "comma before closer followed by allowed punctuation",
+      "| a | b |\n| --- | --- |\n| $x|y,$. | [^1] |",
+      ["1"],
+    ],
   ])("matches table-math footnote boundaries: %s", (_name, table, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${table}\n\n${filler}[^1]: note\n`;
