@@ -519,6 +519,10 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     });
     expect(first.items).toHaveLength(10);
     expect(first).toMatchObject({ nextPosition: 9, hasMore: true });
+    const { items: _firstItems, ...firstEnvelope } = first;
+    const firstHint = JSON.stringify(firstEnvelope);
+    expect(firstHint).toContain("maxCharsPerItem");
+    expect(firstHint).toContain("textOffset");
 
     const webhookTool = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,

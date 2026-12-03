@@ -5952,6 +5952,7 @@
   "8f4c4946ba647529": ["O envio de '", ["name"], "' falhou (", ["status"], ")."],
   "6d25f6996ff2f18f": ["O envio de '", ["name"], "' falhou."],
   "35325225704f953e": "Tente novamente ou remova o anexo com falha",
+  "730db67b8fa5c1ac": [["label"], " · indisponível"],
   "79da500ca91c35a5": ["Remova itens de contexto até restarem no máximo ", ["max"], "."],
   "01a507dd2f1371f2": "Este rascunho tem contexto demais para enviar. Remova alguns itens de contexto e tente novamente.",
   "b62a86a779ee0f28": "Esta seleção de contexto é grande demais para copiar. Selecione menos itens.",
