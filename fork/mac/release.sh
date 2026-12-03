@@ -34,11 +34,11 @@ ditto -c -k --keepParent "$APP" "$WORK/notarize.zip"
 submitted=0
 xcrun notarytool submit "$WORK/notarize.zip" --keychain-profile invincible-notary --keychain "$KC" --wait --timeout 60m \
   --output-format json > "$WORK/notary.json" || submitted=$?
-lock
-# The submission's id, whatever came of it, so a run that timed out or failed can be followed up with Apple.
+# The submission's id, whatever came of it and before anything else can stop the run, so it can be followed up with Apple.
 field() { plutil -extract "$1" raw -o - "$WORK/notary.json" 2> /dev/null || echo "?"; }
 id=$(field id) status=$(field status)
 echo "notarization $id: $status"
+lock
 [ "$submitted" = 0 ] && [ "$status" = Accepted ] || {
   echo "not accepted: on the runner, xcrun notarytool info $id (and log $id) --keychain-profile invincible-notary --keychain $KC says why" >&2
   exit 1
