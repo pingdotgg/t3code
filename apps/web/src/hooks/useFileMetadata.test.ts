@@ -21,6 +21,7 @@ it.each([
   ["/workspace/report:42", undefined, "/workspace/report:42"],
   ["~\\report:00042", "/workspace", "/workspace/~\\report:00042"],
   ["~\\notes.txt", "C:\\Users\\Alex\\repo", "c:\\users\\alex\\notes.txt"],
+  [`/${"segment/".repeat(75)}deep.txt`, undefined, `/${"segment/".repeat(75)}deep.txt`],
 ])("stats the literal chip path %s in %s", (path, cwd, expected) => {
   expect(getFileMetadataQueryAtom(environmentId, path, cwd, null, true)).toBe(expected);
 });
