@@ -59,7 +59,10 @@ export const Route = createFileRoute("/_chat/pull-requests")({
         : undefined,
     projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
     environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
-    host: searchString(raw.host, 200),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
     selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
     selectedHost: searchString(raw.selectedHost, 200),
     selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
