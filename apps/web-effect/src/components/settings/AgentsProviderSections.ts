@@ -1,6 +1,7 @@
 import { Command, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  ClientServerSettingsPatch,
   EnvironmentId,
   globalIdleCompaction,
   ProjectId,
@@ -31,15 +32,11 @@ import { ProviderIcon } from "../composer/providerIcons.ts";
 import { Icons } from "../Icons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { providerDefinition } from "./AgentsProviderLogic.ts";
-import {
-  CheckTextGenerator,
-  GetAcpSessions,
-  GetAgentsProviderSettings,
-  GetTextGeneratorModels,
-  RunAcpSessionAction,
-  SaveServerSettings,
-} from "./AgentsProvidersCommands.ts";
-import { GetAgentsEnvironment } from "./AgentsQueries.ts";
+import { AgentsAcpSessionsTag } from "../../queries/settings/GetAcpSessions.ts";
+import { GetAcpSessions } from "../../queries/settings/GetAcpSessions.ts";
+import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
+import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { formatAccessTimestamp, AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
@@ -54,13 +51,17 @@ import {
   Switch,
   inputClass,
 } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
+import * as Effect from "effect/Effect";
 
 type Patch = Parameters<typeof SaveServerSettings.make>[0]["patch"];
 
 const saveWith =
   <M>(map: (error: string | null) => M) =>
   (patch: Patch) =>
-    SaveServerSettings.make({ patch }).pipe(Command.map(map));
+    SaveServerSettings.make({ patch }).pipe(agentsResult(map));
 
 const settingsOf = (
   result: AsyncResult.AsyncResult<{ readonly settings: ServerSettings }, string>,
@@ -74,6 +75,71 @@ const UsageSourceDraft = Schema.Struct({
   key: Schema.Redacted(Schema.String),
 });
 type UsageSourceDraft = typeof UsageSourceDraft.Type;
+
+class SaveServerSettings extends Command.Service<SaveServerSettings>()(
+  "settings/AgentsProviderSections/SaveServerSettings",
+  {
+    args: { patch: ClientServerSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveServerSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+/** Lists a generator's models with unsaved settings, which proves the endpoint and key first. */
+class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
+  "settings/AgentsProviderSections/CheckTextGenerator",
+  {
+    args: { id: ProviderInstanceId, config: Schema.Redacted(TextGeneratorConfig) },
+    success: Schema.Number,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ id, config }) =>
+        api
+          .listTextGeneratorModels({ id, refresh: false, config: Redacted.value(config) })
+          .pipe(Effect.map((models) => models.length));
+    }),
+  );
+}
+
+class RunAcpSessionAction extends Command.Service<RunAcpSessionAction>()(
+  "settings/AgentsProviderSections/RunAcpSessionAction",
+  {
+    args: {
+      action: Schema.Literals(["import", "delete"]),
+      instanceId: ProviderInstanceId,
+      projectId: ProjectId,
+      sessionId: Schema.String,
+      title: Schema.NullOr(Schema.String),
+    },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsAcpSessionsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ action, instanceId, projectId, sessionId, title }) =>
+        (action === "import"
+          ? api.importAcpSession({ instanceId, projectId, sessionId, title })
+          : api.deleteAcpSession({ instanceId, projectId, sessionId })
+        ).pipe(Effect.asVoid);
+    }),
+  );
+}
 
 const UsageSourcesMessage = UiSchema.TaggedEnum({
   PressedAddSource: { kind: Schema.Literals(["cliproxy", "http"]) },
@@ -678,9 +744,17 @@ export const TextGeneratorsSettings = Html.component({
       const id = draft.savedId ?? nextGeneratorId(draft.preset, settings, environment);
       return $.evolve({ draft: { ...draft, checking: true, checkError: null } }).run(
         CheckTextGenerator.make({ id, config }).pipe(
-          Command.map(({ modelCount, error }) =>
-            TextGeneratorsMessage.CompletedCheck({ id, config, modelCount, error }),
-          ),
+          Command.match({
+            onSuccess: (modelCount) =>
+              TextGeneratorsMessage.CompletedCheck({ id, config, modelCount, error: null }),
+            onFailure: (error) =>
+              TextGeneratorsMessage.CompletedCheck({
+                id,
+                config,
+                modelCount: 0,
+                error: SettingsAgentsApi.settingsAgentsErrorText(error),
+              }),
+          }),
         ),
       );
     },
@@ -1398,7 +1472,7 @@ export const AcpSessionsSettings = Html.component({
               projectId,
               sessionId,
               title,
-            }).pipe(Command.map((error) => AcpSessionsMessage.CompletedAction({ error }))),
+            }).pipe(agentsResult((error) => AcpSessionsMessage.CompletedAction({ error }))),
           );
     },
     PressedDelete: ($, { sessionId }) => $.evolve({ deleting: sessionId }),
@@ -1415,7 +1489,7 @@ export const AcpSessionsSettings = Html.component({
               projectId,
               sessionId,
               title: null,
-            }).pipe(Command.map((error) => AcpSessionsMessage.CompletedAction({ error }))),
+            }).pipe(agentsResult((error) => AcpSessionsMessage.CompletedAction({ error }))),
           );
     },
     CompletedAction: ($, { error }) => $.evolve({ pending: null, error }),
@@ -1526,3 +1600,10 @@ export const AcpSessionsSettings = Html.component({
     });
   },
 });
+
+/** The Commands these sections run; Providers settings provides them with its own. */
+export const AgentsProviderSectionsLayers = [
+  SaveServerSettings.layer,
+  CheckTextGenerator.layer,
+  RunAcpSessionAction.layer,
+] as const;

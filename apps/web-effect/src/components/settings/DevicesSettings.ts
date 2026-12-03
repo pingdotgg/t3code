@@ -7,9 +7,18 @@ import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { DeviceAction } from "./AgentsCommands.ts";
+const DeviceAction = Schema.Literals([
+  "enableHub",
+  "disableHub",
+  "enableAgent",
+  "disableAgent",
+  "inspect",
+  "updateHub",
+  "updateAgent",
+]);
 import type { AgentsDeviceState, AgentsToolVersion } from "../../domain/settings/AgentsModel.ts";
-import { GetAgentsDevices, GetAgentsEnvironment } from "./AgentsQueries.ts";
+import { GetAgentsDevices } from "../../queries/settings/GetAgentsDevices.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { AgentsDeviceSources } from "./AgentsDevicesSources.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";

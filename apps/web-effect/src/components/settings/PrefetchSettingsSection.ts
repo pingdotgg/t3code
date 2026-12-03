@@ -4,13 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { GetAgentsProviderSettings } from "./AgentsProvidersCommands.ts";
-import {
-  GetAgentsEnvironment,
-  GetAgentsPeerLinks,
-  GetAgentsSourceControl,
-} from "./AgentsQueries.ts";
-import { GetIssueTrackers, GetSourceControlSettings } from "./AgentsSourceControlCommands.ts";
+import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { GetAgentsPeerLinks } from "../../queries/settings/GetAgentsPeerLinks.ts";
+import { GetAgentsSourceControl } from "../../queries/settings/GetAgentsSourceControl.ts";
+import { GetIssueTrackers } from "../../queries/settings/GetIssueTrackers.ts";
+import { GetSourceControlSettings } from "../../queries/settings/GetSourceControlSettings.ts";
 
 type SectionQueries =
   | GetAgentsEnvironment

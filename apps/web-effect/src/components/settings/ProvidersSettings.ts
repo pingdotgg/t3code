@@ -1,12 +1,13 @@
 import { Command, Component, Subscription } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  ClientServerSettingsPatch,
   isSecretReference,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderInstanceMutation,
   type ProjectId,
   type ProviderInstanceConfig,
-  type ProviderInstanceMutation,
   type SecretReference,
 } from "@t3tools/contracts";
 import { CircleArrowUp, Plus, RefreshCw, TriangleAlert } from "lucide";
@@ -25,14 +26,6 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { Icons } from "../Icons.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
-import {
-  MutateProviderInstance,
-  RefreshProviders,
-  RunProviderAuth,
-  SaveAgentsSettings,
-  UpdateProvider,
-} from "./AgentsCommands.ts";
-import type { AgentsAuthState, AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
   AccountRow,
   CodexSetupRow,
@@ -76,30 +69,22 @@ import {
 } from "./AgentsProviderLogic.ts";
 import {
   AcpSessionsSettings,
+  AgentsProviderSectionsLayers,
   ProviderAdvancedSettings,
   TextGeneratorsSettings,
   UsageSourcesSettings,
 } from "./AgentsProviderSections.ts";
-import {
-  CheckTextGenerator,
-  GetAcpSessions,
-  GetTextGeneratorModels,
-  RunAcpSessionAction,
-  GetAgentsProviderSettings,
-  PrepareAcpAgent,
-  RunProviderAuthStep,
-  RunProviderInstall,
-  SaveServerSettings,
-  SearchAcpRegistry,
-  UninstallAcpManagedBinary,
-} from "./AgentsProvidersCommands.ts";
+import { GetAcpSessions } from "../../queries/settings/GetAcpSessions.ts";
+import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
+import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
+import { SearchAcpRegistry } from "../../queries/settings/SearchAcpRegistry.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
 import {
   ProvidersSettingsMessage,
   ProvidersSettingsModel,
   type ProvidersSettingsMessage as ProvidersMessage,
 } from "./AgentsProvidersState.ts";
-import { GetAgentsEnvironment } from "./AgentsQueries.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { AgentsBanner, MONO_SLOT, MonoText } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -132,11 +117,264 @@ import {
   Tooltip,
   buttonClass,
 } from "../../ui/index.ts";
+import { agentsResult } from "./agentsResult.ts";
+import {
+  AgentsAuthState,
+  AgentsEnvironmentTag,
+  AgentsSettingsPatch,
+  type AgentsEnvironment,
+} from "../../domain/settings/AgentsModel.ts";
+import { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
+import * as Schema from "effect/Schema";
 
 export { ProvidersSettingsMessage, ProvidersSettingsModel };
 
 type H = Html.H<ProvidersMessage>;
+const ProviderAuthAction = Schema.Literals(["read", "start", "accept", "cancel", "logout"]);
+const ProviderAuthStep = Schema.Literals(["start", "credentials", "complete", "removeMethod"]);
+
+class SaveAgentsSettings extends Command.Service<SaveAgentsSettings>()(
+  "settings/ProvidersSettings/SaveAgentsSettings",
+  {
+    args: { patch: AgentsSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.updateSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
+  "settings/ProvidersSettings/MutateProviderInstance",
+  {
+    args: { mutation: ProviderInstanceMutation },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ mutation }) => api.mutateProviderInstance(mutation).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class RefreshProviders extends Command.Service<RefreshProviders>()(
+  "settings/ProvidersSettings/RefreshProviders",
+  {
+    args: { instanceId: Schema.NullOr(ProviderInstanceId) },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ instanceId }) => api.refreshProviders(instanceId).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class UpdateProvider extends Command.Service<UpdateProvider>()(
+  "settings/ProvidersSettings/UpdateProvider",
+  {
+    args: { driver: Schema.String, instanceId: ProviderInstanceId },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return (input) => api.updateProvider(input).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class RunProviderAuth extends Command.Service<RunProviderAuth>()(
+  "settings/ProvidersSettings/RunProviderAuth",
+  {
+    args: {
+      action: ProviderAuthAction,
+      instanceId: ProviderInstanceId,
+      flowId: Schema.NullOr(Schema.String),
+      interactionId: Schema.NullOr(Schema.String),
+    },
+    success: AgentsAuthState,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ action, instanceId, flowId, interactionId }) => {
+        switch (action) {
+          case "read":
+            return api.providerAuthState(instanceId);
+          case "start":
+            return api.startProviderAuth(instanceId);
+          case "accept":
+            return api.acceptProviderAuthBrowser({
+              instanceId,
+              flowId: flowId ?? "",
+              interactionId: interactionId ?? "",
+            });
+          case "cancel":
+            return api.cancelProviderAuth({ instanceId, flowId: flowId ?? "" });
+          case "logout":
+            return api.logoutProvider(instanceId);
+        }
+      };
+    }),
+  );
+}
+
+class SaveServerSettings extends Command.Service<SaveServerSettings>()(
+  "settings/ProvidersSettings/SaveServerSettings",
+  {
+    args: { patch: ClientServerSettingsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveServerSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class RunProviderAuthStep extends Command.Service<RunProviderAuthStep>()(
+  "settings/ProvidersSettings/RunProviderAuthStep",
+  {
+    args: {
+      step: ProviderAuthStep,
+      instanceId: ProviderInstanceId,
+      flowId: Schema.NullOr(Schema.String),
+      interactionId: Schema.NullOr(Schema.String),
+      methodId: Schema.NullOr(Schema.String),
+      /** The pasted callback URL of a `complete` step, which carries the authorization code. */
+      text: Schema.Redacted(Schema.String),
+      values: Schema.Record(Schema.String, Schema.Redacted(Schema.String)),
+    },
+    success: AgentsAuthState,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ step, instanceId, flowId, interactionId, methodId, text, values }) => {
+        const flow = { instanceId, flowId: flowId ?? "", interactionId: interactionId ?? "" };
+        const effect =
+          step === "start"
+            ? api.startProviderAuthMethod({ instanceId, methodId })
+            : step === "credentials"
+              ? api.respondProviderAuth({
+                  ...flow,
+                  response: {
+                    type: "credentials",
+                    values: EffectRecord.map(values, Redacted.value),
+                  },
+                })
+              : step === "complete"
+                ? api.completeProviderAuth({
+                    instanceId,
+                    flowId: flowId ?? "",
+                    callbackUrl: Redacted.value(text).trim(),
+                  })
+                : api.removeProviderAuthMethod({ instanceId, methodId: methodId ?? "" });
+        return effect;
+      };
+    }),
+  );
+}
+
+class RunProviderInstall extends Command.Service<RunProviderInstall>()(
+  "settings/ProvidersSettings/RunProviderInstall",
+  {
+    args: {
+      instanceId: ProviderInstanceId,
+      cancelOperationId: Schema.NullOr(Schema.String),
+    },
+    success: AgentsInstallState,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ instanceId, cancelOperationId }) =>
+        cancelOperationId === null
+          ? api.startProviderInstall(instanceId)
+          : api.cancelProviderInstall({ instanceId, operationId: cancelOperationId });
+    }),
+  );
+}
+
+class PrepareAcpAgent extends Command.Service<PrepareAcpAgent>()(
+  "settings/ProvidersSettings/PrepareAcpAgent",
+  {
+    args: { agentId: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ agentId }) => api.prepareAcpAgent(agentId).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class UninstallAcpManagedBinary extends Command.Service<UninstallAcpManagedBinary>()(
+  "settings/ProvidersSettings/UninstallAcpManagedBinary",
+  {
+    args: { agentId: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ agentId }) => api.uninstallAcpManagedBinary(agentId).pipe(Effect.asVoid);
+    }),
+  );
+}
+
 const Msg = ProvidersSettingsMessage;
+
+const installResult = (instanceId: ProviderInstanceId) =>
+  Command.match({
+    onSuccess: (state: AgentsInstallState) =>
+      Msg.CompletedInstall({ instanceId, state, error: null }),
+    onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+      Msg.CompletedInstall({
+        instanceId,
+        state: null,
+        error: SettingsAgentsApi.settingsAgentsErrorText(error),
+      }),
+  });
 
 const environmentOf = (result: AsyncResult.AsyncResult<AgentsEnvironment, string>) =>
   AsyncResult.isSuccess(result) ? result.value : null;
@@ -151,7 +389,7 @@ const rowOf = (environment: AgentsEnvironment | null, instanceId: ProviderInstan
 
 const mutate = (mutation: ProviderInstanceMutation) =>
   MutateProviderInstance.make({ mutation }).pipe(
-    Command.map((error) => Msg.CompletedMutation({ error })),
+    agentsResult((error) => Msg.CompletedMutation({ error })),
   );
 
 const upsert = (row: AgentsProviderRow, instance: ProviderInstanceConfig) =>
@@ -159,7 +397,7 @@ const upsert = (row: AgentsProviderRow, instance: ProviderInstanceConfig) =>
 
 const saveSettings = (patch: Parameters<typeof SaveServerSettings.make>[0]["patch"]) =>
   SaveServerSettings.make({ patch }).pipe(
-    Command.map((error) => Msg.CompletedSaveSettings({ error })),
+    agentsResult((error) => Msg.CompletedSaveSettings({ error })),
   );
 
 const runAuth = (
@@ -173,9 +411,15 @@ const runAuth = (
     flowId: state?.flowId ?? null,
     interactionId: state?.consentInteractionId ?? null,
   }).pipe(
-    Command.map(({ state: next, error }) =>
-      Msg.CompletedProviderAuth({ instanceId, state: next, error }),
-    ),
+    Command.match({
+      onSuccess: (next) => Msg.CompletedProviderAuth({ instanceId, state: next, error: null }),
+      onFailure: (error) =>
+        Msg.CompletedProviderAuth({
+          instanceId,
+          state: null,
+          error: SettingsAgentsApi.settingsAgentsErrorText(error),
+        }),
+    }),
   );
 
 const authStep = (
@@ -197,9 +441,15 @@ const authStep = (
     text: Redacted.make(extra.text ?? ""),
     values: EffectRecord.map(extra.values ?? {}, (value) => Redacted.make(value)),
   }).pipe(
-    Command.map(({ state: next, error }) =>
-      Msg.CompletedProviderAuth({ instanceId, state: next, error }),
-    ),
+    Command.match({
+      onSuccess: (next) => Msg.CompletedProviderAuth({ instanceId, state: next, error: null }),
+      onFailure: (error) =>
+        Msg.CompletedProviderAuth({
+          instanceId,
+          state: null,
+          error: SettingsAgentsApi.settingsAgentsErrorText(error),
+        }),
+    }),
   );
 
 const AUTH_ACTIVE = new Set(["starting", "waiting", "verifying"]);
@@ -768,6 +1018,7 @@ const withRow = <
  * warm cache paints in the page's first frame instead of after the page's own Layer build.
  */
 export const ProvidersSettingsLayers = [
+  ...AgentsProviderSectionsLayers,
   GetAgentsEnvironment.layer,
   GetAgentsProviderSettings.layer,
   SearchAcpRegistry.layer,
@@ -782,9 +1033,7 @@ export const ProvidersSettingsLayers = [
   PrepareAcpAgent.layer,
   UninstallAcpManagedBinary.layer,
   GetTextGeneratorModels.layer,
-  CheckTextGenerator.layer,
   GetAcpSessions.layer,
-  RunAcpSessionAction.layer,
 ] as const;
 
 /** The page without its Layers, for the settings content that provides them. */
@@ -843,7 +1092,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ refreshing: true }).run(
             RefreshProviders.make({ instanceId: null }).pipe(
-              Command.map((error) => Msg.CompletedRefresh({ error })),
+              agentsResult((error) => Msg.CompletedRefresh({ error })),
             ),
           ),
     CompletedRefresh: ($, { error }) => $.evolve({ refreshing: false, error }),
@@ -852,7 +1101,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ updating: (ids) => [...ids, instanceId] }).run(
             UpdateProvider.make({ instanceId, driver }).pipe(
-              Command.map((error) => Msg.CompletedUpdate({ instanceId, error })),
+              agentsResult((error) => Msg.CompletedUpdate({ instanceId, error })),
             ),
           ),
     CompletedUpdate: ($, { instanceId, error }) =>
@@ -1138,7 +1387,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         typeof agentId === "string"
         ? step.run(
             UninstallAcpManagedBinary.make({ agentId }).pipe(
-              Command.map((error) => Msg.CompletedUninstallAcp({ error })),
+              agentsResult((error) => Msg.CompletedUninstallAcp({ error })),
             ),
           )
         : step;
@@ -1153,7 +1402,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       $.run(
         SaveAgentsSettings.make({
           patch: { setModelsHidden: [{ instanceId, model, hidden }] },
-        }).pipe(Command.map((error) => Msg.CompletedSaveSettings({ error }))),
+        }).pipe(agentsResult((error) => Msg.CompletedSaveSettings({ error }))),
       ),
     PressedSetAllModelsHidden: ($, { instanceId, hidden }) =>
       withRow($, instanceId, (row) =>
@@ -1164,7 +1413,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                 .filter((entry) => !entry.isCustom)
                 .map((entry) => ({ instanceId, model: entry.slug, hidden })),
             },
-          }).pipe(Command.map((error) => Msg.CompletedSaveSettings({ error }))),
+          }).pipe(agentsResult((error) => Msg.CompletedSaveSettings({ error }))),
         ),
       ),
     ToggledModelFavorite: ($, { instanceId, model, favorite }) =>
@@ -1319,7 +1568,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     PressedInstall: ($, { instanceId }) =>
       $.evolve({ installWatching: instanceId }).run(
         RunProviderInstall.make({ instanceId, cancelOperationId: null }).pipe(
-          Command.map(({ state, error }) => Msg.CompletedInstall({ instanceId, state, error })),
+          installResult(instanceId),
         ),
       ),
     PressedCancelInstall: ($, { instanceId }) => {
@@ -1327,7 +1576,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       return operationId
         ? $.run(
             RunProviderInstall.make({ instanceId, cancelOperationId: operationId }).pipe(
-              Command.map(({ state, error }) => Msg.CompletedInstall({ instanceId, state, error })),
+              installResult(instanceId),
             ),
           )
         : $.model;
@@ -1461,7 +1710,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               config: { enabled: true, setupMode: "managed" },
             },
           },
-        }).pipe(Command.map((error) => Msg.CreatedChatGptAccount({ instanceId, error }))),
+        }).pipe(agentsResult((error) => Msg.CreatedChatGptAccount({ instanceId, error }))),
       );
     },
     // apps/web's AddCodexAccountDialog keeps the dialog open and starts the new account's sign-in.
@@ -1535,7 +1784,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ acpPreparing: agentId }).run(
             PrepareAcpAgent.make({ agentId }).pipe(
-              Command.map((error) => Msg.CompletedPrepareAcp({ agentId, name, icon, error })),
+              agentsResult((error) => Msg.CompletedPrepareAcp({ agentId, name, icon, error })),
             ),
           ),
     CompletedPrepareAcp: ($, { agentId, name, icon, error }) => {

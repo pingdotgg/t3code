@@ -35,7 +35,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 
-import { GetAgentsEnvironment } from "./AgentsQueries.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { AgentsBanner, UnavailableGroup } from "./AgentsSettingsUi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";

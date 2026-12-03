@@ -19,7 +19,7 @@ import {
   DEFAULT_DATA_SETTINGS,
 } from "../../services/SettingsDataApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
-import { dataSettingsSubscription, UpdateDataSettings } from "./DataSettingsCommands.ts";
+import { dataSettingsSubscription } from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { clampRetentionDays, DataRetentionControl, RETENTION_DRAFT_DAYS } from "./DataUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
@@ -34,6 +34,7 @@ import {
   scopedDataSettings,
   scopedWrite,
 } from "./DataProjectScope.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 
 const DraftKey = Schema.Literals([
   "worktreesDirectory",
@@ -55,6 +56,24 @@ export const WorktreesSettingsModel = Schema.Struct({
   projectCleanupSupported: Schema.Boolean,
 });
 export type WorktreesSettingsModel = typeof WorktreesSettingsModel.Type;
+
+/** Saves a server settings patch; the page reports a failure in its banner. */
+class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
+  "settings/WorktreesSettings/UpdateDataSettings",
+  {
+    args: { patch: SettingsDataApi.DataSettingsPatch },
+    success: SettingsDataApi.DataServerSettings,
+    error: SettingsDataApi.DataError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ patch }) => api.updateSettings(patch);
+    }),
+  );
+}
 
 export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   ReceivedSettings: { settings: DataServerSettings },
@@ -161,7 +180,10 @@ const saveSettings = (patch: DataSettingsPatch) =>
   UpdateDataSettings.make({ patch }).pipe(
     Command.match({
       onSuccess: (settings) => WorktreesSettingsMessage.SucceededUpdateDataSettings({ settings }),
-      onFailure: (message) => WorktreesSettingsMessage.FailedUpdateDataSettings({ message }),
+      onFailure: (error) =>
+        WorktreesSettingsMessage.FailedUpdateDataSettings({
+          message: SettingsDataApi.dataErrorText(error),
+        }),
     }),
   );
 

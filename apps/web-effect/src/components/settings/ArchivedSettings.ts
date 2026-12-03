@@ -30,12 +30,12 @@ import { Icons } from "../Icons.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
+import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
 import {
   ArchiveSnapshotArgs,
   archiveSnapshotArgs,
   cachedArchiveSnapshot,
-  GetArchiveSnapshot,
-} from "./DataSettingsCommands.ts";
+} from "./dataServerSettings.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
 const ThreadAction = Schema.Literals(["unarchive", "delete"]);

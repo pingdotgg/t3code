@@ -18,21 +18,16 @@ import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { GetAgentsDeviceHosts } from "../../queries/settings/GetAgentsDeviceHosts.ts";
 import {
-  CheckEasAccount,
-  CheckSimlockIdentity,
-  GetAgentsDeviceHosts,
-  RetryDeviceHost,
-  SaveDeviceHosts,
-  TestSshDeviceHost,
-} from "./AgentsDevicesCommands.ts";
-import {
+  AgentsDeviceHostsPatch,
+  AgentsDeviceHostsTag,
   AgentsEasAccount,
+  AgentsSimlockIdentity,
   type AgentsDeviceHosts,
-  type AgentsDeviceHostsPatch,
 } from "../../domain/settings/AgentsDevicesModel.ts";
 import type { AgentsDeviceState } from "../../domain/settings/AgentsModel.ts";
-import { GetAgentsDevices } from "./AgentsQueries.ts";
+import { GetAgentsDevices } from "../../queries/settings/GetAgentsDevices.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { ChevronDown, EllipsisVertical, Plus } from "lucide";
 
@@ -47,6 +42,10 @@ import {
   Spinner,
 } from "../../ui/index.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { agentsResult } from "./agentsResult.ts";
+import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
+import { AgentsDevicesTag } from "../../domain/settings/AgentsModel.ts";
+import * as Effect from "effect/Effect";
 
 const HostKind = Schema.Literals(["ssh", "eas", "simlock"]);
 type HostKind = typeof HostKind.Type;
@@ -97,6 +96,113 @@ const Check = Schema.Struct({
 });
 type Check = typeof Check.Type;
 
+class SaveDeviceHosts extends Command.Service<SaveDeviceHosts>()(
+  "settings/AgentsDevicesSources/SaveDeviceHosts",
+  {
+    args: { patch: AgentsDeviceHostsPatch },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    mode: "queue",
+    invalidates: () => [AgentsDeviceHostsTag, AgentsDevicesTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ patch }) => api.saveDeviceHosts(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+class RetryDeviceHost extends Command.Service<RetryDeviceHost>()(
+  "settings/AgentsDevicesSources/RetryDeviceHost",
+  {
+    args: { hostId: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsDevicesTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ hostId }) => api.retryDeviceHost(hostId).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+const SshHostCheck = Schema.Struct({
+  hubInstalled: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+});
+
+class TestSshDeviceHost extends Command.Service<TestSshDeviceHost>()(
+  "settings/AgentsDevicesSources/TestSshDeviceHost",
+  {
+    args: { host: SshDeviceHostConfig },
+    success: SshHostCheck,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ host }) =>
+        api
+          .testSshDeviceHost(host)
+          .pipe(Effect.map(({ hubInstalled, detail }) => ({ hubInstalled, detail })));
+    }),
+  );
+}
+
+class CheckEasAccount extends Command.Service<CheckEasAccount>()(
+  "settings/AgentsDevicesSources/CheckEasAccount",
+  {
+    args: {
+      hostId: Schema.NullOr(Schema.String),
+      accessToken: Schema.NullOr(Schema.Redacted(Schema.String)),
+    },
+    success: AgentsEasAccount,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ hostId, accessToken }) =>
+        api.checkEasAccount({
+          ...(hostId === null ? {} : { hostId }),
+          ...(accessToken === null ? {} : { accessToken }),
+        });
+    }),
+  );
+}
+
+class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>()(
+  "settings/AgentsDevicesSources/CheckSimlockIdentity",
+  {
+    args: {
+      gatewayUrl: Schema.String,
+      hostId: Schema.NullOr(Schema.String),
+      agentToken: Schema.NullOr(Schema.Redacted(Schema.String)),
+    },
+    success: AgentsSimlockIdentity,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return ({ gatewayUrl, hostId, agentToken }) =>
+        api.checkSimlockIdentity({
+          gatewayUrl,
+          ...(hostId === null ? {} : { hostId }),
+          ...(agentToken === null ? {} : { agentToken }),
+        });
+    }),
+  );
+}
+
 const DeviceSourcesMessage = UiSchema.TaggedEnum({
   PressedAddHost: { kind: HostKind },
   PressedEditHost: { kind: HostKind, id: Schema.String },
@@ -135,6 +241,20 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   CompletedRetryHost: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
+
+/** Reports a host test as the row's check: passed with what it found, or why it failed. */
+const testResult = (key: string) =>
+  Command.match({
+    onSuccess: ({ hubInstalled, detail }: typeof SshHostCheck.Type) =>
+      DeviceSourcesMessage.CompletedTest({ key, ok: true, hubInstalled, detail }),
+    onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
+      DeviceSourcesMessage.CompletedTest({
+        key,
+        ok: false,
+        hubInstalled: false,
+        detail: SettingsAgentsApi.settingsAgentsErrorText(error),
+      }),
+  });
 type Msg = typeof DeviceSourcesMessage.Type;
 type H = Html.H<Msg>;
 
@@ -951,7 +1071,7 @@ const HostRow = (
 
 const save = (patch: Parameters<typeof SaveDeviceHosts.make>[0]["patch"]) =>
   SaveDeviceHosts.make({ patch }).pipe(
-    Command.map((error) => DeviceSourcesMessage.CompletedSaveHosts({ error })),
+    agentsResult((error) => DeviceSourcesMessage.CompletedSaveHosts({ error })),
   );
 
 const withoutDraftCheck = (checks: { readonly [key: string]: Check }) =>
@@ -1028,13 +1148,7 @@ export const AgentsDeviceSources = Html.component({
                     },
                   }),
                 })
-                .run(
-                  TestSshDeviceHost.make({ host }).pipe(
-                    Command.map((outcome) =>
-                      DeviceSourcesMessage.CompletedTest({ key: id, ...outcome }),
-                    ),
-                  ),
-                )
+                .run(TestSshDeviceHost.make({ host }).pipe(testResult(id)))
             : closed;
         }
         const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
@@ -1115,13 +1229,7 @@ export const AgentsDeviceSources = Html.component({
                 ...checks,
                 draft: { ok: false, pending: true, message: msg("Checking…"), detail: null },
               }),
-            }).run(
-              TestSshDeviceHost.make({ host: host.value }).pipe(
-                Command.map((outcome) =>
-                  DeviceSourcesMessage.CompletedTest({ key: "draft", ...outcome }),
-                ),
-              ),
-            );
+            }).run(TestSshDeviceHost.make({ host: host.value }).pipe(testResult("draft")));
       },
       PressedTestHost: ($, { id }) => {
         const host = hostsOf($.queries)?.ssh.find((entry) => entry.id === id);
@@ -1136,13 +1244,7 @@ export const AgentsDeviceSources = Html.component({
                   detail: null,
                 },
               }),
-            }).run(
-              TestSshDeviceHost.make({ host }).pipe(
-                Command.map((outcome) =>
-                  DeviceSourcesMessage.CompletedTest({ key: id, ...outcome }),
-                ),
-              ),
-            )
+            }).run(TestSshDeviceHost.make({ host }).pipe(testResult(id)))
           : $.model;
       },
       CompletedTest: ($, { key, ok, hubInstalled, detail }) =>
@@ -1182,9 +1284,15 @@ export const AgentsDeviceSources = Html.component({
             hostId: token === null && !draft.clearToken ? draft.originalId : null,
             accessToken: token,
           }).pipe(
-            Command.map(({ account, error }) =>
-              DeviceSourcesMessage.CompletedCheckEasAccount({ account, error }),
-            ),
+            Command.match({
+              onSuccess: (account) =>
+                DeviceSourcesMessage.CompletedCheckEasAccount({ account, error: null }),
+              onFailure: (error) =>
+                DeviceSourcesMessage.CompletedCheckEasAccount({
+                  account: null,
+                  error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                }),
+            }),
           ),
         );
       },
@@ -1232,24 +1340,25 @@ export const AgentsDeviceSources = Html.component({
             hostId: token === null && !draft.clearToken ? draft.originalId : null,
             agentToken: token,
           }).pipe(
-            Command.map(({ identity, error }) =>
-              DeviceSourcesMessage.CompletedCheckSimlockToken(
-                identity === null
-                  ? error === null
-                    ? { ok: false, message: msg("Could not check the agent token"), detail: null }
-                    : { ok: false, message: "", detail: error }
-                  : {
-                      ok: true,
-                      detail: null,
-                      message:
-                        identity.tokenSource === "env"
-                          ? asText(
-                              msg`Using this machine's agent-device token (${{ signedInAs: identity.signedInAs }}).`,
-                            )
-                          : asText(msg`Accepted as ${{ signedInAs: identity.signedInAs }}.`),
-                    },
-              ),
-            ),
+            Command.match({
+              onSuccess: (identity) =>
+                DeviceSourcesMessage.CompletedCheckSimlockToken({
+                  ok: true,
+                  detail: null,
+                  message:
+                    identity.tokenSource === "env"
+                      ? asText(
+                          msg`Using this machine's agent-device token (${{ signedInAs: identity.signedInAs }}).`,
+                        )
+                      : asText(msg`Accepted as ${{ signedInAs: identity.signedInAs }}.`),
+                }),
+              onFailure: (error) =>
+                DeviceSourcesMessage.CompletedCheckSimlockToken({
+                  ok: false,
+                  message: "",
+                  detail: SettingsAgentsApi.settingsAgentsErrorText(error),
+                }),
+            }),
           ),
         );
       },
@@ -1260,7 +1369,7 @@ export const AgentsDeviceSources = Html.component({
       PressedRetryHost: ($, { id }) =>
         $.run(
           RetryDeviceHost.make({ hostId: id }).pipe(
-            Command.map((error) => DeviceSourcesMessage.CompletedRetryHost({ error })),
+            agentsResult((error) => DeviceSourcesMessage.CompletedRetryHost({ error })),
           ),
         ),
       CompletedRetryHost: ($, { error }) => $.evolve({ error }),

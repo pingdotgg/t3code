@@ -20,14 +20,13 @@ import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
 import { withProjectGroupingOverride, type DataProjectGroup } from "./DataProjectGroups.ts";
 import { projectScopeMembers, scopedDataPatch } from "./DataProjectScope.ts";
+import { GetArchiveSnapshot } from "../../queries/settings/GetArchiveSnapshot.ts";
 import {
   ArchiveSnapshotArgs,
   archiveSnapshotArgs,
   cachedArchiveSnapshot,
   dataSettingsSubscription,
-  GetArchiveSnapshot,
-  UpdateDataSettings,
-} from "./DataSettingsCommands.ts";
+} from "./dataServerSettings.ts";
 import {
   DEFAULT_GROUPING,
   effectiveModel,
@@ -43,6 +42,24 @@ import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
 // apps/web's ProjectsSettings: a chooser of project groups (one row per repository, as the
 // sidebar groups them), then the chosen group's ProjectSettingsPanel (DataProjectDetail.ts).
+
+/** Saves a server settings patch; the page reports a failure in its banner. */
+class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
+  "settings/ProjectsSettings/UpdateDataSettings",
+  {
+    args: { patch: SettingsDataApi.DataSettingsPatch },
+    success: SettingsDataApi.DataServerSettings,
+    error: SettingsDataApi.DataError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ patch }) => api.updateSettings(patch);
+    }),
+  );
+}
 
 class FetchProjects extends Command.Service<FetchProjects>()("settingsData/FetchProjects", {
   args: ArchiveSnapshotArgs,
@@ -303,7 +320,10 @@ const updateProjectSettings = ($: ProjectsStep, patch: SettingsDataApi.DataSetti
       Command.match({
         onSuccess: (next) =>
           ProjectsSettingsMessage.SucceededUpdateDataSettings({ settings: next }),
-        onFailure: (message) => ProjectsSettingsMessage.FailedUpdateDataSettings({ message }),
+        onFailure: (error) =>
+          ProjectsSettingsMessage.FailedUpdateDataSettings({
+            message: SettingsDataApi.dataErrorText(error),
+          }),
       }),
     ),
   );

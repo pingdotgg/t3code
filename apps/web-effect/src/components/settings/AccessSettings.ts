@@ -33,7 +33,7 @@ import {
   AgentsEnvironmentTag,
   AgentsAccessTag,
 } from "../../domain/settings/AgentsModel.ts";
-import { GetAgentsAccess } from "./AgentsQueries.ts";
+import { GetAgentsAccess } from "../../queries/settings/GetAgentsAccess.ts";
 import { UseInAnotherAppDialog } from "./IntegrationsSettings.ts";
 import {
   AGENTS_SCOPE_OPTIONS,

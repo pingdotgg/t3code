@@ -12,7 +12,7 @@ import {
   DataSettingsPatch,
   DEFAULT_DATA_SETTINGS,
 } from "../../services/SettingsDataApi.ts";
-import { dataSettingsSubscription, UpdateDataSettings } from "./DataSettingsCommands.ts";
+import { dataSettingsSubscription } from "./dataServerSettings.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { DataStorageCleanup } from "./DataStorageCleanup.ts";
 import { Icons } from "../Icons.ts";
@@ -41,6 +41,8 @@ import {
   scopedDataSettings,
   scopedWrite,
 } from "./DataProjectScope.ts";
+import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
+import * as Effect from "effect/Effect";
 
 export const MaintenanceSettingsModel = Schema.Struct({
   settings: Schema.NullOr(DataServerSettings),
@@ -49,6 +51,24 @@ export const MaintenanceSettingsModel = Schema.Struct({
   intervalDrafts: Schema.Record(Schema.String, Schema.String),
 });
 export type MaintenanceSettingsModel = typeof MaintenanceSettingsModel.Type;
+
+/** Saves a server settings patch; the page reports a failure in its banner. */
+class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
+  "settings/MaintenanceSettings/UpdateDataSettings",
+  {
+    args: { patch: SettingsDataApi.DataSettingsPatch },
+    success: SettingsDataApi.DataServerSettings,
+    error: SettingsDataApi.DataError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ patch }) => api.updateSettings(patch);
+    }),
+  );
+}
 
 export const MaintenanceSettingsMessage = UiSchema.TaggedEnum({
   ReceivedSettings: { settings: DataServerSettings },
@@ -185,7 +205,10 @@ const saveSettings = (patch: DataSettingsPatch) =>
   UpdateDataSettings.make({ patch }).pipe(
     Command.match({
       onSuccess: (settings) => MaintenanceSettingsMessage.SucceededUpdateDataSettings({ settings }),
-      onFailure: (message) => MaintenanceSettingsMessage.FailedUpdateDataSettings({ message }),
+      onFailure: (error) =>
+        MaintenanceSettingsMessage.FailedUpdateDataSettings({
+          message: SettingsDataApi.dataErrorText(error),
+        }),
     }),
   );
 

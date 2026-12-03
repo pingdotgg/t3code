@@ -51,9 +51,11 @@ import {
   AgentsSourceControlTag,
   type AgentsSourceControlItem,
 } from "../../domain/settings/AgentsModel.ts";
-import { GetAgentsEnvironment, GetAgentsSourceControl } from "./AgentsQueries.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { GetAgentsSourceControl } from "../../queries/settings/GetAgentsSourceControl.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
-import { GetIssueTrackers, GetSourceControlSettings } from "./AgentsSourceControlCommands.ts";
+import { GetIssueTrackers } from "../../queries/settings/GetIssueTrackers.ts";
+import { GetSourceControlSettings } from "../../queries/settings/GetSourceControlSettings.ts";
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import {

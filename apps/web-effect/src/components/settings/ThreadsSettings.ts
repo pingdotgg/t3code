@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { dataSettingsSubscription, UpdateDataSettings } from "./DataSettingsCommands.ts";
+import { dataSettingsSubscription } from "./dataServerSettings.ts";
 import { DataModelPicker, type DataModelOptionValue } from "./DataModelPicker.ts";
 import {
   ENVIRONMENT_WIDE_NOTE,
@@ -81,6 +81,24 @@ const ADVANCED_TARGETS: ReadonlySet<string> = new Set([
   "thread-title-instructions",
   "response-streaming",
 ]);
+
+/** Saves a server settings patch; the page reports a failure in its banner. */
+class UpdateDataSettings extends Command.Service<UpdateDataSettings>()(
+  "settings/ThreadsSettings/UpdateDataSettings",
+  {
+    args: { patch: SettingsDataApi.DataSettingsPatch },
+    success: SettingsDataApi.DataServerSettings,
+    error: SettingsDataApi.DataError,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return ({ patch }) => api.updateSettings(patch);
+    }),
+  );
+}
 
 export const ThreadsSettingsMessage = UiSchema.TaggedEnum({
   ToggledAdvanced: {},
@@ -264,7 +282,10 @@ const saveSettings = (patch: SettingsDataApi.DataSettingsPatch) =>
   UpdateDataSettings.make({ patch }).pipe(
     Command.match({
       onSuccess: (settings) => ThreadsSettingsMessage.SucceededUpdateDataSettings({ settings }),
-      onFailure: (message) => ThreadsSettingsMessage.FailedUpdateDataSettings({ message }),
+      onFailure: (error) =>
+        ThreadsSettingsMessage.FailedUpdateDataSettings({
+          message: SettingsDataApi.dataErrorText(error),
+        }),
     }),
   );
 
