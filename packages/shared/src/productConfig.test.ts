@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   parseForkClerkHostname,
   parseForkOwnedOrigin,
+  resolveDesktopUpdateRepository,
   resolveProductConfig,
   UPSTREAM_LINK_COMPATIBILITY_ORIGINS,
 } from "./productConfig.ts";
@@ -19,6 +20,48 @@ const connect = {
   T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: "client",
   T3CODE_RELAY_URL: "https://relay.fork.example.test",
 };
+
+describe("resolveDesktopUpdateRepository", () => {
+  it("prefers the explicit update repository and otherwise uses the CI repository", () => {
+    expect(
+      resolveDesktopUpdateRepository({
+        GITHUB_REPOSITORY: "pingdotgg/t3code",
+        T3CODE_DESKTOP_UPDATE_REPOSITORY: " fork/releases ",
+      }),
+    ).toEqual({ owner: "fork", name: "releases" });
+    expect(resolveDesktopUpdateRepository({ GITHUB_REPOSITORY: "fork/ci-repo" })).toEqual({
+      owner: "fork",
+      name: "ci-repo",
+    });
+    expect(resolveDesktopUpdateRepository({})).toBeNull();
+  });
+
+  it.each([
+    "",
+    "  ",
+    "owner/repo/extra",
+    "owner#notes/repo",
+    "owner/repo?tab=notes",
+    "owner/..",
+    "Pingdotgg/T3Code",
+  ])(
+    "rejects an invalid explicit repository even when the CI repository is valid: %j",
+    (repository) => {
+      expect(() =>
+        resolveDesktopUpdateRepository({
+          T3CODE_DESKTOP_UPDATE_REPOSITORY: repository,
+          GITHUB_REPOSITORY: "fork/ci-repo",
+        }),
+      ).toThrow("T3CODE_DESKTOP_UPDATE_REPOSITORY");
+    },
+  );
+
+  it("rejects an upstream CI repository when there is no explicit override", () => {
+    expect(() => resolveDesktopUpdateRepository({ GITHUB_REPOSITORY: "pingdotgg/t3code" })).toThrow(
+      "GITHUB_REPOSITORY",
+    );
+  });
+});
 
 describe("resolveProductConfig", () => {
   it.each([{}, { T3CODE_DISTRIBUTION: "" }, { T3CODE_DISTRIBUTION: "fork" }])(

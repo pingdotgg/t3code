@@ -188,11 +188,12 @@ export const UPSTREAM_REFERENCE_BASELINE: ReadonlyArray<{
       "app.t3.codes": 1,
       "latest.app.t3.codes": 1,
       "nightly.app.t3.codes": 1,
+      "pingdotgg/t3code": 1,
       "t3.codes": 2,
     },
     reason:
-      "Single owner of upstream isolation: names the upstream hosts only to reject them and to accept pasted upstream links.",
-    tracking: ["#103"],
+      "Names upstream targets to reject them in fork configuration and allow pasted upstream links.",
+    tracking: ["#103", "#125"],
   },
   {
     file: "packages/source-control-github/src/server/githubStackRebase.ts",

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
@@ -96,17 +96,18 @@ describe("desktop update button state", () => {
 });
 
 describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to the fork release repository for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/YmSaki/t3codeJP/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/YmSaki/t3codeJP/releases/tag/v1.2.3",
-      );
-    },
-  );
+  it("links the encoded version under the configured release history", () => {
+    const historyUrl = "https://github.com/fork/custom-repo/releases";
+    vi.stubGlobal("__T3CODE_DESKTOP_UPDATE_RELEASES_URL__", historyUrl);
+    try {
+      expect(getDesktopUpdateReleaseHistoryUrl()).toBe(historyUrl);
+      expect(getDesktopUpdateReleaseUrl(" 1.2.3+build ")).toBe(`${historyUrl}/tag/v1.2.3%2Bbuild`);
+      vi.stubGlobal("__T3CODE_DESKTOP_UPDATE_RELEASES_URL__", null);
+      expect(getDesktopUpdateReleaseUrl("1.2.3")).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("canCheckForUpdate", () => {

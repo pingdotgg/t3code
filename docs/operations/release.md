@@ -788,10 +788,12 @@ switch in Settings reads that tag and refuses an older desktop build.
   - Background checks run on startup delay + interval.
   - No automatic download or install.
   - The desktop UI shows a rocket update button when an update is available; click once to download, click again after download to restart/install.
-- Provider: GitHub Releases (`provider: github`) configured at build time.
-- Repository slug source:
+- GitHub Releases uses the repository resolved when building the Web bundle:
   - `T3CODE_DESKTOP_UPDATE_REPOSITORY` (format `owner/repo`), if set.
   - otherwise `GITHUB_REPOSITORY` from GitHub Actions.
+- Electron packaging (including `--skip-build`) reads that value from the bundled client.
+  An unset repository disables the release links and the GitHub update feed. Preview packages
+  always omit the feed.
 - Required release assets for updater:
   - platform installers (`.exe`, `.dmg`, `.AppImage`, `.deb`, plus macOS `.zip` for Squirrel.Mac update payloads)
   - channel metadata: `latest*.yml` for stable releases, `nightly*.yml` for nightly releases

@@ -104,10 +104,6 @@ on:
       release_channel:
         required: true
         type: string
-      update_repository:
-        required: false
-        default: ""
-        type: string
       linux_executable_name:
         required: false
         default: t3code
@@ -157,7 +153,6 @@ jobs:
     # "Wait for Linux CLI archive"), so it gets that wait on top of the usual 30.
     timeout-minutes: ${{ inputs.platform == 'win' && 70 || 30 }}
     env:
-      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ inputs.update_repository }}
       T3CODE_DISTRIBUTION: ${{ github.repository == 'YmSaki/t3codeJP' && 'fork' || '' }}
       T3CODE_CLERK_PUBLISHABLE_KEY: ${{ inputs.clerk_publishable_key }}
       T3CODE_CLERK_JWT_TEMPLATE: ${{ inputs.clerk_jwt_template }}
