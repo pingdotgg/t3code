@@ -7,10 +7,11 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { Fragment, memo, useState } from "react";
+import { Fragment, memo, useEffect, useEffectEvent, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
+import { subscribeDocumentReturn } from "../lib/documentActivity";
 import {
   rememberWorktreeRepositories,
   setWorktreeBaseBranch,
@@ -76,6 +77,14 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const [typedBaseBranch, setTypedBaseBranch] = useState<string | null>(null);
   const gt = useGT();
   const messages = useMessages();
+  const noChoice = choices?.length === 0;
+  const refreshFolders = useEffectEvent(refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden picker has no menu to open; re-read the folders when it is offered or the user returns, as a repository may have had its first commit since
+  useEffect(() => {
+    if (!noChoice) return;
+    refreshFolders();
+    return subscribeDocumentReturn(() => refreshFolders());
+  }, [noChoice, props.project.environmentId, props.project.id]);
 
   // A base that leaves nothing to choose keeps its field, so it can be changed back.
   if (choices === null || (choices.length === 0 && !(props.offersBaseBranch && baseBranch !== "")))
