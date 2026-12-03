@@ -1,5 +1,5 @@
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a590eb901 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..5af241592f30fcf4822d07d763de1bead99dff80 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -95,6 +95,8 @@ var Editor = class {
@@ -86,17 +86,12 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  			if (refocusEditor) this.#focus();
  			if (this.#options.enabledSelectionAction === true && this.#selections !== void 0 && this.#selections.length > 0 && !isCollapsedSelection(this.#selections.at(-1))) this.#updateSelections(this.#selections);
  		};
-@@ -1061,15 +1086,23 @@ var Editor = class {
+@@ -1061,15 +1086,18 @@ var Editor = class {
  				if (this.#selections !== void 0 && this.#selections.length > 1 && !this.#isContentMouseDown) return;
  				const composedRange = getComposedSelectionRange(shadowRoot);
  				if (composedRange === void 0 || !this.#rangeBelongsToEditor(composedRange)) return;
 -				const selection = convertSelection(composedRange, 0);
-+				// The native selectAll editing command (context menu Select All) selects the content element itself, which has no line position.
-+				const contentEl = this.#contentElement;
-+				if (composedRange.startContainer === contentEl && composedRange.endContainer === contentEl && composedRange.startOffset === 0 && composedRange.endOffset === contentEl.childNodes.length) {
-+					this.#runCommand("selectAll");
-+					return;
-+				}
++				if (this.#adoptNativeSelectAll(composedRange)) return;
 +				let selection = convertSelection(composedRange, 0);
 +				if (this.#isContentMouseDown && !this.#shiftKeyPressed && this.#selectionStart !== void 0) selection = this.#resolveMouseDragSelection(composedRange, selection);
  				if (selection === void 0) return;
@@ -113,7 +108,24 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  				else if (this.#selections !== void 0 && this.#selections.length === 1) {
  					const previous = this.#selections[0];
  					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1104,8 +1137,50 @@ var Editor = class {
+@@ -1095,6 +1123,16 @@ var Editor = class {
+ 			}, { passive: true })
+ 		];
+ 	}
++	// The native selectAll editing command (context menu Select All) selects the content element itself, which has no line position.
++	// Copy and cut can run before the selectionchange that reports it, so they check too.
++	#adoptNativeSelectAll(range) {
++		const shadowRoot = this.#fileContainer?.shadowRoot;
++		if (range === void 0 && shadowRoot != null) range = getComposedSelectionRange(shadowRoot);
++		const contentEl = this.#contentElement;
++		if (contentEl === void 0 || range === void 0 || range.startContainer !== contentEl || range.endContainer !== contentEl || range.startOffset !== 0 || range.endOffset !== contentEl.childNodes.length) return false;
++		this.#runCommand("selectAll");
++		return true;
++	}
+ 	#resetSelectionGesture() {
+ 		this.#selectEventDisposes?.forEach((dispose) => dispose());
+ 		this.#selectEventDisposes = void 0;
+@@ -1104,8 +1142,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -164,7 +176,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1205,7 @@ var Editor = class {
+@@ -1130,6 +1210,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -172,7 +184,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1163,6 +1239,7 @@ var Editor = class {
+@@ -1163,6 +1244,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -180,7 +192,22 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1397,6 +1474,7 @@ var Editor = class {
+@@ -1261,12 +1343,14 @@ var Editor = class {
+ 			addEventListener(contentEl, "copy", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				e.preventDefault();
++				this.#adoptNativeSelectAll();
+ 				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
+ 				else this.#writeSelectionClipboardData(e.clipboardData, this.#getSelectionText(), this.#getSelectionClipboardTexts());
+ 			}),
+ 			addEventListener(contentEl, "cut", (e) => {
+ 				if (!targetIsContentElement(e)) return;
+ 				e.preventDefault();
++				this.#adoptNativeSelectAll();
+ 				if (this.#isDeletedTextSelectionActive()) e.clipboardData?.setData("text", this.#deletedTextForClipboard());
+ 				else {
+ 					const selectionTexts = this.#getSelectionClipboardTexts();
+@@ -1397,6 +1481,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -188,7 +215,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1852,7 +1930,9 @@ var Editor = class {
+@@ -1852,7 +1937,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -199,7 +226,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +1940,12 @@ var Editor = class {
+@@ -1860,12 +1947,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -215,7 +242,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -2013,7 +2093,13 @@ var Editor = class {
+@@ -2013,7 +2100,13 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -230,7 +257,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2123,6 +2209,16 @@ var Editor = class {
+@@ -2123,6 +2216,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -247,7 +274,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2241,19 @@ var Editor = class {
+@@ -2145,6 +2248,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -267,7 +294,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..1987625bd19b7401e6f89e68f11bd94a
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -3370,6 +3479,7 @@ var Editor = class {
+@@ -3370,6 +3486,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();

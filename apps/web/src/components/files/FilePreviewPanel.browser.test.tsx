@@ -458,19 +458,17 @@ describe("editable source select all", () => {
     editor.focus();
 
     document.execCommand("selectAll");
-
-    await vi.waitFor(() => {
-      const clipboardData = new DataTransfer();
-      editor.dispatchEvent(
-        new ClipboardEvent("copy", {
-          clipboardData,
-          bubbles: true,
-          cancelable: true,
-          composed: true,
-        }),
-      );
-      expect(clipboardData.getData("text/plain")).toBe(contents);
-    });
+    // Copy in the same task, before the selectionchange that reports the native selection.
+    const clipboardData = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe(contents);
   });
 });
 
