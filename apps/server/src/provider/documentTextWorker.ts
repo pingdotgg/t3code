@@ -1881,13 +1881,21 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const doc = readText(main, styleRunHidden);
+      let notesCut = false;
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
         const noteTarget = relationTarget(`${kind}s`);
         const notePath = noteTarget && NodePath.posix.resolve(dir, noteTarget).slice(1);
         if (!notePath || !has(notePath)) continue;
         const bodies = new Map<string, string>();
-        for (const note of all(read(notePath, styleRunHidden), kind)) {
+        // A cut part keeps the notes before the limit; the last one may be incomplete.
+        const notePart = readText(notePath, styleRunHidden);
+        const notes = [...all(notePart, kind)];
+        if (notePart.truncated) {
+          notesCut = true;
+          notes.pop();
+        }
+        for (const note of notes) {
           const body = Array.from(wordNoteParagraphs(note), (paragraph) =>
             [...text(paragraph)].filter((part) => typeof part === "string").join(""),
           )
@@ -1929,6 +1937,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
       yield* paragraphs(doc);
       endIfCut(doc);
+      if (notesCut) throw new Truncation("XML node limit");
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       const odfTextStyles: OdfTextStyles | undefined =
