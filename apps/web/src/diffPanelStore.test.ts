@@ -9,6 +9,7 @@ import {
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
+import { withNewFilesFolded } from "./lib/diffCollapse";
 
 describe("diffPanelStore", () => {
   beforeEach(() => {
@@ -17,7 +18,10 @@ describe("diffPanelStore", () => {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
   });
 
   it("keeps a tool call selection independent of checkpoints and allows returning to Git changes", () => {
@@ -130,6 +134,14 @@ describe("diffPanelStore", () => {
     expect(useDiffPanelSessionStore.getState().collapsedFileKeysByScopeKey[scopeKey]).toEqual(
       new Set(),
     );
+    const session = useDiffPanelSessionStore.getState();
+    expect(
+      withNewFilesFolded(
+        session.collapsedFileKeysByScopeKey[scopeKey],
+        session.knownFileKeysByScopeKey[scopeKey],
+        defaults,
+      ),
+    ).toEqual(new Set());
     expect(defaults).toEqual(new Set(["src/app.ts", "src/index.ts"]));
   });
 
