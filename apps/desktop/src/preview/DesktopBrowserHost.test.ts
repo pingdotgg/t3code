@@ -1819,7 +1819,7 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
-  it.effect("lets a person's download through while the server's own session awaits the page", () =>
+  it.effect("credits the agent with a download its evaluate on an extra session starts", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
       const debuggee = makeDebuggee();
@@ -1830,19 +1830,23 @@ describe("DesktopBrowserHost", () => {
       yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
       const raw = (message: Record<string, unknown>) =>
         host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+      const evaluate = (id: number, params: Record<string, unknown>) =>
+        raw({ id, method: "Runtime.evaluate", params, sessionId: "t3-preview-page-1" });
 
+      // The server's session, where both the agent's evaluate and its own title watch run.
       yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
       expect(yield* Queue.take(replies)).toBe(1);
-      // Like the server's title watch, which answers only when the page's title changes.
-      yield* raw({
-        id: 2,
-        method: "Runtime.evaluate",
-        params: { awaitPromise: true },
-        sessionId: "t3-preview-page-1",
-      });
+      // The title watch answers only when the page's title changes.
+      yield* evaluate(2, { contextId: 7, expression: "titleChange", awaitPromise: true });
       yield* settle;
       now += 6_000;
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+
+      // The agent's script waits on a timer before it clicks a download link.
+      yield* evaluate(3, { expression: "timer", awaitPromise: true });
+      yield* settle;
+      now += 6_000;
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
     }).pipe(Effect.scoped),
   );
 

@@ -590,9 +590,9 @@ export const make = Effect.gen(function* () {
             if (owner === undefined || !streamingOwners.has(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
-              // Only Playwright's page session runs the agent's tools; the server's own sessions
-              // keep evaluates pending for long, such as its title watch.
-              if (owner === undefined) {
+              // The server's own long waits, such as its title watch, run in isolated worlds it
+              // names; the agent's page scripts run in the page's default one.
+              if (params["contextId"] === undefined && params["executionContextId"] === undefined) {
                 agentCommand = {};
                 tab.agentCommands.add(agentCommand);
               }
