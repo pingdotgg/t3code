@@ -11,7 +11,7 @@ export interface WorkspaceMcpAppPage {
   readonly hasSidebarItems?: boolean;
   readonly uri: string;
   readonly mimeType: "text/html;profile=mcp-app";
-  /** The UI resource's `_meta.version`; only a versioned UI is cached. */
+  /** The UI resource's `_meta.version`; only a versioned UI is cached and kept alive. */
   readonly version?: string;
   readonly uiUrl: string;
 }

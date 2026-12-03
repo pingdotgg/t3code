@@ -63,16 +63,19 @@ function buildItemToolInput(
 function StandaloneMcpAppFrameInstance({
   page,
   activeItem,
+  visible,
   onReload,
 }: {
   readonly page: WorkspaceMcpAppPage;
   readonly activeItem: WorkspaceMcpActiveItem | null;
+  readonly visible: boolean;
   readonly onReload: () => void;
 }): ReactNode {
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const hostRef = useRef<McpAppHost | null>(null);
   const initializedRef = useRef(false);
+  const sentToolInputRef = useRef<string | null>(null);
   const boxSizeRef = useRef<{ width: number; height: number }>({ width: 960, height: 720 });
   const [html, setHtml] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -171,6 +174,10 @@ function StandaloneMcpAppFrameInstance({
       readonly name: string;
       readonly arguments: Record<string, unknown>;
     }): Promise<McpAppCallToolResult> => {
+      // A frame kept alive in the background must not keep calling the workspace server.
+      if (!visible) {
+        throw new McpAppHostRefusal({ message: "The app is in the background." });
+      }
       const res = await fetch("/api/workspace-mcp-apps/call-tool", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -267,10 +274,13 @@ function StandaloneMcpAppFrameInstance({
     });
     hostRef.current = host;
 
-    host.setToolCall({
-      arguments: buildItemToolInput(page.slug, page.uri, getWorkspaceMcpAppsSnapshot().activeItem),
-      result: undefined,
-    });
+    const initialToolInput = buildItemToolInput(
+      page.slug,
+      page.uri,
+      getWorkspaceMcpAppsSnapshot().activeItem,
+    );
+    sentToolInputRef.current = JSON.stringify(initialToolInput);
+    host.setToolCall({ arguments: initialToolInput, result: undefined });
 
     const handleMessage = (event: MessageEvent) => {
       const iframeWindow = frameRef.current?.contentWindow;
@@ -311,18 +321,20 @@ function StandaloneMcpAppFrameInstance({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- notifies the embedded iframe when the active sidebar item changes without reloading it
   useEffect(() => {
-    if (!initializedRef.current) return;
+    if (!visible || !initializedRef.current) return;
+    const toolInput = buildItemToolInput(page.slug, page.uri, activeItem);
+    const serialized = JSON.stringify(toolInput);
+    if (serialized === sentToolInputRef.current) return;
+    sentToolInputRef.current = serialized;
     frameRef.current?.contentWindow?.postMessage(
       {
         jsonrpc: "2.0",
         method: "ui/notifications/tool-input",
-        params: {
-          arguments: buildItemToolInput(page.slug, page.uri, activeItem),
-        },
+        params: { arguments: toolInput },
       },
       "*",
     );
-  }, [page.slug, page.uri, activeItem]);
+  }, [page.slug, page.uri, activeItem, visible]);
 
   const attachFrameBox = (node: HTMLDivElement | null) => {
     if (!node) return;
@@ -379,9 +391,11 @@ function StandaloneMcpAppFrameInstance({
 export function StandaloneMcpAppFrame({
   page,
   activeItem,
+  visible,
 }: {
   readonly page: WorkspaceMcpAppPage;
   readonly activeItem: WorkspaceMcpActiveItem | null;
+  readonly visible: boolean;
 }): ReactNode {
   const [reloadNonce, setReloadNonce] = useState(0);
   return (
@@ -389,6 +403,7 @@ export function StandaloneMcpAppFrame({
       key={`${page.uiUrl}:${reloadNonce}`}
       page={page}
       activeItem={activeItem}
+      visible={visible}
       onReload={() => setReloadNonce((n) => n + 1)}
     />
   );

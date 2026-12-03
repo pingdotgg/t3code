@@ -1,5 +1,5 @@
 import { AppWindowIcon, Building2Icon, RefreshCwIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -7,7 +7,9 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { Spinner } from "../components/ui/spinner";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
+import { useClientSettings } from "../hooks/useSettings";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
+import { keepAliveFrameKeys, nextFramePool, type PooledMcpAppFrame } from "./mcpAppFramePool";
 import { StandaloneMcpAppFrame } from "./StandaloneMcpAppFrame";
 import { fetchWorkspaceMcpApps, useWorkspaceMcpAppsState } from "./workspaceMcpApps";
 
@@ -22,7 +24,11 @@ function WorkspaceMcpAppIcon({ icon, className }: { icon: string; className?: st
 /* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
 export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode {
   const state = useWorkspaceMcpAppsState();
+  const hiddenApps = useClientSettings((settings) => settings.planaHiddenApps);
   const page = state.pages.find((entry) => entry.slug === slug);
+  const [framePool, setFramePool] = useState<ReadonlyArray<PooledMcpAppFrame>>([]);
+  const nextPool = nextFramePool(framePool, page, keepAliveFrameKeys(state.pages, hiddenApps));
+  if (nextPool !== framePool) setFramePool(nextPool);
   const activeItem =
     state.activeItem && page && state.activeItem.appSlug === page.slug ? state.activeItem : null;
   const contentArea = workspaceAreaProps("home", 1, page?.label ?? "Plana");
@@ -80,9 +86,23 @@ export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode 
           </Button>
         </header>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <StandaloneMcpAppFrame page={page} activeItem={activeItem} />
-        </div>
+        {nextPool.map((entry) => {
+          const pooledPage = state.pages.find((candidate) => candidate.uiUrl === entry.key);
+          if (!pooledPage) return null;
+          const visible = entry.key === page.uiUrl;
+          return (
+            <div
+              key={entry.key}
+              className={visible ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "hidden"}
+            >
+              <StandaloneMcpAppFrame
+                page={pooledPage}
+                activeItem={visible ? activeItem : null}
+                visible={visible}
+              />
+            </div>
+          );
+        })}
       </div>
     </SidebarInset>
   );
