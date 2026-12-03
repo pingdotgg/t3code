@@ -171,7 +171,8 @@ const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
  */
 const tokenEndpointTrusted = (server: ResolvedMcpServer, issuer: string, endpoint: string) => {
   const pinned = configuredOAuth(server)?.tokenEndpoint;
-  if (pinned !== undefined) return sameIdentifier(pinned, endpoint);
+  // Exactly the pinned address: secrets go where the request goes, slash and all.
+  if (pinned !== undefined) return URL.canParse(pinned) && new URL(pinned).href === endpoint;
   return new URL(endpoint).origin === new URL(issuer).origin;
 };
 
