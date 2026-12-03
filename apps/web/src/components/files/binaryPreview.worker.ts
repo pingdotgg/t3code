@@ -217,9 +217,12 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     offset += 512 + Math.ceil(size / 512) * 512;
   }
   // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
-  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
+  // Folders are stored as `name/`, so a member named `name` replaces them too.
+  const key = (path: string) => path.replace(/\/+$/, "");
+  const last = new Map(entries.map((entry, index) => [key(entry.path), index] as const));
   const listed = entries.filter(
-    (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
+    (entry, index) =>
+      last.get(key(entry.path)) === index && (entry.directory || files.has(entry.path)),
   );
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
