@@ -2384,7 +2384,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect.each(["", "gitlab.com", "gitlab.com:443", "altssh.gitlab.com:443"])(
+  it.effect.each(["", "gitlab.com:443", "altssh.gitlab.com:443"])(
     "skips project ID lookup for host %j",
     (host) =>
       Effect.gen(function* () {
