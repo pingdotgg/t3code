@@ -1550,6 +1550,8 @@ const ThreadViewBase = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      // Kept mounted under another thread: nothing it holds may act on the page.
+      const hidden = h.props.onScreen === false;
       const snapshot = snapshotOf(h.queries.thread);
       const streamError = Option.getOrNull(AsyncResult.error(h.queries.thread));
       const timestampFormat = Option.getOrElse(
@@ -1670,6 +1672,7 @@ const ThreadViewBase = Html.component({
               ThreadDetailsCard(h, {
                 key: workspaceCwd,
                 props: {
+                  ...(hidden ? { onScreen: false } : {}),
                   threadId: h.props.threadId,
                   environmentId: h.props.environmentId,
                   cwd: workspaceCwd,
@@ -1805,6 +1808,7 @@ const ThreadViewBase = Html.component({
               .class("relative flex min-h-0 flex-1 flex-col")
               .children(
                 model.floatingPreviewTabId !== null &&
+                  !hidden &&
                   h.div.class("absolute right-4 bottom-32 z-20 w-80").children(
                     PreviewMiniPlayer(h, {
                       key: model.floatingPreviewTabId,
@@ -1830,12 +1834,14 @@ const ThreadViewBase = Html.component({
                     detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
                   )
                   .children(
-                    CiteSelectionToolbar(h, {
-                      key: "cite-selection",
-                      props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
-                      onEmit: ({ citation }) => ThreadViewMessage.CitedSelection({ citation }),
-                    }),
+                    !hidden &&
+                      CiteSelectionToolbar(h, {
+                        key: "cite-selection",
+                        props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
+                        onEmit: ({ citation }) => ThreadViewMessage.CitedSelection({ citation }),
+                      }),
                     model.citationReveal?.state === "revealed" &&
+                      !hidden &&
                       h.span
                         .key("reveal-citation")
                         .attr("hidden", "")
@@ -1852,6 +1858,7 @@ const ThreadViewBase = Html.component({
                       .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
                       .onMount(
                         HighlightFindMatches({
+                          active: !hidden,
                           query: findActive ? model.findQuery : "",
                           activeRowId: findMatch?.rowId ?? null,
                           activeOccurrence: findMatch?.occurrence ?? 0,
@@ -1879,6 +1886,7 @@ const ThreadViewBase = Html.component({
                                 )
                             : ThreadTimeline(h, {
                                 props: {
+                                  ...(hidden ? { onScreen: false } : {}),
                                   rows: withParentLink(snapshot, model.parentTitle, m),
                                   threadId: h.props.threadId,
                                   theme: h.props.theme,
@@ -1959,6 +1967,7 @@ const ThreadViewBase = Html.component({
                   : Composer(h, {
                       key: h.props.threadId,
                       props: {
+                        ...(hidden ? { onScreen: false } : {}),
                         threadId: h.props.threadId,
                         environmentId: h.props.environmentId,
                         cwd: h.props.cwd,
@@ -2072,6 +2081,7 @@ const ThreadViewBase = Html.component({
           DiffView(h, {
             key: `diff:${h.props.threadId}:${workspaceCwd}`,
             props: {
+              ...(hidden ? { onScreen: false } : {}),
               cwd: workspaceCwd,
               files: derived.diffFiles,
               theme: h.props.theme,

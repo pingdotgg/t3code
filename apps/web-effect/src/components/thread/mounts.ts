@@ -113,6 +113,11 @@ export const HighlightFindMatches = Mount.make(
   "HighlightFindMatches",
   {
     args: {
+      /**
+       * The page has one set of find highlights: only the shown thread's mount writes them, and a
+       * hidden one leaves them to it.
+       */
+      active: Schema.Boolean,
       query: Schema.String,
       activeRowId: Schema.NullOr(Schema.String),
       activeOccurrence: Schema.Number,
@@ -153,6 +158,7 @@ export const HighlightFindMatches = Mount.make(
       };
       const apply = () => {
         frame = 0;
+        if (!args.active) return;
         const query = args.query.trim();
         if (query.length === 0) {
           cache.clear();
@@ -198,7 +204,9 @@ export const HighlightFindMatches = Mount.make(
         }
       };
       const schedule = () => {
-        if (frame === 0 && args.query.trim().length > 0) frame = requestAnimationFrame(apply);
+        if (frame === 0 && args.active && args.query.trim().length > 0) {
+          frame = requestAnimationFrame(apply);
+        }
       };
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -222,7 +230,7 @@ export const HighlightFindMatches = Mount.make(
             observer.disconnect();
             if (frame !== 0) cancelAnimationFrame(frame);
             if (revealFrame !== 0) cancelAnimationFrame(revealFrame);
-            clear();
+            if (args.active) clear();
           }),
       );
       yield* Stream.runForEach(changes, (next) =>

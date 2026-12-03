@@ -27,6 +27,8 @@ export const DetailTab = Schema.Literals(["summary", "guide", "timeline", "code"
 export type DetailTab = typeof DetailTab.Type;
 
 export const PullRequestDetailPanelProps = Schema.Struct({
+  /** False while its thread stays mounted but hidden: it takes no document keys. */
+  onScreen: Schema.optional(Schema.Boolean),
   reference: PullRequestRefArgs,
   theme: Schema.Literals(["dark", "light"]),
   /** The list row, which the panel shows while its detail loads. */

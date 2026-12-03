@@ -3229,66 +3229,68 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
         ),
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          if (press.defaultPrevented || press.composing) return undefined;
-          const active = typeof document === "undefined" ? null : document.activeElement;
-          // With a side chat open, only the chat the press belongs to acts on it.
-          const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
-          if (!composerOwnsPress(sideChat, active)) return undefined;
-          // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
-          if (press.key === "Escape" && !press.modal && dictating(model)) {
-            return ComposerMessage.CancelledVoice();
-          }
-          if (press.repeat) return undefined;
-          // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
-          // printable key with nothing editable or interactive focused goes into the prompt.
-          if (!press.meta && !press.ctrl && !press.alt) {
-            return shouldTypeToFocusComposer(press, active)
-              ? ComposerMessage.TypedAwayFromPrompt({ key: press.key })
-              : undefined;
-          }
-          const focused = active?.getAttribute("data-composer-key") === composerFocusKey(props);
-          const command = resolveComposerCommand(press, model, props, focused);
-          if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
-          if (!handlesDocumentCommand(command, model, props)) return undefined;
-          // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
-          // message still cancels the browser's save dialog.
-          if (command === "composer.stash" && press.modal) {
-            return ComposerMessage.PressedStashShortcutBehindModal();
-          }
-          // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
-          if (
-            command === "composer.stash" &&
-            press.editable &&
-            !focused &&
-            model.panel === "none" &&
-            !activeElementMatches('[data-workspace-area="composer"]')
-          ) {
-            return undefined;
-          }
-          return command === "composer.dictation"
-            ? ComposerMessage.PressedDictationKey({
-                code: press.code || press.key,
-                modifiers: (
-                  [
-                    ["Alt", press.alt],
-                    ["Control", press.ctrl],
-                    ["Meta", press.meta],
-                    ["Shift", press.shift],
-                  ] as const
-                ).flatMap(([name, down]) => (down ? [name] : [])),
-                at: press.timeStamp,
-              })
-            : ComposerMessage.PressedShortcut({ command });
-        },
-        { preventDefault: true },
-      ),
+      props.onScreen !== false &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.defaultPrevented || press.composing) return undefined;
+            const active = typeof document === "undefined" ? null : document.activeElement;
+            // With a side chat open, only the chat the press belongs to acts on it.
+            const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
+            if (!composerOwnsPress(sideChat, active)) return undefined;
+            // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
+            if (press.key === "Escape" && !press.modal && dictating(model)) {
+              return ComposerMessage.CancelledVoice();
+            }
+            if (press.repeat) return undefined;
+            // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
+            // printable key with nothing editable or interactive focused goes into the prompt.
+            if (!press.meta && !press.ctrl && !press.alt) {
+              return shouldTypeToFocusComposer(press, active)
+                ? ComposerMessage.TypedAwayFromPrompt({ key: press.key })
+                : undefined;
+            }
+            const focused = active?.getAttribute("data-composer-key") === composerFocusKey(props);
+            const command = resolveComposerCommand(press, model, props, focused);
+            if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
+            if (!handlesDocumentCommand(command, model, props)) return undefined;
+            // apps/web: Mod+S neither stashes nor restores behind a dialog or context menu, and the
+            // message still cancels the browser's save dialog.
+            if (command === "composer.stash" && press.modal) {
+              return ComposerMessage.PressedStashShortcutBehindModal();
+            }
+            // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
+            if (
+              command === "composer.stash" &&
+              press.editable &&
+              !focused &&
+              model.panel === "none" &&
+              !activeElementMatches('[data-workspace-area="composer"]')
+            ) {
+              return undefined;
+            }
+            return command === "composer.dictation"
+              ? ComposerMessage.PressedDictationKey({
+                  code: press.code || press.key,
+                  modifiers: (
+                    [
+                      ["Alt", press.alt],
+                      ["Control", press.ctrl],
+                      ["Meta", press.meta],
+                      ["Shift", press.shift],
+                    ] as const
+                  ).flatMap(([name, down]) => (down ? [name] : [])),
+                  at: press.timeStamp,
+                })
+              : ComposerMessage.PressedShortcut({ command });
+          },
+          { preventDefault: true },
+        ),
       // apps/web's Permissions menu: Tab closes it onto its trigger, so focus stays in the picker.
       // The kit menu keeps focus inside while open, and takes Tab in its own capture listener to
       // move focus past the trigger, so this listens in the document's capture phase, before it.
       model.pickerPermissionsOpen &&
+        props.onScreen !== false &&
         HtmlSubscription.onDocument(
           "keydown",
           (press) =>
@@ -3317,6 +3319,10 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       (model.voice === "recording" || model.voice === "transcribing") &&
         Subscription.make("voice-preview", voicePreviewMessages),
+      // A thread switched away from keeps its composer, but not a live microphone.
+      props.onScreen === false &&
+        dictating(model) &&
+        Subscription.make("hidden-dictation", Stream.make(ComposerMessage.CancelledVoice())),
       model.voiceSetup?.downloading === true &&
         model.voiceSetup.model !== null &&
         Subscription.make("voice-model-progress", model.voiceSetup.model.id, (modelId) =>

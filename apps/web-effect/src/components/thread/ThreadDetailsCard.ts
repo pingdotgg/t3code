@@ -147,6 +147,8 @@ const QuickAction = Schema.Literals([
 ]);
 
 export const ThreadDetailsCardProps = Schema.Struct({
+  /** False while its thread stays mounted but hidden: it takes no document keys. */
+  onScreen: Schema.optional(Schema.Boolean),
   /**
    * Null for a new-thread draft: the card shows the folder's workspace and git rows, and leaves
    * out what only a thread has (pull requests, issues, lineage, servers, automations).
@@ -757,17 +759,18 @@ export const ThreadDetailsCard = Html.component({
       RequestedShowPreview: ($, { tabId }) =>
         $.emit(ThreadDetailsCardEvents.RequestedShowPreview({ tabId })),
     },
-    subscriptions: ({ queries }) => [
+    subscriptions: ({ props, queries }) => [
       // apps/web OpenInPickerShortcut: the shortcut presses this card's primary Open-in button.
-      HtmlSubscription.onDocument("keydown", (press) => {
-        if (press.defaultPrevented || press.repeat || press.composing) return undefined;
-        const command = resolveShortcutCommand(press, {
-          keybindings: keybindingsOf(queries.config),
-        });
-        return command === "editor.openFavorite"
-          ? ThreadDetailsCardMessage.PressedOpenInEditor()
-          : undefined;
-      }),
+      props.onScreen !== false &&
+        HtmlSubscription.onDocument("keydown", (press) => {
+          if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+          const command = resolveShortcutCommand(press, {
+            keybindings: keybindingsOf(queries.config),
+          });
+          return command === "editor.openFavorite"
+            ? ThreadDetailsCardMessage.PressedOpenInEditor()
+            : undefined;
+        }),
       Subscription.make(
         "scriptSettings",
         Stream.unwrap(

@@ -232,6 +232,11 @@ export const MountMcpApp = Mount.make(
       appJson: Schema.String,
       locale: Schema.String,
       theme: Theme,
+      /**
+       * False while its thread stays mounted but hidden: the app is closed, keeping its height,
+       * and opens again when the thread shows.
+       */
+      onScreen: Schema.Boolean,
     },
   },
   (node: HTMLElement, initial, changes) =>
@@ -277,136 +282,149 @@ export const MountMcpApp = Mount.make(
         })
         .pipe(Effect.orElseSucceed(() => null));
 
-      const frame = document.createElement("iframe");
-      frame.title = `${app.server} app`;
-      frame.setAttribute("sandbox", "allow-scripts allow-forms");
-      frame.setAttribute("allow", mcpAppAllowAttribute(app.permissions));
-      frame.className = "block size-full border-0";
-      const src = new URL(url.value, window.location.href);
-      src.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
+      let host: ReturnType<typeof makeMcpAppHost> | null = null;
+      // Opens the app in a fresh frame; the returned close tears it down and removes the frame.
+      const open = () => {
+        const frame = document.createElement("iframe");
+        frame.title = `${app.server} app`;
+        frame.setAttribute("sandbox", "allow-scripts allow-forms");
+        frame.setAttribute("allow", mcpAppAllowAttribute(app.permissions));
+        frame.className = "block size-full border-0";
+        const src = new URL(url.value, window.location.href);
+        src.searchParams.set(MCP_APP_COLOR_SCHEME_PARAM, theme.appearance);
 
-      const hostContext = (): McpAppHostContext => ({
-        theme: theme.appearance,
-        styles: { variables: mcpAppStyleVariables(theme.variables) },
-        displayMode: "inline",
-        availableDisplayModes: ["inline"],
-        containerDimensions: { width: node.clientWidth, maxHeight: MCP_APP_MAX_HEIGHT },
-        platform: "web",
-        locale: navigator.language,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: "t3-code",
-        deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
-        },
-        safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
-        ...(toolDefinition === undefined ? {} : { toolInfo: { tool: toolDefinition } }),
-      });
-
-      const documentLink = attachDocumentLink(
-        frame,
-        (data) => host.receive(data),
-        () =>
-          showUnavailable(
-            node,
-            m(
-              msg`The ${{ server: app.server }} app needs a newer ${{ app: "T3 Code" }} server on this environment. Update the server to use it.`,
-            ),
-          ),
-      );
-      const host = makeMcpAppHost({
-        app,
-        hostVersion: "web-effect",
-        post: documentLink.post,
-        hostContext,
-        callTool: async ({ name, arguments: args }) => {
-          const info = await run(api.mcpToolInfo({ ...target, name }));
-          if (!info.callable)
-            throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
-          if (!info.readOnly) {
-            await confirm(
-              m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
-              JSON.stringify(args, null, 2),
-            );
-          }
-          return run(api.mcpCallTool({ ...target, name, arguments: args }));
-        },
-        readResource: ({ uri }) => run(api.mcpReadResource({ ...target, uri })),
-        openLink: async (link) => {
-          if (document.activeElement !== frame || !navigator.userActivation?.isActive) {
-            throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
-          }
-          window.open(link, "_blank", "noopener,noreferrer");
-        },
-        sendMessage: async () => {
-          throw new McpAppHostRefusal({ message: "Messages are not available here." });
-        },
-        updateModelContext: (update) =>
-          run(
-            api.mcpUpdateModelContext({
-              ...target,
-              conversationThreadId: initial.conversationThreadId,
-              ...update,
-            }),
-          ),
-        requestDisplayMode: async () => "inline",
-        downloadFile: async (files) => {
-          await confirm(
-            m(
-              msg`Save ${{ names: files.map((file) => file.name).join(", ") }} from ${{ server: app.server }}?`,
-            ),
-          );
-          for (const file of files) {
-            let bytes: Uint8Array | undefined;
-            let mimeType = file.mimeType ?? "application/octet-stream";
-            if (file._tag === "embedded") {
-              bytes = file.bytes;
-            } else {
-              const read = await run(api.mcpReadResource({ ...target, uri: file.uri }));
-              const content = read.contents[0];
-              bytes = mcpResourceBytes(content);
-              const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
-              if (typeof declared === "string") mimeType = declared;
-            }
-            if (bytes === undefined) {
-              throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });
-            }
-            if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
-              throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
-            }
-            await run(HtmlFiles.download(new File([bytes.slice()], file.name, { type: mimeType })));
-          }
-        },
-        onRequestTeardown: () => {
-          void host.teardown();
-          showUnavailable(node, m(msg`The ${{ server: app.server }} app was closed`));
-        },
-        onSizeChanged: (size) => {
-          if (size.height !== undefined) node.style.height = `${clampMcpAppHeight(size.height)}px`;
-        },
-      });
-      if (stored?.type === "dynamic_tool") {
-        host.setToolCall({
-          arguments: stored.input,
-          result: (stored.output as { readonly result?: McpAppCallToolResult } | undefined)?.result,
+        const hostContext = (): McpAppHostContext => ({
+          theme: theme.appearance,
+          styles: { variables: mcpAppStyleVariables(theme.variables) },
+          displayMode: "inline",
+          availableDisplayModes: ["inline"],
+          containerDimensions: { width: node.clientWidth, maxHeight: MCP_APP_MAX_HEIGHT },
+          platform: "web",
+          locale: navigator.language,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          userAgent: "t3-code",
+          deviceCapabilities: {
+            touch: window.matchMedia("(pointer: coarse)").matches,
+            hover: window.matchMedia("(hover: hover)").matches,
+          },
+          safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+          ...(toolDefinition === undefined ? {} : { toolInfo: { tool: toolDefinition } }),
         });
-      }
-      window.addEventListener("message", documentLink.receive);
-      frame.src = src.toString();
-      node.replaceChildren(frame);
+
+        const documentLink = attachDocumentLink(
+          frame,
+          (data) => appHost.receive(data),
+          () =>
+            showUnavailable(
+              node,
+              m(
+                msg`The ${{ server: app.server }} app needs a newer ${{ app: "T3 Code" }} server on this environment. Update the server to use it.`,
+              ),
+            ),
+        );
+        const appHost = makeMcpAppHost({
+          app,
+          hostVersion: "web-effect",
+          post: documentLink.post,
+          hostContext,
+          callTool: async ({ name, arguments: args }) => {
+            const info = await run(api.mcpToolInfo({ ...target, name }));
+            if (!info.callable)
+              throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
+            if (!info.readOnly) {
+              await confirm(
+                m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
+                JSON.stringify(args, null, 2),
+              );
+            }
+            return run(api.mcpCallTool({ ...target, name, arguments: args }));
+          },
+          readResource: ({ uri }) => run(api.mcpReadResource({ ...target, uri })),
+          openLink: async (link) => {
+            if (document.activeElement !== frame || !navigator.userActivation?.isActive) {
+              throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
+            }
+            window.open(link, "_blank", "noopener,noreferrer");
+          },
+          sendMessage: async () => {
+            throw new McpAppHostRefusal({ message: "Messages are not available here." });
+          },
+          updateModelContext: (update) =>
+            run(
+              api.mcpUpdateModelContext({
+                ...target,
+                conversationThreadId: initial.conversationThreadId,
+                ...update,
+              }),
+            ),
+          requestDisplayMode: async () => "inline",
+          downloadFile: async (files) => {
+            await confirm(
+              m(
+                msg`Save ${{ names: files.map((file) => file.name).join(", ") }} from ${{ server: app.server }}?`,
+              ),
+            );
+            for (const file of files) {
+              let bytes: Uint8Array | undefined;
+              let mimeType = file.mimeType ?? "application/octet-stream";
+              if (file._tag === "embedded") {
+                bytes = file.bytes;
+              } else {
+                const read = await run(api.mcpReadResource({ ...target, uri: file.uri }));
+                const content = read.contents[0];
+                bytes = mcpResourceBytes(content);
+                const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
+                if (typeof declared === "string") mimeType = declared;
+              }
+              if (bytes === undefined) {
+                throw new McpAppHostRefusal({ message: `${file.name} has no contents.` });
+              }
+              if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
+                throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
+              }
+              await run(
+                HtmlFiles.download(new File([bytes.slice()], file.name, { type: mimeType })),
+              );
+            }
+          },
+          onRequestTeardown: () => {
+            void appHost.teardown();
+            showUnavailable(node, m(msg`The ${{ server: app.server }} app was closed`));
+          },
+          onSizeChanged: (size) => {
+            if (size.height !== undefined)
+              node.style.height = `${clampMcpAppHeight(size.height)}px`;
+          },
+        });
+        if (stored?.type === "dynamic_tool") {
+          appHost.setToolCall({
+            arguments: stored.input,
+            result: (stored.output as { readonly result?: McpAppCallToolResult } | undefined)
+              ?.result,
+          });
+        }
+        host = appHost;
+        window.addEventListener("message", documentLink.receive);
+        frame.src = src.toString();
+        node.replaceChildren(frame);
+        return () => {
+          window.removeEventListener("message", documentLink.receive);
+          void appHost.teardown();
+          host = null;
+          if (frame.parentNode === node) node.replaceChildren();
+        };
+      };
+      let close = initial.onScreen ? open() : null;
       yield* Stream.runForEach(changes, (next) =>
         Effect.sync(() => {
           theme = renderTheme(next.theme);
-          host.updateHostContext();
+          if (next.onScreen && close === null) close = open();
+          else if (!next.onScreen && close !== null) {
+            close();
+            close = null;
+          } else host?.updateHostContext();
         }),
-      ).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            window.removeEventListener("message", documentLink.receive);
-            void host.teardown();
-          }),
-        ),
-      );
+      ).pipe(Effect.ensuring(Effect.sync(() => close?.())));
       return Component.noop;
     }),
 );

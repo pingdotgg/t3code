@@ -95,6 +95,8 @@ const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
 
 export const TimelineRowProps = Schema.Struct({
   row: ThreadRow,
+  /** False while the thread stays mounted but hidden: an MCP app closes until it shows again. */
+  onScreen: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   theme: Schema.Literals(["dark", "light"]),
   busy: Schema.Boolean,
@@ -1518,6 +1520,7 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
             appJson: row.appJson,
             locale: locale ?? "",
             theme: props.theme,
+            onScreen: props.onScreen !== false,
           }),
         )
         .attr("aria-label", `${row.server} app`);

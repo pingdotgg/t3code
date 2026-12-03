@@ -52,6 +52,8 @@ export const ThreadTimelineProps = Schema.Struct({
    * followed. A newer request takes over.
    */
   resume: Schema.optional(Schema.NullOr(Schema.String)),
+  /** False while the thread stays mounted but hidden; its MCP apps close until it shows. */
+  onScreen: Schema.optional(Schema.Boolean),
   /** The row a citation jumped to; its plan shows until the reader collapses it, per nonce. */
   citation: Schema.optional(Schema.Struct({ rowId: Schema.String, nonce: Schema.Number })),
   /** The 12/24-hour setting; the locale's when unset. */
@@ -267,6 +269,8 @@ function row(
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",
       ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
+      // Only an app row reads it, so a switch re-renders no other row.
+      ...(value._tag === "McpApp" && props.onScreen === false ? { onScreen: false } : {}),
       ...(props.citation?.rowId === value.id
         ? { citedPlanOpen: collapsedCitation !== props.citation.nonce }
         : {}),

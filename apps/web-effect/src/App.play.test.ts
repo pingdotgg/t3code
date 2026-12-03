@@ -505,8 +505,13 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Environment: Local" }));
       yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
       yield* play.expect(Locator.text("build-box-app")).toExist();
-      yield* play.mounted(MountPromptEditor, edited("Ship it remotely"));
-      yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
+      // The recent threads' composers stay mounted, hidden: this is the new thread's.
+      yield* play.mounted(
+        HtmlLocator.role("textbox", { name: "Prompt" }),
+        MountPromptEditor,
+        edited("Ship it remotely"),
+      );
+      yield* play.keydown(HtmlLocator.role("textbox", { name: "Prompt" }), "Enter");
       assert.match(router.location().url, /^\/remote-env\//);
     }).pipe(Effect.provide(twoEnvironmentLayer("/remote-env/thread-1"))),
 );

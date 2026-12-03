@@ -52,6 +52,11 @@ export type ComposerRequest = typeof ComposerRequest.Type;
 
 export const ComposerProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
+  /**
+   * False while the thread it belongs to stays mounted but hidden: it takes no document keys and
+   * stops dictating. Shown when omitted.
+   */
+  onScreen: Schema.optional(Schema.Boolean),
   /** The thread's environment; side chats open there. */
   environmentId: EnvironmentId,
   cwd: Schema.String,

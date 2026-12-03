@@ -218,18 +218,19 @@ export const PullRequestDetailPanel = Html.component({
       }),
     subscriptions: ({ props, queries }) => [
       // apps/web's copy-number shortcut works anywhere the pull request shows.
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          if (press.defaultPrevented || press.composing || press.repeat) return undefined;
-          return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
-            keybindings: keybindingsOf(queries.config),
-          }) === null
-            ? undefined
-            : Msg.PressedCopyNumberShortcut();
-        },
-        { preventDefault: true },
-      ),
+      props.onScreen !== false &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+            return resolveHandledCommand(press, COPY_NUMBER_SHORTCUT, {
+              keybindings: keybindingsOf(queries.config),
+            }) === null
+              ? undefined
+              : Msg.PressedCopyNumberShortcut();
+          },
+          { preventDefault: true },
+        ),
       Subscription.make(
         `pr-refreshes:${props.reference.repository}#${props.reference.number}`,
         Stream.unwrap(

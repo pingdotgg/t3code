@@ -91,6 +91,11 @@ export const DiffFileEntry = TimelineDiffFile;
 export type DiffFileEntry = TimelineDiffFile;
 
 export const DiffViewProps = Schema.Struct({
+  /**
+   * False while its thread stays mounted but hidden: it takes no document keys, and its device and
+   * browser streams stop until it shows again.
+   */
+  onScreen: Schema.optional(Schema.Boolean),
   cwd: Schema.String,
   files: Schema.Array(DiffFileEntry),
   theme: Schema.Literals(["dark", "light"]),
@@ -1327,26 +1332,28 @@ export const DiffViewNoDeps = Html.component({
             Stream.catch(() => Stream.empty),
           ),
         ),
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          // The empty panel's launcher opens a surface with a bare key, as apps/web's.
-          const launched = launcherShortcut(press, launcher);
-          if (launched !== null) return DiffViewMessage.PickedAddSurface({ kind: launched });
-          if (press.defaultPrevented || press.composing || press.repeat) return undefined;
-          const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
-            keybindings: keybindingsOf(queries.config),
-            context: { rightPanelOpen: true },
-          });
-          return command === null || isShortcutBlockedByOpenLayer(command)
-            ? undefined
-            : DiffViewMessage.PressedShortcut({ command });
-        },
-        { preventDefault: true },
-      ),
+      props.onScreen !== false &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            // The empty panel's launcher opens a surface with a bare key, as apps/web's.
+            const launched = launcherShortcut(press, launcher);
+            if (launched !== null) return DiffViewMessage.PickedAddSurface({ kind: launched });
+            if (press.defaultPrevented || press.composing || press.repeat) return undefined;
+            const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
+              keybindings: keybindingsOf(queries.config),
+              context: { rightPanelOpen: true },
+            });
+            return command === null || isShortcutBlockedByOpenLayer(command)
+              ? undefined
+              : DiffViewMessage.PressedShortcut({ command });
+          },
+          { preventDefault: true },
+        ),
       // apps/web's "+" menu opens a surface with the letter it shows. The kit menu's typeahead
       // takes letters in its own listener, so this listens in the capture phase, before it.
       model.addMenuOpen &&
+        props.onScreen !== false &&
         HtmlSubscription.onDocument(
           "keydown",
           (press) => {
@@ -1825,7 +1832,8 @@ export const DiffViewNoDeps = Html.component({
           });
         case "preview": {
           const session = model.sessions[surface.path];
-          return session
+          // A hidden thread's browser streams nothing; it reconnects when shown.
+          return session && props.onScreen !== false
             ? PreviewSurface(h, {
                 key: surface.id,
                 props: { threadId, snapshot: session, keybindings },
@@ -1871,7 +1879,7 @@ export const DiffViewNoDeps = Html.component({
             },
           });
         case "device":
-          return deviceAvailable
+          return deviceAvailable && props.onScreen !== false
             ? LazyDevicePanel(h, {
                 key: surface.id,
                 props: { threadId, theme: props.theme },
@@ -1885,7 +1893,9 @@ export const DiffViewNoDeps = Html.component({
             : Empty(h, {
                 size: "compact",
                 title: m(msg("Device")),
-                description: m(msg("Devices are only available from a thread.")),
+                ...(deviceAvailable
+                  ? {}
+                  : { description: m(msg("Devices are only available from a thread.")) }),
               });
         case "linked-items":
           return LinkedItemsPanel(h, {
@@ -1940,7 +1950,11 @@ export const DiffViewNoDeps = Html.component({
               ),
             LazyPullRequestDetailPanel(h, {
               key: `${surface.id}:${pullRequestPath(pullRequest)}`,
-              props: { reference, theme: props.theme },
+              props: {
+                reference,
+                theme: props.theme,
+                ...(props.onScreen === false ? { onScreen: false } : {}),
+              },
               onEmit: (event) => {
                 switch (event._tag) {
                   case "RequestedLaunchThread":
