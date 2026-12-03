@@ -10910,7 +10910,6 @@
   "a3edb5a4f8bb2dce": "Dispensar erro da entrada de voz",
   "991e292dfcee7568": ["Dispensar (", ["shortcut"], ")"],
   "670c758e070f7814": "Não foi possível listar os microfones. O padrão do sistema continua funcionando.",
-  "f6d97f9b7f3d8ace": "Microfone selecionado (indisponível)",
   "2d305326dda2e5da": "Padrão do sistema",
   "0dc5834118cf4447": "Configurar entrada de voz",
   "578735bb1c0efe74": "A entrada de voz está pronta",
@@ -10943,8 +10942,6 @@
   "98ed8f506364a87f": "Carregando modelos de transcrição…",
   "a4e595301b3341ed": "Microfone",
   "81c5624fe6591187": "Padrão do sistema",
-  "c0324e108c6974ad": "Microfone selecionado (indisponível)",
-  "0b52e7b44f85c726": "Esse microfone está desconectado. Escolha outro.",
   "afe1cc07ca4f38b9": "Tentar carregar os modelos novamente",
   "877cb42d60a049ac": "Cancelar download",
   "664e063ad59d3538": "Configurações de voz",
@@ -12246,6 +12243,7 @@
   "15c077af28a80771": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Pré-visualização limitada a 250.000 linhas, 1.024 colunas e texto de célula limitado.",
   "05222a2449fdb67e": "Só valores das células. Gráficos, imagens e formatação não são mostrados.",
   "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
+  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização.",
   "4e847c438e6e8535": "Esta planilha está vazia.",
   "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
   "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
@@ -21067,7 +21065,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Atualização pronta para baixar",
   "bf9b64067962d8fa": "O que mudou",
   "bfb881c6040ecffa": [
     "Alterações em ",
@@ -21782,6 +21779,7 @@
   "e9fa2a9e07bc739a": "Abrir na própria página",
   "8d190462c2dd9550": "Fechar o painel",
   "c39d3d15fe08b066": "Esta execução não o lista mais.",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
@@ -22250,5 +22248,19 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "1d45e88138b4a837": "Atualização pronta para baixar",
+  "f44a122983fb1952": "Atualização pronta para instalar",
+  "c8bac68c57d8335f": [
+    "Servidores para",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

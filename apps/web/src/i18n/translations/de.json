@@ -11004,7 +11004,6 @@
   "a3edb5a4f8bb2dce": "Fehler der Spracheingabe schließen",
   "991e292dfcee7568": ["Schließen (", ["shortcut"], ")"],
   "670c758e070f7814": "Mikrofone konnten nicht aufgelistet werden. Der Systemstandard funktioniert weiterhin.",
-  "f6d97f9b7f3d8ace": "Ausgewähltes Mikrofon (nicht verfügbar)",
   "2d305326dda2e5da": "Systemstandard",
   "0dc5834118cf4447": "Spracheingabe einrichten",
   "578735bb1c0efe74": "Spracheingabe ist bereit",
@@ -11037,8 +11036,6 @@
   "98ed8f506364a87f": "Transkriptionsmodelle werden geladen…",
   "a4e595301b3341ed": "Mikrofon",
   "81c5624fe6591187": "Systemstandard",
-  "c0324e108c6974ad": "Ausgewähltes Mikrofon (nicht verfügbar)",
-  "0b52e7b44f85c726": "Dieses Mikrofon ist nicht angeschlossen. Wähle ein anderes.",
   "afe1cc07ca4f38b9": "Laden der Modelle wiederholen",
   "877cb42d60a049ac": "Download abbrechen",
   "664e063ad59d3538": "Spracheinstellungen",
@@ -12338,6 +12335,7 @@
   "15c077af28a80771": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt. Vorschau begrenzt auf 250.000 Zeilen, 1.024 Spalten und begrenzten Zelltext.",
   "05222a2449fdb67e": "Nur Zellwerte. Diagramme, Bilder und Formatierung werden nicht angezeigt.",
   "9fd5e1a67eef8abb": "Text und Bilder. Layout und eingebettete Objekte können vom Original abweichen.",
+  "a50be788ea7f39dd": "Dieses Tabellenblatt enthält Werte jenseits der angezeigten Spalten.",
   "4e847c438e6e8535": "Dieses Tabellenblatt ist leer.",
   "1b663256ff527feb": "Dieses Office-Dokument konnte nicht gerendert werden.",
   "5cf1904d8d2547e8": "Der Office-Betrachter konnte nicht geladen werden.",
@@ -21121,7 +21119,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Update bereit zum Herunterladen",
   "bf9b64067962d8fa": "Was ist neu",
   "bfb881c6040ecffa": [
     "Änderungen in ",
@@ -21839,6 +21836,7 @@
   "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
   "8d190462c2dd9550": "Bereich schließen",
   "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
+  "cfb5a6c51e948b3f": "Dieser Link nennt nicht die Ausführung, aus der das stammt.",
   "115c69de3202f664": "Öffnen",
   "a7cada74ffde72c4": [
     [
@@ -22304,5 +22302,19 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "1d45e88138b4a837": "Update bereit zum Herunterladen",
+  "f44a122983fb1952": "Update bereit zum Installieren",
+  "c8bac68c57d8335f": [
+    "Server auf",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

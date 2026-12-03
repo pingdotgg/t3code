@@ -10870,7 +10870,6 @@
   "a3edb5a4f8bb2dce": "Descartar el error de entrada de voz",
   "991e292dfcee7568": ["Descartar (", ["shortcut"], ")"],
   "670c758e070f7814": "No se pudieron listar los micrófonos. El predeterminado del sistema sigue funcionando.",
-  "f6d97f9b7f3d8ace": "Micrófono seleccionado (no disponible)",
   "2d305326dda2e5da": "Del sistema",
   "0dc5834118cf4447": "Configurar la entrada de voz",
   "578735bb1c0efe74": "La entrada de voz está lista",
@@ -10903,8 +10902,6 @@
   "98ed8f506364a87f": "Cargando modelos de transcripción…",
   "a4e595301b3341ed": "Micrófono",
   "81c5624fe6591187": "Del sistema",
-  "c0324e108c6974ad": "Micrófono seleccionado (no disponible)",
-  "0b52e7b44f85c726": "Ese micrófono está desconectado. Elige otro.",
   "afe1cc07ca4f38b9": "Reintentar la carga de modelos",
   "877cb42d60a049ac": "Cancelar descarga",
   "664e063ad59d3538": "Ajustes de voz",
@@ -12204,6 +12201,7 @@
   "15c077af28a80771": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato. Vista previa limitada a 250 000 filas, 1024 columnas y texto de celda acotado.",
   "05222a2449fdb67e": "Solo los valores de las celdas. No se muestran gráficos, imágenes ni formato.",
   "9fd5e1a67eef8abb": "Texto e imágenes. El diseño y los objetos incrustados pueden diferir del original.",
+  "a50be788ea7f39dd": "Esta hoja tiene valores más allá de las columnas mostradas en la vista previa.",
   "4e847c438e6e8535": "Esta hoja está vacía.",
   "1b663256ff527feb": "No se pudo renderizar este documento de Office.",
   "5cf1904d8d2547e8": "No se pudo cargar el visor de Office.",
@@ -21039,7 +21037,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Actualización lista para descargar",
   "bf9b64067962d8fa": "Novedades",
   "bfb881c6040ecffa": [
     "Cambios en ",
@@ -21762,6 +21759,7 @@
   "e9fa2a9e07bc739a": "Abrir en su propia página",
   "8d190462c2dd9550": "Cerrar el panel",
   "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
+  "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
     [
@@ -22236,5 +22234,19 @@
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
   "6837963e9a802a65": "Carpeta actual",
   "cf13d3cec58613fb": "Sin proyecto",
-  "dbdefddd97dbdbac": "Mover hilo"
+  "dbdefddd97dbdbac": "Mover hilo",
+  "1d45e88138b4a837": "Actualización lista para descargar",
+  "f44a122983fb1952": "Actualización lista para instalar",
+  "c8bac68c57d8335f": [
+    "Servidores a",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

@@ -204,13 +204,17 @@ export function boundPullRequestFilters(filters: PullRequestListFilters): PullRe
 const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
+function menuAuthor(author: string | undefined): string | undefined {
+  return author !== undefined && authorKey(author) === "me" ? "me" : author;
+}
+
 export function pullRequestMenuFilters(
   typed: PullRequestListFilters,
   menuFilters: PullRequestListFilters,
 ): PullRequestListFilters {
   return {
     ...menuFilters,
-    author: typed.author ?? menuFilters.author,
+    author: menuAuthor(typed.author ?? menuFilters.author),
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -227,7 +231,9 @@ export function applyPullRequestFilterChange(
   next: PullRequestListFilters,
 ) {
   const typed = parsePullRequestQuery(query).filters;
-  const changed = (key: MenuQualifier) => next[key] !== (typed[key] ?? menuFilters[key]);
+  const shown = pullRequestMenuFilters(typed, menuFilters);
+  const changed = (key: MenuQualifier) =>
+    (key === "author" ? menuAuthor(next.author) : next[key]) !== shown[key];
   const replaced = MENU_QUALIFIERS.filter((key) => typed[key] !== undefined && changed(key));
   const removes = (token: string) => {
     const filters = parsePullRequestQuery(token).filters;
