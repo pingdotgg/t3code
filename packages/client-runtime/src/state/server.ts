@@ -52,6 +52,7 @@ import {
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
 } from "./runtime.ts";
+import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -503,7 +504,7 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 
 export interface ServerConfigSubscriptionOptions {
   readonly omitKeybindings?: boolean;
-  readonly environmentThemes?: boolean;
+  readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
@@ -700,9 +701,13 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     ) => Option.Option<ServerConfigProjection>;
     // Written and read inside the one update loop below.
     let fetchedCatalogs: ReadonlyArray<FetchedMachineCatalog> = [];
+    const environmentThemes =
+      typeof subscription.environmentThemes === "function"
+        ? subscription.environmentThemes(supervisor.target)
+        : subscription.environmentThemes === true;
     const configUpdates = subscribe(WS_METHODS.subscribeServerConfig, {
       ...(subscription.omitKeybindings === true ? { omitKeybindings: true } : {}),
-      ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
+      ...(environmentThemes ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
@@ -1011,7 +1016,7 @@ export function createServerEnvironmentAtoms<R, E>(
       environmentId: EnvironmentId,
     ) => Atom.Atom<ServerConfig | null>;
     readonly omitKeybindings?: boolean;
-    readonly environmentThemes?: boolean;
+    readonly environmentThemes?: ServerConfigSubscriptionOptions["environmentThemes"];
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
     readonly usageLimitsCommand?: boolean;
@@ -1041,7 +1046,9 @@ export function createServerEnvironmentAtoms<R, E>(
           environmentId,
           {
             ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
-            ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
+            ...(options.environmentThemes !== undefined
+              ? { environmentThemes: options.environmentThemes }
+              : {}),
             ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
             ...(options.hostPressure === true ? { hostPressure: true } : {}),
             ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),

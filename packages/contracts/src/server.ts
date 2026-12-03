@@ -952,6 +952,23 @@ export const ServerConfigStreamHostPressureUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamHostPressureUpdatedEvent =
   typeof ServerConfigStreamHostPressureUpdatedEvent.Type;
 
+export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
+  availableEditors: Schema.optionalKey(ForwardCompatibleArray(EditorId)),
+  shellRevealInFileManager: Schema.optionalKey(Schema.Boolean),
+  shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
+  remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
+  directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+});
+export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;
+
+export const ServerConfigStreamDiscoveryUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("discoveryUpdated"),
+  payload: ServerConfigDiscoveryUpdatedPayload,
+});
+export type ServerConfigStreamDiscoveryUpdatedEvent =
+  typeof ServerConfigStreamDiscoveryUpdatedEvent.Type;
+
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
@@ -961,6 +978,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
+  ServerConfigStreamDiscoveryUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;
 

@@ -7,6 +7,7 @@ import {
   OtlpEndpointCheckInput,
   resolveEnvironmentMachineKind,
   ServerConfigProviderStatusDeltasPayload,
+  ServerConfigStreamEvent,
   ServerObservability,
   ServerProvider,
   serverProviderDeltas,
@@ -105,6 +106,40 @@ describe("server config forward compatibility", () => {
     expect(parsed.usageLimits?.windows).toEqual([
       { id: "primary", kind: "session", label: "Session", usedPercent: 12 },
     ]);
+  });
+
+  it("round-trips discoveryUpdated events and drops unknown future discovery entries", () => {
+    const codec = Schema.toCodecJson(ServerConfigStreamEvent);
+    const decoded = Schema.decodeSync(codec)({
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        availableEditors: ["zed", "future-editor", "file-manager"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "finder",
+        remoteOpenTargets: [
+          { kind: "mdns", host: "box.local" },
+          { kind: "future-kind", host: "ignored" },
+        ],
+        directEndpoints: [
+          { kind: "tailnet", httpBaseUrl: "https://box.ts.net/" },
+          { kind: "future-kind", httpBaseUrl: "https://ignored/" },
+        ],
+      },
+    });
+
+    expect(decoded).toEqual({
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        availableEditors: ["zed", "file-manager"],
+        shellRevealInFileManager: true,
+        shellRevealInFileManagerKind: "finder",
+        remoteOpenTargets: [{ kind: "mdns", host: "box.local" }],
+        directEndpoints: [{ kind: "tailnet", httpBaseUrl: "https://box.ts.net/" }],
+      },
+    });
+    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decoded))).toEqual(decoded);
   });
 });
 

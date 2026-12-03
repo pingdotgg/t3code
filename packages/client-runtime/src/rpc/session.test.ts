@@ -31,6 +31,7 @@ import {
   ConnectionBlockedError,
   ConnectionTransientError,
   PrimaryConnectionTarget,
+  RelayConnectionTarget,
   type PreparedConnection,
 } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1259,6 +1260,163 @@ describe("RpcSessionFactory", () => {
       expect(config.keybindings).toEqual([{ command: "terminal.toggle", shortcut }]);
       expect(config.issues).toEqual([]);
       expect(config.availableEditors).toEqual(["zed"]);
+    }),
+  );
+
+  it.effect("requests discoveryDeltas and replays discoveryUpdated into late snapshots", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, ENCODED_SERVER_CONFIG, {
+        workspaceSnapshotsOnDemand: true,
+        discoveryDeltas: true,
+      });
+      yield* Fiber.join(readyFiber);
+
+      const started = yield* Deferred.make<void>();
+      const liveEvents = yield* session.subscribeServerConfig().pipe(
+        Stream.tap(() => Deferred.succeed(started, undefined)),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(started);
+
+      const delta: ServerConfigStreamEventType = {
+        version: 1,
+        type: "discoveryUpdated",
+        payload: {
+          availableEditors: ["file-manager", "zed"],
+          shellRevealInFileManager: true,
+          shellRevealInFileManagerKind: "finder",
+          remoteOpenTargets: [{ kind: "mdns", host: "box.local" }],
+          directEndpoints: [{ kind: "tailnet", httpBaseUrl: "https://box.ts.net/" }],
+        },
+      };
+      yield* publishConfigEvents(socket, [delta]);
+
+      const collected = Array.from(yield* Fiber.join(liveEvents));
+      expect(collected[1]).toEqual(delta);
+
+      const replay = yield* session.subscribeServerConfig().pipe(Stream.runHead);
+      expect(replay).toMatchObject({
+        _tag: "Some",
+        value: {
+          type: "snapshot",
+          config: {
+            availableEditors: ["file-manager", "zed"],
+            shellRevealInFileManager: true,
+            shellRevealInFileManagerKind: "finder",
+            remoteOpenTargets: [{ kind: "mdns", host: "box.local" }],
+            directEndpoints: [{ kind: "tailnet", httpBaseUrl: "https://box.ts.net/" }],
+          },
+        },
+      });
+    }),
+  );
+
+  it.effect("scopes environmentThemes per target without opening a second config stream", () =>
+    Effect.gen(function* () {
+      const environmentThemes = (target: PreparedConnection["target"]) =>
+        target._tag === "PrimaryConnectionTarget";
+      const { factory, sockets } = yield* makeFactory({ environmentThemes });
+
+      const primarySession = yield* factory.connect(PREPARED);
+      const primaryReady = yield* Effect.forkChild(primarySession.ready);
+      const primarySocket = yield* awaitSocket(sockets, 0);
+      primarySocket.open();
+      yield* completeInitialConfig(primarySocket, ENCODED_SERVER_CONFIG, {
+        environmentThemes: true,
+        workspaceSnapshotsOnDemand: true,
+        discoveryDeltas: true,
+      });
+      yield* Fiber.join(primaryReady);
+
+      const remoteTarget = new RelayConnectionTarget({
+        environmentId: EnvironmentId.make("environment-remote"),
+        label: "Remote host",
+      });
+      const remotePrepared: PreparedConnection = {
+        ...PREPARED,
+        environmentId: remoteTarget.environmentId,
+        label: remoteTarget.label,
+        target: remoteTarget,
+      };
+      const remoteSession = yield* factory.connect(remotePrepared);
+      const remoteReady = yield* Effect.forkChild(remoteSession.ready);
+      const remoteSocket = yield* awaitSocket(sockets, 1);
+      remoteSocket.open();
+      const remoteRequest = yield* awaitRequest(remoteSocket);
+      expect(remoteRequest).toMatchObject({
+        _tag: "Request",
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {
+          workspaceSnapshotsOnDemand: true,
+          discoveryDeltas: true,
+        },
+      });
+      expect(
+        Object.hasOwn(remoteRequest.payload as Record<string, unknown>, "environmentThemes"),
+      ).toBe(false);
+      remoteSocket.serverMessage(
+        encodeJson({
+          _tag: "Chunk",
+          requestId: remoteRequest.id,
+          values: [
+            {
+              version: 1,
+              type: "snapshot",
+              config: {
+                ...ENCODED_SERVER_CONFIG,
+                environment: {
+                  ...ENCODED_SERVER_CONFIG.environment,
+                  environmentId: remoteTarget.environmentId,
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* Fiber.join(remoteReady);
+
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: remoteTarget,
+        state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+        session: yield* SubscriptionRef.make(Option.some(remoteSession)),
+        prepared: yield* SubscriptionRef.make(Option.some(remotePrepared)),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const cache = Persistence.EnvironmentCacheStore.of({
+        loadShell: () => Effect.succeedNone,
+        saveShell: () => Effect.void,
+        loadThread: () => Effect.succeedNone,
+        saveThread: () => Effect.void,
+        removeThread: () => Effect.void,
+        loadServerConfig: () => Effect.succeedNone,
+        saveServerConfig: () => Effect.void,
+        loadVcsRefs: () => Effect.succeedNone,
+        saveVcsRefs: () => Effect.void,
+        removeVcsRefs: () => Effect.void,
+        clearVcsRefs: () => Effect.void,
+        clear: () => Effect.void,
+      });
+      const state = yield* makeEnvironmentServerConfigState({ environmentThemes }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+      );
+      const loaded = yield* SubscriptionRef.changes(state).pipe(
+        Stream.filter(Option.isSome),
+        Stream.runHead,
+      );
+      expect(Option.isSome(loaded)).toBe(true);
+      expect(
+        remoteSocket.sent.map((message) => decodeJson(message)).filter(isRpcRequest),
+      ).toHaveLength(1);
     }),
   );
 });

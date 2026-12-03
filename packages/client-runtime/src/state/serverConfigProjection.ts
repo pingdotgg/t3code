@@ -216,5 +216,54 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
+    case "discoveryUpdated":
+      return Option.map(current, (projection) => {
+        const { payload } = event;
+        let next = projection.config;
+        if (payload.availableEditors !== undefined) {
+          const {
+            availableEditors: _editors,
+            shellRevealInFileManager: _reveal,
+            shellRevealInFileManagerKind: _revealKind,
+            ...rest
+          } = next;
+          next = {
+            ...rest,
+            availableEditors: reuseUnchanged(
+              projection.config.availableEditors,
+              payload.availableEditors,
+            ),
+            ...(payload.shellRevealInFileManager === undefined
+              ? {}
+              : { shellRevealInFileManager: payload.shellRevealInFileManager }),
+            ...(payload.shellRevealInFileManagerKind === undefined
+              ? {}
+              : { shellRevealInFileManagerKind: payload.shellRevealInFileManagerKind }),
+          };
+        }
+        if (payload.remoteOpenTargets !== undefined) {
+          next = {
+            ...next,
+            remoteOpenTargets: reuseUnchanged(
+              projection.config.remoteOpenTargets,
+              payload.remoteOpenTargets,
+            ),
+          };
+        }
+        if (payload.directEndpoints !== undefined) {
+          next = {
+            ...next,
+            directEndpoints: reuseUnchanged(
+              projection.config.directEndpoints,
+              payload.directEndpoints,
+            ),
+          };
+        }
+        return {
+          config: reuseUnchanged(projection.config, next),
+          latestEvent: event,
+          source: "live",
+        };
+      });
   }
 }
