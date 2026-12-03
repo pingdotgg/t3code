@@ -53,7 +53,8 @@ const BranchMenuMessage = UiSchema.TaggedEnum({
 });
 
 export const BranchMenuEvents = UiSchema.TaggedEnum({
-  Switched: { refName: Schema.String },
+  /** The listed ref, whose `worktreePath` says it is checked out elsewhere. */
+  Switched: { ref: VcsRef },
   Created: { refName: Schema.String },
 });
 
@@ -95,11 +96,18 @@ export const BranchMenu = Html.component({
       UpdatedQuery: ($, { query }) => $.evolve({ query }),
       Picked: ($, { value }) => {
         const step = $.evolve({ open: false, query: "" });
-        return value.startsWith(CREATE_PREFIX)
-          ? step.emit(BranchMenuEvents.Created({ refName: value.slice(CREATE_PREFIX.length) }))
-          : value === $.props.branch
-            ? step
-            : step.emit(BranchMenuEvents.Switched({ refName: value }));
+        if (value.startsWith(CREATE_PREFIX)) {
+          return step.emit(
+            BranchMenuEvents.Created({ refName: value.slice(CREATE_PREFIX.length) }),
+          );
+        }
+        const result = $.queries.refs;
+        const ref = AsyncResult.isSuccess(result)
+          ? result.value.refs.find((entry) => entry.name === value)
+          : undefined;
+        return ref === undefined || value === $.props.branch
+          ? step
+          : step.emit(BranchMenuEvents.Switched({ ref }));
       },
     },
     view: (h, model) => {

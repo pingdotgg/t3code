@@ -14,6 +14,10 @@ import {
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadChangedRepositories } from "@t3tools/client-runtime/state/thread-repositories";
 import {
+  deriveThreadStructureRuntime,
+  threadRuntimeHasInterruptibleRun,
+} from "@t3tools/client-runtime/state/thread-execution";
+import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
   isParentThreadRelationship,
@@ -30,6 +34,7 @@ import {
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
+  CheckpointScopeId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -268,8 +273,10 @@ export const ContextWindow = Schema.Struct({
 });
 export type ContextWindow = typeof ContextWindow.Type;
 
+/** client-runtime `ThreadRepositoryScope`: a tracked repository the thread changed. */
 export const ThreadRepository = Schema.Struct({
-  key: Schema.String,
+  scopeId: CheckpointScopeId,
+  repositoryPath: Schema.String,
   name: Schema.String,
   cwd: Schema.String,
 });
@@ -289,9 +296,17 @@ export const ThreadFacts = Schema.Struct({
     Schema.Struct({ targetThreadId: ThreadId, runId: Schema.NullOr(RunId) }),
   ),
   canDetach: Schema.Boolean,
+  /** apps/web deriveCanInterruptRunningThread: a turn runs, so the thread can't change worktree. */
+  canInterrupt: Schema.Boolean,
   repositories: Schema.Array(ThreadRepository),
 });
 export type ThreadFacts = typeof ThreadFacts.Type;
+
+const canInterrupt = (runtime: ReturnType<typeof deriveThreadStructureRuntime>) =>
+  runtime !== null &&
+  (runtime.status === "running" ||
+    runtime.status === "waiting" ||
+    threadRuntimeHasInterruptibleRun(runtime));
 
 export function deriveThreadFacts(projection: OrchestrationV2ThreadProjection): ThreadFacts {
   const providerThread = projection.providerThreads.find(
@@ -320,8 +335,10 @@ export function deriveThreadFacts(projection: OrchestrationV2ThreadProjection): 
         ? null
         : { targetThreadId: target, runId: resolveLatestMergeBackRun(projection)?.id ?? null },
     canDetach: canDetachThreadProviderSession(projection),
+    canInterrupt: canInterrupt(deriveThreadStructureRuntime(projection)),
     repositories: threadChangedRepositories(projection).map((scope) => ({
-      key: scope.repositoryPath,
+      scopeId: scope.scopeId,
+      repositoryPath: scope.repositoryPath,
       name: scope.name,
       cwd: scope.cwd,
     })),
@@ -351,6 +368,10 @@ const DETAILS_ACTION_FAILURES = {
   stopWorkflow: "Could not stop workflow",
   listRefs: "Could not load refs.",
   openInEditor: "Open in editor failed",
+  taskFolder: "Could not read the task folder",
+  listFolders: "Could not list folders",
+  addTaskFolderRepository: "Could not add the repository",
+  moveThread: "Could not move the thread",
 } as const;
 
 /** A details card request the server refused; the card words it per action. */
@@ -364,6 +385,10 @@ export class DetailsActionError extends Schema.TaggedError<DetailsActionError>()
       "stopWorkflow",
       "listRefs",
       "openInEditor",
+      "taskFolder",
+      "listFolders",
+      "addTaskFolderRepository",
+      "moveThread",
     ]),
     cause: Schema.Defect(),
   },
@@ -372,3 +397,14 @@ export class DetailsActionError extends Schema.TaggedError<DetailsActionError>()
     return DETAILS_ACTION_FAILURES[this.action];
   }
 }
+
+/** What the server said when it refused a details card request, as apps/web's toasts show it. */
+export const detailsActionCause = (error: DetailsActionError): string => {
+  const cause = error.cause;
+  return typeof cause === "object" &&
+    cause !== null &&
+    "message" in cause &&
+    typeof cause.message === "string"
+    ? cause.message
+    : String(cause);
+};

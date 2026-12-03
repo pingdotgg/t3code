@@ -1,13 +1,19 @@
 import { GitRefName, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
 import { Story } from "effect/ui/testing";
 
+import * as T3ServerMemory from "../../services/T3Server.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { ThreadApi } from "../../services/ThreadApi.ts";
+import * as ThreadApiMemory from "../../services/ThreadApi.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
+import { RunGitAction } from "./gitRun.ts";
 import {
   LoadBranchChanges,
-  RunGitAction,
+  SwitchThreadRef,
   ThreadDetailsCard,
   ThreadDetailsCardMessage,
 } from "./ThreadDetailsCard.ts";
@@ -123,6 +129,84 @@ describe("ThreadDetailsCard", () => {
         .end(RunGitAction);
       assert.isNull(s.model.gitProgress);
       assert.strictEqual(s.model.commitDraft, "Fix the thing");
+    }),
+  );
+});
+
+describe("SwitchThreadRef", () => {
+  it.effect("moves the thread into the worktree that has the picked ref checked out", () =>
+    Effect.gen(function* () {
+      const moves = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const feature = {
+        name: GitRefName.make("feature"),
+        current: true,
+        isDefault: false,
+        worktreePath: "/worktrees/feature",
+      };
+      const api = Layer.effect(
+        ThreadApi,
+        Effect.map(ThreadApi, (base) => ({
+          ...base,
+          vcsRefs: () =>
+            Effect.succeed({
+              refs: [feature],
+              isRepo: true,
+              hasPrimaryRemote: false,
+              nextCursor: null,
+              totalCount: 1,
+            }),
+          moveThreadCheckout: (input: unknown) => Ref.update(moves, (all) => [...all, input]),
+        })),
+      ).pipe(Layer.provide(ThreadApiMemory.layerMemory));
+      const result = yield* SwitchThreadRef.make({
+        threadId: ThreadId.make("thread-1"),
+        cwd: "/workspace/codething-mvp",
+        worktreePath: null,
+        projectCheckoutRoot: "/workspace/codething-mvp",
+        ref: { ...feature, current: false },
+        stopSession: true,
+        turnRunning: false,
+        locale: "en",
+      }).effect.pipe(
+        Effect.provide(
+          SwitchThreadRef.layer.pipe(
+            Layer.provide(Layer.mergeAll(api, T3ServerMemory.makeMemory())),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(result, ThreadDetailsCardMessage.CompletedAction());
+
+      // During a turn the move is refused, as apps/web's branch picker refuses it.
+      const blocked = yield* SwitchThreadRef.make({
+        threadId: ThreadId.make("thread-1"),
+        cwd: "/workspace/codething-mvp",
+        worktreePath: null,
+        projectCheckoutRoot: "/workspace/codething-mvp",
+        ref: { ...feature, current: false },
+        stopSession: true,
+        turnRunning: true,
+        locale: "en",
+      }).effect.pipe(
+        Effect.provide(
+          SwitchThreadRef.layer.pipe(
+            Layer.provide(Layer.mergeAll(api, T3ServerMemory.makeMemory())),
+          ),
+        ),
+      );
+      assert.deepStrictEqual(
+        blocked,
+        ThreadDetailsCardMessage.FailedAction({
+          message: "Stop the current turn to switch worktrees.",
+        }),
+      );
+      assert.deepStrictEqual(yield* Ref.get(moves), [
+        {
+          threadId: "thread-1",
+          branch: "feature",
+          worktreePath: "/worktrees/feature",
+          stopSession: true,
+        },
+      ]);
     }),
   );
 });

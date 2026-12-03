@@ -294,7 +294,26 @@
   "f1db5aba0c2017ff": [["label"], " svarar inte ", ["via"]],
   "961568ec31c542e9": [["first"], " och ", ["second"]],
   "ece098da718ddc46": [["first"], " och ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "4a6cef2560bb9a7d": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " dator"],
+        "other": [0, " datorer"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "inga länkar",
+        "one": [0, " länk"],
+        "other": [0, " länkar"]
+      }
+    ]
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " på"],
   "c3ebf54d06929c29": [["label"], " av"],
@@ -5881,7 +5900,7 @@
   "80cd3498537b75c5": "Kommandopalett",
   "dacf5e91681c0bf1": "Tillbaka",
   "d8203194a971517d": "Sökning i kommandopaletten",
-  "f8ccd4e0379150e4": "Loading folders...",
+  "f8ccd4e0379150e4": "Läser in mappar...",
   "265b5694c307f960": "Söker i trådmeddelanden…",
   "e51036642a853dac": "Kunde inte söka i trådmeddelanden.",
   "5ceae96c01e1a026": "Inga matchande åtgärder.",
@@ -6101,9 +6120,11 @@
   "e92cc2a7387f69a1": ["Ansluter till ", ["label"], "…"],
   "e9f53146af220eef": "Anslut för att interagera",
   "f0363864a79017b9": "Ingen modell att starta.",
+  "d8c6ecae71665200": "Det här projektet förbereder worktrees med ett eget kommando, som ingen har godkänt som det är skrivet nu. Den här anslutningen kan inte godkänna det: godkänn det från en klient som får använda terminalen.",
   "688481c7d3782a33": "Ny worktree",
   "83a00a8b00f571db": "Aktuell utcheckning",
   "3156e97be5954f86": "Aktuell worktree",
+  "10daa080e8af2b4c": "Det gick inte att godkänna layoutkommandot för worktrees.",
   "dda50387fe076103": "Välj ett projekt ovan för att starta en tråd",
   "513b28420718a6d7": "Välj en basgren innan du skickar i läget Ny worktree.",
   "ca2d1b0ec390a5b5": "Fjärr",
@@ -6123,12 +6144,18 @@
   "f21a2cf51b1d4f5b": "Föregående worktree",
   "d4b2f7ee5a355f8b": "Arbetsyta",
   "08313078e159e90b": "Välj ref",
+  "f652df7b3176c9d3": ["Från ", ["branch"], " (fjärr)"],
   "26219f91e1ed3059": ["Från ", ["branch"]],
   "cfda2965d282afc2": ["Gren: ", ["branch"]],
   "9ca05b5fe661652d": "Sök refs...",
   "b74a326b1d579acb": "Inga refs hittades.",
   "abe09be0859888d6": "aktuell",
+  "35305496295eb206": "worktree",
+  "741ff4e0a092e805": "fjärr",
+  "1dc0cb0161f8c271": "standard",
   "f9307e2deece97ac": ["Skapa ny ref ”", ["name"], "”"],
+  "1e665270ce85b8a5": "Starta från fjärrgrenen",
+  "ed84bc1fcb047d58": "Starta worktree från fjärrgrenen",
   "77a5a402f217da4b": "Behörigheter",
   "2f385da7651ca4b1": ["Behörigheter: ", ["label"]],
   "641df77f6e16bda1": "eller starta utan projekt",
@@ -6142,6 +6169,8 @@
   "5dbd0ec36daececc": "Växla tråddetaljer",
   "635f510f4af6bde9": ["Växla tråddetaljer (", ["shortcut"], ")"],
   "28084be4401eb99b": "Lokal",
+  "715bb3406a22f84d": "Varje repo utgår från sin egen standardgren",
+  "5b971ee9c0fee782": ["Repon utgår från ", ["branch"], " där den finns"],
   "bc7a91e980bb3f7e": "Den här miljön kräver en betrodd parkopplingsuppgift innan appen kan ansluta.",
   "04d7c7702163bd03": "Ange en parkopplingstoken för att starta en session med den här miljön.",
   "e61e79836e5bca45": "Både skrivbordshanterad parkoppling och engångstoken för parkoppling godtas i den här miljön.",
@@ -6392,6 +6421,16 @@
   "4963c6955bddfb92": "Läser in tråden…",
   "357c7867ce2cd6fd": "Skicka ett meddelande för att starta konversationen.",
   "17b875b68b15c9d7": "Rulla till slutet",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " i kö"],
+        "other": [["count"], " i kö"]
+      }
+    ]
+  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Arbetsmappen saknas",
   "1d71de619ed453a1": "Förbereder worktree",
@@ -6521,7 +6560,26 @@
   "3a046338454e5d36": "Filer",
   "4052b3c4ad858ac2": "Inget diffinnehåll tillgängligt för den här filen.",
   "c17ec346b902dcc0": "Ingen patch tillgänglig för den här filen.",
-  "62c207851d05f9f0": [["time"], ", ", ["date"]],
+  "62c207851d05f9f0": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " dator"],
+        "other": [0, " datorer"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "inga länkar",
+        "one": [0, " länk"],
+        "other": [0, " länkar"]
+      }
+    ]
+  ],
   "c93553a31cf568c7": ["i går kl. ", ["time"]],
   "268dae0b09025f0b": ["i morgon kl. ", ["time"]],
   "8f8ba5038bf094fa": [["count"], " s"],
@@ -6686,7 +6744,7 @@
   "bbf9419b8e6f5802": "Hem",
   "816f1f01719edfb5": "Lägg till ett projekt eller starta utan.",
   "1077226a93f293de": "Lägg till ett projekt för att starta din första tråd.",
-  "63c57b7d07576ea9": "Start without a project",
+  "63c57b7d07576ea9": "Starta utan projekt",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -6727,6 +6785,12 @@
   "c49b9856256d0529": "Tråden misslyckades",
   "3cfff9baf0809826": "Gästbegäran",
   "fdfb7966ab932a7c": "Input behövs",
+  "82c8341b89d7abbf": "Ta bort worktree:n också?",
+  "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
+  "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
+  "172d26ad9ab3c6e3": ["Kunde inte ta bort ", ["path"], ". ", ["message"]],
+  "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
+  "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
   "a6a09f42e0a46d4c": "Miljön returnerade en adress som den här sidan inte öppnar.",
   "c869b4b20ebcd982": "Inloggningen kunde inte fortsätta.",
   "8083855caa76e0e9": "Agentinloggning",
@@ -7792,6 +7856,24 @@
   "7bab2b82defa0500": "Du kan inte kommentera här.",
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
+  "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
+  "98afc858aabb8604": "Körs när en tråds worktree tas bort",
+  "ce85fb180ba05ba8": "Låta det här projektet köra sina worktree-kommandon?",
+  "36d77faf75a18a99": [
+    ["project"],
+    " förbereder worktree-trådar med egna kommandon från t3.json. De körs på den här miljöns dator med dina behörigheter, utanför alla agentsandlådor. Du får frågan igen varje gång deras text ändras."
+  ],
+  "35f746e92e8286ae": "Godkänn och fortsätt",
+  "720e66619feea1db": ["Repon i den nya worktreen: ", ["selection"]],
+  "2dbf8e827eb27536": "Filtrera repon",
+  "d87b38032676a512": "Välj vilka repon den här tråden arbetar i",
+  "59f0d878369be3d3": "Varje repo får en egen worktree på trådens gren",
+  "365b6020a697ca14": "Inga matchande repon",
+  "11436659ff84e078": "Utgå från den här grenen där ett repo har den",
+  "53bd5713144c647c": "Basgren",
+  "50a7e9b35b0be77b": "Varje repos standardgren",
+  "9dd213c5175c8eca": "Markera allt",
+  "7a06c344a44a1337": "Avmarkera allt",
   "89b20acac6d3d736": "Logga in på T3 Connect här och sedan i appen med samma konto.",
   "e1c4765720caf75a": "Logga in på T3 Connect",
   "14eedcccbbeb2846": "Kontrollerar T3 Connect…",
@@ -7875,8 +7957,6 @@
       }
     ]
   ],
-  "9dd213c5175c8eca": "Markera allt",
-  "7a06c344a44a1337": "Avmarkera allt",
   "056af9cfe97051a7": ["Importera ", ["project"]],
   "5ada4dd68270c9ff": "Tillagd",
   "d95855c349d15cb6": [
@@ -8228,7 +8308,7 @@
   "4f62bdd48ed8f5bd": ["Du har inte ", ["repository"]],
   "30517cfce6e466aa": "Klona det för att arbeta med det här, eller starta utan projekt.",
   "3c52020b8cfcb384": ["Klona ", ["repository"]],
-  "d13800df043a1271": "Use without project",
+  "d13800df043a1271": "Använd utan projekt",
   "a462509367c15fbd": "Ange raden att kommentera.",
   "74488e04330ece37": "Den raden ingår inte i den här diffen. Välj en ändrad eller närliggande rad.",
   "52f2987e886d324f": [["file"], ", gammal rad ", ["line"]],
@@ -8445,7 +8525,6 @@
   "b820d1850204d197": "Bekräfta stängning?",
   "2fe52a7e71cfd348": "Stäng med kommentar",
   "0757781b553d5bb3": "Öppnar igen...",
-  "9f25feb90583ab95": "Öppna igen",
   "6d4506b6f3c8fade": "Öppna igen med kommentar",
   "446f0c6ecafe2aef": [
     [
@@ -8542,17 +8621,17 @@
   "becf3e34a74397c7": "Kunde inte kontrollera medlemskap i stacken",
   "6b9d2b7e175ebfa0": "Kontrollerar medlemskap i stacken…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", lager ", ["position"], " av ", ["size"]],
-  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
+  "88516e14d7572fc1": ["Visa stack #", ["project"], ", lager ", ["project"], " av ", ["project"]],
   "0932845c9c23658a": ["Stack #", ["number"]],
   "1b9234e30e847471": "Öppna stacken på värden",
   "23dbd63f45938119": ["Baserad på ", ["branch"]],
-  "641a9e658502dc49": "Retry stack refresh",
+  "641a9e658502dc49": "Försök uppdatera stacken igen",
   "3c7253b779930cf6": ["Öppna #", ["number"], " från stacken"],
-  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
-  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
-  "e001fc91ffabcc05": "Cancel stack auto-merge",
+  "8a2d5c34256d0cc8": ["Merga stacken (", ["project"], ")"],
+  "3b402fb16c147ba3": ["Merga stacken automatiskt (", ["project"], ")"],
+  "e001fc91ffabcc05": "Avbryt automatisk merge för stacken",
   "fcb59aa57586e96b": "Rebasa stacken",
-  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "092f8e968e1627ef": "Alla lager som mergas måste vara öppna och redo för granskning.",
   "b32d509ef232874a": "Kontrollerar stacken med värden…",
   "b1fce9712969aab1": [
     [
@@ -8600,7 +8679,7 @@
       }
     ]
   ],
-  "d97da94c28f2166f": "Auto-merge stack",
+  "d97da94c28f2166f": "Merga stacken automatiskt",
   "c8b252c8b044533a": "Merga stacken",
   "63c23bb70c23edaa": [
     [
@@ -8804,6 +8883,7 @@
       }
     ]
   ],
+  "9f25feb90583ab95": "Öppna igen",
   "d284c59c31acbf22": "Återställ ändringar",
   "24894c6827082fb9": "Ta bort gren",
   "3acbd8f94b6b0560": "Utcheckningskommandot kopierades",
@@ -8859,7 +8939,7 @@
     " på värden"
   ],
   "f1a92226021b1db2": "Privat",
-  "17f5121169a348db": "Retry stack lookup",
+  "17f5121169a348db": "Försök slå upp stacken igen",
   "65532f45ab2a7a6f": [
     "Titel för ",
     [
@@ -8935,8 +9015,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " commit"],
-        "other": [["formatted"], " commits"]
+        "one": [["speaker"], " · ", ["count"], " tecken"],
+        "other": [["speaker"], " · ", ["count"], " tecken"]
       }
     ]
   ],
@@ -8960,8 +9040,8 @@
     ]
   ],
   "a4d53f024fc1fa78": ["Stopp ", ["number"], ", läst"],
-  "22f417411b43a1d1": "Look closely",
-  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "22f417411b43a1d1": "Titta noga",
+  "a8d5b7e60b3d2e75": "Anteckningar för det här stoppet",
   "67d8d81163c601bc": [
     [
       "count",
@@ -8972,30 +9052,29 @@
       }
     ]
   ],
-  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "cbaba607fa84fe01": ["Stopp ", ["project"], " av ", ["project"]],
   "4b13408f82da728d": "Föregående stopp",
   "8c1c30d4693ca746": "Nästa stopp",
-  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "a30b5792c9e8f09c": ["Läser in ", ["project"], "..."],
   "91d37994424a1f3f": [
-    ["path"],
-    " lines ",
-    ["start"],
+    "{var} rader ",
+    ["project"],
     "-",
-    ["end"],
-    " are not in the loaded diff."
+    ["project"],
+    " finns inte i den inlästa diffen."
   ],
-  "7f05d64bffb8b53a": "Open in Code",
+  "7f05d64bffb8b53a": "Öppna i Kod",
   "e939b82d11ab1f54": "Även i det här stoppet",
   "9dcb18a39ba4ef62": "Filer i det här stoppet",
   "82e38af285845cd4": "Läser in diffen...",
   "834913554fc51dd1": "Filen finns inte i den inlästa diffen.",
   "241b98c26ee091c8": "Frågor att fundera på",
   "272aeef8deaa6a25": "Fråga en agent: ",
-  "309ea7956c727ded": "Ask about this stop",
-  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
-  "8f7ea3c09713225a": "Finish review",
+  "309ea7956c727ded": "Fråga om det här stoppet",
+  "46ffeaaa9ab5eb68": ["Nästa: ", ["project"]],
+  "8f7ea3c09713225a": "Avsluta granskningen",
   "0ca61af04ea4ec60": "Läser ändringen...",
-  "cdc79f89cc7f2c36": "Technical details",
+  "cdc79f89cc7f2c36": "Tekniska detaljer",
   "8ef41b4800721c82": "Skriver en granskningsguide",
   "0c73e4c861a65a24": "Ingen granskningsguide än",
   "da5fce0e699f036b": "Kunde inte skriva en granskningsguide",
@@ -9005,8 +9084,8 @@
   "2039a182936c952f": "Skriven före den senaste pushen.",
   "89fe22755a8eca0f": "Kunde inte skriva om guiden. Kontrollera modellen för granskningsguider i Inställningar → Versionshantering.",
   "d951ede18d88ab8c": "Skriv om",
-  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
-  "ddce383432164274": "This change has no files to tour.",
+  "07e4f4797e7a2f52": ["Diffen kunde inte läsas in, så utdrag saknas: ", ["project"]],
+  "ddce383432164274": "Ändringen har inga filer att visa.",
   "14ed940d36adb12d": [
     [
       "count",
@@ -9023,7 +9102,7 @@
   "7b3d7ebcc289c3e4": "Öppna aktiviteten på värden",
   "0458289e876625d8": ["Visa commit ", ["sha"]],
   "7c6198fdd5ff505a": "Namnlös commit",
-  "a3435d5c197c7985": "No activity yet.",
+  "a3435d5c197c7985": "Ingen aktivitet än.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Vyer",
@@ -9038,8 +9117,8 @@
     ]
   ],
   "615a9ee126070fb6": "Spara aktuell vy…",
-  "42fe44dc8844d5bd": "Update saved view",
-  "ed59284b7fcf8dbc": "Rename view…",
+  "42fe44dc8844d5bd": "Uppdatera sparad vy",
+  "ed59284b7fcf8dbc": "Byt namn på vy…",
   "3961708dd5257576": "Ta bort vy",
   "05ab80fdd16c028c": "Ändrad vy",
   "9970a739c4907e43": [
@@ -9097,7 +9176,26 @@
   "6ec90227c1607200": "Alla kontroller godkända",
   "60da053abc3c4c8d": [["passed"], " av ", ["total"], " godkända"],
   "331f996f662b518c": "Väntar på granskning",
-  "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
+  "5bbcf39f010d35cd": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " dator"],
+        "other": [0, " datorer"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "inga länkar",
+        "one": [0, " länk"],
+        "other": [0, " länkar"]
+      }
+    ]
+  ],
   "4a0fe16bbac8d9cf": "Lägg till en reaktion",
   "708c65c108a697e9": "Merge begärd",
   "f41625bd9dbab266": "Markerad som redo för granskning",
@@ -9515,7 +9613,7 @@
   "3da1c6c4ef6f1238": [["failed"], " av ", ["total"], " misslyckades"],
   "044b2cc9f591b198": "Testa anslutning",
   "0868ef671189f03c": "Misslyckades",
-  "3b1473f708e877d8": "Show error",
+  "3b1473f708e877d8": "Visa fel",
   "49fbb69dc6e9af91": "Kan inte ansluta",
   "fdebafe2d78433fd": "Kontrollera Expo-kontot innan du väljer ett projekt.",
   "bbf17d77038e7c9e": "Kontrollera konto",
@@ -9527,19 +9625,19 @@
   "7e36fa960692e061": "Redigera Simlock-värd",
   "85c607e618d7b33c": "Anslut från den här miljön. Värdar på samma dator hoppas över.",
   "f348940aacff7c59": ["Anslut från ", ["environment"], "."],
-  "80b347be12c312c3": "Hosts on the same machine are skipped.",
+  "80b347be12c312c3": "Värdar på samma dator hoppas över.",
   "f7d43198da2e0298": "Miljöns server loggar in på Expo och startar sessionerna. Utan token här använder den EXPO_TOKEN och sedan sin eas login.",
   "7f192f48583b5dd5": "Miljöns server hyr enheter från din Simlock-gateway och släpper dem när de stängs.",
   "17670d61f313ef83": "Den sparade token rensas.",
   "1381f649a54865d2": "Namn",
   "d92ea7871de1c94e": "SSH-mål",
   "6d4c94c88b159c3f": "user@host eller SSH-alias",
-  "b0adb2c414dc6dbe": "SSH options",
+  "b0adb2c414dc6dbe": "SSH-alternativ",
   "d0752907c2421fc5": "Identitetsfil",
   "132e8b3bf51eaaf2": "Standard från SSH-konfigurationen",
   "7af89ea0e564f87a": "Port",
   "e16c2dd39013fc32": "Standard",
-  "6ed023bb107e00aa": "Optional. Resolved separately on each environment.",
+  "6ed023bb107e00aa": "Valfritt. Löses separat i varje miljö.",
   "35a8914ed3a5e295": "Expo-åtkomsttoken",
   "e2308f51e089a1a7": "Valfritt",
   "10836f7feddfb797": "Rensa åtkomsttoken",
@@ -9671,7 +9769,7 @@
   "6104688b1a386536": "Öppna dokumentation",
   "47707c446d5d4f6b": "Hoppa över nu",
   "27fc1a3908e0c7bd": ["Öppna dokumentationen för ", ["name"], " (", ["id"], ")"],
-  "06d3ece653f15dc6": "Docs",
+  "06d3ece653f15dc6": "Dokumentation",
   "1b623443ebf74d30": "Leverantör",
   "a23adc330fb9a3a3": "Visa mindre",
   "c269e209043238c5": "Visa mer",
@@ -9882,7 +9980,7 @@
   "2a942f0bc16dcc63": "HTTP-källa för kvoter",
   "d0c48c036ea14b08": [["name"], " · Inaktiverad"],
   "3dcf57e3fcd00594": ["Ta bort ", ["label"], "?"],
-  "e2f9d96f5fc65723": "The saved connection and its credentials are removed from this environment.",
+  "e2f9d96f5fc65723": "Den sparade anslutningen och dess autentiseringsuppgifter tas bort från den här miljön.",
   "db74f059aba8a91f": "Lägg till en HTTP-källa för kvoter",
   "0ded9605a06570bd": "Lägg till en CLIProxyAPI-hubb",
   "0e6ccc6db5dad315": ["Hämta kvoter från en slutpunkt på ", ["environment"], "."],
@@ -9914,9 +10012,9 @@
   "9f06f839d33cb550": ["Fler åtgärder för ", ["name"]],
   "1d487dc5b3bc2704": ["Aktivera ", ["name"]],
   "bd3b62f36ca897fa": [
-    "This deletes the API key stored on ",
-    ["environment"],
-    ". Anything set to use this generator falls back to the text generation model."
+    "Detta tar bort API-nyckeln som lagras på ",
+    ["project"],
+    ". Allt som är inställt på att använda den här generatorn faller tillbaka på modellen för textgenerering."
   ],
   "b396d0685d40620a": "Modellistan kunde inte läsas in.",
   "58515932773d9d0e": ["Modeller för ", ["name"]],
@@ -10711,7 +10809,6 @@
   "2daed4667c7dad3b": "standard arbetsyta läge utkast lokal worktree",
   "bc2c491bd598d957": "Submoduler",
   "8eebb69fcd317398": "git undermodul init rekursiv toppnivå ingen worktree t3.json submodule",
-  "1e665270ce85b8a5": "Starta från fjärrgrenen",
   "67470327cb21eb7f": "nya worktrees startar fjärr origin senaste hämtade gren lokal",
   "00c6864b8b2efc98": "Lägg till projekt startar i",
   "c7b97f0636ba5228": "baskatalog mapp bläddra sökväg hem",
@@ -10859,7 +10956,6 @@
   "ea5bf68561e439e3": "Uppdaterar...",
   "99e00c68ff416064": "Installerar...",
   "7c16da895b8f6c2a": "Uppdatera",
-  "f652df7b3176c9d3": ["Från ", ["branch"], " (fjärr)"],
   "4cf55c59589f8f86": "Kunde inte läsa in refs.",
   "707019ccc7785f68": "Läser in refs...",
   "669c523c18fcea29": [
@@ -10872,10 +10968,6 @@
       }
     ]
   ],
-  "35305496295eb206": "worktree",
-  "741ff4e0a092e805": "fjärr",
-  "1dc0cb0161f8c271": "standard",
-  "ed84bc1fcb047d58": "Starta worktree från fjärrgrenen",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " min"],
   "23fe7d8dce85d3f8": [["value"], " h"],
@@ -11015,8 +11107,6 @@
   "2e31de228d8d4aa6": "Inställning för hela miljön. Välj en miljö för att ändra den.",
   "c2a156c79373dce9": "Kommando för att skapa",
   "bdcdd717b7d6bdb4": "Kommando för att ta bort",
-  "f49a87f1d9610d58": "Körs när en worktree-tråd startar och när dess mapp återställs",
-  "98afc858aabb8604": "Körs när en tråds worktree tas bort",
   "fde32582280275c3": "Worktree-layout",
   "0b31e3976b8d3ab7": "Projektets t3.json förbereder worktree-trådar med egna kommandon. De körs på den här miljöns dator med dina behörigheter, och bara så som de godkänts här: ett kommando vars text ändras behöver godkännas igen.",
   "b18e3e588eda37c4": "Godkänt",
@@ -11683,7 +11773,7 @@
   "b55362d8c5413d08": "Fråga innan terminaler stängs och deras processer stoppas.",
   "b9f28d29b2d048d5": "Bekräfta stängning av terminaler",
   "86dc9a1220ae0f5a": "Återställ bekräftelse när terminaler stängs till standard",
-  "1210cb5c5afc7d5d": "Hold mode also quits on two quick presses.",
+  "1210cb5c5afc7d5d": "Läget Håll ned avslutar också vid två snabba tryck.",
   "d270fb0473096c24": "Återställ beteende för kortkommandot Avsluta till standard",
   "3d5b9f9cfd475dd8": "Beteende för kortkommandot för att avsluta",
   "5800d26cbadde60a": "Visning",
@@ -11880,7 +11970,7 @@
   "79c64e09a4ca4087": "Inga licenser matchar sökningen.",
   "744052acdb0b7ac7": "Meddelanden om öppen källkod är inte tillgängliga",
   "c2eb589d3b4f2076": "Läser in meddelanden om öppen källkod…",
-  "58584edb7224ea11": "Open",
+  "58584edb7224ea11": "Öppna",
   "fcb3e06b291f007b": "Projekttiteln får inte vara tom",
   "c2f0a1ca6aa41d1e": "Lägg till ett projekt från sidofältet för att konfigurera det här.",
   "1d682d16a7fd7437": "Projektet är inte längre tillgängligt.",
@@ -12026,7 +12116,6 @@
   "378f789d43adaa4f": "Skapa en ny worktree",
   "5d09342051320986": "Använd projektets utcheckning",
   "38db643a287cc150": "Använd en specifik utcheckning",
-  "53bd5713144c647c": "Basgren",
   "855b8ea5de8616f2": "Sökväg till utcheckning",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Vad ska agenten göra varje gång den här körs?",
@@ -12147,7 +12236,7 @@
   "667fa7d024aa9c1a": ["Kunde inte verifiera ", ["label"], ". ", ["detail"]],
   "b825d099523eeba8": "Kommer snart",
   "00d2c8feec6306fc": ["Växla detaljer för ", ["label"]],
-  "7d09253481036634": "Offer when adding or publishing a project",
+  "7d09253481036634": "Erbjud när ett projekt läggs till eller publiceras",
   "5244241e89e12045": ["Erbjud ", ["label"], " när ett projekt läggs till eller publiceras"],
   "bf07f3070ea72578": ["Tillgänglighet för ", ["label"]],
   "322059d6f238fa35": "Inloggad, men token som sparats nedan används så länge den kan läsas.",
@@ -12682,7 +12771,26 @@
       }
     ]
   ],
-  "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "5516c7d05e9e9565": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " dator"],
+        "other": [0, " datorer"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "inga länkar",
+        "one": [0, " länk"],
+        "other": [0, " länkar"]
+      }
+    ]
+  ],
   "5c08b15651d839e7": [["shortcut"], " för att ångra"],
   "c9d86f68f5e2e61f": "Ångra",
   "bc5ec5a92e253965": "Anpassat…",
@@ -12831,9 +12939,9 @@
   "e7bd97e7e42f893c": "Välj en arbetsmapp",
   "187fc7727daac71e": "Välj var du vill klona",
   "f201ccf0028e4ba8": "Kataloger",
-  "f63601864f5b12a7": ["+", ["hidden"], " more"],
+  "f63601864f5b12a7": ["+", ["project"], " till"],
   "6320668f9617754d": "stack",
-  "60ca5ddbeb03d2dc": "chain",
+  "60ca5ddbeb03d2dc": "kedja",
   "290697130e4e1406": "Återansluter",
   "9440a93941cd8f94": "Konfigurerar",
   "9d97a7f9e1151ede": "Mål",
@@ -13208,8 +13316,7 @@
   "a9f9bb45dcc92624": "Spara planen i arbetsytan",
   "461bb19047cfc10a": ["Ange en sökväg relativt till ", ["path"], "."],
   "0a906b60b50b43cf": "Arbetsytans sökväg",
-  "a5dfa0d399b56a1b": "Pull misslyckades",
-  "b9fa6a610a905851": "Åtgärden misslyckades",
+  "7c2184e604649f63": "Stoppa den aktuella omgången för att byta worktree.",
   "a2387337845d97a8": "Det går inte att öppna redigeraren.",
   "23fe393e3c366f16": "Initiera Git",
   "db60450b1e45f4ff": "Välj vad som ska visas",
@@ -13221,10 +13328,6 @@
   "f008cbebd1e81691": ["Kör ", ["name"]],
   "7d2ee1f5813e0dde": "Åtgärder",
   "cbb2708b99542877": "Skriptåtgärder",
-  "9ca614fdc51fd59d": "Den här anslutningen kan inte ändra versionshantering.",
-  "dd20b2bcee55a644": "Den här åtgärden är inte tillgänglig just nu.",
-  "ef55448144914e38": "Alternativ för Git-åtgärder",
-  "ab9799dcc5b8984b": "Publicera repo...",
   "5a73088ccb8d2596": ["mot ", ["ref"]],
   "46a1f59b084a6fbe": "Startar",
   "9d5919ee08628e3e": "Körs",
@@ -13559,6 +13662,12 @@
   "bb7f9afc193947ad": [["ref"], " är redan synkroniserad."],
   "1ebe9d34143edb6f": "Avbryt",
   "a18ad88dc339fecb": "Checka ut funktionsgren och fortsätt",
+  "9ca614fdc51fd59d": "Den här anslutningen kan inte ändra versionshantering.",
+  "dd20b2bcee55a644": "Den här åtgärden är inte tillgänglig just nu.",
+  "ef55448144914e38": "Alternativ för Git-åtgärder",
+  "ab9799dcc5b8984b": "Publicera repo...",
+  "a5dfa0d399b56a1b": "Pull misslyckades",
+  "b9fa6a610a905851": "Åtgärden misslyckades",
   "ffabe82493bb2edc": "Markeringen är för lång för att citeras",
   "9e1e62e0dcb6c4a6": "Citera markeringen i inmatningsfältet",
   "3f14c9a413fb5094": "Korta ned markeringen",
@@ -13575,16 +13684,6 @@
       {
         "one": [["count"], " köat meddelande"],
         "other": [["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " i kö"],
-        "other": [["count"], " i kö"]
       }
     ]
   ],
@@ -14608,8 +14707,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " cookie"],
-        "other": [["formatted"], " cookies"]
+        "one": [["speaker"], " · ", ["count"], " tecken"],
+        "other": [["speaker"], " · ", ["count"], " tecken"]
       }
     ]
   ],
@@ -15085,8 +15184,17 @@
   "b4d3e3d43fd03323": "Disk",
   "b1f5101e4ce5006d": "Där T3 Code sparar sina data och worktrees",
   "6db1a671fe0d556c": "Datorns belastning",
-  "e1aa7836151aae97": ["Repo ", ["name"]],
+  "dc702d4d869058ac": ["Det gick inte att lägga till ", ["name"]],
+  "649cf2b56d20bc6c": "Repon visas här när den här tråden ändrar dem.",
+  "712008dc3d24f18f": "Den här tråden har inga repo-worktrees än.",
+  "97979066245a093e": ["Visa ", ["count"], " till"],
+  "b4f7b1026cc9d789": "Läser in repon...",
+  "ed7bbaea3eff4e10": "Inga andra repon",
+  "04abeda4a56d909d": "Andra repon...",
+  "320889a026aa8c2a": ["Lägger till en worktree av ", ["name"], "..."],
   "7972b771c0723991": "Inte ett Git-repo",
+  "e1aa7836151aae97": ["Repo ", ["name"]],
+  "a8820c942835b549": "Ta bort från den här tråden",
   "e92a5ec017519378": [
     "Den här miljön körs på den här datorn, så localhost:",
     ["port"],

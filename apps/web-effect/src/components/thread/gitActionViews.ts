@@ -1,17 +1,46 @@
 import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import type { GitStackedAction, ThreadId, VcsStatusResult } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { Check } from "lucide";
+import {
+  Check,
+  ChevronDown,
+  CloudDownload,
+  CloudUpload,
+  GitCommitHorizontal,
+  Github,
+  Info,
+  type IconNode,
+} from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button, Dialog, LucideIcon, Spinner } from "../../ui/index.ts";
-import { LABEL } from "./detailsStyles.ts";
-import { formatGitActionElapsed } from "./vcs.ts";
+import { Button, Dialog, LucideIcon, Menu, PlainButton, Spinner, Tooltip } from "../../ui/index.ts";
+import {
+  icon,
+  LABEL,
+  SPLIT,
+  SPLIT_DIVIDER,
+  SPLIT_PRIMARY,
+  SPLIT_SECONDARY,
+} from "./detailsStyles.ts";
+import { canCreateFeatureBranch, type GitAccess } from "./gitAccess.ts";
+import type { PendingDefaultBranch } from "./gitRun.ts";
+import {
+  createdChangeRequestTitle,
+  defaultBranchDialogCopy,
+  featureBranchUnavailableReason,
+  formatGitActionElapsed,
+  gitMenuItems,
+  gitMenuNotice,
+  isDefaultBranchAction,
+  resolveQuickAction,
+  type GitQuickActionIcon,
+} from "./vcs.ts";
 
 /** A running git action as its progress events left it, for apps/web's inline progress row. */
 export const GitProgress = Schema.Struct({
@@ -154,7 +183,7 @@ export const gitSuccessContent = <Msg>(
 };
 
 /** apps/web's "Run action on default branch?" dialog: abort, continue here, or branch off first. */
-export const defaultBranchDialog = <Msg>(
+const defaultBranchDialog = <Msg>(
   h: Html.H<Msg>,
   m: M,
   options: {
@@ -211,3 +240,206 @@ export const defaultBranchDialog = <Msg>(
         ],
       }),
   });
+
+const PUBLISH_ITEM = "\u0000publish";
+
+const QUICK_ACTION_ICONS: Record<GitQuickActionIcon, IconNode> = {
+  commit: GitCommitHorizontal,
+  push: CloudUpload,
+  pull: CloudDownload,
+  source: Github,
+  info: Info,
+};
+
+// apps/web GitActionItemIcon.
+const GIT_MENU_ICONS: Readonly<Record<string, IconNode>> = {
+  commit: GitCommitHorizontal,
+  push: CloudUpload,
+  create_pr: Github,
+};
+
+export type GitMenuAction = "commit" | "push" | "create_pr";
+
+/** apps/web GitActionsControl's quick action and its menu, with its progress and success rows. */
+export function gitActionsControl<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  options: {
+    readonly key: string;
+    readonly status: VcsStatusResult;
+    readonly access: GitAccess;
+    readonly progress: GitProgress | null;
+    readonly success: GitSuccess | null;
+    /** The status stream failed; `status` is what it showed last. */
+    readonly statusFailed: boolean;
+    readonly open: boolean;
+    readonly onOpen: () => Msg;
+    readonly onClose: () => Msg;
+    readonly onQuick: (action: GitStackedAction | "pull" | "publish") => Msg;
+    readonly onPick: (action: GitMenuAction) => Msg;
+    readonly onPublish: () => Msg;
+  },
+) {
+  const { status, access } = options;
+  const quick = resolveQuickAction(status, m);
+  const items = gitMenuItems(status, m);
+  const running = options.progress !== null;
+  const canPublish = access.sourceControlWrite && status.isRepo && !status.hasPrimaryRemote;
+  const notice = gitMenuNotice(status, m);
+  const statusError = options.statusFailed ? m(msg("Git status is unavailable.")) : null;
+  const hasMenuContent =
+    canPublish ||
+    notice !== null ||
+    statusError !== null ||
+    (access.sourceControlWrite && items.some((item) => !item.disabled));
+  const disabledReason = !access.sourceControlWrite
+    ? m(msg("This connection cannot change source control."))
+    : quick.action === null
+      ? (quick.hint ?? m(msg("This action is currently unavailable.")))
+      : null;
+  const quickAction = quick.action;
+  const primaryContent = [
+    icon(h, QUICK_ACTION_ICONS[quick.icon]),
+    h.span.class("ml-0 truncate", LABEL).children(quick.label),
+  ];
+  const multiline = "h-auto min-h-8 py-1.5";
+  const primary =
+    options.progress !== null
+      ? h.div
+          .attr("aria-disabled", "true")
+          .class(SPLIT_PRIMARY, multiline, "cursor-default")
+          .children(gitProgressContent(h, m, options.progress))
+      : options.success !== null
+        ? h.div
+            .class(SPLIT_PRIMARY, multiline, "cursor-default")
+            .children(
+              gitSuccessContent(h, m, options.success, createdChangeRequestTitle(status, m)),
+            )
+        : disabledReason !== null || quickAction === null
+          ? Tooltip.Trigger(h, {
+              key: "git-hint",
+              label: disabledReason ?? m(msg("This action is currently unavailable.")),
+              render: (trigger) =>
+                trigger(h.button)
+                  .attr("type", "button")
+                  .attr("aria-disabled", "true")
+                  .class(SPLIT_PRIMARY)
+                  .children(...primaryContent),
+            })
+          : Tooltip.Trigger(h, {
+              key: "git-run",
+              label: quick.label,
+              render: (trigger) =>
+                PlainButton(h, {
+                  element: trigger(h.button),
+                  onPress: options.onQuick(quickAction),
+                })
+                  .class(SPLIT_PRIMARY)
+                  .children(...primaryContent),
+            });
+  const label = m(msg("Git actions"));
+  if (running) {
+    return h.div
+      .attr("role", "group")
+      .attr("aria-label", label)
+      .class(SPLIT, "bg-black/[0.035] dark:bg-white/[0.055]")
+      .children(primary);
+  }
+  const chevronLabel = m(msg("Git action options"));
+  const menuItems = [
+    ...items.map((item) => ({
+      value: item.value,
+      label: item.label,
+      disabled: !access.sourceControlWrite || item.disabled,
+    })),
+    ...(canPublish ? [{ value: PUBLISH_ITEM, label: m(msg("Publish repository...")) }] : []),
+  ];
+  return Menu.Root(h, {
+    key: options.key,
+    props: { open: options.open, items: menuItems, align: "end" },
+    onEmit: Menu.events(h, {
+      onOpen: options.onOpen,
+      onClose: options.onClose,
+      onPick: (value) =>
+        value === PUBLISH_ITEM
+          ? options.onPublish()
+          : value === "commit" || value === "push" || value === "create_pr"
+            ? options.onPick(value)
+            : undefined,
+    }),
+    view: (menu) =>
+      h.div
+        .attr("role", "group")
+        .attr("aria-label", label)
+        .class(SPLIT)
+        .children(
+          primary,
+          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
+          Tooltip.Trigger(h, {
+            key: "split-chevron",
+            label: chevronLabel,
+            render: (trigger) =>
+              trigger(menu.trigger({ element: h.button }))
+                .attr("aria-label", chevronLabel)
+                .attr("disabled", hasMenuContent ? undefined : "")
+                .class(SPLIT_SECONDARY)
+                .children(icon(h, ChevronDown)),
+          }),
+          Menu.Popup(h, menu)
+            .attr("aria-label", chevronLabel)
+            .class("w-[262px]")
+            .children(
+              items.map((item) => {
+                const node = GIT_MENU_ICONS[item.value];
+                return (
+                  Menu.Item(h, menu, { value: item.value })
+                    .key(item.value)
+                    // apps/web explains a disabled item in a hover popover.
+                    .attr("title", item.reason ?? undefined)
+                    .children(node === undefined ? null : icon(h, node), item.label)
+                );
+              }),
+              canPublish &&
+                Menu.Item(h, menu, { value: PUBLISH_ITEM })
+                  .key(PUBLISH_ITEM)
+                  .children(icon(h, CloudUpload), m(msg("Publish repository..."))),
+              notice !== null && h.p.class("px-2 py-1.5 text-xs text-warning").children(notice),
+              statusError !== null &&
+                h.p.class("px-2 py-1.5 text-xs text-destructive").children(statusError),
+            ),
+        ),
+  });
+}
+
+/** apps/web's default-branch confirmation, for the action it holds. */
+export function pendingDefaultBranchDialog<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  pending: PendingDefaultBranch,
+  status: VcsStatusResult | null,
+  access: GitAccess,
+  threadId: ThreadId | null,
+  on: { readonly abort: Msg; readonly continue: Msg; readonly branch: Msg },
+) {
+  const action = pending.run.action;
+  if (action === "pull" || !isDefaultBranchAction(action)) return null;
+  return defaultBranchDialog(h, m, {
+    copy: defaultBranchDialogCopy(
+      { action, branch: pending.branch, includesCommit: pending.includesCommit, status },
+      m,
+    ),
+    featureBranchReason: featureBranchUnavailableReason(
+      {
+        action,
+        branch: pending.branch,
+        hasWorkingTreeChanges: status?.hasWorkingTreeChanges ?? true,
+      },
+      m,
+    ),
+    canContinue: access.sourceControlWrite,
+    canBranch: canCreateFeatureBranch(access, threadId),
+    onAbort: on.abort,
+    onContinue: on.continue,
+    onBranch: on.branch,
+  });
+}

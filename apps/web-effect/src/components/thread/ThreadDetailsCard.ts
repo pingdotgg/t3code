@@ -6,7 +6,6 @@ import {
   EDITORS,
   EditorId,
   EnvironmentId,
-  GitStackedAction,
   NodeId,
   type ClientSettings,
   type ServerConfig as ServerConfigSchema,
@@ -14,16 +13,15 @@ import {
   ResolvedKeybindingsConfig,
   RunId,
   ThreadIssueLink,
+  VcsRef,
   VcsStatusResult,
   ThreadId,
-  WS_METHODS,
-  type GitActionProgressEvent,
 } from "@t3tools/contracts";
 import { joinPath } from "@t3tools/shared/fileLinks";
+import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
-import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -36,26 +34,21 @@ import {
   ArrowRight,
   Bot,
   ChevronDown,
-  CloudDownload,
-  CloudUpload,
   CornerLeftUp,
   FileDiff,
   Folder,
   FolderGit2,
   GitBranchPlus,
-  GitCommitHorizontal,
   GitFork,
   GitMerge,
   GripVertical,
   CircleDot,
-  Github,
   MessagesSquare,
   MoreHorizontal,
   SlidersHorizontal,
   Square,
   SquareArrowOutUpRight,
   Unplug,
-  Info,
   Laptop,
   Plus,
   type IconNode,
@@ -68,6 +61,9 @@ import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadFacts } from "../../queries/LiveThreadFacts.ts";
 import { LiveThreadRelations } from "../../queries/LiveThreadRelations.ts";
 import { LiveVcsStatus } from "../../queries/LiveVcsStatus.ts";
+import { GetTaskFolder } from "../../queries/GetTaskFolder.ts";
+import { ListProjectFolders } from "../../queries/ListProjectFolders.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import type { ClientError, RpcUnavailableError } from "../../services/Environments.ts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
@@ -75,15 +71,12 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../../lib/keybindings.ts";
-import { nextId } from "../../lib/clientIds.ts";
-import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { ProjectScriptItem } from "../../model.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as DiffQueries from "../panel/diffQueries.ts";
 import * as T3Server from "../../services/T3Server.ts";
-import * as T3Rpc from "../../services/T3Rpc.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import {
   ContextMenu,
@@ -99,6 +92,8 @@ import { PanelAsk } from "../panel/panelRequest.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
 import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
+  detailsActionCause,
+  type DetailsActionError,
   ThreadFacts,
   ThreadRelations,
   type LineageRow,
@@ -122,7 +117,11 @@ import {
   type ThreadDetailsVisibility,
 } from "./details/items.ts";
 import { BranchMenu } from "./details/BranchMenu.ts";
-import { RepositoryRow } from "./details/RepositoryRow.ts";
+import {
+  resolveBranchSelectionTarget,
+  resolveConfirmedSelectedRef,
+} from "./details/branchCheckout.ts";
+import { RepositoriesSection } from "./details/RepositoriesSection.ts";
 import { ServersSection } from "./details/ServersSection.ts";
 import { DetailsPullRequest, DetailsPullRequestProps } from "./detailsPullRequest.ts";
 import { DetailsScriptEditor, ScriptSettings } from "./detailsScriptEditor.ts";
@@ -141,27 +140,21 @@ import {
   SPLIT_SECONDARY,
   TONE_MUTED,
 } from "./detailsStyles.ts";
-import { GetGitAccess, type GitAccess } from "./gitAccess.ts";
+import { accessOf, canCreateFeatureBranch, GetGitAccess, type GitAccess } from "./gitAccess.ts";
+import { gitActionsControl, pendingDefaultBranchDialog } from "./gitActionViews.ts";
 import {
-  defaultBranchDialog,
-  GIT_ACTION_SUCCESS_VISIBLE_MS,
-  GitProgress,
-  gitProgressContent,
-  GitSuccess,
-  gitSuccessContent,
-} from "./gitActionViews.ts";
-import {
-  createdChangeRequestTitle,
-  defaultBranchDialogCopy,
-  featureBranchUnavailableReason,
-  gitMenuItems,
-  gitMenuNotice,
-  isDefaultBranchAction,
-  resolveChanges,
-  resolveQuickAction,
-  VcsChanges,
-  type GitQuickActionIcon,
-} from "./vcs.ts";
+  ExpireGitSuccess,
+  featureBranchRefused,
+  gitControlFields,
+  gitFailureToast,
+  gitRunMessages,
+  initialGitControl,
+  planGitRun,
+  quickRun,
+  RunGitAction,
+  type GitRun,
+} from "./gitRun.ts";
+import { resolveChanges, VcsChanges } from "./vcs.ts";
 
 // Opened only from the git actions; each loads on first use.
 const CommitDialog = Component.lazy("CommitDialog", () =>
@@ -188,25 +181,6 @@ const QuickAction = Schema.Literals([
   "init",
   "publish",
 ]);
-
-/** One git run: a stacked action (commit, push, change request) or a pull. */
-const GitRun = Schema.Struct({
-  action: Schema.Union([GitStackedAction, Schema.Literal("pull")]),
-  /** Empty lets the server write the message. */
-  commitMessage: Schema.String,
-  featureBranch: Schema.Boolean,
-  /** The branch the user confirmed; the server refuses if the checkout moved off it. */
-  expectedBranch: Schema.NullOr(Schema.String),
-  filePaths: Schema.NullOr(Schema.Array(Schema.String)),
-});
-type GitRun = typeof GitRun.Type;
-
-/** apps/web PendingDefaultBranchAction: a push or change request on the default branch, held for a yes. */
-const PendingDefaultBranch = Schema.Struct({
-  run: GitRun,
-  branch: Schema.String,
-  includesCommit: Schema.Boolean,
-});
 
 export const ThreadDetailsCardProps = Schema.Struct({
   /** False while its thread stays mounted but hidden: it takes no document keys. */
@@ -242,7 +216,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   PressedRunScript: { id: Schema.String },
   PressedAddScript: {},
   ClosedScriptEditor: {},
-  SwitchedBranch: { refName: Schema.String },
+  SwitchedBranch: { ref: VcsRef },
   CreatedBranch: { refName: Schema.String },
   PressedQuickAction: { action: QuickAction },
   PickedGitAction: { action: GitMenuAction },
@@ -257,11 +231,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   ClosedPublishDialog: {},
   PressedAbortDefaultBranch: {},
   PressedContinueDefaultBranch: { featureBranch: Schema.Boolean },
-  /** A git run reported progress; its first report comes as it starts. */
-  ProgressedGitAction: { progress: GitProgress },
-  SucceededGitAction: { success: GitSuccess },
-  FailedGitAction: { pull: Schema.Boolean, message: Schema.String },
-  ExpiredGitSuccess: { id: Schema.Number },
+  ...gitRunMessages,
   PressedChanges: {},
   ToggledPullRequests: {},
   ToggledLineageGroup: { group: Schema.String },
@@ -371,203 +341,6 @@ class RefreshVcsStatus extends Command.Service<RefreshVcsStatus>()("t3/thread/Re
   );
 }
 
-type ProgressFold = {
-  readonly label: string | null;
-  readonly phaseLabel: string | null;
-  readonly hookName: string | null;
-  readonly output: string | null;
-  readonly phaseStartedAt: number;
-  readonly hookStartedAt: number | null;
-};
-
-const progressOf = (fold: ProgressFold) =>
-  ThreadDetailsCardMessage.ProgressedGitAction({
-    progress: {
-      label: fold.label,
-      hookName: fold.hookName,
-      output: fold.output,
-      startedAt: fold.hookStartedAt ?? fold.phaseStartedAt,
-      pull: false,
-    },
-  });
-
-/** client-runtime applyVcsActionProgressEvent, read into the row's progress and outcome. */
-function foldProgress(
-  fold: ProgressFold,
-  event: GitActionProgressEvent,
-  now: number,
-): readonly [ProgressFold, ReadonlyArray<ThreadDetailsCardMessage>] {
-  const next = (state: ProgressFold) => [state, [progressOf(state)]] as const;
-  switch (event.kind) {
-    case "action_started":
-      return next({
-        ...fold,
-        phaseStartedAt: now,
-        hookName: null,
-        hookStartedAt: null,
-        output: null,
-      });
-    case "phase_started":
-      return next({
-        ...fold,
-        label: event.label,
-        phaseLabel: event.label,
-        phaseStartedAt: now,
-        hookName: null,
-        hookStartedAt: null,
-        output: null,
-      });
-    case "hook_started":
-      return next({ ...fold, hookName: event.hookName, hookStartedAt: now, output: null });
-    case "hook_output":
-      return next({ ...fold, output: event.text });
-    case "hook_finished":
-      return next({
-        ...fold,
-        label: fold.phaseLabel,
-        hookName: null,
-        hookStartedAt: null,
-        output: null,
-      });
-    case "action_finished":
-      return [
-        fold,
-        [
-          ThreadDetailsCardMessage.SucceededGitAction({
-            success: {
-              _tag: "Action",
-              title: event.result.toast.title,
-              description: event.result.toast.description ?? null,
-              createdChangeRequest: event.result.pr.status === "created",
-            },
-          }),
-        ],
-      ];
-    case "action_failed":
-      return [
-        fold,
-        [ThreadDetailsCardMessage.FailedGitAction({ pull: false, message: event.message })],
-      ];
-  }
-}
-
-/** apps/web useGitStackedAction and useVcsPullAction: runs one git action, reporting as it goes. */
-export class RunGitAction extends Command.Service<RunGitAction>()("t3/thread/RunGitAction", {
-  args: { cwd: Schema.String, threadId: Schema.NullOr(ThreadId), run: GitRun },
-  success: ThreadDetailsCardMessage,
-  stream: true,
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const rpc = yield* T3Rpc.T3Rpc;
-      return ({ cwd, threadId, run }) => {
-        const pull = run.action === "pull";
-        return Stream.unwrap(
-          Effect.gen(function* () {
-            const startedAt = yield* Clock.currentTimeMillis;
-            const started = Stream.succeed(
-              ThreadDetailsCardMessage.ProgressedGitAction({
-                progress: { label: null, hookName: null, output: null, startedAt, pull },
-              }),
-            );
-            const client = yield* rpc.client;
-            const action = run.action;
-            if (action === "pull") {
-              return Stream.concat(
-                started,
-                Stream.fromEffect(
-                  client[WS_METHODS.vcsPull]({ cwd }).pipe(
-                    Effect.map((result) =>
-                      ThreadDetailsCardMessage.SucceededGitAction({
-                        success: {
-                          _tag: "Pull",
-                          pulled: result.status === "pulled",
-                          refName: result.refName,
-                          upstreamRef: result.upstreamRef,
-                        },
-                      }),
-                    ),
-                  ),
-                ),
-              );
-            }
-            const actionId = yield* nextId("git-action");
-            let ended = false;
-            const events = client[WS_METHODS.gitRunStackedAction]({
-              actionId,
-              cwd,
-              action,
-              ...(run.commitMessage.length > 0 ? { commitMessage: run.commitMessage } : {}),
-              ...(run.featureBranch ? { featureBranch: true } : {}),
-              ...(run.expectedBranch === null ? {} : { expectedBranch: run.expectedBranch }),
-              ...(run.filePaths === null || run.filePaths.length === 0
-                ? {}
-                : { filePaths: run.filePaths }),
-              ...(threadId === null ? {} : { threadId }),
-            }).pipe(
-              Stream.filter((event) => event.actionId === actionId),
-              Stream.takeUntil(
-                (event) => event.kind === "action_finished" || event.kind === "action_failed",
-              ),
-              Stream.tap((event) =>
-                Effect.sync(() => {
-                  if (event.kind === "action_finished" || event.kind === "action_failed") {
-                    ended = true;
-                  }
-                }),
-              ),
-              Stream.mapEffect((event) =>
-                Effect.map(Clock.currentTimeMillis, (now) => [event, now] as const),
-              ),
-              Stream.mapAccum(
-                (): ProgressFold => ({
-                  label: null,
-                  phaseLabel: null,
-                  hookName: null,
-                  output: null,
-                  phaseStartedAt: startedAt,
-                  hookStartedAt: null,
-                }),
-                (fold, [event, now]) => foldProgress(fold, event, now),
-              ),
-            );
-            const missingEnd = Stream.suspend(() =>
-              ended
-                ? Stream.empty
-                : Stream.succeed(
-                    // An empty message shows apps/web's "An error occurred." fallback.
-                    ThreadDetailsCardMessage.FailedGitAction({ pull: false, message: "" }),
-                  ),
-            );
-            return Stream.concat(Stream.concat(started, events), missingEnd);
-          }),
-        ).pipe(
-          Stream.catch((cause) =>
-            Stream.succeed(
-              ThreadDetailsCardMessage.FailedGitAction({ pull, message: failureReason(cause) }),
-            ),
-          ),
-        );
-      };
-    }),
-  );
-}
-
-/** Ends the inline success after apps/web's GIT_ACTION_SUCCESS_VISIBLE_MS. */
-class ExpireGitSuccess extends Command.Service<ExpireGitSuccess>()("t3/thread/ExpireGitSuccess", {
-  args: { id: Schema.Number },
-  success: ThreadDetailsCardMessage,
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.succeed(({ id }) =>
-      Effect.sleep(GIT_ACTION_SUCCESS_VISIBLE_MS).pipe(
-        Effect.as(ThreadDetailsCardMessage.ExpiredGitSuccess({ id })),
-      ),
-    ),
-  );
-}
-
 class RunVcsAction extends Command.Service<RunVcsAction>()("t3/thread/RunVcsAction", {
   args: {
     cwd: Schema.String,
@@ -600,6 +373,112 @@ class RunVcsAction extends Command.Service<RunVcsAction>()("t3/thread/RunVcsActi
                 : server.createVcsRef({ cwd, refName: action.refName })
               ).pipe(Effect.mapError(T3Server.t3ServerErrorText))
         ).pipe(
+          Effect.match({
+            onSuccess: () => ThreadDetailsCardMessage.CompletedAction(),
+            onFailure: (message) => ThreadDetailsCardMessage.FailedAction({ message }),
+          }),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web BranchToolbarBranchSelector `selectBranch` for a thread: a ref checked out in another
+ * worktree moves the thread into that worktree instead of switching this checkout.
+ */
+export class SwitchThreadRef extends Command.Service<SwitchThreadRef>()(
+  "t3/thread/SwitchThreadRef",
+  {
+    args: {
+      threadId: ThreadId,
+      cwd: Schema.String,
+      worktreePath: Schema.NullOr(Schema.String),
+      /** The project checkout's root, known while the thread works in the project folder. */
+      projectCheckoutRoot: Schema.NullOr(Schema.String),
+      ref: VcsRef,
+      /** The thread has a provider session, which a move to another checkout stops first. */
+      stopSession: Schema.Boolean,
+      /** A turn runs: apps/web refuses to move the thread to another worktree meanwhile. */
+      turnRunning: Schema.Boolean,
+      locale: Schema.String,
+    },
+    success: ThreadDetailsCardMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const server = yield* T3Server.T3Server;
+      const api = yield* ThreadApi.ThreadApi;
+      const moveFailed = (error: DetailsActionError) =>
+        `${error.message}: ${detailsActionCause(error)}`;
+      return ({
+        threadId,
+        cwd,
+        worktreePath,
+        projectCheckoutRoot,
+        ref: listed,
+        stopSession,
+        turnRunning,
+        locale,
+      }) =>
+        Effect.gen(function* () {
+          // The listed refs can predate a checkout an agent ran itself.
+          const ref =
+            listed.worktreePath === null
+              ? listed
+              : resolveConfirmedSelectedRef(
+                  listed,
+                  yield* api
+                    .vcsRefs({ cwd: listed.worktreePath, query: listed.name })
+                    .pipe(Effect.orElseSucceed(() => null)),
+                );
+          const shell = yield* Stream.runHead(server.shellStream);
+          const projectId = Option.getOrNull(shell)?.threads.find(
+            (thread) => thread.id === threadId,
+          )?.projectId;
+          const projectCwd =
+            Option.getOrNull(shell)?.projects.find((project) => project.id === projectId)
+              ?.workspaceRoot ?? (worktreePath === null ? cwd : null);
+          if (projectCwd === null) {
+            return yield* server
+              .switchVcsRef({ cwd, refName: ref.name })
+              .pipe(Effect.mapError(T3Server.t3ServerErrorText));
+          }
+          const target = resolveBranchSelectionTarget({
+            activeProjectCwd: projectCwd,
+            activeProjectCheckoutRoot: projectCheckoutRoot ?? undefined,
+            activeWorktreePath: worktreePath,
+            refName: ref,
+          });
+          if (turnRunning && target.nextWorktreePath !== worktreePath) {
+            return yield* Effect.fail(
+              messagesFor(locale)(msg("Stop the current turn to switch worktrees.")),
+            );
+          }
+          if (target.reuseExistingWorktree && !target.staysInActiveCheckout) {
+            return yield* api
+              .moveThreadCheckout({
+                threadId,
+                branch: ref.name,
+                worktreePath: target.nextWorktreePath,
+                stopSession,
+              })
+              .pipe(Effect.mapError(moveFailed));
+          }
+          yield* server
+            .switchVcsRef({ cwd: target.checkoutCwd, refName: ref.name })
+            .pipe(Effect.mapError(T3Server.t3ServerErrorText));
+          return yield* api
+            .moveThreadCheckout({
+              threadId,
+              branch: ref.isRemote
+                ? deriveLocalBranchNameFromRemoteRef(ref.name, ref.remoteName)
+                : ref.name,
+              worktreePath: target.nextWorktreePath,
+              stopSession: stopSession && target.nextWorktreePath !== worktreePath,
+            })
+            .pipe(Effect.mapError(moveFailed));
+        }).pipe(
           Effect.match({
             onSuccess: () => ThreadDetailsCardMessage.CompletedAction(),
             onFailure: (message) => ThreadDetailsCardMessage.FailedAction({ message }),
@@ -722,19 +601,7 @@ const ThreadDetailsCardModel = Schema.Struct({
   phaseOpen: Schema.Record(Schema.String, Schema.Boolean),
   /** The lineage action in flight: "merge", "detach" or the thread being stopped. */
   lineageBusy: Schema.NullOr(Schema.String),
-  /** Commit opens the panel's commit dialog, as apps/web's git actions do. */
-  commitOpen: Schema.Boolean,
-  /** The message the commit dialog opens with: a failed commit's, offered again. */
-  commitDraft: Schema.String,
-  /** The message of the commit in flight, kept until it settles. */
-  commitInFlight: Schema.NullOr(Schema.String),
-  publishOpen: Schema.Boolean,
-  pendingDefaultBranch: Schema.NullOr(PendingDefaultBranch),
-  /** The git run in flight, as its last progress report left it. */
-  gitProgress: Schema.NullOr(GitProgress),
-  gitSuccess: Schema.NullOr(GitSuccess),
-  /** Counts successes, so an older one's timer can't end a newer one. */
-  gitSuccessId: Schema.Number,
+  ...gitControlFields,
   issuesExpanded: Schema.Boolean,
   /** The block being dragged by its grip, and the block it is over, for the drop line. */
   draggedBlock: Schema.NullOr(Schema.String),
@@ -773,16 +640,6 @@ interface CardQueries {
   readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
 }
 
-/** Unknown until the host answers, which allows; a refused read denies, as apps/web's scope atoms. */
-const accessOf = (result: AsyncResult.AsyncResult<GitAccess, unknown>): GitAccess =>
-  AsyncResult.isFailure(result)
-    ? { sourceControlWrite: false, orchestrationOperate: false }
-    : (valueOf(result) ?? { sourceControlWrite: true, orchestrationOperate: true });
-
-/** apps/web canCreateFeatureBranch: write access, and a thread that may follow the new branch. */
-const canCreateFeatureBranch = (access: GitAccess, threadId: ThreadId | null) =>
-  access.sourceControlWrite && (threadId === null || access.orchestrationOperate);
-
 type CardStep = Component.Update<
   Model,
   ThreadDetailsCardMessage,
@@ -790,64 +647,26 @@ type CardStep = Component.Update<
   typeof ThreadDetailsCardProps.Type
 > & { readonly queries: CardQueries };
 
-/**
- * apps/web runGitActionWithToast: a push or change request on the default branch waits for the
- * user's yes; anything else starts at once, replacing the last success.
- */
+/** apps/web runGitActionWithToast, replacing the last success when a run starts. */
 function requestGit($: CardStep, patch: Partial<Model>, run: GitRun, skipPrompt: boolean) {
-  if (!accessOf($.queries.access).sourceControlWrite || $.model.gitProgress !== null) {
-    return $.evolve({ ...patch, commitInFlight: null });
-  }
-  const status = valueOf($.queries.vcs);
-  const branch = status?.refName ?? null;
-  const action = run.action;
-  if (
-    !skipPrompt &&
-    action !== "pull" &&
-    isDefaultBranchAction(action) &&
-    !run.featureBranch &&
-    status?.isDefaultRef === true &&
-    branch !== null
-  ) {
-    return $.evolve({
-      ...patch,
-      pendingDefaultBranch: {
-        run,
-        branch,
-        includesCommit:
-          (action === "commit_push" || action === "commit_push_pr") && status.hasWorkingTreeChanges,
-      },
-    });
-  }
-  return $.evolve({
-    ...patch,
-    gitProgress: {
-      label: null,
-      hookName: null,
-      output: null,
-      startedAt: null,
-      pull: action === "pull",
-    },
-    gitSuccess: null,
-  }).run(RunGitAction.make({ cwd: $.props.cwd, threadId: $.props.threadId, run }));
-}
-
-const quickRun = (action: GitRun["action"]): GitRun => ({
-  action,
-  commitMessage: "",
-  featureBranch: false,
-  expectedBranch: null,
-  filePaths: null,
-});
-
-const gitFailureToast = (m: M, cwd: string, pull: boolean, message: string) =>
-  Toast.add({
-    id: `git-action-failed:${cwd}`,
-    variant: "error",
-    title: pull ? m(msg("Pull failed")) : m(msg("Action failed")),
-    description: message.length > 0 ? message : m(msg("An error occurred.")),
-    timeout: 0,
+  const plan = planGitRun({
+    status: valueOf($.queries.vcs),
+    access: accessOf($.queries.access),
+    running: $.model.gitProgress !== null,
+    run,
+    skipPrompt,
   });
+  switch (plan._tag) {
+    case "Skip":
+      return $.evolve({ ...patch, commitInFlight: null });
+    case "Confirm":
+      return $.evolve({ ...patch, pendingDefaultBranch: plan.pending });
+    case "Start":
+      return $.evolve({ ...patch, gitProgress: plan.progress, gitSuccess: null }).run(
+        RunGitAction.make({ cwd: $.props.cwd, threadId: $.props.threadId, run }),
+      );
+  }
+}
 
 const itemSettingsFrom = (settings: ClientSettings | null): ThreadDetailsItemSettings =>
   settings === null ? DEFAULT_ITEM_SETTINGS : itemSettingsOf(settings);
@@ -885,21 +704,6 @@ function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type)
     scripts: fallback,
   });
 }
-
-// apps/web GitActionItemIcon.
-const GIT_MENU_ICONS: Readonly<Record<string, IconNode>> = {
-  commit: GitCommitHorizontal,
-  push: CloudUpload,
-  create_pr: Github,
-};
-
-const QUICK_ACTION_ICONS: Record<GitQuickActionIcon, IconNode> = {
-  commit: GitCommitHorizontal,
-  push: CloudUpload,
-  pull: CloudDownload,
-  source: Github,
-  info: Info,
-};
 
 /**
  * The thread's workspace, version control and lineage, as apps/web's floating details card. It
@@ -947,6 +751,15 @@ export const ThreadDetailsCard = Html.component({
           : { environmentId: props.environmentId, threadId: props.threadId },
       restore: false,
     },
+    // A worktree thread reaches tracked repositories only through its own task folder.
+    taskFolder: {
+      query: GetTaskFolder,
+      args: ({ props }) =>
+        props.threadId === null || props.worktreePath === null
+          ? undefined
+          : { environmentId: props.environmentId, worktreePath: props.worktreePath },
+      restore: false,
+    },
   },
 })
   .make({
@@ -968,14 +781,7 @@ export const ThreadDetailsCard = Html.component({
         issuesExpanded: false,
         draggedBlock: null,
         dropOver: null,
-        commitOpen: false,
-        commitDraft: "",
-        commitInFlight: null,
-        publishOpen: false,
-        pendingDefaultBranch: null,
-        gitProgress: null,
-        gitSuccess: null,
-        gitSuccessId: 0,
+        ...initialGitControl,
       }),
     update: {
       ReceivedStatus: ($) => {
@@ -1030,14 +836,30 @@ export const ThreadDetailsCard = Html.component({
       },
       PressedAddScript: ($) => $.evolve({ menu: null, scriptEditorOpen: true }),
       ClosedScriptEditor: ($) => $.evolve({ scriptEditorOpen: false }),
-      SwitchedBranch: ($, { refName }) =>
-        $.run(
-          RunVcsAction.make({
-            cwd: $.props.cwd,
-            threadId: $.props.threadId,
-            action: { _tag: "switch", refName },
-          }),
-        ),
+      SwitchedBranch: ($, { ref }) =>
+        $.props.threadId === null
+          ? $.run(
+              RunVcsAction.make({
+                cwd: $.props.cwd,
+                threadId: null,
+                action: { _tag: "switch", refName: ref.name },
+              }),
+            )
+          : $.run(
+              SwitchThreadRef.make({
+                threadId: $.props.threadId,
+                cwd: $.props.cwd,
+                worktreePath: $.props.worktreePath,
+                projectCheckoutRoot:
+                  $.props.worktreePath === null
+                    ? (valueOf($.queries.vcs)?.workingTree.rootPath ?? null)
+                    : null,
+                ref,
+                stopSession: valueOf($.queries.facts)?.canDetach ?? false,
+                turnRunning: valueOf($.queries.facts)?.canInterrupt ?? false,
+                locale: $.reads.i18n.locale ?? "en",
+              }),
+            ),
       CreatedBranch: ($, { refName }) =>
         $.run(
           RunVcsAction.make({
@@ -1112,22 +934,15 @@ export const ThreadDetailsCard = Html.component({
       PressedContinueDefaultBranch: ($, { featureBranch }) => {
         const pending = $.model.pendingDefaultBranch;
         if (pending === null) return $;
-        const access = accessOf($.queries.access);
-        const status = valueOf($.queries.vcs);
-        const action = pending.run.action;
         if (
           featureBranch &&
-          (!canCreateFeatureBranch(access, $.props.threadId) ||
-            (action !== "pull" &&
-              isDefaultBranchAction(action) &&
-              featureBranchUnavailableReason(
-                {
-                  action,
-                  branch: pending.branch,
-                  hasWorkingTreeChanges: status?.hasWorkingTreeChanges ?? true,
-                },
-                messagesFor($.reads.i18n.locale),
-              ) !== null))
+          featureBranchRefused(
+            pending,
+            valueOf($.queries.vcs),
+            accessOf($.queries.access),
+            $.props.threadId,
+            messagesFor($.reads.i18n.locale),
+          )
         ) {
           return $;
         }
@@ -1328,16 +1143,13 @@ export const ThreadDetailsCard = Html.component({
       const props = h.props;
       const model = shownOf(card, h.queries);
       const status = model.status;
-      const isRepo = status?.isRepo ?? true;
+      const taskFolder = valueOf(h.queries.taskFolder);
+      // apps/web: a task folder's plain project directory can sit inside someone else's repository.
+      const isRepo = (status?.isRepo ?? true) && taskFolder?.projectIsWorktree !== false;
       const scripts = projectScripts(model, props);
       const relations = model.relations;
       const facts = model.facts;
       const visible = resolveThreadDetailsVisibility(model.itemSettings);
-      // apps/web ThreadDetailsPanel: section flags follow the rows that render.
-      const repositories =
-        visible.gitActions && facts !== null
-          ? facts.repositories.filter((repository) => repository.cwd !== props.cwd)
-          : [];
       const order = resolveThreadDetailsOrder(model.itemSettings);
       const itemsDefault =
         isDefaultThreadDetailsVisibility(visible) && isDefaultThreadDetailsOrder(order);
@@ -1370,7 +1182,7 @@ export const ThreadDetailsCard = Html.component({
               props: branchRow(model, props.cwd, props.branch),
               onEmit: (event) =>
                 event._tag === "Switched"
-                  ? ThreadDetailsCardMessage.SwitchedBranch({ refName: event.refName })
+                  ? ThreadDetailsCardMessage.SwitchedBranch({ ref: event.ref })
                   : ThreadDetailsCardMessage.CreatedBranch({ refName: event.refName }),
             }),
           visible.branch &&
@@ -1382,8 +1194,10 @@ export const ThreadDetailsCard = Html.component({
         ],
         git: [
           visible.gitActions &&
+            // A plain folder holding a task folder's repositories is not asked to become one.
             (!isRepo
-              ? PlainButton(h, {
+              ? taskFolder === null &&
+                PlainButton(h, {
                   onPress: ThreadDetailsCardMessage.PressedQuickAction({ action: "init" }),
                 })
                   .class(ROW)
@@ -1391,22 +1205,45 @@ export const ThreadDetailsCard = Html.component({
                     LucideIcon(h, GitBranchPlus, { size: 14 }).attr("class", "size-3.5 shrink-0"),
                     h.span.class("ml-0.5", LABEL).children(m(msg("Initialize Git"))),
                   )
-              : status !== null && gitRow(h, m, model, status, accessOf(h.queries.access))),
+              : status !== null &&
+                gitActionsControl(h, m, {
+                  key: "git",
+                  status,
+                  access: accessOf(h.queries.access),
+                  progress: model.gitProgress,
+                  success: model.gitSuccess,
+                  statusFailed: model.statusFailed,
+                  open: model.menu === "git",
+                  onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "git" }),
+                  onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
+                  onQuick: (action) => ThreadDetailsCardMessage.PressedQuickAction({ action }),
+                  onPick: (action) => ThreadDetailsCardMessage.PickedGitAction({ action }),
+                  onPublish: () => ThreadDetailsCardMessage.PressedPublishRepository(),
+                })),
           isRepo &&
             visible.changes &&
             status !== null &&
             changesRow(h, m, resolveChanges(status, model.branchChanges)),
         ],
-        repositories: repositories.map((repository) =>
-          RepositoryRow(h, {
-            key: `repo:${repository.key}`,
-            props: {
-              name: repository.name,
-              cwd: repository.cwd,
-              environmentId: props.environmentId,
-            },
-          }),
-        ),
+        repositories: [
+          visible.gitActions &&
+            (props.threadId === null || facts !== null) &&
+            RepositoriesSection(h, {
+              key: "repositories",
+              props: {
+                environmentId: props.environmentId,
+                threadId: props.threadId,
+                projectId: relations?.projectId ?? null,
+                threadCwd: props.cwd,
+                worktreePath: props.worktreePath,
+                taskFolder,
+                changed: facts?.repositories ?? [],
+                explainsEmpty: !isRepo,
+                showActions: visible.gitActions,
+              },
+              onEmit: (event) => ThreadDetailsCardMessage.FailedAction({ message: event.message }),
+            }),
+        ],
         servers: [
           visible.servers &&
             props.threadId !== null &&
@@ -1550,6 +1387,15 @@ export const ThreadDetailsCard = Html.component({
               model.status,
               accessOf(h.queries.access),
               props.threadId,
+              {
+                abort: ThreadDetailsCardMessage.PressedAbortDefaultBranch(),
+                continue: ThreadDetailsCardMessage.PressedContinueDefaultBranch({
+                  featureBranch: false,
+                }),
+                branch: ThreadDetailsCardMessage.PressedContinueDefaultBranch({
+                  featureBranch: true,
+                }),
+              },
             ),
           model.scriptEditorOpen &&
             relations !== null &&
@@ -1567,6 +1413,7 @@ export const ThreadDetailsCard = Html.component({
     Component.provide(RunGitAction.layer),
     Component.provide(ExpireGitSuccess.layer),
     Component.provide(GetGitAccess.layer),
+    Component.provide(SwitchThreadRef.layer),
     Component.provide(RefreshVcsStatus.layer),
     Component.provide(UpdateItemSettings.layer),
     Component.provide(RunLineageAction.layer),
@@ -1580,6 +1427,9 @@ export const ThreadDetailsCard = Html.component({
         LiveThreadRelations.layer,
         LiveThreadFacts.layer,
         LivePreviewServers.layer,
+        GetTaskFolder.layer,
+        ListProjectFolders.layer,
+        LiveShells.layer,
       ),
     ),
   );
@@ -2166,172 +2016,6 @@ function pullRequestRows(
             ),
       ),
   );
-}
-
-const PUBLISH_ITEM = "\u0000publish";
-
-/** apps/web GitActionsControl's quick action and its menu, with its progress and success rows. */
-function gitRow(h: H, m: M, model: Shown, status: VcsStatusResult, access: GitAccess) {
-  const quick = resolveQuickAction(status, m);
-  const items = gitMenuItems(status, m);
-  const running = model.gitProgress !== null;
-  const canPublish = access.sourceControlWrite && status.isRepo && !status.hasPrimaryRemote;
-  const notice = gitMenuNotice(status, m);
-  const statusError = model.statusFailed ? m(msg("Git status is unavailable.")) : null;
-  const hasMenuContent =
-    canPublish ||
-    notice !== null ||
-    statusError !== null ||
-    (access.sourceControlWrite && items.some((item) => !item.disabled));
-  const disabledReason = !access.sourceControlWrite
-    ? m(msg("This connection cannot change source control."))
-    : quick.action === null
-      ? (quick.hint ?? m(msg("This action is currently unavailable.")))
-      : null;
-  const quickAction = quick.action;
-  const primaryContent = [
-    icon(h, QUICK_ACTION_ICONS[quick.icon]),
-    h.span.class("ml-0 truncate", LABEL).children(quick.label),
-  ];
-  const multiline = "h-auto min-h-8 py-1.5";
-  const primary =
-    model.gitProgress !== null
-      ? h.div
-          .attr("aria-disabled", "true")
-          .class(SPLIT_PRIMARY, multiline, "cursor-default")
-          .children(gitProgressContent(h, m, model.gitProgress))
-      : model.gitSuccess !== null
-        ? h.div
-            .class(SPLIT_PRIMARY, multiline, "cursor-default")
-            .children(
-              gitSuccessContent(h, m, model.gitSuccess, createdChangeRequestTitle(status, m)),
-            )
-        : disabledReason !== null || quickAction === null
-          ? Tooltip.Trigger(h, {
-              key: "git-hint",
-              label: disabledReason ?? m(msg("This action is currently unavailable.")),
-              render: (trigger) =>
-                trigger(h.button)
-                  .attr("type", "button")
-                  .attr("aria-disabled", "true")
-                  .class(SPLIT_PRIMARY)
-                  .children(...primaryContent),
-            })
-          : Tooltip.Trigger(h, {
-              key: "git-run",
-              label: quick.label,
-              render: (trigger) =>
-                PlainButton(h, {
-                  element: trigger(h.button),
-                  onPress: ThreadDetailsCardMessage.PressedQuickAction({ action: quickAction }),
-                })
-                  .class(SPLIT_PRIMARY)
-                  .children(...primaryContent),
-            });
-  const label = m(msg("Git actions"));
-  if (running) {
-    return h.div
-      .attr("role", "group")
-      .attr("aria-label", label)
-      .class(SPLIT, "bg-black/[0.035] dark:bg-white/[0.055]")
-      .children(primary);
-  }
-  const chevronLabel = m(msg("Git action options"));
-  const menuItems = [
-    ...items.map((item) => ({
-      value: item.value,
-      label: item.label,
-      disabled: !access.sourceControlWrite || item.disabled,
-    })),
-    ...(canPublish ? [{ value: PUBLISH_ITEM, label: m(msg("Publish repository...")) }] : []),
-  ];
-  return Menu.Root(h, {
-    key: "git",
-    props: { open: model.menu === "git", items: menuItems, align: "end" },
-    onEmit: Menu.events(h, {
-      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "git" }),
-      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
-      onPick: (value) =>
-        value === PUBLISH_ITEM
-          ? ThreadDetailsCardMessage.PressedPublishRepository()
-          : value === "commit" || value === "push" || value === "create_pr"
-            ? ThreadDetailsCardMessage.PickedGitAction({ action: value })
-            : undefined,
-    }),
-    view: (menu) =>
-      h.div
-        .attr("role", "group")
-        .attr("aria-label", label)
-        .class(SPLIT)
-        .children(
-          primary,
-          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
-          Tooltip.Trigger(h, {
-            key: "split-chevron",
-            label: chevronLabel,
-            render: (trigger) =>
-              trigger(menu.trigger({ element: h.button }))
-                .attr("aria-label", chevronLabel)
-                .attr("disabled", hasMenuContent ? undefined : "")
-                .class(SPLIT_SECONDARY)
-                .children(icon(h, ChevronDown)),
-          }),
-          Menu.Popup(h, menu)
-            .attr("aria-label", chevronLabel)
-            .class("w-[262px]")
-            .children(
-              items.map((item) => {
-                const node = GIT_MENU_ICONS[item.value];
-                return (
-                  Menu.Item(h, menu, { value: item.value })
-                    .key(item.value)
-                    // apps/web explains a disabled item in a hover popover.
-                    .attr("title", item.reason ?? undefined)
-                    .children(node === undefined ? null : icon(h, node), item.label)
-                );
-              }),
-              canPublish &&
-                Menu.Item(h, menu, { value: PUBLISH_ITEM })
-                  .key(PUBLISH_ITEM)
-                  .children(icon(h, CloudUpload), m(msg("Publish repository..."))),
-              notice !== null && h.p.class("px-2 py-1.5 text-xs text-warning").children(notice),
-              statusError !== null &&
-                h.p.class("px-2 py-1.5 text-xs text-destructive").children(statusError),
-            ),
-        ),
-  });
-}
-
-/** apps/web's default-branch confirmation, for the action it holds. */
-function pendingDefaultBranchDialog(
-  h: H,
-  m: M,
-  pending: typeof PendingDefaultBranch.Type,
-  status: VcsStatusResult | null,
-  access: GitAccess,
-  threadId: ThreadId | null,
-) {
-  const action = pending.run.action;
-  if (action === "pull" || !isDefaultBranchAction(action)) return null;
-  return defaultBranchDialog(h, m, {
-    copy: defaultBranchDialogCopy(
-      { action, branch: pending.branch, includesCommit: pending.includesCommit, status },
-      m,
-    ),
-    featureBranchReason: featureBranchUnavailableReason(
-      {
-        action,
-        branch: pending.branch,
-        hasWorkingTreeChanges: status?.hasWorkingTreeChanges ?? true,
-      },
-      m,
-    ),
-    canContinue: access.sourceControlWrite,
-    canBranch: canCreateFeatureBranch(access, threadId),
-    onAbort: ThreadDetailsCardMessage.PressedAbortDefaultBranch(),
-    onContinue: ThreadDetailsCardMessage.PressedContinueDefaultBranch({ featureBranch: false }),
-    onBranch: ThreadDetailsCardMessage.PressedContinueDefaultBranch({ featureBranch: true }),
-  });
 }
 
 function changesRow(h: H, m: M, changes: VcsChanges) {

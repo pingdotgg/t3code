@@ -2,8 +2,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Query } from "effect/ui";
 
@@ -39,3 +42,16 @@ export class GetGitAccess extends Query.Service<GetGitAccess>()("thread/GetGitAc
     }),
   );
 }
+
+/** Unknown until the host answers, which allows; a refused read denies, as apps/web's scope atoms. */
+export const accessOf = (result: AsyncResult.AsyncResult<GitAccess, unknown>): GitAccess =>
+  AsyncResult.isFailure(result)
+    ? { sourceControlWrite: false, orchestrationOperate: false }
+    : Option.getOrElse(AsyncResult.value(result), () => ({
+        sourceControlWrite: true,
+        orchestrationOperate: true,
+      }));
+
+/** apps/web canCreateFeatureBranch: write access, and a thread that may follow the new branch. */
+export const canCreateFeatureBranch = (access: GitAccess, threadId: ThreadId | null) =>
+  access.sourceControlWrite && (threadId === null || access.orchestrationOperate);

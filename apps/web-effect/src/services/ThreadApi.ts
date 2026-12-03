@@ -60,7 +60,13 @@ import {
   type ThreadRelations,
 } from "../domain/thread/detailsData.ts";
 import * as ThreadDetailsData from "../domain/thread/detailsData.ts";
-import type { EditorId, VcsListRefsResult } from "@t3tools/contracts";
+import type {
+  EditorId,
+  ProjectId,
+  TaskFolder,
+  VcsListRefsResult,
+  WorkspaceFolder,
+} from "@t3tools/contracts";
 import { nextId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -395,6 +401,29 @@ export class ThreadApi extends Context.Service<
     readonly openInEditor: (input: {
       readonly cwd: string;
       readonly editor: EditorId;
+    }) => Effect.Effect<void, ThreadDetailsData.DetailsActionError>;
+    /** The task folder a thread's worktree belongs to, with each repository's worktree. */
+    readonly taskFolder: (
+      worktreePath: string,
+    ) => Effect.Effect<TaskFolder | null, ThreadDetailsData.DetailsActionError>;
+    /** A project's tracked folders with what is on disk now. */
+    readonly projectFolders: (
+      projectId: ProjectId,
+    ) => Effect.Effect<ReadonlyArray<WorkspaceFolder>, ThreadDetailsData.DetailsActionError>;
+    /** Gives a thread's task folder a worktree of one more tracked repository. */
+    readonly addTaskFolderRepository: (input: {
+      readonly threadId: ThreadId;
+      readonly repositoryPath: string;
+    }) => Effect.Effect<TaskFolder, ThreadDetailsData.DetailsActionError>;
+    /**
+     * Points a thread at another checkout, as apps/web's branch picker does; a thread moving
+     * between checkouts stops its provider session first.
+     */
+    readonly moveThreadCheckout: (input: {
+      readonly threadId: ThreadId;
+      readonly branch: string | null;
+      readonly worktreePath: string | null;
+      readonly stopSession: boolean;
     }) => Effect.Effect<void, ThreadDetailsData.DetailsActionError>;
   }
 >()("@t3tools/web-effect/services/ThreadApi") {}
@@ -1010,6 +1039,50 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.mapError(
           (cause) => new ThreadDetailsData.DetailsActionError({ action: "openInEditor", cause }),
+        ),
+        Effect.asVoid,
+      ),
+    taskFolder: (worktreePath) =>
+      Effect.flatMap(rpc.client, (client) =>
+        client[WS_METHODS.workspaceTaskFolder]({ worktreePath }),
+      ).pipe(
+        Effect.map((result) => result.taskFolder),
+        Effect.mapError(
+          (cause) => new ThreadDetailsData.DetailsActionError({ action: "taskFolder", cause }),
+        ),
+      ),
+    projectFolders: (projectId) =>
+      Effect.flatMap(rpc.client, (client) =>
+        client[WS_METHODS.workspaceListFolders]({ projectId }),
+      ).pipe(
+        Effect.map((result) => result.folders),
+        Effect.mapError(
+          (cause) => new ThreadDetailsData.DetailsActionError({ action: "listFolders", cause }),
+        ),
+      ),
+    addTaskFolderRepository: (input) =>
+      Effect.flatMap(rpc.client, (client) =>
+        client[WS_METHODS.workspaceAddTaskFolderRepository](input),
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadDetailsData.DetailsActionError({ action: "addTaskFolderRepository", cause }),
+        ),
+      ),
+    moveThreadCheckout: ({ threadId, branch, worktreePath, stopSession }) =>
+      Effect.flatMap(refOf(threadId), (ref) =>
+        queue.serial(
+          ref,
+          rpc.run(
+            Effect.andThen(
+              stopSession ? Operations.stopThreadSession({ threadId }) : Effect.void,
+              Operations.updateThreadMetadata({ threadId, branch, worktreePath }),
+            ),
+          ),
+        ),
+      ).pipe(
+        Effect.mapError(
+          (cause) => new ThreadDetailsData.DetailsActionError({ action: "moveThread", cause }),
         ),
         Effect.asVoid,
       ),

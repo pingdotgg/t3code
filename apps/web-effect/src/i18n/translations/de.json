@@ -304,7 +304,26 @@
   "f1db5aba0c2017ff": [["label"], " antwortet ", ["via"], " nicht"],
   "961568ec31c542e9": [["first"], " und ", ["second"]],
   "ece098da718ddc46": [["first"], " und ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "4a6cef2560bb9a7d": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " Rechner"],
+        "other": [0, " Rechner"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "keine Verknüpfungen",
+        "one": [0, " Verknüpfung"],
+        "other": [0, " Verknüpfungen"]
+      }
+    ]
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " an"],
   "c3ebf54d06929c29": [["label"], " aus"],
@@ -5992,7 +6011,7 @@
   "80cd3498537b75c5": "Befehlspalette",
   "dacf5e91681c0bf1": "Zurück",
   "d8203194a971517d": "Suche in der Befehlspalette",
-  "f8ccd4e0379150e4": "Loading folders...",
+  "f8ccd4e0379150e4": "Ordner werden geladen...",
   "265b5694c307f960": "Thread-Nachrichten werden durchsucht…",
   "e51036642a853dac": "Thread-Nachrichten konnten nicht durchsucht werden.",
   "5ceae96c01e1a026": "Keine passenden Aktionen.",
@@ -6212,9 +6231,11 @@
   "e92cc2a7387f69a1": ["Verbindung mit ", ["label"], " wird hergestellt…"],
   "e9f53146af220eef": "Verbinden, um zu interagieren",
   "f0363864a79017b9": "Kein Modell zum Starten.",
+  "d8c6ecae71665200": "Dieses Projekt richtet Worktrees mit einem eigenen Befehl ein, den in seiner jetzigen Form niemand genehmigt hat. Über diese Verbindung lässt er sich nicht genehmigen: Genehmige ihn in einem Client, der das Terminal verwenden darf.",
   "688481c7d3782a33": "Neuer Worktree",
   "83a00a8b00f571db": "Aktueller Checkout",
   "3156e97be5954f86": "Aktueller Worktree",
+  "10daa080e8af2b4c": "Der Worktree-Layout-Befehl konnte nicht genehmigt werden.",
   "dda50387fe076103": "Wähle oben ein Projekt, um einen Thread zu starten",
   "513b28420718a6d7": "Wähle einen Basis-Branch, bevor du im Modus „Neuer Worktree“ sendest.",
   "ca2d1b0ec390a5b5": "Remote",
@@ -6234,12 +6255,18 @@
   "f21a2cf51b1d4f5b": "Vorheriger Worktree",
   "d4b2f7ee5a355f8b": "Arbeitsbereich",
   "08313078e159e90b": "Ref auswählen",
+  "f652df7b3176c9d3": ["Von ", ["branch"], " (Remote)"],
   "26219f91e1ed3059": ["Von ", ["branch"]],
   "cfda2965d282afc2": ["Branch: ", ["branch"]],
   "9ca05b5fe661652d": "Refs durchsuchen...",
   "b74a326b1d579acb": "Keine Refs gefunden.",
   "abe09be0859888d6": "aktuell",
+  "35305496295eb206": "Worktree",
+  "741ff4e0a092e805": "Remote",
+  "1dc0cb0161f8c271": "Standard",
   "f9307e2deece97ac": ["Neue Ref „", ["name"], "“ erstellen"],
+  "1e665270ce85b8a5": "Vom Remote starten",
+  "ed84bc1fcb047d58": "Worktree vom Remote starten",
   "77a5a402f217da4b": "Berechtigungen",
   "2f385da7651ca4b1": ["Berechtigungen: ", ["label"]],
   "641df77f6e16bda1": "oder ohne Projekt starten",
@@ -6253,6 +6280,8 @@
   "5dbd0ec36daececc": "Thread-Details umschalten",
   "635f510f4af6bde9": ["Thread-Details umschalten (", ["shortcut"], ")"],
   "28084be4401eb99b": "Lokal",
+  "715bb3406a22f84d": "Jedes Repository startet von seinem eigenen Standard-Branch",
+  "5b971ee9c0fee782": ["Repositorys starten von ", ["branch"], ", sofern sie ihn haben"],
   "bc7a91e980bb3f7e": "Diese Umgebung erwartet vertrauenswürdige Kopplungsdaten, bevor die App sich verbinden kann.",
   "04d7c7702163bd03": "Gib ein Kopplungstoken ein, um eine Sitzung mit dieser Umgebung zu starten.",
   "e61e79836e5bca45": "Für diese Umgebung werden sowohl vom Desktop verwaltete Kopplung als auch einmalige Kopplungstokens akzeptiert.",
@@ -6498,6 +6527,16 @@
   "4963c6955bddfb92": "Thread wird geladen…",
   "357c7867ce2cd6fd": "Sende eine Nachricht, um die Unterhaltung zu beginnen.",
   "17b875b68b15c9d7": "Zum Ende scrollen",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereiht"],
+        "other": [["count"], " eingereiht"]
+      }
+    ]
+  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Arbeitsordner fehlt",
   "1d71de619ed453a1": "Worktree wird vorbereitet",
@@ -6630,7 +6669,26 @@
   "3a046338454e5d36": "Dateien",
   "4052b3c4ad858ac2": "Für diese Datei ist kein Diff-Inhalt verfügbar.",
   "c17ec346b902dcc0": "Für diese Datei ist kein Patch verfügbar.",
-  "62c207851d05f9f0": [["time"], ", ", ["date"]],
+  "62c207851d05f9f0": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " Rechner"],
+        "other": [0, " Rechner"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "keine Verknüpfungen",
+        "one": [0, " Verknüpfung"],
+        "other": [0, " Verknüpfungen"]
+      }
+    ]
+  ],
   "c93553a31cf568c7": ["gestern um ", ["time"]],
   "268dae0b09025f0b": ["morgen um ", ["time"]],
   "8f8ba5038bf094fa": [["count"], " s"],
@@ -6795,7 +6853,7 @@
   "bbf9419b8e6f5802": "Start",
   "816f1f01719edfb5": "Füge ein Projekt hinzu oder starte ohne.",
   "1077226a93f293de": "Füge ein Projekt hinzu, um deinen ersten Thread zu starten.",
-  "63c57b7d07576ea9": "Start without a project",
+  "63c57b7d07576ea9": "Ohne Projekt starten",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -6841,6 +6899,12 @@
   "c49b9856256d0529": "Thread fehlgeschlagen",
   "3cfff9baf0809826": "Gastanfrage",
   "fdfb7966ab932a7c": "Eingabe nötig",
+  "82c8341b89d7abbf": "Den Worktree auch löschen?",
+  "99a1e8b0fadf39c2": "Dieser Thread ist der einzige, der mit diesem Worktree verknüpft ist:",
+  "e0cbb5c79ac6b295": "Worktree konnte nicht gelöscht werden",
+  "172d26ad9ab3c6e3": [["path"], " konnte nicht entfernt werden. ", ["message"]],
+  "0ee960d023f87dd9": "Diese Verbindung kann keine Worktrees mehr entfernen.",
+  "3599d3336a5a308f": "Worktree gelöscht, aber der Git-Status konnte nicht aktualisiert werden",
   "a6a09f42e0a46d4c": "Die Umgebung hat eine Adresse zurückgegeben, die diese Seite nicht öffnet.",
   "c869b4b20ebcd982": "Die Anmeldung konnte nicht fortgesetzt werden.",
   "8083855caa76e0e9": "Agenten-Anmeldung",
@@ -7916,6 +7980,24 @@
   "7bab2b82defa0500": "Du kannst hier nicht kommentieren.",
   "6a66deb361123960": "Kommentar wird gepostet",
   "75a44bdd14d5f8f2": "Kommentieren",
+  "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
+  "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
+  "ce85fb180ba05ba8": "Darf dieses Projekt seine Worktree-Befehle ausführen?",
+  "36d77faf75a18a99": [
+    ["project"],
+    " richtet Worktree-Threads mit eigenen Befehlen aus t3.json ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen, außerhalb jeder Agenten-Sandbox. Du wirst erneut gefragt, sobald sich ihr Text ändert."
+  ],
+  "35f746e92e8286ae": "Genehmigen und fortfahren",
+  "720e66619feea1db": ["Repositorys im neuen Worktree: ", ["selection"]],
+  "2dbf8e827eb27536": "Repositorys filtern",
+  "d87b38032676a512": "Wähle die Repositorys, an denen dieser Thread arbeitet",
+  "59f0d878369be3d3": "Jedes erhält einen eigenen Worktree auf dem Branch des Threads",
+  "365b6020a697ca14": "Keine passenden Repositorys",
+  "11436659ff84e078": "Von diesem Branch starten, sofern ein Repository ihn hat",
+  "53bd5713144c647c": "Basis-Branch",
+  "50a7e9b35b0be77b": "Standard-Branch des jeweiligen Repositorys",
+  "9dd213c5175c8eca": "Alles auswählen",
+  "7a06c344a44a1337": "Nichts auswählen",
   "89b20acac6d3d736": "Melde dich hier bei T3 Connect an und dann in der App mit demselben Konto.",
   "e1c4765720caf75a": "Bei T3 Connect anmelden",
   "14eedcccbbeb2846": "T3 Connect wird geprüft…",
@@ -7999,8 +8081,6 @@
       }
     ]
   ],
-  "9dd213c5175c8eca": "Alles auswählen",
-  "7a06c344a44a1337": "Nichts auswählen",
   "056af9cfe97051a7": [["project"], " importieren"],
   "5ada4dd68270c9ff": "Hinzugefügt",
   "d95855c349d15cb6": [
@@ -8356,7 +8436,7 @@
   "4f62bdd48ed8f5bd": ["Du hast ", ["repository"], " nicht"],
   "30517cfce6e466aa": "Klone es, um hier daran zu arbeiten, oder starte ohne Projekt.",
   "3c52020b8cfcb384": [["repository"], " klonen"],
-  "d13800df043a1271": "Use without project",
+  "d13800df043a1271": "Ohne Projekt verwenden",
   "a462509367c15fbd": "Gib die Zeile ein, die du kommentieren möchtest.",
   "74488e04330ece37": "Diese Zeile gehört nicht zu diesem Diff. Wähle eine geänderte oder nahe Zeile.",
   "52f2987e886d324f": [["file"], ", alte Zeile ", ["line"]],
@@ -8564,7 +8644,6 @@
   "b820d1850204d197": "Schließen bestätigen?",
   "2fe52a7e71cfd348": "Mit Kommentar schließen",
   "0757781b553d5bb3": "Wird wieder geöffnet...",
-  "9f25feb90583ab95": "Wieder öffnen",
   "6d4506b6f3c8fade": "Mit Kommentar wieder öffnen",
   "446f0c6ecafe2aef": [
     [
@@ -8657,17 +8736,24 @@
   "becf3e34a74397c7": "Zugehörigkeit zum Stack konnte nicht geprüft werden",
   "6b9d2b7e175ebfa0": "Zugehörigkeit zum Stack wird geprüft…",
   "dbf46b8a81df4b2e": ["Stack ", ["number"], ", Ebene ", ["position"], " von ", ["size"]],
-  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
+  "88516e14d7572fc1": [
+    "Stack #",
+    ["project"],
+    " anzeigen, Ebene ",
+    ["project"],
+    " von ",
+    ["project"]
+  ],
   "0932845c9c23658a": ["Stack #", ["number"]],
   "1b9234e30e847471": "Stack auf dem Host öffnen",
   "23dbd63f45938119": ["Basiert auf ", ["branch"]],
-  "641a9e658502dc49": "Retry stack refresh",
+  "641a9e658502dc49": "Aktualisierung des Stacks wiederholen",
   "3c7253b779930cf6": ["#", ["number"], " aus dem Stack öffnen"],
-  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
-  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
-  "e001fc91ffabcc05": "Cancel stack auto-merge",
+  "8a2d5c34256d0cc8": ["Stack mergen (", ["project"], ")"],
+  "3b402fb16c147ba3": ["Auto-Merge für Stack (", ["project"], ")"],
+  "e001fc91ffabcc05": "Auto-Merge für Stack abbrechen",
   "fcb59aa57586e96b": "Stack rebasen",
-  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "092f8e968e1627ef": "Jede zu mergende Ebene muss offen und bereit für Review sein.",
   "b32d509ef232874a": "Der Stack wird beim Host geprüft…",
   "b1fce9712969aab1": [
     [
@@ -8715,7 +8801,7 @@
       }
     ]
   ],
-  "d97da94c28f2166f": "Auto-merge stack",
+  "d97da94c28f2166f": "Auto-Merge für Stack",
   "c8b252c8b044533a": "Stack mergen",
   "63c23bb70c23edaa": [
     [
@@ -8910,6 +8996,7 @@
       }
     ]
   ],
+  "9f25feb90583ab95": "Wieder öffnen",
   "d284c59c31acbf22": "Änderungen zurücksetzen",
   "24894c6827082fb9": "Branch löschen",
   "3acbd8f94b6b0560": "Checkout-Befehl kopiert",
@@ -8963,7 +9050,7 @@
     ]
   ],
   "f1a92226021b1db2": "Privat",
-  "17f5121169a348db": "Retry stack lookup",
+  "17f5121169a348db": "Stack-Abfrage wiederholen",
   "65532f45ab2a7a6f": [
     [
       "term",
@@ -9061,8 +9148,8 @@
     ]
   ],
   "a4d53f024fc1fa78": ["Halt ", ["number"], ", gelesen"],
-  "22f417411b43a1d1": "Look closely",
-  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "22f417411b43a1d1": "Genau hinsehen",
+  "a8d5b7e60b3d2e75": "Notizen zu diesem Halt",
   "67d8d81163c601bc": [
     [
       "count",
@@ -9073,30 +9160,29 @@
       }
     ]
   ],
-  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "cbaba607fa84fe01": ["Halt ", ["project"], " von ", ["project"]],
   "4b13408f82da728d": "Vorheriger Halt",
   "8c1c30d4693ca746": "Nächster Halt",
-  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "a30b5792c9e8f09c": [["project"], " wird geladen..."],
   "91d37994424a1f3f": [
-    ["path"],
-    " lines ",
-    ["start"],
+    "{var} Zeilen ",
+    ["project"],
     "-",
-    ["end"],
-    " are not in the loaded diff."
+    ["project"],
+    " sind nicht im geladenen Diff."
   ],
-  "7f05d64bffb8b53a": "Open in Code",
+  "7f05d64bffb8b53a": "In Code öffnen",
   "e939b82d11ab1f54": "Auch in diesem Halt",
   "9dcb18a39ba4ef62": "Dateien in diesem Halt",
   "82e38af285845cd4": "Diff wird geladen...",
   "834913554fc51dd1": "Diese Datei ist nicht im geladenen Diff.",
   "241b98c26ee091c8": "Fragen zum Nachdenken",
   "272aeef8deaa6a25": "Agenten fragen: ",
-  "309ea7956c727ded": "Ask about this stop",
-  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
-  "8f7ea3c09713225a": "Finish review",
+  "309ea7956c727ded": "Zu diesem Halt fragen",
+  "46ffeaaa9ab5eb68": ["Weiter: ", ["project"]],
+  "8f7ea3c09713225a": "Review abschließen",
   "0ca61af04ea4ec60": "Die Änderung wird gelesen...",
-  "cdc79f89cc7f2c36": "Technical details",
+  "cdc79f89cc7f2c36": "Technische Details",
   "8ef41b4800721c82": "Review-Leitfaden wird geschrieben",
   "0c73e4c861a65a24": "Noch kein Review-Leitfaden",
   "da5fce0e699f036b": "Review-Leitfaden konnte nicht geschrieben werden",
@@ -9106,8 +9192,8 @@
   "2039a182936c952f": "Vor dem letzten Push geschrieben.",
   "89fe22755a8eca0f": "Dieser Leitfaden konnte nicht neu geschrieben werden. Prüfe das Modell für Review-Leitfäden unter Einstellungen → Versionskontrolle.",
   "d951ede18d88ab8c": "Neu schreiben",
-  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
-  "ddce383432164274": "This change has no files to tour.",
+  "07e4f4797e7a2f52": ["Der Diff konnte nicht geladen werden, daher fehlen Auszüge: ", ["project"]],
+  "ddce383432164274": "Diese Änderung hat keine Dateien für eine Tour.",
   "14ed940d36adb12d": [
     [
       "count",
@@ -9124,7 +9210,7 @@
   "7b3d7ebcc289c3e4": "Aktivität auf dem Host öffnen",
   "0458289e876625d8": ["Commit ", ["sha"], " anzeigen"],
   "7c6198fdd5ff505a": "Unbenannter Commit",
-  "a3435d5c197c7985": "No activity yet.",
+  "a3435d5c197c7985": "Noch keine Aktivität.",
   "7bfe6d72241ff293": "Filter",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Ansichten",
@@ -9139,8 +9225,8 @@
     ]
   ],
   "615a9ee126070fb6": "Aktuelle Ansicht speichern…",
-  "42fe44dc8844d5bd": "Update saved view",
-  "ed59284b7fcf8dbc": "Rename view…",
+  "42fe44dc8844d5bd": "Gespeicherte Ansicht aktualisieren",
+  "ed59284b7fcf8dbc": "Ansicht umbenennen…",
   "3961708dd5257576": "Ansicht löschen",
   "05ab80fdd16c028c": "Geänderte Ansicht",
   "9970a739c4907e43": [
@@ -9198,7 +9284,26 @@
   "6ec90227c1607200": "Alle Checks bestanden",
   "60da053abc3c4c8d": [["passed"], " von ", ["total"], " bestanden"],
   "331f996f662b518c": "Wartet auf Review",
-  "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
+  "5bbcf39f010d35cd": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " Rechner"],
+        "other": [0, " Rechner"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "keine Verknüpfungen",
+        "one": [0, " Verknüpfung"],
+        "other": [0, " Verknüpfungen"]
+      }
+    ]
+  ],
   "4a0fe16bbac8d9cf": "Reaktion hinzufügen",
   "708c65c108a697e9": "Merge angefordert",
   "f41625bd9dbab266": "Als bereit für Review markiert",
@@ -9611,7 +9716,7 @@
   "3da1c6c4ef6f1238": [["failed"], " von ", ["total"], " fehlgeschlagen"],
   "044b2cc9f591b198": "Verbindung testen",
   "0868ef671189f03c": "Fehlgeschlagen",
-  "3b1473f708e877d8": "Show error",
+  "3b1473f708e877d8": "Fehler anzeigen",
   "49fbb69dc6e9af91": "Keine Verbindung möglich",
   "fdebafe2d78433fd": "Prüfe das Expo-Konto, bevor du ein Projekt auswählst.",
   "bbf17d77038e7c9e": "Konto prüfen",
@@ -9623,19 +9728,19 @@
   "7e36fa960692e061": "Simlock-Host bearbeiten",
   "85c607e618d7b33c": "Von dieser Umgebung aus verbinden. Hosts auf demselben Rechner werden übersprungen.",
   "f348940aacff7c59": ["Von ", ["environment"], " aus verbinden."],
-  "80b347be12c312c3": "Hosts on the same machine are skipped.",
+  "80b347be12c312c3": "Hosts auf demselben Rechner werden übersprungen.",
   "f7d43198da2e0298": "Der Server der Umgebung meldet sich bei Expo an und startet die Sitzungen. Ohne Token hier verwendet er EXPO_TOKEN, danach seinen eas login.",
   "7f192f48583b5dd5": "Der Server der Umgebung leiht Geräte von deinem Simlock-Gateway und gibt sie beim Schließen frei.",
   "17670d61f313ef83": "Das gespeicherte Token wird gelöscht.",
   "1381f649a54865d2": "Name",
   "d92ea7871de1c94e": "SSH-Ziel",
   "6d4c94c88b159c3f": "user@host oder SSH-Alias",
-  "b0adb2c414dc6dbe": "SSH options",
+  "b0adb2c414dc6dbe": "SSH-Optionen",
   "d0752907c2421fc5": "Identitätsdatei",
   "132e8b3bf51eaaf2": "Standard aus SSH-Konfiguration",
   "7af89ea0e564f87a": "Port",
   "e16c2dd39013fc32": "Standard",
-  "6ed023bb107e00aa": "Optional. Resolved separately on each environment.",
+  "6ed023bb107e00aa": "Optional. Wird in jeder Umgebung separat aufgelöst.",
   "35a8914ed3a5e295": "Expo-Zugriffstoken",
   "e2308f51e089a1a7": "Optional",
   "10836f7feddfb797": "Zugriffstoken entfernen",
@@ -9775,7 +9880,7 @@
   "6104688b1a386536": "Dokumentation öffnen",
   "47707c446d5d4f6b": "Vorerst überspringen",
   "27fc1a3908e0c7bd": ["Dokumentation für ", ["name"], " (", ["id"], ") öffnen"],
-  "06d3ece653f15dc6": "Docs",
+  "06d3ece653f15dc6": "Doku",
   "1b623443ebf74d30": "Anbieter",
   "a23adc330fb9a3a3": "Weniger anzeigen",
   "c269e209043238c5": "Mehr anzeigen",
@@ -9986,7 +10091,7 @@
   "2a942f0bc16dcc63": "HTTP-Kontingentquelle",
   "d0c48c036ea14b08": [["name"], " · Deaktiviert"],
   "3dcf57e3fcd00594": [["label"], " entfernen?"],
-  "e2f9d96f5fc65723": "The saved connection and its credentials are removed from this environment.",
+  "e2f9d96f5fc65723": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
   "db74f059aba8a91f": "HTTP-Kontingentquelle hinzufügen",
   "0ded9605a06570bd": "CLIProxyAPI-Hub hinzufügen",
   "0e6ccc6db5dad315": ["Kontingente von einem Endpunkt auf ", ["environment"], " abrufen."],
@@ -10018,9 +10123,9 @@
   "9f06f839d33cb550": ["Weitere Aktionen für ", ["name"]],
   "1d487dc5b3bc2704": [["name"], " aktivieren"],
   "bd3b62f36ca897fa": [
-    "This deletes the API key stored on ",
-    ["environment"],
-    ". Anything set to use this generator falls back to the text generation model."
+    "Dadurch wird der auf ",
+    ["project"],
+    " gespeicherte API-Schlüssel gelöscht. Alles, was diesen Generator verwendet, greift auf das Modell für Textgenerierung zurück."
   ],
   "b396d0685d40620a": "Die Modellliste konnte nicht geladen werden.",
   "58515932773d9d0e": [["name"], "-Modelle"],
@@ -10817,7 +10922,6 @@
   "2daed4667c7dad3b": "standard arbeitsbereich modus entwurf lokal worktree",
   "bc2c491bd598d957": "Submodule",
   "8eebb69fcd317398": "git submodule init rekursiv oberste ebene keine worktree t3.json",
-  "1e665270ce85b8a5": "Vom Remote starten",
   "67470327cb21eb7f": "neue worktrees starten remote origin neuester gefetchter branch lokal",
   "00c6864b8b2efc98": "„Projekt hinzufügen“ startet in",
   "c7b97f0636ba5228": "basisverzeichnis ordner browser pfad home",
@@ -10965,7 +11069,6 @@
   "ea5bf68561e439e3": "Wird aktualisiert...",
   "99e00c68ff416064": "Wird installiert...",
   "7c16da895b8f6c2a": "Aktualisieren",
-  "f652df7b3176c9d3": ["Von ", ["branch"], " (Remote)"],
   "4cf55c59589f8f86": "Refs konnten nicht geladen werden.",
   "707019ccc7785f68": "Refs werden geladen...",
   "669c523c18fcea29": [
@@ -10978,10 +11081,6 @@
       }
     ]
   ],
-  "35305496295eb206": "Worktree",
-  "741ff4e0a092e805": "Remote",
-  "1dc0cb0161f8c271": "Standard",
-  "ed84bc1fcb047d58": "Worktree vom Remote starten",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " Min."],
   "23fe7d8dce85d3f8": [["value"], " Std."],
@@ -11121,8 +11220,6 @@
   "2e31de228d8d4aa6": "Umgebungsweite Einstellung. Wähle eine Umgebung, um sie zu ändern.",
   "c2a156c79373dce9": "Befehl zum Erstellen",
   "bdcdd717b7d6bdb4": "Befehl zum Entfernen",
-  "f49a87f1d9610d58": "Läuft, wenn ein Worktree-Thread startet und wenn sein Ordner wiederhergestellt wird",
-  "98afc858aabb8604": "Läuft, wenn der Worktree eines Threads entfernt wird",
   "fde32582280275c3": "Worktree-Layout",
   "0b31e3976b8d3ab7": "Die t3.json dieses Projekts richtet Worktree-Threads mit eigenen Befehlen ein. Sie laufen auf dem Rechner dieser Umgebung mit deinen Berechtigungen und nur so, wie sie hier genehmigt wurden: Ändert sich der Text eines Befehls, muss er erneut genehmigt werden.",
   "b18e3e588eda37c4": "Genehmigt",
@@ -11789,7 +11886,7 @@
   "b55362d8c5413d08": "Nachfragen, bevor Terminals geschlossen und ihre laufenden Prozesse gestoppt werden.",
   "b9f28d29b2d048d5": "Schließen von Terminals bestätigen",
   "86dc9a1220ae0f5a": "Bestätigung beim Schließen von Terminals auf Standard zurücksetzen",
-  "1210cb5c5afc7d5d": "Hold mode also quits on two quick presses.",
+  "1210cb5c5afc7d5d": "Bei „Gedrückt halten“ beendet auch zweimaliges schnelles Drücken die App.",
   "d270fb0473096c24": "Beenden per Tastenkürzel auf Standard zurücksetzen",
   "3d5b9f9cfd475dd8": "Beenden per Tastenkürzel",
   "5800d26cbadde60a": "Anzeige",
@@ -12001,7 +12098,7 @@
   "79c64e09a4ca4087": "Keine Lizenzen entsprechen dieser Suche.",
   "744052acdb0b7ac7": "Open-Source-Hinweise sind nicht verfügbar",
   "c2eb589d3b4f2076": "Open-Source-Hinweise werden geladen…",
-  "58584edb7224ea11": "Open",
+  "58584edb7224ea11": "Öffnen",
   "fcb3e06b291f007b": "Projekttitel darf nicht leer sein",
   "c2f0a1ca6aa41d1e": "Füge über die Seitenleiste ein Projekt hinzu, um es hier zu konfigurieren.",
   "1d682d16a7fd7437": "Dieses Projekt ist nicht mehr verfügbar.",
@@ -12147,7 +12244,6 @@
   "378f789d43adaa4f": "Neuen Worktree erstellen",
   "5d09342051320986": "Projekt-Checkout verwenden",
   "38db643a287cc150": "Bestimmten Checkout verwenden",
-  "53bd5713144c647c": "Basis-Branch",
   "855b8ea5de8616f2": "Checkout-Pfad",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "Was soll der Agent bei jeder Ausführung tun?",
@@ -12272,7 +12368,7 @@
   "667fa7d024aa9c1a": [["label"], " konnte nicht verifiziert werden. ", ["detail"]],
   "b825d099523eeba8": "Demnächst",
   "00d2c8feec6306fc": ["Details zu ", ["label"], " umschalten"],
-  "7d09253481036634": "Offer when adding or publishing a project",
+  "7d09253481036634": "Beim Hinzufügen oder Veröffentlichen eines Projekts anbieten",
   "5244241e89e12045": [["label"], " beim Hinzufügen oder Veröffentlichen eines Projekts anbieten"],
   "bf07f3070ea72578": ["Verfügbarkeit von ", ["label"]],
   "322059d6f238fa35": "Angemeldet, aber das unten gespeicherte Token wird verwendet, solange es lesbar ist.",
@@ -12814,7 +12910,26 @@
     ],
     " archiviert"
   ],
-  "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "5516c7d05e9e9565": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " Rechner"],
+        "other": [0, " Rechner"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "keine Verknüpfungen",
+        "one": [0, " Verknüpfung"],
+        "other": [0, " Verknüpfungen"]
+      }
+    ]
+  ],
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
   "bc5ec5a92e253965": "Benutzerdefiniert…",
@@ -12964,9 +13079,9 @@
   "e7bd97e7e42f893c": "Arbeitsordner auswählen",
   "187fc7727daac71e": "Ziel zum Klonen auswählen",
   "f201ccf0028e4ba8": "Verzeichnisse",
-  "f63601864f5b12a7": ["+", ["hidden"], " more"],
-  "6320668f9617754d": "stack",
-  "60ca5ddbeb03d2dc": "chain",
+  "f63601864f5b12a7": ["+", ["project"], " weitere"],
+  "6320668f9617754d": "Stack",
+  "60ca5ddbeb03d2dc": "Kette",
   "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
@@ -13326,8 +13441,7 @@
   "a9f9bb45dcc92624": "Plan im Arbeitsbereich speichern",
   "461bb19047cfc10a": ["Gib einen Pfad relativ zu ", ["path"], " ein."],
   "0a906b60b50b43cf": "Arbeitsbereichspfad",
-  "a5dfa0d399b56a1b": "Pull fehlgeschlagen",
-  "b9fa6a610a905851": "Aktion fehlgeschlagen",
+  "7c2184e604649f63": "Stoppe die aktuelle Runde, um den Worktree zu wechseln.",
   "a2387337845d97a8": "Editor kann nicht geöffnet werden.",
   "23fe393e3c366f16": "Git initialisieren",
   "db60450b1e45f4ff": "Wähle, was angezeigt wird",
@@ -13339,10 +13453,6 @@
   "f008cbebd1e81691": [["name"], " ausführen"],
   "7d2ee1f5813e0dde": "Aktionen",
   "cbb2708b99542877": "Skriptaktionen",
-  "9ca614fdc51fd59d": "Diese Verbindung kann die Versionskontrolle nicht ändern.",
-  "dd20b2bcee55a644": "Diese Aktion ist derzeit nicht verfügbar.",
-  "ef55448144914e38": "Optionen für Git-Aktionen",
-  "ab9799dcc5b8984b": "Repository veröffentlichen...",
   "5a73088ccb8d2596": ["vs. ", ["ref"]],
   "46a1f59b084a6fbe": "Startet",
   "9d5919ee08628e3e": "Läuft",
@@ -13699,6 +13809,12 @@
   "bb7f9afc193947ad": [["ref"], " ist bereits synchronisiert."],
   "1ebe9d34143edb6f": "Abbrechen",
   "a18ad88dc339fecb": "Feature-Branch auschecken & fortfahren",
+  "9ca614fdc51fd59d": "Diese Verbindung kann die Versionskontrolle nicht ändern.",
+  "dd20b2bcee55a644": "Diese Aktion ist derzeit nicht verfügbar.",
+  "ef55448144914e38": "Optionen für Git-Aktionen",
+  "ab9799dcc5b8984b": "Repository veröffentlichen...",
+  "a5dfa0d399b56a1b": "Pull fehlgeschlagen",
+  "b9fa6a610a905851": "Aktion fehlgeschlagen",
   "ffabe82493bb2edc": "Die Auswahl ist zu lang zum Zitieren",
   "9e1e62e0dcb6c4a6": "Auswahl im Eingabefeld zitieren",
   "3f14c9a413fb5094": "Auswahl kürzen",
@@ -13715,16 +13831,6 @@
       {
         "one": [["count"], " Nachricht in der Warteschlange"],
         "other": [["count"], " Nachrichten in der Warteschlange"]
-      }
-    ]
-  ],
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " eingereiht"],
-        "other": [["count"], " eingereiht"]
       }
     ]
   ],
@@ -15254,8 +15360,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " CPU"],
-        "other": [["count"], " CPUs"]
+        "one": [["speaker"], " · ", ["count"], " Zeichen"],
+        "other": [["speaker"], " · ", ["count"], " Zeichen"]
       }
     ]
   ],
@@ -15267,8 +15373,17 @@
   "b4d3e3d43fd03323": "Festplatte",
   "b1f5101e4ce5006d": "Wo T3 Code seine Daten und Worktrees speichert",
   "6db1a671fe0d556c": "Rechnerauslastung",
-  "e1aa7836151aae97": ["Repository ", ["name"]],
+  "dc702d4d869058ac": [["name"], " konnte nicht hinzugefügt werden"],
+  "649cf2b56d20bc6c": "Repositorys erscheinen hier, sobald dieser Thread sie ändert.",
+  "712008dc3d24f18f": "Dieser Thread hat noch keine Repository-Worktrees.",
+  "97979066245a093e": [["count"], " weitere anzeigen"],
+  "b4f7b1026cc9d789": "Repositorys werden geladen...",
+  "ed7bbaea3eff4e10": "Keine weiteren Repositorys",
+  "04abeda4a56d909d": "Weitere Repositorys...",
+  "320889a026aa8c2a": ["Worktree von ", ["name"], " wird hinzugefügt..."],
   "7972b771c0723991": "Kein Git-Repository",
+  "e1aa7836151aae97": ["Repository ", ["name"]],
+  "a8820c942835b549": "Aus diesem Thread entfernen",
   "e92a5ec017519378": [
     "Diese Umgebung läuft auf diesem Computer, daher erreicht localhost:",
     ["port"],

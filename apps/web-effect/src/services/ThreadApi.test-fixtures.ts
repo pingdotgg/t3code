@@ -110,6 +110,10 @@ export const makeMemory = (options?: {
             totalCount: 0,
           }),
         openInEditor: () => Effect.void,
+        taskFolder: () => Effect.succeed(null),
+        projectFolders: () => Effect.succeed([]),
+        addTaskFolderRepository: () => Effect.never,
+        moveThreadCheckout: () => Effect.void,
       } satisfies ThreadApi["Service"];
     }),
   );

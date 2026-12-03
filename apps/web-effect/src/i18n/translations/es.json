@@ -296,7 +296,26 @@
   "f1db5aba0c2017ff": [["label"], " no responde a ", ["via"]],
   "961568ec31c542e9": [["first"], " y ", ["second"]],
   "ece098da718ddc46": [["first"], " y ", ["last"]],
-  "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
+  "4a6cef2560bb9a7d": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " máquina"],
+        "other": [0, " máquinas"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "sin vínculos",
+        "one": [0, " vínculo"],
+        "other": [0, " vínculos"]
+      }
+    ]
+  ],
   "ecc6d3027eee509d": "Normal",
   "4d4fa2e9cff279f9": [["label"], " activado"],
   "c3ebf54d06929c29": [["label"], " desactivado"],
@@ -3023,8 +3042,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " byte"],
-        "other": [["count"], " bytes"]
+        "one": [["speaker"], " · ", ["count"], " carácter"],
+        "other": [["speaker"], " · ", ["count"], " caracteres"]
       }
     ]
   ],
@@ -5926,7 +5945,7 @@
   "80cd3498537b75c5": "Paleta de comandos",
   "dacf5e91681c0bf1": "Atrás",
   "d8203194a971517d": "Búsqueda de la paleta de comandos",
-  "f8ccd4e0379150e4": "Loading folders...",
+  "f8ccd4e0379150e4": "Cargando carpetas...",
   "265b5694c307f960": "Buscando en los mensajes de los hilos…",
   "e51036642a853dac": "No se pudo buscar en los mensajes de los hilos.",
   "5ceae96c01e1a026": "No hay acciones que coincidan.",
@@ -6150,9 +6169,11 @@
   "e92cc2a7387f69a1": ["Conectando con ", ["label"], "…"],
   "e9f53146af220eef": "Conectar para interactuar",
   "f0363864a79017b9": "No hay ningún modelo para iniciar.",
+  "d8c6ecae71665200": "Este proyecto prepara los worktrees con su propio comando, que nadie ha aprobado tal como está escrito ahora. Esta conexión no puede aprobarlo: apruébalo desde un cliente que pueda usar el terminal.",
   "688481c7d3782a33": "Nuevo worktree",
   "83a00a8b00f571db": "Checkout actual",
   "3156e97be5954f86": "Worktree actual",
+  "10daa080e8af2b4c": "No se pudo aprobar el comando de diseño de worktrees.",
   "dda50387fe076103": "Elige un proyecto arriba para iniciar un hilo",
   "513b28420718a6d7": "Selecciona una rama base antes de enviar en el modo Nuevo worktree.",
   "ca2d1b0ec390a5b5": "Remota",
@@ -6172,12 +6193,18 @@
   "f21a2cf51b1d4f5b": "Worktree anterior",
   "d4b2f7ee5a355f8b": "Espacio de trabajo",
   "08313078e159e90b": "Seleccionar ref",
+  "f652df7b3176c9d3": ["Desde ", ["branch"], " (remota)"],
   "26219f91e1ed3059": ["Desde ", ["branch"]],
   "cfda2965d282afc2": ["Rama: ", ["branch"]],
   "9ca05b5fe661652d": "Buscar refs...",
   "b74a326b1d579acb": "No se encontraron refs.",
   "abe09be0859888d6": "actual",
+  "35305496295eb206": "worktree",
+  "741ff4e0a092e805": "remota",
+  "1dc0cb0161f8c271": "predeterminada",
   "f9307e2deece97ac": ["Crear la ref \"", ["name"], "\""],
+  "1e665270ce85b8a5": "Iniciar desde el remoto",
+  "ed84bc1fcb047d58": "Iniciar el worktree desde el remoto",
   "77a5a402f217da4b": "Permisos",
   "2f385da7651ca4b1": ["Permisos: ", ["label"]],
   "641df77f6e16bda1": "o empieza sin proyecto",
@@ -6191,6 +6218,8 @@
   "5dbd0ec36daececc": "Mostrar u ocultar los detalles del hilo",
   "635f510f4af6bde9": ["Mostrar u ocultar los detalles del hilo (", ["shortcut"], ")"],
   "28084be4401eb99b": "Local",
+  "715bb3406a22f84d": "Cada repositorio parte de su propia rama predeterminada",
+  "5b971ee9c0fee782": ["Los repositorios parten de ", ["branch"], " cuando la tienen"],
   "bc7a91e980bb3f7e": "Este entorno espera una credencial de emparejamiento de confianza antes de que la app pueda conectarse.",
   "04d7c7702163bd03": "Introduce un token de emparejamiento para iniciar una sesión con este entorno.",
   "e61e79836e5bca45": "Este entorno acepta tanto el emparejamiento gestionado por el escritorio como los tokens de emparejamiento de un solo uso.",
@@ -6441,6 +6470,16 @@
   "4963c6955bddfb92": "Cargando el hilo…",
   "357c7867ce2cd6fd": "Envía un mensaje para empezar la conversación.",
   "17b875b68b15c9d7": "Desplazarse al final",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cola"],
+        "other": [["count"], " en cola"]
+      }
+    ]
+  ],
   "c2c58c0234355f79": "Subagente",
   "4cf9f622f256004d": "Falta la carpeta de trabajo",
   "1d71de619ed453a1": "Preparando el worktree",
@@ -6573,7 +6612,26 @@
   "3a046338454e5d36": "Archivos",
   "4052b3c4ad858ac2": "No hay contenido de diff disponible para este archivo.",
   "c17ec346b902dcc0": "No hay ningún parche disponible para este archivo.",
-  "62c207851d05f9f0": [["time"], ", ", ["date"]],
+  "62c207851d05f9f0": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " máquina"],
+        "other": [0, " máquinas"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "sin vínculos",
+        "one": [0, " vínculo"],
+        "other": [0, " vínculos"]
+      }
+    ]
+  ],
   "c93553a31cf568c7": ["ayer a las ", ["time"]],
   "268dae0b09025f0b": ["mañana a las ", ["time"]],
   "8f8ba5038bf094fa": [["count"], " s"],
@@ -6738,7 +6796,7 @@
   "bbf9419b8e6f5802": "Inicio",
   "816f1f01719edfb5": "Añade un proyecto o empieza sin ninguno.",
   "1077226a93f293de": "Añade un proyecto para iniciar tu primer hilo.",
-  "63c57b7d07576ea9": "Start without a project",
+  "63c57b7d07576ea9": "Empezar sin proyecto",
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -6784,6 +6842,12 @@
   "c49b9856256d0529": "El hilo falló",
   "3cfff9baf0809826": "Solicitud de invitado",
   "fdfb7966ab932a7c": "Se necesita una respuesta",
+  "82c8341b89d7abbf": "¿Eliminar también el worktree?",
+  "99a1e8b0fadf39c2": "Este hilo es el único vinculado a este worktree:",
+  "e0cbb5c79ac6b295": "No se pudo eliminar el worktree",
+  "172d26ad9ab3c6e3": ["No se pudo quitar ", ["path"], ". ", ["message"]],
+  "0ee960d023f87dd9": "Esta conexión ya no puede quitar worktrees.",
+  "3599d3336a5a308f": "Worktree eliminado, pero falló la actualización del estado de Git",
   "a6a09f42e0a46d4c": "El entorno devolvió una dirección que esta página no abrirá.",
   "c869b4b20ebcd982": "El inicio de sesión no pudo continuar.",
   "8083855caa76e0e9": "Inicio de sesión del agente",
@@ -7851,6 +7915,24 @@
   "7bab2b82defa0500": "No puedes comentar aquí.",
   "6a66deb361123960": "Publicando comentario",
   "75a44bdd14d5f8f2": "Comentar",
+  "f49a87f1d9610d58": "Se ejecuta cuando empieza un hilo en un worktree y cuando se restaura su carpeta",
+  "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
+  "ce85fb180ba05ba8": "¿Permitir que este proyecto ejecute sus comandos de worktree?",
+  "36d77faf75a18a99": [
+    ["project"],
+    " prepara los hilos en worktrees con sus propios comandos de t3.json. Se ejecutan en la máquina de este entorno con tus permisos, fuera de cualquier sandbox de agente. Se te volverá a preguntar cada vez que cambie su texto."
+  ],
+  "35f746e92e8286ae": "Aprobar y continuar",
+  "720e66619feea1db": ["Repositorios en el nuevo worktree: ", ["selection"]],
+  "2dbf8e827eb27536": "Filtrar repositorios",
+  "d87b38032676a512": "Elige los repositorios en los que trabaja este hilo",
+  "59f0d878369be3d3": "Cada uno obtiene su propio worktree en la rama del hilo",
+  "365b6020a697ca14": "Ningún repositorio coincide",
+  "11436659ff84e078": "Partir de esta rama cuando un repositorio la tenga",
+  "53bd5713144c647c": "Rama base",
+  "50a7e9b35b0be77b": "La rama predeterminada de cada repositorio",
+  "9dd213c5175c8eca": "Seleccionar todo",
+  "7a06c344a44a1337": "No seleccionar nada",
   "89b20acac6d3d736": "Inicia sesión en T3 Connect aquí y luego en la app con la misma cuenta.",
   "e1c4765720caf75a": "Iniciar sesión en T3 Connect",
   "14eedcccbbeb2846": "Comprobando T3 Connect…",
@@ -7934,8 +8016,6 @@
       }
     ]
   ],
-  "9dd213c5175c8eca": "Seleccionar todo",
-  "7a06c344a44a1337": "No seleccionar nada",
   "056af9cfe97051a7": ["Importar ", ["project"]],
   "5ada4dd68270c9ff": "Añadido",
   "d95855c349d15cb6": [
@@ -8287,7 +8367,7 @@
   "4f62bdd48ed8f5bd": ["No tienes ", ["repository"]],
   "30517cfce6e466aa": "Clónalo para trabajar en él aquí o empieza sin proyecto.",
   "3c52020b8cfcb384": ["Clonar ", ["repository"]],
-  "d13800df043a1271": "Use without project",
+  "d13800df043a1271": "Usar sin proyecto",
   "a462509367c15fbd": "Introduce la línea que quieres comentar.",
   "74488e04330ece37": "Esa línea no forma parte de este diff. Elige una línea cambiada o cercana.",
   "52f2987e886d324f": [["file"], ", línea antigua ", ["line"]],
@@ -8504,7 +8584,6 @@
   "b820d1850204d197": "¿Confirmar el cierre?",
   "2fe52a7e71cfd348": "Cerrar con comentario",
   "0757781b553d5bb3": "Reabriendo...",
-  "9f25feb90583ab95": "Reabrir",
   "6d4506b6f3c8fade": "Reabrir con comentario",
   "446f0c6ecafe2aef": [
     [
@@ -8600,17 +8679,17 @@
   "becf3e34a74397c7": "No se pudo comprobar la pertenencia a la pila",
   "6b9d2b7e175ebfa0": "Comprobando la pertenencia a la pila…",
   "dbf46b8a81df4b2e": ["Pila ", ["number"], ", capa ", ["position"], " de ", ["size"]],
-  "88516e14d7572fc1": ["View stack #", ["number"], ", layer ", ["position"], " of ", ["size"]],
+  "88516e14d7572fc1": ["Ver la pila #", ["project"], ", capa ", ["project"], " de ", ["project"]],
   "0932845c9c23658a": ["Pila #", ["number"]],
   "1b9234e30e847471": "Abrir stack en el host",
   "23dbd63f45938119": ["Basada en ", ["branch"]],
-  "641a9e658502dc49": "Retry stack refresh",
+  "641a9e658502dc49": "Reintentar la actualización de la pila",
   "3c7253b779930cf6": ["Abrir #", ["number"], " del stack"],
-  "8a2d5c34256d0cc8": ["Merge stack (", ["count"], ")"],
-  "3b402fb16c147ba3": ["Auto-merge stack (", ["count"], ")"],
-  "e001fc91ffabcc05": "Cancel stack auto-merge",
+  "8a2d5c34256d0cc8": ["Fusionar pila (", ["project"], ")"],
+  "3b402fb16c147ba3": ["Fusión automática de la pila (", ["project"], ")"],
+  "e001fc91ffabcc05": "Cancelar la fusión automática de la pila",
   "fcb59aa57586e96b": "Hacer rebase de la pila",
-  "092f8e968e1627ef": "Every layer being merged must be open and ready for review.",
+  "092f8e968e1627ef": "Todas las capas que se fusionan deben estar abiertas y listas para revisión.",
   "b32d509ef232874a": "Comprobando la pila con el host…",
   "b1fce9712969aab1": [
     [
@@ -8658,7 +8737,7 @@
       }
     ]
   ],
-  "d97da94c28f2166f": "Auto-merge stack",
+  "d97da94c28f2166f": "Fusión automática de la pila",
   "c8b252c8b044533a": "Fusionar pila",
   "63c23bb70c23edaa": [
     [
@@ -8862,6 +8941,7 @@
       }
     ]
   ],
+  "9f25feb90583ab95": "Reabrir",
   "d284c59c31acbf22": "Revertir cambios",
   "24894c6827082fb9": "Eliminar rama",
   "3acbd8f94b6b0560": "Comando de checkout copiado",
@@ -8920,7 +9000,7 @@
     " en el host"
   ],
   "f1a92226021b1db2": "Privado",
-  "17f5121169a348db": "Retry stack lookup",
+  "17f5121169a348db": "Reintentar la búsqueda de la pila",
   "65532f45ab2a7a6f": [
     "Título de la ",
     [
@@ -8996,8 +9076,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " commit"],
-        "other": [["formatted"], " commits"]
+        "one": [["speaker"], " · ", ["count"], " carácter"],
+        "other": [["speaker"], " · ", ["count"], " caracteres"]
       }
     ]
   ],
@@ -9021,8 +9101,8 @@
     ]
   ],
   "a4d53f024fc1fa78": ["Parada ", ["number"], ", leída"],
-  "22f417411b43a1d1": "Look closely",
-  "a8d5b7e60b3d2e75": "Notes on this stop",
+  "22f417411b43a1d1": "Míralo con atención",
+  "a8d5b7e60b3d2e75": "Notas de esta parada",
   "67d8d81163c601bc": [
     [
       "count",
@@ -9033,30 +9113,29 @@
       }
     ]
   ],
-  "cbaba607fa84fe01": ["Stop ", ["number"], " of ", ["count"]],
+  "cbaba607fa84fe01": ["Parada ", ["project"], " de ", ["project"]],
   "4b13408f82da728d": "Parada anterior",
   "8c1c30d4693ca746": "Parada siguiente",
-  "a30b5792c9e8f09c": ["Loading ", ["path"], "..."],
+  "a30b5792c9e8f09c": ["Cargando ", ["project"], "..."],
   "91d37994424a1f3f": [
-    ["path"],
-    " lines ",
-    ["start"],
+    "{var}: las líneas ",
+    ["project"],
     "-",
-    ["end"],
-    " are not in the loaded diff."
+    ["project"],
+    " no están en el diff cargado."
   ],
-  "7f05d64bffb8b53a": "Open in Code",
+  "7f05d64bffb8b53a": "Abrir en Código",
   "e939b82d11ab1f54": "También en esta parada",
   "9dcb18a39ba4ef62": "Archivos de esta parada",
   "82e38af285845cd4": "Cargando el diff...",
   "834913554fc51dd1": "Este archivo no está en el diff cargado.",
   "241b98c26ee091c8": "Preguntas a considerar",
   "272aeef8deaa6a25": "Pregunta a un agente: ",
-  "309ea7956c727ded": "Ask about this stop",
-  "46ffeaaa9ab5eb68": ["Next: ", ["title"]],
-  "8f7ea3c09713225a": "Finish review",
+  "309ea7956c727ded": "Preguntar sobre esta parada",
+  "46ffeaaa9ab5eb68": ["Siguiente: ", ["project"]],
+  "8f7ea3c09713225a": "Terminar revisión",
   "0ca61af04ea4ec60": "Leyendo el cambio...",
-  "cdc79f89cc7f2c36": "Technical details",
+  "cdc79f89cc7f2c36": "Detalles técnicos",
   "8ef41b4800721c82": "Escribiendo una guía de revisión",
   "0c73e4c861a65a24": "Aún no hay guía de revisión",
   "da5fce0e699f036b": "No se pudo escribir una guía de revisión",
@@ -9066,8 +9145,8 @@
   "2039a182936c952f": "Escrita antes del último push.",
   "89fe22755a8eca0f": "No se pudo reescribir esta guía. Revisa el modelo de la guía de revisión en Ajustes → Control de versiones.",
   "d951ede18d88ab8c": "Reescribir",
-  "07e4f4797e7a2f52": ["The diff could not be loaded, so excerpts are missing: ", ["error"]],
-  "ddce383432164274": "This change has no files to tour.",
+  "07e4f4797e7a2f52": ["No se pudo cargar el diff, así que faltan fragmentos: ", ["project"]],
+  "ddce383432164274": "Este cambio no tiene archivos que recorrer.",
   "14ed940d36adb12d": [
     [
       "count",
@@ -9084,7 +9163,7 @@
   "7b3d7ebcc289c3e4": "Abrir la actividad en el host",
   "0458289e876625d8": ["Ver el commit ", ["sha"]],
   "7c6198fdd5ff505a": "Commit sin título",
-  "a3435d5c197c7985": "No activity yet.",
+  "a3435d5c197c7985": "Aún no hay actividad.",
   "7bfe6d72241ff293": "Filtros",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "d56ee365797fccd0": "Vistas",
@@ -9099,8 +9178,8 @@
     ]
   ],
   "615a9ee126070fb6": "Guardar vista actual…",
-  "42fe44dc8844d5bd": "Update saved view",
-  "ed59284b7fcf8dbc": "Rename view…",
+  "42fe44dc8844d5bd": "Actualizar vista guardada",
+  "ed59284b7fcf8dbc": "Cambiar nombre de la vista…",
   "3961708dd5257576": "Eliminar vista",
   "05ab80fdd16c028c": "Vista modificada",
   "9970a739c4907e43": [
@@ -9158,7 +9237,26 @@
   "6ec90227c1607200": "Todas las comprobaciones se superaron",
   "60da053abc3c4c8d": [["passed"], " de ", ["total"], " superadas"],
   "331f996f662b518c": "Esperando revisión",
-  "5bbcf39f010d35cd": [["reaction"], ", ", ["count"]],
+  "5bbcf39f010d35cd": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " máquina"],
+        "other": [0, " máquinas"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "sin vínculos",
+        "one": [0, " vínculo"],
+        "other": [0, " vínculos"]
+      }
+    ]
+  ],
   "4a0fe16bbac8d9cf": "Añadir una reacción",
   "708c65c108a697e9": "Fusión solicitada",
   "f41625bd9dbab266": "Marcada como lista para revisión",
@@ -9575,7 +9673,7 @@
   "3da1c6c4ef6f1238": [["failed"], " de ", ["total"], " fallaron"],
   "044b2cc9f591b198": "Probar conexión",
   "0868ef671189f03c": "Falló",
-  "3b1473f708e877d8": "Show error",
+  "3b1473f708e877d8": "Mostrar error",
   "49fbb69dc6e9af91": "No se puede conectar",
   "fdebafe2d78433fd": "Comprueba la cuenta de Expo antes de elegir un proyecto.",
   "bbf17d77038e7c9e": "Comprobar cuenta",
@@ -9587,19 +9685,19 @@
   "7e36fa960692e061": "Editar host de Simlock",
   "85c607e618d7b33c": "Conectar desde este entorno. Se omiten los hosts de la misma máquina.",
   "f348940aacff7c59": ["Conectar desde ", ["environment"], "."],
-  "80b347be12c312c3": "Hosts on the same machine are skipped.",
+  "80b347be12c312c3": "Se omiten los hosts de la misma máquina.",
   "f7d43198da2e0298": "El servidor del entorno inicia sesión en Expo y arranca las sesiones. Sin un token aquí, usa EXPO_TOKEN y después su eas login.",
   "7f192f48583b5dd5": "El servidor del entorno alquila dispositivos de tu gateway de Simlock y los libera cuando se cierran.",
   "17670d61f313ef83": "Se borrará el token guardado.",
   "1381f649a54865d2": "Nombre",
   "d92ea7871de1c94e": "Destino SSH",
   "6d4c94c88b159c3f": "usuario@host o alias SSH",
-  "b0adb2c414dc6dbe": "SSH options",
+  "b0adb2c414dc6dbe": "Opciones de SSH",
   "d0752907c2421fc5": "Archivo de identidad",
   "132e8b3bf51eaaf2": "Predeterminado de la configuración SSH",
   "7af89ea0e564f87a": "Puerto",
   "e16c2dd39013fc32": "Predeterminado",
-  "6ed023bb107e00aa": "Optional. Resolved separately on each environment.",
+  "6ed023bb107e00aa": "Opcional. Se resuelve por separado en cada entorno.",
   "35a8914ed3a5e295": "Token de acceso de Expo",
   "e2308f51e089a1a7": "Opcional",
   "10836f7feddfb797": "Borrar token de acceso",
@@ -9735,7 +9833,7 @@
   "6104688b1a386536": "Abrir documentación",
   "47707c446d5d4f6b": "Omitir por ahora",
   "27fc1a3908e0c7bd": ["Abrir la documentación de ", ["name"], " (", ["id"], ")"],
-  "06d3ece653f15dc6": "Docs",
+  "06d3ece653f15dc6": "Documentación",
   "1b623443ebf74d30": "Proveedor",
   "a23adc330fb9a3a3": "Mostrar menos",
   "c269e209043238c5": "Mostrar más",
@@ -9942,7 +10040,7 @@
   "2a942f0bc16dcc63": "Fuente de cuotas HTTP",
   "d0c48c036ea14b08": [["name"], " · Deshabilitado"],
   "3dcf57e3fcd00594": ["¿Quitar ", ["label"], "?"],
-  "e2f9d96f5fc65723": "The saved connection and its credentials are removed from this environment.",
+  "e2f9d96f5fc65723": "La conexión guardada y sus credenciales se eliminan de este entorno.",
   "db74f059aba8a91f": "Añadir una fuente de cuotas HTTP",
   "0ded9605a06570bd": "Añadir un hub de CLIProxyAPI",
   "0e6ccc6db5dad315": ["Consulta las cuotas desde un punto de conexión en ", ["environment"], "."],
@@ -9974,9 +10072,9 @@
   "9f06f839d33cb550": ["Más acciones para ", ["name"]],
   "1d487dc5b3bc2704": ["Activar ", ["name"]],
   "bd3b62f36ca897fa": [
-    "This deletes the API key stored on ",
-    ["environment"],
-    ". Anything set to use this generator falls back to the text generation model."
+    "Esto elimina la clave de API guardada en ",
+    ["project"],
+    ". Todo lo configurado para usar este generador vuelve al modelo de generación de texto."
   ],
   "b396d0685d40620a": "No se pudo cargar la lista de modelos.",
   "58515932773d9d0e": ["Modelos de ", ["name"]],
@@ -10774,7 +10872,6 @@
   "2daed4667c7dad3b": "espacio de trabajo predeterminado modo borrador local worktree",
   "bc2c491bd598d957": "Submódulos",
   "8eebb69fcd317398": "git submódulo init recursivo nivel superior ninguno worktree t3.json",
-  "1e665270ce85b8a5": "Iniciar desde el remoto",
   "67470327cb21eb7f": "worktrees nuevos empiezan remoto origin última rama obtenida local",
   "00c6864b8b2efc98": "Añadir proyecto empieza en",
   "c7b97f0636ba5228": "directorio base carpeta explorador ruta inicio",
@@ -10922,7 +11019,6 @@
   "ea5bf68561e439e3": "Actualizando...",
   "99e00c68ff416064": "Instalando...",
   "7c16da895b8f6c2a": "Actualizar",
-  "f652df7b3176c9d3": ["Desde ", ["branch"], " (remota)"],
   "4cf55c59589f8f86": "No se pudieron cargar las refs.",
   "707019ccc7785f68": "Cargando refs...",
   "669c523c18fcea29": [
@@ -10935,10 +11031,6 @@
       }
     ]
   ],
-  "35305496295eb206": "worktree",
-  "741ff4e0a092e805": "remota",
-  "1dc0cb0161f8c271": "predeterminada",
-  "ed84bc1fcb047d58": "Iniciar el worktree desde el remoto",
   "5316e9d9a5da0eb9": [["value"], " s"],
   "0c53d0b57b217d4b": [["value"], " min"],
   "23fe7d8dce85d3f8": [["value"], " h"],
@@ -11074,8 +11166,6 @@
   "2e31de228d8d4aa6": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
   "c2a156c79373dce9": "Comando de creación",
   "bdcdd717b7d6bdb4": "Comando de eliminación",
-  "f49a87f1d9610d58": "Se ejecuta cuando empieza un hilo en un worktree y cuando se restaura su carpeta",
-  "98afc858aabb8604": "Se ejecuta cuando se elimina el worktree de un hilo",
   "fde32582280275c3": "Diseño de worktrees",
   "0b31e3976b8d3ab7": "El t3.json de este proyecto prepara los hilos en worktrees con sus propios comandos. Se ejecutan en la máquina de este entorno con tus permisos y solo tal como se aprobaron aquí: un comando cuyo texto cambia necesita aprobación de nuevo.",
   "b18e3e588eda37c4": "Aprobado",
@@ -11752,7 +11842,7 @@
   "b55362d8c5413d08": "Pregunta antes de cerrar terminales y detener sus procesos en ejecución.",
   "b9f28d29b2d048d5": "Confirmar el cierre de terminales",
   "86dc9a1220ae0f5a": "Restablecer la confirmación al cerrar terminales al valor predeterminado",
-  "1210cb5c5afc7d5d": "Hold mode also quits on two quick presses.",
+  "1210cb5c5afc7d5d": "El modo mantener también sale con dos pulsaciones rápidas.",
   "d270fb0473096c24": "Restablecer el comportamiento del atajo para salir al valor predeterminado",
   "3d5b9f9cfd475dd8": "Comportamiento del atajo para salir",
   "5800d26cbadde60a": "Pantalla",
@@ -11956,7 +12046,7 @@
   "79c64e09a4ca4087": "Ninguna licencia coincide con esa búsqueda.",
   "744052acdb0b7ac7": "Los avisos de código abierto no están disponibles",
   "c2eb589d3b4f2076": "Cargando avisos de código abierto…",
-  "58584edb7224ea11": "Open",
+  "58584edb7224ea11": "Abrir",
   "fcb3e06b291f007b": "El título del proyecto no puede estar vacío",
   "c2f0a1ca6aa41d1e": "Añade un proyecto desde la barra lateral para configurarlo aquí.",
   "1d682d16a7fd7437": "Este proyecto ya no está disponible.",
@@ -12110,7 +12200,6 @@
   "378f789d43adaa4f": "Crear un worktree nuevo",
   "5d09342051320986": "Usar el checkout del proyecto",
   "38db643a287cc150": "Usar un checkout concreto",
-  "53bd5713144c647c": "Rama base",
   "855b8ea5de8616f2": "Ruta del checkout",
   "86d681e02962bb29": "Prompt",
   "e5e19dc51cb59522": "¿Qué debe hacer el agente cada vez que se ejecute?",
@@ -12231,7 +12320,7 @@
   "667fa7d024aa9c1a": ["No se pudo verificar ", ["label"], ". ", ["detail"]],
   "b825d099523eeba8": "Próximamente",
   "00d2c8feec6306fc": ["Alternar detalles de ", ["label"]],
-  "7d09253481036634": "Offer when adding or publishing a project",
+  "7d09253481036634": "Ofrecer al añadir o publicar un proyecto",
   "5244241e89e12045": ["Ofrecer ", ["label"], " al añadir o publicar un proyecto"],
   "bf07f3070ea72578": ["Disponibilidad de ", ["label"]],
   "322059d6f238fa35": "Sesión iniciada, pero se usa el token guardado abajo mientras se pueda leer.",
@@ -12758,7 +12847,26 @@
       }
     ]
   ],
-  "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "5516c7d05e9e9565": [
+    [
+      "machines",
+      "plural",
+      {
+        "one": [0, " máquina"],
+        "other": [0, " máquinas"]
+      }
+    ],
+    ", ",
+    [
+      "links",
+      "plural",
+      {
+        "=0": "sin vínculos",
+        "one": [0, " vínculo"],
+        "other": [0, " vínculos"]
+      }
+    ]
+  ],
   "5c08b15651d839e7": [["shortcut"], " para deshacer"],
   "c9d86f68f5e2e61f": "Deshacer",
   "bc5ec5a92e253965": "Personalizado…",
@@ -12908,9 +13016,9 @@
   "e7bd97e7e42f893c": "Elegir una carpeta de trabajo",
   "187fc7727daac71e": "Selecciona dónde clonar",
   "f201ccf0028e4ba8": "Directorios",
-  "f63601864f5b12a7": ["+", ["hidden"], " more"],
-  "6320668f9617754d": "stack",
-  "60ca5ddbeb03d2dc": "chain",
+  "f63601864f5b12a7": ["+", ["project"], " más"],
+  "6320668f9617754d": "pila",
+  "60ca5ddbeb03d2dc": "cadena",
   "290697130e4e1406": "Reconectando",
   "9440a93941cd8f94": "Preparando",
   "9d97a7f9e1151ede": "Objetivo",
@@ -13285,8 +13393,7 @@
   "a9f9bb45dcc92624": "Guardar el plan en el espacio de trabajo",
   "461bb19047cfc10a": ["Introduce una ruta relativa a ", ["path"], "."],
   "0a906b60b50b43cf": "Ruta del espacio de trabajo",
-  "a5dfa0d399b56a1b": "Falló el pull",
-  "b9fa6a610a905851": "Falló la acción",
+  "7c2184e604649f63": "Detén el turno actual para cambiar de worktree.",
   "a2387337845d97a8": "No se pueden abrir editores.",
   "23fe393e3c366f16": "Inicializar Git",
   "db60450b1e45f4ff": "Elige qué mostrar",
@@ -13298,10 +13405,6 @@
   "f008cbebd1e81691": ["Ejecutar ", ["name"]],
   "7d2ee1f5813e0dde": "Acciones",
   "cbb2708b99542877": "Acciones de scripts",
-  "9ca614fdc51fd59d": "Esta conexión no puede cambiar el control de versiones.",
-  "dd20b2bcee55a644": "Esta acción no está disponible en este momento.",
-  "ef55448144914e38": "Opciones de acciones de Git",
-  "ab9799dcc5b8984b": "Publicar repositorio...",
   "5a73088ccb8d2596": ["vs. ", ["ref"]],
   "46a1f59b084a6fbe": "Iniciando",
   "9d5919ee08628e3e": "En ejecución",
@@ -13640,6 +13743,12 @@
   "bb7f9afc193947ad": [["ref"], " ya está sincronizada."],
   "1ebe9d34143edb6f": "Abortar",
   "a18ad88dc339fecb": "Hacer checkout de la rama de funcionalidad y continuar",
+  "9ca614fdc51fd59d": "Esta conexión no puede cambiar el control de versiones.",
+  "dd20b2bcee55a644": "Esta acción no está disponible en este momento.",
+  "ef55448144914e38": "Opciones de acciones de Git",
+  "ab9799dcc5b8984b": "Publicar repositorio...",
+  "a5dfa0d399b56a1b": "Falló el pull",
+  "b9fa6a610a905851": "Falló la acción",
   "ffabe82493bb2edc": "La selección es demasiado larga para citarla",
   "9e1e62e0dcb6c4a6": "Citar la selección en el cuadro de mensaje",
   "3f14c9a413fb5094": "Acortar selección",
@@ -13656,16 +13765,6 @@
       {
         "one": [["count"], " mensaje en cola"],
         "other": [["count"], " mensajes en cola"]
-      }
-    ]
-  ],
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en cola"],
-        "other": [["count"], " en cola"]
       }
     ]
   ],
@@ -14705,8 +14804,8 @@
       "count",
       "plural",
       {
-        "one": [["formatted"], " cookie"],
-        "other": [["formatted"], " cookies"]
+        "one": [["speaker"], " · ", ["count"], " carácter"],
+        "other": [["speaker"], " · ", ["count"], " caracteres"]
       }
     ]
   ],
@@ -15194,8 +15293,17 @@
   "b4d3e3d43fd03323": "Disco",
   "b1f5101e4ce5006d": "Donde T3 Code guarda sus datos y worktrees",
   "6db1a671fe0d556c": "Carga del equipo",
-  "e1aa7836151aae97": ["Repositorio ", ["name"]],
+  "dc702d4d869058ac": ["No se pudo añadir ", ["name"]],
+  "649cf2b56d20bc6c": "Los repositorios aparecen aquí cuando este hilo los modifica.",
+  "712008dc3d24f18f": "Este hilo aún no tiene worktrees de repositorio.",
+  "97979066245a093e": ["Mostrar ", ["count"], " más"],
+  "b4f7b1026cc9d789": "Cargando repositorios...",
+  "ed7bbaea3eff4e10": "No hay otros repositorios",
+  "04abeda4a56d909d": "Otros repositorios...",
+  "320889a026aa8c2a": ["Añadiendo un worktree de ", ["name"], "..."],
   "7972b771c0723991": "No es un repositorio Git",
+  "e1aa7836151aae97": ["Repositorio ", ["name"]],
+  "a8820c942835b549": "Quitar de este hilo",
   "e92a5ec017519378": [
     "Este entorno se ejecuta en este equipo, así que localhost:",
     ["port"],
