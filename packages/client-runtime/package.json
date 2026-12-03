@@ -123,6 +123,10 @@
       "types": "./src/handoffRequest.ts",
       "default": "./src/handoffRequest.ts"
     },
+    "./environments-map": {
+      "types": "./src/environmentsMap.ts",
+      "default": "./src/environmentsMap.ts"
+    },
     "./link-batch": {
       "types": "./src/linkBatch.ts",
       "default": "./src/linkBatch.ts"

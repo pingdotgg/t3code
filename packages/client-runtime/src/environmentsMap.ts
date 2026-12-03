@@ -1,9 +1,6 @@
-import type {
-  ConnectionRouteKind,
-  EnvironmentConnectionPhase,
-} from "@t3tools/client-runtime/connection";
-import { linkBackOffer } from "@t3tools/client-runtime/link-batch";
-import { peerLinkHealth, type PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import type { ConnectionRouteKind, EnvironmentConnectionPhase } from "./connection/index.ts";
+import { linkBackOffer } from "./linkBatch.ts";
+import { peerLinkHealth, type PeerLinkHealth } from "./state/peerLinks.ts";
 import {
   AuthMcpClientAccess,
   type EnvironmentId,
@@ -465,7 +462,7 @@ export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): F
   // Keyed by the exact set of (host, access) links in, so every member is drawn by the same lines.
   const groups = new Map<string, Array<{ id: string; links: FleetLinkEdge[] }>>();
   for (const [id, unsorted] of incoming) {
-    const into = unsorted.toSorted((a, b) => order.get(a.from)! - order.get(b.from)!);
+    const into = unsorted.slice().sort((a, b) => order.get(a.from)! - order.get(b.from)!);
     const key = `stack:${into.map((link) => `${link.from}:${link.link.access}`).join("|")}`;
     const group = groups.get(key);
     if (group === undefined) groups.set(key, [{ id, links: into }]);
@@ -492,7 +489,7 @@ export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): F
   const stacks: FleetStack[] = [];
   for (const [id, unsorted] of groups) {
     if (unsorted.length < FLEET_STACK_MIN) continue;
-    const members = unsorted.toSorted((left, right) => byLabel(left.id, right.id));
+    const members = unsorted.slice().sort((left, right) => byLabel(left.id, right.id));
     stacks.push(
       make(
         id,
@@ -528,7 +525,8 @@ export function fleetStacks(graph: FleetGraph, expanded: ReadonlySet<string>): F
     const memberIds = hosts
       .filter((host) => !linked.has(host.id) && foldGroup(host) === group)
       .map((host) => host.id)
-      .toSorted(byLabel);
+      .slice()
+      .sort(byLabel);
     if (memberIds.length < FLEET_FOLD_MIN) continue;
     stacks.push(
       make(`fold:${group}`, "environments", memberIds, {
@@ -1136,7 +1134,9 @@ function layoutFleetGraphAt(
   }
   for (const [targetId, unsorted] of incomingOf) {
     // Top to bottom in the order of the hosts, so the upper line is the upper host's.
-    const incoming = unsorted.toSorted((left, right) => indexOf(left.from) - indexOf(right.from));
+    const incoming = unsorted
+      .slice()
+      .sort((left, right) => indexOf(left.from) - indexOf(right.from));
     items.push({
       kind: "target",
       targetId,
@@ -1152,7 +1152,8 @@ function layoutFleetGraphAt(
   const bandOf = new Map<string, BayItem[]>();
   for (const item of items
     .filter((entry) => entry.entries.length === 1)
-    .toSorted(
+    .slice()
+    .sort(
       (left, right) =>
         Number(right.kind === "stack") - Number(left.kind === "stack") ||
         accessRank(left.access) - accessRank(right.access) ||
@@ -1165,7 +1166,8 @@ function layoutFleetGraphAt(
     item.entries.reduce((sum, entry) => sum + indexOf(entry.from), 0) / item.entries.length;
   for (const item of items
     .filter((entry) => entry.entries.length > 1)
-    .toSorted((left, right) => meanSource(left) - meanSource(right) || byName(left, right))) {
+    .slice()
+    .sort((left, right) => meanSource(left) - meanSource(right) || byName(left, right))) {
     pushTo(bandOf, item.entries[Math.floor((item.entries.length - 1) / 2)]!.from, item);
   }
 
@@ -1205,7 +1207,8 @@ function layoutFleetGraphAt(
         hostIndex.has(link.to) &&
         fleetDrawnLinkId(pairs, link.id) === link.id,
     )
-    .toSorted((left, right) => reach(left) - reach(right) || (left.id < right.id ? -1 : 1));
+    .slice()
+    .sort((left, right) => reach(left) - reach(right) || (left.id < right.id ? -1 : 1));
   const betweenLanes: FleetLinkEdge[][] = [];
   const betweenLane = new Map<string, number>();
   for (const link of between) {
@@ -1481,8 +1484,10 @@ function layoutFleetGraphAt(
     inner.branches.filter((at) => passes(outer, at)).length + Number(passes(inner, outer.from));
   const taken: FleetLane[][] = [];
   for (const lane of lanes
-    .toSorted((left, right) => (left.id < right.id ? -1 : 1))
-    .toSorted(
+    .slice()
+    .sort((left, right) => (left.id < right.id ? -1 : 1))
+    .slice()
+    .sort(
       (left, right) => crossings(left, right) - crossings(right, left) || span(left) - span(right),
     )) {
     const top = Math.min(lane.from, lane.to) - LANE_CLEARANCE;
@@ -1806,7 +1811,8 @@ export function fleetSearch(graph: FleetGraph, query: string): string[] {
   if (needle === "") return [];
   return graph.nodes
     .filter((node) => node.kind !== "client" && node.label.toLocaleLowerCase().includes(needle))
-    .toSorted((left, right) => labelOrder.compare(left.label, right.label))
+    .slice()
+    .sort((left, right) => labelOrder.compare(left.label, right.label))
     .map((node) => node.id);
 }
 

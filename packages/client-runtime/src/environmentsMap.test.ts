@@ -37,7 +37,7 @@ import {
   type FleetEnvironmentInput,
   type FleetLayout,
   type FleetRect,
-} from "./environmentsMap.logic";
+} from "./environmentsMap.ts";
 
 const now = DateTime.makeUnsafe("2026-11-19T12:00:00.000Z");
 const id = (value: string) => EnvironmentId.make(value);

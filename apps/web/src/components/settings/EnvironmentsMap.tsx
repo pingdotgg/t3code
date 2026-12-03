@@ -121,7 +121,7 @@ import {
   worseLinkHealth,
   zoomFleetView,
   nextFleetNode,
-} from "./environmentsMap.logic";
+} from "@t3tools/client-runtime/environments-map";
 import {
   AccessMeter,
   accessLevel,
