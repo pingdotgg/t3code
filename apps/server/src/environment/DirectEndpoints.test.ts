@@ -120,6 +120,32 @@ describe("resolveBoundEndpoints", () => {
     ]);
   });
 
+  it("lists the MagicDNS name over http only when it listens on the tailnet", () => {
+    const magicDnsName = "bb-1.tail1234.ts.net";
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName,
+      }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://bb-1.tail1234.ts.net:3773/" },
+    ]);
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "192.168.1.10",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName,
+      }),
+    ).toEqual([{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }]);
+  });
+
   it("skips container and VM networks, which only this machine reaches", () => {
     const interfaces = {
       ...INTERFACES,
