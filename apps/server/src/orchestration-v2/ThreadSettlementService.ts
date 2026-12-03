@@ -287,6 +287,26 @@ export function resolveAutoSettlementAt(input: {
     : null;
 }
 
+/**
+ * A Bot's worker settles once its work is done and nothing on it waits: no pull request still open,
+ * no failure for the Bot to look at, and no snooze. The Bot is not asked. A pull request the thread
+ * only names (by its branch) is read first: "lookup" asks for that, then decide again with it.
+ */
+export function botWorkerSettlement(
+  thread: ProjectionStore.ProjectionSettlementCandidate,
+  pullRequest: SettlementPullRequest | null,
+  nowMs: number,
+): "settle" | "keep" | "lookup" {
+  if (thread.status === "failed" || isSnoozed(thread, nowMs)) return "keep";
+  if (thread.latestRunCompletedAt === null) return "keep";
+  const links = settlementPullRequestLinks(thread.pullRequests ?? []);
+  if (links.some((link) => link.snapshot === null || link.snapshot.state === "open")) return "keep";
+  if (links.length > 0) return "settle";
+  if (thread.linkedPullRequest == null && thread.branchPullRequest == null) return "settle";
+  if (pullRequest === null) return "lookup";
+  return pullRequest.state === "open" ? "keep" : "settle";
+}
+
 export class ThreadSettlementServiceV2 extends Context.Service<
   ThreadSettlementServiceV2,
   {
@@ -384,16 +404,48 @@ export const make = Effect.gen(function* () {
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }
+    // A Bot's workers settle whatever the settings, like delegated tasks; the Bot never does it.
+    const leaderIsBot = new Map<ThreadId, boolean>();
+    const botWorkerIds = new Set<ThreadId>();
+    for (const thread of threads) {
+      const leaderId = thread.groupedUnderThreadId;
+      if (leaderId == null || leaderId === thread.id || thread.botConfig != null) continue;
+      let isBot = leaderIsBot.get(leaderId);
+      if (isBot === undefined) {
+        const leader = yield* projections
+          .getThreadShell(leaderId)
+          .pipe(Effect.orElseSucceed(() => null));
+        isBot = leader?.botConfig != null && leader.archivedAt === null;
+        leaderIsBot.set(leaderId, isBot);
+      }
+      if (isBot) botWorkerIds.add(thread.id);
+    }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
-        (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
+        (automaticSettlementEnabled ||
+          isDelegatedAppThread(thread) ||
+          botWorkerIds.has(thread.id)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
 
     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
+        if (botWorkerIds.has(thread.id)) {
+          const decision = botWorkerSettlement(thread, pullRequest, nowMs);
+          if (decision === "lookup") return thread;
+          if (decision === "keep") return null;
+          if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+          const uuid = yield* random.uuidV4();
+          yield* orchestrator.dispatch({
+            type: "thread.auto-settle",
+            commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
+            threadId: thread.id,
+            snapshotAt: thread.updatedAt,
+          });
+          return null;
+        }
         if (isDelegatedAppThread(thread)) {
           if (isSnoozed(thread, nowMs)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
@@ -449,10 +501,41 @@ export const make = Effect.gen(function* () {
         ),
     );
 
+    // A worker often names a pull request a sibling worker links; read its state from that link.
+    const linkedPullRequestStates = new Map<string, SettlementPullRequest>();
+    if (
+      candidates.some(
+        (thread) =>
+          botWorkerIds.has(thread.id) && botWorkerSettlement(thread, null, nowMs) === "lookup",
+      )
+    ) {
+      for (const linked of yield* projections.getThreadsWithPullRequests(undefined, {
+        includeArchived: true,
+      })) {
+        for (const link of visibleThreadPullRequests(linked.pullRequests ?? [])) {
+          if (link.snapshot === null) continue;
+          linkedPullRequestStates.set(threadPullRequestKeyOf(link), {
+            state: link.snapshot.state,
+            closedAt: link.snapshot.closedAt ?? null,
+            mergedAt: link.snapshot.mergedAt ?? null,
+          });
+        }
+      }
+    }
     const deferred = new Set<ThreadId>();
     const lookupCandidates = (yield* Effect.forEach(
       candidates,
       (thread) => {
+        if (botWorkerIds.has(thread.id)) {
+          const reference = thread.linkedPullRequest ?? thread.branchPullRequest;
+          const linked =
+            reference == null
+              ? undefined
+              : linkedPullRequestStates.get(
+                  threadPullRequestKeyOf(legacyThreadPullRequestKey(reference)),
+                );
+          return settleThread(thread, linked ?? null);
+        }
         if (isDelegatedAppThread(thread)) return settleThread(thread, null);
         const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
         // Skip no-op decisions; actual settlement still reads fresh settings before dispatch.
@@ -559,6 +642,12 @@ export const make = Effect.gen(function* () {
       const currentSettings = yield* settingsService.getSettings;
       const decisionNow = yield* DateTime.now;
       return group.some((thread) => {
+        if (botWorkerIds.has(thread.id)) {
+          return (
+            botWorkerSettlement(thread, pullRequest, DateTime.toEpochMillis(decisionNow)) ===
+            "settle"
+          );
+        }
         const { settings } = resolveProjectSettings(currentSettings, thread.projectId);
         return (
           resolveAutoSettlementAt({

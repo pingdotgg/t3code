@@ -218,6 +218,46 @@ describe("isAutoSettlementCandidate", () => {
   });
 });
 
+describe("botWorkerSettlement", () => {
+  it("settles a finished worker unless its pull request is open or unread, or it failed", () => {
+    const done = { latestRunCompletedAt: at(-DAY_MS) };
+    const merged = {
+      ...persistedLink("open", at(-2 * DAY_MS)),
+      snapshot: {
+        ...persistedLink("open", at(-2 * DAY_MS)).snapshot!,
+        state: "merged" as const,
+        mergedAt: DateTime.formatIso(at(-DAY_MS)),
+      },
+    };
+    const reference = {
+      projectId: ProjectId.make("project-1"),
+      repository: "owner/repository",
+      number: 42,
+      url: "https://example.test/owner/repository/pull/42",
+    };
+    const decide = (
+      overrides: Partial<SettlementShell>,
+      pullRequest: ThreadSettlementService.SettlementPullRequest | null = null,
+    ) =>
+      ThreadSettlementService.botWorkerSettlement(
+        shell({ ...done, ...overrides }),
+        pullRequest,
+        NOW_MS,
+      );
+    expect(decide({})).toBe("settle");
+    expect(decide({ pullRequests: [merged] })).toBe("settle");
+    expect(decide({ pullRequests: [persistedLink("open", at(-DAY_MS))] })).toBe("keep");
+    expect(decide({ pullRequests: [persistedLink(null, at(-DAY_MS))] })).toBe("keep");
+    expect(decide({ branchPullRequest: reference })).toBe("lookup");
+    expect(decide({ branchPullRequest: reference }, { state: "open" })).toBe("keep");
+    expect(decide({ branchPullRequest: reference }, { state: "merged", mergedAt: NOW })).toBe(
+      "settle",
+    );
+    expect(decide({ status: "failed" })).toBe("keep");
+    expect(decide({ latestRunCompletedAt: null })).toBe("keep");
+  });
+});
+
 describe("resolveAutoSettlementAt", () => {
   it("keeps threads with a PR from inactivity settlement only when asked", () => {
     const input = {
