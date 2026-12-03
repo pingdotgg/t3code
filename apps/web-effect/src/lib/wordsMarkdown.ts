@@ -1108,7 +1108,10 @@ interface RenderHandlers {
   readonly onImages: ((requests: ReadonlyArray<ImageRequest>) => void) | null;
 }
 
-/** Renders the markdown into `node`; the highlighted code blocks follow. */
+/**
+ * Renders the markdown into `node` now, as it's called; the returned Effect highlights the code
+ * blocks whose colours weren't cached.
+ */
 function renderMarkdown(
   node: HTMLElement,
   input: MarkdownInput,
@@ -1116,7 +1119,7 @@ function renderMarkdown(
   handlers: RenderHandlers,
 ): Effect.Effect<void> {
   const resolve = messagesFor(input.locale);
-  const codeBlocks = Effect.sync(() => {
+  const blocks = (() => {
     // Parsed inert first, so a host path in an image never loads from the app's origin.
     const template = document.createElement("template");
     template.innerHTML = renderWordsHtml(input.markdown);
@@ -1149,16 +1152,12 @@ function renderMarkdown(
       }
     }
     return blocks;
-  });
-  return codeBlocks.pipe(
-    Effect.flatMap((blocks) =>
-      Effect.forEach(
-        blocks,
-        ({ pre, code }) =>
-          highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
-        { concurrency: "unbounded", discard: true },
-      ),
-    ),
+  })();
+  return Effect.forEach(
+    blocks,
+    ({ pre, code }) =>
+      highlightCodeElement(pre, code, input.theme, isStale, resolve, handlers.onRun),
+    { concurrency: "unbounded", discard: true },
   );
 }
 
@@ -1282,20 +1281,72 @@ const DrawChatMarkdown = Mount.makeStream(
       images: Schema.NullOr(ImageUrls),
     },
   },
-  (node: HTMLDivElement, initial, changes) =>
-    Stream.callback<DrawEvent>((queue) => {
-      let generation = 0;
-      let drawn: MarkdownInput | null = null;
-      let drawnActions: boolean | null = null;
-      let drawnResolves = false;
-      let actions = initial.actions;
-      const requested = new Set<string>();
-      const offer = (event: DrawEvent) => Queue.offerUnsafe(queue, event);
-      const onImages = (requests: ReadonlyArray<ImageRequest>) => {
-        const fresh = requests.filter((request) => !requested.has(request.path));
-        for (const request of fresh) requested.add(request.path);
-        if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
-      };
+  (node: HTMLDivElement, initial, changes) => {
+    let generation = 0;
+    let drawn: MarkdownInput | null = null;
+    let drawnActions: boolean | null = null;
+    let drawnResolves = false;
+    let actions = initial.actions;
+    const requested = new Set<string>();
+    // Events from the first draw wait for the stream, which starts after it.
+    const early: Array<DrawEvent> = [];
+    let send: ((event: DrawEvent) => void) | null = null;
+    const offer = (event: DrawEvent) => {
+      if (send === null) early.push(event);
+      else send(event);
+    };
+    const onImages = (requests: ReadonlyArray<ImageRequest>) => {
+      const fresh = requests.filter((request) => !requested.has(request.path));
+      for (const request of fresh) requested.add(request.path);
+      if (fresh.length > 0) offer({ _tag: "images", requests: fresh });
+    };
+    let latest = initial;
+    // Draws into the node as it's called, and returns the rest: highlighting and copy state.
+    const draw = (next: typeof initial | null): (() => Effect.Effect<void>) => {
+      if (typeof window === "undefined") return () => Effect.void;
+      const input = next ?? latest;
+      latest = input;
+      if (next === null) drawn = null;
+      actions = input.actions;
+      const resolve = messagesFor(input.locale);
+      const showCopied = Effect.sync(() => {
+        for (const button of node.querySelectorAll("[data-table-copy]")) {
+          showTableCopied(button, resolve, button.id === input.copiedTable);
+        }
+        if (input.images !== null) onImages(applyImages(node, input.images, resolve));
+      });
+      if (
+        drawn !== null &&
+        sameInput(drawn, input) &&
+        drawnActions === input.actions &&
+        drawnResolves === (input.images !== null)
+      ) {
+        return () => showCopied;
+      }
+      drawn = input;
+      drawnActions = input.actions;
+      drawnResolves = input.images !== null;
+      const current = ++generation;
+      const highlight = renderMarkdown(
+        node,
+        input,
+        () => generation !== current || !node.isConnected,
+        {
+          onTableCopy: (copy) => offer({ _tag: "table", copy }),
+          onRun: input.actions ? (command) => offer({ _tag: "run", command }) : null,
+          chips: input.actions ? "link" : "menu",
+          images: input.images,
+          onImages,
+        },
+      );
+      return () => highlight.pipe(Effect.andThen(showCopied));
+    };
+    // Drawn as the mount starts, in the commit that inserts the row and before the browser paints,
+    // so a row never shows its raw text at one height and then its markdown at another.
+    const highlighted = draw(initial);
+    return Stream.callback<DrawEvent>((queue) => {
+      send = (event) => Queue.offerUnsafe(queue, event);
+      for (const event of early.splice(0)) send(event);
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, (gallery) => offer({ _tag: "gallery", gallery }));
         listenForMarkdownCopy(node);
@@ -1347,41 +1398,17 @@ const DrawChatMarkdown = Mount.makeStream(
           offer({ _tag: "chip", target, gesture: "menu", ...pointOf(event) });
         });
       }
-      let latest = initial;
-      return Stream.runForEach(withCodeRedraws(node, changes), (next) => {
-        if (typeof window === "undefined") return Effect.void;
-        const input = next ?? latest;
-        latest = input;
-        if (next === null) drawn = null;
-        actions = input.actions;
-        const resolve = messagesFor(input.locale);
-        const showCopied = Effect.sync(() => {
-          for (const button of node.querySelectorAll("[data-table-copy]")) {
-            showTableCopied(button, resolve, button.id === input.copiedTable);
-          }
-          if (input.images !== null) onImages(applyImages(node, input.images, resolve));
-        });
-        if (
-          drawn !== null &&
-          sameInput(drawn, input) &&
-          drawnActions === input.actions &&
-          drawnResolves === (input.images !== null)
-        ) {
-          return showCopied;
-        }
-        drawn = input;
-        drawnActions = input.actions;
-        drawnResolves = input.images !== null;
-        const current = ++generation;
-        return renderMarkdown(node, input, () => generation !== current || !node.isConnected, {
-          onTableCopy: (copy) => offer({ _tag: "table", copy }),
-          onRun: input.actions ? (command) => offer({ _tag: "run", command }) : null,
-          chips: input.actions ? "link" : "menu",
-          images: input.images,
-          onImages,
-        }).pipe(Effect.andThen(showCopied));
-      }).pipe(Effect.forkScoped, Effect.asVoid);
-    }),
+      return highlighted().pipe(
+        Effect.forkScoped,
+        Effect.andThen(
+          Stream.runForEach(withCodeRedraws(node, changes), (next) => draw(next)()).pipe(
+            Effect.forkScoped,
+          ),
+        ),
+        Effect.asVoid,
+      );
+    });
+  },
 );
 
 const TableFormat = Schema.Literals(["markdown", "csv", "html"]);
