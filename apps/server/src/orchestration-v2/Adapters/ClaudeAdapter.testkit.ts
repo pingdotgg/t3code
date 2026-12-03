@@ -1906,6 +1906,10 @@ async function recordClaudeMissingConversationQuery(
       ? {
           tools: input.tools ?? { type: "preset", preset: "claude_code" },
           permissionMode: input.permissionMode ?? "default",
+          ...(input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools }),
+          ...(input.disallowedTools === undefined
+            ? {}
+            : { disallowedTools: input.disallowedTools }),
           ...(input.allowDangerouslySkipPermissions === true
             ? { allowDangerouslySkipPermissions: true }
             : {}),
