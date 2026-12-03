@@ -2234,6 +2234,54 @@ describe("pullCurrentBranch", () => {
       });
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("refreshes a checked-out branch with trailing Unicode whitespace", () =>
+    Effect.gen(function* () {
+      const { cwd, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const unicodeBranch = "feature\u00A0";
+      yield* git(cwd, ["branch", "feature", originalHead]);
+      yield* git(cwd, ["switch", "-c", unicodeBranch, originalHead]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const movedByName = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        branch: unicodeBranch,
+        targetCommit: remoteHead,
+      });
+      assert.deepStrictEqual(movedByName, {
+        headCommit: remoteHead,
+        moved: true,
+        onTarget: true,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", `refs/heads/${unicodeBranch}`]), remoteHead);
+
+      const alreadyOnTarget = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        branch: unicodeBranch,
+        targetCommit: remoteHead,
+      });
+      assert.deepStrictEqual(alreadyOnTarget, {
+        headCommit: remoteHead,
+        moved: false,
+        onTarget: true,
+      });
+
+      yield* git(cwd, ["reset", "--hard", originalHead]);
+      const movedWithoutBranch = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        targetCommit: remoteHead,
+      });
+      assert.deepStrictEqual(movedWithoutBranch, {
+        headCommit: remoteHead,
+        moved: true,
+        onTarget: true,
+      });
+      assert.equal(yield* git(cwd, ["rev-parse", `refs/heads/${unicodeBranch}`]), remoteHead);
+      assert.equal(yield* git(cwd, ["rev-parse", "refs/heads/feature"]), originalHead);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 it.effect.each(["a T3 branch creation", "an external worktree addition"] as const)(
