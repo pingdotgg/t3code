@@ -1,35 +1,44 @@
 # mTalk
 
-A personal, local-first, zero-telemetry fork of the open-source MIT coding-agent control plane ([upstream T3 Code](https://github.com/pingdotgg/t3code)), rebranded as **mTalk**.
+A personal, local-first, zero-telemetry fork of [T3 Code](https://github.com/pingdotgg/t3code).
 
-## Upstream Reference
+- **Fork:** `https://github.com/markwai/mTalk` (`origin`)
+- **Upstream:** `https://github.com/pingdotgg/t3code` (`upstream`)
 
-- **Official upstream repo:** `https://github.com/pingdotgg/t3code` (git remote: `upstream`)
-- **Personal fork:** `https://github.com/markwai/t3code` (git remote: `origin`)
-- **Check upstream changes:** `git fetch upstream && git log --oneline main..upstream/main`
+## Goals
 
-## What's different in mTalk
+1. **Private & local-first:** Zero analytics/telemetry, no Clerk auth, no T3 Connect cloud relay, and no auto-updaters. Remote access runs directly over LAN, Tailscale HTTPS, or SSH.
+2. **Clean identity & side-by-side isolation:** Scrubbed of T3 branding (`mTalk`, `com.markwai.mtalk`, `mtalk://`, CLI `mtalk`, port `4773`, state dir `~/.mtalk`) so it runs alongside `~/.t3` without touching it, while preserving peer-link wire compatibility and selective migration of live T3 threads.
+3. **Fleet-ready & self-deployable:** Repeatable 1-command installs across your Mac fleet and self-signed iOS devices (`update:mac`, `update:ios`), with cross-Mac workflows (fleet search, repo catalog, clone-on-demand) owned locally.
+4. **CLI-first, remotely maintainable providers:** Prefer globally installed CLIs on `PATH` (e.g. `agy`, Codex, Claude) over opaque app-managed runtimes, paired with reusable inline terminals across the UI.
+5. **Low-friction upstream syncing:** Track `upstream/main` cleanly by keeping mTalk additions isolated in fork-only `*/mtalk/` directories and guarded by `check:mtalk` + `sync:upstream`.
+6. **Public-repo hygiene:** Never commit personal machine names, private paths, or account/project IDs.
 
-- **Zero telemetry or analytics:** Product analytics (`ingest.t3.codes`), Axiom/OTLP relay traces, mobile crash reporting (`expo-observe`), and Vite+ remote task cache are completely stripped.
-- **No cloud relay or Clerk:** All Clerk auth packages (`@clerk/*`), T3 Connect cloud relay (`infra/relay`), and cloud onboarding flows are removed. Remote access runs directly over **LAN**, **Tailscale HTTPS**, or **SSH**.
-- **No auto-updater:** Desktop (`electron-updater`), server self-update, npm release checks, and Expo OTA updates are permanently disabled so your personal build is never overwritten.
-- **Isolated side-by-side install:** Uses `mTalk` branding, bundle ID `com.markwai.mtalk`, URL scheme `mtalk://`, CLI command `mtalk`, default port `4773`, and isolated state directory `~/.mtalk`.
+## Fork Invariants
 
-## Development & Building
+Enforced automatically by `vp run check:mtalk`:
+
+- **No telemetry:** No PostHog (`ingest.t3.codes`, `phc_*`), Axiom/OTLP (`api.axiom.co`), `expo-observe`, or Vite+ remote task cache. _(Local host CPU/RAM metrics in `resourceTelemetry/` stay local-only.)_
+- **No cloud auth/relay:** No `@clerk/*`, `infra/relay`, `relay.t3.codes`, or `apps/marketing`.
+- **No auto-updaters:** No `electron-updater`, `expo-updates`, or server self-update checks.
+- **Isolated identity & wire compat:** `mTalk` / `com.markwai.mtalk` / `mtalk://` / port `4773` / `~/.mtalk`, while keeping `t3code-peer-link` wire IDs intact.
+
+## Project Docs & Workstreams
+
+Design docs, trade-off analyses, and decisions for mTalk workstreams live in [docs/mtalk/README.md](docs/mtalk/README.md) (`docs/mtalk/<workstream>/`), kept separate from upstream docs (`docs/internals/`, `docs/operations/`, `docs/user/`) to avoid merge conflicts.
+
+## Common Commands
 
 ```sh
-vp i
-
-# Local server + web UI
-vp run dev
-
-# macOS Desktop DMG (Apple Silicon)
-vp run dist:desktop:dmg:arm64
-
-# Typecheck
-vp run typecheck
+vp i                      # Install dependencies
+vp run dev                # Run local server + web UI
+vp run update:mac         # Build & install /Applications/mTalk.app
+vp run update:ios         # Build, sign & install on paired iPhone
+vp run migrate:t3         # Read-only sync of live unsettled threads from ~/.t3
+vp run check:mtalk        # Verify all fork invariants
+vp run sync:upstream      # Merge upstream/main + run strip & invariant checks
 ```
 
 ## License
 
-MIT License (an unofficial personal fork derived from the MIT-licensed source code of T3 Code, with all T3 trademarks, logos, and cloud services removed).
+MIT License (unofficial personal fork derived from the MIT-licensed source code of T3 Code, with T3 trademarks, logos, and cloud services removed).
