@@ -24,6 +24,7 @@ import {
   canMarkLatestRunUnread,
   isThreadTriageAction,
   threadActionRequiresOperate,
+  withoutHiddenThreadActions,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
 import { titleRegenerationToast } from "../components/threadTitleRegenerationToast";
@@ -57,6 +58,7 @@ import { useCopyToClipboard } from "./useCopyToClipboard";
 import { useNewThreadHandler } from "./useHandleNewThread";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
+import { useUiSurfaces } from "../uiSurfaces";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -77,6 +79,7 @@ export function useThreadActionMenu(input: {
   readonly canShareWithGuest: boolean;
 }) {
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest } = input;
+  const ui = useUiSurfaces(threadRef?.environmentId);
   const router = useRouter();
   const projects = useProjects();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -137,7 +140,7 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
-    const items = buildThreadActionMenuItems({
+    const allItems = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
@@ -163,6 +166,7 @@ export function useThreadActionMenu(input: {
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
       canTurnIntoProject: canTurnThreadIntoProject(threadRef),
     });
+    const items = withoutHiddenThreadActions(allItems, ui.visible);
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;

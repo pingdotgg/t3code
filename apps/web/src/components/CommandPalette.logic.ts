@@ -33,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/filesystem";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
+import type { UiSurface } from "@t3tools/contracts";
 import { type ReactNode } from "react";
 import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
@@ -216,6 +217,8 @@ export interface CommandPaletteThreadContentMatch {
 export interface CommandPaletteItem {
   readonly kind: "action" | "submenu";
   readonly value: string;
+  /** Hidden when the managed policy hides this surface. Untagged rows always show. */
+  readonly surface?: UiSurface;
   readonly searchTerms: ReadonlyArray<string>;
   readonly title: ReactNode;
   /** The title as plain text, for searching, when `title` is styled. */
@@ -974,4 +977,19 @@ export function newThreadNoProjectIndex(
   }
   const pinnedCount = projects.filter((entry) => entry.pinned).length;
   return Math.min(pinnedCount + 1, projects.length);
+}
+
+/** Drops rows on hidden surfaces, and submenus left with nothing to show. */
+export function withoutHiddenSurfaces(
+  items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
+  visible: (surface: UiSurface) => boolean,
+): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
+  return items.flatMap((item): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> => {
+    if (item.surface !== undefined && !visible(item.surface)) return [];
+    if (item.kind === "action") return [item];
+    const groups = item.groups
+      .map((group) => ({ ...group, items: withoutHiddenSurfaces(group.items, visible) }))
+      .filter((group) => group.items.length > 0);
+    return groups.length === 0 ? [] : [{ ...item, groups }];
+  });
 }

@@ -7,8 +7,9 @@ A managed policy lets an administrator set defaults, lock settings, and restrict
 1. Author a JSON policy (see [Write a policy](#write-a-policy)). Do **not** include secrets—all local users can read the policy.
 2. Validate it: `t3 policy check policy.json`.
 3. Deploy via MDM/GPO or a file to [one supported location](#where-the-policy-goes).
-4. Restart T3 Code on the machine (policies load at startup only).
-5. Verify with `t3 policy show`.
+4. Policy `settings`, `clientSettings`, and `ui` changes reload live on running servers and broadcast to connected clients. Restart T3 Code when changing startup-only `limits` (such as `clients`, `connect`, `providers`, or `telemetry`) or OS-native MDM profiles.
+5. On unmanaged hosts with no OS policy installed, set `T3CODE_POLICY_URL` (`https://` required) and optional `T3CODE_POLICY_TOKEN` to poll a remote policy endpoint with ETag caching. An installed OS policy always takes precedence over `T3CODE_POLICY_URL`.
+6. Verify with `t3 policy show`.
 
 ## Write a policy
 
@@ -125,6 +126,27 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `mode`: `"auto"` or `"off"` (when updates are managed externally).
 - `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
+
+## Simplify the interface
+
+A top-level `ui` block hides parts of the web and desktop interface that your users do not need. It is not a restriction: agents, MCP tools, and scheduled tasks keep every capability, and a user can still ask an agent to do a hidden task. Use `limits` for anything that must be enforced.
+
+```json
+{
+  "ui": {
+    "hidden": ["git", "dev"],
+    "settingsSections": ["/settings/general", "/settings/appearance"]
+  }
+}
+```
+
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries. In the default `plana` shell, all five surfaces are hidden unless `ui.hidden` overrides the list (pass `[]` to show all).
+- `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
+- `shell`: `"plana"` (the default) shows Plana's property navigation; `"default"` shows the T3 Code thread sidebar.
+
+## Client settings
+
+A top-level `clientSettings` map sets defaults or locks browser/client preferences (such as `language`, `toolCallVisibility`, or `sidebarThreadSortOrder`) using the same `{ "value": ..., "locked": true | false }` shape as `settings`. Locked values override local user preferences while the policy is active; removing the policy restores the user's saved preferences.
 
 ## What a policy does not cover
 

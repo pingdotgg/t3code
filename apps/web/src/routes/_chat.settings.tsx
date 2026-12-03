@@ -1,5 +1,15 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
+import {
+  Navigate,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useRouter,
+} from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { globalUiPolicyAtom } from "../state/server";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
@@ -18,6 +28,7 @@ import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice"
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/SettingsScopeSentence";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
 import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
+import { useHasSecretProvidersEnvironment } from "../components/settings/useAvailableSettingsSearchItems";
 import {
   retainSettingsScope,
   validateSettingsRouteSearch,
@@ -27,6 +38,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
+  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -147,6 +159,23 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
+  const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
+  if (
+    allowedSections !== undefined &&
+    navPathname.startsWith("/settings") &&
+    !settingsSectionVisible(navPathname)
+  ) {
+    // An unknown page, or Secrets without providers, redirects away again and would loop.
+    const target =
+      allowedSections.find(
+        (section) =>
+          Object.hasOwn(SETTINGS_SECTION_LABELS, section) &&
+          (section !== "/settings/secrets" || hasSecretProvidersEnvironment),
+      ) ?? "/settings/general";
+    if (target !== navPathname) return <Navigate replace to={target} />;
+  }
 
   return (
     <AppRouteModal label={gt`Settings`}>

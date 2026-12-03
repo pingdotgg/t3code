@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -238,6 +239,7 @@ import {
   remoteProjectInputPlaceholder,
   reduceCommandPaletteSearchState,
   type SearchOverlayMode,
+  withoutHiddenSurfaces,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
 import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
@@ -1521,6 +1523,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:triage",
+      surface: "dev",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
       description: gt`An agent investigates a T3 Code problem and helps file an issue`,
@@ -1547,6 +1550,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "find-in-browser-page",
+      surface: "dev",
       title: gt`Find on page in browser`,
       searchTerms: ["find", "search", "browser", "preview", "page"],
       icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
@@ -1557,7 +1561,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (portForwardItem) actionItems.push(portForwardItem);
+  if (portForwardItem) actionItems.push({ ...portForwardItem, surface: "dev" });
 
   const promptLinkTarget = paletteRouteTarget
     ? paletteRouteTarget.kind === "server"
@@ -1589,6 +1593,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:copy-prompt-link",
+      surface: "dev",
       searchTerms: ["copy", "share", "prompt", "link"],
       title: gt`Copy prompt link`,
       icon: <LinkIcon className={ITEM_ICON_CLASS} />,
@@ -1600,6 +1605,7 @@ function OpenCommandPaletteDialog(props: {
         actionItems.push({
           kind: "action",
           value: "action:copy-prompt-link-with-context",
+          surface: "dev",
           searchTerms: ["copy", "share", "prompt", "link", "repository", "model"],
           title: gt`Copy prompt link with repo and model`,
           icon: <LinkIcon className={ITEM_ICON_CLASS} />,
@@ -1613,6 +1619,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:copy-thread-reference",
+      surface: "dev",
       searchTerms:
         activeThreadReferenceCopyTarget.kind === "pull-request"
           ? ["copy", "pull request", "link", "reference"]
@@ -1636,6 +1643,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:link-pull-request",
+      surface: "git",
       searchTerms: ["link", "pull request", "pr", "attach", "stack"],
       title: gt`Link pull request to thread`,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
@@ -1646,6 +1654,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:open-thread-pull-requests",
+      surface: "git",
       searchTerms: ["pull requests", "issues", "linked", "stack", "prs"],
       title: gt`Show linked items`,
       disabled:
@@ -1663,6 +1672,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:share-thread-with-guest",
+      surface: "dev",
       searchTerms: ["share", "guest", "invite", "link", "teammate"],
       title: gt`Share with guest`,
       icon: <UserPlusIcon className={ITEM_ICON_CLASS} />,
@@ -1677,6 +1687,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:restart-agent-session",
+      surface: "dev",
       searchTerms: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
       title: gt`Restart agent session`,
       icon: <RotateCcwIcon className={ITEM_ICON_CLASS} />,
@@ -1714,6 +1725,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:open-file-picker",
+    surface: "dev",
     searchTerms: ["go to file", "open file", "file picker", "find file", "quick open"],
     title: gt`Go to file`,
     icon: <FileSearchIcon className={ITEM_ICON_CLASS} />,
@@ -1727,6 +1739,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:search-project-contents",
+    surface: "dev",
     searchTerms: ["search project", "find in files", "grep", "content search", "text search"],
     title: gt`Search project contents`,
     icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
@@ -1741,6 +1754,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:new-project",
+      surface: "dev",
       searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
       title: gt`New project`,
       icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
@@ -1754,6 +1768,7 @@ function OpenCommandPaletteDialog(props: {
   const addProjectAction: CommandPaletteActionItem = {
     kind: "action",
     value: "action:add-project",
+    surface: "dev",
     searchTerms: [
       "add project",
       "folder",
@@ -1786,6 +1801,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:add-project:wsl-folder",
+      surface: "dev",
       searchTerms: ["add project", "open", "wsl", "linux", "folder", "directory"],
       title: gt`Open WSL folder`,
       description: wslAddProjectEnvironmentOption.label,
@@ -1800,12 +1816,13 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
 
-  actionItems.push(themeEditorItem);
+  actionItems.push({ ...themeEditorItem, surface: "dev" });
 
   if (environments.some((environment) => environment.serverConfig !== null)) {
     actionItems.push({
       kind: "action",
       value: "action:pull-requests",
+      surface: "git",
       searchTerms: [
         ...new Set(
           sourceControlClients.definitions.flatMap((definition) => {
@@ -1838,6 +1855,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:issues",
+      surface: "git",
       searchTerms: ["issues", "issue", "bugs", "tracker", "github", "triage"],
       title: gt`Open issues`,
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
@@ -1850,6 +1868,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:use-in-another-app",
+    surface: "dev",
     searchTerms: [
       "mcp",
       "connector",
@@ -1879,6 +1898,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:workflows",
+      surface: "dev",
       searchTerms: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
       title: gt`Open workflows`,
       icon: <WorkflowIcon className={ITEM_ICON_CLASS} />,
@@ -1891,6 +1911,7 @@ function OpenCommandPaletteDialog(props: {
   actionItems.push({
     kind: "action",
     value: "action:usage",
+    surface: "dev",
     searchTerms: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
     title: gt`Open usage`,
     icon: <ChartNoAxesColumnIcon className={ITEM_ICON_CLASS} />,
@@ -1958,6 +1979,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "action:project-settings",
+      surface: "dev",
       searchTerms: [
         "project",
         "settings",
@@ -1983,7 +2005,13 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const uiSurfaces = usePrimaryUiSurfaces();
+  const visibleActionItems = withoutHiddenSurfaces(actionItems, uiSurfaces.visible);
+
+  const rootGroups = buildRootGroups(
+    { actionItems: visibleActionItems, recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2024,7 +2052,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(visibleActionItems, deferredQuery),
             },
           }
         : {}),

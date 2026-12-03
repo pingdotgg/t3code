@@ -14,6 +14,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { PlanaPropertiesPage } from "../plana/PlanaPropertiesPage";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import {
   readProject,
   useAllEnvironmentShellsBootstrapped,
@@ -25,10 +27,15 @@ import { useEnvironments } from "../state/environments";
 function ChatIndexRouteView() {
   const { authGateState } = Route.useRouteContext();
   const { environments, isReady } = useEnvironments();
+  const planaShell = usePrimaryUiSurfaces().shell === "plana";
 
   if (authGateState.status === "hosted-static") {
     if (!isReady) return null;
     if (environments.length === 0) return <HostedEmptyState />;
+  }
+
+  if (planaShell) {
+    return <PlanaPropertiesPage />;
   }
 
   return <IndexDraftLanding />;

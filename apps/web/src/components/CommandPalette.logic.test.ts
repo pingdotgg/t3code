@@ -1,6 +1,12 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  type UiSurface,
+} from "@t3tools/contracts";
 import type { Thread } from "../types";
 import { makeThreadFixture } from "../test-fixtures";
 import {
@@ -16,6 +22,9 @@ import {
   createCommandPaletteSearchState,
   reduceCommandPaletteSearchState,
   type CommandPaletteUiState,
+  withoutHiddenSurfaces,
+  type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
 } from "./CommandPalette.logic";
 
 describe("linked pull request thread navigation", () => {
@@ -1001,5 +1010,53 @@ describe("newThreadNoProjectIndex", () => {
   it("keeps a pinned or current scratch project in its own place", () => {
     expect(newThreadNoProjectIndex([entry(false, true, true), entry()])).toBe(0);
     expect(newThreadNoProjectIndex([entry(true), entry(true, false, true), entry()])).toBe(1);
+  });
+});
+
+describe("withoutHiddenSurfaces", () => {
+  const action = (value: string, surface?: UiSurface): CommandPaletteActionItem => ({
+    kind: "action",
+    value,
+    ...(surface ? { surface } : {}),
+    searchTerms: [],
+    title: value,
+    icon: null,
+    run: async () => {},
+  });
+  const visible = (surface: UiSurface) => surface !== "dev";
+
+  it("drops rows on hidden surfaces and keeps untagged rows", () => {
+    const items = withoutHiddenSurfaces(
+      [action("new-thread"), action("usage", "dev"), action("issues", "git")],
+      visible,
+    );
+    expect(items.map((item) => item.value)).toEqual(["new-thread", "issues"]);
+  });
+
+  it("filters inside submenus and drops submenus left empty", () => {
+    const submenu = (
+      value: string,
+      children: CommandPaletteActionItem[],
+    ): CommandPaletteSubmenuItem => ({
+      kind: "submenu",
+      value,
+      searchTerms: [],
+      title: value,
+      icon: null,
+      addonIcon: null,
+      groups: [{ value, label: value, items: children }],
+    });
+    const items = withoutHiddenSurfaces(
+      [
+        submenu("copy", [action("copy-thread"), action("copy-path", "dev")]),
+        submenu("dev-only", [action("copy-thread-id", "dev")]),
+      ],
+      visible,
+    );
+    expect(items.map((item) => item.value)).toEqual(["copy"]);
+    const [copy] = items;
+    expect(copy?.kind === "submenu" && copy.groups[0]?.items.map((item) => item.value)).toEqual([
+      "copy-thread",
+    ]);
   });
 });

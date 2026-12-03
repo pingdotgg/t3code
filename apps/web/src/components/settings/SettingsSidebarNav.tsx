@@ -9,6 +9,7 @@ import {
 } from "react";
 import {
   ArchiveIcon,
+  Building2Icon,
   FlaskConicalIcon,
   BotIcon,
   createLucideIcon,
@@ -66,6 +67,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -110,6 +112,7 @@ const SETTINGS_SECTION_ICONS: Readonly<
   "/settings/source-control": GitBranchIcon,
   "/settings/worktrees": FolderTreeIcon,
   "/settings/connections": ServerIcon,
+  "/settings/organization": Building2Icon,
   "/settings/access": ShieldCheckIcon,
   "/settings/secrets": KeyRoundIcon,
   "/settings/maintenance": WrenchIcon,
@@ -147,8 +150,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment())
+    .map((group) => ({
+      ...group,
+      paths: group.paths.filter(settingsSectionVisible),
+    }))
+    .filter((group) => group.paths.length > 0);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

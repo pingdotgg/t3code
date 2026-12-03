@@ -34,6 +34,7 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.88
   "@alchemy.run/docker": 2.0.0-beta.88
   "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/infisical": 2.0.0-beta.88
   "@alchemy.run/planetscale": 2.0.0-beta.88
   "@alchemy.run/test": 2.0.0-beta.88
   "@clerk/backend": 3.33.0
@@ -440,8 +441,9 @@ minimumReleaseAgeExclude:
   - gt-react@12.0.0-samsara.15
   - gt@3.0.0-samsara.16
   - "@alchemy.run/archil@2.0.0-beta.88"
-  - "@alchemy.run/docker@2.0.0-beta.88"
   - "@alchemy.run/node-utils@2.0.0-beta.88"
   - "@distilled.cloud/acme@1.0.0-rc.23"
   - "@distilled.cloud/archil@1.0.0-rc.23"
   - "@distilled.cloud/s3@1.0.0-rc.23"
+  - "@alchemy.run/infisical@2.0.0-beta.88"
+  - "@distilled.cloud/infisical@1.0.0-rc.23"

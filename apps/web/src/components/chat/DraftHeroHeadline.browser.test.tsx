@@ -41,6 +41,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 
 it("the new-thread project picker follows the manual sidebar project order", async () => {
   using _environment = installFakeEnvironment([], {
+    shell: "default",
     extraProjects: [
       { id: ProjectId.make("project-alpha"), title: "alpha" },
       { id: ProjectId.make("project-beta"), title: "beta" },

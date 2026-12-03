@@ -1,4 +1,4 @@
-import type { ContextMenuItem } from "@t3tools/contracts";
+import type { ContextMenuItem, UiSurface } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
@@ -374,4 +374,28 @@ export function buildThreadActionMenuItems(
             }
           : item,
       );
+}
+
+const THREAD_ACTION_SURFACES: Partial<Record<ThreadActionMenuId, UiSurface>> = {
+  "new-thread-on-branch": "git",
+  "move-workspace": "git",
+  "copy-branch": "git",
+  "turn-into-project": "dev",
+  "continue-elsewhere": "dev",
+  "copy-path": "dev",
+  "copy-thread-id": "dev",
+  "share-guest": "dev",
+};
+
+export function withoutHiddenThreadActions(
+  items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
+  visible: (surface: UiSurface) => boolean,
+): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  return items.flatMap((item): Array<ContextMenuItem<ThreadActionMenuId>> => {
+    const surface = THREAD_ACTION_SURFACES[item.id];
+    if (surface !== undefined && !visible(surface)) return [];
+    if (item.children === undefined) return [item];
+    const children = withoutHiddenThreadActions(item.children, visible);
+    return children.length === 0 ? [] : [{ ...item, children }];
+  });
 }

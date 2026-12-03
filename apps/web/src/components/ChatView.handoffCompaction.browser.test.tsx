@@ -83,6 +83,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
     providers: [CLAUDE_PROVIDER, CODEX_PROVIDER],
+    shell: "default",
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,

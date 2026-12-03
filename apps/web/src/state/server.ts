@@ -28,6 +28,7 @@ import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
 import { reuseProvidersIgnoringCheckedAt } from "./serverProviders.logic";
+import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 
 // Subscribe to every environment's themes; primary can change without reconnecting or updating the subscription.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
@@ -36,6 +37,7 @@ export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRunt
   usageLimitSources: true,
   hostPressure: true,
   usageLimitsCommand: true,
+  managedPolicyUpdates: true,
 });
 export const environmentUpdateStatesAtom = environmentAtomList(
   "web-environment-update-states",
@@ -124,24 +126,33 @@ export const primaryServerProvidersAtom = Atom.make(
 ).pipe(Atom.withLabel("web-primary-server-providers"));
 
 /** Without a primary, global shortcuts follow unscoped Settings. */
-export function createShortcutKeybindingsAtom(input: {
+interface GlobalConfigSources {
   readonly primaryEnvironmentIdAtom: Atom.Atom<EnvironmentId | null>;
   readonly primaryConfigAtom: Atom.Atom<ServerConfig | null>;
   readonly environmentsAtom: Atom.Atom<
     ReadonlyMap<EnvironmentId, Pick<EnvironmentPresentation, "connection" | "serverConfig">>
   >;
-}) {
-  // Selected before merging, so unrelated config updates keep the merged array.
-  const customAtom = Atom.make((get) => {
+}
+
+/** The config app-wide UI follows: the primary's, else the first connected environment's. */
+function createGlobalConfigAtom(input: GlobalConfigSources) {
+  return Atom.make((get) => {
     if (get(input.primaryEnvironmentIdAtom) !== null) {
       // A primary stays authoritative while its config loads.
-      return get(input.primaryConfigAtom)?.keybindings ?? null;
+      return get(input.primaryConfigAtom);
     }
     const environments = [...get(input.environmentsAtom).values()];
-    return environments.find(isConnectedWithConfig)?.serverConfig?.keybindings ?? null;
+    return environments.find(isConnectedWithConfig)?.serverConfig ?? null;
   });
+}
+
+export function createShortcutKeybindingsAtom(input: GlobalConfigSources) {
+  const sourceConfigAtom = createGlobalConfigAtom(input);
+  // Selected before merging, so unrelated config updates keep the merged array.
+  const customAtom = Atom.make((get) => get(sourceConfigAtom)?.keybindings ?? null);
+  const uiAtom = Atom.make((get) => get(sourceConfigAtom)?.managedPolicy?.ui);
   return Atom.make((get): ServerConfig["keybindings"] =>
-    mergeWithDefaultKeybindings(get(customAtom) ?? []),
+    withoutHiddenKeybindings(mergeWithDefaultKeybindings(get(customAtom) ?? []), get(uiAtom)),
   );
 }
 
@@ -168,11 +179,25 @@ const environmentConnectionsAtom = Atom.make((get) => {
   return environments;
 });
 
-export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom({
+const globalConfigSources: GlobalConfigSources = {
   primaryEnvironmentIdAtom,
   primaryConfigAtom: primaryServerConfigAtom,
   environmentsAtom: environmentConnectionsAtom,
-}).pipe(Atom.withLabel("web-primary-server-keybindings"));
+};
+
+export const primaryServerKeybindingsAtom = createShortcutKeybindingsAtom(globalConfigSources).pipe(
+  Atom.withLabel("web-primary-server-keybindings"),
+);
+
+const globalConfigAtom = createGlobalConfigAtom(globalConfigSources);
+
+export const globalManagedPolicyAtom = Atom.make(
+  (get) => get(globalConfigAtom)?.managedPolicy,
+).pipe(Atom.withLabel("web-global-managed-policy"));
+
+export const globalUiPolicyAtom = Atom.make((get) => get(globalManagedPolicyAtom)?.ui).pipe(
+  Atom.withLabel("web-global-ui-policy"),
+);
 
 const EMPTY_ENVIRONMENT_THEMES: ReadonlyArray<EnvironmentTheme> = [];
 

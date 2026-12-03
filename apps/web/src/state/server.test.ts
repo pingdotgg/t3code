@@ -1,5 +1,10 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { EnvironmentId, type KeybindingRule, type ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type KeybindingRule,
+  type ManagedPolicyUi,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -21,11 +26,16 @@ const B = EnvironmentId.make("b");
 const SWAPPED: KeybindingRule[] = [{ key: "mod+n", command: "chat.newLocal" }];
 const STALE: KeybindingRule[] = [{ key: "mod+n", command: "chat.newWithoutProject" }];
 
-function config(rules: readonly KeybindingRule[], relayTracingAllowed?: boolean) {
+function config(
+  rules: readonly KeybindingRule[],
+  relayTracingAllowed?: boolean,
+  ui?: ManagedPolicyUi,
+) {
   return {
     keybindings: compileResolvedKeybindingsConfig(rules),
     providers: [],
     observability: { relayTracingAllowed },
+    ...(ui ? { managedPolicy: { organization: "Example Corp", lockedSettings: [], ui } } : {}),
   } as unknown as ServerConfig;
 }
 
@@ -129,6 +139,31 @@ describe("createShortcutKeybindingsAtom", () => {
 
     harness.registry.set(harness.primaryEnvironmentIdAtom, null);
     expect(harness.cmdN()).toBe("chat.newLocal");
+  });
+
+  it("drops shortcuts for surfaces the managed policy hides", () => {
+    const terminalOnCmdN: KeybindingRule[] = [{ key: "mod+n", command: "terminal.toggle" }];
+    const harness = makeHarness({
+      primaryEnvironmentId: PRIMARY,
+      primaryConfig: config(terminalOnCmdN, undefined, { shell: "default" }),
+    });
+    expect(harness.cmdN()).toBe("terminal.toggle");
+
+    // Without a policy, Plana's default hidden surfaces drop dev shortcuts too.
+    harness.registry.set(harness.primaryConfigAtom, config(terminalOnCmdN));
+    expect(harness.cmdN()).toBe("chat.new");
+
+    harness.registry.set(
+      harness.primaryConfigAtom,
+      config(terminalOnCmdN, undefined, { hidden: ["dev"] }),
+    );
+    expect(harness.cmdN()).toBe("chat.new");
+
+    harness.registry.set(
+      harness.primaryConfigAtom,
+      config(terminalOnCmdN, undefined, { hidden: ["git"] }),
+    );
+    expect(harness.cmdN()).toBe("terminal.toggle");
   });
 });
 
