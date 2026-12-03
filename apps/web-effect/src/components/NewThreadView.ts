@@ -192,6 +192,28 @@ const Picker = Schema.Literals([
   "permissions",
 ]);
 
+// apps/web's DraftHeroProjectHeading: the heading reads as one sentence only while that
+// sentence fits; the hidden copy is measured whatever the current layout, so it can't oscillate.
+const FitDraftHeroInline = Mount.make("FitDraftHeroInline", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const inline = node.querySelector<HTMLElement>("[data-draft-hero-inline]");
+      const update = () => {
+        const fits =
+          inline !== null &&
+          inline.getBoundingClientRect().width <= node.getBoundingClientRect().width;
+        node.dataset.inline = String(fits);
+      };
+      update();
+      const observer = new ResizeObserver(update);
+      observer.observe(node);
+      if (inline) observer.observe(inline);
+      return observer;
+    }),
+    (observer) => Effect.sync(() => observer.disconnect()),
+  ).pipe(Effect.as(Component.noop)),
+);
+
 export const NewThreadModel = Schema.Struct({
   /** The environment the thread starts in. */
   selectedEnvironmentId: EnvironmentId,
@@ -1831,28 +1853,53 @@ export const NewThreadViewNoDeps = Html.component({
         msg`What should we build in ${{ project: PROJECT_SLOT }}?`,
       ).split(PROJECT_SLOT);
       return h.div
-        .class("@container/draft-hero relative w-full")
+        .class("group/draft-hero relative w-full")
+        .onMount(FitDraftHeroInline({}))
         .children(
+          // The full one-line heading, measured against the container to pick the layout.
+          h.span
+            .attr("aria-hidden", "true")
+            .class("pointer-events-none invisible absolute inset-x-0 top-0 h-0 overflow-hidden")
+            .children(
+              h.span
+                .attr("data-draft-hero-inline", "")
+                .class(
+                  "flex w-max items-baseline gap-2 whitespace-nowrap text-3xl font-normal tracking-tight",
+                )
+                .children(
+                  h.span.children(before.trim()),
+                  h.span.children(
+                    h.span.class("font-medium").children(project?.title ?? ""),
+                    after.trimEnd(),
+                  ),
+                ),
+            ),
           h.h1
             .class(
-              "flex w-full flex-col items-center justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl @2xl/draft-hero:flex-row @2xl/draft-hero:items-baseline",
+              "flex w-full flex-col items-center justify-center gap-2 text-center text-2xl font-normal tracking-tight text-foreground sm:text-3xl lg:group-data-[inline=true]/draft-hero:flex-row lg:group-data-[inline=true]/draft-hero:items-baseline",
             )
             .children(
               h.span
-                .class("max-w-full @2xl/draft-hero:shrink-0 [@media(max-height:28rem)]:sr-only")
+                .class(
+                  "max-w-full lg:group-data-[inline=true]/draft-hero:shrink-0 [@media(max-height:28rem)]:sr-only",
+                )
                 .children(
-                  h.span.class("@2xl/draft-hero:hidden").children(m(msg("What should we build?"))),
-                  h.span.class("hidden @2xl/draft-hero:inline").children(before.trim()),
+                  h.span
+                    .class("lg:group-data-[inline=true]/draft-hero:hidden")
+                    .children(m(msg("What should we build?"))),
+                  h.span
+                    .class("hidden lg:group-data-[inline=true]/draft-hero:inline")
+                    .children(before.trim()),
                 ),
               h.span
                 .class(
-                  "flex min-w-0 max-w-full items-baseline justify-center text-base tracking-normal @2xl/draft-hero:text-3xl @2xl/draft-hero:tracking-tight",
+                  "flex min-w-0 max-w-full items-baseline justify-center text-base tracking-normal lg:group-data-[inline=true]/draft-hero:text-3xl lg:group-data-[inline=true]/draft-hero:tracking-tight",
                 )
                 .children(
                   h.span.class("min-w-0").children(projectPicker),
                   h.span
                     .class(
-                      "hidden shrink-0 whitespace-pre @2xl/draft-hero:inline [@media(max-height:28rem)]:hidden!",
+                      "hidden shrink-0 whitespace-pre lg:group-data-[inline=true]/draft-hero:inline [@media(max-height:28rem)]:hidden!",
                     )
                     .children(after.trimEnd()),
                 ),

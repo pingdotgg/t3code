@@ -1,50 +1,52 @@
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveChatCanvasLayout } from "./chatCanvasLayout.ts";
 import { stepPreviewMiniPlayerGesture } from "./previewMiniPlayerGesture.ts";
 import {
   clampPreviewMiniPlayerPosition,
   PREVIEW_MINI_PLAYER_EDGE_GAP as gap,
-  placePreviewMiniPlayer,
   resizePreviewMiniPlayer,
 } from "./previewMiniPlayerLayout.ts";
 
 const container = { width: 1_000, height: 700 };
 const source = { width: 1_600, height: 1_000 };
 const composer = { left: 100, right: 900, height: 150 };
-const detailsCard = { left: 680, right: 988, bottom: 260 };
 
-describe("placePreviewMiniPlayer", () => {
+describe("chat canvas layout", () => {
+  const player = { key: "t", width: 320, position: null, source };
+  const resolve = (
+    width: number,
+    preview: Parameters<typeof resolveChatCanvasLayout>[0]["preview"],
+  ) => resolveChatCanvasLayout({ container: { width, height: 900 }, preview });
+
   it("opens a fresh player in the bottom-right corner", () => {
-    expect(placePreviewMiniPlayer({ width: null, position: null, source, container })).toEqual({
+    expect(resolve(1_000, { ...player, width: null }).frame).toEqual({
       x: 1_000 - gap - 320,
-      y: 700 - gap - 200,
+      y: 900 - gap - 200,
       width: 320,
       height: 200,
     });
   });
 
-  it("opens left of a details card that reaches the corner", () => {
-    const tallCard = { ...detailsCard, bottom: 600 };
-    expect(
-      placePreviewMiniPlayer({
-        width: null,
-        position: null,
-        source,
-        container,
-        obstacles: { composer: null, detailsCard: tallCard },
-      }),
-    ).toEqual({ x: 680 - gap - 320, y: 700 - gap - 200, width: 320, height: 200 });
+  it("stops leftward dragging before the player can push the chat past a 40rem lane", () => {
+    const centered = resolve(1_344, null).chat;
+    for (const x of [1_100, 800, 700, 400, 12]) {
+      const { frame, chat } = resolve(1_344, { ...player, position: { x, y: 500 } });
+      expect(frame!.x).toBeGreaterThanOrEqual(700);
+      expect(chat.left).toBeLessThanOrEqual(centered.left);
+      expect(chat.width).toBeGreaterThanOrEqual(640);
+      expect(frame!.x).toBeGreaterThanOrEqual(chat.left + chat.width + gap);
+    }
   });
 
-  it("keeps a stored frame inside a container that shrank under it", () => {
-    expect(
-      placePreviewMiniPlayer({
-        width: 320,
-        position: { x: 900, y: 600 },
-        source,
-        container: { width: 600, height: 400 },
-      }),
-    ).toEqual({ x: 600 - gap - 320, y: 400 - gap - 200, width: 320, height: 200 });
+  it("moves the chat left only as far as a details card it would crowd requires", () => {
+    const { chat } = resolveChatCanvasLayout({
+      container: { width: 1_344, height: 988 },
+      maxChatWidth: 736,
+      detailsCard: { left: 1_052, right: 1_332, bottom: 339 },
+      preview: null,
+    });
+    expect(chat).toMatchObject({ left: 1_052 - 32 - 736, width: 736 });
   });
 });
 

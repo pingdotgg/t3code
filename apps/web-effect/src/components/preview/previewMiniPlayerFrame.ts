@@ -7,8 +7,8 @@ import {
   type PreviewMiniPlayerGesture,
   stepPreviewMiniPlayerGesture,
 } from "./previewMiniPlayerGesture.ts";
+import { resolveChatCanvasLayout } from "./chatCanvasLayout.ts";
 import {
-  placePreviewMiniPlayer,
   type PreviewMiniPlayerFrame,
   type PreviewMiniPlayerObstacles,
   type PreviewMiniPlayerPosition,
@@ -21,7 +21,16 @@ export const MINI_PLAYER_RESIZE_ATTRIBUTE = "data-preview-mini-player-resize";
 interface Placement {
   readonly position: PreviewMiniPlayerPosition | null;
   readonly width: number | null;
+  readonly lastInteraction?: "drag" | "resize" | undefined;
 }
+
+const remPx = (value: string) => {
+  const amount = Number.parseFloat(value);
+  if (!Number.isFinite(amount)) return 0;
+  return value.trim().endsWith("rem")
+    ? amount * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)
+    : amount;
+};
 
 // For the page's life, as apps/web's previewMiniPlayerStore: per thread, dropped when the player closes.
 const placements = new Map<string, Placement>();
@@ -34,6 +43,10 @@ const detailsCardObstacle = (
   overlay: HTMLElement,
   bounds: DOMRect,
 ): PreviewMiniPlayerObstacles["detailsCard"] => {
+  // apps/web counts the card only while it sits inline; its popover floats over the chat.
+  if (overlay.closest("[data-chat-canvas]")?.hasAttribute("data-details-inline") !== true) {
+    return null;
+  }
   const card = overlay
     .closest("[data-thread-view]")
     ?.querySelector<HTMLElement>("[data-thread-details-card]");
@@ -87,21 +100,38 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
           if (moved) element.dispatchEvent(new Event("scroll"));
         };
 
+        // apps/web's chat canvas: the player keeps the chat a 40rem lane while there is room,
+        // and the chat narrows beside it; the lane CSS reads the column's right edge.
+        const canvas = () => overlay.closest<HTMLElement>("[data-chat-canvas]");
+        // The composer shares the overlay's area, as in apps/web: the player sits beside it
+        // when the chat narrows enough, and above it otherwise.
+        const composer = () =>
+          overlay.parentElement?.querySelector<HTMLElement>("[data-workspace-area=composer]") ??
+          null;
         const layout = () => {
-          if (gesture !== null) return;
           const size = container();
           if (size.width === 0 || size.height === 0) return;
           const placement = placements.get(args.threadId) ?? { position: null, width: null };
-          draw(
-            placePreviewMiniPlayer({
-              ...placement,
+          const styles = getComputedStyle(canvas() ?? overlay);
+          const result = resolveChatCanvasLayout({
+            container: size,
+            preview: {
+              key: args.threadId,
+              width: placement.width,
+              position: placement.position,
               source: source(),
-              container: size,
-              obstacles: {
-                composer: null,
-                detailsCard: detailsCardObstacle(overlay, overlay.getBoundingClientRect()),
-              },
-            }),
+              lastInteraction: placement.lastInteraction,
+            },
+            padding: remPx(matchMedia("(min-width: 640px)").matches ? "3rem" : "0.75rem"),
+            maxChatWidth: remPx(styles.getPropertyValue("--chat-content-max-width") || "46rem"),
+            minChatWidth: remPx("40rem"),
+            composerHeight: composer()?.getBoundingClientRect().height ?? 0,
+            detailsCard: detailsCardObstacle(overlay, overlay.getBoundingClientRect()),
+          });
+          if (result.frame) draw(result.frame);
+          canvas()?.style.setProperty(
+            "--chat-lane-preview-right",
+            `${result.chat.left + result.chat.width}px`,
           );
         };
 
@@ -158,15 +188,19 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               if (!current.moved) gesture = { ...current, moved: true };
               const placement = placements.get(args.threadId) ?? { position: null, width: null };
               if (step.kind === "move") {
-                placements.set(args.threadId, { ...placement, position: step.position });
-                draw({ ...current.frame, ...step.position });
-                return;
+                placements.set(args.threadId, {
+                  ...placement,
+                  position: step.position,
+                  lastInteraction: "drag",
+                });
+              } else {
+                placements.set(args.threadId, {
+                  position: { x: step.frame.x, y: step.frame.y },
+                  width: step.frame.width,
+                  lastInteraction: "resize",
+                });
               }
-              placements.set(args.threadId, {
-                position: { x: step.frame.x, y: step.frame.y },
-                width: step.frame.width,
-              });
-              draw(step.frame);
+              layout();
             };
             const onEnd = (event: PointerEvent) => {
               if (gesture?.pointerId === event.pointerId) end();
@@ -174,6 +208,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
 
             const resizes = new ResizeObserver(layout);
             resizes.observe(overlay);
+            const composerElement = composer();
+            if (composerElement) resizes.observe(composerElement);
             let card: Element | null = null;
             const watchCard = () => {
               const next =
@@ -211,7 +247,14 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
             overlay.addEventListener("pointercancel", onEnd);
             overlay.addEventListener("lostpointercapture", onEnd);
             window.addEventListener("blur", end);
+            const lane = canvas();
+            if (lane)
+              mutations.observe(lane, {
+                attributes: true,
+                attributeFilter: ["data-details-inline"],
+              });
             return () => {
+              lane?.style.removeProperty("--chat-lane-preview-right");
               resizes.disconnect();
               mutations.disconnect();
               overlay.removeEventListener("pointerdown", onDown);

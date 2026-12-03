@@ -2070,34 +2070,297 @@ const ThreadViewBase = Html.component({
 
             // Keyed: the optional bars above come and go, and an unkeyed sibling after them would
             // be rebuilt, remounting the whole timeline and losing its scroll position.
+            // apps/web's chat canvas: the conversation and the composer, which the floating preview
+            // spans; the terminal drawer sits below it.
             h.div
-              .key("timeline")
-              // apps/web workspaceAreaProps: F6 moves between conversation, composer and details.
-              .attr("data-workspace-area", "conversation")
-              .attr("data-workspace-order", "1")
-              .attr("tabindex", "-1")
-              .attr("role", "region")
-              .attr("aria-label", m(msg("Conversation")))
+              .key("canvas")
               .class("relative flex min-h-0 flex-1 flex-col")
-              // apps/web: the whole chat takes file drops, not just the composer.
-              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-              .on("drop", ({ files }) =>
-                meta?.providerSubagent != null
-                  ? ThreadViewMessage.LeftFileDrop()
-                  : ThreadViewMessage.DroppedFiles({ files: [...files] }),
-              )
-              .on("dragenter", ThreadViewMessage.EnteredFileDrop())
-              .on("dragleave", ThreadViewMessage.LeftFileDrop())
-              .on(
-                "paste",
-                ({ text }) =>
-                  meta?.providerSubagent == null && text.length > 0 && pasteGoesToComposer()
-                    ? ThreadViewMessage.PastedOutsideComposer({ text })
-                    : undefined,
-                { preventDefault: true },
-              )
               .children(
-                model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
+                h.div
+                  .key("timeline")
+                  // apps/web workspaceAreaProps: F6 moves between conversation, composer and details.
+                  .attr("data-workspace-area", "conversation")
+                  .attr("data-workspace-order", "1")
+                  .attr("tabindex", "-1")
+                  .attr("role", "region")
+                  .attr("aria-label", m(msg("Conversation")))
+                  .class("relative flex min-h-0 flex-1 flex-col")
+                  // apps/web: the whole chat takes file drops, not just the composer.
+                  .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+                  .on("drop", ({ files }) =>
+                    meta?.providerSubagent != null
+                      ? ThreadViewMessage.LeftFileDrop()
+                      : ThreadViewMessage.DroppedFiles({ files: [...files] }),
+                  )
+                  .on("dragenter", ThreadViewMessage.EnteredFileDrop())
+                  .on("dragleave", ThreadViewMessage.LeftFileDrop())
+                  .on(
+                    "paste",
+                    ({ text }) =>
+                      meta?.providerSubagent == null && text.length > 0 && pasteGoesToComposer()
+                        ? ThreadViewMessage.PastedOutsideComposer({ text })
+                        : undefined,
+                    { preventDefault: true },
+                  )
+                  .children(
+                    model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
+                    h.div
+                      .attr("data-thread-timeline", h.props.threadId)
+                      .class(
+                        // apps/web's lane padding, less the scrollbar gutter both edges keep.
+                        "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
+                        // The timeline's last item pads its end, so following it keeps that in view.
+                        hasRows ? "pt-6" : "py-6",
+                      )
+                      .children(
+                        !hidden &&
+                          CiteSelectionToolbar(h, {
+                            key: "cite-selection",
+                            props: {
+                              environmentId: h.props.environmentId,
+                              threadId: h.props.threadId,
+                            },
+                            onEmit: ({ citation }) =>
+                              ThreadViewMessage.CitedSelection({ citation }),
+                          }),
+                        model.citationReveal?.state === "revealed" &&
+                          !hidden &&
+                          h.span
+                            .key("reveal-citation")
+                            .attr("hidden", "")
+                            .onMount(
+                              RevealCitation({ href: model.citationReveal.href }).pipe(
+                                Mount.map(() =>
+                                  ThreadViewMessage.RevealedCitation({
+                                    nonce: model.citationReveal?.nonce ?? 0,
+                                  }),
+                                ),
+                              ),
+                            ),
+                        h.div
+                          .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
+                          .onMount(
+                            HighlightFindMatches({
+                              active: !hidden,
+                              query: findActive ? model.findQuery : "",
+                              activeRowId: findMatch?.rowId ?? null,
+                              activeOccurrence: findMatch?.occurrence ?? 0,
+                              navigation: String(model.findNavigation),
+                            }),
+                          )
+                          .children(
+                            snapshot === null
+                              ? streamError === null &&
+                                  h.div
+                                    .attr("aria-label", m(msg("Loading the thread…")))
+                                    .class("flex min-h-[45vh] flex-col justify-end gap-4")
+                                    .children(
+                                      Skeleton(h, { shape: "bubble" }).class("ml-auto h-10 w-2/5"),
+                                      Skeleton(h).class("h-4 w-3/4"),
+                                      Skeleton(h).class("h-4 w-1/2"),
+                                    )
+                              : snapshot.rows.length === 0
+                                ? h.div
+                                    .class("flex flex-1 items-center justify-center")
+                                    .children(
+                                      h.p
+                                        .class("text-sm text-muted-foreground")
+                                        .children(
+                                          m(msg("Send a message to start the conversation.")),
+                                        ),
+                                    )
+                                : ThreadTimeline(h, {
+                                    props: {
+                                      ...(hidden ? { onScreen: false } : {}),
+                                      rows: withWorktreeSetupRows(
+                                        withParentLink(snapshot, model.parentTitle, m),
+                                        worktreeSetup,
+                                      ),
+                                      threadId: h.props.threadId,
+                                      theme: h.props.theme,
+                                      busy: busy || isWorking,
+                                      findQuery: model.findOpen ? model.findQuery : "",
+                                      readOnly: false,
+                                      guestShareId: null,
+                                      hasEarlier: snapshot.meta.hasEarlier,
+                                      loadingEarlier: snapshot.meta.loadingEarlier,
+                                      earlierError: snapshot.meta.earlierError,
+                                      historyGaps: snapshot.meta.historyGaps,
+                                      scrollRequest: model.scrollRequest,
+                                      // Read when the timeline mounts: shown again, it opens here.
+                                      ...(model.settledNonce === model.scrollRequest.nonce
+                                        ? {
+                                            resume: model.atBottom ? null : model.firstVisibleRowId,
+                                          }
+                                        : {}),
+                                      ...(citedRowId === null || model.citationReveal === null
+                                        ? {}
+                                        : {
+                                            citation: {
+                                              rowId: citedRowId,
+                                              nonce: model.citationReveal.nonce,
+                                            },
+                                          }),
+                                      timestampFormat,
+                                      cwd: workspaceCwd,
+                                      environmentId: h.props.environmentId,
+                                      scrollContainer: "[data-thread-timeline]",
+                                    },
+                                    slots: { footer },
+                                    onEmit: onTimelineEvent,
+                                  }),
+                            !hasRows && footer,
+                          ),
+                      ),
+                    !model.atBottom &&
+                      !model.findOpen &&
+                      snapshot !== null &&
+                      snapshot.rows.length > 0 &&
+                      h.div
+                        .class(
+                          "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
+                        )
+                        .children(
+                          Button(h, {
+                            variant: "glass",
+                            size: "xs",
+                            onPress: ThreadViewMessage.PressedScrollToBottom(),
+                          })
+                            .attr("data-scroll-to-end", "true")
+                            .class("pointer-events-auto")
+                            .children(
+                              LucideIcon(h, ChevronDown, { size: 14 }),
+                              m(msg("Scroll to end")),
+                            ),
+                        ),
+                  ),
+
+                h.div
+                  .key("composer")
+                  .attr("data-workspace-area", "composer")
+                  .attr("data-workspace-order", "2")
+                  .attr("tabindex", "-1")
+                  .attr("role", meta?.providerSubagent != null ? "region" : undefined)
+                  .attr(
+                    "aria-label",
+                    meta?.providerSubagent != null ? m(msg("Subagent")) : undefined,
+                  )
+                  .class(
+                    // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift.
+                    "pe-(--chat-lane-inset-end) sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
+                  )
+                  .children(
+                    meta?.providerSubagent != null
+                      ? renderProviderSubagentBar(h, m, {
+                          status: meta.providerSubagent.status,
+                          model: detail?.model ?? h.props.fallbackThread?.model ?? "",
+                          parentThreadId: meta.parentThreadId,
+                        })
+                      : Composer(h, {
+                          key: h.props.threadId,
+                          props: {
+                            ...(hidden ? { onScreen: false } : {}),
+                            threadId: h.props.threadId,
+                            environmentId: h.props.environmentId,
+                            cwd: h.props.cwd,
+                            ...(composerTitle === "" ? {} : { threadTitle: composerTitle }),
+                            isRunning,
+                            isSending: h.isRunning(SendMessage),
+                            runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
+                            provider:
+                              detail?.provider ??
+                              h.props.fallbackThread?.provider ??
+                              FALLBACK_PROVIDER,
+                            model: detail?.model ?? h.props.fallbackThread?.model ?? "showcase",
+                            interactionMode:
+                              detail?.interactionMode ??
+                              h.props.fallbackThread?.interactionMode ??
+                              "default",
+                            modelOptions: h.props.modelOptions,
+                            modelSelectionOptions: detail?.modelOptions ?? [],
+                            sendsDirectly: true,
+                            // A queued message can still be edited; sending, steering or resuming waits.
+                            ...(missingWorkspace !== null && model.editingQueuedRunId === null
+                              ? { sendDisabledReason: msg("Workspace folder missing") }
+                              : worktreeSetup?.blocksSend === true
+                                ? { sendDisabledReason: msg("Preparing worktree") }
+                                : {}),
+                            promptHistory: derived.promptHistory,
+                            promptHistoryEarlier: derived.earlierPrompts,
+                            request: model.composerRequest,
+                            ...(meta?.parentLink === "sideChat"
+                              ? {
+                                  sideChatDisabledReason: m(
+                                    msg("Side chats cannot start side chats."),
+                                  ),
+                                }
+                              : {}),
+                            ...(compactTokens === null
+                              ? {}
+                              : { compactBeforeSendTokens: compactTokens }),
+                            ...(hasPendingApproval
+                              ? {
+                                  placeholder: m(
+                                    msg("Send a message to decline and redirect the agent"),
+                                  ),
+                                }
+                              : {}),
+                            projectId: h.props.fallbackThread?.projectId,
+                            hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
+                          },
+                          onEmit: (event) => {
+                            switch (event._tag) {
+                              case "SubmittedReplacement":
+                                return ThreadViewMessage.SubmittedQueuedEdit({
+                                  id: event.id,
+                                  text: event.text,
+                                });
+                              case "CancelledReplacement":
+                                return ThreadViewMessage.CancelledQueuedEdit();
+                              case "HandledRequest":
+                                return ThreadViewMessage.HandledComposerRequest({ seq: event.seq });
+                              case "PressedCommand":
+                                return event.command === "thread.editQueuedMessage"
+                                  ? ThreadViewMessage.PressedEditNewestQueued()
+                                  : event.command === "thread.steerQueuedMessage"
+                                    ? ThreadViewMessage.PressedSendFirstQueued()
+                                    : undefined;
+                              case "SubmittedPrompt":
+                                return ThreadViewMessage.SubmittedComposerPrompt({
+                                  text: event.text,
+                                  ...(event.attachments
+                                    ? { attachments: [...event.attachments] }
+                                    : {}),
+                                });
+                              case "RequestedStop":
+                                return ThreadViewMessage.RequestedStopComposer();
+                              case "RequestedEarlierPrompts": {
+                                // apps/web: recall fills the newest gap before paging further back.
+                                const gap = meta?.historyGaps.at(-1);
+                                return gap === undefined
+                                  ? ThreadViewMessage.PressedLoadEarlier()
+                                  : ThreadViewMessage.PressedLoadGap({
+                                      seamItemId: gap.seamItemId,
+                                    });
+                              }
+                              case "SelectedModel":
+                                return ThreadViewMessage.SelectedComposerModel({
+                                  provider: event.provider,
+                                  model: event.model,
+                                });
+                              case "SelectedInteractionMode":
+                                return ThreadViewMessage.SelectedComposerInteractionMode({
+                                  interactionMode: event.interactionMode,
+                                });
+                              case "RequestedOpenFile":
+                                return ThreadViewMessage.RequestedOpenFileInPanel({
+                                  path: event.path,
+                                  line: 1,
+                                });
+                            }
+                          },
+                        }),
+                  ),
                 model.floatingPreviewTabId !== null &&
                   !hidden &&
                   PreviewMiniPlayer(h, {
@@ -2112,243 +2375,6 @@ const ThreadViewBase = Html.component({
                         ? ThreadViewMessage.ClosedFloatingPreview()
                         : ThreadViewMessage.ExpandedFloatingPreview(),
                   }),
-                h.div
-                  .attr("data-thread-timeline", h.props.threadId)
-                  .class(
-                    // apps/web's lane padding, less the scrollbar gutter both edges keep.
-                    "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
-                    // The timeline's last item pads its end, so following it keeps that in view.
-                    hasRows ? "pt-6" : "py-6",
-                  )
-                  .children(
-                    !hidden &&
-                      CiteSelectionToolbar(h, {
-                        key: "cite-selection",
-                        props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
-                        onEmit: ({ citation }) => ThreadViewMessage.CitedSelection({ citation }),
-                      }),
-                    model.citationReveal?.state === "revealed" &&
-                      !hidden &&
-                      h.span
-                        .key("reveal-citation")
-                        .attr("hidden", "")
-                        .onMount(
-                          RevealCitation({ href: model.citationReveal.href }).pipe(
-                            Mount.map(() =>
-                              ThreadViewMessage.RevealedCitation({
-                                nonce: model.citationReveal?.nonce ?? 0,
-                              }),
-                            ),
-                          ),
-                        ),
-                    h.div
-                      .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
-                      .onMount(
-                        HighlightFindMatches({
-                          active: !hidden,
-                          query: findActive ? model.findQuery : "",
-                          activeRowId: findMatch?.rowId ?? null,
-                          activeOccurrence: findMatch?.occurrence ?? 0,
-                          navigation: String(model.findNavigation),
-                        }),
-                      )
-                      .children(
-                        snapshot === null
-                          ? streamError === null &&
-                              h.div
-                                .attr("aria-label", m(msg("Loading the thread…")))
-                                .class("flex min-h-[45vh] flex-col justify-end gap-4")
-                                .children(
-                                  Skeleton(h, { shape: "bubble" }).class("ml-auto h-10 w-2/5"),
-                                  Skeleton(h).class("h-4 w-3/4"),
-                                  Skeleton(h).class("h-4 w-1/2"),
-                                )
-                          : snapshot.rows.length === 0
-                            ? h.div
-                                .class("flex flex-1 items-center justify-center")
-                                .children(
-                                  h.p
-                                    .class("text-sm text-muted-foreground")
-                                    .children(m(msg("Send a message to start the conversation."))),
-                                )
-                            : ThreadTimeline(h, {
-                                props: {
-                                  ...(hidden ? { onScreen: false } : {}),
-                                  rows: withWorktreeSetupRows(
-                                    withParentLink(snapshot, model.parentTitle, m),
-                                    worktreeSetup,
-                                  ),
-                                  threadId: h.props.threadId,
-                                  theme: h.props.theme,
-                                  busy: busy || isWorking,
-                                  findQuery: model.findOpen ? model.findQuery : "",
-                                  readOnly: false,
-                                  guestShareId: null,
-                                  hasEarlier: snapshot.meta.hasEarlier,
-                                  loadingEarlier: snapshot.meta.loadingEarlier,
-                                  earlierError: snapshot.meta.earlierError,
-                                  historyGaps: snapshot.meta.historyGaps,
-                                  scrollRequest: model.scrollRequest,
-                                  // Read when the timeline mounts: shown again, it opens here.
-                                  ...(model.settledNonce === model.scrollRequest.nonce
-                                    ? { resume: model.atBottom ? null : model.firstVisibleRowId }
-                                    : {}),
-                                  ...(citedRowId === null || model.citationReveal === null
-                                    ? {}
-                                    : {
-                                        citation: {
-                                          rowId: citedRowId,
-                                          nonce: model.citationReveal.nonce,
-                                        },
-                                      }),
-                                  timestampFormat,
-                                  cwd: workspaceCwd,
-                                  environmentId: h.props.environmentId,
-                                  scrollContainer: "[data-thread-timeline]",
-                                },
-                                slots: { footer },
-                                onEmit: onTimelineEvent,
-                              }),
-                        !hasRows && footer,
-                      ),
-                  ),
-                !model.atBottom &&
-                  !model.findOpen &&
-                  snapshot !== null &&
-                  snapshot.rows.length > 0 &&
-                  h.div
-                    .class(
-                      "pointer-events-none absolute start-0 end-(--chat-lane-inset-end) bottom-1.5 z-30 flex justify-center py-1.5",
-                    )
-                    .children(
-                      Button(h, {
-                        variant: "glass",
-                        size: "xs",
-                        onPress: ThreadViewMessage.PressedScrollToBottom(),
-                      })
-                        .attr("data-scroll-to-end", "true")
-                        .class("pointer-events-auto")
-                        .children(
-                          LucideIcon(h, ChevronDown, { size: 14 }),
-                          m(msg("Scroll to end")),
-                        ),
-                    ),
-              ),
-
-            h.div
-              .key("composer")
-              .attr("data-workspace-area", "composer")
-              .attr("data-workspace-order", "2")
-              .attr("tabindex", "-1")
-              .attr("role", meta?.providerSubagent != null ? "region" : undefined)
-              .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
-              .class(
-                // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift.
-                "pe-(--chat-lane-inset-end) sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
-              )
-              .children(
-                meta?.providerSubagent != null
-                  ? renderProviderSubagentBar(h, m, {
-                      status: meta.providerSubagent.status,
-                      model: detail?.model ?? h.props.fallbackThread?.model ?? "",
-                      parentThreadId: meta.parentThreadId,
-                    })
-                  : Composer(h, {
-                      key: h.props.threadId,
-                      props: {
-                        ...(hidden ? { onScreen: false } : {}),
-                        threadId: h.props.threadId,
-                        environmentId: h.props.environmentId,
-                        cwd: h.props.cwd,
-                        ...(composerTitle === "" ? {} : { threadTitle: composerTitle }),
-                        isRunning,
-                        isSending: h.isRunning(SendMessage),
-                        runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
-                        provider:
-                          detail?.provider ?? h.props.fallbackThread?.provider ?? FALLBACK_PROVIDER,
-                        model: detail?.model ?? h.props.fallbackThread?.model ?? "showcase",
-                        interactionMode:
-                          detail?.interactionMode ??
-                          h.props.fallbackThread?.interactionMode ??
-                          "default",
-                        modelOptions: h.props.modelOptions,
-                        modelSelectionOptions: detail?.modelOptions ?? [],
-                        sendsDirectly: true,
-                        // A queued message can still be edited; sending, steering or resuming waits.
-                        ...(missingWorkspace !== null && model.editingQueuedRunId === null
-                          ? { sendDisabledReason: msg("Workspace folder missing") }
-                          : worktreeSetup?.blocksSend === true
-                            ? { sendDisabledReason: msg("Preparing worktree") }
-                            : {}),
-                        promptHistory: derived.promptHistory,
-                        promptHistoryEarlier: derived.earlierPrompts,
-                        request: model.composerRequest,
-                        ...(meta?.parentLink === "sideChat"
-                          ? {
-                              sideChatDisabledReason: m(msg("Side chats cannot start side chats.")),
-                            }
-                          : {}),
-                        ...(compactTokens === null
-                          ? {}
-                          : { compactBeforeSendTokens: compactTokens }),
-                        ...(hasPendingApproval
-                          ? {
-                              placeholder: m(
-                                msg("Send a message to decline and redirect the agent"),
-                              ),
-                            }
-                          : {}),
-                        projectId: h.props.fallbackThread?.projectId,
-                        hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
-                      },
-                      onEmit: (event) => {
-                        switch (event._tag) {
-                          case "SubmittedReplacement":
-                            return ThreadViewMessage.SubmittedQueuedEdit({
-                              id: event.id,
-                              text: event.text,
-                            });
-                          case "CancelledReplacement":
-                            return ThreadViewMessage.CancelledQueuedEdit();
-                          case "HandledRequest":
-                            return ThreadViewMessage.HandledComposerRequest({ seq: event.seq });
-                          case "PressedCommand":
-                            return event.command === "thread.editQueuedMessage"
-                              ? ThreadViewMessage.PressedEditNewestQueued()
-                              : event.command === "thread.steerQueuedMessage"
-                                ? ThreadViewMessage.PressedSendFirstQueued()
-                                : undefined;
-                          case "SubmittedPrompt":
-                            return ThreadViewMessage.SubmittedComposerPrompt({
-                              text: event.text,
-                              ...(event.attachments ? { attachments: [...event.attachments] } : {}),
-                            });
-                          case "RequestedStop":
-                            return ThreadViewMessage.RequestedStopComposer();
-                          case "RequestedEarlierPrompts": {
-                            // apps/web: recall fills the newest gap before paging further back.
-                            const gap = meta?.historyGaps.at(-1);
-                            return gap === undefined
-                              ? ThreadViewMessage.PressedLoadEarlier()
-                              : ThreadViewMessage.PressedLoadGap({ seamItemId: gap.seamItemId });
-                          }
-                          case "SelectedModel":
-                            return ThreadViewMessage.SelectedComposerModel({
-                              provider: event.provider,
-                              model: event.model,
-                            });
-                          case "SelectedInteractionMode":
-                            return ThreadViewMessage.SelectedComposerInteractionMode({
-                              interactionMode: event.interactionMode,
-                            });
-                          case "RequestedOpenFile":
-                            return ThreadViewMessage.RequestedOpenFileInPanel({
-                              path: event.path,
-                              line: 1,
-                            });
-                        }
-                      },
-                    }),
               ),
             h.props.terminalOpen &&
               TerminalDrawer(h, {

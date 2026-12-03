@@ -1486,7 +1486,12 @@ code {
   [data-chat-canvas] {
     --chat-canvas: var(--chat-canvas-width, 100vw);
     --chat-lane-pad: 0.75rem;
-    --chat-lane-right: calc(var(--chat-canvas) - var(--chat-lane-pad));
+    --chat-lane-edge: calc(var(--chat-canvas) - var(--chat-lane-pad));
+    /* A floating preview sets its own limit (FloatPreviewMiniPlayer): the column narrows beside it. */
+    --chat-lane-right: min(
+      var(--chat-lane-edge),
+      var(--chat-lane-preview-right, var(--chat-canvas))
+    );
     --chat-lane-width: max(
       0px,
       min(
@@ -1513,6 +1518,6 @@ code {
     }
   }
   [data-chat-canvas][data-details-inline] {
-    --chat-lane-right: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
+    --chat-lane-edge: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
   }
 }

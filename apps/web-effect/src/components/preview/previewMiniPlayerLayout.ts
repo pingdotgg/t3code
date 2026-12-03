@@ -294,27 +294,3 @@ export function resizePreviewMiniPlayer(input: {
   );
   return { ...position, ...size };
 }
-
-/**
- * Where the player sits in the conversation area, as apps/web's chat canvas places it: a fresh
- * player opens in the bottom-right corner, and any player stays clear of the details card.
- */
-export function placePreviewMiniPlayer(input: {
-  readonly width: number | null;
-  readonly position: PreviewMiniPlayerPosition | null;
-  readonly source: PreviewMiniPlayerSize;
-  readonly container: PreviewMiniPlayerSize;
-  readonly obstacles?: PreviewMiniPlayerObstacles;
-}): PreviewMiniPlayerFrame {
-  const { position, container, obstacles = NO_PREVIEW_MINI_PLAYER_OBSTACLES } = input;
-  let frame = resolvePreviewMiniPlayerFrame({
-    width: input.width,
-    position,
-    source: input.source,
-    container,
-  });
-  if (position === null) {
-    frame = { ...frame, y: container.height - frame.height - PREVIEW_MINI_PLAYER_EDGE_GAP };
-  }
-  return { ...frame, ...clampPreviewMiniPlayerPosition(frame, container, frame, obstacles) };
-}
