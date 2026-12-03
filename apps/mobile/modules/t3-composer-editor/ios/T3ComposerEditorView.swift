@@ -584,7 +584,8 @@ public final class T3ComposerEditorView: ExpoView, UITextViewDelegate, UITextDro
     textView.backgroundColor = .clear
     textView.textContainerInset = .zero
     textView.textContainer.lineFragmentPadding = 0
-    textView.keyboardDismissMode = .interactive
+    // Scrolling a long draft must not drag the keyboard away; the feed above owns that gesture.
+    textView.keyboardDismissMode = .none
     textView.alwaysBounceVertical = false
     textView.showsVerticalScrollIndicator = true
     textView.adjustsFontForContentSizeCategory = true
