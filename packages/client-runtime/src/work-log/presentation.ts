@@ -20,7 +20,6 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import {
@@ -594,26 +593,13 @@ export function resolveViewedImageAsset(
   if (media === null || media.access !== "environment") return null;
   const attachmentId = input.attachmentId?.trim();
   if (attachmentId !== undefined && isViewedImageAttachmentId(attachmentId)) {
-    const trimmedName = media.name.trim();
-    const fileName =
-      trimmedName.length === 0
-        ? undefined
-        : trimmedName.length <= 255
-          ? trimmedName
-          : (() => {
-              const dot = trimmedName.lastIndexOf(".");
-              const ext = dot > 0 && trimmedName.length - dot <= 16 ? trimmedName.slice(dot) : "";
-              const stemLimit = 255 - ext.length;
-              const safeLimit = splitsSurrogatePair(trimmedName, stemLimit)
-                ? stemLimit - 1
-                : stemLimit;
-              return `${trimmedName.slice(0, safeLimit)}${ext}`;
-            })();
+    // The attachment resource caps fileName at 255; it only names downloads and flags SVGs.
+    const fileName = media.name.trim();
     return {
       resource: {
         _tag: "attachment",
         attachmentId,
-        ...(fileName !== undefined ? { fileName } : {}),
+        ...(fileName.length > 0 && fileName.length <= 255 ? { fileName } : {}),
       },
       alt: media.name,
       srcFragment: media.srcFragment,

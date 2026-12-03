@@ -125,25 +125,19 @@ vi.mock(import("~/state/query"), async (original) => ({
   })) as never,
 }));
 
-const stubbedAsset = vi.hoisted(() => ({
-  url: "",
-  failed: false,
-  requestedResources: [] as Array<unknown>,
-}));
+const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
 vi.mock(import("~/assets/assetUrls"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    useAssetUrlState: ((...args: Parameters<typeof actual.useAssetUrlState>) => {
-      if (args[1] !== null) stubbedAsset.requestedResources.push(args[1]);
-      return args[1] === null
+    useAssetUrlState: ((...args: Parameters<typeof actual.useAssetUrlState>) =>
+      args[1] === null
         ? { _tag: "Loading" }
         : stubbedAsset.failed
           ? { _tag: "Failure" }
           : stubbedAsset.url
             ? { _tag: "Success", url: stubbedAsset.url }
-            : actual.useAssetUrlState(...args);
-    }) as typeof actual.useAssetUrlState,
+            : actual.useAssetUrlState(...args)) as typeof actual.useAssetUrlState,
     useAssetUrls: ((...args: Parameters<typeof actual.useAssetUrls>) =>
       stubbedAsset.url
         ? args[1].map(() => stubbedAsset.url)
@@ -2974,47 +2968,6 @@ describe("MessagesTimeline attachments", () => {
         )?.className,
       ).not.toContain("invisible"),
     );
-  });
-
-  it("requests the snapshotted attachment resource when viewedImageAttachmentId is present", async () => {
-    stubbedAsset.requestedResources = [];
-    stubbedAsset.url =
-      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-    onTestFinished(() => {
-      stubbedAsset.url = "";
-      stubbedAsset.requestedResources = [];
-    });
-    const attachmentId = "_viewed-thread-1-11111111-2222-3333-4444-555555555555";
-    await using screen = await renderElement(
-      <TimelineRowCtx
-        value={
-          {
-            threadRef: { environmentId: ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") },
-            workspaceRoot: "/repo",
-          } as never
-        }
-      >
-        <ViewedImagesTimelineRow
-          row={{
-            kind: "viewed-images",
-            id: "viewed-snapshot",
-            createdAt: CREATED_AT,
-            images: [{ path: "/tmp/scratch/shot.png", pending: false, attachmentId }],
-          }}
-        />
-      </TimelineRowCtx>,
-    );
-    await vi.waitFor(() =>
-      expect(
-        screen.container.querySelector<HTMLImageElement>('[data-image-gallery] img[alt="shot.png"]')
-          ?.className,
-      ).not.toContain("invisible"),
-    );
-    expect(stubbedAsset.requestedResources).toContainEqual({
-      _tag: "attachment",
-      attachmentId,
-      fileName: "shot.png",
-    });
   });
 
   it("opens an image from an expanded tool row as a gallery of the turn's viewed images", async () => {

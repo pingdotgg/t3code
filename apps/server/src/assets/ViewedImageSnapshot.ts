@@ -31,7 +31,7 @@ const WRITE_TIMEOUT = "1 second";
 const TEMP_CLEANUP_TIMEOUT = "250 millis";
 // Allow full-resolution desktop/device screenshots beyond the 10 MiB send-turn upload cap while
 // keeping both in-memory prefetching and attachment disk usage bounded.
-export const VIEWED_IMAGE_SNAPSHOT_MAX_BYTES = 25 * 1024 * 1024;
+const VIEWED_IMAGE_SNAPSHOT_MAX_BYTES = 25 * 1024 * 1024;
 const MAX_PREFETCH_ENTRIES = 16;
 const MAX_PREFETCH_BYTES = 2 * VIEWED_IMAGE_SNAPSHOT_MAX_BYTES;
 export const VIEWED_IMAGE_PREFETCH_TTL = "60 seconds";

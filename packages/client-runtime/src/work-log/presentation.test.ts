@@ -291,7 +291,7 @@ describe("resolveViewedImageAsset", () => {
     });
   });
 
-  it("uses the snapshotted attachment resource with normalized sourcePath and bounded fileName", () => {
+  it("uses the snapshotted attachment resource and keeps the source path", () => {
     expect(
       resolveViewedImageAsset("file:///repo/my%20shot.png", {
         threadId: ThreadId.make("thread"),
@@ -308,32 +308,6 @@ describe("resolveViewedImageAsset", () => {
       srcFragment: "",
       sourcePath: "/repo/my shot.png",
     });
-
-    const longName = `${"a".repeat(260)}.svg`;
-    expect(
-      resolveViewedImageAsset(`/tmp/${longName}`, {
-        threadId: ThreadId.make("thread"),
-        workspaceRoot: "/repo",
-        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-      })?.resource,
-    ).toEqual({
-      _tag: "attachment",
-      attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-      fileName: `${"a".repeat(251)}.svg`,
-    });
-
-    // Truncating a long filename with surrogate pairs must never emit a lone surrogate.
-    const emojiName = `${"a".repeat(250)}😀extra.png`;
-    const emojiResource = resolveViewedImageAsset(`/tmp/${emojiName}`, {
-      threadId: ThreadId.make("thread"),
-      workspaceRoot: "/repo",
-      attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
-    })?.resource;
-    expect(emojiResource?._tag).toBe("attachment");
-    if (emojiResource?._tag === "attachment") {
-      expect(emojiResource.fileName).toBe(`${"a".repeat(250)}.png`);
-      expect(() => encodeURIComponent(emojiResource.fileName!)).not.toThrow();
-    }
 
     for (const invalidId of ["", "   ", "thread-11111111-2222-3333-4444-555555555555"]) {
       expect(

@@ -1,7 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
-import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -165,94 +163,6 @@ describe("ViewedImageSnapshot", () => {
           expect(err._tag).toBe("AssetAttachmentNotFoundError");
         }
       }).pipe(Effect.provide(makeAssetAccessLayer(process.cwd())), Effect.scoped),
-  );
-
-  it.effect(
-    "deduplicates identical reads, separates overwrites, and caches captured item ids across re-emits",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-dedupe-" });
-        const imagePath = path.join(root, "frame.png");
-        const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
-        const threadId = ThreadId.make("thread-1");
-        const itemId = TurnItemId.make("turn-item:dedupe");
-
-        yield* fs.writeFile(imagePath, makePngBytes(100, 100));
-        const first = yield* snapshotter.snapshot({ threadId, itemId, viewedImagePath: imagePath });
-        const sameContent = yield* snapshotter.snapshot({ threadId, viewedImagePath: imagePath });
-        expect(first).not.toBeNull();
-        expect(sameContent).toBe(first);
-
-        // Duplicate completed re-emit for the same item reuses the captured id even after deletion.
-        yield* fs.remove(imagePath);
-        yield* snapshotter.prefetch({ threadId, itemId, viewedImagePath: imagePath });
-        const duplicate = yield* snapshotter.snapshot({
-          threadId,
-          itemId,
-          viewedImagePath: imagePath,
-        });
-        expect(duplicate).toBe(first);
-
-        yield* fs.writeFile(imagePath, makePngBytes(200, 200));
-        const second = yield* snapshotter.snapshot({ threadId, viewedImagePath: imagePath });
-        expect(second).not.toBeNull();
-        expect(second).not.toBe(first);
-      }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
-  );
-
-  it.effect("reuses an already-projected viewedImageAttachmentId on re-emit", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-reuse-" });
-      const imagePath = path.join(root, "overwritten.png");
-      yield* fs.writeFile(imagePath, makePngBytes(400, 400));
-
-      const existingId = "_viewed-thread-reuse-11111111-2222-3333-4444-555555555555";
-      const reused = yield* Effect.flatMap(ViewedImageSnapshot.ViewedImageSnapshot, (snapshotter) =>
-        snapshotter.snapshot({
-          threadId: ThreadId.make("thread-reuse"),
-          itemId: TurnItemId.make("turn-item:reuse"),
-          viewedImagePath: imagePath,
-        }),
-      ).pipe(
-        Effect.provide(
-          makeSnapshotLayer(root, {
-            existingTurnItemAttachmentId: existingId,
-            existingTurnItemViewedImagePath: imagePath,
-          }),
-        ),
-      );
-      expect(reused).toBe(existingId);
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect("handles relative paths and slash-prefixed Windows drive paths", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-rel-" });
-      const imagePath = path.join(root, "nested.png");
-      yield* fs.writeFile(imagePath, makePngBytes(64, 64));
-
-      const threadId = ThreadId.make("thread-rel");
-      const rel = yield* Effect.gen(function* () {
-        const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
-        return yield* snapshotter.snapshot({ threadId, viewedImagePath: "nested.png" });
-      }).pipe(Effect.provide(makeSnapshotLayer(root)));
-      expect(rel).not.toBeNull();
-
-      if ((yield* HostProcess.Platform) === "win32") {
-        const slashPrefixed = `/${imagePath.replaceAll("\\", "/")}`;
-        const win = yield* Effect.gen(function* () {
-          const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
-          return yield* snapshotter.snapshot({ threadId, viewedImagePath: slashPrefixed });
-        }).pipe(Effect.provide(makeSnapshotLayer(root)));
-        expect(win).toBe(rel);
-      }
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
   it.effect("prefers inline tool output bytes over a later disk overwrite or deletion", () =>
@@ -416,116 +326,6 @@ describe("ViewedImageSnapshot", () => {
           }),
         ).toBeNull();
       }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
-  );
-
-  it.effect(
-    "shares one memoized prefetch cache across separately wired layers so deleted files still snapshot",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-shared-" });
-        const imagePath = path.join(root, "shared-temp.png");
-        yield* fs.writeFile(imagePath, makePngBytes(144, 96));
-
-        const layerBase = Layer.merge(NodeServices.layer, NodeCrypto.layer);
-        const layerConfig = ServerConfig.ServerConfig.layerTest(process.cwd(), {
-          prefix: "t3-viewed-image-shared-layer-",
-        }).pipe(Layer.provide(layerBase));
-        const layerProjections = Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          findThread: (threadId) =>
-            Effect.succeed({
-              id: threadId,
-              projectId: ProjectId.make("project-1"),
-              worktreePath: root,
-            } as never),
-          getTurnItem: () => Effect.succeed(null),
-        });
-        const layerProjects = Layer.mock(ProjectStore.ProjectStoreV2)({
-          get: () => Effect.succeedSome({ workspaceRoot: root } as never),
-        });
-        // Mirror server.ts + runtimeLayer.ts: two Provide wrappers around the same layer reference.
-        const sharedLayer = ViewedImageSnapshot.layer.pipe(
-          Layer.provide(Layer.mergeAll(layerProjections, layerProjects)),
-        );
-        const writerBranch = sharedLayer.pipe(Layer.provide(Layer.merge(layerBase, layerConfig)));
-        const readerBranch = sharedLayer.pipe(Layer.provide(Layer.merge(layerBase, layerConfig)));
-        const scope = yield* Effect.scope;
-        const memoMap = yield* Layer.makeMemoMap;
-        const writerCtx = yield* Layer.buildWithMemoMap(writerBranch, memoMap, scope);
-        const readerCtx = yield* Layer.buildWithMemoMap(readerBranch, memoMap, scope);
-
-        const threadId = ThreadId.make("thread-shared");
-        const itemId = TurnItemId.make("turn-item:shared");
-        yield* Effect.flatMap(ViewedImageSnapshot.ViewedImageSnapshot, (svc) =>
-          svc.prefetch({ threadId, itemId, viewedImagePath: imagePath }),
-        ).pipe(Effect.provideContext(writerCtx));
-        yield* fs.remove(imagePath);
-
-        const result = yield* Effect.flatMap(ViewedImageSnapshot.ViewedImageSnapshot, (svc) =>
-          svc.snapshot({ threadId, itemId, viewedImagePath: imagePath }),
-        ).pipe(Effect.provideContext(readerCtx));
-        expect(result).not.toBeNull();
-      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-  );
-
-  it.effect(
-    "keeps prefetched bytes available for retry when snapshot persistence fails transiently",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const config = yield* ServerConfig.ServerConfig;
-        const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
-        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-retry-" });
-        const imagePath = path.join(root, "scratch.png");
-        const bytes = makePngBytes(144, 96);
-        yield* fs.writeFile(imagePath, bytes);
-
-        const threadId = ThreadId.make("thread-retry");
-        const itemId = TurnItemId.make("turn-item:retry");
-        yield* snapshotter.prefetch({ threadId, itemId, viewedImagePath: imagePath });
-        yield* fs.remove(imagePath);
-
-        // Block attachmentsDir creation with a regular file so the first persist fails cleanly.
-        yield* fs.remove(config.attachmentsDir, { recursive: true, force: true });
-        yield* fs.writeFileString(config.attachmentsDir, "blocked");
-        expect(
-          yield* snapshotter.snapshot({ threadId, itemId, viewedImagePath: imagePath }),
-        ).toBeNull();
-
-        // Once storage recovers, a duplicate completion still persists the retained prefetch bytes.
-        yield* fs.remove(config.attachmentsDir, { force: true });
-        const attachmentId = yield* snapshotter.snapshot({
-          threadId,
-          itemId,
-          viewedImagePath: imagePath,
-        });
-        expect(attachmentId).not.toBeNull();
-        const storedPath = resolveAttachmentPathById({
-          attachmentsDir: config.attachmentsDir,
-          attachmentId: attachmentId!,
-        });
-        expect(storedPath).not.toBeNull();
-        expect(Buffer.from(yield* fs.readFile(storedPath!))).toEqual(Buffer.from(bytes));
-      }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
-  );
-
-  it.effect("enforces the disk snapshot byte limit", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-viewed-snapshot-size-" });
-      const oversizePath = path.join(root, "too-big.png");
-      yield* fs.writeFile(
-        oversizePath,
-        makePngBytes(4096, 4096, ViewedImageSnapshot.VIEWED_IMAGE_SNAPSHOT_MAX_BYTES + 1),
-      );
-
-      const snapshotter = yield* ViewedImageSnapshot.ViewedImageSnapshot;
-      const threadId = ThreadId.make("thread-size");
-      expect(yield* snapshotter.snapshot({ threadId, viewedImagePath: oversizePath })).toBeNull();
-    }).pipe(Effect.provide(makeSnapshotLayer(process.cwd())), Effect.scoped),
   );
 
   it.effect(

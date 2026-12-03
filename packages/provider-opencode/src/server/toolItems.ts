@@ -2,7 +2,6 @@ import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import {
@@ -379,20 +378,20 @@ export function openCodeToolTurnItem(
     }
     case "dynamic_tool": {
       const readPath = recordString(input, "filePath", "path", "file");
-      const isRead = tool.name.toLowerCase() === "read";
-      const viewedImagePath = isRead ? viewedImagePreviewPath(readPath) : undefined;
       const cleanedOutput =
         tool.name === "read" && output !== undefined ? nativeReadOutput(output) : output;
       return {
         ...base,
-        title: isRead && readPath !== undefined ? formatReadToolLabel(readPath) : base.title,
+        title:
+          tool.name.toLowerCase() === "read" && readPath !== undefined
+            ? formatReadToolLabel(readPath)
+            : base.title,
         type: "dynamic_tool",
         toolName: tool.name,
         input,
         ...(cleanedOutput === undefined && !tool.files?.length
           ? {}
           : { output: openCodeToolOutput(cleanedOutput, tool.files) }),
-        ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
       };
     }
   }
