@@ -562,6 +562,7 @@ function catalogProviderFromServer(provider: ServerProvider): ComposerCatalogPro
       slug: model.slug,
       name: model.name,
       ...(model.shortName ? { shortName: model.shortName } : {}),
+      ...(model.badge === undefined ? {} : { badge: model.badge }),
       descriptors: model.capabilities?.optionDescriptors ?? [],
     })),
     skills: provider.skills.map(catalogSkill),
@@ -923,15 +924,25 @@ const make = Effect.gen(function* () {
             ),
             Effect.orElseSucceed(() => []),
           );
+    const shellList = older.length === 0 ? scoped.shells : [...scoped.shells, ...older];
     return matchComposerThreadItems({
-      shells: older.length === 0 ? scoped.shells : [...scoped.shells, ...older],
+      shells: shellList,
       environmentId,
       linkedEnvironments: NO_LINKED_ENVIRONMENTS,
       excludeThreadId: excludeThreadId === undefined ? null : excludeThreadId,
       query,
       now,
       threadOpens,
-    }).map((item) => ({ threadId: item.thread.threadId, title: item.label }));
+    }).map((item) => {
+      // matchComposerThreadItems lists a side chat only when it is this thread's own.
+      const sideChat =
+        shellList.find((shell) => shell.id === item.thread.threadId)?.lineage.sideChat === true;
+      return {
+        threadId: item.thread.threadId,
+        title: item.label,
+        ...(sideChat ? { sideChat: true } : {}),
+      };
+    });
   });
 
   const searchProjects = Effect.fn("ComposerApi.searchProjects")(function* (query: string) {

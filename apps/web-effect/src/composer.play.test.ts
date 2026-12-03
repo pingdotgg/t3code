@@ -82,7 +82,7 @@ const expectDraft = <E>(
   text: string,
 ) =>
   Effect.gen(function* () {
-    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
     const api = yield* ComposerApi.ComposerApi;
     const draft = yield* api.loadDraft(
       threadKey({ environmentId: memoryEnvironmentId, threadId: ThreadId.make("thread-1") }),
@@ -136,7 +136,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
       sendsDirectly: true,
       projectId: ProjectId.make("proj-1"),
     });
-    const prompt = HtmlLocator.label("Prompt");
+    const prompt = HtmlLocator.label("Message");
 
     yield* play.mounted(MountPromptEditor, edited("Look at @Thread"));
     yield* play.expect(Locator.text("ThreadView.ts")).toExist();
@@ -440,7 +440,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
     yield* play.mounted(MountPromptEditor, edited("Ship the composer"));
-    yield* play.keydown(HtmlLocator.label("Prompt"), "Enter");
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter");
 
     assert.deepStrictEqual(
       launched.map((input) => [input.model, input.workspace.type]),
@@ -683,4 +683,57 @@ it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#
     yield* play.expectIgnored();
     yield* expectDraft(play, "Draft in composer");
   }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("Stop takes Send's place while a turn runs, and waits until the stop lands", () =>
+  Effect.gen(function* () {
+    const running = { ...threadComposerProps, isRunning: true };
+    const play = yield* HtmlPlay.make(HostedComposer, running);
+    const stop = HtmlLocator.role("button", { name: "Stop generation" });
+    const stopping = HtmlLocator.role("button", { name: "Stopping" });
+    yield* play.expect(HtmlLocator.role("button", { name: "Steer message" })).toBeAbsent();
+
+    yield* play.click(stop);
+    yield* play.expect(stopping).toHaveAttribute("disabled", "");
+    // apps/web re-enables a stop that has not landed after 10 s.
+    yield* TestClock.adjust("10 seconds");
+    yield* play.expect(stop).toExist();
+
+    play.root.setProps({ ...running, isRunning: false });
+    yield* play.expect(stop).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("holding Command while a turn runs flips Send to the alternate action", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, { ...threadComposerProps, isRunning: true });
+    yield* play.mounted(MountPromptEditor, edited("Also check the tests"));
+    yield* play.expect(HtmlLocator.role("button", { name: "Steer message" })).toExist();
+
+    const mac = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
+    yield* play.press(mac ? "Meta" : "Control", mac ? { meta: true } : { ctrl: true });
+    yield* play.expect(HtmlLocator.role("button", { name: "Queue message" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("an offered prompt suggestion shows a Tab key that puts it in the prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    // The placeholder is hidden from screen readers, its Tab key with it.
+    const use = Locator.text("⇥ Tab");
+    yield* play.expect(Locator.text("Run the tests")).toExist();
+    yield* play.click(use);
+    yield* play.expect(use).toBeAbsent();
+    yield* play.expect(Locator.text("Run the tests")).toExist();
+  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
+);
+
+it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(Locator.text("Run the tests")).toExist();
+    yield* play.keydown(HtmlLocator.label("Message"), "Escape");
+    yield* play.expect(Locator.text("Run the tests")).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({ suggestion: "Run the tests" }))),
 );

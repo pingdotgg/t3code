@@ -135,3 +135,24 @@ describe("Composer send", () => {
     assert.isAbove(explored.states, 100);
   });
 });
+
+it("a recalled prompt brings back the threads it linked", () => {
+  const linked = { threadId: ThreadId.make("thread-2"), title: "Fix the build" };
+  const s = Story.start(ComposerNoDeps, {
+    ...props,
+    promptHistory: ["Compare with @thread", "Ship it"],
+    promptHistoryMentions: [[linked], []],
+  });
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  // Recall places the caret in the prompt; that focus is not what this covers.
+  const back = () => {
+    s.send(ComposerMessage.PressedHistoryKey({ direction: "back" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  back();
+  assert.deepStrictEqual(s.current.model.threadMentions, []);
+  back();
+  assert.strictEqual(s.current.model.draft, "Compare with @thread");
+  assert.deepStrictEqual(s.current.model.threadMentions, [linked]);
+});

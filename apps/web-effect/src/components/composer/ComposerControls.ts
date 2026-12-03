@@ -2,7 +2,14 @@ import { Mount, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
 import type { ProviderSkillSourceKind } from "@t3tools/client-runtime/providerSkills";
-import type { ProviderInstanceId, ProviderOptionDescriptor } from "@t3tools/contracts";
+import {
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  type ProviderInstanceId,
+  type ProviderOptionDescriptor,
+  PullRequestState,
+  type ResolvedKeybindingsConfig,
+} from "@t3tools/contracts";
+import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -35,6 +42,7 @@ import type { ProviderModelOption } from "../../model.ts";
 import {
   Badge,
   Button,
+  Kbd,
   fileTypeIconStyle,
   Input,
   LucideIcon,
@@ -61,6 +69,7 @@ import { ComposerMessage } from "./composerState.ts";
 import { ComposerIcons } from "./composerIcons.ts";
 import { describeEffort, splitDescriptors, visibleModelRows } from "./modelOptions.ts";
 import { ProviderIcon } from "./providerIcons.ts";
+import { PullRequestStateGlyph } from "../pullRequest/presentation.ts";
 
 type H = Html.H<ComposerMessage>;
 
@@ -104,8 +113,11 @@ const MODE_ICONS = {
 export const RuntimeModeIcon = <M>(h: Html.H<M>, mode: RuntimeModeValue, size: number) =>
   LucideIcon(h, MODE_ICONS[mode], { size });
 
+const isPullRequestState = Schema.is(PullRequestState);
+
 const menuItemIcon = (
   h: H,
+  m: Messages,
   item: ComposerMenuItem,
   providers: ReadonlyArray<ComposerCatalogProvider>,
 ) => {
@@ -133,15 +145,22 @@ const menuItemIcon = (
         size: 16,
       });
     }
-    case "pull-request":
-      return LucideIcon(h, GitPullRequest, { size: 16 }).attr(
-        "class",
-        "pointer-events-none size-4 shrink-0 text-[#828dfb]",
-      );
+    // apps/web's resolvePullRequestState: the icon, tone and name follow the pull request's state.
+    case "pull-request": {
+      const state = item.pullRequest.state;
+      return isPullRequestState(state)
+        ? PullRequestStateGlyph(h, { state, isDraft: item.pullRequest.isDraft }, m)
+        : LucideIcon(h, GitPullRequest, { size: 16 }).attr(
+            "class",
+            "pointer-events-none size-4 shrink-0 text-[#828dfb]",
+          );
+    }
     default:
       return null;
   }
 };
+
+const SKILL_PREFIX = "/skill:";
 
 const DESCRIPTION_CLASS = "min-w-0 flex-1 truncate text-left text-xs text-muted-foreground";
 
@@ -303,21 +322,30 @@ export const SuggestionDrawer = (
                   .on("pointerenter", ComposerMessage.HoveredMenuItem({ index: idx }))
                   .on("click", ComposerMessage.PickedMenuItem({ id: item.id }))
                   .children(
-                    menuItemIcon(h, item, options.providers),
-                    h.span
-                      .class("flex min-w-0 flex-1 items-center gap-2")
-                      .children(
-                        h.span
-                          .class(
-                            "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
-                          )
-                          .children(item.label),
-                        idx === options.index && item.description !== ""
-                          ? HighlightedDescription(h, item.id, item.description)
-                          : h.span.class(DESCRIPTION_CLASS).children(item.description),
-                        item.kind === "skill" &&
-                          SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
-                      ),
+                    menuItemIcon(h, options.m, item, options.providers),
+                    h.span.class("flex min-w-0 flex-1 items-center gap-2").children(
+                      h.span
+                        .class(
+                          "min-w-0 max-w-[45%] shrink-0 truncate font-sans text-xs font-medium",
+                        )
+                        .children(
+                          // apps/web mutes the `/skill:` prefix before the skill's name.
+                          item.kind === "skill" && item.label.startsWith(SKILL_PREFIX)
+                            ? [
+                                h.span
+                                  .key("prefix")
+                                  .class("text-secondary-label")
+                                  .children(SKILL_PREFIX),
+                                item.label.slice(SKILL_PREFIX.length),
+                              ]
+                            : item.label,
+                        ),
+                      idx === options.index && item.description !== ""
+                        ? HighlightedDescription(h, item.id, item.description)
+                        : h.span.class(DESCRIPTION_CLASS).children(item.description),
+                      item.kind === "skill" &&
+                        SkillSourceBadge(h, options.m, item.source, item.sourceSuffix),
+                    ),
                   ),
               ),
         ),
@@ -365,7 +393,43 @@ const SkillSourceBadge = (h: H, m: Messages, kind: ProviderSkillSourceKind, with
       m(withSuffix ? SKILL_SOURCE_LABEL[kind].skillLabel : SKILL_SOURCE_LABEL[kind].label),
     );
 
-/** apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below. */
+// Tailwind reads whole class names from the source, so each mode's preview selector is spelled out.
+const PERMISSION_PREVIEW: Record<RuntimeModeValue, string> = {
+  "approval-required":
+    "group-has-[[data-permission-mode=approval-required][data-highlighted]]/permissions:grid",
+  "auto-accept-edits":
+    "group-has-[[data-permission-mode=auto-accept-edits][data-highlighted]]/permissions:grid",
+  auto: "group-has-[[data-permission-mode=auto][data-highlighted]]/permissions:grid",
+  "full-access":
+    "group-has-[[data-permission-mode=full-access][data-highlighted]]/permissions:grid",
+};
+
+const permissionPreview = <M>(
+  h: Html.H<M>,
+  m: Messages,
+  key: string,
+  mode: RuntimeModeValue,
+  current: boolean,
+  className: string,
+) =>
+  h.div
+    .key(key)
+    .class("col-start-1 row-start-1 gap-0.5", className)
+    .children(
+      h.span
+        .class(current ? "text-sm text-foreground" : "text-sm text-muted-foreground")
+        .children(m(RUNTIME_MODE_CONFIG[mode].label)),
+      // Two lines reserved so the menu does not shift while you preview modes.
+      h.span
+        .class("min-h-8 text-xs leading-4 text-muted-foreground")
+        .children(m(RUNTIME_MODE_CONFIG[mode].description)),
+    );
+
+/**
+ * apps/web's ComposerPermissionsSection: the modes as one segmented row, the shown one named below.
+ * Hovering or focusing a mode previews its name and description; the menu marks that mode
+ * highlighted, so the preview follows it in CSS.
+ */
 export const PermissionsSection = <M>(
   h: Html.H<M>,
   menu: Menu.MenuParts,
@@ -377,7 +441,7 @@ export const PermissionsSection = <M>(
 ) =>
   h.div
     .attr("data-composer-permissions", "true")
-    .class("grid w-72 gap-1.5 px-2 py-1.5")
+    .class("group/permissions grid w-72 gap-1.5 px-2 py-1.5")
     .children(
       h.div
         .class("text-xs font-medium text-muted-foreground")
@@ -399,20 +463,33 @@ export const PermissionsSection = <M>(
                 closeOnClick: true,
               })
               .ref(PermissionModeRef.at(mode))
+              .attr("data-permission-mode", mode)
               .attr("aria-label", options.m(RUNTIME_MODE_CONFIG[mode].label))
               .children(RuntimeModeIcon(h, mode, 14)),
           ),
         ),
       h.div
         .attr("aria-hidden", "true")
-        .class("grid gap-0.5")
+        .class("grid")
         .children(
-          h.span
-            .class("text-sm text-foreground")
-            .children(options.m(RUNTIME_MODE_CONFIG[options.mode].label)),
-          h.span
-            .class("min-h-8 text-xs leading-4 text-muted-foreground")
-            .children(options.m(RUNTIME_MODE_CONFIG[options.mode].description)),
+          permissionPreview(
+            h,
+            options.m,
+            "shown",
+            options.mode,
+            true,
+            "grid group-has-[[data-highlighted]]/permissions:hidden",
+          ),
+          options.modes.map((mode) =>
+            permissionPreview(
+              h,
+              options.m,
+              mode,
+              mode,
+              mode === options.mode,
+              `hidden ${PERMISSION_PREVIEW[mode]}`,
+            ),
+          ),
         ),
     );
 
@@ -566,8 +643,8 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) =>
     .attr("aria-label", descriptor.label)
     .class("flex flex-col gap-0.5")
     .children(
-      selectableProviderOptionChoices(descriptor).map((option) =>
-        h.button
+      selectableProviderOptionChoices(descriptor).map((option) => {
+        const row = h.button
           .key(option.id)
           .attr("type", "button")
           .attr("role", "radio")
@@ -587,10 +664,57 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) =>
                 "class",
                 "pointer-events-none size-3.5 shrink-0",
               ),
-          ),
-      ),
+          );
+        // apps/web: the column is too narrow to print a level's description, so hover shows it.
+        return option.description
+          ? Tooltip.Trigger(h, {
+              key: `effort-${descriptor.id}-${option.id}`,
+              label: option.description,
+              side: "right",
+              popupClass: "max-w-56",
+              render: (trigger) => trigger(row),
+            })
+          : row;
+      }),
     );
 };
+
+type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
+
+/** apps/web's EffortRows for a reasoning switch: On and Off as the column's levels. */
+const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor) =>
+  h.div
+    .key(descriptor.id)
+    .attr("role", "radiogroup")
+    .attr("aria-label", descriptor.label)
+    .class("flex flex-col gap-0.5")
+    .children(
+      ([true, false] as const).map((value) => {
+        const selected = (descriptor.currentValue === true) === value;
+        return h.button
+          .key(String(value))
+          .attr("type", "button")
+          .attr("role", "radio")
+          .attr("aria-checked", selected ? "true" : "false")
+          .attr("data-effort-level", "true")
+          .class(COLUMN_ROW)
+          .on("click", ComposerMessage.SelectedModelOption({ id: descriptor.id, value }))
+          .children(
+            h.span
+              .class("min-w-0 flex-1 truncate")
+              .children(
+                value
+                  ? m(msg({ context: "option state" })`On`)
+                  : m(msg({ context: "option state" })`Off`),
+              ),
+            selected &&
+              LucideIcon(h, Check, { size: 14 }).attr(
+                "class",
+                "pointer-events-none size-3.5 shrink-0",
+              ),
+          );
+      }),
+    );
 
 /** apps/web's ComposerEffortColumn: the reasoning levels, then the model's other options. */
 const EffortColumn = (
@@ -636,7 +760,11 @@ const EffortColumn = (
                 .class("flex h-8 items-center px-2 text-sm text-muted-foreground")
                 .children(options.m(msg("No effort levels")))
             : [
-                effort?.type === "select" ? selectRows(h, effort, defaultLabel) : null,
+                effort?.type === "select"
+                  ? selectRows(h, effort, defaultLabel)
+                  : effort?.type === "boolean"
+                    ? booleanRows(h, options.m, effort)
+                    : null,
                 others.length > 0 &&
                   h.div
                     .key("others")
@@ -812,6 +940,10 @@ interface ModelPickerOptions {
   /** With several models picked, each launches its own thread (new threads only). */
   readonly multiSelect: boolean;
   readonly selectedModels: ReadonlyArray<string>;
+  /** The keymap that names the rows' jump keys. */
+  readonly keybindings: ResolvedKeybindingsConfig;
+  /** The provider is still listing this workspace's own models. */
+  readonly scanning: boolean;
 }
 
 /** The trigger's label for several picked models: two names, then a count. */
@@ -907,7 +1039,8 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
                 options.effort !== null &&
                 (options.effort.word !== null ||
                   options.effort.speed !== null ||
-                  options.effort.ultracode) &&
+                  options.effort.ultracode ||
+                  options.effort.contextWindow !== null) &&
                 h.span
                   .class(
                     "-ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground group-hover/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
@@ -919,6 +1052,12 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
                       FastBolt(h, options.effort.speed === "Ultrafast"),
                     options.effort.ultracode &&
                       LucideIcon(h, Workflow, { size: 12 }).attr("class", "size-3 shrink-0"),
+                    options.effort.contextWindow !== null &&
+                      h.span
+                        .attr("data-composer-control-label", "")
+                        .attr("data-composer-secondary-trait", "")
+                        .class("max-w-24 truncate text-xs")
+                        .children(options.effort.contextWindow),
                   ),
             ),
           ),
@@ -948,6 +1087,14 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
   const selectedKeys = new Set(
     options.selectedModels.length > 0 ? options.selectedModels : [options.current],
   );
+  const jumpLabels = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.slice(0, rows.length).map((command) =>
+    shortcutLabelForCommand(command, {
+      keybindings: options.keybindings,
+      context: { terminalFocus: false, modelPickerOpen: true },
+    }),
+  );
+  // In Favorites every row is starred, so the star shows only on hover.
+  const starOnHover = options.pickerProvider === "favorites" && !searching;
   const pick = (row: ProviderModelOption, additive: boolean) =>
     additive && options.multiSelect
       ? ComposerMessage.ToggledModelSelection({ provider: row.provider, model: row.model })
@@ -1024,7 +1171,9 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                             .children(
                               options.pickerProvider === "favorites" && !searching
                                 ? options.m(msg("No favorites yet"))
-                                : options.m(msg("No models found")),
+                                : options.scanning
+                                  ? options.m(msg("Searching project models..."))
+                                  : options.m(msg("No models found")),
                             )
                         : [
                             ...rows.map((row, index) => {
@@ -1032,6 +1181,10 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                               const selected = selectedKeys.has(key);
                               const favorite = favoriteKeys.has(key);
                               const provider = providerOf(row.provider);
+                              const catalogModel = provider?.models.find(
+                                (entry) => entry.slug === row.model,
+                              );
+                              const jumpLabel = jumpLabels[index] ?? null;
                               return h.div
                                 .key(key)
                                 .attr("role", "option")
@@ -1060,6 +1213,25 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                           "class",
                                           "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
                                         ),
+                                      catalogModel?.badge === "new" &&
+                                        h.span
+                                          .attr("aria-label", options.m(msg("New model")))
+                                          .class(
+                                            "shrink-0 rounded border border-update/35 bg-update/15 px-0.5 py-px text-3xs font-bold uppercase leading-none tracking-wide text-update-foreground",
+                                          )
+                                          .children(
+                                            options.m(
+                                              msg({ context: "badge on a newly added model" })`New`,
+                                            ),
+                                          ),
+                                      catalogModel?.isUnavailable === true &&
+                                        Badge(h, { variant: "outline", size: "sm" }).children(
+                                          options.m(
+                                            msg({
+                                              context: "badge on a model that cannot be selected",
+                                            })`Unavailable`,
+                                          ),
+                                        ),
                                     ),
                                   h.button
                                     .attr("type", "button")
@@ -1072,9 +1244,6 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                     .attr("aria-pressed", favorite ? "true" : "false")
                                     .class(
                                       "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
-                                      favorite
-                                        ? ""
-                                        : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
                                     )
                                     .on(
                                       "click",
@@ -1086,11 +1255,17 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                     .children(
                                       LucideIcon(h, Star, { size: 12 }).attr(
                                         "class",
-                                        favorite
-                                          ? "pointer-events-none size-3 fill-current"
-                                          : "pointer-events-none size-3",
+                                        [
+                                          "pointer-events-none size-3",
+                                          favorite && "fill-current text-warning",
+                                          (!favorite || starOnHover) &&
+                                            "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 in-focus-visible:opacity-100 pointer-coarse:opacity-100",
+                                        ]
+                                          .filter(Boolean)
+                                          .join(" "),
                                       ),
                                     ),
+                                  jumpLabel !== null && Kbd(h).children(jumpLabel),
                                 );
                             }),
                             legacy.length > 0 &&

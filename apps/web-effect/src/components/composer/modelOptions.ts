@@ -18,6 +18,7 @@ import {
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
 
+import { mFallback, msg, type M } from "gt-i18n";
 import type { ProviderModelOption } from "../../model.ts";
 import type {
   ComposerCatalog,
@@ -126,7 +127,10 @@ export function splitDescriptors(descriptors: ReadonlyArray<ProviderOptionDescri
  * apps/web's describeComposerEffort with the "label" effort display: the effort word, a bolt for
  * Fast, a workflow mark for Ultracode, and the full traits text for screen readers.
  */
-export function describeEffort(descriptors: ReadonlyArray<ProviderOptionDescriptor>) {
+export function describeEffort(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  resolve: M = mFallback,
+) {
   if (descriptors.length === 0) return null;
   const reasoning = descriptors.find(isReasoningSelect);
   const display = buildTraitsTriggerDisplay({
@@ -138,10 +142,20 @@ export function describeEffort(descriptors: ReadonlyArray<ProviderOptionDescript
   const word = !effort
     ? null
     : effort.type === "boolean"
-      ? null
+      ? effort.currentValue === true
+        ? resolve(msg`${{ option: effort.label }} On`)
+        : resolve(msg`${{ option: effort.label }} Off`)
       : (getProviderOptionCurrentLabel(effort) ?? (effort.id === "thinking" ? effort.label : null));
+  // Agent options such as modes live in the picker; the trigger adds only the context window.
+  const contextWindowDescriptor = descriptors.find(
+    (descriptor) => descriptor.type === "select" && descriptor.id === "contextWindow",
+  );
   return {
     word,
+    contextWindow:
+      contextWindowDescriptor === undefined
+        ? null
+        : getProviderOptionCurrentLabel(contextWindowDescriptor),
     speed:
       display.speedLabel === "Fast" || display.speedLabel === "Ultrafast"
         ? display.speedLabel

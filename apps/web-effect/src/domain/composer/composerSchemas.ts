@@ -69,6 +69,10 @@ export const ComposerCatalogModel = Schema.Struct({
   name: Schema.String,
   shortName: Schema.optional(Schema.String),
   descriptors: Schema.Array(ProviderOptionDescriptor),
+  /** The provider marks the model newly added; the picker badges it. */
+  badge: Schema.optional(Schema.Literal("new")),
+  /** The provider lists the model but cannot run it now. */
+  isUnavailable: Schema.optional(Schema.Boolean),
 });
 export type ComposerCatalogModel = typeof ComposerCatalogModel.Type;
 
@@ -166,7 +170,12 @@ export type PickerTab = typeof PickerTab.Type;
 export type ModelFavorite = typeof ModelFavorite.Type;
 
 /** A thread the prompt links to; sent as a context record so the agent can read it. */
-export const ThreadMention = Schema.Struct({ threadId: ThreadId, title: Schema.String });
+export const ThreadMention = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  /** This thread's own side chat, which the `@` list names as one. */
+  sideChat: Schema.optional(Schema.Boolean),
+});
 export type ThreadMention = typeof ThreadMention.Type;
 
 /** Another project on the thread's machine, which `@` inserts as its folder. */

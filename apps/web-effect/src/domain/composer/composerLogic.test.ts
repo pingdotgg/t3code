@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 
 import {
   activeTrigger,
+  menuEmptyState,
   triggerKey,
   triggerStateAfterCaretMove,
   triggerStateAfterEdit,
@@ -30,4 +31,16 @@ it("never opens a menu on a caret move alone, but the next edit there does", () 
   const edited = "see @srcs then";
   const after = triggerStateAfterEdit(edited, 9, state.dismissedTrigger);
   assert.isNotNull(activeTrigger(edited, 9, after.dismissedTrigger, after.caretClosedTrigger));
+});
+
+it("says why the # list is empty when the project has no readable pull requests, as apps/web", () => {
+  const trigger = activeTrigger("see #", 5, null);
+  assert.strictEqual(
+    menuEmptyState(trigger, undefined, "unavailable"),
+    "Pull requests are not available for this project.",
+  );
+  assert.strictEqual(
+    menuEmptyState(trigger, undefined, "failed"),
+    "Pull requests could not be read for this project.",
+  );
 });

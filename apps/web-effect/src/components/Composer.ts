@@ -45,6 +45,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import {
+  Check,
   CornerUpRight,
   File as FileIcon,
   Image as ImageIcon,
@@ -93,7 +94,7 @@ import {
   ListMentionablePullRequests,
   mentionQueryArgs,
 } from "./pullRequest/pullRequestListQueries.ts";
-import { Alert, fileTypeIconStyle, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
+import { Alert, fileTypeIconStyle, Kbd, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
 import {
   awaitingReconnectGrace,
   ComposerBannerStack,
@@ -104,7 +105,6 @@ import {
 } from "./composer/ComposerBanner.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import {
-  COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
   ModelPicker,
   PermissionModeRef,
@@ -142,6 +142,7 @@ import {
   withCitationComment,
   withoutCitation,
   type ComposerMenuItem,
+  type PullRequestListProblem,
 } from "../domain/composer/composerLogic.ts";
 import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
@@ -176,7 +177,9 @@ import {
   type ComposerData,
   type ComposerView,
   ComposerProps,
+  DismissedPromptSuggestions,
   DismissedProviderStatuses,
+  promptSuggestionKey,
   type PendingAttachment,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
@@ -1002,6 +1005,14 @@ function pullRequestMatches(
   }));
 }
 
+/** apps/web's workspace skill scan: the provider has not listed this workspace's skills yet. */
+const scanningWorkspace = (model: Pick<ComposerView, "catalog">, props: ComposerProps) =>
+  props.cwd.length > 0 &&
+  model.catalog !== null &&
+  findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
+    (entry) => entry.cwd === props.cwd,
+  ) === false;
+
 function menuStateOf(
   model: ComposerView,
   props: ComposerProps,
@@ -1054,11 +1065,20 @@ function menuStateOf(
         );
   const index =
     items.length === 0 ? 0 : ((model.menuIndex % items.length) + items.length) % items.length;
+  const pullRequestProblem: PullRequestListProblem =
+    props.projectId === undefined
+      ? "unavailable"
+      : AsyncResult.isFailure(pullRequests)
+        ? "failed"
+        : null;
   const pending =
     (trigger?.kind === "path" && model.fileQuery !== trigger.query) ||
+    ((trigger?.kind === "skill" || trigger?.kind === "slash-command") &&
+      scanningWorkspace(model, props)) ||
     (trigger?.kind === "pull-request" &&
+      pullRequestProblem === null &&
       (AsyncResult.isInitial(pullRequests) || AsyncResult.isWaiting(pullRequests)));
-  return { trigger, items, highlighted: items[index] ?? null, index, pending };
+  return { trigger, items, highlighted: items[index] ?? null, index, pending, pullRequestProblem };
 }
 
 /** The permission mode the composer shows: a pick not yet saved, else the thread's. */
@@ -1238,6 +1258,9 @@ const FOOTER_FIELDS = [
   "defaultRuntimeMode",
   "uploading",
   "projectClone",
+  "replacing",
+  "stopPhase",
+  "alternateHeld",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -1272,19 +1295,30 @@ function ComposerFooter(
   const runtimeMode = effectiveRuntimeMode(model, props);
   const sendBlock = sendBlockReason(model, props);
   const canSend = hasContent && !props.isSending && model.uploading === 0 && sendBlock === null;
-  const runningAction = props.isRunning
-    ? dispatchModeFor({
-        running: true,
-        alternate: false,
-        followUpBehavior: model.settings.followUpBehavior,
-      })
-    : "auto";
+  const editingQueued = model.replacing !== null;
+  const stopWaiting = model.stopPhase === "pending" || model.stopPhase === "timedOut";
+  // apps/web: Stop takes Send's place while a turn can be stopped and there is nothing to send.
+  const stopReplacesSend = (props.isRunning || stopWaiting) && !hasContent && !editingQueued;
+  const followUpBehavior = model.settings.followUpBehavior;
+  const queuing =
+    props.isRunning &&
+    !editingQueued &&
+    dispatchModeFor({ running: true, alternate: model.alternateHeld, followUpBehavior }) ===
+      "queue";
   const mod = MOD_LABEL;
+  const alternateShortcut = shortcutLabelForCommand("composer.sendAlternate", {
+    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    context: {
+      composerFocus: true,
+      draftThreadRoute: props.threadId === undefined,
+      turnRunning: true,
+    },
+  });
   const compactTokens =
     props.compactBeforeSendTokens !== undefined && canSendDirectly(props)
       ? formatContextWindowTokens(props.compactBeforeSendTokens)
       : null;
-  const compactShown = compactTokens !== null && !props.isRunning;
+  const compactShown = compactTokens !== null && !props.isRunning && !editingQueued;
   const dictationShortcut =
     model.catalog?.keybindings === undefined
       ? DICTATION_SHORTCUT
@@ -1300,32 +1334,76 @@ function ComposerFooter(
           resolveStageLabel(model.catalog.serverVersion),
           model.settings.identificationMode,
         );
-  const sendLabel = compactsBeforeSend
-    ? m(msg("Compact and send"))
-    : props.isRunning
-      ? runningAction === "queue"
+  const sendLabel = editingQueued
+    ? m(msg("Update queued message"))
+    : compactsBeforeSend
+      ? m(msg("Compact and send"))
+      : queuing
         ? m(msg("Queue message"))
-        : m(msg("Steer message"))
-      : m(msg("Submit message"));
+        : props.isRunning
+          ? m(msg("Steer message"))
+          : m(msg("Submit message"));
   const sendStatus = sendBlock
     ? m(sendBlock)
     : model.uploading > 0
       ? m(msg("Uploading attachments"))
       : props.isSending
-        ? m(msg("Submitting message"))
+        ? editingQueued
+          ? m(msg("Updating queued message"))
+          : m(msg("Submitting message"))
         : null;
+  // apps/web names the alternate of the user's default, whichever modifier is held.
+  const dispatchTitle =
+    dispatchModeFor({ running: true, alternate: true, followUpBehavior }) === "queue"
+      ? alternateShortcut
+        ? m(
+            msg`Click to steer, ${{ modifier: mod }}-click or ${{ shortcut: alternateShortcut }} to queue`,
+          )
+        : m(msg`Click to steer, ${{ modifier: mod }}-click to queue`)
+      : alternateShortcut
+        ? m(
+            msg`Click to queue, ${{ modifier: mod }}-click or ${{ shortcut: alternateShortcut }} to steer`,
+          )
+        : m(msg`Click to queue, ${{ modifier: mod }}-click to steer`);
   const sendTitle =
     sendStatus ??
     (compactsBeforeSend
       ? m(msg`Summarize ${{ tokens: compactTokens }} tokens of history, then send`)
-      : props.isRunning
-        ? runningAction === "queue"
-          ? m(msg`Click to queue, ${{ modifier: mod }}-click to steer`)
-          : m(msg`Click to steer, ${{ modifier: mod }}-click to queue`)
+      : props.isRunning && !editingQueued
+        ? dispatchTitle
         : sendLabel);
+  const stopping = model.stopPhase === "pending";
+  const stopButton = WithTooltip(h, {
+    id: "stop",
+    label: stopping
+      ? m(msg("Stopping…"))
+      : m(msg({ context: "verb, stops the running agent" })`Interrupt`),
+    element: h.button
+      .attr("type", "button")
+      .attr("aria-label", stopping ? m(msg("Stopping")) : m(msg("Stop generation")))
+      .attr("disabled", stopping ? "" : undefined)
+      .class(
+        "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+      )
+      .on("click", ComposerMessage.PressedStop())
+      .children(
+        h
+          .el("svg")
+          .attrs({
+            width: "12",
+            height: "12",
+            viewBox: "0 0 12 12",
+            fill: "currentColor",
+            "aria-hidden": "true",
+          })
+          .children(h.el("rect").attrs({ x: "2", y: "2", width: "8", height: "8", rx: "1.5" })),
+      ),
+  });
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const providers = model.catalog?.providers ?? [];
   const pickerProvider = pickerTabOf(model, props);
+  // apps/web: below the footer's compact width, a dictation's recording pill takes the footer.
+  const takesFooter = dictating(model) ? "@max-[620px]/composer-surface:hidden" : "";
   return Tooltip.Provider(h, {
     key: "footer-tips",
     props: {},
@@ -1338,7 +1416,7 @@ function ComposerFooter(
           fileAttachmentStagingLimit(
             model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
           ) !== null &&
-            h.div.class("me-2").children(
+            h.div.class("me-2", takesFooter).children(
               WithTooltip(h, {
                 id: "attach",
                 label: m(msg("Attach files")),
@@ -1361,7 +1439,7 @@ function ComposerFooter(
             .children(
               h.div
                 .attr("data-chat-composer-controls", "footer")
-                .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")
+                .class("relative flex min-w-0 flex-1 items-center justify-end gap-0.5", takesFooter)
                 .children(
                   model.stash.length > 0 &&
                     StashPopover(h, {
@@ -1370,14 +1448,6 @@ function ComposerFooter(
                       entries: model.stash,
                       mod,
                     }),
-                  props.interactionMode === "plan" &&
-                    h.button
-                      .attr("type", "button")
-                      .attr("aria-pressed", "true")
-                      .attr("aria-label", m(msg("Toggle plan mode")))
-                      .class(COMPOSER_CONTROL, "bg-accent text-accent-foreground")
-                      .on("click", ComposerMessage.ToggledInteractionMode())
-                      .children(m(msg({ context: "interaction mode" })`Plan`)),
                   ModelPicker(h, {
                     m,
                     open: model.panel === "model",
@@ -1388,7 +1458,7 @@ function ComposerFooter(
                       ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
                       : modelName,
                     currentDriver: catalogProvider?.driver ?? props.provider,
-                    effort: describeEffort(descriptors),
+                    effort: describeEffort(descriptors, m),
                     modelOptions: props.modelOptions,
                     providers,
                     pickerProvider,
@@ -1401,6 +1471,8 @@ function ComposerFooter(
                     expandedLegacy: model.expandedLegacy,
                     multiSelect: props.selectedModels !== undefined,
                     selectedModels: props.selectedModels ?? [],
+                    keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+                    scanning: scanningWorkspace(model, props),
                   }),
                   runtimeMode !== null &&
                     runtimeMode !== model.defaultRuntimeMode &&
@@ -1412,38 +1484,6 @@ function ComposerFooter(
                       modes: runtimeModes,
                     }),
                 ),
-              props.isRunning &&
-                WithTooltip(h, {
-                  id: "stop",
-                  label: m(msg({ context: "verb, stops the running agent" })`Interrupt`),
-                  element: h.button
-                    .attr("type", "button")
-                    .attr("aria-label", m(msg("Stop generation")))
-                    .class(
-                      "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none [&_svg]:pointer-events-none",
-                    )
-                    .on("click", ComposerMessage.PressedStop())
-                    .children(
-                      h
-                        .el("svg")
-                        .attrs({
-                          width: "12",
-                          height: "12",
-                          viewBox: "0 0 12 12",
-                          fill: "currentColor",
-                          "aria-hidden": "true",
-                        })
-                        .children(
-                          h.el("rect").attrs({
-                            x: "2",
-                            y: "2",
-                            width: "8",
-                            height: "8",
-                            rx: "1.5",
-                          }),
-                        ),
-                    ),
-                }),
               h.div
                 .attr("data-chat-composer-compact-send", compactShown ? "true" : undefined)
                 .class(compactShown ? "flex items-center gap-2" : "contents")
@@ -1478,15 +1518,21 @@ function ComposerFooter(
                           ),
                         )
                         .attr("aria-pressed", model.keepFullHistory ? "false" : "true")
-                        .class(COMPACT_TOGGLE)
+                        .class(COMPACT_TOGGLE, takesFooter)
                         .on("click", ComposerMessage.ToggledKeepFullHistory())
                         .children(
                           LucideIcon(h, Minimize2, { size: 16 }),
-                          h.span.children(
+                          h.span.class("@max-[480px]/composer-surface:hidden").children(
                             model.keepFullHistory
-                              ? m(msg({ context: "keep full history instead of compacting" })`Keep`)
+                              ? m(
+                                  msg({
+                                    context: "keep full history instead of compacting",
+                                  })`Keep`,
+                                )
                               : m(
-                                  msg({ context: "verb, compact history before sending" })`Compact`,
+                                  msg({
+                                    context: "verb, compact history before sending",
+                                  })`Compact`,
                                 ),
                           ),
                           h.span.class("text-muted-foreground").children(compactTokens),
@@ -1512,42 +1558,45 @@ function ComposerFooter(
                           ),
                         ),
                     }),
-                  (!props.isRunning || hasContent) &&
-                    WithTooltip(h, {
-                      id: "send",
-                      label: sendTitle,
-                      element: h.button
-                        .attr("type", "button")
-                        .attr("data-slot", "button")
-                        .attr("aria-label", sendStatus ?? sendLabel)
-                        .attr("disabled", canSend ? undefined : "")
-                        .attr("aria-busy", sendBusy ? "true" : undefined)
-                        .class(
-                          "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                          stage !== null
-                            ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-                            : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-                        )
-                        .on("click", ({ meta, ctrl }) =>
-                          ComposerMessage.PressedSend({ alternate: meta || ctrl }),
-                        )
-                        .children(
-                          stage !== null &&
-                            h.span
-                              .attr("aria-hidden", "true")
-                              .class("pointer-events-none absolute inset-0 -z-10")
-                              .children(StageBackdrop(h, stage)),
-                          sendBusy
-                            ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                            : props.isRunning
-                              ? LucideIcon(
-                                  h,
-                                  runningAction === "queue" ? ListPlus : CornerUpRight,
-                                  { size: 16 },
-                                )
-                              : SendArrow(h),
-                        ),
-                    }),
+                  stopReplacesSend
+                    ? stopButton
+                    : WithTooltip(h, {
+                        id: "send",
+                        label: sendTitle,
+                        element: h.button
+                          .attr("type", "button")
+                          .attr("data-slot", "button")
+                          .attr("aria-label", sendStatus ?? sendLabel)
+                          .attr("disabled", canSend ? undefined : "")
+                          .attr("aria-busy", sendBusy ? "true" : undefined)
+                          .class(
+                            "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                            stage !== null
+                              ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                              : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                          )
+                          .on("click", ({ meta, ctrl }) =>
+                            ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                          )
+                          .children(
+                            stage !== null &&
+                              h.span
+                                .attr("aria-hidden", "true")
+                                .class("pointer-events-none absolute inset-0 -z-10")
+                                .children(StageBackdrop(h, stage)),
+                            sendBusy
+                              ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                              : editingQueued
+                                ? LucideIcon(h, Check, { size: 16 })
+                                : queuing
+                                  ? LucideIcon(h, ListPlus, { size: 16 })
+                                  : props.isRunning
+                                    ? LucideIcon(h, CornerUpRight, { size: 16 })
+                                    : SendArrow(h),
+                          ),
+                      }),
+                  // Keeps the clicked target at the right edge if typing changes the action.
+                  !stopReplacesSend && stopWaiting && stopButton,
                 ),
             ),
         ),
@@ -1723,7 +1772,10 @@ function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messa
 }
 
 // Marked once: `msg` encodes its message on every call, and the view runs on every keystroke.
-const PROMPT_LABEL = msg("Prompt");
+const PROMPT_LABEL = msg({ context: "noun, label of the message input" })`Message`;
+// Switching threads lands focus on the prompt, so its label names the thread.
+const promptLabelOf = (title: string | undefined) =>
+  title === undefined ? PROMPT_LABEL : msg`Message ${{ title }}`;
 
 const listboxLabelOf = (kind: string | undefined) =>
   kind === "path"
@@ -1911,6 +1963,7 @@ const ComposerDef = Html.component({
   reads: {
     i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
+    dismissedPromptSuggestions: DismissedPromptSuggestions,
   },
   queries: {
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
@@ -1957,7 +2010,10 @@ type DraftCommand =
 
 const recallPrompt = ($: ComposerStep, index: number) => {
   const text = $.props.promptHistory?.[index] ?? "";
-  return writeDraft($, text, text.length, { placeCaret: true }).evolve({ historyIndex: index });
+  return writeDraft($, text, text.length, { placeCaret: true }).evolve({
+    historyIndex: index,
+    threadMentions: $.props.promptHistoryMentions?.[index] ?? [],
+  });
 };
 
 /** apps/web: recall past the loaded prompts asks the thread for older ones, then continues. */
@@ -2728,8 +2784,17 @@ const formatContextWindowTokens = (value: number) =>
         : `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}m`;
 
 // The default keybindings and platform are fixed for the page's life; resolve them once.
-const MOD_LABEL =
-  typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+const MOD_LABEL = IS_MAC ? "⌘" : "Ctrl";
+/** The key whose hold flips a send while a turn runs to the alternate action. */
+const ALTERNATE_MODIFIER_KEY = IS_MAC ? "Meta" : "Control";
+const alternateModifierOf = (press: Pick<Html.KeyPayload, "meta" | "ctrl">) =>
+  IS_MAC ? press.meta : press.ctrl;
+
+/** apps/web's STOP_PENDING_MAX_MS: a stop that has not landed by then can be pressed again. */
+const STOP_PENDING_MAX = "10 seconds";
+/** apps/web's STOP_LANDED_CLICK_GUARD_MS, so repeated Stop clicks cannot send. */
+const STOP_LANDED_CLICK_GUARD = "500 millis";
 const DICTATION_SHORTCUT = shortcutLabelForCommand("composer.dictation", {
   keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
 });
@@ -2865,6 +2930,12 @@ const openVoiceSettings = Router.push(
   AppRoute.SettingsSection({ params: { section: "voice" } }),
 ).pipe(Command.asNoop);
 
+/** Whether letting go of the dictation chord pressed at `pressedAt` finishes the recording. */
+const releaseFinishesVoice = ($: ComposerStep, pressedAt: number, at: number) => {
+  const mode = viewOf($).settings.voiceShortcutMode;
+  return mode === "hold" || (mode === "auto" && at - pressedAt >= HOLD_THRESHOLD_MS);
+};
+
 /** apps/web's composerShortcutCommands and model picker keys, against this composer's state. */
 const runShortcut = ($: ComposerStep, command: string) => {
   switch (command) {
@@ -2993,6 +3064,8 @@ export const ComposerNoDeps = ComposerDef.make({
       providerRefreshing: false,
       projectClone: null,
       replacing: null,
+      stopPhase: null,
+      alternateHeld: false,
     }).run(LoadComposerState.make({ draftKey: key }));
   },
   update: {
@@ -3086,8 +3159,25 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedSendKey: ($, { alternate, variant }) =>
       sendOrWarn($, alternate, messagesFor($.reads.i18n.locale), variant),
     PressedShortcut: ($, { command }) => runShortcut($, command),
-    PressedSend: ($, { alternate }) => sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
-    PressedStop: ($) => $.emit(ComposerEvents.RequestedStop()),
+    // apps/web: the action that took Stop's place ignores clicks for a moment.
+    PressedSend: ($, { alternate }) =>
+      $.model.stopPhase === "landed"
+        ? $.model
+        : sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
+    PressedStop: ($) =>
+      $.model.stopPhase === "pending"
+        ? $.model
+        : $.evolve({ stopPhase: "pending" }).emit(ComposerEvents.RequestedStop()),
+    ElapsedStopWait: ($) =>
+      $.model.stopPhase === "pending" ? $.evolve({ stopPhase: "timedOut" }) : $.model,
+    StoppedRun: ($) =>
+      $.model.stopPhase === "pending" || $.model.stopPhase === "timedOut"
+        ? $.evolve({ stopPhase: "landed" })
+        : $.model,
+    EndedStopGuard: ($) =>
+      $.model.stopPhase === "landed" ? $.evolve({ stopPhase: null }) : $.model,
+    ChangedAlternateModifier: ($, { held }) =>
+      $.model.alternateHeld === held ? $.model : $.evolve({ alternateHeld: held }),
     PressedAttach: ($) => $.run(pickFiles()),
     MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
     PickedMenuItem: ($, { id }) => {
@@ -3287,12 +3377,6 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     EnteredDropZone: ($) => $.evolve({ dragActive: true }),
     LeftDropZone: ($) => $.evolve({ dragActive: false }),
-    ToggledInteractionMode: ($) =>
-      $.emit(
-        ComposerEvents.SelectedInteractionMode({
-          interactionMode: $.props.interactionMode === "plan" ? "default" : "plan",
-        }),
-      ),
     SucceededSearchFiles: ($, { query, entries }) =>
       query === $.model.fileQuery ? $.evolve({ fileResults: entries }) : $.model,
     SucceededSearchThreads: ($, { query, threads, projects }) =>
@@ -3332,7 +3416,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const index = $.model.historyIndex;
       if (direction === "forward") {
         if (index === null) return $.evolve({ historyLoading: null });
-        if (index + 1 >= history.length) return writeDraft($, "", 0);
+        if (index + 1 >= history.length) return writeDraft($, "", 0).evolve({ threadMentions: [] });
         return recallPrompt($, index + 1);
       }
       if ($.model.historyLoading !== null) return $.model;
@@ -3386,6 +3470,14 @@ export const ComposerNoDeps = ComposerDef.make({
     CancelledFreshSession: ($) => $.evolve({ freshSession: false }),
     ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
     ReceivedPromptSuggestion: ($, { text }) => $.evolve({ suggestion: text }),
+    DismissedPromptSuggestion: ($) => {
+      const text = $.model.suggestion;
+      if (text === null) return $.model;
+      const key = promptSuggestionKey($.props.environmentId, $.props.threadId, text);
+      return $.reads.dismissedPromptSuggestions.includes(key)
+        ? $.model
+        : $.run(DismissedPromptSuggestions.set([...$.reads.dismissedPromptSuggestions, key]));
+    },
     AcceptedPromptSuggestion: ($) => {
       const text = $.model.suggestion;
       return text === null || $.model.draft.length > 0 ? $.model : editPrompt($, text, text.length);
@@ -3421,6 +3513,14 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     RepeatedRestoreKey: ($) => $.model,
     ReleasedRestoreKey: ($) => $.evolve({ holdingRestoreKey: false }),
+    BlurredWindow: ($, { at }) => {
+      const press = $.model.voicePress;
+      const finishes = press !== null && releaseFinishesVoice($, press.at, at);
+      return $.combine(
+        ($) => $.evolve({ holdingRestoreKey: false, alternateHeld: false, voicePress: null }),
+        ($) => (finishes ? toggleVoice($) : $.model),
+      );
+    },
     DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) => toggleVoice($),
@@ -3492,8 +3592,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (code !== null && code !== press.code && !press.modifiers.includes(key ?? "")) {
         return $.model;
       }
-      const mode = viewOf($).settings.voiceShortcutMode;
-      const finishes = mode === "hold" || (mode === "auto" && at - press.at >= HOLD_THRESHOLD_MS);
+      const finishes = releaseFinishesVoice($, press.at, at);
       return $.combine(
         ($) => $.evolve({ voicePress: null }),
         ($) => (finishes ? toggleVoice($) : $.model),
@@ -3926,11 +4025,7 @@ export const ComposerNoDeps = ComposerDef.make({
             ),
           ),
         ),
-      props.cwd.length > 0 &&
-        model.catalog !== null &&
-        findCatalogProvider(model.catalog, props.provider)?.workspaces?.some(
-          (entry) => entry.cwd === props.cwd,
-        ) === false &&
+      scanningWorkspace(model, props) &&
         Subscription.make("composer-workspace-catalog", `${props.provider}\u0000${props.cwd}`, () =>
           Stream.unwrap(
             Effect.map(ComposerApi.ComposerApi, (api) =>
@@ -4011,25 +4106,67 @@ export const ComposerNoDeps = ComposerDef.make({
           },
           { preventDefault: true },
         ),
-      // apps/web's Permissions menu: Tab closes it onto its trigger, so focus stays in the picker.
-      // The kit menu keeps focus inside while open, and takes Tab in its own capture listener to
-      // move focus past the trigger, so this listens in the document's capture phase, before it.
-      model.pickerPermissionsOpen &&
-        props.onScreen !== false &&
+      model.stopPhase === "pending" &&
+        Subscription.make(
+          "stop-wait",
+          Stream.fromEffect(
+            Effect.as(Effect.sleep(STOP_PENDING_MAX), ComposerMessage.ElapsedStopWait()),
+          ),
+        ),
+      (model.stopPhase === "pending" || model.stopPhase === "timedOut") &&
+        !props.isRunning &&
+        Subscription.make("stop-landed", Stream.succeed(ComposerMessage.StoppedRun())),
+      model.stopPhase === "landed" &&
+        Subscription.make(
+          "stop-guard",
+          props.isRunning,
+          (running): Stream.Stream<ComposerMessage> =>
+            running
+              ? Stream.succeed(ComposerMessage.EndedStopGuard())
+              : Stream.fromEffect(
+                  Effect.as(
+                    Effect.sleep(STOP_LANDED_CLICK_GUARD),
+                    ComposerMessage.EndedStopGuard(),
+                  ),
+                ),
+        ),
+      // apps/web's Permissions menu: Tab closes it onto its trigger. The kit menu takes Tab in its
+      // own capture listener, so this listens in the capture phase, before it. While a turn runs
+      // it also takes the bare Command (Ctrl elsewhere) press that flips Send to the alternate.
+      props.onScreen !== false &&
+        (model.pickerPermissionsOpen || props.isRunning) &&
         HtmlSubscription.onDocument(
           "keydown",
-          (press) =>
-            press.key === "Tab" && !press.shift && !press.alt && !press.ctrl && !press.meta
-              ? ComposerMessage.ToggledPickerPermissions({ open: false })
-              : undefined,
+          (press) => {
+            if (
+              model.pickerPermissionsOpen &&
+              press.key === "Tab" &&
+              !press.shift &&
+              !press.alt &&
+              !press.ctrl &&
+              !press.meta
+            ) {
+              return ComposerMessage.ToggledPickerPermissions({ open: false });
+            }
+            return props.isRunning && !model.alternateHeld && press.key === ALTERNATE_MODIFIER_KEY
+              ? ComposerMessage.ChangedAlternateModifier({ held: true })
+              : undefined;
+          },
           { capture: true, preventDefault: true },
+        ),
+      model.alternateHeld &&
+        HtmlSubscription.onDocument(
+          "keyup",
+          (release) =>
+            release.key === ALTERNATE_MODIFIER_KEY || !alternateModifierOf(release)
+              ? ComposerMessage.ChangedAlternateModifier({ held: false })
+              : undefined,
+          { capture: true },
         ),
       model.holdingRestoreKey &&
         HtmlSubscription.onDocument("keyup", (release) =>
           release.key === "Enter" ? ComposerMessage.ReleasedRestoreKey() : undefined,
         ),
-      model.holdingRestoreKey &&
-        HtmlSubscription.onWindow("blur", () => ComposerMessage.ReleasedRestoreKey()),
       model.voicePress !== null &&
         HtmlSubscription.onDocument("keyup", (release) =>
           ComposerMessage.ReleasedDictationKey({
@@ -4038,9 +4175,11 @@ export const ComposerNoDeps = ComposerDef.make({
             at: release.timeStamp,
           }),
         ),
-      model.voicePress !== null &&
+      // A window has one blur listener per instance, so a held restore key, dictation chord and
+      // alternate modifier all let go through one message.
+      (model.holdingRestoreKey || model.voicePress !== null || model.alternateHeld) &&
         HtmlSubscription.onWindow("blur", (blur) =>
-          ComposerMessage.ReleasedDictationKey({ code: null, key: null, at: blur.timeStamp }),
+          ComposerMessage.BlurredWindow({ at: blur.timeStamp }),
         ),
       (model.voice === "recording" || model.voice === "transcribing") &&
         Subscription.make("voice-preview", voicePreviewMessages),
@@ -4088,8 +4227,14 @@ export const ComposerNoDeps = ComposerDef.make({
       props.cwd,
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    const promptLabel = m(promptLabelOf(props.threadTitle));
     const suggestion =
-      model.suggestion !== null && model.draft.length === 0 && !props.isRunning
+      model.suggestion !== null &&
+      model.draft.length === 0 &&
+      !props.isRunning &&
+      !h.reads.dismissedPromptSuggestions.includes(
+        promptSuggestionKey(props.environmentId, props.threadId, model.suggestion),
+      )
         ? model.suggestion
         : null;
 
@@ -4111,6 +4256,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (p.key === "Escape") {
         if (model.panel !== "none") return ComposerMessage.DismissedPanels();
         if (menuOpen) return ComposerMessage.DismissedMenu();
+        if (suggestion !== null) return ComposerMessage.DismissedPromptSuggestion();
         return undefined;
       }
       if (p.key === "Tab" && !p.shift && !modKey && suggestion !== null) {
@@ -4177,121 +4323,140 @@ export const ComposerNoDeps = ComposerDef.make({
       .attrs(workspaceAreaAttrs("composer", 2))
       .class("px-5 pb-5 pt-2")
       .children(
-        h.div.class("relative mx-auto w-full max-w-[46rem]", SURFACE_VARS, stack).children(
-          ComposerBannerStack(
-            h,
-            composerBannerItems(h, {
-              model,
-              dismissedProviderStatus: h.reads.dismissedProviderStatus,
-              onThread: props.threadId !== undefined,
-              disconnecting: h.isRunning(DisconnectServer),
-              m,
-            }),
-          )?.key("banners"),
-          h.div
-            .key("surface")
-            .attr("data-chat-composer-surface", "true")
-            .class(
-              SURFACE,
-              model.dragActive
-                ? "after:border-dashed after:border-ring"
-                : "after:border-(--chat-composer-outline)",
-            )
-            .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-            .on("drop", ({ files }) => ComposerMessage.DroppedFiles({ files: [...files] }))
-            .on("dragenter", ComposerMessage.EnteredDropZone())
-            .on("dragleave", ComposerMessage.LeftDropZone())
-            .children(
-              h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4").children(
-                (model.uploadError || model.runtimeError) &&
-                  Alert(h, { variant: "error", size: "sm" })
-                    .class("mb-2")
-                    .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                AttachmentRow(h, model, m),
-                h.div.class("relative grid text-sm leading-relaxed").children(
-                  h.div
-                    .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
-                    .ref(PromptRef)
-                    // The editor takes these over once it loads; until then the host is the prompt.
-                    .attr("role", "textbox")
-                    .attr("aria-multiline", "true")
-                    .attr("aria-label", m(PROMPT_LABEL))
-                    .attr("data-composer-key", composerFocusKey(props))
-                    .attr("data-composer-prompt", "true")
-                    .class(
-                      "peer col-start-1 row-start-1 min-h-[2lh] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
-                    )
-                    .onMount(
-                      MountPromptEditor(
-                        promptEditorArgs(model, props, catalogProvider, h.reads.i18n.locale, {
-                          "aria-label": m(PROMPT_LABEL),
-                          "data-composer-key": composerFocusKey(props),
-                          "aria-expanded": menuOpen ? "true" : "false",
-                          "aria-autocomplete": "list",
-                        }),
-                      ).pipe(Mount.map(promptEditorMessage)),
-                    )
-                    .on("keydown", keydown, { preventDefault: true })
-                    .on("focusout", ComposerMessage.LeftPrompt()),
-                  // The host shows none of the draft until the editor loads; this holds its text
-                  // and height meanwhile, so a saved draft is there from the first frame.
-                  model.draft.length > 0 &&
+        h.div
+          .class(
+            "@container/composer-surface group/composer-surface relative mx-auto w-full max-w-[46rem]",
+            SURFACE_VARS,
+            stack,
+          )
+          .children(
+            ComposerBannerStack(
+              h,
+              composerBannerItems(h, {
+                model,
+                dismissedProviderStatus: h.reads.dismissedProviderStatus,
+                onThread: props.threadId !== undefined,
+                disconnecting: h.isRunning(DisconnectServer),
+                m,
+              }),
+            )?.key("banners"),
+            h.div
+              .key("surface")
+              .attr("data-chat-composer-surface", "true")
+              .class(
+                SURFACE,
+                model.dragActive
+                  ? "after:border-dashed after:border-ring"
+                  : "after:border-(--chat-composer-outline)",
+              )
+              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+              .on("drop", ({ files }) => ComposerMessage.DroppedFiles({ files: [...files] }))
+              .on("dragenter", ComposerMessage.EnteredDropZone())
+              .on("dragleave", ComposerMessage.LeftDropZone())
+              .children(
+                h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4").children(
+                  (model.uploadError || model.runtimeError) &&
+                    Alert(h, { variant: "error", size: "sm" })
+                      .class("mb-2")
+                      .children(m(model.uploadError ?? model.runtimeError ?? "")),
+                  AttachmentRow(h, model, m),
+                  h.div.class("relative grid text-sm leading-relaxed").children(
                     h.div
-                      .key("draft-preview")
-                      .attr("aria-hidden", "true")
+                      .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
+                      .ref(PromptRef)
+                      // The editor takes these over once it loads; until then the host is the prompt.
+                      .attr("role", "textbox")
+                      .attr("aria-multiline", "true")
+                      .attr("aria-label", promptLabel)
+                      .attr("data-composer-key", composerFocusKey(props))
+                      .attr("data-composer-prompt", "true")
                       .class(
-                        "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                        "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                       )
-                      .children(model.draft),
-                  model.draft.length === 0 &&
-                    h.div
-                      .key("placeholder")
-                      .attr("aria-hidden", "true")
-                      .class(
-                        "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                      .onMount(
+                        MountPromptEditor(
+                          promptEditorArgs(model, props, catalogProvider, h.reads.i18n.locale, {
+                            "aria-label": promptLabel,
+                            "data-composer-key": composerFocusKey(props),
+                            "aria-expanded": menuOpen ? "true" : "false",
+                            "aria-autocomplete": "list",
+                          }),
+                        ).pipe(Mount.map(promptEditorMessage)),
                       )
+                      .on("keydown", keydown, { preventDefault: true })
+                      .on("focusout", ComposerMessage.LeftPrompt()),
+                    // The host shows none of the draft until the editor loads; this holds its text
+                    // and height meanwhile, so a saved draft is there from the first frame.
+                    model.draft.length > 0 &&
+                      h.div
+                        .key("draft-preview")
+                        .attr("aria-hidden", "true")
+                        .class(
+                          "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                        )
+                        .children(model.draft),
+                    model.draft.length === 0 &&
+                      h.div
+                        .key("placeholder")
+                        .attr("aria-hidden", "true")
+                        .class(
+                          "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                        )
+                        .children(
+                          suggestion ?? m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
+                          // The placeholder ignores pointer events so clicks reach the editor; only
+                          // this hint opts back in.
+                          suggestion !== null &&
+                            h.button
+                              .attr("type", "button")
+                              .attr("tabindex", "-1")
+                              .attr("aria-label", m(msg("Use suggested prompt")))
+                              .class(
+                                "pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground",
+                              )
+                              .on("pointerdown", () => undefined, { preventDefault: "always" })
+                              .on("click", ComposerMessage.AcceptedPromptSuggestion())
+                              .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                        ),
+                  ),
+                  model.citationComment !== null &&
+                    model.citationAnchor === model.citationComment.start &&
+                    h.span
+                      .key("citation-comment")
+                      .class("contents")
                       .children(
-                        suggestion !== null
-                          ? m(msg`${{ suggestion }}  (Tab)`)
-                          : m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
+                        CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props)),
                       ),
                 ),
-                model.citationComment !== null &&
-                  model.citationAnchor === model.citationComment.start &&
-                  h.span
-                    .key("citation-comment")
-                    .class("contents")
-                    .children(
-                      CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props)),
-                    ),
+                model.voicePreview !== null &&
+                  (model.voice === "recording" || model.voice === "transcribing") &&
+                  LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
+                // One tooltip group for the footer's controls, as apps/web's shared tooltip.
+                h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
               ),
-              model.voicePreview !== null &&
-                (model.voice === "recording" || model.voice === "transcribing") &&
-                LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
-              // One tooltip group for the footer's controls, as apps/web's shared tooltip.
-              h.lazy(ComposerFooter, props, m, hasContent, ...footerInputs(model)),
-            ),
-          model.voiceSetup !== null &&
-            VoiceSetupDialog(h, {
-              setup: model.voiceSetup,
-              m,
-              locale: h.reads.i18n.locale ?? "en",
-              microphones: model.settings.microphones,
-            }),
-          menuOpen &&
-            SuggestionDrawer(h, {
-              m,
-              label: m(listboxLabelOf(menu.trigger?.kind)),
-              items: menu.items,
-              index: menu.index,
-              empty: menu.pending
-                ? menu.trigger?.kind === "pull-request"
-                  ? m(msg("Finding pull request..."))
-                  : m(msg("Searching workspace files..."))
-                : menuEmptyState(menu.trigger, m),
-              providers,
-            }).key("menu"),
-        ),
+            model.voiceSetup !== null &&
+              VoiceSetupDialog(h, {
+                setup: model.voiceSetup,
+                m,
+                locale: h.reads.i18n.locale ?? "en",
+                microphones: model.settings.microphones,
+              }),
+            menuOpen &&
+              SuggestionDrawer(h, {
+                m,
+                label: m(listboxLabelOf(menu.trigger?.kind)),
+                items: menu.items,
+                index: menu.index,
+                empty: menu.pending
+                  ? menu.trigger?.kind === "pull-request"
+                    ? m(msg("Finding pull request..."))
+                    : menu.trigger?.kind === "skill" || menu.trigger?.kind === "slash-command"
+                      ? m(msg("Searching workspace skills..."))
+                      : m(msg("Searching workspace files..."))
+                  : menuEmptyState(menu.trigger, m, menu.pullRequestProblem),
+                providers,
+              }).key("menu"),
+          ),
       );
   },
 });

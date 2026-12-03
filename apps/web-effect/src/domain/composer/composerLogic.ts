@@ -315,7 +315,10 @@ export function buildMenuItems(
         kind: "thread" as const,
         id: `thread:${thread.threadId}`,
         label: thread.title,
-        description: resolve(msg("Thread")),
+        description:
+          thread.sideChat === true
+            ? resolve(msg("Side chat"))
+            : resolve(msg({ context: "noun, search result type" })`Thread`),
         threadId: thread.threadId,
       }));
     // The picker hides older models by default, so they don't fill the mention list's cap.
@@ -451,15 +454,26 @@ export function buildMenuItems(
   return searchSlashItems([...builtins, ...providerCommands, ...skillItems], trigger.query);
 }
 
-export const menuEmptyState = (trigger: ComposerTrigger | null, resolve: M = mFallback): string =>
+/** Why the `#` list has nothing to offer beyond no match: no project, or its list failed. */
+export type PullRequestListProblem = "unavailable" | "failed" | null;
+
+export const menuEmptyState = (
+  trigger: ComposerTrigger | null,
+  resolve: M = mFallback,
+  pullRequestProblem: PullRequestListProblem = null,
+): string =>
   trigger?.kind === "skill"
     ? resolve(msg("No skills found. Try / to browse provider commands."))
     : trigger?.kind === "path"
       ? resolve(msg("No matching files or folders."))
       : trigger?.kind === "pull-request"
-        ? trigger.query
-          ? resolve(msg`No pull request matches ${{ query: trigger.query }}.`)
-          : resolve(msg("No pull requests found in this repository."))
+        ? pullRequestProblem === "unavailable"
+          ? resolve(msg("Pull requests are not available for this project."))
+          : pullRequestProblem === "failed"
+            ? resolve(msg("Pull requests could not be read for this project."))
+            : trigger.query
+              ? resolve(msg`No pull request matches ${{ query: trigger.query }}.`)
+              : resolve(msg("No pull requests found in this repository."))
         : resolve(msg("No matching command."));
 
 /** The trigger at the caret whose menu is open: neither dismissed nor only reached by the caret. */

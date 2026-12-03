@@ -56,6 +56,8 @@ export type ComposerRequest = typeof ComposerRequest.Type;
 
 export const ComposerProps = Schema.Struct({
   threadId: Schema.optional(ThreadId),
+  /** The thread's title, which names the prompt for screen readers as focus lands on it. */
+  threadTitle: Schema.optional(Schema.String),
   /**
    * False while the thread it belongs to stays mounted but hidden: it takes no document keys and
    * stops dictating. Shown when omitted.
@@ -89,6 +91,8 @@ export const ComposerProps = Schema.Struct({
   sendsDirectly: Schema.optional(Schema.Boolean),
   /** Earlier user prompts in this thread, oldest first, recalled with ArrowUp in an empty prompt. */
   promptHistory: Schema.optional(Schema.Array(Schema.String)),
+  /** The threads each `promptHistory` entry links, by index, so a recalled prompt keeps its chips. */
+  promptHistoryMentions: Schema.optional(Schema.Array(Schema.Array(ThreadMention))),
   /**
    * Names the older page holding earlier prompts while one remains. ArrowUp past the oldest prompt
    * emits `RequestedEarlierPrompts`, and recall continues once this changes.
@@ -297,6 +301,13 @@ export const ComposerModel = Schema.Struct({
       previousPreviews: Schema.Record(Schema.String, Schema.String),
     }),
   ),
+  /**
+   * apps/web's Stop phases: asked and waiting, waited out (Stop works again), and landed, when the
+   * action taking Stop's place ignores clicks for a moment so a repeat Stop click cannot send.
+   */
+  stopPhase: Schema.NullOr(Schema.Literals(["pending", "timedOut", "landed"])),
+  /** Command (Ctrl elsewhere) is held, which flips the send button to the alternate action. */
+  alternateHeld: Schema.Boolean,
 });
 export type ComposerModel = typeof ComposerModel.Type;
 
@@ -344,6 +355,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedShortcut: { command: Schema.String },
   PressedSend: { alternate: Schema.Boolean },
   PressedStop: {},
+  /** The stop waited 10 s without the turn ending, so Stop works again. */
+  ElapsedStopWait: {},
+  /** The turn ended after a stop. */
+  StoppedRun: {},
+  /** The click guard after a landed stop ran out, or a new turn started. */
+  EndedStopGuard: {},
+  /** Command (Ctrl elsewhere) went down or up while a turn runs. */
+  ChangedAlternateModifier: { held: Schema.Boolean },
   PressedAttach: {},
   MovedMenuHighlight: { delta: Schema.Number },
   PickedMenuItem: { id: Schema.String },
@@ -415,7 +434,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   RemovedAttachment: { id: ChatAttachmentId },
   EnteredDropZone: {},
   LeftDropZone: {},
-  ToggledInteractionMode: {},
   RequestedOpenPanel: { panel: ComposerPanel },
   HoveredMenuItem: { index: Schema.Number },
   SucceededSearchFiles: { query: Schema.String, entries: Schema.Array(ProjectFileEntry) },
@@ -453,6 +471,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ToggledKeepFullHistory: {},
   ReceivedPromptSuggestion: { text: Schema.NullOr(Schema.String) },
   AcceptedPromptSuggestion: {},
+  /** Escape in an empty prompt set the offered suggestion aside. */
+  DismissedPromptSuggestion: {},
   ToggledStash: {},
   PressedStashShortcut: {},
   PressedStashShortcutBehindModal: {},
@@ -484,7 +504,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     modifiers: Schema.Array(Schema.String),
     at: Schema.Number,
   },
-  /** A key went up, or the window lost focus (null keys), while the chord was held. */
+  /** The window lost focus while a key was held: a restored stash's Enter, dictation, or Command. */
+  BlurredWindow: { at: Schema.Number },
+  /** A key went up while the dictation chord was held. */
   ReleasedDictationKey: {
     code: Schema.NullOr(Schema.String),
     key: Schema.NullOr(Schema.String),
@@ -588,3 +610,18 @@ export const DismissedProviderStatuses = UiAtom.share(
   Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
   { name: "DismissedProviderStatuses", schema: Schema.Array(Schema.String) },
 );
+
+/**
+ * Prompt suggestions Escape dismissed, as `promptSuggestionKey` names them. apps/web keeps these for
+ * the session across every composer, so a remounted one does not offer a dismissed suggestion again.
+ */
+export const DismissedPromptSuggestions = UiAtom.share(
+  Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
+  { name: "DismissedPromptSuggestions", schema: Schema.Array(Schema.String) },
+);
+
+export const promptSuggestionKey = (
+  environmentId: string,
+  threadId: string | undefined,
+  text: string,
+) => `${environmentId}\u0000${threadId ?? ""}\u0000${text}`;
