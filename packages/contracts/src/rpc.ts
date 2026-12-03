@@ -514,6 +514,7 @@ export const WS_METHODS = {
   projectsEnsureScratch: "projects.ensureScratch",
   projectsCreateNew: "projects.createNew",
   projectsCreateFromThread: "projects.createFromThread",
+  threadsMoveWorkspace: "threads.moveWorkspace",
 
   shellOpenInEditor: "shell.openInEditor",
 
@@ -1809,6 +1810,23 @@ const WsProjectsCreateFromThreadRpc = Rpc.make(WS_METHODS.projectsCreateFromThre
   error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
 });
 
+export const ThreadWorkspaceDestination = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("project"), projectId: ProjectId }),
+  Schema.Struct({ type: Schema.Literal("scratch") }),
+  Schema.Struct({ type: Schema.Literal("directory"), path: TrimmedNonEmptyString }),
+  Schema.Struct({ type: Schema.Literal("project-directory"), path: TrimmedNonEmptyString }),
+]);
+export type ThreadWorkspaceDestination = typeof ThreadWorkspaceDestination.Type;
+
+const WsThreadsMoveWorkspaceRpc = Rpc.make(WS_METHODS.threadsMoveWorkspace, {
+  payload: Schema.Struct({
+    threadId: ThreadId,
+    target: ThreadWorkspaceDestination,
+  }),
+  success: Schema.Struct({ projectId: ProjectId, cwd: TrimmedNonEmptyString }),
+  error: Schema.Union([OrchestrationDispatchCommandError, EnvironmentAuthorizationError]),
+});
+
 const WsShellOpenInEditorRpc = Rpc.make(WS_METHODS.shellOpenInEditor, {
   payload: LaunchEditorInput,
   error: Schema.Union([ExternalLauncherError, EnvironmentAuthorizationError]),
@@ -2781,6 +2799,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsEnsureScratchRpc,
   WsProjectsCreateNewRpc,
   WsProjectsCreateFromThreadRpc,
+  WsThreadsMoveWorkspaceRpc,
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,

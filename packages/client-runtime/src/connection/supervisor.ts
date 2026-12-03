@@ -269,7 +269,7 @@ function unexpectedFailure(target: ConnectionTarget): TracedAttemptFailure {
   return {
     error: new ConnectionTransientError({
       reason: "transport",
-      ...translatableDetail(msg("{host} connection failed unexpectedly.", { host: target.label })),
+      ...translatableDetail(msg`${{ host: target.label }} connection failed unexpectedly.`),
     }),
     attemptSpan: Option.none(),
   };
@@ -305,9 +305,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const usesRelay = connectionRoutes(entry).some(
     (route) => route.target._tag === "RelayConnectionTarget",
   );
-  const setupTimeout = msg("{host} did not respond during connection setup.", {
-    host: target.label,
-  });
+  const setupTimeout = msg`${{ host: target.label }} did not respond during connection setup.`;
   const setupTimeoutDetail = usesRelay
     ? translatableDetail(setupTimeout, NETWORK_BLOCKING_HINT)
     : translatableDetail(setupTimeout);
@@ -361,25 +359,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     routes: new Map(),
   }));
 
-  // A route the better-route check just preflighted goes first and is trusted:
-  // its fresh check would race the head start again, and a busy client misses it.
   const attemptEntry = Effect.gen(function* () {
     const latest = yield* Ref.get(currentEntry);
     const routes = connectionRoutes(latest);
     const preferred = yield* Ref.getAndSet(preferredRouteId, Option.none());
-    if (Option.isNone(preferred)) return { entry: latest, options: {} };
+    if (Option.isNone(preferred)) return latest;
     const route = routes.find(
       (candidate) => connectionRouteId(candidate.target) === preferred.value,
     );
     return route === undefined
-      ? { entry: latest, options: {} }
-      : {
-          entry: entryWithRoutes(latest, [
-            route,
-            ...routes.filter((candidate) => candidate !== route),
-          ]),
-          options: { trustedRouteId: preferred.value },
-        };
+      ? latest
+      : entryWithRoutes(latest, [route, ...routes.filter((candidate) => candidate !== route)]);
   });
 
   const learnRoutesFrom = Effect.fnUntraced(function* (
@@ -585,15 +575,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     lastFailure: ConnectionAttemptError | null,
     synchronizedRoutes: Ref.Ref<number>,
   ) {
-    const { entry: attemptTarget, options } = yield* attemptEntry;
-    return yield* driver.connect(
-      attemptTarget,
-      (progress) =>
-        (progress.stage === "synchronizing"
-          ? Ref.update(synchronizedRoutes, (count) => count + 1)
-          : Effect.void
-        ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
-      options,
+    return yield* driver.connect(yield* attemptEntry, (progress) =>
+      (progress.stage === "synchronizing"
+        ? Ref.update(synchronizedRoutes, (count) => count + 1)
+        : Effect.void
+      ).pipe(Effect.andThen(reportProgress(attempt, nextGeneration, lastFailure, progress))),
     );
   });
 
@@ -1008,9 +994,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return yield* new ConnectionTransientError({
             reason: "timeout",
             ...translatableDetail(
-              msg("{host} did not respond to a connection health check.", {
-                host: target.label,
-              }),
+              msg`${{ host: target.label }} did not respond to a connection health check.`,
             ),
           });
         }
@@ -1322,10 +1306,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();
-          // Android reports a backgrounded app offline (it also destroys the
-          // app's sockets) and reports it online again only seconds after it
-          // returns, so returning to the app tries at once instead of waiting.
-          replacing = true;
         }
         continue;
       }
@@ -1438,9 +1418,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const applicationActivated = yield* waitForRetrySignal(delayMs);
       if (applicationActivated) {
         resetRetryLadder();
-        // Android often closes the socket just before the resume wakeup, so the
-        // wakeup lands here; it must skip the offline report as in the park above.
-        replacing = true;
       }
     }
   });
@@ -1504,8 +1481,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     wakeups.changes.pipe(
       Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
       Stream.runForEach((reason) =>
-        // A long suspension can hide a network change the platform never reported.
-        (reason === "network-changed" || reason === "application-active-long"
+        // A mobile app switch can hide a network change even after a brief suspension.
+        (reason === "network-changed" ||
+        reason === "application-active-probe" ||
+        reason === "application-active-long"
           ? forgetSilentRoutes
           : Effect.void
         ).pipe(

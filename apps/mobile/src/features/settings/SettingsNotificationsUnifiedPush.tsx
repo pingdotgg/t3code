@@ -29,12 +29,10 @@ export function SettingsNotificationsUnifiedPush() {
 
   const subtitle = {
     off: undefined,
-    "no-distributor": gt("Install a UnifiedPush distributor such as ntfy first"),
-    waiting: gt("Waiting for the distributor"),
-    failed: gt("The distributor refused the registration"),
-    ready: gt("Notifications arrive through {distributor}", {
-      distributor: state?.distributor ?? "UnifiedPush",
-    }),
+    "no-distributor": gt`Install a UnifiedPush distributor such as ntfy first`,
+    waiting: gt`Waiting for the distributor`,
+    failed: gt`The distributor refused the registration`,
+    ready: gt`Notifications arrive through ${{ distributor: state?.distributor ?? "UnifiedPush" }}`,
   }[status];
 
   const enable = async () => {
@@ -43,19 +41,19 @@ export function SettingsNotificationsUnifiedPush() {
     );
     if (permission._tag === "Failure" || permission.value.type !== "granted") {
       Dialog.alert(
-        gt("Notifications disabled"),
-        gt("Notifications were denied for this app. Open Settings to enable them."),
+        gt`Notifications disabled`,
+        gt`Notifications were denied for this app. Open Settings to enable them.`,
         [
-          { text: gt("Cancel"), style: "cancel" },
-          { text: gt("Open Settings"), onPress: () => void Linking.openSettings() },
+          { text: gt`Cancel`, style: "cancel" },
+          { text: gt`Open Settings`, onPress: () => void Linking.openSettings() },
         ],
       );
       return;
     }
     if ((await enableUnifiedPush()) === "none") {
       Dialog.alert(
-        gt("No UnifiedPush distributor"),
-        gt("Install a UnifiedPush distributor such as ntfy, then turn notifications on again."),
+        gt`No UnifiedPush distributor`,
+        gt`Install a UnifiedPush distributor such as ntfy, then turn notifications on again.`,
       );
     }
   };
@@ -72,7 +70,7 @@ export function SettingsNotificationsUnifiedPush() {
   };
 
   return (
-    <SettingsScreen title={gt("Notifications")}>
+    <SettingsScreen title={gt`Notifications`}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
@@ -80,10 +78,10 @@ export function SettingsNotificationsUnifiedPush() {
         contentContainerClassName="gap-6 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
-        <SettingsSection title={gt("Agent activity")}>
+        <SettingsSection title={gt`Agent activity`}>
           <SettingsSwitchRow
             icon="bell.badge"
-            label={gt("Device Notifications")}
+            label={gt`Device Notifications`}
             subtitle={subtitle}
             value={state?.enabled === true}
             onValueChange={(enabled) => {
@@ -94,7 +92,7 @@ export function SettingsNotificationsUnifiedPush() {
           {state?.lastMessageAt ? (
             <SettingsRow
               icon="clock"
-              label={gt("Last notification")}
+              label={gt`Last notification`}
               value={new Date(state.lastMessageAt).toLocaleString()}
               valuePosition="below"
             />

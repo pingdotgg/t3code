@@ -1,6 +1,5 @@
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -60,26 +59,22 @@ export type RouteCheck = "answered" | "silent" | "unchecked";
  */
 export type RoutePreflight = "ready" | "refused" | "unprepared" | "silent" | "unchecked";
 
+export type RouteOrder = "responsive" | "saved";
+
+/**
+ * "saved" waits for each route's check in saved order instead of giving direct
+ * routes a shared head start, trading slower relay fallback for saved priority.
+ */
+export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
+  "@t3tools/client-runtime/connection/driver/ConnectionRouteOrder",
+  { defaultValue: () => "responsive" },
+);
+
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
 const ROUTE_CHECK_HEAD_START_MS = 500;
-// A head start that ends this late means the client's own thread was busy (a
-// React Native render can hold it for over a second), so check answers that
-// arrived meanwhile have not been read yet. They get one more short wait
-// instead of being judged silent by a timer that fired late.
-const ROUTE_CHECK_LATE_TIMER_MS = 100;
-const ROUTE_CHECK_LATE_GRACE_MS = 150;
-
-export interface ConnectOptions {
-  /**
-   * A route that just passed its preflight. It is tried first without a fresh
-   * check, so a busy client does not miss the head start, land on a worse
-   * route and put the route it was switching to in cooldown.
-   */
-  readonly trustedRouteId?: string;
-}
 
 export class ConnectionDriver extends Context.Service<
   ConnectionDriver,
@@ -87,7 +82,6 @@ export class ConnectionDriver extends Context.Service<
     readonly connect: (
       entry: ConnectionCatalogEntry,
       reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
-      options?: ConnectOptions,
     ) => Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope>;
     readonly preflight: (
       entry: ConnectionCatalogEntry,
@@ -104,7 +98,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
   connectRoute: (
     route: ConnectionRoute,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
-  options: ConnectOptions = {},
+  routeOrder: RouteOrder = "responsive",
 ) {
   const routes = usableRoutes(entry);
   const attemptScope = yield* Scope.Scope;
@@ -142,27 +136,19 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     return { ...result.success, refusedRouteIds };
   }
   const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
-  const headStart = yield* Effect.forkChild(
-    Effect.gen(function* () {
-      const startedAt = yield* Clock.currentTimeMillis;
-      yield* Effect.sleep(ROUTE_CHECK_HEAD_START_MS);
-      const lateBy = (yield* Clock.currentTimeMillis) - startedAt - ROUTE_CHECK_HEAD_START_MS;
-      if (lateBy >= ROUTE_CHECK_LATE_TIMER_MS) yield* Effect.sleep(ROUTE_CHECK_LATE_GRACE_MS);
-    }),
-  );
+  const headStart =
+    routeOrder === "responsive"
+      ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
+      : undefined;
   const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
+  const stillSilent: typeof silent = [];
   for (const [index, route] of routes.entries()) {
-    const trusted =
-      options.trustedRouteId !== undefined &&
-      connectionRouteId(route.target) === options.trustedRouteId;
-    const check = trusted
-      ? "unchecked"
-      : yield* Effect.raceFirst(
-          Fiber.join(checks[index]!),
-          Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")),
-        );
+    const checked = Fiber.join(checks[index]!);
+    const check = yield* headStart === undefined
+      ? checked
+      : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
     if (check === "silent") {
-      silent.push({ route, index });
+      (headStart === undefined ? stillSilent : silent).push({ route, index });
       continue;
     }
     const result = yield* attempt(route);
@@ -170,7 +156,6 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     // An incompatible server is the same server on every route.
     if (result.failure.reason === "unsupported") return yield* result.failure;
   }
-  const stillSilent: typeof silent = [];
   while (silent.length > 0) {
     const { candidate, position, check } = yield* Effect.raceAllFirst(
       silent.map((candidate, position) =>
@@ -208,7 +193,7 @@ export const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")
     new ConnectionTransientError({
       reason: "endpoint-unavailable",
       ...translatableDetail(
-        msg("{host} did not answer on any saved route.", { host: entry.target.label }),
+        msg`${{ host: entry.target.label }} did not answer on any saved route.`,
       ),
     })
   );
@@ -238,6 +223,7 @@ export const make = Effect.gen(function* () {
   const resolver = yield* ConnectionResolver.ConnectionResolver;
   const sessions = yield* RpcSession.RpcSessionFactory;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
 
   // The descriptor is public, so this sends no credential to whatever
@@ -287,7 +273,6 @@ export const make = Effect.gen(function* () {
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
-    options?: ConnectOptions,
   ) {
     const target = entry.target;
     yield* Effect.annotateCurrentSpan({
@@ -325,7 +310,7 @@ export const make = Effect.gen(function* () {
         }
         return { prepared, session } satisfies RouteConnection;
       }),
-      options,
+      routeOrder,
     );
   });
 

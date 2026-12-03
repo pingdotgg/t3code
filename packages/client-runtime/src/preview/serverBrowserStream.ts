@@ -6,7 +6,7 @@ import {
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 
@@ -31,7 +31,7 @@ export interface PreviewStreamControl {
 
 export const previewStreamControlLabel = (
   control: PreviewStreamControl | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string =>
   !control
     ? resolve(msg("Connecting..."))
@@ -43,9 +43,7 @@ export const previewStreamControlLabel = (
           ? resolve(msg("Agent has control"))
           : control.controller === "another-viewer"
             ? resolve(msg("Another viewer has control"))
-            : resolve(
-                msg("Watching", { $context: "preview stream status, viewing without control" }),
-              );
+            : resolve(msg({ context: "preview stream status, viewing without control" })`Watching`);
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -285,6 +283,7 @@ export function createPreviewStreamClient(
     ws.binaryType = "arraybuffer";
     socket = ws;
     let opened = false;
+    let hostSetup: PreviewStreamHostSetup | null = null;
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
@@ -295,7 +294,8 @@ export function createPreviewStreamClient(
       if (event.data instanceof ArrayBuffer) {
         failures = 0;
         ws.send(ACK_MESSAGE);
-        events.onFrame(event.data);
+        // An empty message is the server timing the link by its ack.
+        if (event.data.byteLength > 0) events.onFrame(event.data);
         return;
       }
       if (typeof event.data !== "string") return;
@@ -329,7 +329,9 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
       } = message as Record<string, unknown>;
-      if (
+      if (type === "hostSetup") {
+        hostSetup = decodeHostSetup(event.data);
+      } else if (
         type === "fileChooser" &&
         typeof id === "string" &&
         typeof multiple === "boolean" &&
@@ -428,7 +430,7 @@ export function createPreviewStreamClient(
       }
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
-        events.onHostSetup?.(decodeHostSetup(event.reason));
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
@@ -531,7 +533,7 @@ const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ) =>
   setup.need === "sandbox"
     ? resolve(
