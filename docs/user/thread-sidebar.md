@@ -40,7 +40,7 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ### Working section (beta)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input.
+Enabled by default (**Settings → General → Working section**, per device). Unpinned threads with a running turn or a live subagent move into **Working**, below Active. Threads return to the top of Active when they finish, fail, need input, or are only waiting on a command, another thread, or a monitor such as a watched PR.
 
 While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
 
