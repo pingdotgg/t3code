@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
-import { GuestShareId } from "@t3tools/contracts";
+import { GuestMessageId, GuestShareId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -22,6 +22,7 @@ import type { Marked } from "@t3tools/client-runtime/errors";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { storedSessionJson } from "../../lib/storage.ts";
 
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { Alert, Button, Input, Spinner, Textarea } from "../../ui/index.ts";
@@ -39,6 +40,10 @@ import {
 } from "./guestStream.ts";
 
 const decodeGuestShareId = Schema.decodeOption(GuestShareId);
+
+// apps/web's key: the guest's messages still waiting for a transcript row survive a reload.
+const AWAITING_ROWS_LIMIT = 50;
+const awaitingRowsStore = storedSessionJson("t3:guest-awaiting-rows", Schema.Array(GuestMessageId));
 
 /** Where the page found its share: the URL, or a caller (an embedding page or a test). */
 const GuestEntry = Schema.Struct({
@@ -255,7 +260,10 @@ export const GuestView = Html.component({
         credential: null,
         name: "",
         joinError: null,
-        stream: initialGuestStreamState,
+        stream: {
+          ...initialGuestStreamState,
+          awaitingRowIds: new Set(awaitingRowsStore.readOr([])),
+        },
         rejected: false,
         historyError: null,
         text: "",
@@ -291,8 +299,14 @@ export const GuestView = Html.component({
       // The invite is spent; a remount must open the session, not the name form again.
       SucceededRedeem: ($) => $.evolve({ access: "session", credential: null }),
       FailedRedeem: ($, { message }) => $.evolve({ joinError: message }),
-      ReceivedStreamEvent: ($, { event }) =>
-        $.evolve({ stream: (stream) => applyGuestStreamEvent(stream, event) }),
+      ReceivedStreamEvent: ($, { event }) => {
+        const stream = applyGuestStreamEvent($.model.stream, event);
+        return stream.awaitingRowIds === $.model.stream.awaitingRowIds
+          ? $.evolve({ stream })
+          : $.evolve({ stream }).run(
+              awaitingRowsStore.save([...stream.awaitingRowIds].slice(-AWAITING_ROWS_LIMIT)),
+            );
+      },
       RejectedStream: ($) => $.evolve({ rejected: true }),
       PressedLoadEarlier: ($) => {
         const cursor = $.model.stream.historyCursor;

@@ -30,25 +30,28 @@ export interface StoredValue<A> {
   readonly clear: () => PersistCommand;
 }
 
-const browserStorage = (): Storage | null => {
+type Area = "local" | "session";
+
+const browserStorage = (area: Area): Storage | null => {
   try {
-    return typeof window === "undefined" ? null : window.localStorage;
+    if (typeof window === "undefined") return null;
+    return area === "session" ? window.sessionStorage : window.localStorage;
   } catch {
     return null;
   }
 };
 
-const readRaw = (key: string): string | null => {
+const readRaw = (key: string, area: Area = "local"): string | null => {
   try {
-    return browserStorage()?.getItem(key) ?? null;
+    return browserStorage(area)?.getItem(key) ?? null;
   } catch {
     return null;
   }
 };
 
-const writeRaw = (key: string, value: string | null): void => {
+const writeRaw = (key: string, value: string | null, area: Area = "local"): void => {
   try {
-    const storage = browserStorage();
+    const storage = browserStorage(area);
     if (value === null) storage?.removeItem(key);
     else storage?.setItem(key, value);
   } catch {
@@ -58,17 +61,27 @@ const writeRaw = (key: string, value: string | null): void => {
 
 export const PersistStoredValue = Command.make(
   "PersistStoredValue",
-  { args: { key: Schema.String, value: Schema.NullOr(Schema.String) } },
-  ({ key, value }) =>
+  {
+    args: {
+      key: Schema.String,
+      value: Schema.NullOr(Schema.String),
+      area: Schema.optional(Schema.Literals(["local", "session"])),
+    },
+  },
+  ({ key, value, area }) =>
     Effect.sync(() => {
-      writeRaw(key, value);
+      writeRaw(key, value, area);
       return Component.noop;
     }),
 );
 
 type PersistCommand = ReturnType<typeof PersistStoredValue.make>;
 
-const make = <S extends Pure>(key: string, codec: S): StoredValue<S["Type"]> => {
+const make = <S extends Pure>(
+  key: string,
+  codec: S,
+  area: Area = "local",
+): StoredValue<S["Type"]> => {
   const decode = Schema.decodeUnknownOption(codec);
   const encode = Schema.encodeOption(codec);
   const encoded = (value: S["Type"]): string | null =>
@@ -77,13 +90,15 @@ const make = <S extends Pure>(key: string, codec: S): StoredValue<S["Type"]> => 
       onSome: (raw) => (typeof raw === "string" ? raw : null),
     });
   const read = (): Option.Option<S["Type"]> => {
-    const raw = readRaw(key);
+    const raw = readRaw(key, area);
     return raw === null ? Option.none() : decode(raw);
   };
   const write = (value: S["Type"]): void => {
     const raw = encoded(value);
-    if (raw !== null) writeRaw(key, raw);
+    if (raw !== null) writeRaw(key, raw, area);
   };
+  const persist = (value: string | null) =>
+    PersistStoredValue.make(area === "local" ? { key, value } : { key, value, area });
   return {
     key,
     read,
@@ -91,15 +106,19 @@ const make = <S extends Pure>(key: string, codec: S): StoredValue<S["Type"]> => 
     write,
     get: Effect.sync(read),
     set: (value) => Effect.sync(() => write(value)),
-    remove: Effect.sync(() => writeRaw(key, null)),
-    save: (value) => PersistStoredValue.make({ key, value: encoded(value) }),
-    clear: () => PersistStoredValue.make({ key, value: null }),
+    remove: Effect.sync(() => writeRaw(key, null, area)),
+    save: (value) => persist(encoded(value)),
+    clear: () => persist(null),
   };
 };
 
 /** A value stored as JSON, decoded with `schema`. */
 export const storedJson = <S extends Pure>(key: string, schema: S): StoredValue<S["Type"]> =>
   make(key, Schema.fromJsonString(schema));
+
+/** A value stored as JSON in this tab's sessionStorage, which a reload keeps and a new tab doesn't. */
+export const storedSessionJson = <S extends Pure>(key: string, schema: S): StoredValue<S["Type"]> =>
+  make(key, Schema.fromJsonString(schema), "session");
 
 /** A value stored as a raw string; `codec` encodes to a string (for example `Schema.Literals`). */
 export const storedString = <S extends Pure & { readonly Encoded: string }>(
@@ -139,7 +158,7 @@ export function saveStoredPreferences(prefs: StoredAppPreferences): void {
 
 // One store for the stored Atoms: the browser's localStorage, or memory where there is none.
 const storageRuntime = Atom.runtime(
-  KeyValueStore.layerStorage(() => browserStorage() ?? memoryStorage()),
+  KeyValueStore.layerStorage(() => browserStorage("local") ?? memoryStorage()),
 );
 
 function memoryStorage(): Storage {
