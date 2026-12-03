@@ -33,10 +33,19 @@ const Hosted = Html.component({
         Toast.Provider(h, {
           children: [
             h.p.children(`opened:${opened}`),
-            SideChatPane(h, {
-              props: { threadId, environmentId: memoryEnvironmentId, cwd: "/repo", theme: "dark" },
-              onEmit: (event) =>
-                event._tag === "RequestedOpenAttachment" ? event.attachment.name : undefined,
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () =>
+                SideChatPane(h, {
+                  props: {
+                    threadId,
+                    environmentId: memoryEnvironmentId,
+                    cwd: "/repo",
+                    theme: "dark",
+                  },
+                  onEmit: (event) =>
+                    event._tag === "RequestedOpenAttachment" ? event.attachment.name : undefined,
+                }),
             }),
           ],
         }),

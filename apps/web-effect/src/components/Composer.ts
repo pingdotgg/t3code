@@ -4,6 +4,7 @@ import { mFallback, msg, part, plural } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import {
@@ -3667,6 +3668,12 @@ type SendVariant = "background" | "newThread" | undefined;
 /** The "Linked prompt ready" toast; the Toast provider's owner gives it the Replace draft action. */
 export const LINKED_PROMPT_READY_TOAST_ID = "composer-linked-prompt-ready";
 
+/** The composer's thread as a toast scope (`scopedThreadKey`); null on a new-thread draft. */
+const threadScopeOf = (props: ComposerProps) =>
+  props.threadId === undefined
+    ? null
+    : scopedThreadKey({ environmentId: props.environmentId, threadId: props.threadId });
+
 /**
  * apps/web's placeLinkedPrompt and warnAboutHiddenCharacters. The draft's text becomes the prompt
  * without moving focus or the caret.
@@ -3787,30 +3794,31 @@ const pickQuestionOption = (
 ) => {
   const picked = { questionDraft: pickOption(progress, value) };
   const displaced = progress.customAnswer;
-  const step =
-    displaced.trim().length === 0
-      ? $.evolve(picked)
-      : writeDraft($, carryDisplacedAnswer($.model.draft, displaced), null)
-          .evolve({
-            ...picked,
-            setAsideAnswers: [
-              ...$.model.setAsideAnswers,
-              {
-                requestId: progress.pending.requestId,
-                questionId: progress.question.id,
-                text: displaced,
-              },
-            ],
-          })
-          .send(
-            Toast.Owner,
-            Toast.add({
-              id: "composer-question-set-aside",
-              variant: "info",
-              title: m(msg("Your typed text was set aside")),
-              description: m(msg("It will be back in the composer once the question is answered.")),
-            }),
-          );
+  const setAside = () => {
+    const step = writeDraft($, carryDisplacedAnswer($.model.draft, displaced), null).evolve({
+      ...picked,
+      setAsideAnswers: [
+        ...$.model.setAsideAnswers,
+        {
+          requestId: progress.pending.requestId,
+          questionId: progress.question.id,
+          text: displaced,
+        },
+      ],
+    });
+    const toast: Toast.ToastInput = {
+      id: "composer-question-set-aside",
+      variant: "info",
+      title: m(msg("Your typed text was set aside")),
+      description: m(msg("It will be back in the composer once the question is answered.")),
+    };
+    // apps/web tags this toast with the thread, so it shows only while the thread is open.
+    const scope = threadScopeOf($.props);
+    return scope === null
+      ? step.send(Toast.Owner, Toast.add(toast))
+      : step.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
+  };
+  const step = displaced.trim().length === 0 ? $.evolve(picked) : setAside();
   return progress.question.multiSelect
     ? step
     : step.run(

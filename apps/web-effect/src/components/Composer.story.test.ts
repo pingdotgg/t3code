@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   ChatAttachmentId,
   MessageId,
@@ -321,6 +322,10 @@ it.effect("a desktop capture keeps its window details once its upload lands", ()
 );
 
 const requestId = RuntimeRequestId.make("req-1");
+const threadScope = scopedThreadKey({
+  environmentId: memoryEnvironmentId,
+  threadId: ThreadId.make("thread-1"),
+});
 const option = (label: string) => ({ label, description: `${label} option`, value: label });
 const pendingQuestion: PendingQuestion = {
   requestId,
@@ -408,8 +413,8 @@ describe("Composer question", () => {
     const s = startAsked();
     s.send(ComposerMessage.EditedPrompt({ value: "Maybe both?", cursor: 11, textChanged: true }));
     s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" })).sent(
-      Toast.Owner,
-      Toast.add({
+      Toast.ScopedOwner,
+      Toast.addScoped(threadScope, {
         id: "composer-question-set-aside",
         variant: "info",
         title: "Your typed text was set aside",
