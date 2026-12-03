@@ -941,6 +941,109 @@ it.effect("keeps the earlier exclusions when a slice ends on the instant it bega
   }),
 );
 
+it.effect(
+  "keeps a repository's cursor when its older slice fails, so the next load retries it",
+  () =>
+    Effect.gen(function* () {
+      let docsReads = 0;
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          project({ id: "p2", title: "docs", workspaceRoot: "/b", repository: "acme/docs" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            listChangeRequests: ({ repository }) => {
+              if (repository !== "acme/docs") {
+                return Effect.succeed({
+                  items: [changeRequest(5, "2026-07-01T00:00:00Z")],
+                  truncated: false,
+                  continues: false,
+                });
+              }
+              docsReads += 1;
+              return Effect.fail(requestFailed);
+            },
+          }),
+        ],
+      });
+      const cursors = {
+        "github.com acme/web": "2026-07-02T00:00:00Z|1|6",
+        "github.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+      };
+
+      const continued = yield* service.list({ state: "open", cursors });
+      const retried = yield* service.list({ state: "open", cursors });
+      const filtered = yield* service.list({
+        state: "open",
+        filters: { checks: "failing" },
+        cursors: { "github.com acme/docs": cursors["github.com acme/docs"] },
+      });
+      const first = yield* service.list({ state: "open" });
+
+      for (const result of [continued, retried, filtered]) {
+        assert.isTrue(result.truncated);
+        assert.deepStrictEqual(result.nextCursors, {
+          "github.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+        });
+      }
+      assert.strictEqual(docsReads, 4);
+      assert.isFalse(first.truncated);
+      assert.deepStrictEqual(first.nextCursors, {});
+    }),
+);
+
+it.effect("keeps the cursors of a host whose viewer could not be read while loading more", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({
+          id: "p2",
+          title: "docs",
+          workspaceRoot: "/b",
+          repository: "acme/docs",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(5, "2026-07-01T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+        fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+          getViewer: () =>
+            Effect.fail(
+              new PullRequestProviderError({
+                provider: SourceControlProviderKind.make("gitlab"),
+                operation: "getViewer",
+                reason: "failed",
+                detail: "HTTP 503",
+              }),
+            ),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({
+      state: "open",
+      cursors: {
+        "github.com acme/web": "2026-07-02T00:00:00Z|1|6",
+        "gitlab.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+      },
+    });
+
+    assert.isTrue(result.truncated);
+    assert.deepStrictEqual(result.nextCursors, {
+      "gitlab.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+    });
+  }),
+);
+
 it.effect("calls a transient viewer failure a failed operation, not a signed-out CLI", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -1258,6 +1361,29 @@ it.effect("reads a repository once when several worktrees share it", () =>
   }),
 );
 
+it.effect("asks the host with one Unicode form of the query", () =>
+  Effect.gen(function* () {
+    const queries: Array<string | undefined> = [];
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: (input) => {
+            queries.push(input.query);
+            return Effect.succeed({ items: [], truncated: false, continues: false });
+          },
+        }),
+      ],
+    });
+
+    yield* service.list({ state: "all", query: "cafe\u0301" });
+
+    assert.deepStrictEqual(queries, ["caf\u00e9"]);
+  }),
+);
+
 it.effect("keeps healthy repositories when one of them cannot be read", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
@@ -1383,6 +1509,32 @@ it.effect("puts the author a query names exactly ahead of those it only begins",
       ["octocat", "t3dotgg", "theo-browne"],
     );
     assert.strictEqual(result.truncated, true);
+  }),
+);
+
+it.effect("matches a typed capital sigma against a final sigma", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "pingdotgg/t3code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          searchRepositoryAuthors: () =>
+            Effect.succeed({
+              items: [{ login: "alex", name: "Νίκος", avatarUrl: null }],
+              truncated: false,
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.filterOptions({ kind: "authors", query: "Σ" });
+
+    assert.deepStrictEqual(
+      result.authors.map((author) => author.login),
+      ["alex"],
+    );
   }),
 );
 
@@ -3352,6 +3504,96 @@ it.effect("a refused merge notifies readers so they re-read the conflicting stat
     );
     yield* Effect.flip(service.runAction({ ...reference, action: "merge" }));
     assert.strictEqual(Option.getOrThrow(yield* Fiber.join(refreshed)).mergeability, "conflicting");
+  }),
+);
+
+it.effect("a label change that fails partway notifies readers so they re-read the labels", () =>
+  Effect.gen(function* () {
+    let labels = ["documentation", "needs review"];
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const base = fakePullRequestProvider(SourceControlProviderKind.make("github"));
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        {
+          ...base,
+          capabilities: { ...base.capabilities, labels: true },
+          getChangeRequest: () =>
+            Effect.succeed({
+              ...hostedChangeRequest("Body"),
+              labels: labels.map((name) => ({ name, color: null })),
+            }),
+          getViewerPermissions: () =>
+            Effect.succeed({ ...hostedChangeRequest("").viewerPermissions, labels: true }),
+          setLabels: (input) =>
+            Effect.suspend(() => {
+              labels = labels.filter((name) => name !== input.labels[0]);
+              return Effect.fail(
+                new PullRequestProviderError({
+                  provider: SourceControlProviderKind.make("github"),
+                  operation: "setLabels",
+                  reason: "failed",
+                  detail: "Temporarily unavailable",
+                }),
+              );
+            }),
+        },
+      ],
+    });
+
+    assert.lengthOf((yield* service.detail(reference)).labels, 2);
+    const refreshed = yield* service.subscribeRefreshes.pipe(
+      Stream.take(1),
+      Stream.mapEffect(() => service.detail(reference)),
+      Stream.runHead,
+      Effect.forkChild({ startImmediately: true }),
+    );
+    yield* Effect.flip(
+      service.setLabels({
+        ...reference,
+        labels: ["documentation", "needs review"],
+        applied: false,
+      }),
+    );
+    assert.deepStrictEqual(
+      Option.getOrThrow(yield* Fiber.join(refreshed)).labels.map((label) => label.name),
+      ["needs review"],
+    );
+  }),
+);
+
+it.effect("a label change refused before reaching the host keeps the listing", () =>
+  Effect.gen(function* () {
+    let listReads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.sync(() => {
+              listReads++;
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+    });
+
+    yield* service.list({ state: "open" });
+    yield* Effect.flip(
+      service.setLabels({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        labels: ["documentation"],
+        applied: false,
+      }),
+    );
+    yield* service.list({ state: "open" });
+    assert.strictEqual(listReads, 1);
   }),
 );
 
