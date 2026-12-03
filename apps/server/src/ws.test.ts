@@ -91,6 +91,7 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
+import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
@@ -100,7 +101,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as HostResources from "./resourceTelemetry/HostResources.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
-import * as ScratchThreadPromotion from "./project/ScratchThreadPromotion.ts";
+import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ModelManifest from "./provider/ModelManifest.ts";
@@ -165,6 +166,7 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
+import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
@@ -779,6 +781,92 @@ it.effect("shares each live event item across subscribers and dedupes bodies per
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
+it.effect("shell enrichment loads only projects at refreshed workspace roots", () =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectStore.make;
+    const changes = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
+    const at = "2026-10-27T00:00:00.000Z";
+    const workspaceRoot = "/tmp/enrichment-refresh";
+    const ids = Array.from({ length: 64 }, (_, index) =>
+      ProjectId.make(`project:enrichment:${index}`),
+    );
+    for (const [index, projectId] of ids.entries()) {
+      yield* projects.apply({
+        sequence: index + 1,
+        eventId: EventId.make(`event:${projectId}`),
+        aggregateKind: "project",
+        aggregateId: projectId,
+        occurredAt: at,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId,
+          title: projectId,
+          workspaceRoot: index < 2 ? workspaceRoot : `${workspaceRoot}/${index}`,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: at,
+          updatedAt: at,
+        },
+      });
+    }
+
+    const rowsRead: Array<number> = [];
+    const unresolved = {
+      repositoryIdentity: null,
+      faviconPath: null,
+      repositoryIdentityResolved: false,
+    };
+    const stream = yield* subscribeOrchestrationV2Shell({
+      afterSequence: 0,
+      requestCompletionMarker: true,
+    }).pipe(
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        listActiveSubagentThreadIds: () => Effect.succeed([]),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+      Effect.provideService(ProjectStore.ProjectStoreV2, {
+        ...projects,
+        listShells: (options) =>
+          projects
+            .listShells(options)
+            .pipe(Effect.tap((rows) => Effect.sync(() => rowsRead.push(rows.length)))),
+      }),
+      Effect.provideService(
+        ProjectService.ProjectService,
+        {} as ProjectService.ProjectService["Service"],
+      ),
+      Effect.provideService(ProjectEnrichment.ProjectEnrichmentService, {
+        subscribeChanges: PubSub.subscribe(changes),
+        getAvailable: () => Effect.succeed(unresolved),
+      } as unknown as ProjectEnrichment.ProjectEnrichmentService["Service"]),
+    );
+    const [refresh] = yield* stream.pipe(
+      Stream.tap((item) =>
+        item.kind === "synchronized"
+          ? PubSub.publish(changes, {
+              workspaceRoot,
+              repositoryIdentityResolved: true,
+              enrichment: { ...unresolved, repositoryIdentityResolved: true },
+            }).pipe(Effect.andThen(TestClock.adjust("25 millis")))
+          : Effect.void,
+      ),
+      Stream.filter((item) => item.kind === "snapshot"),
+      Stream.take(1),
+      Stream.runCollect,
+    );
+    assert.isDefined(refresh);
+    assert.deepEqual(
+      refresh.snapshot.projects.map((project) => project.id),
+      ids.slice(0, 2),
+    );
+    assert.deepEqual(refresh.resolvedRepositoryIdentityRoots, [workspaceRoot]);
+    assert.deepEqual(rowsRead, [64, 2], "startup and refresh project rows read");
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
 it.effect("shell snapshots omit idle children and older settled threads only on request", () =>
   Effect.gen(function* () {
     const shell = (
@@ -889,6 +977,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
+  Layer.succeed(BuiltInDrivers.SourceControlDrivers, []),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
@@ -978,6 +1067,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceEntries.WorkspaceEntries)({}),
   Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
   Layer.mock(TaskFolders.TaskFolders)({}),
+  Layer.mock(ThreadWorktreeRestore)({}),
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
@@ -1035,7 +1125,7 @@ it.live.each([
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
           namedProjectsRoot: process.cwd(),
         }),
-        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({}),
         Layer.mock(UsageLimitSources.UsageLimitSources)({}),
         Layer.mock(ExternalLauncher.ExternalLauncher)({}),
@@ -1097,6 +1187,7 @@ it.live.each([
 it.effect.each([
   "pending",
   "cached",
+  "omit-keybindings",
   "direct-pending",
   "direct-cached",
   "direct-failed",
@@ -1121,6 +1212,7 @@ it.effect.each([
       const remoteDiscoveryStarted = yield* Deferred.make<void>();
       const finishRemoteDiscovery = yield* Deferred.make<void>();
       const targets = [{ kind: "mdns" as const, host: "test.local" }];
+      const omitKeybindings = discovery === "omit-keybindings";
       const direct = discovery.startsWith("direct-");
       const bound = [{ kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" }];
       const endpoints = [
@@ -1137,9 +1229,9 @@ it.effect.each([
           resolveAvailableEditors: () =>
             Deferred.succeed(discoveryStarted, undefined).pipe(
               Effect.andThen(Deferred.await(finishDiscovery)),
-              Effect.as([]),
+              Effect.as(["file-manager"] as const),
             ),
-          resolveFileManagerRevealKind: () => Effect.undefined,
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed([]),
@@ -1178,7 +1270,7 @@ it.effect.each([
           scratchRoot: Effect.succeedNone,
           namedProjectsRoot: process.cwd(),
         }),
-        Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("config-test"),
@@ -1243,17 +1335,16 @@ it.effect.each([
         _tag: "Request",
         id: requestId,
         tag: WS_METHODS.subscribeServerConfig,
-        payload: {},
+        payload: omitKeybindings ? { omitKeybindings: true } : {},
         headers: Headers.empty,
       });
       yield* Deferred.await(discoveryStarted);
       assert.isTrue(yield* Deferred.isDone(remoteDiscoveryStarted));
 
-      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
-      yield* Deferred.succeed(finishDiscovery, undefined);
       const snapshot = yield* Queue.take(responses);
       assert.equal(snapshot.type, "snapshot");
       if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.deepEqual(snapshot.config.availableEditors, []);
       assert.deepEqual(
         snapshot.config.remoteOpenTargets,
         discovery === "cached" || direct ? targets : [],
@@ -1263,13 +1354,14 @@ it.effect.each([
         discovery === "direct-cached" ? endpoints : bound,
       );
       assert.isFalse(snapshot.config.settings.defaultAutoPull);
-      assert.deepEqual(snapshot.config.keybindings, initialKeybindings);
+      assert.deepEqual(snapshot.config.keybindings, omitKeybindings ? [] : initialKeybindings);
+      const duringDiscovery = yield* settings.updateSettings({ defaultAutoPull: true });
       const duringAck = yield* keybindings.upsertKeybindingRule({
         key: "mod+alt+y",
         command: "terminal.toggle",
       });
       yield* acknowledge;
-      yield* Deferred.await(keybindingsSubscribed);
+      if (!omitKeybindings) yield* Deferred.await(keybindingsSubscribed);
       yield* Deferred.await(settingsSubscribed);
 
       // Later updates expose a dropped buffered event as a value mismatch, not a timeout.
@@ -1281,9 +1373,12 @@ it.effect.each([
       const expectedSettings = [duringDiscovery, latestSettings].map((value) =>
         ServerSettings.redactServerSettingsForClient(value, { secretReferences: true }),
       );
-      const expectedKeybindings = [duringAck.keybindings, latestKeybindings.keybindings];
+      const expectedKeybindings = omitKeybindings
+        ? []
+        : [duringAck.keybindings, latestKeybindings.keybindings];
       // The two sources can interleave, but each must retain its own publication order.
-      for (let i = 0; i < 4; i++) {
+      const expectedUpdateCount = expectedSettings.length + expectedKeybindings.length;
+      for (let i = 0; i < expectedUpdateCount; i++) {
         const event = yield* Queue.take(responses);
         if (event.type === "settingsUpdated") {
           assert.deepEqual(event.payload.settings, expectedSettings.shift());
@@ -1337,6 +1432,17 @@ it.effect.each([
           yield* acknowledge;
         }
       }
+      yield* Deferred.succeed(finishDiscovery, undefined);
+      const resolvedEditors = yield* Queue.take(responses);
+      assert.equal(resolvedEditors.type, "snapshot");
+      if (resolvedEditors.type !== "snapshot") return yield* Effect.die("Missing editors");
+      assert.deepEqual(resolvedEditors.config.availableEditors, ["file-manager"]);
+      assert.equal(resolvedEditors.config.shellRevealInFileManagerKind, "file-explorer");
+      assert.deepEqual(
+        resolvedEditors.config.keybindings,
+        omitKeybindings ? [] : latestKeybindings.keybindings,
+      );
+      yield* acknowledge;
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
       if (direct) yield* Deferred.await(directStopped);
     }).pipe(
@@ -1402,7 +1508,7 @@ it.effect("access changes made while the snapshot loads reach the client after i
               Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
                 namedProjectsRoot: "/unused",
               }),
-              Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+              Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
               Layer.mock(ServerEnvironment.ServerEnvironment)({}),
               Layer.mock(EnvironmentAuth.EnvironmentAuth)({
                 listPairingLinks: () => Effect.succeed([]),
@@ -1559,7 +1665,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         scratchRoot: Effect.succeedNone,
         namedProjectsRoot: process.cwd(),
       }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getDescriptor: Effect.succeed({
           environmentId: EnvironmentId.make("config-test"),
@@ -1950,7 +2056,7 @@ it.effect("a missing thread worktree gets its project's skills in the cwd snapsh
         scratchRoot: Effect.succeedNone,
         namedProjectsRoot: process.cwd(),
       }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2050,7 +2156,7 @@ it.effect(
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-          Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2141,7 +2247,7 @@ it.effect(
           Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
           Layer.mock(DirectEndpoints.DirectEndpoints)({}),
           Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-          Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+          Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
           Layer.mock(ServerEnvironment.ServerEnvironment)({}),
           Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         );
@@ -2226,7 +2332,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2306,7 +2412,7 @@ it.effect("a publish whose push fails still refreshes the new remote", () =>
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
@@ -2635,6 +2741,7 @@ it.effect.each([
             afterSequence: last!.sequence,
           }).pipe(Effect.as([]));
         }
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
         const stream = yield* subscribeOrchestrationV2Shell({
           afterSequence: last!.sequence,
           requestCompletionMarker: true,
@@ -2645,7 +2752,12 @@ it.effect.each([
                 ]),
               }
             : {}),
-        });
+        }).pipe(
+          Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, {
+            ...events,
+            readApplicationEvents: () => Stream.die("A cursor at the head has no events to replay"),
+          }),
+        );
         return yield* stream.pipe(
           Stream.takeUntil((item) => item.kind === "synchronized"),
           Stream.map((item) => item.kind),
@@ -2877,7 +2989,7 @@ it.effect("ACP session RPCs list a thread missing its history and repair it on i
       Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-      Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
       Layer.mock(ProjectService.ProjectService)({
@@ -3075,7 +3187,7 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({
       // Another client's session beside this one: the answer names only the one that sent it.
@@ -3140,7 +3252,7 @@ const makeAcpRegistryClient = Effect.fn("test.makeAcpRegistryClient")(function* 
     Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
-    Layer.mock(ScratchThreadPromotion.ScratchThreadPromotion)({}),
+    Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     ServerSettings.layerTest({}, options.managedPolicy),

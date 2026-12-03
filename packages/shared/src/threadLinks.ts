@@ -51,10 +51,13 @@ const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 const ESCAPED_CHARACTER = String.raw`\\[!-/:-@[-\`{-~]`;
 const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|[[\]\n<\`]`, "g");
 // A labeled link's destination may be angle-bracketed, as CommonMark allows: [label](<href>).
-const THREAD_DESTINATION = String.raw`(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>\)|(?<href>${HOSTED_LINK})\)|(?<customHref>${THREAD_HREF}))`;
+const DESTINATION_PADDING = String.raw`[ \t]*(?:(?:\r\n?|\n)[ \t]*)?`;
+const DESTINATION_END = String.raw`${DESTINATION_PADDING}\)`;
+const PADDED_DESTINATION_END = new RegExp(`^${DESTINATION_END}`);
+const THREAD_DESTINATION = String.raw`(?:(?:<(?<angleHref>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>|(?<href>${HOSTED_LINK}))${DESTINATION_END}|(?<customHref>${THREAD_HREF}))`;
 const PARSED_THREAD_DESTINATION = new RegExp(`^${THREAD_DESTINATION}`);
 const LINK_PATTERNS = [
-  String.raw`\[(?<label>${LABEL})\]\(${THREAD_DESTINATION}`,
+  String.raw`\[(?<label>${LABEL})\]\(${DESTINATION_PADDING}${THREAD_DESTINATION}`,
   String.raw`\[${LABEL}\]\((?:<[^<>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?\)`,
   String.raw`<(?<autolink>${THREAD_HREF}[^\s<>]+|${HOSTED_LINK})>`,
   // After a URL character the hosted link is part of a longer URL, such as a redirect target.
@@ -382,7 +385,39 @@ function parseMarkdown(markdown: string) {
   return undefined;
 }
 
+// An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
+// CommonMark, escapes and code are read left to right first, so only real tags are masked.
+const BACKTICK_TAG_SCAN = new RegExp(
+  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  "gm",
+);
+
+// Masks whole tags, attribute links included, keeping offsets and line breaks.
+function maskBacktickTags(markdown: string) {
+  if (!markdown.includes("<") || !markdown.includes("`")) return markdown;
+  const pattern = new RegExp(BACKTICK_TAG_SCAN);
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
+  let masked = "";
+  let cursor = 0;
+  for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
+    const ticks = match.groups?.ticks;
+    if (ticks !== undefined) {
+      lines ??= codeSpanLines(markdown);
+      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
+        lineIndex++;
+      const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
+      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+    } else if (match[0].startsWith("<") && match[0].includes("`")) {
+      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, "x");
+      cursor = pattern.lastIndex;
+    }
+  }
+  return masked + markdown.slice(cursor);
+}
+
 function parsedLinkSource(markdown: string) {
+  const text = maskBacktickTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
   const scanCode =
@@ -390,12 +425,12 @@ function parsedLinkSource(markdown: string) {
     INDENTED_CODE_LINE.test(markdown) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
-  const source = threadLinkSource(markdown);
+  const source = threadLinkSource(text);
   const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { source, links, skippedRanges: undefined };
+  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
-  if (!root) return { source, links, skippedRanges: undefined };
+  if (!root) return { text, source, links, skippedRanges: undefined };
 
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
   const pending: Nodes[] = [root];
@@ -436,7 +471,7 @@ function parsedLinkSource(markdown: string) {
       }
     }
   }
-  return { source: scanCode ? markdown : source, links, skippedRanges };
+  return { text, source: scanCode ? text : source, links, skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -448,6 +483,12 @@ function readDestination(markdown: string, match: RegExpExecArray) {
     else if (ch === ")" && depth-- === 0)
       return { href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"), end: i + 1 };
     else if (/[\s\p{Cc}]/u.test(ch)) {
+      const padding = depth === 0 ? PADDED_DESTINATION_END.exec(markdown.slice(i)) : null;
+      if (padding)
+        return {
+          href: markdown.slice(start, i).replace(/\\([!-/:-@[-`{-~])/g, "$1"),
+          end: i + padding[0].length,
+        };
       const skip = depth === 0 ? /^[ \t]+(?:"[^"\n]*"|'[^'\n]*')\)/.exec(markdown.slice(i)) : null;
       return { href: undefined, end: skip ? i + skip[0].length : match.index + 1 };
     }
@@ -473,7 +514,7 @@ export function replaceThreadLinks(
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
-  const { source, links, skippedRanges } = parsedLinkSource(markdown);
+  const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
   const pattern = new RegExp(
     links.size ? String.raw`${basePattern.source}|\[` : basePattern.source,
@@ -495,10 +536,10 @@ export function replaceThreadLinks(
     }
     const spanTicks = match.groups?.spanTicks;
     if (spanTicks !== undefined) {
-      lines ??= codeSpanLines(markdown);
+      lines ??= codeSpanLines(text);
       while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
         lineIndex++;
-      const spanEnd = findCodeSpanEnd(markdown, match.index, spanTicks.length, lines, lineIndex);
+      const spanEnd = findCodeSpanEnd(text, match.index, spanTicks.length, lines, lineIndex);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
       continue;
     }

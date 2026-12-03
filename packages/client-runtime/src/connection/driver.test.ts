@@ -1,10 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
@@ -107,6 +109,145 @@ describe("ConnectionDriver", () => {
       expect(attempted).toHaveLength(2);
       expect(error).toBe(refused);
     }),
+  );
+
+  it.effect("connects over a late-answering route without waiting for still-silent routes", () =>
+    Effect.gen(function* () {
+      const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+      const dead = new BearerConnectionTarget({ ...environment, connectionId: "dead-tailnet" });
+      const slow = new BearerConnectionTarget({ ...environment, connectionId: "slow-lan" });
+      const connection = {
+        prepared: { target: slow } as PreparedConnection,
+        session: {} as RpcSession.RpcSession,
+      };
+      let deadCheckInterrupted = false;
+      const attempted: Array<string> = [];
+
+      const fiber = yield* ConnectionDriver.connectOverRoutes(
+        {
+          target: dead,
+          profile: Option.none(),
+          enabled: true,
+          alternateRoutes: [{ target: slow, profile: Option.none() }],
+        },
+        (route) =>
+          route.target === dead
+            ? Effect.sleep("2500 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("silent"),
+                Effect.onInterrupt(() =>
+                  Effect.sync(() => {
+                    deadCheckInterrupted = true;
+                  }),
+                ),
+              )
+            : Effect.sleep("600 millis").pipe(Effect.as<ConnectionDriver.RouteCheck>("answered")),
+        (route) => {
+          attempted.push(route.target === dead ? "dead-tailnet" : "slow-lan");
+          return Effect.succeed(connection);
+        },
+      ).pipe(Effect.scoped, Effect.forkChild);
+
+      yield* TestClock.adjust("600 millis");
+
+      const exit = fiber.pollUnsafe();
+      expect(exit && Exit.isSuccess(exit) ? exit.value.prepared : undefined).toBe(
+        connection.prepared,
+      );
+      expect(attempted).toEqual(["slow-lan"]);
+      expect(deadCheckInterrupted).toBe(true);
+    }),
+  );
+
+  it.effect.each([
+    { routeOrder: "responsive", expected: ["relay", "first-late", "second-late"] },
+    { routeOrder: "saved", expected: ["first-late", "second-late"] },
+  ] as const)(
+    "uses $routeOrder order when preferred routes answer after the head start",
+    ({ routeOrder, expected }) =>
+      Effect.gen(function* () {
+        const environment = { environmentId: EnvironmentId.make("environment-1"), label: "Host" };
+        const firstLate = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "first-late",
+        });
+        const secondLate = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "second-late",
+        });
+        const stillSilent = new BearerConnectionTarget({
+          ...environment,
+          connectionId: "still-silent",
+        });
+        const relay = new RelayConnectionTarget(environment);
+        const connection = {
+          prepared: { target: secondLate } as PreparedConnection,
+          session: {} as RpcSession.RpcSession,
+        };
+        const attempted: Array<string> = [];
+
+        const fiber = yield* ConnectionDriver.connectOverRoutes(
+          {
+            target: firstLate,
+            profile: Option.none(),
+            enabled: true,
+            alternateRoutes: [
+              { target: secondLate, profile: Option.none() },
+              { target: stillSilent, profile: Option.none() },
+              { target: relay, profile: Option.none() },
+            ],
+          },
+          (route) => {
+            if (route.target === relay)
+              return Effect.succeed<ConnectionDriver.RouteCheck>("unchecked");
+            if (route.target === firstLate)
+              return Effect.sleep("600 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("answered"),
+              );
+            if (route.target === secondLate)
+              return Effect.sleep("550 millis").pipe(
+                Effect.as<ConnectionDriver.RouteCheck>("answered"),
+              );
+            return Effect.sleep("2500 millis").pipe(
+              Effect.as<ConnectionDriver.RouteCheck>("silent"),
+            );
+          },
+          (route) => {
+            if (route.target === relay) {
+              attempted.push("relay");
+              return Effect.sleep("300 millis").pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new ConnectionTransientError({
+                      reason: "transport",
+                      detail: "Relay unavailable.",
+                    }),
+                  ),
+                ),
+              );
+            }
+            if (route.target === firstLate) {
+              attempted.push("first-late");
+              return Effect.fail(
+                new ConnectionTransientError({
+                  reason: "transport",
+                  detail: "First route failed.",
+                }),
+              );
+            }
+            attempted.push("second-late");
+            return Effect.succeed(connection);
+          },
+          routeOrder,
+        ).pipe(Effect.scoped, Effect.forkChild);
+
+        yield* TestClock.adjust("800 millis");
+
+        const exit = fiber.pollUnsafe();
+        expect(exit && Exit.isSuccess(exit) ? exit.value.prepared : undefined).toBe(
+          connection.prepared,
+        );
+        expect(attempted).toEqual(expected);
+      }),
   );
 
   describe("publish-only relay", () => {

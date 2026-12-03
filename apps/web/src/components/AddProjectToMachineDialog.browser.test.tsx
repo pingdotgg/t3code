@@ -96,7 +96,11 @@ vi.mock(import("../hooks/useLogicalProjectEnvironments"), async (original) => ({
   ...(await original()),
   useLogicalProjectEnvironments: (() => []) as never,
 }));
+vi.mock(import("../state/use-atom-command"), () => ({
+  useAtomCommand: (() => async () => ({ _tag: "Success" })) as never,
+}));
 
+import { silenceProjectCloneToasts } from "../state/projectClones";
 import {
   AddProjectToMachineDialogHost,
   openAddProjectToMachine,
@@ -176,6 +180,21 @@ describe("AddProjectToMachineDialog", () => {
     reply.resolve(projectId);
     await expect.element(progress).toBeVisible();
     await expect.element(screen.getByText(/Clone Next repo/)).toBeVisible();
+  });
+
+  it("drops a clone error once the folder is edited", async () => {
+    project.setup(PROJECT);
+    clone.mockRejectedValueOnce(new Error("Destination already exists."));
+    await using screen = await render(<AddProjectToMachineDialogHost />);
+
+    await act(() => openAddProjectToMachine({ projectRef, targetEnvironmentId: null }));
+    const folder = screen.getByRole("textbox", { name: /^Folder on/ });
+    await folder.fill("/checkout");
+    await userEvent.keyboard("{Enter}");
+    const failed = screen.getByText("Destination already exists.");
+    await expect.element(failed).toBeVisible();
+    await folder.fill("/checkout-2");
+    await expect.element(failed).not.toBeInTheDocument();
   });
 
   it("closes when its project goes away", async () => {
@@ -276,5 +295,69 @@ describe("AddProjectToMachineDialog", () => {
 
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
+  });
+
+  it("shows progress and completion toasts after retrying a silenced failed clone", async () => {
+    const targetEnvironmentId = EnvironmentId.make("environment-2");
+    const projectId = ProjectId.make("retried-clone");
+    silenceProjectCloneToasts(scopeProjectRef(targetEnvironmentId, projectId));
+    const failed: ProjectCloneSnapshot = {
+      projectId,
+      remoteUrl: "https://example.com/repo.git",
+      destinationPath: "/checkout",
+      repository: null,
+      phase: "failed",
+      stage: "connecting",
+      percent: null,
+      detail: null,
+      error: "Remote unavailable.",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      endedAt: "2026-01-01T00:00:01.000Z",
+      sequence: 1,
+    };
+    snapshots.mockReturnValue([failed]);
+    await using screen = await render(
+      <ToastProvider>
+        <ProjectCloneToastCoordinator />
+      </ToastProvider>,
+    );
+
+    await expect.element(page.getByText("Failed to clone checkout", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+
+    snapshots.mockReturnValue([
+      {
+        ...failed,
+        phase: "running",
+        error: null,
+        startedAt: "2026-01-01T00:00:02.000Z",
+        endedAt: null,
+        sequence: 2,
+      },
+    ]);
+    await screen.rerender(
+      <ToastProvider>
+        <ProjectCloneToastCoordinator />
+      </ToastProvider>,
+    );
+    await expect.element(page.getByText("Cloning checkout", { exact: true })).toBeVisible();
+
+    snapshots.mockReturnValue([
+      {
+        ...failed,
+        phase: "done",
+        percent: 100,
+        error: null,
+        startedAt: "2026-01-01T00:00:02.000Z",
+        endedAt: "2026-01-01T00:00:03.000Z",
+        sequence: 3,
+      },
+    ]);
+    await screen.rerender(
+      <ToastProvider>
+        <ProjectCloneToastCoordinator />
+      </ToastProvider>,
+    );
+    await expect.element(page.getByText("Cloned checkout", { exact: true })).toBeVisible();
   });
 });
