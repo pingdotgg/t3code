@@ -378,19 +378,22 @@ it.effect(
 );
 
 it.effect(
-  "hands the checkout left by a failed post-checkout hook to the next restore for setup",
+  "runs setup after a failed post-checkout hook and restart without a submodule marker",
   () =>
     Effect.gen(function* () {
       const { fs, path, git, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
       const hooks = path.join(workspaceRoot, ".git", "hooks");
       const hook = path.join(hooks, "post-checkout");
+      yield* git(workspaceRoot, ["branch", thread.branch]);
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);
       const failed = yield* Effect.flip(restore.restore(thread));
       assert.equal(failed._tag, "WorktreeRecreateError");
       assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
-      assert.isUndefined(yield* restore.pendingSetup(thread));
+      const admin = yield* git(worktreePath, ["rev-parse", "--absolute-git-dir"]);
+      // Simulate a failed Git admin directory write without relying on Unix permissions.
+      yield* fs.remove(path.join(admin, "t3-submodules-pending"));
 
       const notes = path.join(worktreePath, "notes.md");
       yield* fs.writeFileString(notes, "kept in the original checkout");
@@ -399,7 +402,15 @@ it.effect(
         yield* restarted.restore(thread);
         assert.equal(yield* fs.readFileString(notes), "kept in the original checkout");
         assert.equal((yield* restarted.pendingSetup(thread))?.worktreePath, worktreePath);
-        yield* restarted.setupDone(worktreePath);
+        const setupFile = path.join(worktreePath, "setup-ready");
+        yield* restarted.runSetupOnce(
+          worktreePath,
+          fs.writeFileString(setupFile, "ready").pipe(
+            Effect.andThen(restarted.setupDone(worktreePath)),
+          ),
+          { recreated: false },
+        );
+        assert.equal(yield* fs.readFileString(setupFile), "ready");
         yield* restarted.restore(thread);
         assert.isUndefined(yield* restarted.pendingSetup(thread));
       }).pipe(Effect.provide(Layer.fresh(layerRestore)));
