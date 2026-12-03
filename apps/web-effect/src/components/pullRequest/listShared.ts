@@ -281,12 +281,6 @@ export function FiltersMenu<M>(
                                   )
                                   .value(group.search.query),
                               ),
-                        group.search?.empty == null
-                          ? null
-                          : h.div
-                              .attr("role", "status")
-                              .class("px-2 py-1.5 text-sm text-muted-foreground")
-                              .children(group.search.empty),
                         group.checked !== undefined
                           ? group.options.map((option) =>
                               Menu.CheckboxItem(h, submenu, {
@@ -316,6 +310,12 @@ export function FiltersMenu<M>(
                                   ),
                               ),
                             ),
+                        group.search?.empty == null
+                          ? null
+                          : h.div
+                              .attr("role", "status")
+                              .class("px-2 py-1.5 text-sm text-muted-foreground")
+                              .children(group.search.empty),
                       ),
                   ),
               }),
