@@ -473,6 +473,10 @@ function xml(
   parser.on("closetag", (tag) => {
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    // SpreadsheetML cell values are simple text, even when CDATA splits the parser callbacks.
+    if (xlsx && node.name === "v" && node.children.length > 1) {
+      node.children = [node.children.filter((child) => typeof child === "string").join("")];
+    }
     const columnAlternateContent = parent.xlsxColumnAlternateContent;
     if (
       columnAlternateContent &&
