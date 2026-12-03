@@ -1914,7 +1914,7 @@ describe("KinConnections", () => {
 });
 
 const SENTRY = "https://mcp.sentry.dev";
-const RETURN = "https://gldroger.github.io/t3code/kin/oauth/callback/";
+const RETURN = "https://signin.avalonflow.app/oauth/callback/";
 const GOOGLE_CLIENT = "invented-client.apps.googleusercontent.com";
 const GOOGLE_SECRET = "GOCSPX-invented-secret";
 
@@ -2306,7 +2306,7 @@ const signInSentry = (vendor: ReturnType<typeof makeVendor>) =>
 describe("KinConnections sign-in", () => {
   it("sends each phone app's sign-in back to that app's own scheme", () => {
     const page = NodeFS.readFileSync(
-      new URL("../../../../../infra/kin-sign-in/kin/oauth/callback/index.html", import.meta.url),
+      new URL("../../../../../infra/kin-sign-in/oauth/callback/index.html", import.meta.url),
       "utf8",
     );
     const table = /var schemes = (\{[^}]*\});/.exec(page)?.[1] ?? "{}";
