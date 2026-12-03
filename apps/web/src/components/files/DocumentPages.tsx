@@ -104,10 +104,11 @@ export default function DocumentPages(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
   }, [theme, resolvedTheme, themeHalves]);
   const [zoom, setZoom] = useState(1);
-  const frame = useRef<HTMLIFrameElement>(null);
-  const changeZoom = (next: number, atLimit: boolean) => {
-    // The pressed button disables at its limit, which would drop keyboard focus out of the preview.
-    if (atLimit) frame.current?.focus({ preventScroll: true });
+  const toolbar = useRef<HTMLDivElement>(null);
+  // A button that disables at its limit drops keyboard focus, so it hands focus to the
+  // enabled step button at this toolbar index (Decrease 0, Increase 1).
+  const changeZoom = (next: number, focusButton: 0 | 1 | null) => {
+    if (focusButton !== null) toolbar.current?.querySelectorAll("button")[focusButton]?.focus();
     setZoom(next);
   };
   const [outputHeight, setOutputHeight] = useState<number>();
@@ -119,14 +120,17 @@ export default function DocumentPages(props: {
   return (
     <>
       {!props.output ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
+        <div
+          ref={toolbar}
+          className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground"
+        >
           <span className="min-w-0 flex-1 text-muted-foreground tabular-nums" role="status">
             {props.details}
           </span>
           <FileSurfaceAction
             label={gt`Decrease reading size`}
             disabled={zoom <= 0.5}
-            onPress={() => changeZoom(zoom - 0.25, zoom - 0.25 <= 0.5)}
+            onPress={() => changeZoom(zoom - 0.25, zoom - 0.25 <= 0.5 ? 1 : null)}
           >
             <MinusIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -134,21 +138,20 @@ export default function DocumentPages(props: {
           <FileSurfaceAction
             label={gt`Increase reading size`}
             disabled={zoom >= 2}
-            onPress={() => changeZoom(zoom + 0.25, zoom + 0.25 >= 2)}
+            onPress={() => changeZoom(zoom + 0.25, zoom + 0.25 >= 2 ? 0 : null)}
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
             label={gt`Reset reading size`}
             disabled={zoom === 1}
-            onPress={() => changeZoom(1, true)}
+            onPress={() => changeZoom(1, 1)}
           >
             <RotateCcwIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
       ) : null}
       <iframe
-        ref={frame}
         title={props.name}
         srcDoc={srcDoc}
         // Same-origin access lets the parent measure saved output; scripts remain blocked.
