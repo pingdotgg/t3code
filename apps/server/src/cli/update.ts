@@ -92,12 +92,13 @@ const resolveGithubToken = (
   undefined;
 
 const buildAuthenticatedUpdateCommand = (input: {
+  readonly baseDirArgs?: string;
   readonly requestedVersion?: string | undefined;
   readonly channel?: CliReleaseChannel | undefined;
   readonly allowDowngrade?: boolean;
   readonly assumeYes?: boolean;
 }): string => {
-  const parts = ["t3", "update"];
+  const parts = [`t3 update${input.baseDirArgs ?? ""}`];
   if (input.requestedVersion !== undefined) {
     parts.push(input.requestedVersion);
   } else if (input.channel !== undefined) {
@@ -363,6 +364,7 @@ export const updateCommand = Command.make("update", {
         allowDowngrade: flags.allowDowngrade,
         assumeYes: flags.yes,
         githubToken: Option.getOrUndefined(flags.githubToken),
+        explicitBaseDir: Option.getOrUndefined(flags.baseDir),
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -430,6 +432,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   readonly allowDowngrade: boolean;
   readonly assumeYes: boolean;
   readonly githubToken?: string | undefined;
+  readonly explicitBaseDir?: string | undefined;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -457,7 +460,14 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       reason: `'${input.requestedVersion}' is not an exact t3 version.`,
     });
   }
+  // Printed commands repeat only an explicit --base-dir: T3CODE_HOME carries over in the same
+  // shell, and the default home needs none.
+  const baseDirArgs =
+    input.explicitBaseDir === undefined
+      ? ""
+      : ` --base-dir ${hostShellWord(platform, input.explicitBaseDir)}`;
   const retryCommand = buildAuthenticatedUpdateCommand({
+    baseDirArgs,
     requestedVersion: input.requestedVersion,
     channel: input.channel,
     allowDowngrade: input.allowDowngrade,
@@ -481,7 +491,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
         `t3@${targetVersion} is a preview build.`,
         "  Preview builds are cut by maintainers from unreleased branches to exercise the release",
         "  pipeline. They can be broken, receive no fixes, and are never offered as updates; you",
-        `  will have to switch back to ${currentChannel} yourself with \`t3 update --channel ${currentChannel} --allow-downgrade\`.`,
+        `  will have to switch back to ${currentChannel} yourself with \`t3 update${baseDirArgs} --channel ${currentChannel} --allow-downgrade\`.`,
       ].join("\n"),
     );
     if (!(process.stdin.isTTY && process.stdout.isTTY)) {
@@ -568,7 +578,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       ).pipe(Effect.catchTags({ QuitError: () => Effect.succeed(false) }));
     } else {
       yield* Console.log(
-        "  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run `t3 service restart` later.",
+        `  Not a terminal, so the service keeps running its current version. Rerun with --yes to restart it now, or run \`t3 service restart${baseDirArgs}\` later.`,
       );
     }
   }
@@ -709,12 +719,12 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
 
   progress.success(`Installed T3 Code ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+    yield* Console.log(`  Run t3${baseDirArgs} to get started.\n`);
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =
       platform === "win32" ? runtime.entryPath : hostShellWord(platform, runtime.entryPath);
-    yield* Console.log(`  Run ${entry}\n`);
+    yield* Console.log(`  Run ${entry}${baseDirArgs}\n`);
   }
   if (servicePlan?.handedOff === true) {
     yield* Console.log(
@@ -733,7 +743,7 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
           ? `the version before ${serviceVersion}`
           : serviceVersion;
     yield* Console.log(
-      `  Background service still running ${running}. Run \`t3 service restart\` when you are ready to switch it to ${targetVersion}.`,
+      `  Background service still running ${running}. Run \`t3 service restart${baseDirArgs}\` when you are ready to switch it to ${targetVersion}.`,
     );
   } else if (status.installed && status.installedBaseDir === undefined) {
     yield* Console.log(
