@@ -61,6 +61,7 @@ export default function Spreadsheet(props: {
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
     sheet: number;
+    target?: CellAddr | undefined;
     error?: string | undefined;
   }>();
   const resume = restart?.source === source ? restart : undefined;
@@ -81,17 +82,25 @@ export default function Spreadsheet(props: {
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
       .then(async (value) => {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
-        let layout = value.layout;
+        let opened: Opened = { ...value, engine };
         let error = resume?.error;
-        if (resume && resume.sheet !== layout.info.activeSheet) {
-          const shown = await engine
+        if (resume && resume.sheet !== value.layout.info.activeSheet) {
+          const layout = await engine
             .call("show", { sheet: resume.sheet }, { signal: controller.signal })
             .catch(() => undefined);
-          if (shown) layout = shown;
-          else error = m(msg("This sheet could not be opened."));
+          if (controller.signal.aborted) return;
+          if (layout) opened = { ...opened, layout, target: resume.target };
+          else {
+            error = m(msg("This sheet could not be opened."));
+            // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
+            if (engine.failed()) {
+              setRestart({ source, sheet: value.layout.info.activeSheet, error });
+              return;
+            }
+          }
         }
         if (controller.signal.aborted) return;
-        setPreview({ opened: { ...value, layout, engine }, error });
+        setPreview({ opened, error });
         onDetails(
           m(
             msg`${plural(
@@ -117,11 +126,12 @@ export default function Spreadsheet(props: {
     picking.current?.abort();
     // The previous reply may have queued a state update that React has yet to commit.
     setPreview(preview);
-    if (sheet === opened.layout.info.activeSheet) return;
+    // A stopped worker is being replaced: the latest selection, the shown sheet too, is where it reopens.
     if (opened.engine.failed()) {
-      setRestart({ source, sheet });
+      setRestart({ source, sheet, target });
       return;
     }
+    if (sheet === opened.layout.info.activeSheet) return;
     const controller = new AbortController();
     picking.current = controller;
     void opened.engine
