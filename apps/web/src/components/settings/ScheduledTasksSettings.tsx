@@ -64,6 +64,7 @@ import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { DowntimeRecoveryGate } from "./DowntimeRecoveryPanel";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -756,6 +757,7 @@ function ScheduledTaskEnvironmentSection({
         />
       }
     >
+      {connected ? <DowntimeRecoveryGate environmentId={environment.environmentId} /> : null}
       {!connected ? (
         <SettingsRow
           title={gt("Environment disconnected")}

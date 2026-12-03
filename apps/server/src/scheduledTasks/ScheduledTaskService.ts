@@ -348,6 +348,36 @@ export class ScheduledTaskBotHook extends Context.Reference<ScheduledTaskBotHook
   },
 ) {}
 
+/**
+ * Downtime recovery plugs into missed and interrupted runs through this reference.
+ * The default is a no-op so upstream code paths and tests are unchanged; the
+ * recovery service provides the live one where this service's layer is built.
+ */
+export interface ScheduledTaskRecoveryHookShape {
+  /** A due run was missed while the server was offline; fired alongside the reschedule. */
+  readonly onMissedOccurrence: (input: {
+    readonly task: ScheduledTask;
+    readonly dueAtMs: number;
+    readonly nowMs: number;
+  }) => Effect.Effect<void>;
+  /** A crash-left `running` row was found at startup; the run may have acted already. */
+  readonly onInterruptedOnRestart: (input: {
+    readonly task: ScheduledTask;
+    readonly startedAtIso: string;
+    readonly nowMs: number;
+  }) => Effect.Effect<void>;
+}
+
+export class ScheduledTaskRecoveryHook extends Context.Reference<ScheduledTaskRecoveryHookShape>(
+  "simplycode/scheduledTasks/ScheduledTaskRecoveryHook",
+  {
+    defaultValue: (): ScheduledTaskRecoveryHookShape => ({
+      onMissedOccurrence: () => Effect.void,
+      onInterruptedOnRestart: () => Effect.void,
+    }),
+  },
+) {}
+
 export interface ScheduledTaskRunReportHookShape {
   readonly onTaskRunFinished: (input: {
     readonly task: ScheduledTask;
@@ -560,6 +590,7 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const botHook = yield* ScheduledTaskBotHook;
+    const recoveryHook = yield* ScheduledTaskRecoveryHook;
     const runReportHook = yield* ScheduledTaskRunReportHook;
     const fireRunReport = (
       input: Parameters<ScheduledTaskRunReportHookShape["onTaskRunFinished"]>[0],
@@ -1517,11 +1548,20 @@ export const layer = Layer.effect(
         ({ task, dueAt }) =>
           Effect.suspend(() =>
             isMissedFixedTimeRun(task.schedule, dueAt, now)
-              ? rescheduleMissedRun(
-                  task,
-                  now,
-                  "missed",
-                  "Missed a scheduled run because the server was not running at that time.",
+              ? Effect.andThen(
+                  recoveryHook
+                    .onMissedOccurrence({
+                      task,
+                      dueAtMs: DateTime.toEpochMillis(dueAt),
+                      nowMs: DateTime.toEpochMillis(now),
+                    })
+                    .pipe(Effect.ignore),
+                  rescheduleMissedRun(
+                    task,
+                    now,
+                    "missed",
+                    "Missed a scheduled run because the server was not running at that time.",
+                  ),
                 )
               : runTask(task, "scheduled"),
           ).pipe(
@@ -1558,6 +1598,13 @@ export const layer = Layer.effect(
                     ) THEN 0 ELSE 1 END
                 WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
               `;
+              yield* recoveryHook
+                .onInterruptedOnRestart({
+                  task: decoded.success,
+                  startedAtIso: row.last_run_at ?? iso(now),
+                  nowMs: DateTime.toEpochMillis(now),
+                })
+                .pipe(Effect.ignore);
               return;
             }
             yield* Effect.logWarning(

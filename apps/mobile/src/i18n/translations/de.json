@@ -4231,6 +4231,8 @@
   "8c8cf0bc2721cb2c": "Use last project",
   "7d8bec2dc3f0e1a6": "Start new threads in the last project you used on this device.",
   "e2720410a76346cd": "Beta: {feature}",
+  "db54e5d243e037e7": "Downtime recovery",
+  "a767dbe28d15821c": "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
   "86abdad680fbe402": "Show a quick-add field in the scheduled task editor that fills the draft from plain English or Romanian. It never saves by itself.",
   "3db956dbf65a8c50": "Show a read-only panel of running, waiting, and needs-you bot runs and threads already loaded on this device, without extra requests.",
   "c8c52fccfab3ed12": "Inactive days",

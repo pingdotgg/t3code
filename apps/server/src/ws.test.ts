@@ -138,6 +138,7 @@ import * as BotService from "./bots/BotService.ts";
 import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as DowntimeRecoveryService from "./bots/DowntimeRecoveryService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -908,6 +909,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(BotImportService.BotImportService)({}),
   Layer.mock(TeamService.TeamService)({}),
   Layer.mock(PipelineService.PipelineService)({}),
+  Layer.mock(DowntimeRecoveryService.DowntimeRecoveryService)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

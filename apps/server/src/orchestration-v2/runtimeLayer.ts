@@ -73,6 +73,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as DowntimeRecoveryService from "../bots/DowntimeRecoveryService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -354,6 +355,24 @@ const layerBotHookProvided = BotService.botHookLayer.pipe(
     Layer.mergeAll(layerBotStoreProvided, layerTeamStoreProvided, layerOrchestratorProvided),
   ),
 );
+// The recovery hook feeds the ledger service; only a deliberate resume reaches back
+// into the scheduled-task service, and that requirement sits on the resume effect
+// itself, so the layer graph stays acyclic.
+const layerDowntimeRecoveryProvided = DowntimeRecoveryService.layer;
+const layerRecoveryHookProvided = Layer.unwrap(
+  Effect.gen(function* () {
+    const service = yield* DowntimeRecoveryService.DowntimeRecoveryService;
+    // Recording is best-effort: a ledger hiccup must never break the scheduler.
+    return Layer.succeed(ScheduledTaskService.ScheduledTaskRecoveryHook, {
+      onMissedOccurrence: Effect.fn("ScheduledTaskRecoveryHook.onMissedOccurrence")((input) =>
+        service.recordMissedOccurrence(input).pipe(Effect.ignore),
+      ),
+      onInterruptedOnRestart: Effect.fn("ScheduledTaskRecoveryHook.onInterruptedOnRestart")(
+        (input) => service.recordInterruptedOnRestart(input).pipe(Effect.ignore),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerDowntimeRecoveryProvided));
 const layerRunReportServiceProvided = RunReportService.layer.pipe(
   Layer.provide(Layer.mergeAll(layerWorkflowsProvided)),
 );
@@ -392,6 +411,7 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       layerBotHookProvided,
+      layerRecoveryHookProvided,
       layerScheduledTaskRunReportHookProvided,
     ),
   ),
@@ -534,6 +554,7 @@ export const layerProduction = Layer.mergeAll(
   layerBotServiceProvided,
   layerRunReportServiceProvided,
   layerBotImportProvided,
+  layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

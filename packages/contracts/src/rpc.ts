@@ -499,6 +499,15 @@ import {
   TeamUpsertInput,
 } from "./bot.ts";
 import {
+  DowntimeRecoveryCancelInput,
+  DowntimeRecoveryCancelResult,
+  DowntimeRecoveryError,
+  DowntimeRecoveryListInput,
+  DowntimeRecoveryListResult,
+  DowntimeRecoveryResumeInput,
+  DowntimeRecoveryResumeResult,
+} from "./downtimeRecovery.ts";
+import {
   BotRunReportError,
   BotRunReportListInput,
   BotRunReportListResult,
@@ -731,6 +740,11 @@ export const WS_METHODS = {
   pipelinesUpsert: "pipelines.upsert",
   pipelinesDelete: "pipelines.delete",
   pipelinesRun: "pipelines.run",
+
+  downtimeRecoveryList: "downtimeRecovery.list",
+  downtimeRecoverySubscribe: "downtimeRecovery.subscribe",
+  downtimeRecoveryResume: "downtimeRecovery.resume",
+  downtimeRecoveryCancel: "downtimeRecovery.cancel",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2673,6 +2687,31 @@ const WsPipelinesRunRpc = Rpc.make(WS_METHODS.pipelinesRun, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsDowntimeRecoveryListRpc = Rpc.make(WS_METHODS.downtimeRecoveryList, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoverySubscribeRpc = Rpc.make(WS_METHODS.downtimeRecoverySubscribe, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsDowntimeRecoveryResumeRpc = Rpc.make(WS_METHODS.downtimeRecoveryResume, {
+  payload: DowntimeRecoveryResumeInput,
+  success: DowntimeRecoveryResumeResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoveryCancelRpc = Rpc.make(WS_METHODS.downtimeRecoveryCancel, {
+  payload: DowntimeRecoveryCancelInput,
+  success: DowntimeRecoveryCancelResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
   payload: Schema.Struct({}),
   success: AuthAccessStreamEvent,
@@ -2814,6 +2853,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamsUpsertRpc,
   WsTeamsDeleteRpc,
   WsPipelinesSubscribeRpc,
+  WsDowntimeRecoveryListRpc,
+  WsDowntimeRecoverySubscribeRpc,
+  WsDowntimeRecoveryResumeRpc,
+  WsDowntimeRecoveryCancelRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,
   WsPipelinesRunRpc,

@@ -598,6 +598,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-downtime-recovery",
+    title: msg("Downtime recovery"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta downtime recovery missed scheduled tasks server offline restart resume catch up"),
+    ],
+  },
+  {
     id: "bot-verification-evidence",
     title: msg("Verification with evidence"),
     to: "/settings/labs",
