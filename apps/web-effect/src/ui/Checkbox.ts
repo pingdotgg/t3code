@@ -14,6 +14,8 @@ export const Checkbox = <M>(
   options: {
     readonly key?: string | undefined;
     readonly checked: boolean;
+    /** apps/web's partly-checked state: a dash instead of the tick. */
+    readonly indeterminate?: boolean | undefined;
     readonly label?: string | undefined;
     readonly onCheckedChange: (checked: boolean) => M | undefined;
     readonly disabled?: boolean | undefined;
@@ -21,7 +23,11 @@ export const Checkbox = <M>(
 ) =>
   KitCheckbox(h, {
     key: options.key,
-    props: { checked: options.checked, disabled: options.disabled },
+    props: {
+      checked: options.checked,
+      indeterminate: options.indeterminate,
+      disabled: options.disabled,
+    },
     onEmit: (event) => options.onCheckedChange(event.checked),
     view: (checkbox) =>
       checkbox
@@ -52,7 +58,13 @@ export const Checkbox = <M>(
                 })
                 .attr("aria-hidden", "true")
                 .attr("class", "size-3.5 sm:size-3")
-                .children(h.el("path").attrs({ d: "M5.252 12.7 10.2 18.63 18.748 5.37" })),
+                .children(
+                  h.el("path").attrs({
+                    d: checkbox.indeterminate
+                      ? "M5.252 12h13.496"
+                      : "M5.252 12.7 10.2 18.63 18.748 5.37",
+                  }),
+                ),
             ),
         ),
   });
