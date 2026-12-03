@@ -128,6 +128,7 @@ import {
   ListPullRequests,
   missingStats,
   RefreshPullRequests,
+  ReloadPullRequestList,
   RestoredPullRequestList,
   type ListPage,
   type Partitions,
@@ -159,6 +160,7 @@ import {
   type PullRequestsSearch,
 } from "./pullRequest/pullRequestsRoute.ts";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
+import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import { storedJson } from "../lib/storage.ts";
 
@@ -255,6 +257,7 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ReceivedFindRequest: { seq: Schema.Number },
   CompletedWaitBeforeSearch: { query: Schema.String },
   PressedRefresh: {},
+  ReceivedRefreshSignal: {},
   PressedLoadMore: {},
   SelectedPullRequest: { reference: PullRequestRefArgs },
   PointedAtRow: { reference: PullRequestRefArgs },
@@ -806,6 +809,7 @@ export const PullRequestsView = Html.component({
       CompletedWaitBeforeSearch: ($, { query }) => $.evolve({ sentQuery: query }),
       PointedAtRow: ($, { reference }) => $.run(PrefetchPullRequest.make({ reference })),
       LeftRow: ($) => $.run(PrefetchPullRequest.make({ reference: null })),
+      ReceivedRefreshSignal: ($) => $.run(ReloadPullRequestList.make({})),
       PressedRefresh: ($) =>
         $.run(
           RefreshPullRequests.make({
@@ -1071,6 +1075,20 @@ export const PullRequestsView = Html.component({
         $.emit(PullRequestsEvents.RequestedCheckoutThread(input)),
     },
     subscriptions: ({ props, model }) => [
+      // apps/web re-reads each environment's list when its server refreshed pull request data.
+      ...(props.environments ?? []).map(({ environmentId }) =>
+        Subscription.make(
+          `pr-list-refreshes:${environmentId}`,
+          EnvironmentServices.streamInEnvironment(environmentId)(
+            Stream.unwrap(
+              Effect.map(SourceControlApi.SourceControlApi, (api) => api.pullRequestRefreshes),
+            ),
+          ).pipe(
+            Stream.map(() => PullRequestsMessage.ReceivedRefreshSignal()),
+            Stream.catch(() => Stream.empty),
+          ),
+        ),
+      ),
       listPanelShortcuts({
         keybindings: props.keybindings,
         picked: selectedOf(routeOf({ props, model }).search) !== null,
@@ -2005,6 +2023,7 @@ export const PullRequestsView = Html.component({
     Component.provide(GetPullRequestStats.layer),
     Component.provide(ShowNativeMenu.layer),
     Component.provide(RefreshPullRequests.layer),
+    Component.provide(ReloadPullRequestList.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(PrefetchPullRequest.layer),
     Component.provide(RunQuickAction.layer),

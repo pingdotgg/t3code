@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
@@ -16,6 +17,7 @@ import {
   PullRequestsView,
 } from "./PullRequestsView.ts";
 import { pullRequestRefKey } from "./pullRequest/pullRequestRef.ts";
+import { ReloadPullRequestList } from "./pullRequest/pullRequestListQueries.ts";
 
 it("find focuses the search once per ask and answers it", () => {
   const s = Story.start(PullRequestsView, { theme: "dark", findRequest: 3 });
@@ -33,6 +35,19 @@ it("find focuses the search once per ask and answers it", () => {
   assert.deepStrictEqual(finds(), []);
   s.props((props) => ({ ...props, findRequest: 4 }));
   assert.deepStrictEqual(finds(), ["find::4"]);
+});
+
+it("the list reads again when an environment's server refreshed its pull requests", () => {
+  const environmentId = EnvironmentId.make("build-box");
+  const s = Story.start(PullRequestsView, {
+    theme: "dark",
+    environments: [{ environmentId, label: "Build box", primary: false }],
+  });
+  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("list").keepPending("restored");
+  assert.include(s.subscriptions, "pr-list-refreshes::build-box");
+  s.subscription("pr-list-refreshes::build-box", PullRequestsMessage.ReceivedRefreshSignal())
+    .expectExact(ReloadPullRequestList)
+    .resolve(ReloadPullRequestList, Component.noop);
 });
 
 it.effect("each arrow-key move asks the list to scroll to the new pick", () =>

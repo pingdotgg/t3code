@@ -315,6 +315,14 @@ export const missingStats = (
  * apps/web's refreshFromHost: each environment drops its host cache first, so the list read
  * again from its first page is the hosts' current answer rather than the cached one.
  */
+/** Reads the list again after its server refreshed the hosts' data, as apps/web's refreshTrigger. */
+export class ReloadPullRequestList extends Command.Service<ReloadPullRequestList>()(
+  "pullRequests/ReloadPullRequestList",
+  { args: {}, success: Component.Noop, invalidates: () => [PullRequestListTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+}
+
 export class RefreshPullRequests extends Command.Service<RefreshPullRequests>()(
   "pullRequests/RefreshPullRequests",
   {
