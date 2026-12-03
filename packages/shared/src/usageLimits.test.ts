@@ -1403,6 +1403,248 @@ describe("pooled account columns", () => {
     );
     expect(keys(pool!)).toEqual([["b", "a"]]);
   });
+
+  // regression: #48279 Antigravity 5h buckets stay empty when their own group's weekly bucket is spent
+  it("clamps each Antigravity 5-hour pool only when its matching weekly pool is exhausted", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const weeklyReset = "2026-09-08T11:55:08.000Z";
+    const otherWeeklyReset = "2026-09-04T16:32:52.000Z";
+    const agyAccount = (key: string, windows: LimitAccount["limits"]["windows"]): LimitAccount => ({
+      ...account(key, windows),
+      driver: antigravity,
+    });
+
+    const [geminiBlocked] = collectLimitPools(
+      [
+        agyAccount("a", [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 1,
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT models · Weekly",
+            usedPercent: 90,
+            resetsAt: otherWeeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ]),
+      ],
+      now,
+    );
+    const byId = new Map(geminiBlocked!.windows.map((entry) => [entry.id, entry]));
+    expect(byId.get("gemini-5h")).toMatchObject({
+      remainingPercent: 0,
+      usedPercent: 100,
+      pace: null,
+      resets: [{ at: Date.parse(weeklyReset), restoresPercent: 100 }],
+    });
+    expect(byId.get("gemini-5h")?.columns[0]?.window).toMatchObject({
+      usedPercent: 100,
+      resetsAt: weeklyReset,
+      windowDurationMins: undefined,
+    });
+    expect(byId.get("3p-5h")).toMatchObject({
+      remainingPercent: 100,
+      usedPercent: 0,
+      resets: [],
+    });
+
+    const [thirdPartyBlocked] = collectLimitPools(
+      [
+        agyAccount("a", [
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 2,
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT models · Weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 20,
+            resetsAt: "2026-09-03T15:00:00.000Z",
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 50,
+            resetsAt: otherWeeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ]),
+        agyAccount("b", [
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 20,
+            resetsAt: "2026-09-03T14:00:00.000Z",
+            windowDurationMins: 300,
+          },
+        ]),
+      ],
+      now,
+    );
+    const pooledById = new Map(thirdPartyBlocked!.windows.map((entry) => [entry.id, entry]));
+    expect(pooledById.get("3p-5h")).toMatchObject({
+      remainingPercent: 40,
+      resets: [
+        { at: Date.parse("2026-09-03T14:00:00.000Z"), restoresPercent: 10 },
+        { at: Date.parse(weeklyReset), restoresPercent: 50 },
+      ],
+    });
+    expect(pooledById.get("gemini-5h")).toMatchObject({
+      remainingPercent: 80,
+    });
+
+    const [activeSessionClock] = collectLimitPools(
+      [
+        agyAccount("a", [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 40,
+            resetsAt: "2026-09-03T15:00:00.000Z",
+            windowDurationMins: 300,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 100,
+            resetsAt: "2026-09-03T14:00:00.000Z",
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ]),
+      ],
+      now,
+    );
+    expect(activeSessionClock!.windows[0]).toMatchObject({
+      remainingPercent: 0,
+      resets: [{ at: Date.parse("2026-09-03T14:00:00.000Z"), restoresPercent: 60 }],
+    });
+
+    const [staleClock] = collectLimitPools(
+      [
+        agyAccount("stale-session", [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 1,
+            resetsAt: "2026-09-03T11:30:00.000Z",
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+          },
+        ]),
+        agyAccount("stale-weekly", [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 1,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 100,
+            resetsAt: "2026-09-03T11:30:00.000Z",
+          },
+        ]),
+      ],
+      now,
+    );
+    expect(staleClock!.windows[0]).toMatchObject({
+      remainingPercent: 0,
+      pace: null,
+      resets: [],
+    });
+
+    const antigravityProvider = provider({
+      driver: antigravity,
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [
+          {
+            id: "gemini-5h",
+            kind: "session",
+            label: "Gemini Models · 5-hour",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+          },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 100,
+            resetsAt: weeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+          {
+            id: "3p-5h",
+            kind: "session",
+            label: "Claude and GPT models · 5-hour",
+            usedPercent: 0,
+            windowDurationMins: 300,
+          },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Claude and GPT models · Weekly",
+            usedPercent: 90,
+            resetsAt: otherWeeklyReset,
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ],
+      },
+    });
+    expect(exhaustedUsageWindow(antigravityProvider, now, "gemini-4-neon")?.resetsAt).toBe(
+      weeklyReset,
+    );
+    expect(exhaustedUsageWindow(antigravityProvider, now, "claude-opus-5-5")).toBeUndefined();
+    expect(
+      exhaustedUsageWindow(antigravityProvider, Date.parse(weeklyReset), "gemini-4-neon"),
+    ).toBeUndefined();
+  });
 });
 
 describe("/usage-limits", () => {
