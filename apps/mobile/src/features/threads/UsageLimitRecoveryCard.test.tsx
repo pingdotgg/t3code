@@ -1,4 +1,5 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -166,5 +167,28 @@ describe("UsageLimitRecoveryCard", () => {
       "Resume now",
       "Snooze until reset",
     ]);
+  });
+
+  it("says the run waits for a wake when the thread is snoozed indefinitely", () => {
+    using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+    vi.useFakeTimers({ now: 0 });
+    const resetAt = new Date(DAY_MS).toISOString();
+    const thread = {
+      ...failedThread(resetAt),
+      snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      limitRecovery: { runId: "run-1", resetAt, autoResume: true },
+    } as unknown as EnvironmentThreadShell;
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+    act(() =>
+      root.render(
+        <UsageLimitRecoveryCard thread={thread} environmentId={"env-1" as EnvironmentId} />,
+      ),
+    );
+    expect(container.textContent).toContain(
+      "Usage limit reached. Resumes when you wake this thread.",
+    );
+    expect(container.textContent).not.toContain("10000");
   });
 });

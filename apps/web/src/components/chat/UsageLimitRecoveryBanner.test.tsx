@@ -1,3 +1,4 @@
+import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/client-runtime/state/thread-settled";
 import { RunId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -82,5 +83,24 @@ describe("usageLimitRecoveryBannerItem", () => {
         .mockReturnValue(new Date(2026, 9, 20, 16, 5).getTime());
       expect(makeScheduled().description).toBe("Reset 15:00");
     }
+  });
+
+  it("says the run waits for a wake when the thread is snoozed indefinitely", () => {
+    using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
+    const resetAt = new Date(2026, 9, 20, 15, 0).toISOString();
+    const runId = RunId.make("run-1");
+    const item = usageLimitRecoveryBannerItem({
+      runId,
+      errorCode: null,
+      resetAt,
+      stoppedAt: stoppedAt.toISOString(),
+      settled: false,
+      requestPending: false,
+      snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+      recovery: { runId, resetAt, autoResume: true },
+      timestampFormat: "12-hour",
+      onChange: async () => {},
+    });
+    expect(item.description).toBe("Resumes when you wake this thread");
   });
 });
