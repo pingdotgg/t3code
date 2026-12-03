@@ -192,7 +192,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
       earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
-      cardGraded: cardAnswerGraded(shown.answeredCardText ?? ""),
+      cardGraded: shown.answeredCard && cardAnswerGraded(shown.answeredCardText ?? ""),
       visibleSinceAnswer: shown.visibleSinceAnswer,
       checksExplainBack,
       ...(unknownNumber === undefined ? {} : { unknownNumber }),

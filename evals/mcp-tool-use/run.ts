@@ -2684,7 +2684,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         shownBefore: sample.shownSinceLastUser,
         shownText: sample.shownTextSinceLastUser,
         answeredCard: withoutCardAnswerTag(testCase.prompt) !== testCase.prompt,
-        cardGraded: cardAnswerGraded(testCase.prompt),
+        cardGraded:
+          withoutCardAnswerTag(testCase.prompt) !== testCase.prompt &&
+          cardAnswerGraded(testCase.prompt),
         visibleSinceAnswer: sample.visibleSinceAnswer,
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
