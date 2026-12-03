@@ -123,6 +123,7 @@ export function buildTraitsTriggerDisplay(
   ultracode: boolean;
 } {
   let fastModeFallbackLabel: string | null = null;
+  let ultracodeFallbackLabel: string | null = null;
   let speedLabel: string | null = null;
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
@@ -137,6 +138,8 @@ export function buildTraitsTriggerDisplay(
       if (descriptor.currentValue === true) {
         ultracodeLabelIndex = labels.length;
         labels.push(descriptor.label);
+      } else {
+        ultracodeFallbackLabel = resolve(msg`${{ label: descriptor.label }} Off`);
       }
       continue;
     }
@@ -182,8 +185,9 @@ export function buildTraitsTriggerDisplay(
   }
 
   const ultracode = ultracodeLabelIndex >= 0;
-  if (labels.length === 0 && fastModeFallbackLabel !== null) {
-    return { label: fastModeFallbackLabel, speedLabel, ultracode };
+  const fallbackLabel = fastModeFallbackLabel ?? ultracodeFallbackLabel;
+  if (labels.length === 0 && fallbackLabel !== null) {
+    return { label: fallbackLabel, speedLabel, ultracode };
   }
   if (speedLabel) {
     if (reasoningLabelIndex >= 0) {

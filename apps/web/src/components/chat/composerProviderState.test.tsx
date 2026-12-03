@@ -7,7 +7,7 @@ import {
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
-import { readPromptUltrathink } from "./TraitsPicker";
+import { getTraitsSectionVisibility, readPromptUltrathink } from "./TraitsPicker";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -224,6 +224,27 @@ describe("readPromptUltrathink", () => {
     expect(readPromptUltrathink("Ultrathink: Fix the bug")).toBe("prefix");
     expect(readPromptUltrathink("ultrathink about the bug")).toBe("body");
     expect(readPromptUltrathink("Ultrathink: ultrathink harder")).toBe("body");
+  });
+});
+
+describe("getTraitsSectionVisibility", () => {
+  it("treats any boolean-only option as a visible control", () => {
+    expect(
+      getTraitsSectionVisibility({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        model: MODEL,
+        models: modelWith([booleanDescriptor("auto_approve", false)]),
+        modelOptions: selections(["auto_approve", true]),
+      }).hasAnyControls,
+    ).toBe(true);
+
+    expect(
+      getTraitsSectionVisibility({
+        provider: ProviderDriverKind.make("acpRegistry"),
+        model: MODEL,
+        models: modelWith([]),
+      }).hasAnyControls,
+    ).toBe(false);
   });
 });
 

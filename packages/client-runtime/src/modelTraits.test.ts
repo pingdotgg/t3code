@@ -32,4 +32,49 @@ describe("buildTraitsTriggerDisplay", () => {
     ).toBe(input.label);
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);
   });
+
+  it("falls back to Ultracode Off only when no other trait label is present", () => {
+    const ultracodeOff: ProviderOptionDescriptor = {
+      id: "ultracode",
+      label: "Ultracode",
+      type: "boolean",
+      currentValue: false,
+    };
+
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [ultracodeOff],
+        primarySelectDescriptorId: null,
+        ultrathinkPromptControlled: false,
+      }),
+    ).toEqual({ label: "Ultracode Off", speedLabel: null, ultracode: false });
+
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [
+          {
+            id: "effort",
+            label: "Effort",
+            type: "select",
+            options: [{ id: "high", label: "High", isDefault: true }],
+            currentValue: "high",
+          },
+          ultracodeOff,
+        ],
+        primarySelectDescriptorId: "effort",
+        ultrathinkPromptControlled: false,
+      }),
+    ).toEqual({ label: "High", speedLabel: null, ultracode: false });
+
+    expect(
+      buildTraitsTriggerDisplay({
+        descriptors: [
+          { id: "fastMode", label: "Fast Mode", type: "boolean", currentValue: false },
+          ultracodeOff,
+        ],
+        primarySelectDescriptorId: null,
+        ultrathinkPromptControlled: false,
+      }),
+    ).toEqual({ label: "Normal", speedLabel: null, ultracode: false });
+  });
 });
