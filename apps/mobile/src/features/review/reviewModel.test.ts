@@ -8,6 +8,7 @@ import {
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
   resolveReviewSelectedSectionId,
+  reviewRepositoryDiscoveryVisibility,
   type ReviewRenderableFile,
   type ReviewSectionItem,
 } from "./reviewModel";
@@ -23,12 +24,31 @@ function makeSection(id: string): ReviewSectionItem {
   };
 }
 
+it.each([
+  ["git:branch-range", null, false, { showRecovery: false, showError: true }],
+  ["turn:2", "turn:2", true, { showRecovery: false, showError: false }],
+  ["turn:2", null, true, { showRecovery: true, showError: true }],
+  [null, null, false, { showRecovery: false, showError: true }],
+] as const)(
+  "chooses the repository discovery notice for section %s",
+  (id, saved, unresolved, expected) => {
+    expect(
+      reviewRepositoryDiscoveryVisibility(id ? makeSection(id) : null, saved, unresolved),
+    ).toEqual(expected);
+  },
+);
+
 describe("resolveReviewSelectedSectionId", () => {
   const turn = makeSection("turn:2");
   const changes = makeSection("git:branch-range");
 
   it("shows Changes before anything is picked, not the first section", () => {
     expect(resolveReviewSelectedSectionId([turn, changes], null)).toBe("git:branch-range");
+    const childChanges = { ...changes, id: "git:branch-range:packages/auth" };
+    expect(resolveReviewSelectedSectionId([turn, childChanges], null)).toBe(childChanges.id);
+    expect(
+      resolveReviewSelectedSectionId([turn, childChanges], "git:branch-range:packages/ui"),
+    ).toBe(childChanges.id);
   });
 
   it("shows the default while the picked section loads and returns to the pick once it does", () => {

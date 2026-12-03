@@ -12814,5 +12814,9 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "fd1b49d6dd870060": "Selecionar repositório Git",
+  "0ce183679c6173d4": "Repositório do espaço de trabalho",
+  "72d2f90292ea3040": "Revisar o repositório da conversa",
+  "aa1c6de0d98da98a": "A detecção de repositórios está incompleta."
 }

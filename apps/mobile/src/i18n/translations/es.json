@@ -12822,5 +12822,9 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "fd1b49d6dd870060": "Seleccionar repositorio Git",
+  "0ce183679c6173d4": "Repositorio del espacio de trabajo",
+  "72d2f90292ea3040": "Revisar el repositorio del hilo",
+  "aa1c6de0d98da98a": "La detección de repositorios está incompleta."
 }

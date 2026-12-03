@@ -13,6 +13,7 @@ interface OpenDiffFilePrimaryActionInput {
   readonly threadRef: ScopedThreadRef | null;
   readonly filePath: string;
   readonly activeCwd: string | undefined;
+  readonly fileCwd?: string | undefined;
   readonly repositoryRoot?: string | undefined;
   readonly openInEditor: (targetPath: string) => void;
 }
@@ -104,11 +105,13 @@ export function openDiffFilePrimaryAction({
   threadRef,
   filePath,
   activeCwd,
+  fileCwd,
   repositoryRoot,
   openInEditor,
 }: OpenDiffFilePrimaryActionInput): void {
   const workspaceFilePath = resolveDiffPathForWorkspace({
-    filePath,
+    // Git paths are literal: a trailing ":12" is part of the name, not a line position.
+    filePath: fileCwd ? joinDiffFilePath(fileCwd, filePath) : filePath,
     workspaceRoot: activeCwd,
     repositoryRoot,
   });

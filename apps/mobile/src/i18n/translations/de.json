@@ -12859,5 +12859,9 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "fd1b49d6dd870060": "Git-Repository auswählen",
+  "0ce183679c6173d4": "Repository des Arbeitsbereichs",
+  "72d2f90292ea3040": "Repository des Threads prüfen",
+  "aa1c6de0d98da98a": "Die Suche nach Repositorys ist unvollständig."
 }

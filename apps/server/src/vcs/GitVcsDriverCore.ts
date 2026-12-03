@@ -33,9 +33,12 @@ import {
   type GitCommandFailureReason,
   T3_PROJECT_FILE_NAME,
   type ReviewBranchCommitsInput,
+  type ReviewRepositoriesInput,
+  type ReviewRepositoriesResult,
   type ReviewDiffChangeType,
   type ReviewDiffFileContentsInput,
   type ReviewDiffPreviewInput,
+  type ReviewDiffPreviewResult,
   type ReviewDiffFileStat,
   type ReviewDiffPreviewSource,
   trimAsciiWhitespace,
@@ -109,6 +112,8 @@ const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
+const REVIEW_REPOSITORY_LIMIT = 256;
+const REVIEW_REPOSITORY_SCAN_LIMIT = 4096;
 const truncateReviewSubject = (subject: string) =>
   subject.slice(
     0,
@@ -2136,12 +2141,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return result.exitCode === 0 ? normalizeWorktreeRootOutput(cwd, output) : null;
   });
 
-  const readCurrentBranch = (operation: string, cwd: string) =>
+  const readCurrentBranch = (operation: string, cwd: string, strict = false) =>
     executeGit(operation, cwd, ["symbolic-ref", "--quiet", "HEAD"], {
       timeoutMs: 5_000,
       allowNonZeroExit: true,
     }).pipe(
-      Effect.map((result) => (result.exitCode === 0 ? branchNameFromHeadRef(result.stdout) : null)),
+      Effect.flatMap((result) => {
+        if (result.exitCode === 0) return Effect.succeed(branchNameFromHeadRef(result.stdout));
+        if (!strict || result.exitCode === 1) return Effect.succeed(null);
+        return Effect.fail(
+          new GitCommandError({
+            operation,
+            command: "git symbolic-ref --quiet HEAD",
+            cwd,
+            detail: "Could not read the current branch.",
+            exitCode: result.exitCode,
+            stderrLength: result.stderr.length,
+            cause: result.stderr,
+          }),
+        );
+      }),
     );
 
   const resolveRepositoryPathsUncached = Effect.fn("resolveRepositoryPathsUncached")(function* (
@@ -2223,6 +2242,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolveReviewRepository = Effect.fn("resolveReviewRepository")(function* (
     cwd: string,
     needsCurrentBranch: boolean,
+    requireRepositoryRoot = false,
+    refreshLayout = false,
   ) {
     // A cached layout outlives a removed cwd, which must still read as a missing cwd.
     if (
@@ -2231,8 +2252,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return null;
     }
-    const repository = yield* resolveRepositoryPaths(cwd);
-    if (repository?.worktreeRoot == null) return null;
+    const repository = yield* requireRepositoryRoot || refreshLayout
+      ? resolveRepositoryPathsUncached(cwd)
+      : resolveRepositoryPaths(cwd);
+    if (
+      repository?.worktreeRoot == null ||
+      (requireRepositoryRoot && repository.isAtRepositoryRoot !== true)
+    )
+      return null;
     // The cached branch outlives a checkout made outside T3 Code, so it is read fresh.
     const currentBranch = needsCurrentBranch
       ? yield* readCurrentBranch("GitVcsDriver.review.currentBranch", cwd)
@@ -5655,10 +5682,277 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const gitDirectoryIdentity = (info: FileSystem.File.Info) =>
+    Option.isNone(info.ino) && Option.isNone(info.birthtime)
+      ? null
+      : [
+          String(info.dev),
+          Option.map(info.ino, String).valueOrUndefined,
+          info.birthtime.valueOrUndefined?.getTime(),
+        ].join(":");
+
+  const getReviewRepositories = Effect.fn("getReviewRepositories")(function* (
+    input: ReviewRepositoriesInput,
+  ) {
+    const probe = <A>(
+      method: "realPath" | "stat" | "exists" | "lstat",
+      effect: Effect.Effect<A, PlatformError.PlatformError>,
+    ) =>
+      effect.pipe(
+        Effect.catch((cause) =>
+          cause.reason._tag === "NotFound"
+            ? Effect.succeed(null)
+            : Effect.fail(
+                new GitCommandError({
+                  operation: "GitVcsDriver.review.repositories",
+                  command: `fs.${method}`,
+                  cwd: input.cwd,
+                  detail: "Could not inspect the repository path.",
+                  cause,
+                }),
+              ),
+        ),
+      );
+    const physicalWorkspace = yield* probe("realPath", fileSystem.realPath(input.cwd));
+    const verifyWorkspace = Effect.fnUntraced(function* () {
+      const current = yield* probe("realPath", fileSystem.realPath(input.cwd));
+      if (current !== physicalWorkspace) {
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.review.repositories",
+          command: "fs.realPath",
+          cwd: input.cwd,
+          detail: "The workspace path changed during repository discovery. Retry discovery.",
+        });
+      }
+    });
+    const canonicalWorkspace = physicalWorkspace ?? path.resolve(input.cwd);
+    const root = yield* resolveRepositoryPathsUncached(canonicalWorkspace);
+    if (!root?.worktreeRoot) {
+      yield* verifyWorkspace();
+      return { repositories: [], truncated: false };
+    }
+    const canonicalRoot =
+      (yield* probe("realPath", fileSystem.realPath(root.worktreeRoot))) ?? root.worktreeRoot;
+    const withinRoot = (candidate: string) => {
+      const relative = path.relative(canonicalWorkspace, candidate);
+      return (
+        relative === "" ||
+        (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      );
+    };
+    const repositories: Array<ReviewRepositoriesResult["repositories"][number]> = [];
+    const incompleteDiscovery = (candidate: string, error: GitCommandError) =>
+      Effect.logWarning("Could not complete review repository discovery.", {
+        cwd: candidate,
+        detail: error.detail,
+      });
+    const seen = new Set<string>();
+    let pending = [canonicalRoot];
+    let truncated = false;
+    let inspected = 0;
+    // Discovery is separate from diff/status refreshes and bounded for large umbrellas.
+    while (pending.length > 0 && repositories.length <= REVIEW_REPOSITORY_LIMIT) {
+      const batch = pending.splice(0, Math.min(8, REVIEW_REPOSITORY_SCAN_LIMIT - inspected));
+      inspected += batch.length;
+      const found = yield* Effect.forEach(
+        batch,
+        (candidate) =>
+          Effect.gen(function* () {
+            const real = yield* probe("realPath", fileSystem.realPath(candidate));
+            // A gitlink identifies its indexed location, even if a replacement symlink stays inside the workspace.
+            if (
+              !real ||
+              path.relative(candidate, real) !== "" ||
+              (candidate !== canonicalRoot && !withinRoot(real)) ||
+              seen.has(real)
+            )
+              return null;
+            seen.add(real);
+            const stat = yield* probe("stat", fileSystem.stat(real));
+            if (stat?.type !== "Directory") return null;
+            const dotGit = path.join(real, ".git");
+            if (real !== canonicalRoot && !(yield* probe("exists", fileSystem.exists(dotGit))))
+              return null;
+            const repo = yield* resolveRepositoryPathsUncached(real);
+            if (!repo?.worktreeRoot) return null;
+            const actualRoot = yield* probe("realPath", fileSystem.realPath(repo.worktreeRoot));
+            // Git otherwise walks out of an uninitialized module into its parent repository.
+            if (actualRoot !== real) return null;
+            const repository = {
+              cwd:
+                real === canonicalRoot
+                  ? input.cwd
+                  : path.resolve(input.cwd, path.relative(canonicalWorkspace, real)),
+              path:
+                real === canonicalRoot
+                  ? ""
+                  : path.relative(canonicalWorkspace, real).split(path.sep).join("/"),
+              name: path.basename(real) || "Repository",
+              branch: yield* readCurrentBranch(
+                "GitVcsDriver.review.repositories.branch",
+                real,
+                true,
+              ),
+            };
+            return yield* Effect.gen(function* () {
+              const manifestPath = path.join(real, ".gitmodules");
+              const manifestInfo = yield* probe("lstat", fileSystem.lstat(manifestPath));
+              if (manifestInfo !== null && manifestInfo.type !== "File") {
+                return yield* new GitCommandError({
+                  operation: "GitVcsDriver.review.repositories",
+                  command: "git config",
+                  cwd: real,
+                  detail: ".gitmodules must be a regular file.",
+                });
+              }
+              const hasManifest = manifestInfo !== null;
+              // A deleted manifest is authoritative. Only a skip-worktree entry means Git hid it.
+              const sparseManifest =
+                !hasManifest &&
+                (yield* runGitStdout("GitVcsDriver.review.repositories.sparse", real, [
+                  "ls-files",
+                  "-t",
+                  "--",
+                  ".gitmodules",
+                ])).startsWith("S ");
+              const manifest =
+                hasManifest || sparseManifest
+                  ? yield* executeGit(
+                      "GitVcsDriver.review.repositories",
+                      real,
+                      [
+                        "config",
+                        "-z",
+                        ...(sparseManifest ? ["--blob", ":.gitmodules"] : ["--file=.gitmodules"]),
+                        "--get-regexp",
+                        "^submodule\\..*\\.path$",
+                      ],
+                      {
+                        allowNonZeroExit: true,
+                        maxOutputBytes: 1024 * 1024,
+                        appendTruncationMarker: true,
+                      },
+                    )
+                  : null;
+              if (
+                manifest !== null &&
+                manifest.exitCode !== 0 &&
+                (manifest.exitCode !== 1 || manifest.stderr.trim() !== "")
+              ) {
+                return yield* new GitCommandError({
+                  operation: "GitVcsDriver.review.repositories",
+                  command: "git config",
+                  cwd: real,
+                  detail: "Could not read submodule paths from .gitmodules.",
+                  exitCode: manifest.exitCode,
+                });
+              }
+              const declaredPaths =
+                manifest?.exitCode === 0
+                  ? splitNullSeparatedGitStdoutPaths(manifest).flatMap((record) => {
+                      const separator = record.indexOf("\n");
+                      if (separator < 0) return [];
+                      const relative = record.slice(separator + 1);
+                      if (!relative || path.isAbsolute(relative)) return [];
+                      const child = path.resolve(real, relative);
+                      const local = path.relative(real, child);
+                      return local &&
+                        local !== ".." &&
+                        !local.startsWith(`..${path.sep}`) &&
+                        withinRoot(child)
+                        ? [local.split(path.sep).join("/")]
+                        : [];
+                    })
+                  : [];
+              const children: string[] = [];
+              const batch: string[] = [];
+              let batchSize = 0;
+              const readGitlinks = Effect.fnUntraced(function* (paths: ReadonlyArray<string>) {
+                const result = yield* executeGit(
+                  "GitVcsDriver.review.repositories.index",
+                  real,
+                  ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", ...paths],
+                  {
+                    maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+                    appendTruncationMarker: true,
+                  },
+                );
+                const requested = new Set(paths);
+                for (const entry of splitNullSeparatedGitStdoutPaths(result)) {
+                  const separator = entry.indexOf("\t");
+                  if (
+                    separator === -1 ||
+                    !/^160000 [a-f0-9]+ [0-3]$/.test(entry.slice(0, separator))
+                  )
+                    continue;
+                  const indexedPath = entry.slice(separator + 1);
+                  if (requested.has(indexedPath)) children.push(path.join(real, indexedPath));
+                }
+                return result.stdoutTruncated;
+              });
+              let indexTruncated = false;
+              // Keep the argument list below Windows' command-line limit.
+              for (const local of new Set(declaredPaths)) {
+                const argSize = local.length * 2 + 3;
+                if (batch.length > 0 && batchSize + argSize > 16_000) {
+                  indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
+                  batch.length = 0;
+                  batchSize = 0;
+                }
+                batch.push(local);
+                batchSize += argSize;
+              }
+              if (batch.length > 0) indexTruncated = (yield* readGitlinks(batch)) || indexTruncated;
+              return {
+                repository,
+                children,
+                truncated: indexTruncated || (manifest?.stdoutTruncated ?? false),
+              };
+            }).pipe(
+              Effect.catch((error) =>
+                real === canonicalRoot
+                  ? Effect.fail(error)
+                  : incompleteDiscovery(real, error).pipe(
+                      Effect.as({ repository, children: [], truncated: true }),
+                    ),
+              ),
+            );
+          }).pipe(
+            Effect.catch((error) =>
+              candidate === canonicalRoot
+                ? Effect.fail(error)
+                : incompleteDiscovery(candidate, error).pipe(
+                    Effect.as({ repository: null, children: [], truncated: true }),
+                  ),
+            ),
+          ),
+        { concurrency: 8 },
+      );
+      for (const item of found) {
+        if (!item) continue;
+        if (item.repository) repositories.push(item.repository);
+        truncated ||= item.truncated;
+        pending.push(...new Set(item.children.filter((child) => !seen.has(child))));
+      }
+      const remaining = REVIEW_REPOSITORY_SCAN_LIMIT - inspected;
+      if (pending.length > remaining) {
+        pending = pending.slice(0, remaining);
+        truncated = true;
+      }
+    }
+    yield* verifyWorkspace();
+    return {
+      repositories: repositories
+        .slice(0, REVIEW_REPOSITORY_LIMIT)
+        .sort((a, b) => a.path.localeCompare(b.path)),
+      truncated: truncated || repositories.length > REVIEW_REPOSITORY_LIMIT,
+    };
+  });
+
   const getReviewBranchCommits = Effect.fn("getReviewBranchCommits")(function* (
     input: ReviewBranchCommitsInput,
   ) {
-    const repository = yield* resolveReviewRepository(input.cwd, true);
+    const repository = yield* resolveReviewRepository(input.cwd, true, input.requireRepositoryRoot);
     if (!repository?.worktreeRoot) return { commits: [], truncated: false };
     const cwd = repository.worktreeRoot;
     const head = yield* executeGit(
@@ -5741,6 +6035,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       readonly key: string;
       readonly expiresAt: number;
       readonly repository: { readonly worktreeRoot: string; readonly currentBranch: string | null };
+      readonly gitDir: string;
+      readonly checkoutIdentity: string;
       readonly review: { readonly baseRef: string | null; readonly mergeBase: string | null };
       readonly dirty: ReviewTrackedDiff;
       readonly base: ReviewTrackedDiff;
@@ -5749,11 +6045,47 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const trackedReviewPreviewKey = (input: ReviewDiffPreviewInput) =>
     JSON.stringify([
       input.cwd,
+      input.requireRepositoryRoot === true,
       input.baseRef ?? null,
       input.sourceKind ?? null,
       input.ignoreWhitespace === true,
       input.metadataOnly === true,
     ]);
+  const readReviewCheckoutIdentity = Effect.fn("readReviewCheckoutIdentity")(function* (
+    cwd: string,
+    worktreeRoot: string,
+    gitDir: string,
+  ) {
+    return yield* Effect.gen(function* () {
+      const physicalCwd = yield* fileSystem.realPath(cwd);
+      const worktree = yield* fileSystem.stat(worktreeRoot);
+      const dotGit = yield* fileSystem.lstat(path.join(worktreeRoot, ".git"));
+      const admin = yield* fileSystem.stat(gitDir);
+      const head = yield* fileSystem.readFileString(path.join(gitDir, "HEAD"));
+      const commit = yield* executeGit(
+        "GitVcsDriver.review.checkout.head",
+        worktreeRoot,
+        ["rev-parse", "--verify", "--quiet", "HEAD"],
+        { allowNonZeroExit: true, timeoutMs: 5_000 },
+      );
+      if (commit.exitCode !== 0 && (commit.exitCode !== 1 || commit.stderr !== "")) return null;
+      const [worktreeId, dotGitId, adminId] = [worktree, dotGit, admin].map(gitDirectoryIdentity);
+      if (worktreeId == null || dotGitId == null || adminId == null) return null;
+      return {
+        key: [
+          physicalCwd,
+          worktreeId,
+          dotGitId,
+          dotGit.type === "File" ? dotGit.mtime.valueOrUndefined?.getTime() : null,
+          adminId,
+          head,
+          commit.stdout.trim(),
+        ].join("\0"),
+        branch: head.startsWith("ref: ") ? branchNameFromHeadRef(head.slice(5)) : null,
+      };
+    }).pipe(Effect.orElseSucceed(() => null));
+  });
+
   const takeTrackedReviewPreview = Effect.fn("takeTrackedReviewPreview")(function* (
     input: ReviewDiffPreviewInput,
   ) {
@@ -5763,12 +6095,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     trackedReviewPreviews.delete(input.completionToken);
     if (entry.key !== trackedReviewPreviewKey(input)) return undefined;
     if ((yield* Clock.currentTimeMillis) > entry.expiresAt) return undefined;
-    return entry;
+    const identity = yield* readReviewCheckoutIdentity(
+      input.cwd,
+      entry.repository.worktreeRoot,
+      entry.gitDir,
+    );
+    return identity?.key === entry.checkoutIdentity ? entry : undefined;
   });
 
   const getReviewDiffPreview = Effect.fn("getReviewDiffPreview")(function* (
     input: ReviewDiffPreviewInput,
-  ) {
+    retryAliasChange = true,
+  ): Effect.fn.Return<ReviewDiffPreviewResult, GitCommandError> {
     const pathArgs = input.file
       ? [input.file.path, ...(input.file.previousPath ? [input.file.previousPath] : [])].map(
           (path) => `:(top,literal)${path}`,
@@ -5798,24 +6136,63 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       sourceKind !== "working-tree" &&
       previewMergeBase === undefined;
     const reusesTracked = input.file === undefined && input.commitSha === undefined;
+    // Resolve the layout and read the diff from the same physical workspace.
+    const physicalCwd =
+      input.trackedOnly && reusesTracked
+        ? yield* fileSystem.realPath(input.cwd).pipe(Effect.orElseSucceed(() => null))
+        : null;
     const tracked = reusesTracked ? yield* takeTrackedReviewPreview(input) : undefined;
-    const repository =
+    let repository =
       tracked?.repository ??
-      (yield* resolveReviewRepository(input.cwd, needsCurrentBranch).pipe(
+      (yield* resolveReviewRepository(
+        physicalCwd ?? input.cwd,
+        needsCurrentBranch,
+        input.requireRepositoryRoot,
+        input.completionToken !== undefined,
+      ).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       ));
-    if (!repository?.worktreeRoot) {
+    const cwd = repository?.worktreeRoot;
+    const checkout =
+      physicalCwd !== null && cwd !== undefined
+        ? yield* Effect.gen(function* () {
+            const gitDir = (yield* runGitStdout("GitVcsDriver.review.checkout.gitDir", cwd, [
+              "rev-parse",
+              "--absolute-git-dir",
+            ])).replace(/\n$/, "");
+            const identity = yield* readReviewCheckoutIdentity(physicalCwd, cwd, gitDir);
+            return identity === null
+              ? null
+              : { gitDir, checkoutIdentity: identity.key, branch: identity.branch };
+          }).pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (physicalCwd !== null) {
+      const currentCwd = yield* fileSystem
+        .realPath(input.cwd)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (currentCwd !== physicalCwd) {
+        if (retryAliasChange) return yield* getReviewDiffPreview(input, false);
+        return yield* new GitCommandError({
+          operation: "GitVcsDriver.getReviewDiffPreview",
+          command: "git diff",
+          cwd: input.cwd,
+          detail: "The checkout path changed while loading its diff.",
+        });
+      }
+    }
+    if (!repository || cwd === undefined) {
       return {
         cwd: input.cwd,
         generatedAt: yield* DateTime.now,
         sources: [],
       };
     }
-
-    const cwd = repository.worktreeRoot;
+    if (checkout && needsCurrentBranch) {
+      repository = { ...repository, currentBranch: checkout.branch };
+    }
     const hashDiff = (diff: string, files: ReadonlyArray<ReviewDiffFileStat>) =>
       digest.digest(Digest.sha256, new TextEncoder().encode(JSON.stringify([diff, files]))).pipe(
         Effect.map(Hex.encode),
@@ -5878,14 +6255,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       };
     }
 
+    const trackedCheckoutChanged =
+      tracked === undefined
+        ? Effect.succeed(false)
+        : readReviewCheckoutIdentity(input.cwd, cwd, tracked.gitDir).pipe(
+            Effect.map((identity) => identity?.key !== tracked.checkoutIdentity),
+          );
+    const retryChangedCheckout = Effect.fnUntraced(function* (error: GitCommandError) {
+      if (yield* trackedCheckoutChanged) return null;
+      return yield* error;
+    });
     const dirtyRef = sourceKind === "branch-range" ? null : "HEAD";
-    const review =
-      tracked?.review ??
-      (sourceKind === "working-tree"
-        ? { baseRef: input.baseRef ?? null, mergeBase: null }
+    const resolveReview: Effect.Effect<
+      { baseRef: string | null; mergeBase: string | null },
+      GitCommandError
+    > =
+      sourceKind === "working-tree"
+        ? Effect.succeed({ baseRef: input.baseRef ?? null, mergeBase: null })
         : previewMergeBase !== undefined
-          ? { baseRef: input.baseRef ?? null, mergeBase: previewMergeBase }
-          : yield* resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef));
+          ? Effect.succeed({ baseRef: input.baseRef ?? null, mergeBase: previewMergeBase })
+          : resolveReviewMergeBase(cwd, repository.currentBranch, input.baseRef);
+    const review = yield* resolveReview.pipe(Effect.catch(retryChangedCheckout));
+    if (review === null) return yield* getReviewDiffPreview(input);
 
     const diffArgs = [
       ...REVIEW_DIFF_ARGS,
@@ -5956,15 +6347,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       return { ...patch, files: stat.files };
     });
-    const [dirtyTrackedResult, baseResult] = yield* Effect.gen(function* () {
+    const diffs = yield* Effect.gen(function* () {
       const untracked =
         input.trackedOnly || indexed
           ? { env: undefined, omitted: false }
           : yield* prepareUntrackedReviewIndex(cwd, pathArgs, input.file?.path);
       // Untracked files left out make the file list partial, so the bounded patch is sent instead.
       const complete = untracked !== null && !untracked.omitted;
+      if (yield* trackedCheckoutChanged) return null;
       // With no untracked files to add, the tracked read already is the complete diff.
-      if (tracked !== undefined && complete && untracked.env === undefined) {
+      if (
+        tracked !== undefined &&
+        tracked.review.mergeBase === review.mergeBase &&
+        complete &&
+        untracked.env === undefined
+      ) {
         return [tracked.dirty, tracked.base] as const;
       }
       const metadataOnly = input.metadataOnly === true && !input.file && complete;
@@ -5980,18 +6377,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
+      if (yield* trackedCheckoutChanged) return null;
       if (complete) return [dirty, base] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
       return [incomplete(dirtyRef, dirty), incomplete(review.mergeBase, base)] as const;
-    }).pipe(Effect.scoped);
+    }).pipe(Effect.scoped, Effect.catch(retryChangedCheckout));
+    // The token was consumed before the scan, so the retry resolves the comparison fresh.
+    if (diffs === null) return yield* getReviewDiffPreview(input);
+    const [dirtyTrackedResult, baseResult] = diffs;
     let completionToken: string | undefined;
-    if (input.trackedOnly && reusesTracked && dirtyTrackedResult.files && baseResult.files) {
+    if (checkout && dirtyTrackedResult.files && baseResult.files) {
       completionToken = yield* random.uuidV4();
       trackedReviewPreviews.set(completionToken, {
         key: trackedReviewPreviewKey(input),
         expiresAt: (yield* Clock.currentTimeMillis) + REVIEW_TRACKED_PREVIEW_TTL_MS,
         repository,
+        gitDir: checkout.gitDir,
+        checkoutIdentity: checkout.checkoutIdentity,
         review,
         dirty: { ...dirtyTrackedResult, files: dirtyTrackedResult.files },
         base: { ...baseResult, files: baseResult.files },
@@ -6198,19 +6601,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const getReviewDiffFileContents = Effect.fn("getReviewDiffFileContents")(function* (
     input: ReviewDiffFileContentsInput,
   ) {
-    const repositoryRoot = yield* runGitStdout(
-      "GitVcsDriver.getReviewDiffFileContents.repositoryRoot",
-      input.cwd,
-      ["rev-parse", "--show-toplevel"],
-    ).pipe(Effect.map((value) => value.replace(/\n$/, "")));
+    const repositoryRoot = input.requireRepositoryRoot
+      ? ((yield* resolveReviewRepository(input.cwd, false, true))?.worktreeRoot ?? "")
+      : yield* runGitStdout("GitVcsDriver.getReviewDiffFileContents.repositoryRoot", input.cwd, [
+          "rev-parse",
+          "--show-toplevel",
+        ]).pipe(Effect.map((value) => value.replace(/\n$/, "")));
     if (repositoryRoot.length === 0) {
       return yield* reviewDiffFileError(input, "Could not resolve the Git repository root.");
     }
+    // Revision reads and working-tree reads must stay in the checkout we validated.
+    const revisionInput = input.requireRepositoryRoot ? { ...input, cwd: repositoryRoot } : input;
     if (input.sourceKind === "commit") {
       if (!input.headRef) {
         return yield* reviewDiffFileError(input, "Selected commit is no longer available.");
       }
-      const commit = yield* resolveReviewCommit(input.cwd, input.headRef);
+      const commit = yield* resolveReviewCommit(revisionInput.cwd, input.headRef);
       if (input.baseRef !== commit.parent) {
         return yield* reviewDiffFileError(
           input,
@@ -6221,10 +6627,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [
           input.changeType === "new"
             ? Effect.succeed("")
-            : readReviewFileAtRevision(input, commit.parent, input.oldPath),
+            : readReviewFileAtRevision(revisionInput, commit.parent, input.oldPath),
           input.changeType === "deleted"
             ? Effect.succeed("")
-            : readReviewFileAtRevision(input, commit.sha, input.newPath),
+            : readReviewFileAtRevision(revisionInput, commit.sha, input.newPath),
         ],
         { concurrency: 2 },
       );
@@ -6233,12 +6639,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const oldRevision =
       input.sourceKind === "working-tree"
         ? (input.baseRef ?? "HEAD")
-        : (yield* resolveReviewMergeBase(input.cwd, null, input.baseRef ?? undefined)).mergeBase;
+        : (yield* resolveReviewMergeBase(revisionInput.cwd, null, input.baseRef ?? undefined))
+            .mergeBase;
     const [oldContents, newContents] = yield* Effect.all(
       [
         input.changeType === "new"
           ? Effect.succeed("")
-          : readReviewFileAtRevision(input, oldRevision, input.oldPath),
+          : readReviewFileAtRevision(revisionInput, oldRevision, input.oldPath),
         input.changeType === "deleted"
           ? Effect.succeed("")
           : readWorkingTreeReviewFile(input, repositoryRoot),
@@ -6592,6 +6999,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     },
   );
+  const listRefsDirectoryIdentities = new Map<string, string>();
+  const validateListRefsDirectory = Effect.fn("validateListRefsDirectory")(function* (
+    gitCommonDir: string,
+  ) {
+    const identity = yield* fileSystem.stat(gitCommonDir).pipe(
+      Effect.map(gitDirectoryIdentity),
+      Effect.orElseSucceed(() => null),
+    );
+    const previous = listRefsDirectoryIdentities.get(gitCommonDir);
+    if (
+      (identity === null || identity !== previous) &&
+      listRefsEpochByCommonDir.has(gitCommonDir)
+    ) {
+      yield* Cache.invalidate(worktreeBranchPathsCache, gitCommonDir);
+      yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
+    }
+    listRefsDirectoryIdentities.delete(gitCommonDir);
+    if (identity !== null) listRefsDirectoryIdentities.set(gitCommonDir, identity);
+    if (listRefsDirectoryIdentities.size > LIST_REFS_SNAPSHOT_CACHE_CAPACITY) {
+      const oldest = listRefsDirectoryIdentities.keys().next().value;
+      if (oldest !== undefined) listRefsDirectoryIdentities.delete(oldest);
+    }
+  });
+
   const resolveListRefsSnapshot = Effect.fn("resolveListRefsSnapshot")(function* (
     gitCommonDir: string,
     refresh: boolean,
@@ -6649,13 +7080,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const listRefs: GitVcsDriver.GitVcsDriver["Service"]["listRefs"] = Effect.fn("listRefs")(
     function* (input) {
-      const repositoryPaths = yield* resolveRepositoryPaths(input.cwd, input.refresh === true).pipe(
+      const repositoryPaths = yield* (
+        input.requireRepositoryRoot
+          ? resolveRepositoryPathsUncached(input.cwd)
+          : resolveRepositoryPaths(input.cwd, input.refresh === true)
+      ).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),
         }),
       );
-      if (repositoryPaths === null) {
+      const cwd = input.requireRepositoryRoot ? repositoryPaths?.worktreeRoot : input.cwd;
+      if (
+        repositoryPaths === null ||
+        cwd == null ||
+        (input.requireRepositoryRoot && repositoryPaths.isAtRepositoryRoot !== true)
+      ) {
         return {
           refs: [],
           isRepo: false,
@@ -6665,12 +7105,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         };
       }
 
+      if (input.requireRepositoryRoot) {
+        yield* validateListRefsDirectory(repositoryPaths.gitCommonDir);
+      }
       // Both caches outlive a checkout made outside T3 Code, so this checkout's branch is read
       // on every call and replaces whatever the cached snapshot claims for it.
       const [snapshot, currentBranch] = yield* Effect.all(
         [
           resolveListRefsSnapshot(repositoryPaths.gitCommonDir, input.refresh === true),
-          Cache.get(listRefsCurrentBranchCache, normalizeRepositoryPathsCacheKey(input.cwd)).pipe(
+          Cache.get(listRefsCurrentBranchCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
             Effect.orElseSucceed(() => null),
           ),
         ],
@@ -6683,7 +7126,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         currentBranch !== null && !snapshot.localBranches.some((ref) => ref.name === currentBranch);
       const unlistedCurrentBranch: ReadonlyArray<VcsRef> =
         currentBranchUnlisted &&
-        (yield* branchExists(input.cwd, currentBranch).pipe(Effect.orElseSucceed(() => false)))
+        (yield* branchExists(cwd, currentBranch).pipe(Effect.orElseSucceed(() => false)))
           ? [
               {
                 name: currentBranch,
@@ -8406,6 +8849,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd));
     }),
     readRangeContext,
+    getReviewRepositories,
     getReviewBranchCommits,
     getReviewDiffPreview,
     getReviewDiffFileContents,

@@ -13,6 +13,7 @@ import {
   type ClientSettings,
   type OrchestrationGetTurnDiffResult,
   type ReviewBranchCommitsResult,
+  type ReviewRepositoriesResult,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
   type ScopedThreadRef,
@@ -34,6 +35,7 @@ const state = vi.hoisted(() => ({
   thread: null as ReturnType<typeof makeThreadFixture> | null,
   threadRef: null as ScopedThreadRef | null,
   previews: new Map<string | null, ResultAtom<ReviewDiffPreviewResult>>(),
+  repositoryPreviews: new Map<string, ResultAtom<ReviewDiffPreviewResult>>(),
   patch: null as unknown as ResultAtom<ReviewDiffPreviewSource>,
   diffFilesCollapsed: false,
   project: { workspaceRoot: "/project", repositoryIdentity: null } as {
@@ -48,6 +50,7 @@ const state = vi.hoisted(() => ({
   taskFolder: null as ResultAtom<unknown> | null,
   localRefs: null as unknown as ResultAtom<VcsListRefsResult>,
   remoteRefs: null as unknown as ResultAtom<VcsListRefsResult>,
+  repositories: null as unknown as ResultAtom<ReviewRepositoriesResult>,
   commits: null as unknown as ResultAtom<ReviewBranchCommitsResult>,
   checkpoints: [] as unknown[],
   checkpointDiff: null as Partial<OrchestrationGetTurnDiffResult> | null,
@@ -59,8 +62,15 @@ vi.mock("~/state/server", () => ({
 }));
 vi.mock("~/state/review", () => ({
   reviewEnvironment: {
-    diffPreview: ({ input }: { input: { baseRef?: string } }) =>
-      state.previews.get(input.baseRef ?? null)!,
+    diffPreview: ({
+      input,
+    }: {
+      input: { cwd: string; baseRef?: string; requireRepositoryRoot?: boolean };
+    }) =>
+      state.repositoryPreviews.get(
+        JSON.stringify([input.cwd, input.requireRepositoryRoot === true, input.baseRef ?? null]),
+      ) ?? state.previews.get(input.baseRef ?? null)!,
+    repositories: () => state.repositories,
     branchCommits: () => state.commits,
     diffFilePatch: () => state.patch,
     diffFileContents: {},
@@ -213,9 +223,11 @@ function setup(failedBaseRef: string | null) {
     worktreePath: cwd,
   });
   state.previews.clear();
+  state.repositoryPreviews.clear();
   state.previews.set(null, Atom.make(AsyncResult.success(preview())));
   state.previews.set("main", Atom.make(AsyncResult.success(preview())));
   state.previews.set(failedBaseRef, Atom.make(AsyncResult.fail(new Error(errorMessage))));
+  state.repositories = Atom.make(AsyncResult.success({ repositories: [], truncated: false }));
   state.config = Atom.make(null);
   state.status = Atom.make(
     AsyncResult.success({
@@ -516,6 +528,217 @@ it.each([false, true])(
   },
 );
 
+it.each(["saved", "draft"] as const)(
+  "switches Changes between a nested workspace and a submodule in a %s thread",
+  async (threadKind) => {
+    using context = setup("main");
+    const workspace = `${cwd}/workspace`;
+    state.thread = { ...state.thread!, worktreePath: workspace };
+    const draftId = threadKind === "draft" ? DraftId.make("submodule-review-draft") : undefined;
+    using _draft = draftId
+      ? { [Symbol.dispose]: () => useComposerDraftStore.getState().clearDraftThread(draftId) }
+      : undefined;
+    if (draftId) {
+      useComposerDraftStore
+        .getState()
+        .setProjectDraftThreadId(
+          { environmentId: context.threadRef.environmentId, projectId: ProjectId.make("project") },
+          draftId,
+          { threadId: context.threadRef.threadId, branch: "dev", worktreePath: workspace },
+        );
+      state.thread = null;
+      state.threadRef = null;
+    }
+    const childCwd = `${workspace}/packages/auth`;
+    state.repositories = Atom.make(
+      AsyncResult.success({
+        repositories: [
+          { cwd: workspace, name: "workspace", path: "", branch: "dev" },
+          { cwd: childCwd, name: "auth", path: "packages/auth", branch: "fix-auth" },
+        ],
+        truncated: false,
+      }),
+    );
+    for (const [path, requiresRoot, requestBase, resolvedBase] of [
+      [workspace, false, "main", "workspace-base"],
+      [workspace, false, null, "workspace-base"],
+      [childCwd, true, null, "auth-base"],
+    ] as const) {
+      const diff = preview();
+      state.repositoryPreviews.set(
+        JSON.stringify([path, requiresRoot, requestBase]),
+        Atom.make(
+          AsyncResult.success({
+            ...diff,
+            cwd: path,
+            sources: diff.sources.map((source) => ({ ...source, baseRef: resolvedBase })),
+          }),
+        ),
+      );
+    }
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel
+          composerDraftTarget={draftId ?? context.threadRef}
+          workspaceMutationId={null}
+          visible
+        />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByLabelText("Comparing dev against workspace-base"))
+      .toBeVisible();
+    await userEvent.click(
+      screen.getByRole("combobox", { name: "Repository: Project folder: dev" }),
+    );
+    await userEvent.click(page.getByRole("option", { name: /auth: fix-auth/ }));
+    await expect
+      .element(screen.getByRole("combobox", { name: "Repository: auth: fix-auth" }))
+      .toBeVisible();
+    await expect.element(screen.getByLabelText("Comparing dev against auth-base")).toBeVisible();
+    expect(
+      useDiffPanelStore.getState().branchBaseRefByThreadKey[scopedThreadKey(context.threadRef)],
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("combobox", { name: "Repository: auth: fix-auth" }));
+    await userEvent.click(page.getByRole("option", { name: /Project folder: dev/ }));
+    await expect
+      .element(screen.getByLabelText("Comparing dev against workspace-base"))
+      .toBeVisible();
+  },
+);
+
+it("keeps the loading state while a saved repository is still being discovered", async () => {
+  using context = setup(null);
+  state.repositories = Atom.make(AsyncResult.initial(true));
+  useDiffPanelStore.getState().selectGitRepository(context.threadRef, `${cwd}/packages/auth`);
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("status", { name: "Loading changes..." })).toBeVisible();
+});
+
+it.each(["failed", "truncated"] as const)(
+  "keeps a saved child unresolved when repository discovery is %s",
+  async (outcome) => {
+    using context = setup(null);
+    const childCwd = `${cwd}/packages/auth`;
+    const key = scopedThreadKey(context.threadRef);
+    const error = outcome === "failed" ? "discovery failed" : "Repository discovery is incomplete.";
+    state.repositories = Atom.make(
+      outcome === "failed"
+        ? AsyncResult.fail(new Error(error))
+        : AsyncResult.success({
+            repositories: [{ cwd, name: "workspace", path: "", branch: "dev" }],
+            truncated: true,
+          }),
+    );
+    useDiffPanelStore.getState().selectGitRepository(context.threadRef, childCwd);
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText(error, { exact: true })).toBeVisible();
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe(childCwd);
+    expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
+    await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
+    await expect
+      .element(screen.getByRole("button", { name: "Review the thread's repository" }))
+      .not.toBeInTheDocument();
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBeUndefined();
+  },
+);
+
+it.each(["failed", "partial", "complete"] as const)(
+  "shows the appropriate repository notice without a child picker when discovery is %s",
+  async (outcome) => {
+    using context = setup("origin/orphan");
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+    state.repositories = Atom.make(
+      outcome === "failed"
+        ? AsyncResult.fail(new Error("discovery failed"))
+        : AsyncResult.success({
+            repositories: [{ cwd, name: "workspace", path: "", branch: "dev" }],
+            truncated: outcome === "partial",
+          }),
+    );
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByRole("combobox", { name: /^Repository:/ }))
+      .not.toBeInTheDocument();
+    const retry = screen.getByRole("button", { name: "Retry", exact: true });
+    if (outcome === "complete") {
+      await expect.element(retry).not.toBeInTheDocument();
+    } else {
+      const notice =
+        outcome === "failed" ? "discovery failed" : "Repository discovery is incomplete.";
+      await expect.element(screen.getByText(notice, { exact: true })).toBeVisible();
+      await expect.element(retry).toBeEnabled();
+    }
+    await expect.element(screen.getByLabelText("Comparing dev against main")).toBeVisible();
+  },
+);
+
+it.each([
+  { workspace: "Git checkout", isRepo: true, hasTurn: false },
+  { workspace: "plain folder", isRepo: false, hasTurn: false },
+  { workspace: "plain folder with a completed turn", isRepo: false, hasTurn: true },
+])(
+  "preserves a saved tracked repository when its folder list cannot load in a $workspace",
+  async ({ isRepo, hasTurn }) => {
+    using context = setup(null);
+    const status = AsyncResult.getOrThrow(context.registry.get(state.status));
+    state.status = Atom.make(AsyncResult.success({ ...status, isRepo }));
+    state.project.trackedFolders = ["/tracked"];
+    state.taskFolder = Atom.make(AsyncResult.fail(new Error("task folder query failed")));
+    if (hasTurn) {
+      state.checkpoints = [
+        {
+          runId: RunId.make("previous-turn"),
+          checkpointTurnCount: 1,
+          checkpointRef: CheckpointRef.make("refs/t3/previous-turn"),
+          status: "ready",
+          files: [],
+          repositories: [],
+          assistantMessageId: null,
+          completedAt: "2026-11-10T00:00:00.000Z",
+        },
+      ];
+    }
+    const key = scopedThreadKey(context.threadRef);
+    useDiffPanelStore.getState().selectGitRepository(context.threadRef, "/tracked/worktree");
+    useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+    await using screen = await render(
+      <RegistryContext.Provider value={context.registry}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByText("task folder query failed", { exact: true }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBe(
+      "/tracked/worktree",
+    );
+    expect(useDiffPanelStore.getState().branchBaseRefByThreadKey[key]).toBe("main");
+    if (!isRepo) {
+      await userEvent.click(screen.getByRole("button", { name: "Review the thread's repository" }));
+      const fallback = hasTurn
+        ? "Latest turn"
+        : "Turn diffs are unavailable because this project is not a git repository.";
+      await expect.element(screen.getByText(fallback, { exact: true })).toBeVisible();
+      expect(useDiffPanelStore.getState().gitRepositoryPathByThreadKey[key]).toBeUndefined();
+    }
+  },
+);
+
 it.each([
   { label: "an existing thread", draft: false, path: "changed.png" },
   { label: "a new thread", draft: true, path: "draft-changed.png" },
@@ -725,7 +948,11 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   state.diffFilesCollapsed = true;
   // A local thread in a project that is the repository's apps/web folder.
   state.thread = { ...state.thread!, worktreePath: null };
-  state.project = { workspaceRoot: "/repo/apps/web", repositoryIdentity: { rootPath: "/repo" } };
+  state.project = {
+    workspaceRoot: "/repo/apps/web",
+    trackedFolders: [],
+    repositoryIdentity: { rootPath: "/repo" },
+  };
   const status = AsyncResult.getOrThrow(context.registry.get(state.status));
   state.status = Atom.make(
     AsyncResult.success({ ...status, workingTree: { ...status.workingTree, rootPath: "/repo" } }),

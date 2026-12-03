@@ -12614,5 +12614,9 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "fd1b49d6dd870060": "Select Git repository",
+  "0ce183679c6173d4": "Workspace repository",
+  "72d2f90292ea3040": "Review the thread's repository",
+  "aa1c6de0d98da98a": "Repository discovery is incomplete."
 }

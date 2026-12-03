@@ -12687,5 +12687,9 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "fd1b49d6dd870060": "Välj Git-repo",
+  "0ce183679c6173d4": "Arbetsytans repo",
+  "72d2f90292ea3040": "Granska trådens repo",
+  "aa1c6de0d98da98a": "Sökningen efter repon är ofullständig."
 }

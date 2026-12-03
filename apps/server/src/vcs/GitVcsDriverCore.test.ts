@@ -991,15 +991,14 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       const tracked = yield* driver.getReviewDiffPreview({ cwd, trackedOnly: true });
       assert.isDefined(tracked.completionToken);
       assert.equal(lookups(), 1);
-      // The complete pass adds only the untracked listing to the tracked pass it follows.
+      // The complete pass checks the effective comparison and reuses the tracked diff.
       const complete = yield* driver.getReviewDiffPreview({
         cwd,
         completionToken: tracked.completionToken!,
       });
-      assert.deepStrictEqual(
-        spawnedArgs.map((args) => args.find((arg) => !arg.startsWith("-") && !arg.includes("="))),
-        ["ls-files"],
-      );
+      assert.isTrue(spawnedArgs.some((args) => args.includes("merge-base")));
+      assert.isFalse(spawnedArgs.some((args) => args.includes("diff")));
+      assert.equal(lookups(), 0);
       assert.isUndefined(complete.incomplete);
       assert.deepStrictEqual(complete.sources, tracked.sources);
       spawnedArgs.length = 0;
@@ -3867,6 +3866,1015 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 
   describe("review diff previews", () => {
+    it.effect.each([
+      "failed Git layout probe",
+      "failed realPath",
+      "failed stat",
+      "failed .git probe",
+      "failed branch read",
+      "detached HEAD",
+      "invalid child manifest",
+      ...(symlinksSupported ? (["symlinked child manifest"] as const) : []),
+      "conflicted gitlink",
+      "bounded manifest",
+    ] as const)("returns available repositories after a %s", (scenario) =>
+      withGitFileProtocol(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const remote = yield* makeTmpDir();
+            yield* initRepoWithCommit(cwd);
+            yield* initRepoWithCommit(remote);
+            yield* git(cwd, ["submodule", "add", remote, "auth"]);
+            yield* git(cwd, ["submodule", "add", remote, "ui"]);
+            const auth = NodePath.join(cwd, "auth");
+            const realAuth = NodeFS.realpathSync.native(auth);
+            const fs = yield* FileSystem.FileSystem;
+            if (scenario === "invalid child manifest") {
+              yield* writeTextFile(auth, ".gitmodules", '[submodule "broken"\n');
+            }
+            if (scenario === "symlinked child manifest") {
+              yield* fs.symlink(
+                NodePath.join(cwd, ".gitmodules"),
+                NodePath.join(auth, ".gitmodules"),
+              );
+            }
+            if (scenario === "detached HEAD") yield* git(auth, ["switch", "--detach"]);
+            if (scenario === "conflicted gitlink") {
+              const sha = yield* git(remote, ["rev-parse", "HEAD"]);
+              yield* gitWithStdin(
+                cwd,
+                ["update-index", "--index-info"],
+                `0 ${"0".repeat(sha.length)}\tauth\n160000 ${sha} 1\tauth\n160000 ${sha} 2\tauth\n160000 ${sha} 3\tauth\n`,
+              );
+              assert.match(
+                yield* git(cwd, ["ls-files", "--stage", "--", "auth"]),
+                /160000 [a-f0-9]+ 3\tauth/,
+              );
+            }
+            if (scenario === "bounded manifest") {
+              const file = NodePath.join(cwd, ".gitmodules");
+              const manifest = yield* fs.readFileString(file);
+              yield* fs.writeFileString(
+                file,
+                manifest + `[submodule "${"x".repeat(2048)}"]\n\tpath = missing\n`.repeat(600),
+              );
+            }
+            const branchStderr = "fatal: diagnostic from the branch process";
+            const probeDiagnostic = "diagnostic from the filesystem probe";
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const spawner = ChildProcessSpawner.make((command) => {
+              if (
+                ChildProcess.isStandardCommand(command) &&
+                NodeFS.realpathSync.native(String(command.options.cwd)) === realAuth
+              ) {
+                if (
+                  scenario === "failed Git layout probe" &&
+                  command.args.includes("--git-common-dir")
+                )
+                  return Effect.succeed(
+                    makeFailedHandle("fatal: could not read repository metadata"),
+                  );
+                if (scenario === "failed branch read" && command.args.includes("symbolic-ref"))
+                  return Effect.succeed(
+                    ChildProcessSpawner.makeHandle({
+                      ...makeFailedHandle(branchStderr),
+                      exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+                    }),
+                  );
+                if (
+                  scenario === "symlinked child manifest" &&
+                  command.args.includes("--file=.gitmodules")
+                )
+                  assert.fail("Git should not open the symlinked manifest");
+              }
+              return delegate.spawn(command);
+            });
+            const denied = (method: string, path: string) =>
+              Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method,
+                  pathOrDescriptor: path,
+                  description: probeDiagnostic,
+                }),
+              );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fs,
+                realPath: (path) =>
+                  scenario === "failed realPath" && path === auth
+                    ? denied("realPath", path)
+                    : fs.realPath(path),
+                stat: (path) =>
+                  scenario === "failed stat" && path === realAuth
+                    ? denied("stat", path)
+                    : fs.stat(path),
+                exists: (path) =>
+                  scenario === "failed .git probe" && path === NodePath.join(realAuth, ".git")
+                    ? denied("exists", path)
+                    : fs.exists(path),
+              }),
+            );
+            const result = yield* driver.getReviewRepositories({ cwd });
+            assert.deepStrictEqual(
+              result.repositories.map((repo) => repo.path),
+              scenario.startsWith("failed ") ? ["", "ui"] : ["", "auth", "ui"],
+            );
+            assert.equal(
+              result.truncated,
+              scenario !== "conflicted gitlink" && scenario !== "detached HEAD",
+            );
+            if (scenario === "detached HEAD") assert.isNull(result.repositories[1]?.branch);
+            if (scenario === "failed branch read") {
+              const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
+              assert.equal(error.detail, "Could not read the current branch.");
+              assert.equal(error.exitCode, 128);
+              assert.equal(error.cause, branchStderr);
+            }
+            if (scenario === "failed stat") {
+              const error = yield* driver.getReviewRepositories({ cwd: auth }).pipe(Effect.flip);
+              assert.equal(error.detail, "Could not inspect the repository path.");
+              assert.equal(error.command, "fs.stat");
+              assert.instanceOf(error.cause, PlatformError.PlatformError);
+              assert.include((error.cause as PlatformError.PlatformError).message, probeDiagnostic);
+            }
+          }),
+        ),
+      ),
+    );
+
+    it.effect("finds an initialized submodule after 255 uninitialized gitlinks", () =>
+      withGitFileProtocol(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const remote = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* initRepoWithCommit(remote);
+          yield* git(cwd, ["submodule", "add", remote, "zz-initialized"]);
+          const sha = yield* git(remote, ["rev-parse", "HEAD"]);
+          const paths = Array.from({ length: 255 }, (_, i) => `absent-${i}`);
+          yield* gitWithStdin(
+            cwd,
+            ["update-index", "--index-info"],
+            paths.map((name) => `160000 ${sha}\t${name}\n`).join(""),
+          );
+          const fs = yield* FileSystem.FileSystem;
+          const manifest = NodePath.join(cwd, ".gitmodules");
+          const declared = yield* fs.readFileString(manifest);
+          yield* fs.writeFileString(
+            manifest,
+            paths.map((name) => `[submodule "${name}"]\n\tpath = ${name}\n`).join("") + declared,
+          );
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const result = yield* driver.getReviewRepositories({ cwd });
+          assert.deepStrictEqual(
+            result.repositories.map(({ path }) => path),
+            ["", "zz-initialized"],
+          );
+          assert.isFalse(result.truncated);
+        }),
+      ),
+    );
+
+    it.effect("reports an invalid working tree manifest and accepts one with no paths", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, ".gitmodules", "# No submodules\n");
+        assert.lengthOf((yield* driver.getReviewRepositories({ cwd })).repositories, 1);
+        yield* writeTextFile(cwd, ".gitmodules", '[submodule "broken"\n');
+        const error = yield* driver.getReviewRepositories({ cwd }).pipe(Effect.flip);
+        assert.include(error.detail, ".gitmodules");
+      }),
+    );
+
+    it.effect("lists initialized repositories and keeps each review inside its repository", () =>
+      withGitFileProtocol(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const upstream = yield* makeTmpDir();
+          const nested = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          yield* initRepoWithCommit(upstream);
+          yield* initRepoWithCommit(nested);
+          yield* git(upstream, ["submodule", "add", nested, "vendor/schema"]);
+          yield* git(upstream, ["commit", "-am", "Add schema"]);
+          yield* git(cwd, ["submodule", "add", upstream, "packages/auth service"]);
+          yield* git(cwd, ["submodule", "add", nested, "uninitialized"]);
+          yield* git(cwd, ["commit", "-am", "Add modules"]);
+          yield* git(cwd, ["submodule", "update", "--init", "--recursive"]);
+          yield* git(cwd, ["submodule", "deinit", "-f", "--", "uninitialized"]);
+          const child = NodePath.join(cwd, "packages/auth service");
+          yield* git(child, ["config", "user.email", "test@test.com"]);
+          yield* git(child, ["config", "user.name", "Test"]);
+          yield* writeTextFile(child, "committed.txt", "child commit\n");
+          yield* git(child, ["add", "committed.txt"]);
+          yield* git(child, ["commit", "-m", "Child change"]);
+          yield* git(child, ["checkout", "-b", "feature/auth"]);
+          yield* writeTextFile(child, "README.md", "# changed auth\n");
+          yield* writeTextFile(cwd, "README.md", "# changed parent\n");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const repos = yield* driver.getReviewRepositories({ cwd });
+          assert.deepStrictEqual(
+            repos.repositories.map(({ path, branch }) => ({ path, branch })),
+            [
+              { path: "", branch: initialBranch },
+              { path: "packages/auth service", branch: "feature/auth" },
+              { path: "packages/auth service/vendor/schema", branch: null },
+            ],
+          );
+          assert.isFalse(repos.truncated);
+          const fs = yield* FileSystem.FileSystem;
+          yield* git(cwd, ["update-index", "--skip-worktree", ".gitmodules"]);
+          yield* fs.remove(NodePath.join(cwd, ".gitmodules"));
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories,
+            repos.repositories,
+          );
+          yield* git(cwd, ["update-index", "--no-skip-worktree", ".gitmodules"]);
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories,
+            repos.repositories.slice(0, 1),
+          );
+          yield* git(cwd, ["checkout", "--", ".gitmodules"]);
+          yield* git(cwd, ["submodule", "add", nested, "pending-child"]);
+          yield* git(cwd, ["update-index", "--skip-worktree", ".gitmodules"]);
+          yield* fs.remove(NodePath.join(cwd, ".gitmodules"));
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories.map((repo) => repo.path),
+            [...repos.repositories.map((repo) => repo.path), "pending-child"],
+          );
+          yield* git(cwd, ["update-index", "--no-skip-worktree", ".gitmodules"]);
+          yield* git(cwd, ["checkout", "--", ".gitmodules"]);
+          yield* git(cwd, ["rm", "-f", "--", "pending-child"]);
+          yield* git(cwd, ["restore", "--staged", "--worktree", "--", ".gitmodules"]);
+          yield* fs.makeDirectory(NodePath.join(cwd, "independent"));
+          yield* initRepoWithCommit(NodePath.join(cwd, "independent"));
+          yield* git(cwd, [
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.independent.path",
+            "independent",
+          ]);
+          yield* git(cwd, [
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.duplicate.path",
+            "./packages/auth service",
+          ]);
+          yield* git(cwd, [
+            "config",
+            "-f",
+            ".gitmodules",
+            "submodule.trailing.path",
+            "packages/auth service/",
+          ]);
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories,
+            repos.repositories,
+          );
+          const subdirectory = NodePath.join(cwd, "packages");
+          const scoped = yield* driver.getReviewRepositories({ cwd: subdirectory });
+          assert.equal(scoped.repositories[0]!.cwd, subdirectory);
+          assert.deepStrictEqual(
+            scoped.repositories.map((repo) => repo.path),
+            ["", "auth service", "auth service/vendor/schema"],
+          );
+          yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.file.path", "README.md"]);
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories,
+            repos.repositories,
+          );
+          const commits = yield* driver.getReviewBranchCommits({ cwd: child, baseRef: "HEAD~1" });
+          assert.equal(commits.commits.length, 1);
+          assert.equal(commits.commits[0]!.subject, "Child change");
+          const committed = (yield* driver.getReviewDiffPreview({
+            cwd: child,
+            commitSha: commits.commits[0]!.sha,
+          })).sources[0]!;
+          assert.deepStrictEqual(
+            committed.files?.map((file) => file.path),
+            ["committed.txt"],
+          );
+          assert.include(committed.diff, "+child commit");
+          const parent = (yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" }))
+            .sources[0]!;
+          assert.include(parent.diff, "Subproject commit");
+          assert.notInclude(parent.diff, "changed auth");
+          const auth = (yield* driver.getReviewDiffPreview({
+            cwd: child,
+            requireRepositoryRoot: true,
+            sourceKind: "working-tree",
+          })).sources[0]!;
+          assert.include(auth.diff, "+# changed auth");
+          assert.notInclude(auth.diff, "changed parent");
+          assert.deepStrictEqual(
+            auth.files?.map((file) => file.path),
+            ["README.md"],
+          );
+          const file = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(child, { requireRepositoryRoot: true }),
+          );
+          assert.equal(file.newContents, "# changed auth\n");
+          const locked = NodePath.join(cwd, "locked");
+          yield* fs.makeDirectory(locked);
+          yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.locked.path", "locked"]);
+          let probedLocked = false;
+          const guardedDriver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, {
+              ...fs,
+              realPath: (path) => {
+                if (path !== locked) return fs.realPath(path);
+                probedLocked = true;
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "PermissionDenied",
+                    module: "FileSystem",
+                    method: "realPath",
+                    pathOrDescriptor: path,
+                  }),
+                );
+              },
+            }),
+          );
+          const result = yield* guardedDriver.getReviewRepositories({ cwd });
+          assert.deepStrictEqual(result, repos);
+          assert.isFalse(result.truncated);
+          assert.isFalse(probedLocked);
+          // A hostile manifest must not turn discovery into an arbitrary filesystem scan.
+          yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.escape.path", upstream]);
+          yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.parent.path", ".."]);
+          if (symlinksSupported) {
+            const alias = NodePath.join(yield* makeTmpDir(), "alias");
+            yield* fs.symlink(subdirectory, alias);
+            const throughAlias = yield* driver.getReviewRepositories({ cwd: alias });
+            assert.equal(throughAlias.repositories[0]!.cwd, alias);
+            assert.equal(throughAlias.repositories[1]!.cwd, NodePath.join(alias, "auth service"));
+            yield* fs.symlink(upstream, NodePath.join(cwd, "escape-link"));
+            yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.link.path", "escape-link"]);
+            const sha = yield* git(upstream, ["rev-parse", "HEAD"]);
+            yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${sha},escape-link`]);
+            assert.match(yield* git(cwd, ["ls-files", "--stage", "--", "escape-link"]), /^160000 /);
+            assert.deepStrictEqual(
+              (yield* driver.getReviewRepositories({ cwd })).repositories,
+              repos.repositories,
+            );
+            yield* git(cwd, ["update-index", "--force-remove", "--", "escape-link"]);
+            yield* fs.remove(NodePath.join(cwd, "escape-link"));
+
+            const unrelated = NodePath.join(cwd, "local-checkout");
+            yield* fs.makeDirectory(unrelated);
+            yield* initRepoWithCommit(unrelated);
+            const indexed = NodePath.join(cwd, "aliased-gitlink");
+            yield* fs.symlink(unrelated, indexed);
+            yield* git(cwd, [
+              "config",
+              "-f",
+              ".gitmodules",
+              "submodule.aliased.path",
+              "aliased-gitlink",
+            ]);
+            yield* git(cwd, [
+              "update-index",
+              "--add",
+              "--cacheinfo",
+              `160000,${sha},aliased-gitlink`,
+            ]);
+            assert.deepStrictEqual(yield* driver.getReviewRepositories({ cwd }), repos);
+            yield* git(cwd, ["update-index", "--force-remove", "--", "aliased-gitlink"]);
+            yield* fs.remove(indexed);
+            yield* fs.remove(unrelated, { recursive: true });
+          }
+          assert.deepStrictEqual(
+            (yield* driver.getReviewRepositories({ cwd })).repositories,
+            repos.repositories,
+          );
+
+          const rootOnly = { cwd: child, requireRepositoryRoot: true } as const;
+          assert.include(
+            (yield* driver.listRefs(rootOnly)).refs.map((ref) => ref.name),
+            "feature/auth",
+          );
+          // A normal ref read can cache the discovered child. Root-required reads have to revalidate.
+          assert.isTrue((yield* driver.listRefs({ cwd: child })).isRepo);
+          const tracked = yield* driver.getReviewDiffPreview({
+            ...rootOnly,
+            sourceKind: "working-tree",
+            trackedOnly: true,
+          });
+          assert.isDefined(tracked.completionToken);
+          yield* git(cwd, ["submodule", "deinit", "-f", "--", "packages/auth service"]);
+          const stale = yield* driver.getReviewDiffPreview({
+            ...rootOnly,
+            sourceKind: "working-tree",
+            completionToken: tracked.completionToken!,
+          });
+          assert.deepStrictEqual(stale.sources, []);
+          const patch = yield* driver.getReviewDiffPreview({
+            ...rootOnly,
+            file: { path: "README.md", previousPath: null, sourceKind: "working-tree" },
+          });
+          assert.deepStrictEqual(patch.sources, []);
+          assert.deepStrictEqual((yield* driver.getReviewBranchCommits(rootOnly)).commits, []);
+          const staleRefs = yield* driver.listRefs(rootOnly);
+          assert.isFalse(staleRefs.isRepo);
+          assert.isEmpty(staleRefs.refs);
+          const enclosingRefs = yield* driver.listRefs({ cwd: child, refresh: true });
+          assert.isTrue(enclosingRefs.isRepo);
+          assert.include(
+            enclosingRefs.refs.map((ref) => ref.name),
+            initialBranch,
+          );
+          const contentsError = yield* driver
+            .getReviewDiffFileContents(makeReviewDiffFileContentsInput(child, rootOnly))
+            .pipe(Effect.flip);
+          assert.include(contentsError.detail, "repository root");
+          const nestedWorkspace = yield* driver.getReviewDiffPreview({
+            cwd: child,
+            sourceKind: "working-tree",
+          });
+          assert.include(nestedWorkspace.sources[0]?.diff, "changed parent");
+        }),
+      ),
+    );
+    it.effect.skipIf(!symlinksSupported)(
+      "rejects repository discovery when the workspace alias changes during the walk",
+      () =>
+        withGitFileProtocol(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const first = yield* makeTmpDir();
+              const second = yield* makeTmpDir();
+              const upstream = yield* makeTmpDir();
+              const alias = NodePath.join(yield* makeTmpDir(), "workspace");
+              const fs = yield* FileSystem.FileSystem;
+              yield* initRepoWithCommit(upstream);
+              yield* initRepoWithCommit(first);
+              yield* initRepoWithCommit(second);
+              yield* git(first, ["submodule", "add", upstream, "auth"]);
+              yield* git(second, ["submodule", "add", upstream, "auth"]);
+              yield* git(NodePath.join(second, "auth"), ["switch", "-c", "replacement"]);
+              yield* fs.symlink(first, alias);
+              const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+              let moveAlias = true;
+              const spawner = ChildProcessSpawner.make((command) =>
+                Effect.gen(function* () {
+                  if (
+                    moveAlias &&
+                    ChildProcess.isStandardCommand(command) &&
+                    command.args.includes("--get-regexp")
+                  ) {
+                    moveAlias = false;
+                    yield* fs
+                      .remove(alias)
+                      .pipe(Effect.andThen(fs.symlink(second, alias)), Effect.orDie);
+                  }
+                  return yield* delegate.spawn(command);
+                }),
+              );
+              const driver = yield* makeGitVcsDriverCore().pipe(
+                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+              );
+              const error = yield* driver.getReviewRepositories({ cwd: alias }).pipe(Effect.flip);
+              assert.include(error.detail, "Retry discovery");
+              assert.isFalse(moveAlias);
+              const result = yield* driver.getReviewRepositories({ cwd: alias });
+              assert.deepInclude(result.repositories, {
+                cwd: NodePath.join(alias, "auth"),
+                name: "auth",
+                path: "auth",
+                branch: "replacement",
+              });
+            }),
+          ),
+        ),
+    );
+
+    it.effect("uses the branch captured in the tracked checkout identity for Automatic", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          yield* git(cwd, ["branch", "base-a"]);
+          yield* writeTextFile(cwd, "feature.txt", "feature change\n");
+          yield* git(cwd, ["add", "feature.txt"]);
+          yield* git(cwd, ["commit", "-m", "Advance comparison"]);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["branch", "base-b"]);
+          yield* git(cwd, ["switch", "-c", "feature/a"]);
+          yield* git(cwd, ["branch", "feature/b"]);
+          yield* git(cwd, ["config", "branch.feature/a.t3-merge-base-ref", "refs/heads/base-a"]);
+          yield* git(cwd, ["config", "branch.feature/b.t3-merge-base-ref", "refs/heads/base-b"]);
+          const fixture = yield* GitVcsDriver.GitVcsDriver;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let switchBranch = true;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              if (
+                switchBranch &&
+                ChildProcess.isStandardCommand(command) &&
+                command.args.includes("--absolute-git-dir")
+              ) {
+                switchBranch = false;
+                yield* git(cwd, ["switch", "feature/b"]).pipe(
+                  Effect.provideService(GitVcsDriver.GitVcsDriver, fixture),
+                  Effect.orDie,
+                );
+              }
+              return yield* delegate.spawn(command);
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const input = { cwd, requireRepositoryRoot: true, sourceKind: "branch-range" } as const;
+          const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+          assert.isDefined(tracked.completionToken);
+          assert.isFalse(switchBranch);
+          assert.equal(tracked.sources[0]?.headRef, "feature/b");
+          assert.equal(tracked.sources[0]?.mergeBase, head);
+          const complete = yield* driver.getReviewDiffPreview({
+            ...input,
+            completionToken: tracked.completionToken!,
+          });
+          assert.deepStrictEqual(
+            complete.sources,
+            (yield* driver.getReviewDiffPreview(input)).sources,
+          );
+        }),
+      ),
+    );
+
+    it.effect("recomputes a tracked comparison when its base advances and HEAD stays put", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "comparison"]);
+        yield* writeTextFile(cwd, "feature.txt", "feature change\n");
+        yield* git(cwd, ["add", "feature.txt"]);
+        yield* git(cwd, ["commit", "-m", "Feature change"]);
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const input = { cwd, sourceKind: "branch-range", baseRef: "comparison" } as const;
+        const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+        assert.isDefined(tracked.completionToken);
+        assert.include(tracked.sources[0]?.diff, "+feature change");
+
+        yield* git(cwd, ["branch", "-f", "comparison", "HEAD"]);
+        const complete = yield* driver.getReviewDiffPreview({
+          ...input,
+          completionToken: tracked.completionToken!,
+        });
+        assert.equal(complete.sources[0]?.mergeBase, head);
+        assert.isEmpty(complete.sources[0]?.files);
+        assert.deepStrictEqual(
+          complete.sources,
+          (yield* driver.getReviewDiffPreview(input)).sources,
+        );
+      }),
+    );
+
+    it.effect("discards a tracked preview when another checkout replaces its directory", () =>
+      Effect.gen(function* () {
+        const parent = yield* makeTmpDir();
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = NodePath.join(parent, "checkout");
+        yield* fs.makeDirectory(cwd);
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "README.md", "from the first checkout\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const input = { cwd, requireRepositoryRoot: true, sourceKind: "working-tree" } as const;
+        const first = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+        assert.isDefined(first.completionToken);
+        assert.include(first.sources[0]?.diff, "+from the first checkout");
+        yield* git(cwd, ["branch", "first-checkout-only"]);
+        const refsInput = { cwd, requireRepositoryRoot: true } as const;
+        const firstRefs = yield* driver.listRefs(refsInput);
+        assert.include(
+          firstRefs.refs.map((ref) => ref.name),
+          "first-checkout-only",
+        );
+
+        yield* fs.rename(cwd, NodePath.join(parent, "original-checkout"));
+        yield* fs.makeDirectory(cwd);
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "replacement-only"]);
+        const replacementRefs = yield* driver.listRefs(refsInput);
+        assert.include(
+          replacementRefs.refs.map((ref) => ref.name),
+          "replacement-only",
+        );
+        assert.notInclude(
+          replacementRefs.refs.map((ref) => ref.name),
+          "first-checkout-only",
+        );
+        yield* writeTextFile(cwd, "README.md", "from the replacement checkout\n");
+        const replacement = yield* driver.getReviewDiffPreview({
+          ...input,
+          completionToken: first.completionToken!,
+        });
+        assert.include(replacement.sources[0]?.diff, "+from the replacement checkout");
+        assert.notInclude(replacement.sources[0]?.diff, "from the first checkout");
+      }),
+    );
+    it.effect("recomputes a comparison against HEAD after the branch advances", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const input = {
+          cwd,
+          requireRepositoryRoot: true,
+          sourceKind: "branch-range",
+          baseRef: "HEAD",
+        } as const;
+        const first = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+        assert.isDefined(first.completionToken);
+        yield* writeTextFile(cwd, "committed.txt", "committed since preview\n");
+        yield* git(cwd, ["add", "committed.txt"]);
+        yield* git(cwd, ["commit", "-m", "Advance branch"]);
+        yield* writeTextFile(cwd, "untracked.txt", "untracked\n");
+        const completed = yield* driver.getReviewDiffPreview({
+          ...input,
+          completionToken: first.completionToken!,
+        });
+        assert.deepStrictEqual(
+          completed.sources,
+          (yield* driver.getReviewDiffPreview(input)).sources,
+        );
+        assert.deepStrictEqual(
+          completed.sources[0]?.files?.map((file) => file.path),
+          ["untracked.txt"],
+        );
+      }),
+    );
+
+    it.effect(
+      "discards the cached patch when the checkout is replaced during the untracked scan",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const replacement = yield* makeTmpDir();
+            const backup = NodePath.join(yield* makeTmpDir(), "original");
+            const fs = yield* FileSystem.FileSystem;
+            yield* initRepoWithCommit(cwd);
+            yield* initRepoWithCommit(replacement);
+            yield* writeTextFile(cwd, "README.md", "old patch\n");
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let replaceDuringScan = false;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (
+                  replaceDuringScan &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("--others")
+                ) {
+                  replaceDuringScan = false;
+                  yield* fs.rename(cwd, backup).pipe(Effect.orDie);
+                  yield* fs.rename(replacement, cwd).pipe(Effect.orDie);
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = { cwd, requireRepositoryRoot: true, sourceKind: "working-tree" } as const;
+            const first = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+            assert.isDefined(first.completionToken);
+            assert.include(first.sources[0]?.diff, "+old patch");
+            replaceDuringScan = true;
+            const completed = yield* driver.getReviewDiffPreview({
+              ...input,
+              completionToken: first.completionToken!,
+            });
+            assert.isFalse(replaceDuringScan);
+            assert.deepStrictEqual(
+              completed.sources,
+              (yield* driver.getReviewDiffPreview(input)).sources,
+            );
+            assert.equal(completed.sources[0]?.diff, "");
+          }),
+        ),
+    );
+    it.effect("recomputes the cached comparison when HEAD changes during a live patch read", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const firstHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* writeTextFile(cwd, "committed.txt", "committed on the next HEAD\n");
+          yield* git(cwd, ["add", "committed.txt"]);
+          yield* git(cwd, ["commit", "-m", "Advance branch"]);
+          const nextHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+          yield* git(cwd, ["reset", "--hard", firstHead]);
+          const fixtureDriver = yield* GitVcsDriver.GitVcsDriver;
+          const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+          let advanceDuringPatch = false;
+          const spawner = ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              const handle = yield* delegate.spawn(command);
+              if (
+                !advanceDuringPatch ||
+                !ChildProcess.isStandardCommand(command) ||
+                !command.args.includes("--patch")
+              )
+                return handle;
+              advanceDuringPatch = false;
+              return ChildProcessSpawner.makeHandle({
+                ...handle,
+                exitCode: handle.exitCode.pipe(
+                  Effect.tap(() =>
+                    git(cwd, ["reset", "--hard", nextHead]).pipe(
+                      Effect.provideService(GitVcsDriver.GitVcsDriver, fixtureDriver),
+                      Effect.orDie,
+                    ),
+                  ),
+                ),
+              });
+            }),
+          );
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          );
+          const input = {
+            cwd,
+            requireRepositoryRoot: true,
+            sourceKind: "branch-range",
+            baseRef: "HEAD",
+          } as const;
+          const first = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+          assert.isDefined(first.completionToken);
+          yield* writeTextFile(cwd, "untracked.txt", "still untracked\n");
+          advanceDuringPatch = true;
+          const result = yield* driver.getReviewDiffPreview({
+            ...input,
+            completionToken: first.completionToken!,
+          });
+          assert.isFalse(advanceDuringPatch);
+          assert.deepStrictEqual(
+            result.sources,
+            (yield* driver.getReviewDiffPreview(input)).sources,
+          );
+          assert.deepStrictEqual(
+            result.sources[0]?.files?.map((file) => file.path),
+            ["untracked.txt"],
+          );
+        }),
+      ),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "restarts the tracked preview when a workspace alias changes during layout resolution",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const firstCwd = yield* makeTmpDir();
+            const nextCwd = yield* makeTmpDir();
+            const alias = NodePath.join(yield* makeTmpDir(), "workspace");
+            const fs = yield* FileSystem.FileSystem;
+            yield* initRepoWithCommit(firstCwd);
+            yield* initRepoWithCommit(nextCwd);
+            yield* writeTextFile(firstCwd, "README.md", "first checkout\n");
+            yield* writeTextFile(nextCwd, "README.md", "next checkout\n");
+            yield* fs.symlink(firstCwd, alias);
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let moveAlias = true;
+            let layoutReads = 0;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                const handle = yield* delegate.spawn(command);
+                if (!ChildProcess.isStandardCommand(command)) return handle;
+                if (command.args.includes("--show-toplevel")) layoutReads++;
+                if (!moveAlias || !command.args.includes("--absolute-git-dir")) return handle;
+                moveAlias = false;
+                return ChildProcessSpawner.makeHandle({
+                  ...handle,
+                  exitCode: handle.exitCode.pipe(
+                    Effect.tap(() =>
+                      fs
+                        .remove(alias)
+                        .pipe(Effect.andThen(fs.symlink(nextCwd, alias)), Effect.orDie),
+                    ),
+                  ),
+                });
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = {
+              cwd: alias,
+              requireRepositoryRoot: true,
+              sourceKind: "working-tree",
+            } as const;
+            const tracked = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+            assert.isFalse(moveAlias);
+            assert.isDefined(tracked.completionToken);
+            assert.include(tracked.sources[0]?.diff, "+next checkout");
+            assert.notInclude(tracked.sources[0]?.diff, "+first checkout");
+            const readsAfterPreview = layoutReads;
+            const completed = yield* driver.getReviewDiffPreview({
+              ...input,
+              completionToken: tracked.completionToken!,
+            });
+            assert.deepStrictEqual(completed.sources, tracked.sources);
+            assert.equal(layoutReads, readsAfterPreview);
+          }),
+        ),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "restarts an empty tracked preview when its workspace alias moves to a repository",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const plain = yield* makeTmpDir();
+            const checkout = yield* makeTmpDir();
+            const alias = NodePath.join(yield* makeTmpDir(), "workspace");
+            const fs = yield* FileSystem.FileSystem;
+            yield* initRepoWithCommit(checkout);
+            yield* writeTextFile(checkout, "README.md", "now a checkout\n");
+            yield* fs.symlink(plain, alias);
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let retarget = false;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (
+                  retarget &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("--git-common-dir")
+                ) {
+                  retarget = false;
+                  yield* fs
+                    .remove(alias)
+                    .pipe(Effect.andThen(fs.symlink(checkout, alias)), Effect.orDie);
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = {
+              cwd: alias,
+              requireRepositoryRoot: true,
+              sourceKind: "working-tree",
+              trackedOnly: true,
+            } as const;
+            assert.deepStrictEqual((yield* driver.getReviewDiffPreview(input)).sources, []);
+            retarget = true;
+            const preview = yield* driver.getReviewDiffPreview(input);
+            assert.isFalse(retarget);
+            assert.isDefined(preview.completionToken);
+            assert.include(preview.sources[0]?.diff, "+now a checkout");
+          }),
+        ),
+    );
+
+    it.effect.each([true, false])(
+      "retries a failed live diff during completion only after a checkout replacement (%s)",
+      (replaceCheckout) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const original = yield* makeTmpDir();
+            const replacement = yield* makeTmpDir();
+            const backup = NodePath.join(yield* makeTmpDir(), "backup");
+            const fs = yield* FileSystem.FileSystem;
+            yield* initRepoWithCommit(original);
+            yield* initRepoWithCommit(replacement);
+            yield* writeTextFile(original, "README.md", "original commit\n");
+            yield* git(original, ["commit", "-am", "Original checkout only"]);
+            yield* writeTextFile(replacement, "README.md", "replacement commit\n");
+            yield* git(replacement, ["commit", "-am", "Replacement checkout only"]);
+            const replacementHead = yield* git(replacement, ["rev-parse", "HEAD"]);
+            yield* writeTextFile(replacement, "new.txt", "replacement change\n");
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let failDiff = false;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (
+                  failDiff &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.includes("--numstat")
+                ) {
+                  failDiff = false;
+                  if (!replaceCheckout) return makeFailedHandle("fatal: diff failed in place");
+                  yield* fs.rename(original, backup).pipe(Effect.orDie);
+                  yield* fs.rename(replacement, original).pipe(Effect.orDie);
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            const input = {
+              cwd: original,
+              requireRepositoryRoot: true,
+              sourceKind: "branch-range",
+              baseRef: "HEAD",
+            } as const;
+            const cached = yield* driver.getReviewDiffPreview({ ...input, trackedOnly: true });
+            assert.isDefined(cached.completionToken);
+            yield* writeTextFile(original, "old.txt", "old untracked file\n");
+            failDiff = true;
+            const completion = driver.getReviewDiffPreview({
+              ...input,
+              completionToken: cached.completionToken!,
+            });
+            if (!replaceCheckout) {
+              const error = yield* completion.pipe(Effect.flip);
+              assert.equal(error.detail, "Could not read complete diff statistics.");
+            } else {
+              const preview = yield* completion;
+              assert.equal(preview.sources[0]?.mergeBase, replacementHead);
+              assert.deepStrictEqual(
+                preview.sources,
+                (yield* driver.getReviewDiffPreview(input)).sources,
+              );
+              assert.include(preview.sources[0]?.diff, "+replacement change");
+            }
+            assert.isFalse(failDiff);
+          }),
+        ),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "keeps both file expansion sides in the validated checkout when the alias moves",
+      () =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const original = yield* makeTmpDir();
+            const replacement = yield* makeTmpDir();
+            const alias = NodePath.join(yield* makeTmpDir(), "workspace");
+            const fs = yield* FileSystem.FileSystem;
+            yield* initRepoWithCommit(original);
+            yield* initRepoWithCommit(replacement);
+            yield* writeTextFile(original, "README.md", "original branch head\n");
+            yield* git(original, ["commit", "-am", "Original branch head"]);
+            yield* writeTextFile(original, "README.md", "original working tree\n");
+            yield* writeTextFile(replacement, "README.md", "replacement branch head\n");
+            yield* git(replacement, ["commit", "-am", "Replacement branch head"]);
+            const headRef = yield* git(original, ["rev-parse", "HEAD"]);
+            const parentRef = yield* git(original, ["rev-parse", "HEAD^"]);
+            const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+            let retarget = false;
+            const spawner = ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (
+                  retarget &&
+                  ChildProcess.isStandardCommand(command) &&
+                  command.args.some(
+                    (arg) => arg === "merge-base" || arg === "cat-file" || arg === "show",
+                  )
+                ) {
+                  retarget = false;
+                  yield* fs
+                    .remove(alias)
+                    .pipe(Effect.andThen(fs.symlink(replacement, alias)), Effect.orDie);
+                }
+                return yield* delegate.spawn(command);
+              }),
+            );
+            const driver = yield* makeGitVcsDriverCore().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            );
+            yield* fs.symlink(original, alias);
+            for (const sourceKind of ["working-tree", "branch-range", "commit"] as const) {
+              retarget = true;
+              const contents = yield* driver.getReviewDiffFileContents(
+                makeReviewDiffFileContentsInput(alias, {
+                  requireRepositoryRoot: true,
+                  sourceKind,
+                  ...(sourceKind === "commit" ? { headRef, baseRef: parentRef } : {}),
+                }),
+              );
+              assert.isFalse(retarget);
+              assert.deepStrictEqual(
+                contents,
+                sourceKind === "commit"
+                  ? { oldContents: "# test\n", newContents: "original branch head\n" }
+                  : {
+                      oldContents: "original branch head\n",
+                      newContents: "original working tree\n",
+                    },
+              );
+              yield* fs.remove(alias);
+              yield* fs.symlink(original, alias);
+            }
+          }),
+        ),
+    );
+
     it.effect("diffs a root commit against the empty tree but rejects a shallow boundary", () =>
       Effect.gen(function* () {
         const upstream = yield* makeTmpDir();
