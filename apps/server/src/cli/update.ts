@@ -59,7 +59,11 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import { hostShellWord } from "./invocation.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 import * as CliService from "./service.ts";
-import { T3_LEARN_COMMAND, T3_LEARN_REPOSITORY } from "@t3tools/shared/t3LearnIdentity";
+import {
+  T3_LEARN_COMMAND,
+  T3_LEARN_REPOSITORY,
+  T3_LEARN_PRODUCT_NAME,
+} from "@t3tools/shared/t3LearnIdentity";
 
 export class CliUpdateError extends Schema.TaggedError<CliUpdateError>()("CliUpdateError", {
   reason: Schema.String,
@@ -353,7 +357,7 @@ export const updateCommand = Command.make("update", {
   version: versionArgument,
 }).pipe(
   Command.withDescription(
-    "Download a newer t3 and switch this machine to it, including the background service when one is installed.",
+    `Download a newer ${T3_LEARN_COMMAND} and switch this machine to it, including the background service when one is installed.`,
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -535,8 +539,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
   if (executableCurrent && serviceCurrent) {
     yield* Console.log(
       serviceVersion !== undefined
-        ? `t3 and its background service are already on ${targetVersion} (${targetChannel}).`
-        : `t3 is already on ${targetVersion} (${targetChannel}).`,
+        ? `${T3_LEARN_COMMAND} and its background service are already on ${targetVersion} (${targetChannel}).`
+        : `${T3_LEARN_COMMAND} is already on ${targetVersion} (${targetChannel}).`,
     );
     return;
   }
@@ -559,8 +563,8 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
       : executableCurrent
         ? `Updating the background service ${serviceVersion ?? "(unknown version)"} -> ${targetVersion} (${targetChannel}).`
         : alreadyOnDisk
-          ? "Switching T3 Code"
-          : "Updating T3 Code",
+          ? `Switching ${T3_LEARN_PRODUCT_NAME}`
+          : `Updating ${T3_LEARN_PRODUCT_NAME}`,
     executableCurrent
       ? ""
       : `${currentVersion} → ${targetVersion}${targetChannel === "stable" ? "" : ` (${targetChannel})`}`,
@@ -722,9 +726,9 @@ export const runUpdate = Effect.fn("cli.update.run")(function* (input: {
     });
   }
 
-  progress.success(`Installed T3 Code ${targetVersion}`);
+  progress.success(`Installed ${T3_LEARN_PRODUCT_NAME} ${targetVersion}`);
   if (Option.isSome(repointed)) {
-    yield* Console.log("  Run t3 to get started.\n");
+    yield* Console.log(`  Run ${T3_LEARN_COMMAND} to get started.\n`);
   } else {
     // Command Prompt and PowerShell share no quoted form, so Windows keeps the bare path.
     const entry =

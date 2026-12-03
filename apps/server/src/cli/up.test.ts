@@ -206,7 +206,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
     },
     {
       label: "a route turns off with no service to run",
-      prints: ["Run `ominax --base-dir <baseDir>` to use T3 Code here."],
+      prints: ["Run `ominax --base-dir <baseDir>` to use OminaX here."],
       installed: false,
       env: "T3CODE_LAN=true\n",
       args: ["--no-lan"],
