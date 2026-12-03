@@ -5,7 +5,6 @@ import * as NodePath from "node:path";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 
 import { APP_DIR, T3_HOME } from "../e2e.config.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
@@ -51,14 +50,12 @@ test(
   "An ACP form distinguishes an empty choice from a pair of quotes",
   WEB,
   async ({ t3, app, browser }) => {
-    const showcase = '{ id: "showcase", name: "Showcase",';
     const agent = await NodeFSP.readFile(
       NodePath.join(APP_DIR, "apps/server/scripts/dev-replay-agent.ts"),
       "utf8",
     );
-    if (!agent.includes(showcase)) throw new Error("Replay showcase model is missing");
     const project = await t3.project("demo", {
-      "replay.ts": agent.replace(showcase, '{ id: "choice-labels", name: "Choice labels",'),
+      "replay.ts": agent,
       "dev-replay/showcase_transcript.ndjson": fixture,
     });
     const instanceId = ProviderInstanceId.make("devReplay");
@@ -91,31 +88,11 @@ test(
           commandArgs: [NodePath.join(project, "replay.ts")],
         },
       });
-      await runPromise(
-        Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
-          yield* client.subscribeServerConfig({}).pipe(
-            Stream.filter((event) =>
-              (event.type === "snapshot"
-                ? event.config.providers
-                : event.type === "providerStatuses"
-                  ? event.payload.providers
-                  : []
-              ).some(
-                (provider) =>
-                  provider.instanceId === instanceId &&
-                  provider.models.some((model) => model.slug === "choice-labels"),
-              ),
-            ),
-            Stream.runHead,
-          );
-        }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
-      );
       const thread = await t3.thread({
         project,
         title: "Choose a value",
         messages: ["Ask which value to save."],
-        model: "choice-labels",
+        model: "showcase",
       });
       await t3.open(thread);
       const labels = browser.locator(
