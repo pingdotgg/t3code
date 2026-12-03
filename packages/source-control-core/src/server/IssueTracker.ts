@@ -107,6 +107,11 @@ export interface IssueTrackerApi {
   readonly kind: IssueTrackerKind;
   readonly capabilities: IssueCapabilities;
 
+  /** Resolves a repository name, including a renamed repository's previous name, on this host. */
+  readonly getRepositoryIdentity?: (
+    input: Pick<IssueScopeTarget, "host" | "scope">,
+  ) => Effect.Effect<{ readonly id: string; readonly scope: string }, IssueTrackerError>;
+
   /** The signed-in account, which is what involvement filtering compares against. */
   readonly getViewer: (input: {
     readonly cwd: string;

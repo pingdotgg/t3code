@@ -37,6 +37,7 @@ import {
   createOlderSettledThreadAtoms,
   isListedSettledThread,
   olderSettledCountKey,
+  projectThreadCount,
   settledShelfFrontier,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
@@ -160,6 +161,27 @@ describe("settled shelf listing", () => {
     const frontier = { settledAt: at(30), threadId: ThreadId.make("m") };
     expect(isListedSettledThread(row("a", { settledDay: 30 }), frontier)).toBe(true);
     expect(isListedSettledThread(row("z", { settledDay: 30 }), frontier)).toBe(false);
+  });
+});
+
+it("counts a project's threads with its unloaded older ones, and says when it cannot", () => {
+  const projects = [{ environmentId, projectId: project }];
+  const threads = [
+    { source: row("recent", { settledDay: 60 }), environmentId },
+    { source: row("paged-old", { settledDay: 20 }), environmentId },
+    // Side chats and subagents go with their parent and are not counted.
+    { source: row("subagent", { subagent: true }), environmentId },
+    { source: { ...row("elsewhere", {}), projectId: ProjectId.make("other") }, environmentId },
+    { source: row("other-environment", {}), environmentId: EnvironmentId.make("other") },
+  ];
+  // Two listed, plus three older settled of which one is already loaded.
+  expect(projectThreadCount({ olderSettled: () => older, projects, threads })).toEqual({
+    count: 4,
+    complete: true,
+  });
+  expect(projectThreadCount({ olderSettled: () => null, projects, threads })).toEqual({
+    count: 2,
+    complete: false,
   });
 });
 

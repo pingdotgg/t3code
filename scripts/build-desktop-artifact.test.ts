@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
+import { build } from "vite-plus";
 
 import {
   buildDesktopBundles,
@@ -44,6 +45,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   resolveBuildOptions,
+  resolveDesktopPublishConfig,
   stageWslRuntimeArchive,
   ancestorNodeModulesPaths,
   copyDirectoryPreservingSymlinks,
@@ -73,7 +75,13 @@ import {
   releasePackageFiles,
 } from "./update-release-package-versions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { gitForWindowsBash, resolveCommandPath } from "@t3tools/shared/shell";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import {
+  desktopUpdateBuildConfig,
+  DESKTOP_UPDATE_BUNDLE_FILE,
+} from "./lib/desktop-update-build.ts";
+import { loadRepoEnv } from "./lib/public-config.ts";
 
 const encodeModuleUrl = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const decodePackageVersion = Schema.decodeUnknownEffect(
@@ -504,67 +512,102 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     }),
   );
 
-  it.effect("omits update feeds for pull request preview builds", () =>
-    Effect.gen(function* () {
-      const preview = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33-pr.8182.1",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const release = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+  it.effect(
+    "packages the same update repository used by the Web bundle and disables preview feeds",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-bundle-" });
+        const webDist = path.join(root, "web-dist");
+        const clientDirectory = path.join(root, "client");
+        const entry = path.join(root, "entry.js");
+        yield* fs.writeFileString(
+          path.join(root, ".env.local"),
+          "T3CODE_DESKTOP_UPDATE_REPOSITORY=custom/fork",
+        );
+        yield* fs.writeFileString(entry, "console.log(__T3CODE_DESKTOP_UPDATE_RELEASES_URL__);");
+        const { define, plugin } = desktopUpdateBuildConfig(
+          loadRepoEnv({ repoRoot: root, baseEnv: {} }),
+        );
+        yield* Effect.promise(() =>
+          build({
+            configFile: false,
+            root,
+            define,
+            plugins: [plugin],
+            logLevel: "silent",
+            build: { outDir: webDist, rolldownOptions: { input: entry } },
+          }),
+        );
+        yield* fs.copy(webDist, clientDirectory);
+        const assets = path.join(clientDirectory, "assets");
+        const assetFiles = yield* fs.readDirectory(assets);
+        const webChunks = yield* Effect.forEach(assetFiles, (file) =>
+          fs.readFileString(path.join(assets, file)),
+        );
+        assert.include(webChunks.join(""), "https://github.com/custom/fork/releases");
 
-      const previewChannel = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.41-preview.20260912.1589",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+        const options = {
+          mockUpdates: false,
+          mockUpdateServerPort: undefined,
+          untrustedBundle: false,
+        };
+        const publish = (version: string, untrustedBundle = false) =>
+          resolveDesktopPublishConfig(clientDirectory, version, {
+            ...options,
+            untrustedBundle,
+          }).pipe(
+            Effect.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: { T3CODE_DESKTOP_UPDATE_REPOSITORY: "pingdotgg/t3code" },
+                }),
+              ),
+            ),
+          );
+        const releasePublish = yield* publish("0.0.33");
+        const release = yield* createBuildConfig(
+          "mac",
+          "dmg",
+          "0.0.33",
+          false,
+          releasePublish,
+          undefined,
+        );
+        assert.deepStrictEqual(release.publish, [
+          { provider: "github", owner: "custom", repo: "fork", releaseType: "release" },
+        ]);
 
-      assert.isNull(preview.publish);
-      assert.isNull(previewChannel.publish);
-      assert.deepStrictEqual(release.publish, [
-        {
-          provider: "github",
-          owner: "pingdotgg",
-          repo: "t3code",
-          releaseType: "release",
-        },
-      ]);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
-        ),
-      ),
-    ),
+        const manifest = path.join(clientDirectory, DESKTOP_UPDATE_BUNDLE_FILE);
+        yield* fs.writeFileString(manifest, "null");
+        assert.isNull(yield* publish("0.0.33"));
+        for (const repository of ["custom/fork/extra", "Pingdotgg/T3Code"]) {
+          yield* fs.writeFileString(manifest, JSON.stringify(repository));
+          const error = yield* Effect.flip(publish("0.0.33"));
+          assert.match(error.message, /Invalid desktop update configuration/);
+        }
+        assert.isNull(yield* publish("0.0.33", true));
+        yield* fs.remove(manifest);
+        assert.isNotNull(yield* Effect.flip(publish("0.0.33")));
+        for (const version of ["0.0.33-pr.8182.1", "0.0.41-preview.20260912.1589"]) {
+          const previewPublish = yield* publish(version);
+          const preview = yield* createBuildConfig(
+            "mac",
+            "dmg",
+            version,
+            false,
+            previewPublish,
+            undefined,
+          );
+          assert.isNull(preview.publish);
+        }
+      }).pipe(Effect.scoped),
   );
 
   it.effect("names the Electron window class in the Linux desktop entry", () =>
     Effect.gen(function* () {
-      const linux = yield* createBuildConfig(
-        "linux",
-        "AppImage",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+      const linux = yield* createBuildConfig("linux", "AppImage", "0.0.33", false, null, undefined);
 
       assert.equal(linux.appId, "io.github.ymsaki.t3codejp");
       assert.equal(linux.productName, "T3CodeJP");
@@ -578,24 +621,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         (linux.linux as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
         ["t3codejp"],
       );
-      const mac = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
-      const win = yield* createBuildConfig(
-        "win",
-        "nsis",
-        "0.0.33",
-        false,
-        false,
-        undefined,
-        undefined,
-      );
+      const mac = yield* createBuildConfig("mac", "dmg", "0.0.33", false, null, undefined);
+      const win = yield* createBuildConfig("win", "nsis", "0.0.33", false, null, undefined);
       for (const config of [mac, win]) assert.equal(config.appId, linux.appId);
       assert.deepEqual(
         (mac.mac as { protocols: Array<{ schemes: string[] }> }).protocols[0]?.schemes,
@@ -607,16 +634,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("keeps the bundled WSL archive outside the compressed NSIS payload", () =>
     Effect.gen(function* () {
       const createWindowsConfig = (wslRuntimeBundled: boolean) =>
-        createBuildConfig(
-          "win",
-          "nsis",
-          "1.0.0",
-          false,
-          false,
-          undefined,
-          undefined,
-          wslRuntimeBundled,
-        );
+        createBuildConfig("win", "nsis", "1.0.0", false, null, undefined, wslRuntimeBundled);
       const bundled = yield* createWindowsConfig(true);
       const unbundled = yield* createWindowsConfig(false);
       assert.propertyVal(bundled, "compression", "store");
@@ -629,9 +647,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("names updatable AppImages without a version and apart per channel", () =>
     Effect.gen(function* () {
       const appImageName = (version: string) =>
-        createBuildConfig("linux", "AppImage", version, false, false, undefined, undefined).pipe(
-          Effect.map((config) => (config.appImage as { artifactName: string }).artifactName),
-        );
+        createBuildConfig(
+          "linux",
+          "AppImage",
+          version,
+          false,
+          {
+            provider: "github",
+            owner: "custom",
+            repo: "fork",
+            releaseType: "release",
+          },
+          undefined,
+        ).pipe(Effect.map((config) => (config.appImage as { artifactName: string }).artifactName));
 
       const stable = yield* appImageName("0.0.37");
       const nightly = yield* appImageName("0.0.38-nightly.20261026.3740");
@@ -639,28 +667,14 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.notInclude(stable, "${version}");
       assert.notInclude(nightly, "${version}");
       assert.notEqual(stable, nightly);
-    }).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
-        ),
-      ),
-    ),
+    }),
   );
 
   it.effect("declares Calendar access for hosted commands in macOS builds", () =>
     Effect.gen(function* () {
       for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {
         for (const signed of [false, true]) {
-          const config = yield* createBuildConfig(
-            "mac",
-            "dmg",
-            version,
-            signed,
-            false,
-            undefined,
-            undefined,
-          );
+          const config = yield* createBuildConfig("mac", "dmg", version, signed, null, undefined);
           const mac = config.mac as { extendInfo: Record<string, unknown> };
           for (const key of [
             "NSCalendarsUsageDescription",
@@ -1535,15 +1549,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         const fixture = yield* makePackagedAppFixture({
           serverEntrySource: `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(marker)}, "");\n`,
         });
-        yield* validateMacPackagedPayload({ stageDistDir: fixture.stageDistDir });
+        yield* validateMacPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+          untrustedBundle: true,
+        });
         assert.isFalse(yield* fs.exists(marker));
       }),
-    ).pipe(
-      Effect.provide(
-        ConfigProvider.layer(
-          ConfigProvider.fromEnv({ env: { T3CODE_DESKTOP_UNTRUSTED_BUNDLE: "true" } }),
-        ),
-      ),
     ),
   );
 
@@ -1906,7 +1917,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>
-        createBuildConfig("win", "nsis", "1.2.3", true, false, undefined, undefined).pipe(
+        createBuildConfig("win", "nsis", "1.2.3", true, null, undefined).pipe(
           Effect.tap((config) =>
             Effect.sync(() => {
               assert.notProperty(config, "afterPack");
@@ -2105,7 +2116,9 @@ xcrun() {
         ];
         const platform = yield* HostProcess.Platform;
         const env = yield* HostProcess.Environment;
-        const bash = platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "bash";
+        const git = platform === "win32" ? yield* resolveCommandPath("git") : null;
+        const bash = platform === "win32" ? gitForWindowsBash(git ?? "") : "bash";
+        if (bash === undefined) assert.fail("The signing tests require Git for Windows Bash.");
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         for (const {
           name,

@@ -26,7 +26,7 @@ import {
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
-import { collectLimitNotices } from "./usageLimitsCopy.ts";
+import { collectAccountUsageReferences, collectLimitNotices } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -1870,6 +1870,68 @@ describe("external usage settings", () => {
     ]);
     expect(collectLimitAccounts(presentations)).toEqual([]);
     expect(collectLimitNotices(presentations)).toEqual([]);
+  });
+
+  it("shows an exhausted account reference without treating it as the custom endpoint's quota", () => {
+    const endpoint = "http://hub:8317";
+    const referenceWindow = { ...window, usedPercent: 100 };
+    const custom = provider({
+      auth: { status: "authenticated", endpoint },
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+      accountUsageReference: { status: "available", windows: [referenceWindow] },
+    });
+    const environmentId = EnvironmentId.make("desk");
+    const source = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy" as const,
+      label: "Accounts",
+      origin: endpoint,
+      checkedAt: custom.checkedAt,
+      accounts: [
+        {
+          id: "codex",
+          driver: custom.driver,
+          usageLimits: { checkedAt: custom.checkedAt, windows: [window] },
+        },
+      ],
+    };
+    const presentations = (usageLimitSources: readonly (typeof source)[]) =>
+      new Map([
+        [
+          environmentId,
+          {
+            entry: { target: { label: "Desk" } },
+            serverConfig: { providers: [custom], usageLimitSources },
+          },
+        ],
+      ]);
+
+    const [reference] = collectAccountUsageReferences(presentations([]));
+    expect(reference?.windows).toEqual([referenceWindow]);
+    expect(reference?.endpointNotice).toBe(
+      "No usage limits are available for this custom endpoint.",
+    );
+    expect(collectLimitAccounts(presentations([]))).toEqual([]);
+    expect(exhaustedUsageWindow(custom, now)).toBeUndefined();
+    expect(
+      collectProviderUsageLimits(custom.instanceId, [custom], [], now)?.accounts.flatMap(
+        (account) => account.limits.windows,
+      ),
+    ).toEqual([]);
+
+    const withMatchingHub = presentations([source]);
+    expect(collectLimitAccounts(withMatchingHub).map((account) => account.limits.windows)).toEqual([
+      [window],
+    ]);
+    expect(collectAccountUsageReferences(withMatchingHub)[0]?.endpointNotice).toBeNull();
+    expect(
+      collectAccountUsageReferences(presentations([{ ...source, origin: "http://other:8317" }]))[0]
+        ?.endpointNotice,
+    ).toBe(reference?.endpointNotice);
   });
 
   it("shows a notice once when environments with one label report the same failure", () => {

@@ -116,14 +116,27 @@ const insertGate = (
         ? 'kill -USR1 "$1"'
         : childBoundary === "after-ready"
           ? "shift 2"
-          : 'exec "$@"';
+          : '[ "$launch" = run ] || exit 130;';
     const quotedGate = gate.replaceAll("'", `'"'"'`);
-    script[index[0]!] = script[index[0]!]!.replace(target, `${quotedGate}; ${target}`);
+    const replacement =
+      childBoundary === "after-token" ? `${target} ${quotedGate};` : `${quotedGate}; ${target}`;
+    expect(script[index[0]!]).toContain(target);
+    script[index[0]!] = script[index[0]!]!.replace(target, replacement);
   } else {
     const seen = `test_${label.replaceAll("-", "_")}`;
     script.splice(index[0]! + 1, 0, `if [ -z "$${seen}" ]; then ${seen}=1; ${gate}; fi`);
   }
   NodeFS.writeFileSync(shim, script.join("\n"));
+};
+
+const reportCliExit = (shim: string) => {
+  const statusWrite = '>"$work/status"\n';
+  const script = NodeFS.readFileSync(shim, "utf8");
+  expect(script).toContain(statusWrite);
+  NodeFS.writeFileSync(
+    shim,
+    script.replace(statusWrite, `${statusWrite}  printf 'cli-exit %s\\n' "$result" >&3\n`),
+  );
 };
 
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
@@ -167,6 +180,7 @@ describe("renderCliShim", () => {
     "keeps the AppImage mounted until the server exits after %s to %s while it is running",
     async (signal, target) => {
       const { root, shim } = fakeAppImage(true, SLOW_SERVER);
+      reportCliExit(shim);
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -192,7 +206,7 @@ describe("renderCliShim", () => {
 
         child.stdin!.end("go\n");
         expect(await exited).toBe(7);
-        expect(events.seen.slice(-2)).toEqual(["stopped go", "unmounted"]);
+        expect(events.seen.slice(-3)).toEqual(["stopped go", "cli-exit 7", "unmounted"]);
       } finally {
         for (const pid of [-child.pid!, mounter]) {
           if (pid === undefined) continue;
@@ -275,7 +289,7 @@ await runServiceLauncherCli();
 `,
       );
       const forward = NodePath.join(root, "forward");
-      insertGate(shim, forward, (line) => line.startsWith("on_signal()"), "forward");
+      insertGate(shim, forward, (line) => line.includes('kill -"$1" "$cli"'), "forward");
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -297,6 +311,7 @@ await runServiceLauncherCli();
         process.kill(-child.pid!, signal);
         await stdout.until((line) => line === "stopping");
         await events.until((line) => line === "gate");
+        await stdout.until((line) => line === "launcher-signal-1");
         NodeFS.writeFileSync(forward, "go\n");
         const outcome = await secondSignal;
         let mount: string | undefined;
@@ -346,6 +361,8 @@ await runServiceLauncherCli();
     async (signal, phase, target) => {
       const { root, shim } = fakeNodeAppImage();
       const gateFifo = NodePath.join(root, "gate");
+      const holdForward = phase === "after-token" && target === "the launcher";
+      const forward = NodePath.join(root, "forward");
       insertGate(
         shim,
         gateFifo,
@@ -364,6 +381,16 @@ await runServiceLauncherCli();
           ? phase
           : undefined,
       );
+      if (holdForward) {
+        insertGate(
+          shim,
+          forward,
+          (line) => line.includes('kill -"$1" "$cli"'),
+          "forward",
+          "forward",
+        );
+        reportCliExit(shim);
+      }
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
         env: { PATH: process.env.PATH },
@@ -378,10 +405,20 @@ await runServiceLauncherCli();
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
         process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
+        if (holdForward) await events.until((line) => line === "forward");
         NodeFS.writeFileSync(gateFifo, "go\n");
-        expect(await exited).toBe(130);
-        expect(stdout.seen).toEqual([]);
-        expect(events.seen).toEqual(["no-tty", "gate", "unmounted"]);
+        if (holdForward) {
+          // The child must finish while the parent's signal forwarding is still blocked.
+          await events.until((line) => line.startsWith("cli-exit ") || line === "unmounted");
+          NodeFS.writeFileSync(forward, "go\n");
+        }
+        expect({ status: await exited, stdout: stdout.seen, events: events.seen }).toEqual({
+          status: 130,
+          stdout: [],
+          events: holdForward
+            ? ["no-tty", "gate", "no-tty", "forward", "cli-exit 130", "unmounted"]
+            : ["no-tty", "gate", "unmounted"],
+        });
       } finally {
         for (const pid of [-child.pid!, mounter]) {
           if (pid === undefined) continue;

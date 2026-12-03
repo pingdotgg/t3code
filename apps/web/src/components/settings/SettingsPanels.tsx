@@ -528,6 +528,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt("Project order")]
       : []),
+    ...(settings.sidebarLayout !== DEFAULT_UNIFIED_SETTINGS.sidebarLayout
+      ? [gt("Sidebar layout")]
+      : []),
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
@@ -721,6 +724,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+      sidebarLayout: DEFAULT_UNIFIED_SETTINGS.sidebarLayout,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
@@ -938,11 +942,53 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
+          {...setting("sidebar-layout")}
+          description={
+            <T>
+              By project puts active threads in a folder for each project, with its menu. The list
+              keeps one list you can reorder by dragging, with a Working section.
+            </T>
+          }
+          resetAction={
+            settings.sidebarLayout !== DEFAULT_UNIFIED_SETTINGS.sidebarLayout ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset sidebar layout to default")}
+                onClick={() =>
+                  updateSettings({ sidebarLayout: DEFAULT_UNIFIED_SETTINGS.sidebarLayout })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.sidebarLayout}
+              onValueChange={(value) => {
+                if (value === "projects" || value === "list")
+                  updateSettings({ sidebarLayout: value });
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-44" aria-label={gt("Sidebar layout")}>
+                <SelectValue>
+                  {settings.sidebarLayout === "projects" ? gt("By project") : gt("List")}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="projects">
+                  {gt("By project")}
+                </SelectItem>
+                <SelectItem hideIndicator value="list">
+                  {gt("List")}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
           {...setting("working-shelf")}
           description={
             <T>
               Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
+              the inbox when they need you. Applies only to the List sidebar layout.
             </T>
           }
           resetAction={

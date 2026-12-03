@@ -1,3 +1,4 @@
+import { minuteTickToEpochMs } from "@t3tools/client-runtime/clock";
 import {
   buildWorklogWindowRange,
   shiftWorklogAnchorMs,
@@ -98,8 +99,7 @@ function WorklogCalendarPage() {
   const gt = useGT();
   const locale = useLocale() || "en-US";
   const isMobile = useMediaQuery("max-md");
-  const nowMinuteIso = useNowMinute();
-  const nowMs = Date.parse(nowMinuteIso);
+  const nowMs = minuteTickToEpochMs(useNowMinute());
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { backfill } = useWorklogIcalFeeds(primaryEnvironmentId);
 
@@ -107,7 +107,7 @@ function WorklogCalendarPage() {
 
   const [viewModeOverride, setViewModeOverride] = useState<"week" | "day" | null>(null);
   const viewMode: "week" | "day" = viewModeOverride ?? (isMobile ? "day" : "week");
-  const [anchorMs, setAnchorMs] = useState<number>(() => Date.parse(nowMinuteIso));
+  const [anchorMs, setAnchorMs] = useState(nowMs);
   const [gapOption, setGapOption] = useState<GapOption>("5");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProviders, setSelectedProviders] = useState<ReadonlyArray<string>>([]);

@@ -13,6 +13,7 @@ import {
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
 import {
+  collectAccountUsageReferences,
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
@@ -485,6 +486,7 @@ export function UsageLimitsSection({
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
+  const accountReferences = collectAccountUsageReferences(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
   return (
@@ -492,7 +494,8 @@ export function UsageLimitsSection({
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
-      externalLinks.length === 0 ? (
+      externalLinks.length === 0 &&
+      accountReferences.length === 0 ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
             ? gt("Select an environment to see limits.")
@@ -534,6 +537,53 @@ export function UsageLimitsSection({
           </Fragment>
         );
       })}
+      {accountReferences.map((reference) => (
+        <View key={reference.key} className="gap-3 rounded-xl border border-border-subtle p-4">
+          <View className="gap-1">
+            <Text className="text-base font-t3-medium text-foreground">{reference.name}</Text>
+            {reference.endpointNotice ? (
+              <Text className="text-xs text-foreground-muted">{reference.endpointNotice}</Text>
+            ) : null}
+          </View>
+          <View className="gap-1.5">
+            <Text className="text-sm font-t3-medium text-foreground">
+              <T>ChatGPT account limits (reference)</T>
+            </Text>
+            {reference.accountNotice ? (
+              <Text className="text-xs text-foreground-muted">{reference.accountNotice}</Text>
+            ) : (
+              reference.windows.map((window) => (
+                <View
+                  key={window.id}
+                  className="flex-row flex-wrap items-baseline justify-between gap-x-3"
+                >
+                  <Text className="text-sm text-foreground">{window.label}</Text>
+                  <View className="flex-row flex-wrap items-baseline gap-x-2">
+                    <Text className="text-sm tabular-nums text-foreground">
+                      <T>
+                        <Var>{remainingPercent(window)}</Var>% left
+                      </T>
+                    </Text>
+                    {window.resetsAt ? (
+                      <Text className="text-xs text-foreground-muted">
+                        <T>
+                          Resets{" "}
+                          <Var>
+                            {new Date(window.resetsAt).toLocaleString(undefined, {
+                              dateStyle: "medium",
+                              timeStyle: "short",
+                            })}
+                          </Var>
+                        </T>
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+        </View>
+      ))}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
