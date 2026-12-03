@@ -186,6 +186,28 @@ it.effect("the phone sidebar is a modal sheet: a backdrop and Escape close it, a
   ),
 );
 
+it.effect(
+  "at 980px and narrower the right panel is a modal sheet that Escape closes, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* TestMediaQueries.set("(max-width: 980px)", true);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const sheet = HtmlLocator.role("dialog", { name: "Workspace panel" });
+      yield* play.expect(HtmlLocator.role("button", { name: /^Try Effect UI/ })).toExist();
+      if (play.root.query(sheet) === undefined) {
+        yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
+      }
+      yield* play.expect(Locator.attr("data-sheet", "")).toExist();
+      // A modal: the page behind is inert and focus stays in the sheet. Escape asks it to close.
+      yield* play.fire(sheet, "cancel", {});
+      yield* play.expect(Locator.attr("data-sheet", "")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith({ url: "/local/thread-1" }, TestMediaQueries.layer),
+      ),
+    ),
+);
+
 // main.ts mounts App over a domain Layer that is still building on App's first render, and App
 // reads shared Atoms then. Without the host's registry the app failed and the page stayed blank.
 it.effect("starts while its domain Layer is still building", () =>

@@ -212,6 +212,8 @@ export const DiffViewModel = Schema.Struct({
   explorerOpen: Schema.Boolean,
   addMenuOpen: Schema.Boolean,
   maximized: Schema.Boolean,
+  /** The window is 980px or narrower: an unmaximized panel is a modal sheet over the chat. */
+  sheet: Schema.Boolean,
   /** The server hosts browser tabs it streams here; web has no local browser runtime. */
   serverBrowser: Schema.Boolean,
   /** This thread's preview tabs on the server, by tab id. */
@@ -284,6 +286,7 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   ToggledMaximize: {},
+  ChangedSheetLayout: { sheet: Schema.Boolean },
   ResizedPanel: { width: Schema.Number },
   PressedClose: {},
   ReceivedPreviewToggle: { show: Schema.Boolean },
@@ -976,6 +979,7 @@ export const DiffViewNoDeps = Html.component({
       explorerOpen: storedExplorerOpen.readOr(true),
       addMenuOpen: false,
       maximized: false,
+      sheet: false,
       serverBrowser: false,
       sessions: {},
       panelError: null,
@@ -1073,6 +1077,7 @@ export const DiffViewNoDeps = Html.component({
     OpenedAddMenu: ($) => $.evolve({ addMenuOpen: true }),
     DismissedAddMenu: ($) => $.evolve({ addMenuOpen: false }),
     ToggledMaximize: ($) => $.evolve({ maximized: (value) => !value }),
+    ChangedSheetLayout: ($, { sheet }) => $.evolve({ sheet }),
     HighlightedLauncherRow: ($, { index }) => $.evolve({ launcherHighlight: index }),
     LeftLauncherRow: ($, { index }) =>
       $.model.launcherHighlight === index ? $.evolve({ launcherHighlight: -1 }) : $,
@@ -1494,6 +1499,9 @@ export const DiffViewNoDeps = Html.component({
             ),
           ),
         ),
+      HtmlSubscription.onMediaQuery("(max-width: 980px)", (sheet) =>
+        DiffViewMessage.ChangedSheetLayout({ sheet }),
+      ),
       props.sideChats !== undefined &&
         Subscription.make(
           "side-chats-supported",
@@ -2264,31 +2272,32 @@ export const DiffViewNoDeps = Html.component({
     });
 
     // apps/web's RightPanelSheet: at 980px and narrower an unmaximized panel slides over the chat
-    // from the right, and a press outside it closes it, instead of squeezing the chat column.
-    // Only its classes change, so every open tab keeps its nodes across the breakpoint.
+    // from the right as a modal sheet, instead of squeezing the chat column: the page behind is
+    // inert, focus stays in it, and Escape or a press outside closes it. Inline, the same
+    // `dialog` stays open in the row as a plain element, so every open tab keeps its nodes.
+    const open = props.open !== false;
+    const asSheet = model.sheet && !model.maximized;
     const sheet = model.maximized
       ? ""
-      : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:z-50 max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0";
-    // `contents`: the wrapper takes no box, so the aside stays a flex item of the thread row.
-    const open = props.open !== false;
+      : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:left-auto max-[980px]:z-50 max-[980px]:h-dvh max-[980px]:max-h-none max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0 backdrop:bg-transparent";
+    const panel = h.dialog
+      .key("panel")
+      // apps/web PreviewPanelShell's workspace area: F6 stops here after the details card.
+      .attrs(workspaceAreaAttrs("panel", 4))
+      .attr("aria-label", m(msg("Workspace panel")))
+      // Inline, the open `dialog` is the page's side panel, not a dialog.
+      .attr("role", asSheet ? undefined : "complementary")
+      .attr("closedby", asSheet ? "any" : undefined)
+      .attr("data-maximized", model.maximized ? "" : undefined)
+      .attr("data-sheet", asSheet && open ? "" : undefined)
+      .attr("inert", open ? undefined : "")
+      .attr("aria-hidden", open ? undefined : "true")
+      .on("cancel", () => DiffViewMessage.PressedClose());
+    // `contents`: the wrapper takes no box, so the panel stays a flex item of the thread row.
     return h.div.class("contents").children(
-      open &&
-        !model.maximized &&
-        h.div
-          .key("sheet-backdrop")
-          .attr("aria-hidden", "true")
-          .class("fixed inset-0 z-50 hidden max-[980px]:block")
-          .on("click", () => DiffViewMessage.PressedClose()),
-      h.aside
-        .key("panel")
-        // apps/web PreviewPanelShell's workspace area: F6 stops here after the details card.
-        .attrs(workspaceAreaAttrs("panel", 4))
-        .attr("aria-label", m(msg("Workspace panel")))
-        .attr("data-maximized", model.maximized ? "" : undefined)
-        .attr("inert", open ? undefined : "")
-        .attr("aria-hidden", open ? undefined : "true")
+      (asSheet ? panel.modal(open) : panel.open(true))
         .class(
-          "relative flex h-full min-h-0 min-w-0 shrink-0 flex-col self-stretch border-l border-border bg-background text-foreground",
+          "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground",
           sheet,
           // apps/web PreviewPanelShell: the width eases open and shut while panel animations are
           // on; a drag follows the pointer without it.
