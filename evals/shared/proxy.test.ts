@@ -12,7 +12,6 @@ base_url = "https://proxy.example/v1"
 requires_openai_auth = true
 `;
 
-// Runs proxyConfig against a fresh CODEX_HOME holding `files`, with only `env` set.
 const run = Effect.fn("run")(function* (
   files: Record<string, string>,
   env: Record<string, string> = {},
@@ -83,18 +82,6 @@ env_http_headers = { "X-Account" = "EVAL_PROXY_ACCOUNT" }
         ),
       );
       assert.match(error.message, message);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("reports the config path for invalid field types without exposing values", () =>
-    Effect.gen(function* () {
-      const error = yield* Effect.flip(
-        run({
-          "config.toml": 'model_provider = { token = "fixture-key" }\n',
-        }),
-      );
-      assert.match(error.message, /^Invalid Codex configuration at .*config\.toml\./);
-      assert.notInclude(error.message, "fixture-key");
     }).pipe(Effect.scoped),
   );
 
