@@ -8,6 +8,8 @@ case "$(id -un)" in invbuild|invrelease|invci) ;; *) echo "as invbuild, invrelea
 # INVAPP_NODE=/opt/invincible-app/node-v<version>: built with a Node in place beside the one the server runs.
 case "${INVAPP_NODE:-}" in "" | /opt/invincible-app/node-v[0-9]*) ;; *) echo "INVAPP_NODE is a Node beside the one in use: /opt/invincible-app/node-v<version>" >&2; exit 1;; esac
 case "${INVAPP_NODE:-}" in *[!a-z0-9./-]* | *..*) echo "bad INVAPP_NODE" >&2; exit 1;; esac
+# No update feed: upstream's web build takes GITHUB_REPOSITORY, which every Actions job sets, as where updates come from.
+unset GITHUB_REPOSITORY INVAPP_DESKTOP_UPDATE_REPOSITORY T3CODE_DESKTOP_UPDATE_REPOSITORY
 export PATH="$HOME/.local/bin:${INVAPP_NODE:-/opt/invincible-app/node}/bin:/usr/local/bin:/usr/bin:/bin" CI=1 DO_NOT_TRACK=1 VP_REMOTE_CACHE=off
 cd "$1"
 PNPM=$(node -p 'require("./package.json").packageManager.split("@")[1].split("+")[0]')
