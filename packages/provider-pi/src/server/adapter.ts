@@ -4797,11 +4797,14 @@ function piQuestion(
     method === "select" && Array.isArray(event["options"])
       ? event["options"]
           .filter((option): option is string => typeof option === "string")
-          .map((option) => ({
-            label: option || "Empty value",
-            description: option || "Empty value",
-            value: option,
-          }))
+          .map((option) => {
+            const display = option.trim() || "Empty value";
+            return {
+              label: display,
+              description: display,
+              value: option,
+            };
+          })
       : method === "editor"
         ? []
         : [
