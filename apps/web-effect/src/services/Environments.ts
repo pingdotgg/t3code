@@ -663,8 +663,9 @@ const make = Effect.gen(function* () {
       run: (client: WsRpcProtocolClient) => Stream.Stream<A, E>,
     ): Stream.Stream<A, E> => followSession((session) => run(session.client));
     // In Electron the page's origin is the app protocol, so the primary goes through its
-    // connection (and the desktop's bearer) like every other environment.
-    const pageOrigin = environmentId === null && !isElectron;
+    // connection (and the desktop's bearer) like every other environment. With no primary the
+    // page's origin serves no environment, and the stand-in is a saved machine.
+    const pageOrigin = environmentId === null && !isElectron && expectsPrimaryEnvironment();
     const http = pageOrigin
       ? sameOriginHttp
       : sameOriginHttp.pipe(
