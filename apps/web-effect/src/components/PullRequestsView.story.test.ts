@@ -41,7 +41,7 @@ it("the list reads again when an environment's server refreshed its pull request
   const environmentId = EnvironmentId.make("build-box");
   const s = Story.start(PullRequestsView, {
     theme: "dark",
-    environments: [{ environmentId, label: "Build box", primary: false }],
+    environments: [{ environmentId, label: "Build box", primary: false, projectIds: [] }],
   });
   s.resolve(HtmlCommand.Focus, { found: true }).keepPending("list").keepPending("restored");
   assert.include(s.subscriptions, "pr-list-refreshes::build-box");
