@@ -67,10 +67,13 @@ stamp_at() {
   if [ -n "$mac" ]; then date -r "$1" +%FT%T%z; else date -d "@$1" -Is; fi
 }
 
-# Whether the waiting restart is running.
+# Whether the waiting restart is running, or on macOS loaded and about to run: only a job that
+# finished and is still loaded reads "not running".
 applier_active() {
   if [ -n "$mac" ]; then
-    launchctl print "$domain/$applier" 2>/dev/null | grep -q 'state = running'
+    out=$(launchctl print "$domain/$applier" 2>/dev/null) || return 1
+    job_state=$(echo "$out" | awk '$1 == "state" && $2 == "=" { sub(/^[^=]*= */, ""); print; exit }')
+    [ "$job_state" != "not running" ]
   else
     systemctl --user is-active --quiet "$unit"
   fi
@@ -246,6 +249,29 @@ apply)
   # The waiting restart stays armed until, under the lock, it finds nothing staged.
   disarm() { [ "$arg" = --now ] || rm -f "$armed"; }
   [ "$arg" = --now ] || touch "$armed"
+  # Once the server is stopped, every way out of the swap ends with it started again: on the new
+  # release, else on the one it replaced. launchd never retries an agent that is not loaded.
+  restart_in_place() {
+    host_stop
+    host_start
+  }
+  recover() {
+    code=$?
+    # A second signal must not stop it between its stop and its start.
+    trap - EXIT
+    trap '' HUP INT TERM
+    [ $code -ne 0 ] || code=1
+    # A move that failed halfway leaves nothing in place; the release before is in .prev.
+    [ -e "$HOME/.t3-server" ] || mv "$HOME/.t3-server.prev" "$HOME/.t3-server" || true
+    in_place=$(cat "$HOME/.t3-server/RELEASE" 2>/dev/null) || in_place=
+    if restart_in_place; then
+      say "$t failed: stopped early, started ${in_place:-the server} again"
+    else
+      say "$t failed: stopped early, and the server did not start again"
+    fi
+    disarm
+    exit $code
+  }
   while :; do
     if [ "$arg" != --now ]; then
       last=$(host_started)
@@ -267,11 +293,41 @@ apply)
         t=$(cat "$staged/RELEASE" 2>/dev/null) || { disarm; exit 0; }
         host_startable || { say "$t failed: $plist is missing"; disarm; exit 1; }
         say "$t stopping"
+        trap recover EXIT
+        trap 'exit 1' HUP INT TERM
         host_stop
         rm -rf "$HOME/.t3-server.prev"
         mv "$HOME/.t3-server" "$HOME/.t3-server.prev"
         mv "$staged" "$HOME/.t3-server"
-        host_start || { say "$t failed: could not start"; disarm; exit 1; }
+        if ! host_start; then
+          trap '' HUP INT TERM
+          if [ ! -d "$HOME/.t3-server.prev" ]; then
+            # Nothing to roll back to, so the new release stays and gets a second try.
+            if restart_in_place; then
+              trap - EXIT
+              say "$t started on a second try"
+              echo "$t"
+              exit 0
+            fi
+            trap - EXIT
+            say "$t failed: could not start, and there is no earlier release to roll back to"
+            disarm
+            exit 1
+          fi
+          old=$(cat "$HOME/.t3-server.prev/RELEASE" 2>/dev/null) || old=the previous release
+          rm -rf "$HOME/.t3-server"
+          mv "$HOME/.t3-server.prev" "$HOME/.t3-server"
+          if restart_in_place; then
+            trap - EXIT
+            say "$t failed: rolled back to $old"
+          else
+            trap - EXIT
+            say "$t failed: could not start, and $old did not start again"
+          fi
+          disarm
+          exit 1
+        fi
+        trap - EXIT HUP INT TERM
         say "$t started"
         echo "$t"
       } 9>"$lock"

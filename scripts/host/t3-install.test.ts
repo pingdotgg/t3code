@@ -54,7 +54,11 @@ function host(input: { running: number; startedMinutesAgo: number; drains: boole
     "systemctl",
     `case "$*" in
   *"show t3code -p ActiveEnterTimestamp --value"*) echo "@$(cat '${started}')" ;;
-  *"start t3code"*) cp '${clock}' '${started}' ;;
+  *"start t3code"*)
+    if [ -e '${home}/start-drops-prev' ]; then rm '${home}/start-drops-prev'; rm -rf '${home}/.t3-server.prev'; exit 1; fi
+    if [ -e '${home}/start-fails-on' ] && [ "$(cat '${home}/.t3-server/RELEASE')" = "$(cat '${home}/start-fails-on')" ]; then exit 1; fi
+    cp '${clock}' '${started}'
+    echo "up $(cat '${home}/.t3-server/RELEASE')" >> '${home}/up.log' ;;
   *"is-active --quiet t3-apply-release"*) [ -e '${home}/applier-waiting' ] ;;
 esac`,
   );
@@ -91,6 +95,13 @@ ${input.drains ? `'${process.execPath}' '${drain}' '${db}' 2>/dev/null` : ""}
 exit 0`,
   );
 
+  // The next mv into $HOME/<contents of mv-fails-into> fails, as on a full disk; later ones work.
+  fake(
+    "mv",
+    `if [ -e '${home}/mv-fails-into' ] && [ "$2" = '${home}'/"$(cat '${home}/mv-fails-into')" ]; then rm '${home}/mv-fails-into'; exit 1; fi
+exec /bin/mv "$@"`,
+  );
+
   const run = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =>
     NodeChildProcess.spawnSync("sh", [script, ...args], {
       env: {
@@ -113,7 +124,9 @@ exit 0`,
     }
   };
   const callLines = () => read("calls.log").split("\n").filter(Boolean);
-  return { home, run, read, callLines };
+  const touch = (path: string, contents = "") =>
+    NodeFS.writeFileSync(NodePath.join(home, path), contents);
+  return { home, run, read, touch, callLines };
 }
 
 afterEach(() => {
@@ -254,6 +267,46 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("t3-install.sh"
     expect(box.read(".t3-server/RELEASE")).toBe("runtime-v2\n");
   });
 
+  it("a start that fails puts the old release back and starts it", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    box.touch("start-fails-on", "runtime-v2\n");
+    const applied = box.run(["apply", "--now"]);
+
+    expect(applied.status).not.toBe(0);
+    expect(box.read(".t3-server/RELEASE")).toBe("runtime-v1\n");
+    expect(box.read("up.log")).toBe("up runtime-v1\n");
+    expect(box.read("t3-maint/deploy.log")).toContain(
+      "runtime-v2 failed: rolled back to runtime-v1",
+    );
+    expect(box.read("t3-maint/deploy.log")).not.toContain("runtime-v2 started");
+    expect(box.callLines().some((line) => line.startsWith("curl"))).toBe(false);
+  });
+
+  it("a start that fails with no earlier release keeps the new one and tries it again", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    box.touch("start-drops-prev", "");
+    const applied = box.run(["apply", "--now"]);
+
+    expect(applied.status, applied.stderr).toBe(0);
+    expect(box.read(".t3-server/RELEASE")).toBe("runtime-v2\n");
+    expect(box.read("up.log")).toBe("up runtime-v2\n");
+    expect(box.read("t3-maint/deploy.log")).toContain("runtime-v2 started on a second try");
+  });
+
+  it.each([".t3-server.prev", ".t3-server"])(
+    "a move into %s that fails after the stop still starts the server",
+    (into) => {
+      const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+      box.touch("mv-fails-into", into);
+      const applied = box.run(["apply", "--now"]);
+
+      expect(applied.status).not.toBe(0);
+      expect(box.read(".t3-server/RELEASE")).toBe("runtime-v1\n");
+      expect(box.read("up.log")).toBe("up runtime-v1\n");
+      expect(box.read("t3-maint/deploy.log")).toContain("runtime-v2 failed: stopped early");
+    },
+  );
+
   it("apply with nothing staged leaves the server running", () => {
     const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
     NodeFS.rmSync(NodePath.join(box.home, ".t3-server.new"), { recursive: true });
@@ -325,7 +378,8 @@ case "$verb $2" in
     printf '%s/%s = {\\n\\tstate = running\\n\\tpid = 4242\\n}\\n' gui ${hostLabel} ;;
   "print gui/"*"/${applierLabel}")
     [ -e '${home}/applier-loaded' ] || exit 113
-    if [ -e '${home}/applier-waiting' ]; then echo "	state = running"; else echo "	state = not running"; fi ;;
+    if [ -e '${home}/applier-state' ]; then printf '\\tstate = %s\\n' "$(cat '${home}/applier-state')"
+    elif [ -e '${home}/applier-waiting' ]; then echo "	state = running"; else echo "	state = not running"; fi ;;
   "bootout gui/"*"/${hostLabel}")
     [ ! -e '${home}/host-tree' ] || kill -9 "$(cat '${home}/host-tree')" 2>/dev/null
     rm -f '${home}/host-loaded' ;;
@@ -336,8 +390,10 @@ case "$verb $2" in
       */${hostLabel}.plist)
         [ ! -e '${home}/host-loaded' ] || exit 5
         [ ! -e '${home}/bootstrap-host-busy' ] || { rm '${home}/bootstrap-host-busy'; exit 5; }
+        if [ -e '${home}/start-fails-on' ] && [ "$(cat '${home}/.t3-server/RELEASE')" = "$(cat '${home}/start-fails-on')" ]; then exit 5; fi
         touch '${home}/host-loaded'
-        cp '${clock}' '${started}' ;;
+        cp '${clock}' '${started}'
+        echo "up $(cat '${home}/.t3-server/RELEASE')" >> '${home}/up.log' ;;
       */${applierLabel}.plist)
         if [ -e '${home}/bootstrap-refuses' ]; then touch '${home}/applier-loaded' '${home}/applier-waiting'; fi
         [ ! -e '${home}/applier-loaded' ] || { echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; }
@@ -381,6 +437,13 @@ ${input.drains ? `'${process.execPath}' '${drain}' '${db}' 2>/dev/null` : ""}
 exit 0`,
   );
 
+  // The next mv into $HOME/<contents of mv-fails-into> fails, as on a full disk; later ones work.
+  fake(
+    "mv",
+    `if [ -e '${home}/mv-fails-into' ] && [ "$2" = '${home}'/"$(cat '${home}/mv-fails-into')" ]; then rm '${home}/mv-fails-into'; exit 1; fi
+exec /bin/mv "$@"`,
+  );
+
   const env = (extra: Record<string, string> = {}) => ({
     ...process.env,
     HOME: home,
@@ -402,7 +465,8 @@ exit 0`,
       return "";
     }
   };
-  const touch = (path: string) => NodeFS.writeFileSync(NodePath.join(home, path), "");
+  const touch = (path: string, contents = "") =>
+    NodeFS.writeFileSync(NodePath.join(home, path), contents);
   const callLines = () => read("calls.log").split("\n").filter(Boolean);
   const launchctlCalls = () =>
     callLines()
@@ -651,6 +715,48 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")("t3-install.sh
     expect(applied.status, applied.stderr).toBe(0);
     expect(box.launchctlCalls()[0]).toMatch(new RegExp(`^launchctl bootout gui/UID/${hostLabel}$`));
     expect(box.read(".t3-server/RELEASE")).toBe("runtime-v2\n");
+  });
+
+  it("a start that fails puts the old release back and starts it", () => {
+    const box = macHost({ running: 0, startedMinutesAgo: 600, drains: false });
+    box.touch("start-fails-on", "runtime-v2\n");
+    const applied = box.run(["apply", "--now"]);
+
+    expect(applied.status).not.toBe(0);
+    expect(box.read(".t3-server/RELEASE")).toBe("runtime-v1\n");
+    expect(box.read("up.log")).toBe("up runtime-v1\n");
+    expect(NodeFS.existsSync(NodePath.join(box.home, "host-loaded"))).toBe(true);
+    expect(box.read("t3-maint/deploy.log")).toContain(
+      "runtime-v2 failed: rolled back to runtime-v1",
+    );
+    expect(box.read("t3-maint/deploy.log")).not.toContain("runtime-v2 started");
+    expect(NodeFS.existsSync(NodePath.join(box.home, "t3-maint/restart-armed"))).toBe(false);
+  });
+
+  it.each([".t3-server.prev", ".t3-server"])(
+    "a move into %s that fails after the stop still starts the server",
+    (into) => {
+      const box = macHost({ running: 0, startedMinutesAgo: 600, drains: false });
+      box.touch("mv-fails-into", into);
+      const applied = box.run(["apply", "--now"]);
+
+      expect(applied.status).not.toBe(0);
+      expect(box.read(".t3-server/RELEASE")).toBe("runtime-v1\n");
+      expect(box.read("up.log")).toBe("up runtime-v1\n");
+      expect(NodeFS.existsSync(NodePath.join(box.home, "host-loaded"))).toBe(true);
+      expect(box.read("t3-maint/deploy.log")).toContain("runtime-v2 failed: stopped early");
+    },
+  );
+
+  it("swap counts a restart that launchd has loaded but not yet started as active", () => {
+    const box = macHost({ running: 30, startedMinutesAgo: 5, drains: false });
+    armWaitingRestart(box);
+    box.touch("applier-state", "waiting");
+    const swapped = box.run(["swap", "runtime-v2"]);
+
+    expect(swapped.status, swapped.stderr).toBe(0);
+    expect(box.launchctlCalls()).toEqual([]);
+    expect(box.read("t3-maint/deploy.log")).toContain("the waiting restart takes it");
   });
 
   it("apply with nothing staged leaves the server running", () => {
