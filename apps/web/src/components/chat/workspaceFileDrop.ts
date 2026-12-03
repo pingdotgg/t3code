@@ -1,3 +1,5 @@
+import { isInsideComposerDropLayer } from "./composerEventScope";
+
 interface WorkspaceFileDragEvent {
   readonly dataTransfer: {
     readonly types: ReadonlyArray<string>;
@@ -27,7 +29,11 @@ function isFileDrag(event: WorkspaceFileDragEvent): boolean {
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {
-  return event.relatedTarget !== null && event.currentTarget.contains(event.relatedTarget as Node);
+  return (
+    event.relatedTarget !== null &&
+    (event.currentTarget.contains(event.relatedTarget as Node) ||
+      isInsideComposerDropLayer(event.relatedTarget))
+  );
 }
 
 export function splitTransferredFiles(

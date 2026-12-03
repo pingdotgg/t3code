@@ -42,6 +42,21 @@ export function isInsideCollapsedComposerControls(target: EventTarget | null): b
   );
 }
 
+/** Marks a composer floating layer that takes drops for the composer, like a citation's comment box. */
+export const composerDropLayerProps = {
+  "data-chat-composer-drop-layer": "true",
+} as const;
+
+export function isInsideComposerDropLayer(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element && target.closest('[data-chat-composer-drop-layer="true"]') !== null
+  );
+}
+
+export function ignoresComposerDrag(target: EventTarget | null): boolean {
+  return isInsideRestingComposerControlScope(target) && !isInsideComposerDropLayer(target);
+}
+
 export function isInsideRestingComposerControlScope(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&

@@ -101,6 +101,11 @@ export function dropThreadContext(
   return true;
 }
 
+/** The drop target around `element`, for a layer portaled out of it to pass its drops to. */
+export function closestThreadContextDropTarget(element: Element): Element | null {
+  return element.closest(`[${DROP_TARGET_ATTRIBUTE}]`);
+}
+
 export function threadContextDropTargetProps() {
   return { [DROP_TARGET_ATTRIBUTE]: "true" } as const;
 }

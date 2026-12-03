@@ -106,7 +106,9 @@ import {
 } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
+  ignoresComposerDrag,
   isInsideCollapsedComposerControls,
+  isInsideComposerDropLayer,
   isInsideRestingComposerControlScope,
   markOpenToEffort,
   markOpenToPermissions,
@@ -3440,6 +3442,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event.stopPropagation();
     const nextTarget = event.relatedTarget;
     if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+    // A drop layer is portaled out of the form but still takes the composer's drops.
+    if (isInsideComposerDropLayer(nextTarget)) return;
     setIsDragOverComposer(false);
   };
 
@@ -3932,19 +3936,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         scheduleComposerCollapseCheck();
       }}
       onDragEnterCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDragEnter(event);
       }}
       onDragOverCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDragOver(event);
       }}
       onDragLeaveCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         onComposerMentionDragLeaveCapture(event);
       }}
       onDropCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDrop(event);
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
