@@ -2436,10 +2436,11 @@ it("reports a denied clipboard write for a CSV past the 1 MB preview", async () 
   const rowCount = screen.getByText("2 rows", { exact: true });
   await expect.element(rowCount, { timeout: 10_000 }).toBeVisible();
 
-  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await userEvent.click(screen.getByRole("button", { name: "More file actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Copy contents" }));
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith(csv);
-  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+  expect(page.getByRole("menuitem", { name: "Copied" }).query()).toBeNull();
 });
 
 it.each([
