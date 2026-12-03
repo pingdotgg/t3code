@@ -1067,12 +1067,18 @@ export class ClaudeCodeStartupExitError extends Schema.TaggedError<ClaudeCodeSta
   }
 }
 
+const CLAUDE_START_REFUSAL_MESSAGE_LIMIT = 2_000;
+
+/** `cause` is Claude's exact refusal text; the message shows it capped. */
 class ClaudeStartRefusedError extends Schema.TaggedError<ClaudeStartRefusedError>()(
   "ClaudeStartRefusedError",
-  { reason: Schema.String },
+  { cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return this.reason;
+    const refusal = String(this.cause);
+    return refusal.length <= CLAUDE_START_REFUSAL_MESSAGE_LIMIT
+      ? refusal
+      : `${refusal.slice(0, CLAUDE_START_REFUSAL_MESSAGE_LIMIT)}…`;
   }
 }
 
@@ -14634,7 +14640,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               missingNativeThreads.add(liveQuery.nativeThreadId);
               liveQuery.startRefusal = new ClaudeConversationNotFoundError({ cause: reason });
             } else {
-              liveQuery.startRefusal = new ClaudeStartRefusedError({ reason });
+              liveQuery.startRefusal = new ClaudeStartRefusedError({ cause: reason });
             }
             return;
           }
