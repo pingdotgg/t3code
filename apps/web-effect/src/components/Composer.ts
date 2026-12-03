@@ -144,6 +144,7 @@ import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
   ModelPicker,
+  EffortTabStopRef,
   ModelPickerRailRef,
   PermissionModeRef,
   PermissionsChip,
@@ -259,6 +260,8 @@ import {
   stepReasoningEffort,
   triggerModelName,
   visibleModelRows,
+  withProviderLock,
+  lockedOut,
   withSelection,
   withUnavailableSelection,
 } from "./composer/modelOptions.ts";
@@ -1673,6 +1676,145 @@ function AttachButton(
 }
 
 /**
+ * apps/web's collapsed mobile prompt row: the prompt (or its placeholder) in one line, which
+ * opens the composer, beside Send, or Stop while a turn runs with nothing to send.
+ */
+function RestingRow(
+  h: Html.H<ComposerMessage>,
+  model: ComposerView,
+  props: ComposerProps,
+  m: Messages,
+  promptText: string,
+) {
+  const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+  const held = model.sendAfterUpload && model.uploading > 0;
+  const showResume =
+    props.canResume === true && !hasContent && model.uploading === 0 && model.replacing === null;
+  const noProvider =
+    model.catalog !== null &&
+    findCatalogProvider(model.catalog, props.provider) === undefined &&
+    props.selectedModels === undefined;
+  const compacts =
+    props.compactBeforeSendTokens !== undefined && canSendDirectly(props) && !model.keepFullHistory;
+  const stopWaiting = model.stopPhase === "pending" || model.stopPhase === "timedOut";
+  const disabled =
+    props.isRunning ||
+    props.isSending ||
+    held ||
+    sendBlockReason(model, props, lostFiles(model).length) !== null ||
+    noProvider ||
+    model.notices.connection !== null ||
+    (!hasContent && !showResume);
+  const label = held
+    ? m(msg("Sending when ready"))
+    : showResume
+      ? m(msg("Resume thread"))
+      : compacts
+        ? m(msg("Open composer to compact and send"))
+        : m(msg("Send message"));
+  const preview = replaceComposerContextReferences(promptText, (reference) => reference.label)
+    .replace(/\s+/g, " ")
+    .trim();
+  return h.div
+    .key("resting-row")
+    .class("flex items-center justify-between gap-2 px-3 py-2")
+    .children(
+      h.button
+        .attr("type", "button")
+        .attr("data-chat-composer-transition-prompt", "true")
+        .attr("aria-label", m(msg("Expand composer")))
+        .class(
+          "min-w-0 flex-1 truncate bg-transparent p-0 text-left text-sm focus:outline-none",
+          preview.length > 0 ? "text-foreground" : "text-placeholder",
+        )
+        .on("pointerdown", () => undefined, { preventDefault: "always" })
+        .on("click", ComposerMessage.PressedRestingPrompt())
+        .children(
+          preview.length > 0
+            ? preview
+            : noProvider
+              ? m(msg("Enable a provider in Settings"))
+              : m(msg("Ask anything...")),
+        ),
+      (props.isRunning || stopWaiting) && !hasContent && model.replacing === null
+        ? h.span
+            .key("stop")
+            .attr("data-chat-composer-collapsed-controls", "true")
+            .class("flex shrink-0")
+            .children(StopButton(h, m, model.stopPhase === "pending"))
+        : h.button
+            .key("send")
+            .attr("type", "button")
+            .attr("aria-label", label)
+            .attr("disabled", disabled ? "" : undefined)
+            .attr("aria-busy", held || props.isSending ? "true" : undefined)
+            .class(
+              "flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64",
+            )
+            .on("pointerdown", () => undefined, { preventDefault: "always" })
+            .on(
+              "click",
+              compacts && !showResume
+                ? ComposerMessage.PressedRestingPrompt()
+                : ComposerMessage.PressedSend({ alternate: false }),
+            )
+            .children(
+              held || props.isSending
+                ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                : showResume
+                  ? LucideIcon(h, Play, { size: 16 }).attr("class", "size-4 fill-current")
+                  : h
+                      .el("svg")
+                      .attrs({
+                        width: "16",
+                        height: "16",
+                        viewBox: "0 0 16 16",
+                        fill: "none",
+                        "aria-hidden": "true",
+                      })
+                      .children(
+                        h.el("path").attrs({
+                          d: "M8 3L8 13M8 3L4 7M8 3L12 7",
+                          stroke: "currentColor",
+                          "stroke-width": "2",
+                          "stroke-linecap": "round",
+                          "stroke-linejoin": "round",
+                        }),
+                      ),
+            ),
+    );
+}
+
+/** apps/web's StopGenerationButton. */
+const StopButton = (h: Html.H<ComposerMessage>, m: Messages, stopping: boolean) =>
+  WithTooltip(h, {
+    id: "stop",
+    label: stopping
+      ? m(msg("Stopping…"))
+      : m(msg({ context: "verb, stops the running agent" })`Interrupt`),
+    element: h.button
+      .attr("type", "button")
+      .attr("aria-label", stopping ? m(msg("Stopping")) : m(msg("Stop generation")))
+      .attr("disabled", stopping ? "" : undefined)
+      .class(
+        "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+      )
+      .on("click", ComposerMessage.PressedStop())
+      .children(
+        h
+          .el("svg")
+          .attrs({
+            width: "12",
+            height: "12",
+            viewBox: "0 0 12 12",
+            fill: "currentColor",
+            "aria-hidden": "true",
+          })
+          .children(h.el("rect").attrs({ x: "2", y: "2", width: "8", height: "8", rx: "1.5" })),
+      ),
+  });
+
+/**
  * The composer's footer: attach, pickers, voice and send. Built through `h.lazy` from everything
  * but the prompt text, so a keystroke reuses it instead of rebuilding the pickers and tooltips.
  */
@@ -1686,6 +1828,8 @@ function ComposerFooter(
   questionIndex: number,
   lastQuestion: boolean,
   questionReady: boolean,
+  /** The open question takes a typed (or dictated) answer. */
+  questionTyping: boolean,
   /** The prompt asks for Ultrathink, which the effort label then names. */
   promptUltrathink: boolean,
   ...inputs: ReadonlyArray<unknown>
@@ -1750,6 +1894,8 @@ function ComposerFooter(
       ? DICTATION_SHORTCUT
       : shortcutLabelForCommand("composer.dictation", { keybindings: model.catalog.keybindings });
   const voiceLabel = m(msg("Start voice input"));
+  // apps/web's dictationDisabled: a choice-only or answered question takes no dictation.
+  const voiceBlocked = asking && !questionTyping;
   const compactsBeforeSend = compactTokens !== null && !model.keepFullHistory;
   const sendBusy = props.isSending || held;
   // apps/web paints the send button with the stage's artwork when the sidebar shows one.
@@ -1802,33 +1948,7 @@ function ComposerFooter(
       : props.isRunning && !editingQueued
         ? dispatchTitle
         : sendLabel);
-  const stopping = model.stopPhase === "pending";
-  const stopButton = WithTooltip(h, {
-    id: "stop",
-    label: stopping
-      ? m(msg("Stopping…"))
-      : m(msg({ context: "verb, stops the running agent" })`Interrupt`),
-    element: h.button
-      .attr("type", "button")
-      .attr("aria-label", stopping ? m(msg("Stopping")) : m(msg("Stop generation")))
-      .attr("disabled", stopping ? "" : undefined)
-      .class(
-        "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-[0_1px_rgb(255_255_255/16%)] transition-colors duration-150 hover:bg-destructive active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-      )
-      .on("click", ComposerMessage.PressedStop())
-      .children(
-        h
-          .el("svg")
-          .attrs({
-            width: "12",
-            height: "12",
-            viewBox: "0 0 12 12",
-            fill: "currentColor",
-            "aria-hidden": "true",
-          })
-          .children(h.el("rect").attrs({ x: "2", y: "2", width: "8", height: "8", rx: "1.5" })),
-      ),
-  });
+  const stopButton = StopButton(h, m, model.stopPhase === "pending");
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const providers = model.catalog?.providers ?? [];
   const pickerProvider = pickerTabOf(model, props);
@@ -1880,7 +2000,12 @@ function ComposerFooter(
                           ? triggerModelName(catalogModel, catalogProvider?.driver ?? "")
                           : modelName,
                         currentDriver: catalogProvider?.driver ?? props.provider,
-                        effort: describeEffort(descriptors, m, promptUltrathink),
+                        effort: describeEffort(
+                          descriptors,
+                          m,
+                          promptUltrathink,
+                          model.settings.effortDisplay,
+                        ),
                         modelOptions: pickerOptions.options,
                         unavailableModel: pickerOptions.unavailable,
                         providers,
@@ -1896,6 +2021,7 @@ function ComposerFooter(
                         selectedModels: props.selectedModels ?? [],
                         keybindings: model.catalog?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
                         scanning: scanningWorkspace(model, props),
+                        lockedInstance: props.lockedProviderInstance ?? null,
                       }),
                   runtimeMode !== null &&
                     runtimeMode !== model.defaultRuntimeMode &&
@@ -1993,8 +2119,7 @@ function ComposerFooter(
                       onFinish: ComposerMessage.PressedFinishVoice(),
                       onSkip: ComposerMessage.PressedSkipCleanup(),
                     }),
-                  !asking &&
-                    model.voice === "idle" &&
+                  model.voice === "idle" &&
                     WithTooltip(h, {
                       id: "voice",
                       label: dictationShortcut
@@ -2003,7 +2128,11 @@ function ComposerFooter(
                       element: h.button
                         .attr("type", "button")
                         .attr("aria-label", voiceLabel)
-                        .class(COMPOSER_ICON_BUTTON)
+                        .attr("disabled", voiceBlocked ? "" : undefined)
+                        .class(
+                          COMPOSER_ICON_BUTTON,
+                          "disabled:pointer-events-none disabled:opacity-64",
+                        )
                         .on("click", ComposerMessage.PressedVoice())
                         .children(
                           LucideIcon(h, Mic, { size: 16 }).attr(
@@ -2683,6 +2812,7 @@ const settingsViewOf = (settings: ClientSettings) => {
         timestampFormat: settings.timestampFormat,
         voiceShortcutMode: settings.voiceShortcutMode,
         richText: settings.composerRichTextEnabled,
+        effortDisplay: settings.effortDisplay,
       },
       favorites: settings.favorites.map((fav) => ({ provider: fav.provider, model: fav.model })),
     };
@@ -3928,6 +4058,7 @@ const submitReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel
 const openImage = ($: ComposerStep, id: string) => {
   const existing = $.model.replacing?.existing ?? [];
   const previews = { ...$.model.replacing?.existingPreviews, ...$.model.previews };
+  const drafted = new Set($.model.attachments.map((attachment) => attachment.id));
   const images = [...existing, ...$.model.attachments].flatMap((attachment) => {
     const src = previews[attachment.id];
     return attachment.type === "image" &&
@@ -3936,7 +4067,16 @@ const openImage = ($: ComposerStep, id: string) => {
       ? [
           {
             id: attachment.id,
-            item: { src, name: attachment.name, kind: "image" as const, remote: false },
+            item: {
+              src,
+              name: attachment.name,
+              kind: "image" as const,
+              remote: false,
+              // apps/web's "Draw on image": a drawing saved over a draft image replaces it.
+              ...(drafted.has(attachment.id)
+                ? { edit: { key: attachment.id, mimeType: attachment.mimeType } }
+                : {}),
+            },
           },
         ]
       : [];
@@ -4187,7 +4327,12 @@ const COMPACT_TOGGLE =
 
 /** The picker's rows: the thread's options, plus its selected model when the provider dropped it. */
 const pickerModelOptions = (model: Pick<ComposerView, "catalog">, props: ComposerProps) =>
-  withUnavailableSelection(props.modelOptions, model.catalog, props.provider, props.model);
+  withUnavailableSelection(
+    withProviderLock(props.modelOptions, model.catalog, props.lockedProviderInstance),
+    model.catalog,
+    props.provider,
+    props.model,
+  );
 
 /** The current model's row; apps/web's first arrow press lands there. */
 const currentModelIndex = ($: ComposerStep) => {
@@ -4309,11 +4454,27 @@ const insertTranscript = ($: ComposerStep, text: string) => {
       citationComment: { ...comment, draft: `${comment.draft}${spacer}${text}` },
     });
   }
+  // apps/web: while a question is open the prompt holds its answer, so dictation fills that.
+  const question = openQuestion($.model, $.props);
+  if (question !== null) {
+    if (!answerTyping(question, $.props)) return $.evolve(VOICE_IDLE);
+    const answer = question.customAnswer;
+    const at = Math.min(question.draft.cursor ?? answer.length, answer.length);
+    const spacer = at > 0 && !/\s$/.test(answer.slice(0, at)) ? " " : "";
+    const next = replaceRange(answer, at, at, `${spacer}${text}`);
+    return withdrawRestoredAnswer($, question, next.text, next.cursor).evolve(VOICE_IDLE);
+  }
   const cursor = $.model.cursor ?? $.model.draft.length;
   const before = $.model.draft.slice(0, cursor);
   const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
   const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
   return editPrompt($, next.text, next.cursor).evolve(VOICE_IDLE);
+};
+
+/** apps/web's dictationDisabled: a choice-only or answered question has nowhere to put words. */
+const questionBlocksVoice = ($: ComposerStep) => {
+  const question = openQuestion($.model, $.props);
+  return question !== null && !answerTyping(question, $.props);
 };
 
 const HOLD_THRESHOLD_MS = 300;
@@ -4396,7 +4557,7 @@ const runShortcut = ($: ComposerStep, command: string) => {
       expandedLegacy: $.model.expandedLegacy,
       current: modelKey($.props.provider, $.props.model),
     });
-    const row = rows[jump];
+    const row = rows.filter((entry) => !lockedOut(entry, $.props.lockedProviderInstance))[jump];
     return row === undefined ? $.model : pickModel($, row.provider, row.model);
   }
   return $.emit(ComposerEvents.PressedCommand({ command }));
@@ -4438,6 +4599,8 @@ export const ComposerNoDeps = ComposerDef.make({
       retainedReviewComments: [],
       sendAfterUpload: false,
       holdingRestoreKey: false,
+      composerFocused: false,
+      mobileViewport: false,
       citationComment: null,
       citationAnchor: null,
       panel: "none",
@@ -5051,6 +5214,31 @@ export const ComposerNoDeps = ComposerDef.make({
         })
         .run(...commands);
     },
+    // apps/web's saveComposerImageEdit: the drawn image takes the old one's place, chip and all,
+    // and uploads again; the old upload is stale.
+    SavedImageDrawing: ($, { key, file }) => {
+      const image = $.model.attachments.find(
+        (attachment) => attachment.id === key && attachment.type === "image",
+      );
+      if (image === undefined) return $.model;
+      const preview = $.model.previews[key];
+      const without = <A>(map: Readonly<Record<string, A>>) =>
+        Object.fromEntries(Object.entries(map).filter(([id]) => id !== key));
+      return $.combine(
+        ($) =>
+          $.evolve({
+            attachments: (current) => current.filter((attachment) => attachment.id !== key),
+            previews: without,
+            imageKeys: without,
+          }).run(...(preview === undefined ? [] : [RevokePreview.make({ url: preview })])),
+        ($) => {
+          const { fields, uploads } = intake($, messagesFor($.reads.i18n.locale), [file], {
+            replaces: [[attachmentContextId(image)]],
+          });
+          return $.evolve(fields).run(...uploads);
+        },
+      );
+    },
     RemovedReplacedAttachment: ($, { id }) => {
       const replacing = $.model.replacing;
       const removed = replacing?.existing?.find((attachment) => attachment.id === id);
@@ -5219,6 +5407,13 @@ export const ComposerNoDeps = ComposerDef.make({
     ToggledModelPicker: ($) => toggleModelPicker($),
     UpdatedModelQuery: ($, { query }) => $.evolve({ modelQuery: query, modelIndex: 0 }),
     PressedModelSearchRailKey: ($) => $.run(HtmlCommand.focus(ModelPickerRailRef, silent)),
+    // The picker stays open on the new model, whose levels the column shows once it lands.
+    PressedModelSearchEffortKey: ($, { provider, model }) =>
+      provider === undefined || model === undefined
+        ? $.run(HtmlCommand.focus(EffortTabStopRef, silent))
+        : $.evolve({ modelQuery: "", modelIndex: -1 })
+            .run(StickyModel.save({ provider, model }), HtmlCommand.focus(EffortTabStopRef, silent))
+            .emit(ComposerEvents.SelectedModel({ provider, model })),
     SelectedPickerProvider: ($, { provider }) =>
       $.evolve({ pickerProvider: provider, modelQuery: "", modelIndex: -1 }),
     MovedModelHighlight: ($, { delta }) =>
@@ -5248,7 +5443,10 @@ export const ComposerNoDeps = ComposerDef.make({
       }),
     ToggledModelSelection: ($, { provider, model }) =>
       $.emit(ComposerEvents.ToggledModelSelection({ provider, model })),
-    PickedModel: ($, { provider, model }) => pickModel($, provider, model),
+    PickedModel: ($, { provider, model }) =>
+      lockedOut({ provider }, $.props.lockedProviderInstance)
+        ? $.model
+        : pickModel($, provider, model),
     SelectedModelOption: ($, { id, value }) => selectModelOption($, id, value),
     PressedHistoryKey: ($, { direction }) => {
       const history = $.props.promptHistory ?? [];
@@ -5279,6 +5477,13 @@ export const ComposerNoDeps = ComposerDef.make({
             .evolve({ historyLoading: null, unsavedEdits: 0 })
             .run(...(save === null ? [] : [save]));
     },
+    FocusedComposer: ($) =>
+      $.model.composerFocused ? $.model : $.evolve({ composerFocused: true }),
+    BlurredComposer: ($) =>
+      $.model.composerFocused ? $.evolve({ composerFocused: false }) : $.model,
+    ChangedMobileViewport: ($, { mobile }) =>
+      $.model.mobileViewport === mobile ? $.model : $.evolve({ mobileViewport: mobile }),
+    PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
     ArrivedQuestion: ($, { requestId }) =>
       $.model.typingEdits > 0
         ? $.evolve({ heldQuestion: requestId })
@@ -5398,7 +5603,8 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
-    PressedVoice: ($) => toggleVoice($),
+    PressedVoice: ($) =>
+      $.model.voice === "idle" && questionBlocksVoice($) ? $.model : toggleVoice($),
     PressedCommentVoice: ($) =>
       $.model.voice === "idle" ? startVoice($).evolve({ voiceTarget: "comment" }) : toggleVoice($),
     PressedFinishVoice: ($) => toggleVoice($),
@@ -5430,8 +5636,15 @@ export const ComposerNoDeps = ComposerDef.make({
       if ($.model.voice !== "transcribing") return $.model;
       if (!cleanUp) return insertTranscript($, text);
       const comment = $.model.voiceTarget === "comment" ? $.model.citationComment : null;
-      const draft = comment?.draft ?? $.model.draft;
-      const cursor = comment !== null ? draft.length : ($.model.cursor ?? draft.length);
+      const question = comment === null ? openQuestion($.model, $.props) : null;
+      const draft = comment?.draft ?? question?.customAnswer ?? $.model.draft;
+      const cursor =
+        comment !== null
+          ? draft.length
+          : Math.min(
+              (question === null ? $.model.cursor : question.draft.cursor) ?? draft.length,
+              draft.length,
+            );
       return $.evolve({ voice: "cleaning", voiceTranscript: text }).run(
         CleanUpVoice.make({ transcript: text, draft, start: cursor, end: cursor }),
       );
@@ -5460,7 +5673,7 @@ export const ComposerNoDeps = ComposerDef.make({
       preview === $.model.voicePreview ? $.model : $.evolve({ voicePreview: preview }),
     PressedDictationKey: ($, { code, modifiers, at }) => {
       if ($.model.voice === "recording") return finishVoice($);
-      if ($.model.voice !== "idle") return $.model;
+      if ($.model.voice !== "idle" || questionBlocksVoice($)) return $.model;
       return startVoice($).evolve({ voicePress: { code, modifiers, at } });
     },
     // apps/web's useDictationShortcut: hold mode, or auto held past 300 ms, finishes on release.
@@ -5598,7 +5811,12 @@ export const ComposerNoDeps = ComposerDef.make({
       const next = insertCitation($.model.draft, $.model.cursor ?? $.model.draft.length, citation);
       return writeDraft($, next.text, next.cursor).evolve({
         panel: "none",
-        citationComment: { start: next.start, draft: "", removeOnCancel: next.spaces },
+        citationComment: {
+          start: next.start,
+          draft: "",
+          removeOnCancel: next.spaces,
+          atSource: true,
+        },
       });
     },
     PressedCitationSource: ($, { path }) => $.run(OpenCitationSource.make({ path })),
@@ -5607,7 +5825,12 @@ export const ComposerNoDeps = ComposerDef.make({
       return match === null
         ? $.model
         : $.evolve({
-            citationComment: { start, draft: match.citation.comment ?? "", removeOnCancel: null },
+            citationComment: {
+              start,
+              draft: match.citation.comment ?? "",
+              removeOnCancel: null,
+              atSource: false,
+            },
           });
     },
     ChangedCitationComment: ($, { draft }) => {
@@ -5666,6 +5889,13 @@ export const ComposerNoDeps = ComposerDef.make({
         case "close":
           return $.evolve({ citationComment: null });
       }
+    },
+    // apps/web: the timeline virtualizes rows, so the editor goes back to the chip, still open.
+    LostCitationSource: ($) => {
+      const open = $.model.citationComment;
+      return open === null || !open.atSource
+        ? $.model
+        : $.evolve({ citationComment: { ...open, atSource: false } });
     },
     ChangedNotices: ($) => {
       const { notices } = viewOf($);
@@ -6124,6 +6354,10 @@ export const ComposerNoDeps = ComposerDef.make({
             at: release.timeStamp,
           }),
         ),
+      // Tailwind's `max-sm`, which apps/web's useMediaQuery reads.
+      HtmlSubscription.onMediaQuery("(width < 40rem)", (mobile) =>
+        ComposerMessage.ChangedMobileViewport({ mobile }),
+      ),
       // A window has one blur listener per instance, so a held restore key, dictation chord and
       // alternate modifier all let go through one message.
       (model.holdingRestoreKey || model.voicePress !== null || model.alternateHeld) &&
@@ -6143,6 +6377,13 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
+      model.attachments.some((attachment) => attachment.type === "image") &&
+        Subscription.make(
+          "image-drawings",
+          Stream.unwrap(ImageLightbox.useSync((lightbox) => lightbox.edited)).pipe(
+            Stream.map((edited) => ComposerMessage.SavedImageDrawing(edited)),
+          ),
+        ),
       props.threadId !== undefined &&
         Subscription.make("citation-deliveries", props.threadId, (threadId) =>
           Stream.unwrap(
@@ -6195,6 +6436,17 @@ export const ComposerNoDeps = ComposerDef.make({
       props.cwd,
     );
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
+    // apps/web's isComposerCollapsedMobile: a question, an open panel or popover, or a multi-line
+    // prompt keeps it open.
+    const resting =
+      model.mobileViewport &&
+      props.forceExpandedOnMobile !== true &&
+      !model.composerFocused &&
+      !promptText.includes("\n") &&
+      props.pendingQuestion == null &&
+      model.panel === "none" &&
+      model.citationComment === null &&
+      model.previewing === null;
     const promptLabel = m(promptLabelOf(props.threadTitle));
     const suggestion =
       question === null &&
@@ -6343,8 +6595,16 @@ export const ComposerNoDeps = ComposerDef.make({
               })
               .on("dragenter", ComposerMessage.EnteredDropZone())
               .on("dragleave", ComposerMessage.LeftDropZone())
+              .on("focusin", ({ within }) =>
+                within ? undefined : ComposerMessage.FocusedComposer(),
+              )
+              .on("focusout", ({ within }) =>
+                within ? undefined : ComposerMessage.BlurredComposer(),
+              )
+              .attr("data-chat-composer-mobile-collapsed", resting ? "true" : undefined)
               .children(
-                h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4").children(
+                resting && RestingRow(h, model, props, m, promptText),
+                h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4", resting ? "hidden" : "").children(
                   (model.uploadError || model.runtimeError) &&
                     Alert(h, { variant: "error", size: "sm" })
                       .class("mb-2")
@@ -6435,32 +6695,42 @@ export const ComposerNoDeps = ComposerDef.make({
                       .key("citation-comment")
                       .class("contents")
                       .children(
-                        CitationCommentPopover(h, m, model.citationComment, storageKeyOf(props), {
-                          voice: model.voice,
-                          dictatingHere: model.voiceTarget === "comment",
-                          preview: model.voiceTarget === "comment" ? model.voicePreview : null,
-                          finishShortcut: DICTATION_SHORTCUT,
-                        }),
+                        CitationCommentPopover(
+                          h,
+                          m,
+                          model.citationComment,
+                          citationAt(model.draft, model.citationComment.start)?.citation ?? null,
+                          storageKeyOf(props),
+                          {
+                            voice: model.voice,
+                            dictatingHere: model.voiceTarget === "comment",
+                            preview: model.voiceTarget === "comment" ? model.voicePreview : null,
+                            finishShortcut: DICTATION_SHORTCUT,
+                          },
+                        ),
                       ),
                 ),
                 model.voicePreview !== null &&
                   (model.voice === "recording" || model.voice === "transcribing") &&
                   LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
-                // One tooltip group for the footer's controls, as apps/web's shared tooltip.
-                h.lazy(
-                  ComposerFooter,
-                  props,
-                  m,
-                  hasContent,
-                  lostFiles(model).length,
-                  question === null ? -1 : question.draft.index,
-                  question !== null && question.isLast,
-                  question !== null &&
-                    question.pending.canRespond &&
-                    (question.isLast ? question.answers !== null : question.canAdvance),
-                  isClaudeUltrathinkPrompt(model.draft),
-                  ...footerInputs(model),
-                ),
+                // One tooltip group for the footer's controls, as apps/web's shared tooltip. The
+                // resting row has its own Send; a recording keeps the footer for its pill.
+                !(resting && !dictating(model)) &&
+                  h.lazy(
+                    ComposerFooter,
+                    props,
+                    m,
+                    hasContent,
+                    lostFiles(model).length,
+                    question === null ? -1 : question.draft.index,
+                    question !== null && question.isLast,
+                    question !== null &&
+                      question.pending.canRespond &&
+                      (question.isLast ? question.answers !== null : question.canAdvance),
+                    question !== null && answerTyping(question, props),
+                    isClaudeUltrathinkPrompt(model.draft),
+                    ...footerInputs(model),
+                  ),
               ),
             AttachmentPreviewDialog(h, model, props, m),
             model.voiceSetup !== null &&

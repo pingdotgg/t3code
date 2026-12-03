@@ -131,6 +131,8 @@ export const ComposerSettings = Schema.Struct({
   voiceShortcutMode: Schema.Literals(["auto", "hold", "toggle"]),
   /** Rich text styling in the prompt: Markdown shown as formatting, lists and code blocks. */
   richText: Schema.Boolean,
+  /** How the model picker's trigger shows reasoning effort: its level's name, or bars. */
+  effortDisplay: Schema.Literals(["label", "bars"]),
 });
 export type ComposerSettings = typeof ComposerSettings.Type;
 
@@ -143,6 +145,7 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
   timestampFormat: "locale",
   voiceShortcutMode: "auto",
   richText: true,
+  effortDisplay: "label",
 };
 
 /** Small image thumbnails by attachment id, kept so a restored draft shows its pictures. */

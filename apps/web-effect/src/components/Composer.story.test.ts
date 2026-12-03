@@ -221,6 +221,45 @@ it.effect(
     }),
 );
 
+it("a drawing saved over a draft image takes its chip and uploads again", () => {
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  const shot = {
+    type: "image" as const,
+    id: ChatAttachmentId.make("att-shot"),
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+  s.send(
+    ComposerMessage.ReceivedInsert({
+      seq: 1,
+      text: `Look at ${attachmentReference(shot)}`,
+      attachments: [shot],
+    }),
+  ).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const drawn = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+  s.send(ComposerMessage.SavedImageDrawing({ key: shot.id, file: drawn }));
+  const upload = s.current.pending.find(
+    (pending) => pending.command.name === "t3/ComposerUploadFile",
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  assert.isDefined(upload);
+  assert.deepStrictEqual(s.current.model.attachments, []);
+  assert.deepInclude(s.current.model.pending[0], {
+    file: drawn,
+    replaces: [attachmentContextId(shot)],
+  });
+  assert.deepInclude(
+    promptEditorRecords(s.current.model, undefined).find(
+      (record) => record.contextId === attachmentContextId(shot),
+    ),
+    { upload: "uploading" },
+  );
+});
+
 describe("Composer send", () => {
   // Story.explore can't seed shared state, which the draft's review comments are, so the send's
   // two outcomes are walked as explicit stories.
@@ -427,6 +466,25 @@ describe("Composer question", () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
     assert.strictEqual(s.current.model.draft, "");
     assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Maybe both?");
+  });
+
+  it("dictating while a question is open fills its answer, not the thread's draft", () => {
+    const s = startAsked();
+    const settle = () => {
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+    };
+    s.send(
+      ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+    );
+    settle();
+    s.send(ComposerMessage.EditedPrompt({ value: "Use", cursor: 3, textChanged: true }));
+    s.send(ComposerMessage.PressedVoice());
+    settle();
+    s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
+    settle();
+    s.send(ComposerMessage.SucceededStopVoice({ text: "MySQL", cleanUp: false }));
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "Use MySQL");
+    assert.strictEqual(s.current.model.draft, "");
   });
 
   it("a question that arrives while the user types waits until typing pauses", () => {
@@ -729,4 +787,49 @@ it("dictating in a quote's comment editor fills the comment, not the prompt", ()
   settle();
   assert.strictEqual(s.current.model.citationComment?.draft, "Why here?");
   assert.strictEqual(s.current.model.draft, prompt);
+});
+
+it("a fresh quote's comment opens at the quoted text, and at its chip once that text unloads", () => {
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(
+    ComposerMessage.ReceivedCitation({
+      citation: {
+        version: 1,
+        environmentId: memoryEnvironmentId,
+        threadId: ThreadId.make("thread-1"),
+        messageId: MessageId.make("msg-answer"),
+        text: "clamp",
+        start: 6,
+        end: 11,
+        prefix: "Added ",
+        suffix: ".",
+      },
+    }),
+  );
+  settle();
+  assert.strictEqual(s.current.model.citationComment?.atSource, true);
+  s.send(ComposerMessage.ChangedCitationComment({ draft: "Why" }));
+  settle();
+  // The timeline virtualizes rows: the editor stays open, with what was typed, over the chip.
+  s.send(ComposerMessage.LostCitationSource());
+  assert.deepInclude(s.current.model.citationComment, { atSource: false, draft: "Why" });
+});
+
+it("Right arrow in the model search picks the highlighted model and stays in the picker", () => {
+  const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.RequestedOpenPanel({ panel: "model" }));
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  const claude = ProviderInstanceId.make("claude");
+  s.send(ComposerMessage.PressedModelSearchEffortKey({ provider: claude, model: "opus" })).emitted(
+    ComposerEvents.SelectedModel({ provider: claude, model: "opus" }),
+  );
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  assert.strictEqual(s.current.model.panel, "model");
 });

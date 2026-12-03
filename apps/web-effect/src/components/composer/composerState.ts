@@ -142,6 +142,13 @@ export const ComposerProps = Schema.Struct({
    * stops dictating. Shown when omitted.
    */
   onScreen: Schema.optional(Schema.Boolean),
+  /**
+   * apps/web's lockedProvider: the started thread's provider instance when it can't switch
+   * providers (no handoff); the model picker keeps to it and says why other models can't be used.
+   */
+  lockedProviderInstance: Schema.optional(Schema.NullOr(ProviderInstanceId)),
+  /** apps/web's forceExpandedOnMobile: the composer never rests as one row on a phone. */
+  forceExpandedOnMobile: Schema.optional(Schema.Boolean),
   /** The thread's environment; side chats open there. */
   environmentId: EnvironmentId,
   cwd: Schema.String,
@@ -237,7 +244,8 @@ export const ComposerProps = Schema.Struct({
   ),
   /**
    * apps/web's branchMismatchBannerItem: the local checkout is on another branch than the thread
-   * last ran on, and the user has not dismissed it (`key`) this session.
+   * last ran on, and the user has not dismissed it (`key`) this session. As apps/web's
+   * shouldShowBranchMismatchBanner, it shows once the draft has content, or while `revealed`.
    */
   branchMismatch: Schema.optional(
     Schema.NullOr(
@@ -247,6 +255,8 @@ export const ComposerProps = Schema.Struct({
         currentBranch: Schema.String,
         restoreDisabled: Schema.Boolean,
         restoring: Schema.Boolean,
+        /** It showed for this mismatch already, so an emptied draft keeps it. */
+        revealed: Schema.optional(Schema.Boolean),
       }),
     ),
   ),
@@ -427,6 +437,10 @@ export const ComposerModel = Schema.Struct({
   sendAfterUpload: Schema.Boolean,
   /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
   holdingRestoreKey: Schema.Boolean,
+  /** Focus is in the composer; on a phone, a composer without it rests as one row. */
+  composerFocused: Schema.Boolean,
+  /** apps/web's isMobileViewport: the window is narrower than the `sm` breakpoint. */
+  mobileViewport: Schema.Boolean,
   /**
    * apps/web's citation comment editor: the quote at `start` in the draft, the comment being
    * written, and the spaces a fresh Cite added, which Cancel takes out with the quote.
@@ -438,6 +452,8 @@ export const ComposerModel = Schema.Struct({
       removeOnCancel: Schema.NullOr(
         Schema.Struct({ before: Schema.Boolean, after: Schema.Boolean }),
       ),
+      /** Opened by a fresh Cite, so it shows under the quoted text while that is on screen. */
+      atSource: Schema.Boolean,
     }),
   ),
   /** The quote whose chip the prompt editor has marked for the comment editor to anchor to. */
@@ -559,6 +575,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     restore: Schema.optional(Schema.Array(RestoredFile)),
   },
   ReceivedRoomCheck: { seq: Schema.Number, count: Schema.Number },
+  /** A drawing saved over the draft image `key` in the lightbox, as a new image file. */
+  SavedImageDrawing: { key: Schema.String, file: Schema.instanceOf(File) },
   ReceivedFocusRequest: { seq: Schema.Number },
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
@@ -645,6 +663,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   CancelledCitationComment: {},
   /** The comment popover closed some other way, such as a press outside it. */
   DismissedCitationComment: {},
+  /** The quoted response left the timeline (a virtualized row unloaded, or it changed). */
+  LostCitationSource: {},
   /** Pasted text long enough to attach as a file, replacing the selection (markdown offsets). */
   PastedLongText: {
     text: Schema.String,
@@ -725,6 +745,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   UpdatedModelQuery: { query: Schema.String },
   /** Left in an empty model search, or Shift+Tab, as apps/web moves focus to the provider rail. */
   PressedModelSearchRailKey: {},
+  /** Right arrow at the search's end; the highlighted model, when another, is picked first. */
+  PressedModelSearchEffortKey: {
+    provider: Schema.optional(ProviderInstanceId),
+    model: Schema.optional(Schema.String),
+  },
   SelectedPickerProvider: { provider: PickerTab },
   MovedModelHighlight: { delta: Schema.Number },
   HoveredModelRow: { index: Schema.Number },
@@ -738,6 +763,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedHistoryKey: { direction: Schema.Literals(["back", "forward"]) },
   ReceivedEarlierPrompts: {},
   LeftPrompt: {},
+  /** Focus came into the composer from outside it. */
+  FocusedComposer: {},
+  /** Focus went from the composer to somewhere outside it. */
+  BlurredComposer: {},
+  ChangedMobileViewport: { mobile: Schema.Boolean },
+  /** apps/web's expandMobileComposer: the resting row was pressed. */
+  PressedRestingPrompt: {},
   ToggledRuntimeMenu: {},
   PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
   FailedSetThreadRuntimeMode: { message: Schema.String },

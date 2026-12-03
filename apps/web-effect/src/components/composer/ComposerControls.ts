@@ -67,7 +67,13 @@ import type {
 } from "../../domain/composer/composerSchemas.ts";
 import { Icons } from "../Icons.ts";
 import { ComposerMessage } from "./composerState.ts";
-import { describeEffort, splitDescriptors, visibleModelRows } from "./modelOptions.ts";
+import {
+  describeEffort,
+  effortBarHeights,
+  lockedOut,
+  splitDescriptors,
+  visibleModelRows,
+} from "./modelOptions.ts";
 import { ProviderIcon } from "./providerIcons.ts";
 import { PullRequestStateGlyph } from "../pullRequest/presentation.ts";
 
@@ -579,13 +585,29 @@ const ProviderRail = (
     readonly providers: ReadonlyArray<ComposerCatalogProvider>;
     /** Null while a search spans every provider. */
     readonly selected: PickerTab | null;
+    /** The locked thread's driver; other drivers' tiles are disabled, after the rest. */
+    readonly lockedDriver: string | null;
   },
 ) => {
-  const entries: ReadonlyArray<{ readonly id: PickerTab; readonly label: string }> = [
-    { id: "favorites", label: options.m(msg("Favorites")) },
-    ...options.providers.map((provider) => ({
+  const usable = (provider: ComposerCatalogProvider) =>
+    options.lockedDriver === null || provider.driver === options.lockedDriver;
+  const entries: ReadonlyArray<{
+    readonly id: PickerTab;
+    readonly label: string;
+    readonly disabledLabel: string | null;
+  }> = [
+    { id: "favorites", label: options.m(msg("Favorites")), disabledLabel: null },
+    ...[
+      ...options.providers.filter(usable),
+      ...options.providers.filter((provider) => !usable(provider)),
+    ].map((provider) => ({
       id: provider.instanceId,
       label: provider.displayName,
+      disabledLabel: usable(provider)
+        ? null
+        : options.m(
+            msg`${{ provider: provider.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+          ),
     })),
   ];
   const selectedIndex = Math.max(
@@ -613,17 +635,22 @@ const ProviderRail = (
           const tile = h.div.key(entry.id).children(
             WithTooltip(h, {
               id: `rail:${entry.id}`,
-              label: entry.label,
+              label: entry.disabledLabel ?? entry.label,
               side: "left",
               sideOffset: 8,
               element: (index === selectedIndex ? h.button.ref(ModelPickerRailRef) : h.button)
                 .attr("type", "button")
                 .attr("aria-label", entry.label)
                 .attr("aria-pressed", entry.id === options.selected ? "true" : "false")
+                .attr("aria-disabled", entry.disabledLabel === null ? undefined : "true")
                 .class(
-                  "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none",
+                  "relative isolate flex aspect-square w-full cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10 focus-visible:bg-foreground/10 focus-visible:outline-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent",
                 )
-                .on("click", ComposerMessage.SelectedPickerProvider({ provider: entry.id }))
+                .on("click", () =>
+                  entry.disabledLabel === null
+                    ? ComposerMessage.SelectedPickerProvider({ provider: entry.id })
+                    : undefined,
+                )
                 .children(
                   provider
                     ? ProviderIcon(h, {
@@ -651,17 +678,25 @@ const ProviderRail = (
 
 type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
 
-const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) => {
+/** The effort column's one tab stop, which Right arrow from the model search focuses. */
+export const EffortTabStopRef = Html.ref("ComposerEffortTabStop", "button");
+
+const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string, tabStop = false) => {
   const current =
     descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+  const choices = selectableProviderOptionChoices(descriptor);
+  // apps/web's focusEffort: the selected level, else the first.
+  const stopId = tabStop
+    ? (choices.find((option) => option.id === current) ?? choices[0])?.id
+    : undefined;
   return h.div
     .key(descriptor.id)
     .attr("role", "radiogroup")
     .attr("aria-label", descriptor.label)
     .class("flex flex-col gap-0.5")
     .children(
-      selectableProviderOptionChoices(descriptor).map((option) => {
-        const row = h.button
+      choices.map((option) => {
+        const row = (option.id === stopId ? h.button.ref(EffortTabStopRef) : h.button)
           .key(option.id)
           .attr("type", "button")
           .attr("role", "radio")
@@ -699,7 +734,7 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) =>
 type BooleanDescriptor = Extract<ProviderOptionDescriptor, { type: "boolean" }>;
 
 /** apps/web's EffortRows for a reasoning switch: On and Off as the column's levels. */
-const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor) =>
+const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor, tabStop = false) =>
   h.div
     .key(descriptor.id)
     .attr("role", "radiogroup")
@@ -708,7 +743,7 @@ const booleanRows = (h: H, m: Messages, descriptor: BooleanDescriptor) =>
     .children(
       ([true, false] as const).map((value) => {
         const selected = (descriptor.currentValue === true) === value;
-        return h.button
+        return (tabStop && selected ? h.button.ref(EffortTabStopRef) : h.button)
           .key(String(value))
           .attr("type", "button")
           .attr("role", "radio")
@@ -749,6 +784,9 @@ const EffortColumn = (
       ? options.m(msg({ context: "heading for model options" })`Options`)
       : options.m(msg({ context: "heading for reasoning effort levels" })`Effort`));
   const defaultLabel = options.m(msg({ context: "marks the default option" })`Default`);
+  // Without reasoning levels, the first other level takes the tab stop, else the first switch.
+  const firstSelect = others.findIndex((descriptor) => descriptor.type === "select");
+  const stopAt = effort ? -1 : firstSelect >= 0 ? firstSelect : 0;
   return h.div
     .attr("data-model-picker-effort", "true")
     .class("flex min-h-0 w-48 shrink-0 flex-col border-l border-border/70 bg-muted/40")
@@ -778,9 +816,9 @@ const EffortColumn = (
                 .children(options.m(msg("No effort levels")))
             : [
                 effort?.type === "select"
-                  ? selectRows(h, effort, defaultLabel)
+                  ? selectRows(h, effort, defaultLabel, true)
                   : effort?.type === "boolean"
-                    ? booleanRows(h, options.m, effort)
+                    ? booleanRows(h, options.m, effort, true)
                     : null,
                 others.length > 0 &&
                   h.div
@@ -790,7 +828,7 @@ const EffortColumn = (
                       effort ? "mt-1 border-t border-border/70 pt-1" : "",
                     )
                     .children(
-                      others.map((descriptor) =>
+                      others.map((descriptor, index) =>
                         descriptor.type === "select"
                           ? h.div
                               .key(descriptor.id)
@@ -800,9 +838,9 @@ const EffortColumn = (
                                     "px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground",
                                   )
                                   .children(descriptor.label),
-                                selectRows(h, descriptor, defaultLabel),
+                                selectRows(h, descriptor, defaultLabel, stopAt === index),
                               )
-                          : h.button
+                          : (stopAt === index ? h.button.ref(EffortTabStopRef) : h.button)
                               .key(descriptor.id)
                               .attr("type", "button")
                               .attr("role", "switch")
@@ -847,6 +885,43 @@ const FOOTER_SEGMENT =
   "flex h-6 cursor-pointer items-center justify-center gap-1 px-2 text-xs text-muted-foreground outline-none first:rounded-l-md last:rounded-r-md hover:text-foreground aria-checked:bg-input/72 aria-pressed:bg-input/72 aria-checked:text-foreground aria-pressed:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /** apps/web's FastBolt: one bolt for Fast, two for Ultrafast. */
+// The glyph's box is 14px; bars stop 2px above its bottom, which puts their base on the baseline.
+const GLYPH_HEIGHT = 14;
+const GLYPH_BASELINE_INSET = 2;
+
+/** apps/web's EffortGlyph: rising bars on whole pixels, the current level and below filled. */
+const EffortGlyph = (h: H, count: number, filled: number) => {
+  const width = 4 * count - 2;
+  const maxBar = GLYPH_HEIGHT - GLYPH_BASELINE_INSET;
+  return h
+    .el("svg")
+    .attrs({
+      "aria-hidden": "true",
+      width: String(width),
+      height: String(GLYPH_HEIGHT),
+      viewBox: `0 0 ${width} ${GLYPH_HEIGHT}`,
+      style: `width:${width}px;height:${GLYPH_HEIGHT}px`,
+      class: "shrink-0 text-current",
+      "data-composer-effort-glyph": "",
+      "data-composer-control-icon": "",
+    })
+    .children(
+      effortBarHeights(count, maxBar).map((barHeight, index) =>
+        h
+          .el("rect")
+          .key(String(index))
+          .attrs({
+            x: String(index * 4),
+            y: String(maxBar - barHeight),
+            width: "2",
+            height: String(barHeight),
+            fill: "currentColor",
+            opacity: index < filled ? "1" : "0.4",
+          }),
+      ),
+    );
+};
+
 const FastBolt = (h: H, ultra: boolean) =>
   ultra
     ? h.span
@@ -963,6 +1038,12 @@ interface ModelPickerOptions {
   readonly keybindings: ResolvedKeybindingsConfig;
   /** The provider is still listing this workspace's own models. */
   readonly scanning: boolean;
+  /**
+   * apps/web's lockedProvider: the started thread's provider instance, when it can't switch
+   * providers. Other drivers' models are left out and their rail tiles disabled; another
+   * instance of the same driver shows its models disabled.
+   */
+  readonly lockedInstance: ProviderInstanceId | null;
 }
 
 /** The trigger's label for several picked models: two names, then a count. */
@@ -1057,6 +1138,7 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
               !multiple &&
                 options.effort !== null &&
                 (options.effort.word !== null ||
+                  options.effort.glyph !== null ||
                   options.effort.speed !== null ||
                   options.effort.ultracode ||
                   options.effort.contextWindow !== null) &&
@@ -1065,8 +1147,10 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
                     "-ms-0.5 flex shrink-0 items-center gap-1.5 font-normal text-muted-foreground group-hover/model-trigger:text-foreground group-data-popup-open/model-trigger:text-foreground",
                   )
                   .children(
-                    options.effort.word !== null &&
-                      h.span.class("max-w-24 truncate").children(options.effort.word),
+                    options.effort.word !== null
+                      ? h.span.class("max-w-24 truncate").children(options.effort.word)
+                      : options.effort.glyph !== null &&
+                          EffortGlyph(h, options.effort.glyph.count, options.effort.glyph.filled),
                     options.effort.speed !== null &&
                       FastBolt(h, options.effort.speed === "Ultrafast"),
                     options.effort.ultracode &&
@@ -1087,6 +1171,13 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
 };
 
 const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelPickerOptions) => {
+  // apps/web's getModelDisabledReason for a started thread that can't switch providers.
+  const disabledReason = (row: ProviderModelOption) =>
+    lockedOut(row, options.lockedInstance)
+      ? options.m(
+          msg`${{ reason: options.m(msg("This thread does not support switching providers after it has started.")) }} Start a new thread to use this model.`,
+        )
+      : null;
   const { rows, legacy, legacyExpanded, searching, favoriteKeys } = visibleModelRows(
     options.modelOptions,
     {
@@ -1101,16 +1192,32 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
   const highlighted =
     rows.length === 0 || options.highlight < 0 ? -1 : Math.min(options.highlight, rows.length - 1);
   // apps/web: Enter picks only a highlighted row.
-  const enterRow = highlighted < 0 ? undefined : rows[highlighted];
+  const highlightedRow = highlighted < 0 ? undefined : rows[highlighted];
+  const enterRow =
+    highlightedRow === undefined || lockedOut(highlightedRow, options.lockedInstance)
+      ? undefined
+      : highlightedRow;
   const providerOf = (instanceId: string) =>
     options.providers.find((provider) => provider.instanceId === instanceId);
   const selectedKeys = new Set(
     options.selectedModels.length > 0 ? options.selectedModels : [options.current],
   );
-  const jumpLabels = MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.slice(0, rows.length).map((command) =>
-    shortcutLabelForCommand(command, {
-      keybindings: options.keybindings,
-      context: { terminalFocus: false, modelPickerOpen: true },
+  // apps/web numbers only the rows that can be picked.
+  const pickable = rows.filter((row) => !lockedOut(row, options.lockedInstance));
+  const jumpLabelByKey = new Map(
+    MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.flatMap((command, index) => {
+      const row = pickable[index];
+      return row === undefined
+        ? []
+        : [
+            [
+              modelKey(row.provider, row.model),
+              shortcutLabelForCommand(command, {
+                keybindings: options.keybindings,
+                context: { terminalFocus: false, modelPickerOpen: true },
+              }),
+            ] as const,
+          ];
     }),
   );
   // In Favorites every row is starred, so the star shows only on hover.
@@ -1133,6 +1240,12 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                 m: options.m,
                 providers: options.providers,
                 selected: searching ? null : options.pickerProvider,
+                lockedDriver:
+                  options.lockedInstance === null
+                    ? null
+                    : (options.providers.find(
+                        (provider) => provider.instanceId === options.lockedInstance,
+                      )?.driver ?? options.lockedInstance),
               }),
               h.div
                 .class(
@@ -1163,24 +1276,41 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                           .attr("autofocus", "")
                           .on(
                             "keydown",
-                            ({ key, shift, alt, ctrl, meta }) =>
-                              // apps/web: Left in an empty search, or Shift+Tab, goes to the rail.
-                              !searching &&
+                            ({ key, shift, alt, ctrl, meta, selectionStart }) =>
+                              // apps/web: Right at the search's end goes to the effort column,
+                              // picking the highlighted model first, as the column shows its levels.
+                              key === "ArrowRight" &&
+                              !shift &&
                               !alt &&
                               !ctrl &&
                               !meta &&
-                              ((key === "ArrowLeft" && !shift && options.query.length === 0) ||
-                                (key === "Tab" && shift))
-                                ? ComposerMessage.PressedModelSearchRailKey()
-                                : key === "ArrowDown" || key === "ArrowUp"
-                                  ? ComposerMessage.MovedModelHighlight({
-                                      delta: key === "ArrowDown" ? 1 : -1,
-                                    })
-                                  : key === "Enter" && enterRow
-                                    ? pick(enterRow, shift)
-                                    : key === "Escape"
-                                      ? ComposerMessage.PressedModelSearchEscape()
-                                      : undefined,
+                              selectionStart === options.query.length
+                                ? ComposerMessage.PressedModelSearchEffortKey(
+                                    enterRow !== undefined &&
+                                      modelKey(enterRow.provider, enterRow.model) !==
+                                        options.current
+                                      ? { provider: enterRow.provider, model: enterRow.model }
+                                      : {},
+                                  )
+                                : // apps/web: Left in an empty search, or Shift+Tab, goes to the rail.
+                                  !searching &&
+                                    !alt &&
+                                    !ctrl &&
+                                    !meta &&
+                                    ((key === "ArrowLeft" &&
+                                      !shift &&
+                                      options.query.length === 0) ||
+                                      (key === "Tab" && shift))
+                                  ? ComposerMessage.PressedModelSearchRailKey()
+                                  : key === "ArrowDown" || key === "ArrowUp"
+                                    ? ComposerMessage.MovedModelHighlight({
+                                        delta: key === "ArrowDown" ? 1 : -1,
+                                      })
+                                    : key === "Enter" && enterRow
+                                      ? pick(enterRow, shift)
+                                      : key === "Escape"
+                                        ? ComposerMessage.PressedModelSearchEscape()
+                                        : undefined,
                             { preventDefault: true },
                           ),
                       ),
@@ -1212,18 +1342,22 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                               const catalogModel = provider?.models.find(
                                 (entry) => entry.slug === row.model,
                               );
-                              const jumpLabel = jumpLabels[index] ?? null;
-                              return h.div
+                              const jumpLabel = jumpLabelByKey.get(key) ?? null;
+                              const disabled = disabledReason(row);
+                              const element = h.div
                                 .key(key)
                                 .attr("role", "option")
                                 .attr("aria-selected", selected ? "true" : "false")
                                 .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                .attr("aria-disabled", disabled === null ? undefined : "true")
                                 .attr("data-highlighted", index === highlighted ? "" : undefined)
                                 .class(
-                                  "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09]",
+                                  "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09] aria-disabled:cursor-not-allowed aria-disabled:opacity-64",
                                 )
                                 .on("pointerenter", ComposerMessage.HoveredModelRow({ index }))
-                                .on("click", ({ shift }) => pick(row, shift))
+                                .on("click", ({ shift }) =>
+                                  disabled === null ? pick(row, shift) : undefined,
+                                )
                                 .children(
                                   ProviderIcon(h, {
                                     driver: provider?.driver ?? row.provider,
@@ -1295,7 +1429,26 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                       ),
                                     ),
                                   jumpLabel !== null && Kbd(h).children(jumpLabel),
+                                  // apps/web: a row that can't be picked says why on hover. The
+                                  // tooltip needs a button, which covers the row.
+                                  disabled !== null &&
+                                    Tooltip.Trigger(h, {
+                                      key: `disabled-${key}`,
+                                      label: disabled,
+                                      side: "left",
+                                      render: (trigger) =>
+                                        trigger(
+                                          h.button
+                                            .attr("type", "button")
+                                            .attr("tabindex", "-1")
+                                            .attr("aria-label", disabled)
+                                            .class(
+                                              "absolute inset-0 cursor-not-allowed rounded-sm",
+                                            ),
+                                        ),
+                                    }),
                                 );
+                              return element;
                             }),
                             legacy.length > 0 &&
                               legacyProvider !== null &&

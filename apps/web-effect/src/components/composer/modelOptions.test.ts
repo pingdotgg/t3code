@@ -2,7 +2,12 @@ import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
 import type { ComposerCatalog } from "../../domain/composer/composerSchemas.ts";
-import { describeEffort, withUnavailableSelection } from "./modelOptions.ts";
+import {
+  describeEffort,
+  lockedOut,
+  withProviderLock,
+  withUnavailableSelection,
+} from "./modelOptions.ts";
 
 it("names a reasoning switch On or Off on the model trigger, as apps/web", () => {
   const thinking = { id: "thinking", label: "Thinking", type: "boolean" } as const;
@@ -52,4 +57,74 @@ it("names Ultrathink on the trigger when the prompt asks for it, as apps/web", (
   } as const;
   assert.strictEqual(describeEffort([effort], undefined, true)?.word, "Ultrathink");
   assert.strictEqual(describeEffort([effort], undefined, false)?.word, "High");
+});
+
+it("shows effort as bars when Appearance asks for them, keeping Max's name, as apps/web", () => {
+  const effort = (currentValue: string) =>
+    ({
+      id: "reasoningEffort",
+      label: "Reasoning",
+      type: "select",
+      options: [
+        { id: "low", label: "Low" },
+        { id: "medium", label: "Medium" },
+        { id: "high", label: "High" },
+        { id: "max", label: "Max" },
+      ],
+      currentValue,
+    }) as const;
+  assert.deepInclude(describeEffort([effort("medium")], undefined, false, "bars"), {
+    word: null,
+    glyph: { count: 3, filled: 2 },
+  });
+  assert.deepInclude(describeEffort([effort("max")], undefined, false, "bars"), {
+    word: "Max",
+    glyph: null,
+  });
+  assert.deepInclude(describeEffort([effort("medium")]), { word: "Medium", glyph: null });
+});
+
+it("a thread locked to its provider lists its driver's models, other instances disabled", () => {
+  const provider = (id: string, driver: string) => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver,
+    displayName: id,
+    supportedRuntimeModes: [],
+    showInteractionModeToggle: true,
+    models: [],
+    skills: [],
+    slashCommands: [],
+  });
+  const catalog: ComposerCatalog = {
+    providers: [
+      provider("codex", "codex"),
+      provider("codex-work", "codex"),
+      provider("claude", "claudeAgent"),
+    ],
+    freshContextSupported: false,
+    multipleModelsSupported: false,
+    environmentId: EnvironmentId.make("env-1"),
+    serverVersion: null,
+    fileAttachmentMaxBytes: null,
+  };
+  const row = (id: string) => ({
+    provider: ProviderInstanceId.make(id),
+    providerLabel: id,
+    model: "m",
+    modelLabel: "M",
+  });
+  const locked = ProviderInstanceId.make("codex");
+  const listed = withProviderLock(
+    [row("codex"), row("codex-work"), row("claude")],
+    catalog,
+    locked,
+  );
+  assert.deepStrictEqual(
+    listed.map((entry) => entry.provider),
+    ["codex", "codex-work"],
+  );
+  assert.deepStrictEqual(
+    listed.map((entry) => lockedOut(entry, locked)),
+    [false, true],
+  );
 });

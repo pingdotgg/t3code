@@ -1,18 +1,43 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import { ChevronLeft, ChevronRight, X } from "lucide";
+import { ChevronLeft, ChevronRight, Pencil, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import type { ZoomableImageEvent } from "../lib/markdown/zoomableImage.ts";
-import { Root as DialogRoot, events as dialogEvents } from "./Dialog.ts";
+import { Button } from "./Button.ts";
+import { Root as DialogRoot } from "./Dialog.ts";
+import {
+  AnnotationOverlay,
+  type DrawEvent,
+  DoneButtonRef,
+  flattenAnnotatedImage,
+  LabelInputRef,
+  measureLabelText,
+} from "./ImageAnnotationOverlay.ts";
+import {
+  AnnotationTool,
+  DrawnLine,
+  erasedIndex,
+  ImageSize,
+  LABEL_SCREEN_SIZE,
+  LabelDraft,
+  labelOutline,
+  Mark,
+  placeLabel,
+  Point,
+  PRIMARY_COLOR,
+  TextLabel,
+  TOOL_SHORTCUTS,
+} from "./imageAnnotation.ts";
 import { LucideIcon, type LucideIconNode } from "./Lucide.ts";
 
 // apps/web ExpandedImageDialog + ZoomableImage: the media markdown previews, full screen.
@@ -24,6 +49,11 @@ export const LightboxItem = Schema.Struct({
   kind: Schema.Literals(["image", "video"]),
   /** A web image, which fails as "could not be loaded" rather than as a missing file. */
   remote: Schema.Boolean,
+  /**
+   * apps/web's `edit`: the image can be drawn on. Saving publishes the new file on
+   * `ImageLightbox.edited` under `key`, for the gallery's owner to store.
+   */
+  edit: Schema.optionalKey(Schema.Struct({ key: Schema.String, mimeType: Schema.String })),
 });
 export type LightboxItem = typeof LightboxItem.Type;
 
@@ -32,6 +62,13 @@ export const LightboxGallery = Schema.Struct({
   index: Schema.Number,
 });
 export type LightboxGallery = typeof LightboxGallery.Type;
+
+/** An image drawn on in the lightbox, flattened into a new file. */
+export interface EditedLightboxImage {
+  /** The item's `edit.key`. */
+  readonly key: string;
+  readonly file: File;
+}
 
 /**
  * Opens galleries from markdown drawn outside any component's update, such as a mount's image
@@ -42,17 +79,26 @@ export class ImageLightbox extends Context.Service<
   {
     readonly show: (gallery: LightboxGallery) => Effect.Effect<void>;
     readonly galleries: Stream.Stream<LightboxGallery>;
+    /** Publishes a saved drawing to whoever owns the image. */
+    readonly saveEdit: (edited: EditedLightboxImage) => Effect.Effect<void>;
+    /** Every saved drawing; subscribe and keep the keys you gave your items. */
+    readonly edited: Stream.Stream<EditedLightboxImage>;
   }
 >()("@t3tools/web-effect/ui/ImageLightbox") {
   static readonly layer = Layer.effect(
     this,
     Effect.gen(function* () {
       const galleries = yield* Queue.unbounded<LightboxGallery>();
+      const edits = yield* PubSub.unbounded<EditedLightboxImage>();
       return ImageLightbox.of({
         show: Effect.fn("ImageLightbox.show")(function* (gallery: LightboxGallery) {
           if (gallery.items.length > 0) yield* Queue.offer(galleries, gallery);
         }),
         galleries: Stream.fromQueue(galleries),
+        saveEdit: Effect.fn("ImageLightbox.saveEdit")(function* (edited: EditedLightboxImage) {
+          yield* PubSub.publish(edits, edited);
+        }),
+        edited: Stream.fromPubSub(edits),
       });
     }),
   );
@@ -99,12 +145,51 @@ const ZoomableImage = Mount.makeStream(
 
 export const ImageLightboxMessage = UiSchema.TaggedEnum({
   ReceivedGallery: { gallery: LightboxGallery },
-  RequestedCloseLightbox: {},
+  /** `escape` when it was the Escape key, which a drawing takes first. */
+  RequestedCloseLightbox: { escape: Schema.Boolean, closeButton: Schema.Boolean },
   PressedPreviousMedia: {},
   PressedNextMedia: {},
   FailedMedia: { index: Schema.Number },
+  PressedDrawOnImage: {},
+  MeasuredDrawing: { size: ImageSize },
+  StartedStroke: {},
+  DrewLine: { line: DrawnLine },
+  EndedStroke: {},
+  PressedEraser: { point: Point, arrowId: Schema.NullOr(Schema.Number) },
+  PressedTextAt: { point: Point, scale: Schema.Number, color: Schema.String },
+  ChangedLabel: { input: Schema.String },
+  PlacedLabel: { input: Schema.String, mark: Schema.NullOr(TextLabel) },
+  SubmittedLabel: {},
+  PickedTool: { tool: AnnotationTool },
+  PickedColor: { color: Schema.String },
+  PressedUndo: {},
+  PressedDone: {},
+  SavedDrawing: {
+    index: Schema.Number,
+    src: Schema.String,
+    name: Schema.String,
+    mimeType: Schema.String,
+  },
+  FailedDrawing: {},
 });
+type ImageLightboxMessage = typeof ImageLightboxMessage.Type;
 const Msg = ImageLightboxMessage;
+
+/** apps/web ImageAnnotationOverlay's state, while an image is drawn on. */
+const Drawing = Schema.Struct({
+  tool: AnnotationTool,
+  color: Schema.String,
+  marks: Schema.Array(Mark),
+  history: Schema.Array(Schema.Array(Mark)),
+  label: Schema.NullOr(LabelDraft),
+  size: Schema.NullOr(ImageSize),
+  /** A stroke is under the pointer. */
+  stroking: Schema.Boolean,
+  saving: Schema.Boolean,
+  failed: Schema.Boolean,
+  nextId: Schema.Number,
+});
+type Drawing = typeof Drawing.Type;
 
 const Model = Schema.Struct({
   open: Schema.Boolean,
@@ -112,27 +197,172 @@ const Model = Schema.Struct({
   gallery: LightboxGallery,
   /** Indexes of the gallery's media that failed to load. */
   failed: Schema.Array(Schema.Number),
+  drawing: Schema.NullOr(Drawing),
+  /** Saved drawings by gallery index, shown here without reopening the preview, as apps/web. */
+  edited: Schema.Record(
+    Schema.String,
+    Schema.Struct({ src: Schema.String, name: Schema.String, mimeType: Schema.String }),
+  ),
 });
 type Model = typeof Model.Type;
 
-const navigated = (model: Model, direction: -1 | 1): Model => {
-  const count = model.gallery.items.length;
-  return count <= 1
-    ? model
+const NEW_DRAWING: Drawing = {
+  tool: "draw",
+  color: PRIMARY_COLOR,
+  marks: [],
+  history: [],
+  label: null,
+  size: null,
+  stroking: false,
+  saving: false,
+  failed: false,
+  nextId: 0,
+};
+
+/** Unsaved work a press elsewhere must not throw away. */
+const drawingDirty = (drawing: Drawing) =>
+  drawing.marks.length > 0 || drawing.stroking || drawing.label?.mark != null;
+
+/** The shown item, with any drawing saved over it. */
+const shownItem = (model: Model): LightboxItem | undefined => {
+  const item = model.gallery.items[model.gallery.index];
+  const edited = model.edited[String(model.gallery.index)];
+  return item === undefined || edited === undefined
+    ? item
     : {
-        ...model,
-        gallery: { ...model.gallery, index: (model.gallery.index + direction + count) % count },
+        ...item,
+        src: edited.src,
+        name: edited.name,
+        ...(item.edit ? { edit: { ...item.edit, mimeType: edited.mimeType } } : {}),
       };
 };
 
-const relayed = [
-  Subscription.make(
-    "lightbox",
-    Stream.unwrap(ImageLightbox.useSync((service) => service.galleries)).pipe(
-      Stream.map((gallery) => Msg.ReceivedGallery({ gallery })),
+/** apps/web finishLabel: a typed label becomes a mark. */
+const finishLabel = (drawing: Drawing): Drawing => {
+  const mark = drawing.label?.mark;
+  if (drawing.label === null) return drawing;
+  if (mark == null) return { ...drawing, label: null };
+  return {
+    ...drawing,
+    label: null,
+    marks: [...drawing.marks, mark],
+    history: [...drawing.history, drawing.marks],
+    nextId: drawing.nextId + 1,
+  };
+};
+
+const commitMarks = (drawing: Drawing, marks: ReadonlyArray<Mark>): Drawing => ({
+  ...drawing,
+  marks,
+  history: [...drawing.history, drawing.marks],
+});
+
+const PlaceLabel = Command.make(
+  "ui/ImageLightboxPlaceLabel",
+  { args: { draft: LabelDraft, input: Schema.String, size: ImageSize, id: Schema.Number } },
+  ({ draft, input, size, id }) =>
+    Effect.sync(() =>
+      Msg.PlacedLabel({ input, mark: placeLabel(draft, input, size, id, measureLabelText) }),
     ),
+);
+
+export class SaveDrawing extends Command.Service<SaveDrawing>()("ui/ImageLightboxSaveDrawing", {
+  args: {
+    index: Schema.Number,
+    key: Schema.String,
+    src: Schema.String,
+    name: Schema.String,
+    mimeType: Schema.String,
+    marks: Schema.Array(Mark),
+    size: ImageSize,
+  },
+  success: ImageLightboxMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const lightbox = yield* ImageLightbox;
+      return ({ index, key, src, name, mimeType, marks, size }) =>
+        Effect.tryPromise({
+          try: () => flattenAnnotatedImage({ src, name, mimeType }, marks, size),
+          catch: () => null,
+        }).pipe(
+          Effect.orElseSucceed(() => null),
+          Effect.flatMap((file): Effect.Effect<ImageLightboxMessage> =>
+            file === null
+              ? Effect.succeed(Msg.FailedDrawing())
+              : lightbox.saveEdit({ key, file }).pipe(
+                  Effect.as(
+                    Msg.SavedDrawing({
+                      index,
+                      src: URL.createObjectURL(file),
+                      name: file.name,
+                      mimeType: file.type,
+                    }),
+                  ),
+                ),
+          ),
+        );
+    }),
+  );
+}
+
+const RevokeEditedUrls = Command.make(
+  "ui/ImageLightboxRevokeEditedUrls",
+  { args: { urls: Schema.Array(Schema.String) } },
+  ({ urls }) =>
+    Effect.sync(() => {
+      for (const url of urls) URL.revokeObjectURL(url);
+      return Component.noop;
+    }),
+);
+
+const DrawButtonRef = Html.ref("ImageLightboxDrawButton", "button");
+const silent = () => Component.noop;
+
+/** apps/web navigateImage: a drawing with marks holds the image; a clean one is left. */
+const navigated = (model: Model, direction: -1 | 1): Model => {
+  const count = model.gallery.items.length;
+  if (count <= 1 || (model.drawing !== null && drawingDirty(model.drawing))) return model;
+  return {
+    ...model,
+    drawing: null,
+    gallery: { ...model.gallery, index: (model.gallery.index + direction + count) % count },
+  };
+};
+
+const relayed = Subscription.make(
+  "lightbox",
+  Stream.unwrap(ImageLightbox.useSync((service) => service.galleries)).pipe(
+    Stream.map((gallery) => Msg.ReceivedGallery({ gallery })),
   ),
-];
+);
+
+// apps/web's drawing keys: a tool's letter, and Command/Ctrl+Z to undo.
+const drawingKeys = HtmlSubscription.shortcuts([
+  ...Object.entries(TOOL_SHORTCUTS).map(([key, tool]) => ({
+    key,
+    message: Msg.PickedTool({ tool }),
+    whileModal: true,
+  })),
+  { key: "z", mod: true, message: Msg.PressedUndo(), whileModal: true },
+]);
+
+const drawEventMessage = (event: DrawEvent) => {
+  switch (event._tag) {
+    case "Measured":
+      return Msg.MeasuredDrawing({ size: event.size });
+    case "Started":
+      return Msg.StartedStroke();
+    case "Drew":
+      return Msg.DrewLine({ line: event.line });
+    case "Ended":
+      return Msg.EndedStroke();
+    case "Erased":
+      return Msg.PressedEraser({ point: event.point, arrowId: event.arrowId });
+    case "PressedText":
+      return Msg.PressedTextAt({ point: event.point, scale: event.scale, color: event.color });
+  }
+};
 
 const BUTTON =
   "fixed z-20 inline-flex size-9 items-center justify-center rounded-full bg-black/60 text-white outline-none hover:bg-black/80 focus-visible:ring-2 focus-visible:ring-white";
@@ -147,152 +377,397 @@ export const ImageLightboxRelay = Html.component({
   message: ImageLightboxMessage,
   reads: { i18n: I18n },
   restore: false,
-}).make({
-  init: () => ({ open: false, gallery: { items: [], index: 0 }, failed: [] }),
-  update: {
-    ReceivedGallery: ($, { gallery }) =>
-      $.set({
-        open: true,
-        gallery: {
-          items: gallery.items,
-          index: Math.min(Math.max(0, gallery.index), gallery.items.length - 1),
-        },
-        failed: [],
-      }),
-    RequestedCloseLightbox: ($) => $.evolve({ open: false }),
-    PressedPreviousMedia: ($) => navigated($.model, -1),
-    PressedNextMedia: ($) => navigated($.model, 1),
-    FailedMedia: ($, { index }) =>
-      $.model.failed.includes(index)
-        ? $.model
-        : $.evolve({ failed: (failed) => [...failed, index] }),
-  },
-  subscriptions: () => relayed,
-  view: (h, model) => {
-    const locale = h.reads.i18n.locale;
-    const m = messagesFor(locale);
-    const { items, index } = model.gallery;
-    const item = items[index];
-    const gallery = items.length > 1;
-    const failed = item === undefined || item.src === null || model.failed.includes(index);
-    const zoomable = !failed && item.kind === "image";
-    const video = item?.kind === "video";
-    const closeLabel = video ? m(msg("Close video preview")) : m(msg("Close image preview"));
-    const media =
-      item === undefined || item.src === null || failed
-        ? h.div
-            .attr("role", "alert")
-            .class(
-              "flex h-48 w-[min(92vw,32rem)] flex-col items-center justify-center gap-3 rounded-lg border border-border/70 bg-black p-6 text-center text-sm text-white shadow-2xl",
-            )
-            .children(
-              h.p.children(
-                item?.remote === true
-                  ? m(msg("This image could not be loaded."))
-                  : m(msg("Image unavailable. The file may have been moved or deleted.")),
+})
+  .make({
+    init: () => ({
+      open: false,
+      gallery: { items: [], index: 0 },
+      failed: [],
+      drawing: null,
+      edited: {},
+    }),
+    update: {
+      ReceivedGallery: ($, { gallery }) => {
+        const urls = Object.values($.model.edited).map((edited) => edited.src);
+        const next = $.set({
+          open: true,
+          gallery: {
+            items: gallery.items,
+            index: Math.min(Math.max(0, gallery.index), gallery.items.length - 1),
+          },
+          failed: [],
+          drawing: null,
+          edited: {},
+        });
+        return urls.length === 0 ? next : next.run(RevokeEditedUrls.make({ urls }));
+      },
+      // apps/web: while drawing, Escape cancels the label or the drawing, the close button cancels
+      // the drawing, and nothing else closes the preview.
+      RequestedCloseLightbox: ($, { escape, closeButton }) => {
+        const drawing = $.model.drawing;
+        if (drawing === null) return $.evolve({ open: false });
+        if (escape && drawing.label !== null) {
+          return $.evolve({ drawing: { ...drawing, label: null } }).run(
+            HtmlCommand.focus(DoneButtonRef, silent),
+          );
+        }
+        return (escape || closeButton) && !drawing.saving
+          ? $.evolve({ drawing: null }).run(HtmlCommand.focus(DrawButtonRef, silent))
+          : $.model;
+      },
+      PressedPreviousMedia: ($) => navigated($.model, -1),
+      PressedNextMedia: ($) => navigated($.model, 1),
+      FailedMedia: ($, { index }) =>
+        $.model.failed.includes(index)
+          ? $.model
+          : $.evolve({ failed: (failed) => [...failed, index] }),
+      PressedDrawOnImage: ($) => {
+        const drawing = $.model.drawing;
+        if (drawing === null) {
+          return $.evolve({ drawing: NEW_DRAWING }).run(HtmlCommand.focus(DoneButtonRef, silent));
+        }
+        return drawing.saving ? $.model : $.evolve({ drawing: null });
+      },
+      MeasuredDrawing: ($, { size }) =>
+        $.model.drawing === null ? $.model : $.evolve({ drawing: { ...$.model.drawing, size } }),
+      StartedStroke: ($) =>
+        $.model.drawing === null
+          ? $.model
+          : $.evolve({ drawing: { ...$.model.drawing, stroking: true } }).run(
+              HtmlCommand.focus(DoneButtonRef, silent),
+            ),
+      EndedStroke: ($) =>
+        $.model.drawing === null
+          ? $.model
+          : $.evolve({ drawing: { ...$.model.drawing, stroking: false } }),
+      DrewLine: ($, { line }) => {
+        const drawing = $.model.drawing;
+        if (drawing === null) return $.model;
+        const id = drawing.nextId + 1;
+        return $.evolve({
+          drawing: {
+            ...commitMarks(drawing, [...drawing.marks, { ...line, id }]),
+            stroking: false,
+            nextId: id,
+          },
+        });
+      },
+      PressedEraser: ($, { point, arrowId }) => {
+        const drawing = $.model.drawing;
+        if (drawing === null || drawing.saving) return $.model;
+        const index = erasedIndex(drawing.marks, point, arrowId);
+        const step = $.run(HtmlCommand.focus(DoneButtonRef, silent));
+        return index < 0
+          ? step
+          : step.evolve({
+              drawing: commitMarks(
+                drawing,
+                drawing.marks.filter((_, candidate) => candidate !== index),
               ),
-            )
-        : video
-          ? h.video
-              .attr("src", item.src)
-              .attr("controls", "")
-              .attr("autoplay", "")
-              .attr("preload", "metadata")
-              .attr("aria-label", item.name)
-              .class("max-h-[86vh] max-w-[92vw] rounded-lg border border-border/70 shadow-2xl")
-              .on("error", () => Msg.FailedMedia({ index }))
-              // Arrow keys seek the video rather than turn the gallery.
-              .on("keydown", () => undefined)
-          : h.div.class("min-w-0").onMount(
-              ZoomableImage({
-                src: item.src,
-                name: item.name,
-                navigable: gallery,
-                locale: locale ?? null,
-              }).pipe(
-                Mount.map((event) =>
-                  event._tag === "failed"
-                    ? Msg.FailedMedia({ index })
-                    : event.direction === -1
-                      ? Msg.PressedPreviousMedia()
-                      : Msg.PressedNextMedia(),
-                ),
-              ),
-            );
-    return DialogRoot(h, {
-      props: { open: model.open },
-      onEmit: dialogEvents(h, { onClose: () => Msg.RequestedCloseLightbox() }),
-      view: (dialog) =>
-        h.div.class("contents").children(
-          dialog.portal(h.div)?.children(
-            dialog.backdrop(h.div.class("fixed inset-0 bg-black/80")),
-            dialog
-              .viewport(h.div.class("fixed inset-0 flex items-center justify-center text-white"))
+            });
+      },
+      PressedTextAt: ($, { point, scale, color }) => {
+        const drawing = $.model.drawing;
+        if (drawing === null || drawing.saving) return $.model;
+        return $.evolve({
+          drawing: {
+            ...finishLabel(drawing),
+            label: {
+              anchor: point,
+              color,
+              outline: labelOutline(drawing.color),
+              size: LABEL_SCREEN_SIZE * scale,
+              input: "",
+              mark: null,
+            },
+          },
+        }).run(HtmlCommand.focus(LabelInputRef, silent));
+      },
+      ChangedLabel: ($, { input }) => {
+        const drawing = $.model.drawing;
+        const label = drawing?.label ?? null;
+        if (drawing == null || label === null || drawing.size === null) return $.model;
+        return $.evolve({ drawing: { ...drawing, label: { ...label, input } } }).run(
+          PlaceLabel.make({ draft: label, input, size: drawing.size, id: drawing.nextId + 1 }),
+        );
+      },
+      PlacedLabel: ($, { input, mark }) => {
+        const drawing = $.model.drawing;
+        const label = drawing?.label ?? null;
+        return drawing == null || label === null || label.input !== input
+          ? $.model
+          : $.evolve({ drawing: { ...drawing, label: { ...label, mark } } });
+      },
+      SubmittedLabel: ($) =>
+        $.model.drawing === null
+          ? $.model
+          : $.evolve({ drawing: finishLabel($.model.drawing) }).run(
+              HtmlCommand.focus(DoneButtonRef, silent),
+            ),
+      PickedTool: ($, { tool }) =>
+        $.model.drawing === null
+          ? $.model
+          : $.evolve({ drawing: { ...finishLabel($.model.drawing), tool } }),
+      PickedColor: ($, { color }) => {
+        const drawing = $.model.drawing;
+        return drawing === null
+          ? $.model
+          : $.evolve({
+              drawing: {
+                ...drawing,
+                color,
+                tool: drawing.tool === "erase" ? "draw" : drawing.tool,
+              },
+            });
+      },
+      PressedUndo: ($) => {
+        const drawing = $.model.drawing;
+        if (drawing === null) return $.model;
+        if (drawing.label !== null) return $.evolve({ drawing: { ...drawing, label: null } });
+        const previous = drawing.history.at(-1);
+        return previous === undefined || drawing.saving
+          ? $.model
+          : $.evolve({
+              drawing: { ...drawing, marks: previous, history: drawing.history.slice(0, -1) },
+            });
+      },
+      PressedDone: ($) => {
+        const current = $.model.drawing;
+        const item = shownItem($.model);
+        if (current === null || current.saving || current.stroking) return $.model;
+        const drawing = finishLabel(current);
+        if (drawing.marks.length === 0) {
+          return $.evolve({ drawing: null }).run(HtmlCommand.focus(DrawButtonRef, silent));
+        }
+        if (item?.edit === undefined || item.src === null || drawing.size === null) {
+          return $.evolve({ drawing });
+        }
+        return $.evolve({ drawing: { ...drawing, saving: true, failed: false } }).run(
+          SaveDrawing.make({
+            index: $.model.gallery.index,
+            key: item.edit.key,
+            src: item.src,
+            name: item.name,
+            mimeType: item.edit.mimeType,
+            marks: drawing.marks,
+            size: drawing.size,
+          }),
+        );
+      },
+      SavedDrawing: ($, { index, src, name, mimeType }) =>
+        $.evolve({
+          drawing: null,
+          edited: (edited) => ({ ...edited, [String(index)]: { src, name, mimeType } }),
+        }).run(HtmlCommand.focus(DrawButtonRef, silent)),
+      FailedDrawing: ($) =>
+        $.model.drawing === null
+          ? $.model
+          : $.evolve({ drawing: { ...$.model.drawing, saving: false, failed: true } }),
+    },
+    subscriptions: ({ model }) => [relayed, model.drawing !== null && drawingKeys],
+    view: (h, model) => {
+      const locale = h.reads.i18n.locale;
+      const m = messagesFor(locale);
+      const { items, index } = model.gallery;
+      const item = shownItem(model);
+      const drawing = model.drawing;
+      const gallery = items.length > 1;
+      const failed = item === undefined || item.src === null || model.failed.includes(index);
+      const zoomable = !failed && item.kind === "image";
+      const video = item?.kind === "video";
+      const closeLabel =
+        drawing !== null
+          ? m(msg("Cancel drawing"))
+          : video
+            ? m(msg("Close video preview"))
+            : m(msg("Close image preview"));
+      const dirty = drawing !== null && drawingDirty(drawing);
+      const drawLabel = m(msg("Draw on image"));
+      const media =
+        item === undefined || item.src === null || failed
+          ? h.div
+              .attr("role", "alert")
+              .class(
+                "flex h-48 w-[min(92vw,32rem)] flex-col items-center justify-center gap-3 rounded-lg border border-border/70 bg-black p-6 text-center text-sm text-white shadow-2xl",
+              )
               .children(
-                dialog
-                  .popup(
-                    h.div.class(
-                      "relative isolate z-10 flex max-h-full max-w-[92vw] flex-col items-center outline-none",
-                    ),
-                  )
-                  // A shown image handles its own arrows, as panning comes first.
-                  .on(
-                    "keydown",
-                    ({ key }) =>
-                      !gallery || zoomable
-                        ? undefined
-                        : key === "ArrowLeft"
-                          ? Msg.PressedPreviousMedia()
-                          : key === "ArrowRight"
-                            ? Msg.PressedNextMedia()
-                            : undefined,
-                    { preventDefault: true },
-                  )
+                h.p.children(
+                  item?.remote === true
+                    ? m(msg("This image could not be loaded."))
+                    : m(msg("Image unavailable. The file may have been moved or deleted.")),
+                ),
+              )
+          : video
+            ? h.video
+                .attr("src", item.src)
+                .attr("controls", "")
+                .attr("autoplay", "")
+                .attr("preload", "metadata")
+                .attr("aria-label", item.name)
+                .class("max-h-[86vh] max-w-[92vw] rounded-lg border border-border/70 shadow-2xl")
+                .on("error", () => Msg.FailedMedia({ index }))
+                // Arrow keys seek the video rather than turn the gallery.
+                .on("keydown", () => undefined)
+            : drawing !== null
+              ? h.div
+                  .key("drawing")
+                  .class("relative min-w-0")
                   .children(
-                    dialog
-                      .title(h.h2)
-                      .class("sr-only")
-                      .children(
-                        video ? m(msg("Expanded video preview")) : m(msg("Expanded image preview")),
+                    h.img
+                      .attr("src", item.src)
+                      .attr("alt", item.name)
+                      .attr("draggable", "false")
+                      .class(
+                        "block max-h-[min(86vh,calc(100vh-160px))] max-w-[92vw] select-none rounded-lg bg-background shadow-2xl ring-1 ring-border/70 sm:max-w-[calc(92vw-96px)]",
                       ),
-                    dialog
-                      .initialFocus(dialog.close(h.button))
-                      .attr("aria-label", closeLabel)
-                      .attr("title", closeLabel)
-                      .class(BUTTON, "end-4 top-4")
-                      .children(icon(h, X)),
-                    h.div.key(`${index}:${item?.src ?? ""}:${failed}`).children(media),
-                    h.span
-                      .attr("aria-live", "polite")
-                      .attr("aria-atomic", "true")
-                      .class("mt-2 block max-w-[92vw] truncate text-center text-xs text-white/80")
-                      .children(
-                        item === undefined
-                          ? ""
-                          : gallery
-                            ? `${item.name} (${index + 1}/${items.length})`
-                            : item.name,
-                      ),
-                    gallery &&
-                      h.button
-                        .attr("type", "button")
-                        .attr("aria-label", m(msg("Previous media")))
-                        .attr("title", m(msg("Previous media")))
-                        .class(BUTTON, "start-4 top-1/2 -translate-y-1/2")
-                        .on("click", Msg.PressedPreviousMedia())
-                        .children(icon(h, ChevronLeft)),
-                    gallery &&
-                      h.button
-                        .attr("type", "button")
-                        .attr("aria-label", m(msg("Next media")))
-                        .attr("title", m(msg("Next media")))
-                        .class(BUTTON, "end-4 top-1/2 -translate-y-1/2")
-                        .on("click", Msg.PressedNextMedia())
-                        .children(icon(h, ChevronRight)),
+                    ...AnnotationOverlay(h, {
+                      src: item.src,
+                      name: item.name,
+                      m,
+                      state: {
+                        tool: drawing.tool,
+                        color: drawing.color,
+                        marks: drawing.marks,
+                        canUndo: drawing.history.length > 0,
+                        label: drawing.label,
+                        size: drawing.size,
+                        saving: drawing.saving,
+                        failed: drawing.failed,
+                      },
+                      on: {
+                        drew: drawEventMessage,
+                        pickedTool: (tool) => Msg.PickedTool({ tool }),
+                        pickedColor: (color) => Msg.PickedColor({ color }),
+                        changedLabel: (input) => Msg.ChangedLabel({ input }),
+                        submittedLabel: () => Msg.SubmittedLabel(),
+                        pressedUndo: () => Msg.PressedUndo(),
+                        pressedDone: () => Msg.PressedDone(),
+                      },
+                    }),
+                  )
+              : h.div.class("min-w-0").onMount(
+                  ZoomableImage({
+                    src: item.src,
+                    name: item.name,
+                    navigable: gallery,
+                    locale: locale ?? null,
+                  }).pipe(
+                    Mount.map((event) =>
+                      event._tag === "failed"
+                        ? Msg.FailedMedia({ index })
+                        : event.direction === -1
+                          ? Msg.PressedPreviousMedia()
+                          : Msg.PressedNextMedia(),
+                    ),
                   ),
-              ),
+                );
+      return DialogRoot(h, {
+        props: { open: model.open },
+        onEmit: (event) =>
+          event._tag === "RequestedClose"
+            ? Msg.RequestedCloseLightbox({
+                escape: event.reason === "escape-key",
+                closeButton: event.reason === "close-press",
+              })
+            : undefined,
+        view: (dialog) =>
+          h.div.class("contents").children(
+            dialog.portal(h.div)?.children(
+              dialog.backdrop(h.div.class("fixed inset-0 bg-black/80")),
+              dialog
+                .viewport(h.div.class("fixed inset-0 flex items-center justify-center text-white"))
+                .children(
+                  dialog
+                    .popup(
+                      h.div.class(
+                        "relative isolate z-10 flex max-h-full max-w-[92vw] flex-col items-center outline-none",
+                      ),
+                    )
+                    // A shown image handles its own arrows, as panning comes first.
+                    .on(
+                      "keydown",
+                      ({ key }) =>
+                        !gallery || zoomable
+                          ? undefined
+                          : key === "ArrowLeft"
+                            ? Msg.PressedPreviousMedia()
+                            : key === "ArrowRight"
+                              ? Msg.PressedNextMedia()
+                              : undefined,
+                      { preventDefault: true },
+                    )
+                    .children(
+                      dialog
+                        .title(h.h2)
+                        .class("sr-only")
+                        .children(
+                          video
+                            ? m(msg("Expanded video preview"))
+                            : m(msg("Expanded image preview")),
+                        ),
+                      dialog
+                        .initialFocus(dialog.close(h.button))
+                        .attr("aria-label", closeLabel)
+                        .attr("title", closeLabel)
+                        .class(BUTTON, "end-4 top-4")
+                        .children(icon(h, X)),
+                      h.div.key(`${index}:${item?.src ?? ""}:${failed}`).children(media),
+                      h.div
+                        .class(
+                          "mt-2 flex max-w-[92vw] items-center justify-center gap-1.5 text-xs text-white/80 max-sm:px-10",
+                        )
+                        .children(
+                          h.span
+                            .attr("aria-live", "polite")
+                            .attr("aria-atomic", "true")
+                            .class("truncate")
+                            .children(
+                              item === undefined
+                                ? ""
+                                : gallery
+                                  ? `${item.name} (${index + 1}/${items.length})`
+                                  : item.name,
+                            ),
+                          item?.edit !== undefined &&
+                            !video &&
+                            !failed &&
+                            Button(h, {
+                              size: "icon-micro",
+                              variant: drawing !== null ? "default" : "overlay",
+                              disabled: drawing?.saving === true,
+                              onPress: Msg.PressedDrawOnImage(),
+                            })
+                              .ref(DrawButtonRef)
+                              .attr("aria-label", drawLabel)
+                              .attr("aria-pressed", drawing !== null ? "true" : "false")
+                              .attr("title", drawLabel)
+                              .children(
+                                LucideIcon(h, Pencil, { size: 12 }).attr("class", "size-3"),
+                              ),
+                        ),
+                      gallery &&
+                        h.button
+                          .attr("type", "button")
+                          .attr("aria-label", m(msg("Previous media")))
+                          .attr("title", m(msg("Previous media")))
+                          .attr("disabled", dirty ? "" : undefined)
+                          .class(BUTTON, "start-4 top-1/2 -translate-y-1/2")
+                          .on("click", Msg.PressedPreviousMedia())
+                          .children(icon(h, ChevronLeft)),
+                      gallery &&
+                        h.button
+                          .attr("type", "button")
+                          .attr("aria-label", m(msg("Next media")))
+                          .attr("title", m(msg("Next media")))
+                          .attr("disabled", dirty ? "" : undefined)
+                          .class(BUTTON, "end-4 top-1/2 -translate-y-1/2")
+                          .on("click", Msg.PressedNextMedia())
+                          .children(icon(h, ChevronRight)),
+                    ),
+                ),
+            ),
           ),
-        ),
-    });
-  },
-});
+      });
+    },
+  })
+  .pipe(Component.provide(SaveDrawing.layer));

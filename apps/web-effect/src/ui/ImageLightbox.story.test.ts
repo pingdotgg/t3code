@@ -1,0 +1,92 @@
+import { HtmlCommand } from "effect/ui/html";
+import { Story } from "effect/ui/testing";
+import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { ImageLightboxMessage as Msg, ImageLightboxRelay, SaveDrawing } from "./ImageLightbox.ts";
+
+const gallery = {
+  items: [
+    {
+      src: "blob:shot",
+      name: "shot.png",
+      kind: "image" as const,
+      remote: false,
+      edit: { key: "draft-image-1", mimeType: "image/png" },
+    },
+    { src: "blob:other", name: "other.png", kind: "image" as const, remote: false },
+  ],
+  index: 0,
+};
+const line = { kind: "arrow" as const, color: "#ef4444", width: 4, path: "M 0 0 L 9 9" };
+
+type Steps = Effect.Success<ReturnType<typeof drawing>>;
+// Focus moves are not what these cover.
+const settle = (s: Steps) => {
+  while (s.pending.some((pending) => pending.command.name === HtmlCommand.Focus.name)) {
+    s.resolve(HtmlCommand.Focus, { found: true });
+  }
+};
+
+const drawing = () =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(ImageLightboxRelay, {});
+    s.send(Msg.ReceivedGallery({ gallery })).send(Msg.PressedDrawOnImage());
+    settle(s);
+    s.send(Msg.MeasuredDrawing({ size: { width: 100, height: 50 } }));
+    return s;
+  });
+
+describe("ImageLightbox drawing", () => {
+  it.effect("saves the marks as the image's new file and shows it in place", () =>
+    Effect.gen(function* () {
+      const s = yield* drawing();
+      s.send(Msg.DrewLine({ line }));
+      s.send(Msg.PressedDone());
+      settle(s);
+      const save = s.pending.find(
+        (pending) => pending.command.name === "ui/ImageLightboxSaveDrawing",
+      );
+      assert.deepInclude(save?.command.args, {
+        index: 0,
+        key: "draft-image-1",
+        src: "blob:shot",
+        mimeType: "image/png",
+      });
+      s.resolve(
+        SaveDrawing,
+        Msg.SavedDrawing({ index: 0, src: "blob:edited", name: "shot.png", mimeType: "image/png" }),
+      );
+      settle(s);
+      assert.isNull(s.model.drawing);
+      assert.deepStrictEqual(s.model.edited["0"], {
+        src: "blob:edited",
+        name: "shot.png",
+        mimeType: "image/png",
+      });
+    }),
+  );
+
+  it.effect("marks hold the image: the gallery doesn't turn, and Escape drops them", () =>
+    Effect.gen(function* () {
+      const s = yield* drawing();
+      s.send(Msg.DrewLine({ line })).send(Msg.PressedNextMedia());
+      assert.strictEqual(s.model.gallery.index, 0);
+      s.send(Msg.RequestedCloseLightbox({ escape: false, closeButton: false }));
+      assert.isTrue(s.model.open);
+      s.send(Msg.RequestedCloseLightbox({ escape: true, closeButton: false }));
+      settle(s);
+      assert.isNull(s.model.drawing);
+      assert.isTrue(s.model.open);
+    }),
+  );
+
+  it.effect("undo takes back the last mark", () =>
+    Effect.gen(function* () {
+      const s = yield* drawing();
+      s.send(Msg.DrewLine({ line })).send(Msg.DrewLine({ line })).send(Msg.PressedUndo());
+      assert.strictEqual(s.model.drawing?.marks.length, 1);
+      settle(s);
+    }),
+  );
+});

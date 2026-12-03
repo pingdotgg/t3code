@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -263,6 +263,25 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
     assert.strictEqual(record.text, "npm ERR! missing script: lint");
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
+
+it.effect("on a phone the resting composer is one row that opens on a press", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(width < 40rem)", true);
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(Locator.text("Ask anything...")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Expand composer" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Expand composer" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Submit message" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/threads/thread-1" },
+        Layer.merge(ComposerApiFixtures.makeMemory({}), TestMediaQueries.layer),
+      ),
+    ),
+  ),
+);
 
 it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
   const sent: Array<SendPromptInput> = [];
@@ -1071,6 +1090,8 @@ it.effect("thread notices from the parent show above the composer, as apps/web's
         currentBranch: "main",
         restoreDisabled: false,
         restoring: false,
+        // apps/web shows it once a draft revealed it; this one already did.
+        revealed: true,
       },
       runtimeModeDenial: {
         title: "Your organization does not allow Full access",

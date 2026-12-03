@@ -128,11 +128,53 @@ export function splitDescriptors(descriptors: ReadonlyArray<ProviderOptionDescri
  * apps/web's describeComposerEffort with the "label" effort display: the effort word, a bolt for
  * Fast, a workflow mark for Ultracode, and the full traits text for screen readers.
  */
+// Older servers offer Ultracode as a level. It changes the workflow, so it keeps its name.
+// Max and Ultra sit above the bar scale. Default leaves the level to the agent.
+const NAMED_LEVELS = new Set(["ultracode", "max", "default", "ultra"]);
+const OFF_LEVELS = new Set(["off", "none"]);
+// More bars than this no longer fit the glyph's height in whole pixels.
+const MAX_BARS = 7;
+
+/**
+ * apps/web's resolveEffortGlyph: a reasoning select as bars, one per ordinary level, filled up to
+ * the current one, with an off level as none filled. Max, Default, Ultra, prompt-injected and
+ * workflow levels keep their names.
+ */
+export function resolveEffortGlyph(descriptor: SelectDescriptor, current: string | null) {
+  const special = new Set([...(descriptor.promptInjectedValues ?? []), ...NAMED_LEVELS]);
+  const listed = descriptor.options.filter((option) => !special.has(option.id));
+  const last = listed.at(-1);
+  if (listed.length < 2 || listed.length > MAX_BARS || current === null || last === undefined) {
+    return null;
+  }
+  // ACP agents may list levels high to low; an off level last marks that order.
+  const levels = OFF_LEVELS.has(last.id) ? listed.toReversed() : listed;
+  const startsAtOff = OFF_LEVELS.has(levels[0]?.id ?? "");
+  const count = startsAtOff ? levels.length - 1 : levels.length;
+  if (special.has(current)) {
+    const label = descriptor.options.find((option) => option.id === current)?.label ?? current;
+    return { count, filled: count, special: label, label };
+  }
+  const index = levels.findIndex((option) => option.id === current);
+  const level = levels[index];
+  if (level === undefined) return null;
+  return { count, filled: startsAtOff ? index : index + 1, special: null, label: level.label };
+}
+
+/** apps/web's effortBarHeights: bars rising by one whole-pixel step from about half height. */
+export function effortBarHeights(count: number, maxBar: number): Array<number> {
+  // Rounding each bar separately mixes 1px and 2px steps, so round the step once.
+  const step = Math.max(1, Math.round(maxBar / 2 / Math.max(count - 1, 1)));
+  return Array.from({ length: count }, (_, index) => maxBar - (count - 1 - index) * step);
+}
+
 export function describeEffort(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   resolve: M = mFallback,
   /** The prompt asks for Ultrathink (shared isClaudeUltrathinkPrompt). */
   promptUltrathink = false,
+  /** The Appearance setting: level names, or bars for ordinary levels. */
+  effortDisplay: "label" | "bars" = "label",
 ) {
   if (descriptors.length === 0) return null;
   const reasoning = descriptors.find(isReasoningSelect);
@@ -148,22 +190,34 @@ export function describeEffort(
     ultrathinkPromptControlled: ultrathink,
   });
   const { effort } = splitDescriptors(descriptors);
-  const word = !effort
-    ? null
-    : ultrathink && effort === reasoning
-      ? "Ultrathink"
-      : effort.type === "boolean"
-        ? effort.currentValue === true
-          ? resolve(msg`${{ option: effort.label }} On`)
-          : resolve(msg`${{ option: effort.label }} Off`)
-        : (getProviderOptionCurrentLabel(effort) ??
-          (effort.id === "thinking" ? effort.label : null));
+  const glyph =
+    effort?.type === "select"
+      ? resolveEffortGlyph(
+          effort,
+          ultrathink && effort === reasoning ? "ultrathink" : getDescriptorStringValue(effort),
+        )
+      : null;
+  // Workflow levels such as Ultracode always show their name; the setting names every level.
+  const word = glyph
+    ? (glyph.special ?? (effortDisplay === "label" ? glyph.label : null))
+    : !effort
+      ? null
+      : ultrathink && effort === reasoning
+        ? "Ultrathink"
+        : effort.type === "boolean"
+          ? effort.currentValue === true
+            ? resolve(msg`${{ option: effort.label }} On`)
+            : resolve(msg`${{ option: effort.label }} Off`)
+          : (getProviderOptionCurrentLabel(effort) ??
+            (effort.id === "thinking" ? effort.label : null));
   // Agent options such as modes live in the picker; the trigger adds only the context window.
   const contextWindowDescriptor = descriptors.find(
     (descriptor) => descriptor.type === "select" && descriptor.id === "contextWindow",
   );
   return {
     word,
+    /** Bars drawn when no word names the level. */
+    glyph: word === null && glyph !== null ? { count: glyph.count, filled: glyph.filled } : null,
     contextWindow:
       contextWindowDescriptor === undefined
         ? null
@@ -344,3 +398,25 @@ export function withUnavailableSelection(
     unavailable: `${provider}::${slug}`,
   };
 }
+
+/**
+ * apps/web's lockedProvider: a started thread that can't switch providers lists only its driver's
+ * models. Another instance of that driver stays listed, disabled (`lockedOut`).
+ */
+export function withProviderLock(
+  options: ReadonlyArray<ProviderModelOption>,
+  catalog: ComposerCatalog | null,
+  lockedInstance: ProviderInstanceId | null | undefined,
+): ReadonlyArray<ProviderModelOption> {
+  if (lockedInstance == null) return options;
+  const driverOf = (instanceId: ProviderInstanceId) =>
+    findCatalogProvider(catalog, instanceId)?.driver ?? instanceId;
+  const driver = driverOf(lockedInstance);
+  return options.filter((option) => driverOf(option.provider) === driver);
+}
+
+/** The row can't be picked in a thread locked to `lockedInstance`. */
+export const lockedOut = (
+  row: Pick<ProviderModelOption, "provider">,
+  lockedInstance: ProviderInstanceId | null | undefined,
+) => lockedInstance != null && row.provider !== lockedInstance;

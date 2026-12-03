@@ -1,5 +1,14 @@
 import { Html } from "effect/ui/html";
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts";
+import { Mount } from "effect/ui";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  formatAssistantCitationHref,
+  parseAssistantCitationHref,
+} from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -10,6 +19,7 @@ import { Button, LucideIcon, Popover } from "../../ui/index.ts";
 import { COMPOSER_ICON_BUTTON } from "./ComposerControls.ts";
 import { VoicePill } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
+import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection.ts";
 import type { ComposerModel, VoiceState } from "./composerState.ts";
 import { ComposerMessage } from "./composerState.ts";
 
@@ -135,6 +145,98 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
 };
 
 /**
+ * apps/web's popupAnchor over the cited text: keeps the marker it is mounted on over the end of
+ * the quoted passage in the timeline, so the comment editor opens under the selection. Reports
+ * once the response is gone (its row unloaded, or it no longer holds the quote), as apps/web's
+ * observeAssistantCitationCommentSource, and the editor then goes back to the chip.
+ */
+export const TrackCitationSource = Mount.makeStream(
+  "t3/ComposerTrackCitationSource",
+  { args: { href: Schema.String } },
+  (node: HTMLElement, { href }) =>
+    Stream.callback<"Lost">((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const citation = parseAssistantCitationHref(href);
+          const source =
+            citation === null
+              ? undefined
+              : [
+                  ...node.ownerDocument.querySelectorAll<HTMLElement>(
+                    "[data-assistant-citation-source]",
+                  ),
+                ].find((element) => element.dataset.assistantCitationSource === citation.messageId);
+          let range =
+            citation === null || source === undefined
+              ? null
+              : resolveAssistantCitationRange(source, citation);
+          if (citation === null || source === undefined || range === null) {
+            Queue.offerUnsafe(queue, "Lost");
+            return () => {};
+          }
+          let lost = false;
+          const view = node.ownerDocument.defaultView;
+          const lose = () => {
+            if (lost) return;
+            lost = true;
+            Queue.offerUnsafe(queue, "Lost");
+          };
+          const place = () => {
+            if (lost || range === null) return;
+            const rects = range.getClientRects();
+            const rect = rects.item(rects.length - 1) ?? range.getBoundingClientRect();
+            // Code blocks and tables scroll sideways inside the message, so the quote can end in
+            // their hidden overflow; the anchor stays within the message's width.
+            const bounds = source.getBoundingClientRect();
+            const left = Math.min(Math.max(rect.left, bounds.left), bounds.right);
+            const right = Math.max(Math.min(rect.right, bounds.right), left);
+            // A transformed ancestor moves a fixed box, so measure where 0,0 lands first.
+            node.style.left = "0px";
+            node.style.top = "0px";
+            const origin = node.getBoundingClientRect();
+            node.style.left = `${left - origin.left}px`;
+            node.style.top = `${rect.top - origin.top}px`;
+            node.style.width = `${right - left}px`;
+            node.style.height = `${rect.height}px`;
+          };
+          const validate = (sourceChanged: boolean) => {
+            if (!source.isConnected) return lose();
+            if (
+              sourceChanged ||
+              range === null ||
+              range.collapsed ||
+              !source.contains(range.startContainer) ||
+              !source.contains(range.endContainer)
+            ) {
+              range = resolveAssistantCitationRange(source, citation);
+              if (range === null) return lose();
+            }
+            place();
+          };
+          const observer = new MutationObserver((records) =>
+            validate(records.some((record) => source.contains(record.target))),
+          );
+          observer.observe(node.ownerDocument.body, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+          });
+          const onMove = () => place();
+          node.ownerDocument.addEventListener("scroll", onMove, { capture: true, passive: true });
+          view?.addEventListener("resize", onMove);
+          place();
+          return () => {
+            observer.disconnect();
+            node.ownerDocument.removeEventListener("scroll", onMove, { capture: true });
+            view?.removeEventListener("resize", onMove);
+          };
+        }),
+        (cleanup) => Effect.sync(cleanup),
+      ),
+    ),
+);
+
+/**
  * apps/web's AssistantCitationCommentEditor, over the quote's chip in the prompt. The chip is
  * the editor's own DOM, which marks the open quote with the id the popover anchors to.
  */
@@ -142,32 +244,47 @@ export const CitationCommentPopover = (
   h: H,
   m: M,
   open: ComposerModel["citationComment"],
+  citation: AssistantCitation | null,
   draftKey: string | null,
   speech: CommentVoice,
-) =>
-  open === null
-    ? null
-    : Popover.Root(h, {
-        key: `citation-comment:${open.start}`,
-        props: {
-          open: true,
-          side: "top",
-          align: "end",
-          finalFocus: false,
-          anchor: citationCommentAnchorId(draftKey),
-        },
-        onEmit: (event) =>
-          event._tag === "RequestedClose"
-            ? event.reason === "escape-key"
-              ? ComposerMessage.CancelledCitationComment()
-              : ComposerMessage.DismissedCitationComment()
-            : undefined,
-        view: (popover) =>
-          h.span.class("contents").children(
-            Popover.Content(h, popover, {
-              padding: "none",
-              popupClass: "w-80 px-3 py-2",
-              children: [commentEditor(h, m, open.draft, speech)],
-            }),
-          ),
-      });
+) => {
+  if (open === null) return null;
+  const chip = citationCommentAnchorId(draftKey);
+  // apps/web: a fresh Cite opens under the selected text; otherwise above the chip.
+  const atSource = open.atSource && citation !== null;
+  return Popover.Root(h, {
+    key: `citation-comment:${open.start}`,
+    props: {
+      open: true,
+      side: atSource ? "bottom" : "top",
+      align: "end",
+      finalFocus: false,
+      anchor: atSource ? `${chip}-source` : chip,
+    },
+    onEmit: (event) =>
+      event._tag === "RequestedClose"
+        ? event.reason === "escape-key"
+          ? ComposerMessage.CancelledCitationComment()
+          : ComposerMessage.DismissedCitationComment()
+        : undefined,
+    view: (popover) =>
+      h.span.class("contents").children(
+        atSource &&
+          h.span
+            .key("source-anchor")
+            .attr("id", `${chip}-source`)
+            .attr("aria-hidden", "true")
+            .class("pointer-events-none invisible fixed")
+            .onMount(
+              TrackCitationSource({ href: formatAssistantCitationHref(citation) }).pipe(
+                Mount.map(() => ComposerMessage.LostCitationSource()),
+              ),
+            ),
+        Popover.Content(h, popover, {
+          padding: "none",
+          popupClass: "w-80 px-3 py-2",
+          children: [commentEditor(h, m, open.draft, speech)],
+        }),
+      ),
+  });
+};
