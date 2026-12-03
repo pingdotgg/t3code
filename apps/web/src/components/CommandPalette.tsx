@@ -2075,25 +2075,54 @@ function OpenCommandPaletteDialog(props: {
     return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
   });
 
-  function captureProjectViewClose(): () => void {
+  function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();
     const view = viewGeneration.current;
+    return () => useCommandPaletteStore.getState() === palette && viewGeneration.current === view;
+  }
+
+  function captureProjectViewClose(): () => void {
+    const isCurrent = captureProjectViewCurrent();
     return () => {
-      if (useCommandPaletteStore.getState() === palette && viewGeneration.current === view) {
-        setOpen(false);
-      }
+      if (isCurrent()) setOpen(false);
     };
   }
 
+  type AddProjectInput = {
+    readonly environmentId: EnvironmentId;
+    readonly rawCwd: string;
+    readonly platform: string;
+    readonly currentProjectCwd: string | null;
+  };
+  // A held Enter submits the same folder again before the first add replies; a second
+  // create would take over the draft's project pick from the add that succeeds.
+  const addProjectSubmission = useRef<{
+    readonly key: string;
+    readonly isCurrentView: () => boolean;
+  } | null>(null);
   const handleAddProjectForEnvironment = async (
-    input: {
-      readonly environmentId: EnvironmentId;
-      readonly rawCwd: string;
-      readonly platform: string;
-      readonly currentProjectCwd: string | null;
-    },
+    input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
   ) => {
+    const key = `${input.environmentId}\0${resolveProjectPathForDispatch(
+      input.rawCwd,
+      input.currentProjectCwd,
+      input.platform,
+    )}`;
+    const pending = addProjectSubmission.current;
+    if (pending?.key === key && pending.isCurrentView()) return;
+    const submission = { key, isCurrentView: captureProjectViewCurrent() };
+    addProjectSubmission.current = submission;
+    const isLatest = () => addProjectSubmission.current === submission;
+    try {
+      await addProjectForEnvironment(input, () => {
+        if (isLatest()) closeProjectView();
+      });
+    } finally {
+      if (isLatest()) addProjectSubmission.current = null;
+    }
+  };
+  const addProjectForEnvironment = async (input: AddProjectInput, closeProjectView: () => void) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
@@ -2252,6 +2281,7 @@ function OpenCommandPaletteDialog(props: {
       );
       if (path.length === 0) return;
       const close = closeProjectView ?? captureProjectViewClose();
+      const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
       setWorkspaceFolderPending(true);
       setWorkspaceFolderError(null);
@@ -2265,10 +2295,20 @@ function OpenCommandPaletteDialog(props: {
       workspaceFolderSubmitting.current = false;
       setWorkspaceFolderPending(false);
       if (result._tag === "Failure") {
-        setWorkspaceFolderError(
+        const message =
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            gt`Could not change the workspace.`,
-        );
+          gt`Could not change the workspace.`;
+        if (isCurrent()) {
+          setWorkspaceFolderError(message);
+        } else {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not change the workspace.`,
+              description: message,
+            }),
+          );
+        }
         return;
       }
       toastManager.add({
