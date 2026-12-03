@@ -223,7 +223,7 @@ export function wokeAtUnseen(thread: SidebarThread, now: string): string | null 
   return Number.isNaN(visited) || visited < Date.parse(wokeAt) ? wokeAt : null;
 }
 
-export function resolveThreadStatus(thread: SidebarThread): SidebarThreadStatus {
+export function resolveThreadStatus(thread: ThreadState): SidebarThreadStatus {
   if (thread.hasPendingApproval) {
     return thread.pendingRequestKind === "user_input" ? "input" : "approval";
   }

@@ -92,14 +92,28 @@ export const unlistedThreadStates = (ref: ScopedThreadRef): Stream.Stream<Unlist
     ),
   );
 
-/** apps/web's resolveWindowTitle, without the screen-reader status. */
+/**
+ * apps/web's resolveWindowTitle: `project / thread` on desktop, where the OS already shows the
+ * app, with the app name appended in browser tabs. The screen-reader form leads with the thread's
+ * status, then the thread, then the project, since a screen reader reads from the start.
+ */
 export function windowTitle(input: {
   readonly appName: string;
   readonly projectTitle: string | null;
   readonly threadTitle: string | null;
+  readonly screenReader?: { readonly threadStatus: string | null };
+  readonly desktop: boolean;
 }): string {
   const thread = input.threadTitle?.trim() ?? "";
-  if (thread === "") return input.appName;
+  const status = input.screenReader?.threadStatus;
+  if (thread === "") return status ? `${status}: ${input.appName}` : input.appName;
   const project = input.projectTitle?.trim() ?? "";
-  return `${project === "" ? thread : `${project} / ${thread}`} - ${input.appName}`;
+  const context =
+    project === ""
+      ? thread
+      : input.screenReader
+        ? `${thread} - ${project}`
+        : `${project} / ${thread}`;
+  const title = status ? `${status}: ${context}` : context;
+  return input.desktop ? title : `${title} - ${input.appName}`;
 }

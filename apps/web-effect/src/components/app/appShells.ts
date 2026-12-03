@@ -32,8 +32,13 @@ export interface Shells {
   readonly projects: ReadonlyArray<ProjectItem>;
   readonly threads: ReadonlyArray<ThreadItem>;
   readonly archivedThreads: ReadonlyArray<ThreadItem>;
-  /** The primary shell's older settled threads, which the Settled shelf pages in. */
+  /** The primary shell's older settled threads, which message search reaches. */
   readonly olderSettled: OlderSettledCut | null;
+  /** Every shell's older settled threads, which the Settled shelf pages in. */
+  readonly olderSettledCuts: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly cut: OlderSettledCut;
+  }>;
   /** `live` once the primary environment's shell has arrived. */
   readonly connectionStatus: "live" | "connecting";
 }
@@ -46,12 +51,15 @@ export interface AppSettings {
   readonly inAppNotifications: boolean;
   /** The `notificationMode` client setting: sounds and browser notifications. */
   readonly notificationMode: ClientSettings["notificationMode"];
+  /** The `screenReaderWindowTitle` client setting: the title leads with the thread's status. */
+  readonly screenReaderWindowTitle: boolean;
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
   projectGrouping: DEFAULT_PROJECT_GROUPING,
   inAppNotifications: false,
   notificationMode: "off",
+  screenReaderWindowTitle: false,
 };
 
 const settingsCache = new WeakMap<ClientSettings, AppSettings>();
@@ -69,6 +77,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     },
     inAppNotifications: settings.inAppNotificationsEnabled,
     notificationMode: settings.notificationMode,
+    screenReaderWindowTitle: settings.screenReaderWindowTitle,
   };
   settingsCache.set(settings, value);
   return value;
@@ -199,6 +208,7 @@ const EMPTY: Shells = {
   threads: [],
   archivedThreads: [],
   olderSettled: null,
+  olderSettledCuts: [],
   connectionStatus: "connecting",
 };
 
@@ -243,6 +253,11 @@ export function shellsOf(
       environments,
     ),
     olderSettled: primary?.shell.olderSettled ?? null,
+    olderSettledCuts: inputs.flatMap(({ env, shell }) =>
+      shell.olderSettled == null
+        ? []
+        : [{ environmentId: env.environmentId, cut: shell.olderSettled }],
+    ),
     connectionStatus: primary === undefined ? "connecting" : "live",
   };
   merged.set(first.shell, { inputs, value });

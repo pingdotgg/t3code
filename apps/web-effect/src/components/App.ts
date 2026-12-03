@@ -9,6 +9,7 @@ import { msg } from "gt-i18n";
 
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
@@ -83,6 +84,8 @@ import {
   withTerminalOpen,
 } from "./app/appState.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
+import { resolveThreadStatus } from "./sidebar/sidebarLogic.ts";
+import { isElectron } from "../lib/desktop.ts";
 import { NO_FOCUS_CONTEXT, WorkspaceFocus } from "./app/workspaceFocus.ts";
 import { DEFAULT_RESOLVED_KEYBINDINGS, keybindingsOf } from "../lib/keybindings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
@@ -135,6 +138,29 @@ const visitTracker = (model: AppState) => {
 // The page's own name (index.html), which every window title ends with.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
+/** apps/web's resolveWindowTitleThreadStatus: what the open thread is doing, if it needs saying. */
+const windowTitleThreadStatus = (
+  context: ReturnType<typeof threadContextOf>,
+  m: ReturnType<typeof messagesFor>,
+): string | null => {
+  // A guest waiting doesn't hide that the agent is still working.
+  const status =
+    context.item !== null
+      ? resolveThreadStatus({ ...context.item, pendingGuestMessageCount: 0 })
+      : context.unlisted?.status;
+  switch (status) {
+    case "approval":
+      return m(THREAD_STATUS_TEXT.approval);
+    case "input":
+      return m(THREAD_STATUS_TEXT.input);
+    case "preparing":
+    case "working":
+      return m(THREAD_STATUS_TEXT.working);
+    default:
+      return null;
+  }
+};
+
 /** apps/web's document title: the open thread and its project, or the app alone. */
 const documentTitle = (model: AppState) => {
   const active = activeThreadOf(model);
@@ -143,6 +169,13 @@ const documentTitle = (model: AppState) => {
     appName: APP_NAME,
     projectTitle: context?.project?.title ?? null,
     threadTitle: context?.title ?? null,
+    ...(model.screenReaderWindowTitle && {
+      screenReader: {
+        threadStatus:
+          context === null ? null : windowTitleThreadStatus(context, messagesFor(model.locale)),
+      },
+    }),
+    desktop: isElectron,
   });
 };
 
