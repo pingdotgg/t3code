@@ -967,26 +967,7 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
   });
 
-  it("ignores footnote look-alikes in inline HTML attributes", () => {
-    const text = [
-      'before <span title="x > [^fake]">text</span>',
-      "",
-      "lead ".repeat(900).trimEnd(),
-      "",
-      "# Real[^real]",
-      "",
-      "[^fake]: Fake note",
-      "[^real]: Real note",
-    ].join("\n");
-
-    const { chunks, definitions, footnotes } = splitMarkdown(text);
-    expect(chunks).toHaveLength(2);
-    expect(footnotes?.chunkRefs).toEqual([[], ["real"]]);
-    const section = buildMarkdownFootnotesSection(definitions, footnotes)!.text;
-    expect(section).toMatch(/^\[\^real\]\n\n/);
-  });
-
-  it("keeps footnotes in text between inline HTML tags and in malformed tags", () => {
+  it("ignores footnote look-alikes inside inline HTML tags but not between or in malformed tags", () => {
     const text = [
       "Before <span\n title='x > [^fake]'>text[^inside]</span > and <span title=\"[^literal]",
       "",
