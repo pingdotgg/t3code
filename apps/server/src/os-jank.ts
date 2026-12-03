@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   buildEnvironmentCaptureCommand,
   extractEnvironmentValues,
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   makeWindowsPathReader,
   mergePathEntries,
@@ -147,6 +148,14 @@ const hydratePosixPath = Effect.fn("hydratePosixPath")(function* (
       ? yield* readPathFromLaunchctl(probe)
       : undefined;
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
+  if (!shellEnvironment.PATH && !launchctlPath) {
+    const withCliDirs = mergePathEntries(
+      env.PATH,
+      listExistingPosixCliDirs(env, platform).join(":"),
+      platform,
+    );
+    if (withCliDirs) env.PATH = withCliDirs;
+  }
 });
 
 export function hydratePosixHome(

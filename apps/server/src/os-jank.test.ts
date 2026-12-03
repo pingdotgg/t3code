@@ -91,6 +91,56 @@ eval "$2"
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+// The inherited PATH already holds the absolute fallback dirs, so each case only
+// depends on whether the fixture HOME has ~/.local/bin, not on this host.
+effectIt.effect("falls back to existing CLI dirs when probes return no PATH", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cases = [
+      {
+        localBin: true,
+        inherited: (home: string) =>
+          `${home}/.nvm/bin:/usr/local/bin:/usr/bin:/opt/homebrew/bin:/usr/bin`,
+        probe: "",
+        expected: (home: string) =>
+          `${home}/.nvm/bin:/usr/local/bin:/usr/bin:/opt/homebrew/bin:${home}/.local/bin`,
+      },
+      {
+        localBin: false,
+        inherited: () => "/usr/local/bin:/opt/homebrew/bin:/usr/bin",
+        probe: "",
+        expected: () => "/usr/local/bin:/opt/homebrew/bin:/usr/bin",
+      },
+      {
+        localBin: true,
+        inherited: () => "/usr/bin",
+        probe: "__T3CODE_ENV_PATH_START__\n/opt/tools/bin\n__T3CODE_ENV_PATH_END__\n",
+        expected: () => "/opt/tools/bin:/usr/bin",
+      },
+    ];
+
+    for (const testCase of cases) {
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      if (testCase.localBin) {
+        yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
+      }
+      const env: NodeJS.ProcessEnv = {
+        HOME: home,
+        SHELL: "/bin/zsh",
+        PATH: testCase.inherited(home),
+      };
+
+      yield* fixPath().pipe(
+        Effect.provideService(HostProcess.Platform, "darwin"),
+        Effect.provideService(HostProcess.Environment, env),
+        Effect.provideService(PosixShellProbe, () => Effect.succeed(testCase.probe)),
+      );
+
+      assert.equal(env.PATH, testCase.expected(home));
+    }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
   Effect.gen(function* () {
     let calls = 0;
@@ -148,7 +198,6 @@ effectIt.effect("waits longer for only one hung login shell", () =>
 
     assert.isAbove(timeouts.length, 2);
     assert.equal(timeouts.filter((timeout) => timeout > 5).length, 1);
-    assert.equal(env.PATH, "/usr/bin");
   }),
 );
 
