@@ -142,25 +142,21 @@ export const layer = Layer.effect(
       }
     };
 
-    /** Mirror a real webhook receipt into the owning connector's lastDelivery. */
+    // The event carries everything needed: the receipt can be logged inside
+    // the admission transaction, whose rows are not visible to readers yet.
     const mirrorDelivery = Effect.fnUntraced(function* (recorded: {
       readonly taskId: string;
       readonly deliveryId: string;
       readonly outcome: string;
       readonly receivedAt: string;
+      readonly headers: Readonly<Record<string, string>>;
+      readonly body: string;
     }) {
       const items = yield* store.items().pipe(Effect.orElseSucceed(() => []));
       const connector = items.find((candidate) => candidate.scheduledTaskId === recorded.taskId);
       if (connector === undefined) return;
-      const detail = yield* scheduledTasks
-        .getWebhookDelivery({
-          id: recorded.taskId as never,
-          deliveryId: recorded.deliveryId as never,
-        })
-        .pipe(Effect.orElseSucceed(() => null));
-      const headers = detail?.delivery.headers ?? {};
-      const event = headers["x-github-event"] ?? connector.events[0] ?? "issues";
-      const action = detail === null ? "" : githubActionOf(detail.delivery.body);
+      const event = recorded.headers["x-github-event"] ?? connector.events[0] ?? "issues";
+      const action = githubActionOf(recorded.body);
       const mapped = outcomeFor(recorded.outcome);
       const now = DateTime.formatIso(yield* DateTime.now);
       yield* store

@@ -14,7 +14,10 @@ import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -54,11 +57,16 @@ interface TaskCalls {
   readonly deletes: Array<ScheduledTaskDeleteInput>;
 }
 
+interface DeliveryFeed {
+  readonly publish: (event: ScheduledTasks.WebhookDeliveryRecorded) => Effect.Effect<void>;
+}
+
 const withService = (
   enabled: boolean,
   body: (
     service: EventConnectorService["Service"],
     calls: TaskCalls,
+    feed: DeliveryFeed,
   ) => Effect.Effect<void, BotEventConnectorError | BotError>,
 ) =>
   Effect.gen(function* () {
@@ -76,6 +84,10 @@ const withService = (
     });
     const calls: TaskCalls = { upserts: [], deletes: [] };
     let nextTaskId = 0;
+    const deliveryPubSub = yield* PubSub.unbounded<Parameters<DeliveryFeed["publish"]>[0]>();
+    const feed: DeliveryFeed = {
+      publish: (event) => PubSub.publish(deliveryPubSub, event),
+    };
     const tasksMock = Layer.mock(ScheduledTasks.ScheduledTaskService)({
       upsert: (input) => {
         calls.upserts.push(input);
@@ -88,6 +100,12 @@ const withService = (
         calls.deletes.push(input);
         return Effect.succeed({ id: input.id });
       },
+      subscribeWebhookDeliveries: () =>
+        Stream.unwrap(
+          Effect.map(PubSub.subscribe(deliveryPubSub), (subscription) =>
+            Stream.fromSubscription(subscription),
+          ),
+        ),
     });
     const serviceLayer = eventConnectorLayer.pipe(
       Layer.provide(Layer.mergeAll(botStoreLayer, settingsMock, tasksMock, NodeCrypto.layer)),
@@ -96,7 +114,7 @@ const withService = (
       const store = yield* BotStore;
       yield* store.write(plannerBot);
       const service = yield* EventConnectorService;
-      yield* body(service, calls);
+      yield* body(service, calls, feed);
     }).pipe(Effect.provide(Layer.mergeAll(serviceLayer, botStoreLayer)));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
 
@@ -197,6 +215,37 @@ it.effect("delete removes the connector and its backing task", () =>
       yield* service.delete({ id: connector.id });
       expect((yield* service.list({})).connectors).toHaveLength(0);
       expect(calls.deletes).toEqual([{ id: connector.scheduledTaskId }]);
+    }),
+  ),
+);
+
+it.effect("a real webhook receipt mirrors into lastDelivery with its event and action", () =>
+  withService(true, (service, calls, feed) =>
+    Effect.gen(function* () {
+      const { connector } = yield* service.upsert(upsertInput);
+      const taskId = connector.scheduledTaskId!;
+      // Regression: the receipt is logged inside the admission transaction, so
+      // reading the row back at this point can miss it. The event itself must
+      // carry everything the mirror stores.
+      yield* feed.publish({
+        taskId,
+        deliveryId: "delivery:test-1",
+        outcome: "accepted",
+        receivedAt: "2026-01-02T00:00:00.000Z",
+        headers: { "x-github-event": "pull_request" },
+        body: JSON.stringify({ action: "opened", number: 7 }),
+      });
+      const mirrored = yield* service.subscribeList({}).pipe(
+        Stream.map((result) => result.connectors.find((entry) => entry.id === connector.id)),
+        Stream.filter((entry) => entry?.lastDelivery != null),
+        Stream.runHead,
+      );
+      expect(Option.isSome(mirrored)).toBe(true);
+      const lastDelivery = Option.isSome(mirrored) ? mirrored.value?.lastDelivery : null;
+      expect(lastDelivery?.event).toBe("pull_request");
+      expect(lastDelivery?.action).toBe("opened");
+      expect(lastDelivery?.outcome).toBe("delivered");
+      expect(lastDelivery?.isTestEvent).toBe(false);
     }),
   ),
 );

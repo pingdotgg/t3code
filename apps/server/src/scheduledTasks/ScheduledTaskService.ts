@@ -312,12 +312,7 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
-    /**
-     * Process-local feed of recorded webhook deliveries. Unlike the task-list
-     * PubSub this fires for filtered and rejected receipts too, so wrappers
-     * like the event connector can mirror delivery state. Carries ids only;
-     * consumers read the row through getWebhookDelivery.
-     */
+    /** Process-local feed of every recorded delivery, self-sufficient because admission-transaction rows are not visible yet. */
     readonly subscribeWebhookDeliveries: () => Stream.Stream<WebhookDeliveryRecorded>;
   }
 >()("simplycode/scheduledTasks/ScheduledTaskService") {}
@@ -327,6 +322,10 @@ export interface WebhookDeliveryRecorded {
   readonly deliveryId: string;
   readonly outcome: ScheduledTaskWebhookDeliveryOutcome;
   readonly receivedAt: string;
+  /** Same credential redaction the delivery log stores. */
+  readonly headers: Readonly<Record<string, string>>;
+  /** Same truncation the delivery log stores. */
+  readonly body: string;
 }
 
 /**
@@ -656,8 +655,8 @@ export const layer = Layer.effect(
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
-    // Delivery events are tiny id records; a bounded buffer outlives a burst.
-    const deliveryPubSub = yield* PubSub.bounded<WebhookDeliveryRecorded>(256);
+    // Events carry the truncated body; the bounded buffer outlives a burst.
+    const deliveryPubSub = yield* PubSub.bounded<WebhookDeliveryRecorded>(64);
     const dueTasks = DueHint.make();
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
@@ -2242,6 +2241,10 @@ export const layer = Layer.effect(
               deliveryId: input.id,
               outcome: input.outcome,
               receivedAt: input.receivedAt,
+              // Self-sufficient: this insert can sit inside the admission
+              // transaction, whose rows other connections cannot see yet.
+              headers: redactHeaders(input.request.headers),
+              body: loggedBody,
             }),
           ),
         );
