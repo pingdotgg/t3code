@@ -12687,5 +12687,29 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "fa0786a9170b1cd7": "Dold tråd",
+  "2bde1c10f853e8f3": "Dölj",
+  "0ec186ae0b93c05d": "Kunde inte visa tråden",
+  "484712e66df5b34e": "Dolda",
+  "45e455c01ccff7eb": "Dold",
+  "e6e90f962f988893": "Den här miljöns server stöder inte att dölja ännu. Uppdatera servern för att använda Dölj.",
+  "001bab0c1e11c35b": "Kunde inte ångra döljningen",
+  "bdf094b13f693010": "Fäller ihop de dolda trådarna.",
+  "2bb41f87277a0f97": "Visar...",
+  "eda55223d4551b4f": "Visa",
+  "014ff8a44a9172fb": "Kunde inte dölja tråden",
+  "c3ab6b10bfd4d0de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " dold tråd"],
+        "other": [["count"], " dolda trådar"]
+      }
+    ]
+  ],
+  "d1f318553ce62566": "Tråden kunde inte döljas.",
+  "c05ce0e4ca4a36fb": "Fäller ut de dolda trådarna.",
+  "6f0142fed67cd509": "Tråden kunde inte visas."
 }

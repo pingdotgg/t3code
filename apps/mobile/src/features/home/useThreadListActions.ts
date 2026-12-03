@@ -57,6 +57,13 @@ function environmentSupportsAutoSettleOptOut(
   );
 }
 
+function environmentSupportsThreadHide(environmentId: EnvironmentThreadShell["environmentId"]) {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadHide === true
+  );
+}
+
 type ThreadListAction = "archive" | "unarchive" | "delete" | "settle" | "unsettle";
 
 const ACTION_FAILURES: Record<ThreadListAction, string> = {
@@ -252,6 +259,8 @@ export function useThreadListActions(): {
   readonly unsettleThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly pinThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly unpinThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly hideThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
+  readonly unhideThread: (thread: EnvironmentThreadShell) => Promise<boolean>;
   readonly setThreadAutoSettle: (
     thread: EnvironmentThreadShell,
     enabled: boolean,
@@ -268,6 +277,8 @@ export function useThreadListActions(): {
   const unsnoozeMutation = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
+  const hideMutation = useAtomCommand(threadEnvironment.hide, { reportFailure: false });
+  const unhideMutation = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
   });
@@ -283,7 +294,7 @@ export function useThreadListActions(): {
   const archiveThread = (thread: EnvironmentThreadShell) => executeAction("archive", thread);
   const offerUndo = (
     thread: EnvironmentThreadShell,
-    action: "Settled" | "Snoozed" | "Unpinned",
+    action: "Settled" | "Snoozed" | "Unpinned" | "Hidden",
     claim: ReturnType<typeof ThreadUndo.begin>,
     plan: ThreadUndo.ThreadUndoPlan,
   ) =>
@@ -317,6 +328,8 @@ export function useThreadListActions(): {
                   });
                 case "unsnooze":
                   return unsnoozeThread(thread);
+                case "unhide":
+                  return unhideThread(thread);
                 case "pin":
                   return pinThread(thread, step.orderKey);
                 case "reorderActive": {
@@ -331,7 +344,9 @@ export function useThreadListActions(): {
                   const failureTitle =
                     action === "Unpinned"
                       ? m(msg("Could not undo unpin"))
-                      : m(msg("Could not undo settle"));
+                      : action === "Hidden"
+                        ? m(msg("Could not undo hide"))
+                        : m(msg("Could not undo settle"));
                   if (!checkThreadOperationPermission(thread, failureTitle, true)) return false;
                   const result = await snoozeMutation({
                     environmentId: thread.environmentId,
@@ -414,6 +429,7 @@ export function useThreadListActions(): {
       }
 
       selectionHaptic();
+      ThreadUndo.invalidate("hide", key);
       const claim = ThreadUndo.begin("snooze", key);
       const result = await withThreadDismissal(
         key,
@@ -523,9 +539,10 @@ export function useThreadListActions(): {
         ? (pinOrderKeyBetween(null, firstKey) ?? undefined)
         : (restoreOrderKey ?? undefined);
     ThreadUndo.invalidate("pin", scopedThreadKey(thread.environmentId, thread.id));
-    // Pinning clears snooze, so older Settled or Snoozed undos would fight this pin.
+    // Pinning clears snooze and hide, so older Settled, Snoozed or Hidden undos would fight this pin.
     ThreadUndo.invalidate("settle", scopedThreadKey(thread.environmentId, thread.id));
     ThreadUndo.invalidate("snooze", scopedThreadKey(thread.environmentId, thread.id));
+    ThreadUndo.invalidate("hide", scopedThreadKey(thread.environmentId, thread.id));
     const result = await withThreadDismissal(
       scopedThreadKey(thread.environmentId, thread.id),
       () =>
@@ -584,6 +601,68 @@ export function useThreadListActions(): {
       return false;
     }
     offerUndo(thread, "Unpinned", claim, plan);
+    return true;
+  };
+  const hideThread = async (thread: EnvironmentThreadShell) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not hide thread")))) return false;
+    if (!environmentSupportsThreadHide(thread.environmentId)) {
+      Dialog.alert(
+        m(msg("Could not hide thread")),
+        m(
+          msg(
+            "This environment's server does not support hiding yet. Update the server to use Hide.",
+          ),
+        ),
+      );
+      return false;
+    }
+    selectionHaptic();
+    const key = scopedThreadKey(thread.environmentId, thread.id);
+    const plan = ThreadUndo.planThreadUndo("hide", thread);
+    ThreadUndo.invalidate("pin", key);
+    ThreadUndo.invalidate("snooze", key);
+    const claim = ThreadUndo.begin("hide", key);
+    const result = await withThreadDismissal(
+      key,
+      () =>
+        hideMutation({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        }),
+      (result) => result._tag === "Success",
+    );
+    if (result._tag === "Failure") {
+      claim.finish();
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        m(msg("Could not hide thread")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("The thread could not be hidden.")),
+      );
+      return false;
+    }
+    offerUndo(thread, "Hidden", claim, plan);
+    return true;
+  };
+  const unhideThread = async (thread: EnvironmentThreadShell) => {
+    if (!checkThreadOperationPermission(thread, m(msg("Could not unhide thread")))) return false;
+    selectionHaptic();
+    ThreadUndo.invalidate("hide", scopedThreadKey(thread.environmentId, thread.id));
+    const result = await unhideMutation({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        m(msg("Could not unhide thread")),
+        error instanceof Error && errorDisplayMessage(error, m) !== null
+          ? (errorDisplayMessage(error, m) ?? error.message)
+          : m(msg("The thread could not be unhidden.")),
+      );
+      return false;
+    }
     return true;
   };
   const setThreadAutoSettle = async (thread: EnvironmentThreadShell, enabled: boolean) => {
@@ -872,6 +951,12 @@ export function useThreadListActions(): {
     pinThread: useStableCallback((thread: EnvironmentThreadShell) => pinThread(liveThread(thread))),
     unpinThread: useStableCallback((thread: EnvironmentThreadShell) =>
       unpinThread(liveThread(thread)),
+    ),
+    hideThread: useStableCallback((thread: EnvironmentThreadShell) =>
+      hideThread(liveThread(thread)),
+    ),
+    unhideThread: useStableCallback((thread: EnvironmentThreadShell) =>
+      unhideThread(liveThread(thread)),
     ),
     setThreadAutoSettle: useStableCallback((thread: EnvironmentThreadShell, enabled: boolean) =>
       setThreadAutoSettle(liveThread(thread), enabled),

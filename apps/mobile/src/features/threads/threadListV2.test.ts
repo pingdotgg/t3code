@@ -598,6 +598,72 @@ describe("buildThreadListV2Items", () => {
     expect(layout.snoozedCount).toBe(2);
   });
 
+  it("folds hidden threads into the Hidden shelf after Settled, whatever else they are", () => {
+    const hiddenAt = "2026-06-01T12:00:00.000Z";
+    const layout = buildThreadListV2Items({
+      threads: [
+        makeThread({ id: ThreadId.make("active"), title: "Active" }),
+        makeThread({
+          id: ThreadId.make("settled"),
+          title: "Settled",
+          settledOverride: "settled",
+          settledAt: NOW,
+        }),
+        makeThread({
+          id: ThreadId.make("hidden-pinned"),
+          title: "Hidden pinned",
+          pinnedAt: NOW,
+          hiddenAt,
+        }),
+        makeThread({
+          id: ThreadId.make("hidden-snoozed"),
+          title: "Hidden snoozed",
+          snoozedUntil: "2026-06-03T09:00:00.000Z",
+          snoozedAt: hiddenAt,
+          hiddenAt,
+        }),
+        makeThread({
+          id: ThreadId.make("hidden-settled"),
+          title: "Hidden settled",
+          settledOverride: "settled",
+          settledAt: NOW,
+          hiddenAt,
+        }),
+      ],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      hiddenShelfExpanded: false,
+      selectedThreadKey: `${environmentId}:hidden-settled`,
+    });
+    expect(layout.items.map((item) => item.thread.id)).toEqual([
+      "active",
+      "settled",
+      "hidden-settled",
+    ]);
+    expect(layout).toMatchObject({ hiddenCount: 3, hiddenShelfHeaderIndex: 2, settledCount: 1 });
+
+    const items = buildThreadListV2ListItems({
+      items: layout.items,
+      pendingTasks: [],
+      settledCount: layout.settledCount,
+      settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+      settledShelfExpanded: true,
+      showMoreSettled: { hiddenCount: 4 },
+      hiddenCount: layout.hiddenCount,
+      hiddenShelfHeaderIndex: layout.hiddenShelfHeaderIndex,
+    });
+    expect(items.map((item) => item.type)).toEqual([
+      "v2-thread",
+      "v2-settled-shelf",
+      "v2-thread",
+      "v2-show-more",
+      "v2-hidden-shelf",
+      "v2-thread",
+    ]);
+    expect(items[4]).toMatchObject({ count: 3, expanded: false });
+  });
+
   it("keeps the selected thread on a collapsed shelf", () => {
     const layout = buildThreadListV2Items({
       threads: [

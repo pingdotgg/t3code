@@ -103,7 +103,9 @@ export function ThreadUndoNotice(props: {
               ? gt`Settled thread`
               : notice.action === "Snoozed"
                 ? gt`Snoozed thread`
-                : gt`Unpinned thread`
+                : notice.action === "Hidden"
+                  ? gt`Hidden thread`
+                  : gt`Unpinned thread`
           }
           action={{
             label: gt`Undo`,

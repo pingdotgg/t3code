@@ -12867,5 +12867,29 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "fa0786a9170b1cd7": "Fil masqué",
+  "2bde1c10f853e8f3": "Masquer",
+  "0ec186ae0b93c05d": "Impossible d’afficher le fil",
+  "484712e66df5b34e": "Masqués",
+  "45e455c01ccff7eb": "Masqué",
+  "e6e90f962f988893": "Le serveur de cet environnement ne permet pas encore de masquer. Mettez à jour le serveur pour utiliser Masquer.",
+  "001bab0c1e11c35b": "Impossible d’annuler le masquage",
+  "bdf094b13f693010": "Réduit les fils masqués.",
+  "2bb41f87277a0f97": "Affichage...",
+  "eda55223d4551b4f": "Afficher",
+  "014ff8a44a9172fb": "Impossible de masquer le fil",
+  "c3ab6b10bfd4d0de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil masqué"],
+        "other": [["count"], " fils masqués"]
+      }
+    ]
+  ],
+  "d1f318553ce62566": "Le fil n’a pas pu être masqué.",
+  "c05ce0e4ca4a36fb": "Développe les fils masqués.",
+  "6f0142fed67cd509": "Le fil n’a pas pu être affiché."
 }

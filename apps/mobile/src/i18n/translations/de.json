@@ -12859,5 +12859,29 @@
   "0ee67c40e79362f8": "Arbeitsordner fehlt",
   "2df76011417604dd": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "6837963e9a802a65": "Aktueller Ordner"
+  "6837963e9a802a65": "Aktueller Ordner",
+  "fa0786a9170b1cd7": "Ausgeblendeter Thread",
+  "2bde1c10f853e8f3": "Ausblenden",
+  "0ec186ae0b93c05d": "Thread konnte nicht eingeblendet werden",
+  "484712e66df5b34e": "Ausgeblendet",
+  "45e455c01ccff7eb": "Ausgeblendet",
+  "e6e90f962f988893": "Der Server dieser Umgebung unterstützt das Ausblenden noch nicht. Aktualisiere den Server, um Ausblenden zu verwenden.",
+  "001bab0c1e11c35b": "Ausblenden konnte nicht rückgängig gemacht werden",
+  "bdf094b13f693010": "Klappt die ausgeblendeten Threads ein.",
+  "2bb41f87277a0f97": "Wird eingeblendet...",
+  "eda55223d4551b4f": "Einblenden",
+  "014ff8a44a9172fb": "Thread konnte nicht ausgeblendet werden",
+  "c3ab6b10bfd4d0de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ausgeblendeter Thread"],
+        "other": [["count"], " ausgeblendete Threads"]
+      }
+    ]
+  ],
+  "d1f318553ce62566": "Der Thread konnte nicht ausgeblendet werden.",
+  "c05ce0e4ca4a36fb": "Klappt die ausgeblendeten Threads aus.",
+  "6f0142fed67cd509": "Der Thread konnte nicht eingeblendet werden."
 }

@@ -85,6 +85,7 @@ export function useThreadListV2(input: {
   readonly workingShelfExpanded: boolean;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
+  readonly hiddenShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
@@ -174,6 +175,7 @@ export function useThreadListV2(input: {
         isWorking: inbox.isWorking,
         snoozedShelfExpanded: input.snoozedShelfExpanded,
         settledShelfExpanded: input.settledShelfExpanded,
+        hiddenShelfExpanded: input.hiddenShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
@@ -206,6 +208,7 @@ export function useThreadListV2(input: {
       inbox.isWorking,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
+      input.hiddenShelfExpanded,
       input.selectedThreadKey,
       isListed,
       unloadedCount,
@@ -246,6 +249,20 @@ export function useThreadListV2(input: {
         settledCount: layout.settledCount,
         settledShelfExpanded: input.settledShelfExpanded,
         settledShelfHeaderIndex: layout.settledShelfHeaderIndex,
+        showMoreSettled:
+          input.settledShelfExpanded && layout.hiddenSettledCount > 0
+            ? {
+                hiddenCount: layout.hiddenSettledCount,
+                ...(olderSettledShelf.loading
+                  ? { state: "loading" as const }
+                  : olderSettledShelf.failed
+                    ? { state: "failed" as const }
+                    : {}),
+              }
+            : null,
+        hiddenCount: layout.hiddenCount,
+        hiddenShelfExpanded: input.hiddenShelfExpanded,
+        hiddenShelfHeaderIndex: layout.hiddenShelfHeaderIndex,
         snoozeLabelNow: threadListMinute(input.now),
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
@@ -259,6 +276,9 @@ export function useThreadListV2(input: {
       input.workingShelfExpanded,
       input.snoozedShelfExpanded,
       input.settledShelfExpanded,
+      olderSettledShelf.loading,
+      olderSettledShelf.failed,
+      input.hiddenShelfExpanded,
       input.now,
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,

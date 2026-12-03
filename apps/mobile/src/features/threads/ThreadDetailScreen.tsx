@@ -591,6 +591,7 @@ function ThreadDetailBody(
   });
   const unsnoozeThread = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const unsettleThread = useAtomCommand(threadEnvironment.unsettle, { reportFailure: false });
+  const unhideThread = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const canTriageThread = !useEnvironmentScopeDenied(
     props.environmentId,
     AuthOrchestrationOperateScope,
@@ -697,7 +698,8 @@ function ThreadDetailBody(
     lastVisitedAt: props.selectedThread.lastVisitedAt,
     latestRunCompletedAt: props.selectedThread.latestRun?.completedAt ?? null,
   });
-  const runStatusAction = async (action: "stop" | "wake" | "unsettle" | "dismiss") => {
+  const hidden = props.selectedThread.hiddenAt != null;
+  const runStatusAction = async (action: "stop" | "wake" | "unsettle" | "unhide" | "dismiss") => {
     const permitted =
       action === "wake" || action === "unsettle" ? canTriageThread : props.canOperateThread;
     if (statusPending || !permitted) return;
@@ -739,10 +741,12 @@ function ThreadDetailBody(
             : await unsnoozeThread({ ...target, input: { ...target.input, reason: "user" } })
           : action === "unsettle"
             ? await unsettleThread({ ...target, input: { ...target.input, reason: "user" } })
-            : await visitThread({
-                ...target,
-                input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
-              });
+            : action === "unhide"
+              ? await unhideThread(target)
+              : await visitThread({
+                  ...target,
+                  input: { ...target.input, visitedAt: wokeAt ?? lifecycleNow },
+                });
     props.setStatusRequests((current) =>
       current[request.threadKey] !== request
         ? current
@@ -810,6 +814,20 @@ function ThreadDetailBody(
     };
   })();
   const lifecycleLine = ((): ThreadStatusLineModel | null => {
+    if (contentPresentationKind === "ready" && hidden) {
+      const unhideLabel = gt({ context: "verb, thread action" })`Unhide`;
+      return {
+        key: "lifecycle",
+        icon: "eye.slash",
+        label: gt({ context: "thread state" })`Hidden`,
+        action: {
+          label: statusPending ? gt`Unhiding...` : unhideLabel,
+          accessibilityLabel: unhideLabel,
+          disabled: !props.canOperateThread || statusPending,
+          onPress: () => void runStatusAction("unhide"),
+        },
+      };
+    }
     if (contentPresentationKind !== "ready" || !(lifecycleSnoozed || settled || woke)) return null;
     const actionLabel = lifecycleSnoozed
       ? gt`Wake now`

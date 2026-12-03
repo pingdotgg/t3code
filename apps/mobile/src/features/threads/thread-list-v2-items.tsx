@@ -343,6 +343,10 @@ const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
+const HIDDEN_MENU_ACTIONS: UnresolvedMenuAction[] = [
+  { id: "unhide", title: msg({ context: "verb, thread action" })`Unhide`, image: "eye" },
+];
+
 const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   {
     id: "archive",
@@ -491,6 +495,19 @@ const SHELF_COPY = {
     collapse: msg("Collapses the settled threads."),
     expand: msg("Expands the settled threads."),
   },
+  hidden: {
+    label: msg({ context: "thread list section" })`Hidden`,
+    count: ({ count }: { count: number }) =>
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} hidden thread`,
+          other: part`${{ count }} hidden threads`,
+        },
+      )}`,
+    collapse: msg("Collapses the hidden threads."),
+    expand: msg("Expands the hidden threads."),
+  },
 } as const;
 
 function ThreadListV2ShelfHeader(
@@ -532,6 +549,12 @@ export const ThreadListV2SettledShelfHeader = memo(function ThreadListV2SettledS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="settled" />;
+});
+
+export const ThreadListV2HiddenShelfHeader = memo(function ThreadListV2HiddenShelfHeader(
+  props: ThreadListV2ShelfHeaderProps,
+) {
+  return <ThreadListV2ShelfHeader {...props} kind="hidden" />;
 });
 
 export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(props: {
@@ -923,8 +946,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly onArchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly onPinThread: (thread: EnvironmentThreadShell) => void;
   readonly onUnpinThread: (thread: EnvironmentThreadShell) => void;
+  readonly onHideThread: (thread: EnvironmentThreadShell) => void;
+  readonly onUnhideThread: (thread: EnvironmentThreadShell) => void;
   readonly onSetThreadAutoSettle: (thread: EnvironmentThreadShell, enabled: boolean) => void;
   readonly settlementSupported: boolean;
+  readonly hideSupported: boolean;
   readonly snoozeSupported: boolean;
   readonly snoozePresets: ReadonlyArray<SnoozePresetSetting> | undefined;
   readonly pinningSupported: boolean;
@@ -969,10 +995,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     onArchiveThread,
     onPinThread,
     onUnpinThread,
+    onHideThread,
+    onUnhideThread,
     onSetThreadAutoSettle,
     onMoveThread,
   } = props;
   const snoozedRow = props.snoozed === true;
+  const hiddenRow = thread.hiddenAt != null;
   const pinnedRow = props.pinned === true;
   const dormant = useSwipeRowDormant(props.activationKey);
 
@@ -1105,6 +1134,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const handleUnsettle = useCallback(() => onUnsettleThread(thread), [onUnsettleThread, thread]);
   const handlePin = useCallback(() => onPinThread(thread), [onPinThread, thread]);
   const handleUnpin = useCallback(() => onUnpinThread(thread), [onUnpinThread, thread]);
+  const handleHide = useCallback(() => onHideThread(thread), [onHideThread, thread]);
+  const handleUnhide = useCallback(() => onUnhideThread(thread), [onUnhideThread, thread]);
   const handleSetAutoSettle = useCallback(
     (enabled: boolean) => onSetThreadAutoSettle(thread, enabled),
     [onSetThreadAutoSettle, thread],
@@ -1187,6 +1218,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           ]
         : [],
     [gt, props.pinningSupported, thread.pinnedAt],
+  );
+  const hideMenuItems = useMemo<MenuAction[]>(
+    () =>
+      props.hideSupported
+        ? [{ id: "hide", title: gt({ context: "verb, thread action" })`Hide`, image: "eye.slash" }]
+        : [],
+    [gt, props.hideSupported],
   );
   const autoSettleMenuItems = useMemo<MenuAction[]>(
     () =>
@@ -1295,6 +1333,23 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           ]
         : []),
     ];
+    if (hiddenRow) {
+      return layoutThreadListV2RowMenuActions(
+        {
+          nested,
+          direct: [...direct, localized(HIDDEN_MENU_ACTIONS[0]!)],
+          reorder: [],
+          pin: pinMenuItems,
+          secondary: [
+            ...titleMenuItems,
+            ...autoSettleMenuItems,
+            localized(LEGACY_MENU_ACTIONS[0]!),
+            localized(LEGACY_MENU_ACTIONS[1]!),
+          ],
+        },
+        m,
+      );
+    }
     if (snoozedRow) {
       return layoutThreadListV2RowMenuActions(
         {
@@ -1305,6 +1360,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           secondary: [
             ...titleMenuItems,
             ...autoSettleMenuItems,
+            ...hideMenuItems,
             localized(LEGACY_MENU_ACTIONS[0]!),
             localized(SNOOZED_MENU_ACTIONS[1]!),
           ],
@@ -1319,7 +1375,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
           reorder: reorderMenuItems,
           pin: pinMenuItems,
-          secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
+          secondary: [...titleMenuItems, ...hideMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
         },
         m,
       );
@@ -1336,6 +1392,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           secondary: [
             ...titleMenuItems,
             ...autoSettleMenuItems,
+            ...hideMenuItems,
             localized(LEGACY_MENU_ACTIONS[0]!),
             localized(SLIM_MENU_ACTIONS[1]!),
           ],
@@ -1365,6 +1422,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         secondary: [
           ...titleMenuItems,
           ...autoSettleMenuItems,
+          ...hideMenuItems,
           localized(LEGACY_MENU_ACTIONS[0]!),
           localized(CARD_MENU_ACTIONS[1]!),
         ],
@@ -1378,6 +1436,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canMoveWorkspace,
     thread.runtime,
     canUnsettle,
+    hiddenRow,
+    hideMenuItems,
     pinMenuItems,
     props.settlementSupported,
     reorderMenuItems,
@@ -1397,6 +1457,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      if (nativeEvent.event === "hide") handleHide();
+      if (nativeEvent.event === "unhide") handleUnhide();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -1481,6 +1543,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       handleSettle,
       handleSnooze,
       handleSetAutoSettle,
+      handleHide,
+      handleUnhide,
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
@@ -1836,7 +1900,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onSwipeableWillOpen={props.onSwipeableWillOpen}
         primaryAction={primaryAction}
         secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}:${thread.hiddenAt}`}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >

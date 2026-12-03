@@ -12614,5 +12614,29 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "fa0786a9170b1cd7": "Hidden thread",
+  "2bde1c10f853e8f3": "Hide",
+  "0ec186ae0b93c05d": "Could not unhide thread",
+  "484712e66df5b34e": "Hidden",
+  "45e455c01ccff7eb": "Hidden",
+  "e6e90f962f988893": "This environment's server does not support hiding yet. Update the server to use Hide.",
+  "001bab0c1e11c35b": "Could not undo hide",
+  "bdf094b13f693010": "Collapses the hidden threads.",
+  "2bb41f87277a0f97": "Unhiding...",
+  "eda55223d4551b4f": "Unhide",
+  "014ff8a44a9172fb": "Could not hide thread",
+  "c3ab6b10bfd4d0de": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hidden thread"],
+        "other": [["count"], " hidden threads"]
+      }
+    ]
+  ],
+  "d1f318553ce62566": "The thread could not be hidden.",
+  "c05ce0e4ca4a36fb": "Expands the hidden threads.",
+  "6f0142fed67cd509": "The thread could not be unhidden."
 }
