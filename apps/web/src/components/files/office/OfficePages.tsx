@@ -60,8 +60,16 @@ export function OfficePages(props: {
     const timer = setTimeout(() => setMounted((n) => Math.min(props.pages.length, n + 50)), 0);
     return () => clearTimeout(timer);
   }, [mounted, props.pages.length]);
-  // A page laid out or mounted after the request takes the scroll when its row mounts.
+  // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
   const pendingScroll = useRef<{ index: number; y: number }>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
+  useEffect(() => {
+    if ((pendingScroll.current?.index ?? 0) >= props.pages.length)
+      pendingScroll.current = undefined;
+  }, [props.pages]);
+  const cancelPendingScroll = () => {
+    pendingScroll.current = undefined;
+  };
   const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) =>
     scroller.current?.scrollTo({
       top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
@@ -82,6 +90,9 @@ export function OfficePages(props: {
       ref={scroller}
       className="relative min-h-0 flex-1 overflow-auto bg-muted/60"
       data-office-pages
+      onWheel={cancelPendingScroll}
+      onPointerDown={cancelPendingScroll}
+      onKeyDown={cancelPendingScroll}
       onScroll={() => {
         const root = scroller.current;
         if (!root || !props.onPageChange) return;

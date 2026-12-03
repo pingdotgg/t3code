@@ -21,7 +21,6 @@ type Opened = {
   pages: readonly WordPageSize[];
   paint: PaintPage;
   engine: ReturnType<typeof createWorkerClient<WordMethods>>;
-  loading: boolean;
 };
 
 export default function WordDocument(props: {
@@ -32,12 +31,18 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
-  // A bookmark followed before layout reaches its page, retried once layout finishes.
-  const pendingBookmark = useRef<string>(undefined);
+  // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes.
+  const following = useRef<{ request: number; laidOut: boolean; pending?: string | undefined }>({
+    request: 0,
+    laidOut: false,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
-    pendingBookmark.current = undefined;
+    const bookmarks = following.current;
+    bookmarks.request++;
+    bookmarks.laidOut = false;
+    bookmarks.pending = undefined;
     const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
     const engine = createWorkerClient<WordMethods>(worker);
     const fail = (error: unknown) => {
@@ -86,7 +91,7 @@ export default function WordDocument(props: {
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
         if (controller.signal.aborted) return;
-        setOpened({ pages: first.pages, paint, engine, loading: first.loading });
+        setOpened({ pages: first.pages, paint, engine });
         onDetails(
           first.loading
             ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
@@ -100,13 +105,14 @@ export default function WordDocument(props: {
                 )}`,
               ),
         );
+        bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         while (!controller.signal.aborted) {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
           if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
-          setOpened({ pages: step.pages, paint, engine, loading: false });
+          setOpened({ pages: step.pages, paint, engine });
           onDetails(
             m(
               msg`${plural(
@@ -118,11 +124,12 @@ export default function WordDocument(props: {
               )}`,
             ),
           );
-          const bookmark = pendingBookmark.current;
-          pendingBookmark.current = undefined;
-          if (bookmark === undefined) break;
-          const target = await engine.call("bookmark", { name: bookmark });
-          if (target && !controller.signal.aborted) scroll.current?.(target.index, target.y);
+          bookmarks.laidOut = true;
+          const { pending, request } = bookmarks;
+          bookmarks.pending = undefined;
+          if (pending === undefined) break;
+          const target = await engine.call("bookmark", { name: pending });
+          if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
           break;
         }
       })
@@ -138,12 +145,21 @@ export default function WordDocument(props: {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
-    pendingBookmark.current = undefined;
-    void opened.engine
-      .call("bookmark", { name: link.bookmark })
-      .then((target) => {
-        if (target) scroll.current?.(target.index, target.y);
-        else if (opened.loading) pendingBookmark.current = link.bookmark;
+    const bookmarks = following.current;
+    const request = ++bookmarks.request;
+    bookmarks.pending = undefined;
+    const find = () => opened.engine.call("bookmark", { name: link.bookmark });
+    const laidOut = bookmarks.laidOut;
+    void find()
+      .then(async (found) => {
+        if (request !== bookmarks.request) return;
+        if (!found && !bookmarks.laidOut) {
+          bookmarks.pending = link.bookmark;
+          return;
+        }
+        // Layout finished while this lookup waited, so the destination may be laid out now.
+        const target = found ?? (laidOut ? undefined : await find());
+        if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
