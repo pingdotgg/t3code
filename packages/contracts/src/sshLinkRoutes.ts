@@ -53,5 +53,6 @@ export type SshLinkRoutesState = typeof SshLinkRoutesState.Type;
 export interface SshLinkRoutesBridge {
   getState: () => Promise<SshLinkRoutesState>;
   setEnabled: (enabled: boolean) => Promise<SshLinkRoutesState>;
-  onState: (listener: (state: SshLinkRoutesState) => void) => () => void;
+  /** Pushes arrive unvalidated; the sandboxed preload cannot load the schema. */
+  onState: (listener: (state: unknown) => void) => () => void;
 }

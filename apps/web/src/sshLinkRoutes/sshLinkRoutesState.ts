@@ -1,15 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
 import { connectionRoutes, sshTargetKey } from "@t3tools/client-runtime/connection";
-import type {
-  EnvironmentId,
-  PeerLinkSummary,
-  SshLinkRoute,
-  SshLinkRoutesBridge,
+import {
   SshLinkRoutesState,
+  type EnvironmentId,
+  type PeerLinkSummary,
+  type SshLinkRoute,
+  type SshLinkRoutesBridge,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
@@ -32,6 +33,8 @@ import {
 type SshLinkPlanInput = Parameters<typeof planSshLinks>[0];
 type SshLinkPlanEnvironment = SshLinkPlanInput["environments"][number];
 
+const isSshLinkRoutesState = Schema.is(SshLinkRoutesState);
+
 /**
  * Subscribes before asking, so a push that lands while `getState` is in flight is never
  * overwritten by the older answer.
@@ -42,7 +45,13 @@ export function connectSshLinkRoutesState(
 ): () => void {
   let pushed = false;
   let active = true;
+  let warnedInvalidPush = false;
   const unsubscribe = bridge.onState((state) => {
+    if (!isSshLinkRoutesState(state)) {
+      if (!warnedInvalidPush) console.warn("Dropped an invalid SSH link routes state push.");
+      warnedInvalidPush = true;
+      return;
+    }
     pushed = true;
     apply(state);
   });
