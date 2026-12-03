@@ -524,7 +524,9 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         }
         expect(yield* linkTarget("local")).toBeUndefined();
         expect(yield* linkTarget("foreign")).toBe(foreign);
-        expect(yield* fs.readDirectory(path.join(profileDirectory, "config"))).toEqual(["plugins"]);
+        expect((yield* fs.readDirectory(path.join(profileDirectory, "config"))).toSorted()).toEqual(
+          ["mcp_config.json", "plugins"],
+        );
 
         // A user enabled override for a plugin that ships disabled must reach the profile.
         yield* configure({ on: false, "opted-in": true, "kept-off": true, shadowed: true });
