@@ -1166,12 +1166,18 @@ export function PullRequestsPage() {
   const onGuideShown = () => setMaximized(true);
   // updateSearch leaves selectedUrl out, so a reload does not reveal the link again.
   const consumeLinkedUrl = useEffectEvent(() => updateSearch({}));
+  const openLinkedSelection = useEffectEvent((panelRef: NonNullable<typeof rightPanelRef>) => {
+    if (linkedSelection === null) return;
+    useRightPanelStore.getState().openPullRequest(panelRef, linkedSelection);
+    if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
+  });
+  // Opening counts as a user action and cancels pending link opens, so only a changed link reopens.
+  const linkedSelectionKey = linkedSelection === null ? null : JSON.stringify(linkedSelection);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the URL-linked pull request in the right panel store
   useEffect(() => {
-    if (!pullRequestsSupported || rightPanelRef === null || linkedSelection === null) return;
-    useRightPanelStore.getState().openPullRequest(rightPanelRef, linkedSelection);
-    if (linkedSelection.revealUrl !== undefined) consumeLinkedUrl();
-  }, [linkedSelection, pullRequestsSupported, rightPanelRef]);
+    if (!pullRequestsSupported || rightPanelRef === null || linkedSelectionKey === null) return;
+    openLinkedSelection(rightPanelRef);
+  }, [linkedSelectionKey, pullRequestsSupported, rightPanelRef]);
 
   const selected =
     rightPanelState.isOpen && activePullRequestSurface !== null

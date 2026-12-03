@@ -86,6 +86,10 @@ test(
       document.addEventListener("release-pull-request-lookup", (event) =>
         lookups[(event as CustomEvent<number>).detail - 40]!.resolve(),
       );
+      // The pull request list answers after the clicks, as a slow forge does.
+      const listLoad = Promise.withResolvers<void>();
+      document.addEventListener("release-pull-request-list", () => listLoad.resolve());
+      const listRequests = new Set<string>();
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         const request: {
@@ -95,6 +99,19 @@ test(
           payload?: { number?: number };
         } | null = typeof data === "string" ? JSON.parse(data) : null;
         const number = request?.payload?.number;
+        if (request?._tag === "Request" && request.tag === "pullRequests.list") {
+          if (listRequests.size === 0) {
+            this.addEventListener("message", (event) => {
+              const reply = typeof event.data === "string" ? JSON.parse(event.data) : null;
+              if (reply?._tag === "Exit" && listRequests.has(String(reply.requestId))) {
+                document.documentElement.dataset.pullRequestList = "loaded";
+              }
+            });
+          }
+          listRequests.add(String(request.id));
+          void listLoad.promise.then(() => send.call(this, data));
+          return;
+        }
         if (request?._tag !== "Request" || (number !== 40 && number !== 41 && number !== 42)) {
           return send.call(this, data);
         }
@@ -163,14 +180,26 @@ test(
       .locator('html[data-pull-request-lookup-42="pending"]')
       .waitFor({ state: "attached" });
     await first.tap();
+    await browser.evaluate(() => {
+      document.dispatchEvent(new Event("release-pull-request-list"));
+      return null;
+    });
+    await browser.locator('html[data-pull-request-list="loaded"]').waitFor({ state: "attached" });
     for (const number of [42, 41]) {
       await browser.evaluate((number) => {
         document.dispatchEvent(new CustomEvent("release-pull-request-lookup", { detail: number }));
         return null;
       }, number);
     }
-    await screen.getByRole("heading", /^(First|Second) release review$/).waitFor();
+    const opened = await screen
+      .getByRole("heading", "First release review", { exact: true })
+      .waitFor({ timeout: 10_000 })
+      .then(
+        () => true,
+        () => false,
+      );
     await app.screenshot("pull-request-panel-after-both-lookups");
+    expect(opened).toBe(true);
     expect(await browser.evaluate(() => new URLSearchParams(location.search).get("number"))).toBe(
       "41",
     );
