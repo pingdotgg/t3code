@@ -3,14 +3,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   promptLinkNotice,
-  promptLinkNoticeTitle,
   promptLinkSearchFromParams,
   stepPendingPromptLink,
   withoutPromptLinkParams,
 } from "./prompt-link-model";
 
 describe("promptLinkNotice", () => {
-  it("shows only the fallback for an unavailable pull request without a prompt", () => {
+  it("omits the prompt warning when the link carries no prompt", () => {
     const input = { hasPrompt: false, hiddenCharacters: 0, pullRequestUnavailable: 123 };
 
     expect(promptLinkNotice(input)).toBe(
@@ -19,13 +18,6 @@ describe("promptLinkNotice", () => {
     expect(promptLinkNotice({ hiddenCharacters: 0, pullRequestUnavailable: 123 })).toBe(
       "This prompt came from a link. Read it before you send.\n\nPull request #123 could not be loaded, so this task starts from your default branch.",
     );
-  });
-});
-
-describe("promptLinkNoticeTitle", () => {
-  it("uses the PR number instead of a prompt title for a promptless PR link", () => {
-    expect(promptLinkNoticeTitle(123)).toBe("PR #123");
-    expect(promptLinkNoticeTitle()).toBe("Prompt from a link");
   });
 });
 

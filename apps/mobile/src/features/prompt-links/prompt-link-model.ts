@@ -60,12 +60,6 @@ export function promptLinkNotice(
     .join("\n\n");
 }
 
-export function promptLinkNoticeTitle(pullRequestWithoutPrompt?: number | null): string {
-  return pullRequestWithoutPrompt == null
-    ? m(msg("Prompt from a link"))
-    : m(msg`PR #${{ number: pullRequestWithoutPrompt }}`);
-}
-
 export function linkedThreadDraftAction(currentText: string, prompt: string) {
   if (currentText.trim().length === 0) return "fill" as const;
   return currentText === prompt ? ("keep" as const) : ("ask" as const);

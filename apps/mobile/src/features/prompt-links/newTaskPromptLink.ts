@@ -283,7 +283,6 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
         modelUnavailable,
         pullRequestUnavailable,
       }),
-      request.prompt === null ? pullRequestUnavailable : null,
     );
   }
 }

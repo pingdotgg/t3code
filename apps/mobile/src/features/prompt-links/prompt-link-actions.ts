@@ -10,10 +10,10 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
-import { linkedThreadDraftAction, promptLinkNoticeTitle } from "./prompt-link-model";
+import { linkedThreadDraftAction } from "./prompt-link-model";
 
-export function showPromptLinkNotice(notice: string, pullRequestWithoutPrompt?: number | null) {
-  Dialog.alert(promptLinkNoticeTitle(pullRequestWithoutPrompt), notice);
+export function showPromptLinkNotice(notice: string): void {
+  Dialog.alert(m(msg("Prompt from a link")), notice);
 }
 
 export async function applyLinkedPromptToThreadDraft(
