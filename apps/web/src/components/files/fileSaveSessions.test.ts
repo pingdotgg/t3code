@@ -25,6 +25,7 @@ function setup() {
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
   const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
   const onPendingChange = vi.fn();
+  const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>();
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
@@ -36,6 +37,7 @@ function setup() {
     },
     persist,
     confirm,
+    reportFailure,
     readUnsaved: () => state.unsaved,
   });
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
@@ -44,6 +46,7 @@ function setup() {
     sessions,
     persist,
     confirm,
+    reportFailure,
     onPendingChange,
     writes,
     [Symbol.dispose]: () => vi.useRealTimers(),
@@ -59,6 +62,7 @@ describe("file save sessions", () => {
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "ab"]]);
+    expect(h.reportFailure).not.toHaveBeenCalled();
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
@@ -227,6 +231,11 @@ describe("file save sessions", () => {
       [target, "draft"],
       [target, "draft"],
     ]);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    expect(h.reportFailure).toHaveBeenCalledWith(
+      target,
+      AsyncResult.failure(Cause.fail("offline")),
+    );
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 

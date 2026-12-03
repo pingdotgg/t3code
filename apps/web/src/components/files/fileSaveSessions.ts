@@ -1,6 +1,16 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import { msg } from "gt-react";
 import { useEffect } from "react";
+
+import { toastManager } from "~/components/ui/toast";
+import { m } from "~/i18n/messages";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
@@ -30,6 +40,10 @@ export interface FileSaveSessionDeps {
     contents: string,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
+  readonly reportFailure: (
+    target: FileSaveTarget,
+    result: AtomCommandResult<unknown, unknown>,
+  ) => void;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
@@ -70,6 +84,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       },
       persist: (contents) => deps.persist(target, contents),
       onConfirmed: (contents) => deps.confirm(target, contents),
+      onFailed: (result) => deps.reportFailure(target, result),
       onSettled: () => {
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
@@ -157,6 +172,15 @@ const fileSaveSessions = createFileSaveSessions({
     }),
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
+  reportFailure: (_target, result) => {
+    if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    toastManager.add({
+      type: "error",
+      title: m(msg("Could not save file")),
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("Please try again.")),
+    });
+  },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
 });

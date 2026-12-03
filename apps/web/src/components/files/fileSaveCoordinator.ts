@@ -7,6 +7,8 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
   readonly onConfirmed: (contents: string) => boolean | void;
+  /** Called when a write fails after the previous one succeeded, so a run of failures reports once. */
+  readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
   readonly onSettled?: () => void;
 }
@@ -22,6 +24,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private flushing = false;
   /** Set when the editor flushes or closes during a write, so a failed write is retried once. */
   private retryFailedWrite = false;
+  private failing = false;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
 
@@ -82,8 +85,12 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     const succeeded = result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
+      this.failing = false;
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
+    } else if (!this.failing) {
+      this.failing = true;
+      this.options.onFailed?.(result);
     }
 
     this.saving = false;
