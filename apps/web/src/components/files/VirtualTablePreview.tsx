@@ -3,7 +3,6 @@ import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useStat
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
-import { announceViewer } from "./fileReadingPlace";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
@@ -28,8 +27,6 @@ export default function VirtualTablePreview(props: {
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
   readonly revealRequestId?: number;
-  /** The index of the workbook sheet the table shows. */
-  readonly sheet?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [left, setLeft] = useState(0);
@@ -140,11 +137,9 @@ export default function VirtualTablePreview(props: {
       ) : null}
       {width > 0 && (!props.header || props.columns > 30 || measured) ? (
         <div
-          ref={announceViewer}
           role={props.source ? "region" : "table"}
           aria-label={props.name}
           aria-rowcount={props.count}
-          data-sheet={props.sheet}
           aria-colcount={props.source ? undefined : props.columns}
           className="flex h-full min-h-0 flex-col text-xs"
           style={{ width: tableWidth }}

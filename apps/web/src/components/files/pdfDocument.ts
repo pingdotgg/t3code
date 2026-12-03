@@ -1,7 +1,6 @@
-import { GlobalWorkerOptions } from "pdfjs-dist";
+import { getDocument, GlobalWorkerOptions, PDFWorker } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import fallbackUrl from "pdfjs-dist/wasm/openjpeg_nowasm_fallback.js?url";
-import { getDocumentOnSharedWorker } from "~/fork/pdfWorker";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -32,8 +31,13 @@ export class BinaryDataFactory {
   }
 }
 
+// Without a shared worker, pdf.js starts a worker and recompiles its 1.3 MB script for every document.
+let worker: PDFWorker | undefined;
+
 export function openPdf(bytes: ArrayBuffer) {
-  return getDocumentOnSharedWorker({
+  worker ??= new PDFWorker();
+  return getDocument({
+    worker,
     data: new Uint8Array(bytes),
     useSystemFonts: true,
     useWorkerFetch: false,

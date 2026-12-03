@@ -127,8 +127,6 @@ import {
   FileSurfaceLoading,
 } from "./fileSurfaceChrome";
 import SourceFilePreview from "./ReadOnlySourcePreview";
-import { pathReadingKey, useFileReadingPosition } from "./fileReadingPosition";
-import type { LineRevealHooks } from "./fileReadingPosition";
 import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import { resolveCenteredFileLineScrollTop } from "./fileLineReveal";
@@ -380,7 +378,6 @@ export function WorkspaceBrowserPreview(props: {
           name={props.title}
         />
       }
-      readingKey={pathReadingKey(props.environmentId, props.absolutePath)}
     />
   );
 }
@@ -547,7 +544,6 @@ function WorkspaceDocumentPreview(props: {
   readonly name: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
-  readonly rowLine: (table: boolean) => number | null;
 }) {
   const resource =
     props.draft && props.document
@@ -593,7 +589,6 @@ function WorkspaceDocumentPreview(props: {
       sizeBytes={0}
       asset={{ environmentId: props.environmentId, resource }}
       origin={gt({ context: "label for a file opened from the workspace" })`File`}
-      rowLine={props.rowLine}
     />
   );
 }
@@ -657,7 +652,6 @@ function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
-  { citedLine, keepReveal, restoresSavedScroll, onRevealApplied }: LineRevealHooks,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
@@ -709,7 +703,7 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, citedLine, complete);
+    const targetLine = resolveRevealLine(contents, revealLine, complete);
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -726,7 +720,6 @@ function useFileLineReveal(
       // A pending line reveal owns the scroll position.
       if (
         savedScrollTop > 0 &&
-        !restoresSavedScroll() &&
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
         const restoreScroll = (attempt: number) => {
@@ -865,24 +858,17 @@ function useFileLineReveal(
         updateFileLinkReveal(fileContainer, line);
 
         state.handledRequestId = revealRequestId;
-        if (!keepReveal(fileContainer)) return;
         if (scroller === "codeView") {
           // That window's geometry cannot place the line, so the viewer scrolls to it.
           // It centers its estimate of the line, and rows it mounts on arrival can still move it.
           instance.scrollToLine(line, "center", (result) => {
-            // A view torn down before the line settled never showed it, so the next view reveals it.
-            if (result === "cancelled" && !fileContainer.isConnected) {
-              if (state.handledRequestId === revealRequestId) state.handledRequestId = null;
-            }
             if (result !== "settled") return;
             state.revealedScrollTop = scrollContainer.scrollTop;
-            onRevealApplied(fileContainer, line);
             guardScrollTarget(line);
           });
           return;
         }
         scrollContainer.scrollTop = targetTop;
-        onRevealApplied(fileContainer, line);
         guardScrollTarget(line);
       });
     };
@@ -1424,21 +1410,9 @@ function FilePreviewPanelContent({
   );
   const tableDelimiter =
     previewPath && attachment === undefined ? filePreviewDelimiter({ name: previewPath }) : null;
-  const { placeRef, ...reading } = useFileReadingPosition({
-    environmentId,
-    threadRef,
-    requestedPath: attachment === undefined ? requestedPath : null,
-    cwd,
-    relativePath: attachment === undefined ? relativePath : null,
-    attachment,
-    revealLine,
-    revealRequestId,
-    downloadBytes: file.data?.truncated === true ? file.data.byteLength : null,
-  });
   const revealHandled =
     revealLine === null ||
-    reading.renderedAllowed ||
-    (handledReveal?.path === relativePath && handledReveal.requestId === reading.revealKey);
+    (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
@@ -1520,7 +1494,9 @@ function FilePreviewPanelContent({
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
     editor.focus(
-      hasCaret ? { preventScroll: true } : { preventScroll: true, lineNumber: reading.caretLine() },
+      hasCaret
+        ? { preventScroll: true }
+        : { preventScroll: true, lineNumber: revealLine ?? "first-visible" },
     );
   };
   const handleEditorChange = (editor: FileEditor | null) => {
@@ -1592,9 +1568,7 @@ function FilePreviewPanelContent({
       ? () => downloadFile(cwd, absolutePath)
       : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = reading.trackSource(
-    useFileLineReveal(relativePath, positionKey, reading.scrollLine, reading.revealKey, reading),
-  );
+  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -1723,7 +1697,7 @@ function FilePreviewPanelContent({
                 setRenderedPreferred(pressed);
                 setHandledReveal(
                   pressed && relativePath !== null
-                    ? { path: relativePath, requestId: reading.revealKey }
+                    ? { path: relativePath, requestId: revealRequestId }
                     : null,
                 );
               }}
@@ -1811,7 +1785,6 @@ function FilePreviewPanelContent({
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          ref={placeRef}
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
           {mayOpenEditor ? (
@@ -1837,8 +1810,6 @@ function FilePreviewPanelContent({
               asset={{ environmentId, attachmentId: attachment.id }}
               htmlRender={attachment.htmlRender === true}
               threadRef={threadRef}
-              readingKey={reading.file}
-              rowLine={reading.rowLine}
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
@@ -1901,7 +1872,7 @@ function FilePreviewPanelContent({
               onPostRender={(complete) => fileLineReveal("codeView", complete)}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
-              revealLine={reading.rowLine(renderTable)}
+              revealLine={revealLine}
               revealRequestId={revealRequestId}
               wordWrap={wordWrap}
             />
@@ -1919,7 +1890,6 @@ function FilePreviewPanelContent({
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
-              rowLine={reading.rowLine}
             />
           ) : relativePath && file.error && file.data === null ? (
             <div
@@ -1984,7 +1954,6 @@ function FilePreviewPanelContent({
                 text={file.data.contents}
                 truncated={file.data.truncated}
                 delimiter={tableDelimiter}
-                revealLine={reading.rowLine(true)}
               />
             ) : file.data.truncated ||
               file.data.readOnly === true ||

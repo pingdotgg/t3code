@@ -62,8 +62,6 @@ export default function OfficeViewer(props: {
   readonly name: string;
   readonly kind: OfficePreviewKind;
   readonly sizeBytes?: number;
-  /** The row the workbook's opening sheet reveals. */
-  readonly revealLine?: number | null;
 }) {
   if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
     return (
@@ -79,7 +77,6 @@ function ExtendedOfficeViewer(props: {
   readonly name: string;
   readonly kind: OfficePreviewKind;
   readonly sizeBytes?: number;
-  readonly revealLine?: number | null;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -401,8 +398,6 @@ function ExtendedOfficeViewer(props: {
                 columns={sheet.columns}
                 rowIndexes={sheet.rowIndexes}
                 columnIndexes={sheet.columnIndexes}
-                sheet={page}
-                revealLine={page === 0 ? (props.revealLine ?? null) : null}
                 {...(copyText === undefined
                   ? {}
                   : { onCopyAll: (clipboard) => clipboard.setData("text/plain", copyText) })}
