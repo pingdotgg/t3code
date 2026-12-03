@@ -1,6 +1,6 @@
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import type {
   RelayAgentActivitySnapshotResponse,
   RelayDeviceRegistrationRequest,
@@ -403,6 +403,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
  */
 export function armLiveActivityForLocalWork(input: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly threadTitle: string;
   readonly projectTitle: string;
 }): void {
@@ -423,15 +424,16 @@ export function armLiveActivityForLocalWork(input: {
         updatedAt: nowIso,
         activities: [
           {
-            environmentId: "",
-            threadId: "",
+            environmentId: input.environmentId,
+            threadId: input.threadId,
             projectTitle: input.projectTitle,
             threadTitle: input.threadTitle,
             modelTitle: "",
             phase: "starting" as const,
             status: m(msg({ context: "agent status" })`Connecting`),
             updatedAt: nowIso,
-            deepLink: "/",
+            // The widget opens this row's link; the app drops a bare "/" link.
+            deepLink: `/threads/${encodeURIComponent(input.environmentId)}/${encodeURIComponent(input.threadId)}`,
           },
         ],
       };
