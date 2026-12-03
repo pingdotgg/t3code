@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
   turnItemIsWithdrawnReply,
+  turnItemIsCancelledSideChatHandoff,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -2841,7 +2842,7 @@ export function buildThreadFeed(
     const item = row.item;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
     if (item.type === "todo_list" || item.type === "checkpoint") continue;
-    if (turnItemIsWithdrawnReply(item)) continue;
+    if (turnItemIsWithdrawnReply(item) || turnItemIsCancelledSideChatHandoff(item)) continue;
     if (
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&

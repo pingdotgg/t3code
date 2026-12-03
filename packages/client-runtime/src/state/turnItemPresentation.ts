@@ -1,5 +1,6 @@
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  sideChatHandoffTitle,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -27,6 +28,10 @@ export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean
     item.text.length === 0 &&
     !item.attachments?.length
   );
+}
+
+export function turnItemIsCancelledSideChatHandoff(item: OrchestrationV2TurnItem): boolean {
+  return item.status === "cancelled" && sideChatHandoffTitle(item) !== null;
 }
 
 export function workspacePreparationRetryRunIds(
