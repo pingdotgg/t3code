@@ -56,7 +56,6 @@ import {
   Check,
   CircleAlert,
   ChevronLeft,
-  CircleAlert,
   CornerUpRight,
   File as FileIcon,
   Folder as FolderIcon,
