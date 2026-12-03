@@ -1,4 +1,5 @@
 import { AuthSessionId, EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Record from "effect/Record";
@@ -434,7 +435,29 @@ export const makeMemory = (options: SettingsAgentsMemoryOptions = {}) =>
         updateDeviceTool: () => Effect.void,
         sourceControl: Effect.succeed(options.sourceControl ?? defaultMemorySourceControl),
         // Live for five minutes from now, as the server's codes are, so the countdown runs.
-        peerLinkSummaries: Effect.succeed([]),
+        // The same links as the server would list them, for the map and per-host sections.
+        peerLinkSummaries: Ref.get(peerLinksRef).pipe(
+          Effect.map((links) =>
+            links.flatMap((link) => {
+              const status = link.status;
+              return status === "reachable" || status === "unreachable" || status === "expired"
+                ? [
+                    {
+                      environmentId: link.environmentId,
+                      label: link.label,
+                      urls: link.urls,
+                      access: link.access,
+                      status,
+                      linkedAt: DateTime.makeUnsafe(link.linkedAt),
+                      expiresAt: DateTime.makeUnsafe(link.expiresAt),
+                      lastReachedAt: null,
+                      lastError: link.lastError,
+                    },
+                  ]
+                : [];
+            }),
+          ),
+        ),
         checkSecretSource: (source) =>
           Effect.succeed(
             source.reference.endsWith("/missing")

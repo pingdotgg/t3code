@@ -1,11 +1,19 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  describeOutdatedHost,
+  EnvironmentRegistry,
+  updateOutdatedHost,
+} from "@t3tools/client-runtime/connection";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import type * as HttpClient from "effect/http/HttpClient";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   nudgeReconnectDuringUpdateRestart,
   runServerUpdate,
+  serverUpdateFailure,
   serverUpdateStateForServerVersion,
+  type ServerUpdateStage,
   type ServerUpdateState,
 } from "@t3tools/client-runtime/state/server";
 import {
@@ -46,6 +54,13 @@ export interface FleetMachine extends UpdateEverythingMachine {
 }
 
 const IDLE: ServerUpdateState = { status: "idle" };
+
+/** What reaching an outdated host needs besides an HttpClient: the registry, resolver and socket. */
+type OutdatedHostServices = Exclude<
+  | Effect.Services<ReturnType<typeof updateOutdatedHost>>
+  | Effect.Services<ReturnType<typeof describeOutdatedHost>>,
+  HttpClient.HttpClient
+>;
 const CONFIG_WAIT = Duration.seconds(5);
 
 /**
@@ -75,6 +90,21 @@ export class UpdateFleet extends Context.Service<
     readonly serverVersion: (environmentId: EnvironmentId) => Stream.Stream<string | null>;
     /** Retries a restarting machine's connection until the update ends; for followers. */
     readonly nudgeReconnect: (environmentId: EnvironmentId) => Effect.Effect<void>;
+    /**
+     * apps/web's updateOutdatedServer: updates a host that refuses this client's protocol over a
+     * bare socket, reporting its progress in the same update state; never fails.
+     */
+    readonly updateOutdatedServer: (
+      target: {
+        readonly environmentId: EnvironmentId;
+        readonly targetVersion: string;
+        /** From the host's descriptor; an outdated host never delivers a server config. */
+        readonly fromVersion: string | null;
+      },
+      m: M,
+    ) => Effect.Effect<ServerUpdateOutcome>;
+    /** The server version an outdated host's descriptor reports, or null when it cannot be read. */
+    readonly outdatedServerVersion: (environmentId: EnvironmentId) => Effect.Effect<string | null>;
     /** Restores an update state, as for a server still restarting after this app relaunched. */
     readonly setUpdateState: (
       environmentId: EnvironmentId,
@@ -113,6 +143,8 @@ const make = Effect.gen(function* () {
     new Map(),
   );
   const pending = new Set<EnvironmentId>();
+  // What reaching an outdated host takes; HttpClient is the page's fetch.
+  const outdatedContext = yield* Effect.context<OutdatedHostServices>();
 
   const setState = (environmentId: EnvironmentId, state: ServerUpdateState) =>
     SubscriptionRef.update(updateStates, (map) => new Map(map).set(environmentId, state));
@@ -358,6 +390,58 @@ const make = Effect.gen(function* () {
         retryNow: environments.retry(environmentId),
       });
     }),
+    updateOutdatedServer: Effect.fn("UpdateFleet.updateOutdatedServer")(
+      function* ({ environmentId, targetVersion, fromVersion }, m) {
+        if (pending.has(environmentId)) return { status: "skipped" } as const;
+        pending.add(environmentId);
+        const from = fromVersion ?? targetVersion;
+        let stage: ServerUpdateStage = "downloading";
+        const setStage = (next: ServerUpdateStage) =>
+          Effect.suspend(() => {
+            stage = next;
+            return setState(environmentId, {
+              status: "running",
+              stage: next,
+              fromVersion: from,
+              targetVersion,
+            });
+          });
+        yield* setStage(stage);
+        const exit = yield* updateOutdatedHost(environmentId, { targetVersion }, setStage).pipe(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.provideContext(outdatedContext),
+          Effect.exit,
+        );
+        if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
+          yield* setState(environmentId, IDLE);
+          return Exit.isSuccess(exit)
+            ? ({ status: "updated" } as const)
+            : ({ status: "skipped" } as const);
+        }
+        const error = Cause.squash(exit.cause);
+        yield* setState(environmentId, {
+          status: "failed",
+          stage,
+          fromVersion: from,
+          targetVersion,
+          ...serverUpdateFailure(error),
+        });
+        return {
+          status: "failed",
+          message: thrownErrorMessage(error, m) ?? m(msg("Server update failed.")),
+        } as const;
+      },
+      (effect, { environmentId }) =>
+        effect.pipe(Effect.ensuring(Effect.sync(() => pending.delete(environmentId)))),
+    ),
+    outdatedServerVersion: Effect.fn("UpdateFleet.outdatedServerVersion")((environmentId) =>
+      describeOutdatedHost(environmentId).pipe(
+        Effect.timeout("20 seconds"),
+        Effect.map((descriptor) => descriptor.serverVersion),
+        Effect.provideContext(outdatedContext),
+        Effect.orElseSucceed(() => null),
+      ),
+    ),
     setUpdateState: Effect.fn("UpdateFleet.setUpdateState")(function* (environmentId, state) {
       yield* setState(environmentId, state);
     }),
@@ -417,6 +501,12 @@ export const layerFor = (input: {
             ),
           ),
         nudgeReconnect: Effect.fn("UpdateFleet.nudgeReconnect")(function* () {}),
+        updateOutdatedServer: Effect.fn("UpdateFleet.updateOutdatedServer")(() =>
+          Effect.succeed({ status: "updated" } as const),
+        ),
+        outdatedServerVersion: Effect.fn("UpdateFleet.outdatedServerVersion")(() =>
+          Effect.succeed(null),
+        ),
         setUpdateState: Effect.fn("UpdateFleet.setUpdateState")(function* () {}),
       });
     }),

@@ -437,3 +437,156 @@ export const ServerUpdateAction = Html.component({
     },
   })
   .pipe(Component.provide([LiveServerUpdate.layer, UpdateServer.layer, CopyUpdateCommand.layer]));
+
+class GetOutdatedServerVersion extends Query.Service<GetOutdatedServerVersion>()(
+  "settings/connections/GetOutdatedServerVersion",
+  {
+    args: { environmentId: EnvironmentId },
+    success: Schema.NullOr(Schema.String),
+    staleTime: "1 minute",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const fleet = yield* UpdateFleet;
+      return ({ environmentId }) => fleet.outdatedServerVersion(environmentId);
+    }),
+  );
+}
+
+class UpdateOutdatedServer extends Command.Service<UpdateOutdatedServer>()(
+  "settings/connections/UpdateOutdatedServer",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      fromVersion: Schema.NullOr(Schema.String),
+      locale: Schema.String,
+    },
+    success: Schema.Union([
+      Schema.TaggedStruct("Updated", {}),
+      Schema.TaggedStruct("Skipped", {}),
+      Schema.TaggedStruct("Failed", { message: Schema.String }),
+    ]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const fleet = yield* UpdateFleet;
+      return ({ environmentId, fromVersion, locale }) =>
+        fleet
+          .updateOutdatedServer(
+            { environmentId, targetVersion: CLIENT_VERSION, fromVersion },
+            messagesFor(locale),
+          )
+          .pipe(
+            Effect.map((outcome) =>
+              outcome.status === "failed"
+                ? { _tag: "Failed" as const, message: outcome.message }
+                : outcome.status === "updated"
+                  ? { _tag: "Updated" as const }
+                  : { _tag: "Skipped" as const },
+            ),
+          );
+    }),
+  );
+}
+
+const OutdatedMessage = UiSchema.TaggedEnum({
+  PressedUpdate: {},
+  CompletedUpdate: {
+    outcome: Schema.Union([
+      Schema.TaggedStruct("Updated", {}),
+      Schema.TaggedStruct("Skipped", {}),
+      Schema.TaggedStruct("Failed", { message: Schema.String }),
+    ]),
+  },
+});
+
+/**
+ * apps/web's OutdatedServerUpdateAction, for a host that refuses this client: it never delivers
+ * a server config, so its version comes from its descriptor and the update runs over a bare socket.
+ */
+export const OutdatedServerUpdateAction = Html.component({
+  name: "OutdatedServerUpdateAction",
+  props: Schema.Struct({ environmentId: EnvironmentId, label: Schema.String }),
+  model: Schema.Struct({ pending: Schema.Boolean }),
+  message: OutdatedMessage,
+  reads: { i18n: I18n },
+  queries: {
+    update: {
+      query: LiveServerUpdate,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    fromVersion: {
+      query: GetOutdatedServerVersion,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+  },
+})
+  .make({
+    init: () => ({ pending: false }),
+    update: {
+      PressedUpdate: ($) =>
+        $.model.pending
+          ? $.model
+          : $.evolve({ pending: true }).run(
+              UpdateOutdatedServer.make({
+                environmentId: $.props.environmentId,
+                fromVersion: Option.getOrNull(AsyncResult.value($.queries.fromVersion)),
+                locale: $.reads.i18n.locale,
+              }).pipe(Command.map((outcome) => OutdatedMessage.CompletedUpdate({ outcome }))),
+            ),
+      CompletedUpdate: ($, { outcome }) => {
+        const done = $.evolve({ pending: false });
+        if (outcome._tag === "Skipped") return done;
+        const m = messagesFor($.reads.i18n.locale);
+        const serverLabel = serverLabelOf($.props.label, m);
+        return done.send(
+          Toast.Owner,
+          Toast.add(
+            outcome._tag === "Failed"
+              ? {
+                  id: `server-update:${$.props.environmentId}`,
+                  variant: "error",
+                  title: m(msg`${{ serverLabel }} update failed`),
+                  description: outcome.message,
+                }
+              : {
+                  id: `server-update:${$.props.environmentId}`,
+                  variant: "success",
+                  title: m(msg`${{ serverLabel }} updated`),
+                  description: m(msg`Reconnected on t3@${{ version: CLIENT_VERSION }}.`),
+                },
+          ),
+        );
+      },
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const view = Option.getOrNull(AsyncResult.value(h.queries.update));
+      const fromVersion = Option.getOrNull(AsyncResult.value(h.queries.fromVersion));
+      if (CLIENT_VERSION === "" || view?.state._tag === "Running") return h.span.class("contents");
+      if (fromVersion !== null && crossesReleaseTrack(fromVersion, CLIENT_VERSION)) {
+        return h.span
+          .class("text-xs text-muted-foreground")
+          .children(m(msg("Switch tracks in About → Update track")));
+      }
+      return Button(h, {
+        size: "xs",
+        variant: "outline",
+        disabled: model.pending,
+        onPress: OutdatedMessage.PressedUpdate(),
+      }).children(
+        view?.state._tag === "Failed"
+          ? m(msg("Retry update"))
+          : m(msg({ context: "verb, updates the server" })`Update`),
+      );
+    },
+  })
+  .pipe(
+    Component.provide([
+      LiveServerUpdate.layer,
+      GetOutdatedServerVersion.layer,
+      UpdateOutdatedServer.layer,
+    ]),
+  );

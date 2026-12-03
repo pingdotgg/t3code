@@ -45,11 +45,43 @@ export const LinkSeveralMessage = UiSchema.TaggedEnum({
   ChangedAccess: { value: Schema.String },
   PressedLink: {},
   CompletedLink: { environmentId: EnvironmentId, outcome: Outcome },
+  ToggledLinkBack: { checked: Schema.Boolean },
+  CompletedLinkBack: { environmentId: EnvironmentId, outcome: Outcome },
   RequestedClose: {},
 });
 type Msg = typeof LinkSeveralMessage.Type;
 
 const isAccess = Schema.is(AuthMcpClientAccess);
+
+/** One machine is done: it leaves `linking`, and the next queued one starts. */
+const finishMachine = (
+  model: {
+    readonly linking: ReadonlyArray<EnvironmentId>;
+    readonly queue: ReadonlyArray<EnvironmentId>;
+    readonly machines: ReadonlyArray<LinkMachine> | null;
+  },
+  environmentId: EnvironmentId,
+  outcomes: Readonly<Record<string, typeof Outcome.Type>>,
+) => {
+  const linking = model.linking.filter((id) => id !== environmentId);
+  const [nextId, ...queue] = model.queue;
+  return {
+    patch: {
+      outcomes,
+      linking,
+      queue,
+      // What failed stays picked, so linking again retries only those.
+      ...(linking.length === 0
+        ? {
+            selected: Object.entries(outcomes).flatMap(([id, result]) =>
+              result._tag === "Failed" ? [EnvironmentId.make(id)] : [],
+            ),
+          }
+        : {}),
+    },
+    nextMachine: (model.machines ?? []).find((machine) => machine.environmentId === nextId),
+  };
+};
 
 const linkCommand = (
   machine: LinkMachine,
@@ -94,6 +126,22 @@ export const LinkSeveralDialog = Html.component({
     presetOnly: Schema.optionalKey(Schema.Boolean),
     /** The machines the source already links to; null while its links are unknown. */
     linked: Schema.NullOr(Schema.Array(EnvironmentId)),
+    /**
+     * apps/web's link-back offer: the source as a link target, and the machines that can link
+     * back to it with no pasted code (client-runtime's linkBackOffer). Null hides the option.
+     */
+    linkBack: Schema.optionalKey(
+      Schema.NullOr(
+        Schema.Struct({
+          source: Schema.Struct({
+            environmentId: EnvironmentId,
+            label: Schema.String,
+            urls: Schema.Array(Schema.String),
+          }),
+          offered: Schema.Array(EnvironmentId),
+        }),
+      ),
+    ),
   }),
   events: LinkSeveralDialogEvents,
   model: Schema.Struct({
@@ -105,6 +153,9 @@ export const LinkSeveralDialog = Html.component({
     /** Picked machines not started yet. */
     queue: Schema.Array(EnvironmentId),
     outcomes: Schema.Record(Schema.String, Outcome),
+    alsoLinkBack: Schema.Boolean,
+    /** How each machine's link back went, when it was asked for. */
+    back: Schema.Record(Schema.String, Outcome),
   }),
   message: LinkSeveralMessage,
   reads: { i18n: I18n },
@@ -119,6 +170,8 @@ export const LinkSeveralDialog = Html.component({
         linking: [],
         queue: [],
         outcomes: {},
+        alsoLinkBack: false,
+        back: {},
       }).run(
         LoadLinkMachines.make().pipe(
           Command.map((machines) => LinkSeveralMessage.ReceivedMachines({ machines })),
@@ -175,31 +228,72 @@ export const LinkSeveralDialog = Html.component({
             ),
         );
       },
-      CompletedLink: ($, { environmentId, outcome }) => {
-        const outcomes = { ...$.model.outcomes, [environmentId]: outcome };
-        const linking = $.model.linking.filter((id) => id !== environmentId);
-        const [nextId, ...queue] = $.model.queue;
-        const nextMachine = ($.model.machines ?? []).find(
-          (machine) => machine.environmentId === nextId,
-        );
+      ToggledLinkBack: ($, { checked }) => $.evolve({ alsoLinkBack: checked }),
+      CompletedLinkBack: ($, { environmentId, outcome }) => {
+        const step = finishMachine($.model, environmentId, $.model.outcomes);
         const next = $.evolve({
-          outcomes,
-          linking,
-          queue,
-          // What failed stays picked, so linking again retries only those.
-          ...(linking.length === 0
-            ? {
-                selected: Object.entries(outcomes).flatMap(([id, result]) =>
-                  result._tag === "Failed" ? [EnvironmentId.make(id)] : [],
-                ),
-              }
-            : {}),
+          ...step.patch,
+          back: { ...$.model.back, [environmentId]: outcome },
         });
-        return nextMachine === undefined
+        return step.nextMachine === undefined
           ? next
           : next.run(
               linkCommand(
-                nextMachine,
+                step.nextMachine,
+                $.model.access,
+                $.reads.i18n.locale,
+                $.props.sourceEnvironmentId,
+              ),
+            );
+      },
+      CompletedLink: ($, { environmentId, outcome }) => {
+        const linkBack = $.props.linkBack ?? null;
+        // The link back is made on the machine just linked, to the source, once its own link is.
+        if (
+          outcome._tag === "Linked" &&
+          $.model.alsoLinkBack &&
+          linkBack !== null &&
+          linkBack.offered.includes(environmentId)
+        ) {
+          return $.evolve({ outcomes: { ...$.model.outcomes, [environmentId]: outcome } }).run(
+            LinkToMachine.make({
+              source: environmentId,
+              urls: linkBack.source.urls,
+              pairingCode: "",
+              access: $.model.access,
+              expected: {
+                environmentId: linkBack.source.environmentId,
+                label: linkBack.source.label,
+              },
+              mint: true,
+            }).pipe(
+              Command.map((result) =>
+                LinkSeveralMessage.CompletedLinkBack({
+                  environmentId,
+                  outcome:
+                    result.error === null
+                      ? { _tag: "Linked" }
+                      : {
+                          _tag: "Failed",
+                          detail: result.mintFailed
+                            ? null
+                            : resolveMarkedText(result.error, messagesFor($.reads.i18n.locale)),
+                        },
+                }),
+              ),
+            ),
+          );
+        }
+        const step = finishMachine($.model, environmentId, {
+          ...$.model.outcomes,
+          [environmentId]: outcome,
+        });
+        const next = $.evolve(step.patch);
+        return step.nextMachine === undefined
+          ? next
+          : next.run(
+              linkCommand(
+                step.nextMachine,
                 $.model.access,
                 $.reads.i18n.locale,
                 $.props.sourceEnvironmentId,
@@ -218,6 +312,17 @@ export const LinkSeveralDialog = Html.component({
       const results = Object.values(model.outcomes);
       const failed = results.filter((result) => result._tag === "Failed").length;
       const linked = results.length - failed;
+      const backFailed = Object.values(model.back).filter(
+        (result) => result._tag === "Failed",
+      ).length;
+      const linkBack = h.props.linkBack ?? null;
+      const backOffered =
+        linkBack !== null &&
+        selectable.some((machine) => linkBack.offered.includes(machine.environmentId));
+      const oneWayOnly =
+        linkBack === null
+          ? 0
+          : chosen.filter((machine) => !linkBack.offered.includes(machine.environmentId)).length;
       const access = AGENTS_ACCESS_LEVELS.find((level) => level.access === model.access);
       return Dialog.Root(h, {
         key: "link-several",
@@ -306,6 +411,11 @@ export const LinkSeveralDialog = Html.component({
                               : m(
                                   msg`Linked ${{ linked }} of ${{ total: results.length }}. The ones that failed stay selected, so you can try them again.`,
                                 ),
+                            backFailed > 0
+                              ? ` ${m(
+                                  msg`${plural({ count: backFailed }, { one: part`${n} machine could not link back.`, other: part`${n} machines could not link back.` })}`,
+                                )}`
+                              : null,
                           )
                       : null,
                     h.div.class("space-y-1.5").children(
@@ -332,6 +442,47 @@ export const LinkSeveralDialog = Html.component({
                           )}`,
                         ),
                     ),
+                    backOffered && linkBack !== null
+                      ? h.label
+                          .class(
+                            "flex cursor-pointer items-start gap-2.5 text-sm has-data-disabled:cursor-default",
+                          )
+                          .children(
+                            Checkbox(h, {
+                              key: "also-link-back",
+                              checked: model.alsoLinkBack,
+                              disabled: busy,
+                              label: m(
+                                msg`Also link each machine back to ${{ source: linkBack.source.label }}`,
+                              ),
+                              onCheckedChange: (checked) =>
+                                LinkSeveralMessage.ToggledLinkBack({ checked }),
+                            }),
+                            h.span
+                              .class("min-w-0 space-y-0.5")
+                              .children(
+                                h.span
+                                  .class("block font-medium text-foreground")
+                                  .children(
+                                    m(
+                                      msg`Also link each machine back to ${{ source: linkBack.source.label }}`,
+                                    ),
+                                  ),
+                                h.span
+                                  .class("block text-xs text-muted-foreground")
+                                  .children(
+                                    m(
+                                      msg`Agents there can then work on ${{ source: linkBack.source.label }} too.`,
+                                    ),
+                                    model.alsoLinkBack && oneWayOnly > 0
+                                      ? ` ${m(
+                                          msg`${plural({ count: oneWayOnly }, { one: part`${n} machine stays one-way.`, other: part`${n} machines stay one-way.` })}`,
+                                        )}`
+                                      : null,
+                                  ),
+                              ),
+                          )
+                      : null,
                   ),
               ),
               Dialog.Footer(h, { variant: "bare" }).children(
@@ -409,17 +560,32 @@ const MachineRow = (
     readonly selected: ReadonlyArray<EnvironmentId>;
     readonly linking: ReadonlyArray<EnvironmentId>;
     readonly outcomes: Readonly<Record<string, typeof Outcome.Type>>;
+    readonly back: Readonly<Record<string, typeof Outcome.Type>>;
   },
   busy: boolean,
   m: M,
 ) => {
   const id = machine.environmentId;
   const outcome = model.outcomes[id];
+  const back = outcome?._tag === "Linked" ? model.back[id] : undefined;
   const available = blocked === null && outcome?._tag !== "Linked";
   const status = model.linking.includes(id)
     ? m(msg("Linking…"))
     : outcome?._tag === "Linked"
-      ? m(msg({ context: "status of a machine that was just linked" })`Linked`)
+      ? back?._tag === "Linked"
+        ? m(
+            msg({
+              context: "status of a machine that was just linked in both directions",
+            })`Linked both ways`,
+          )
+        : back?._tag === "Failed"
+          ? m(
+              msg({
+                context:
+                  "status of a machine: the link to it was made, the link back from it failed",
+              })`Linked one way`,
+            )
+          : m(msg({ context: "status of a machine that was just linked" })`Linked`)
       : outcome?._tag === "Failed"
         ? m(msg("Could not link"))
         : blocked === null
@@ -447,12 +613,21 @@ const MachineRow = (
             outcome?._tag === "Failed" && outcome.detail !== null
               ? h.span.class("block text-xs text-destructive").children(outcome.detail)
               : null,
+            back?._tag === "Failed"
+              ? h.span
+                  .class("block text-xs text-destructive")
+                  .children(
+                    m(
+                      msg`Could not link back: ${{ reason: back.detail ?? m(msg("Could not link")) }}`,
+                    ),
+                  )
+              : null,
           ),
         status === null
           ? null
           : h.span
               .class(
-                outcome?._tag === "Failed"
+                outcome?._tag === "Failed" || back?._tag === "Failed"
                   ? "shrink-0 text-xs text-destructive"
                   : "shrink-0 text-xs text-muted-foreground",
               )

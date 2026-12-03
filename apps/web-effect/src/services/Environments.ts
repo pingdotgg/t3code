@@ -149,6 +149,8 @@ export const EnvironmentEntry = Schema.Struct({
   awaitingApproval: Schema.optional(Schema.Boolean),
   /** The host refuses this client version; `blocked` when no saved bearer route can still reach it. */
   unsupported: Schema.optional(Schema.Boolean),
+  /** The host refuses this client until its server is updated (apps/web's serverUpdateRequired). */
+  serverUpdateRequired: Schema.optional(Schema.Boolean),
   blocked: Schema.optional(Schema.Boolean),
   /** The last failure's trace id, offered as "Copy trace ID" while it is failing. */
   traceId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -411,6 +413,7 @@ export function presentEntry(
     address: entryAddress(entry),
     transport: transportOf(entry, routes, activeRouteId),
     relayOnly: routes.length === 1 && hasRelayRoute(entry),
+    serverUpdateRequired: entry.serverUpdateRequired === true,
     ...((presentation) => ({
       connectionPhase: presentation.phase,
       traceId: presentation.traceId,

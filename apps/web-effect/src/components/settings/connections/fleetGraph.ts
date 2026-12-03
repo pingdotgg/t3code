@@ -61,6 +61,10 @@ export interface FleetFacts {
     | undefined;
 }
 
+/** client-runtime's presented phase, else the supervisor's for an entry that has none. */
+export const phaseOf = (entry: EnvironmentEntry) =>
+  entry.connectionPhase ?? (entry.phase === "connected" ? "connected" : "available");
+
 /** The environments that hold links this app can ask about: connected, with links switched on. */
 export const linkHosts = (
   environments: ReadonlyArray<EnvironmentEntry>,
@@ -68,8 +72,7 @@ export const linkHosts = (
 ) =>
   environments.filter(
     (entry) =>
-      entry.connectionPhase === "connected" &&
-      offersLinkedEnvironments(configOf(entry.environmentId)),
+      phaseOf(entry) === "connected" && offersLinkedEnvironments(configOf(entry.environmentId)),
   );
 
 /** apps/web's useFleetGraph inputs, from what web-effect reads. */
@@ -87,7 +90,7 @@ export function fleetGraphOf(input: {
   const machineById = new Map(input.machines.map((machine) => [machine.environmentId, machine]));
   const environments = input.environments.map((entry): FleetEnvironmentInput => {
     const facts = input.factsOf(entry.environmentId);
-    const connected = entry.connectionPhase === "connected";
+    const connected = phaseOf(entry) === "connected";
     const offersLinks = offersLinkedEnvironments(facts.config);
     const routes = entry.routes ?? [];
     const outgoing: FleetOutgoingLinks =
@@ -105,7 +108,7 @@ export function fleetGraphOf(input: {
         input.machineOf(entry.environmentId) ??
         machineById.get(entry.environmentId)?.machine ??
         null,
-      phase: entry.connectionPhase ?? "available",
+      phase: phaseOf(entry),
       enabled: entry.enabled !== false,
       routes: routes.map((route) => ({
         id: route.routeId,

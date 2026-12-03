@@ -1,4 +1,4 @@
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { Mount, type View } from "effect/ui";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess, type EnvironmentId } from "@t3tools/contracts";
@@ -42,6 +42,7 @@ import {
   isLinkEdge,
   isRouteEdge,
   layoutFleetGraph,
+  type FleetDirection,
   linkNeedsAttention,
   linkTroubleRank,
   worseLinkHealth,
@@ -67,6 +68,15 @@ import { savedStatus, transportText } from "./connections/savedEnvironmentView.t
 // logic (@t3tools/client-runtime/environments-map): routes, links, stacks, drag-to-link and details.
 
 const ACCESS_LEVELS = AuthMcpClientAccess.literals;
+const ARROW_ROVE: Partial<Record<string, FleetDirection>> = {
+  ArrowUp: "up",
+  ArrowDown: "down",
+  ArrowLeft: "left",
+  ArrowRight: "right",
+};
+
+/** Each machine button on the map, keyed by its node id, so arrow keys can move focus to it. */
+export const MapNodeRef = Html.ref("EnvironmentsMapNode", "button");
 const accessLevel = (access: string) => ACCESS_LEVELS.findIndex((level) => level === access);
 const ACCESS_STROKE_WIDTHS = [1.25, 1.75, 2.25, 2.75, 3.5];
 const ACCESS_STROKE_OPACITIES = [0.4, 0.5, 0.62, 0.76, 0.9];
@@ -146,7 +156,7 @@ export function healthLabel(health: PeerLinkHealth, m: Messages): string {
 }
 
 /** apps/web's peerLinkStatusText: a link's health in a sentence. */
-const peerLinkStatusText = (health: PeerLinkHealth, m: Messages) =>
+export const peerLinkStatusText = (health: PeerLinkHealth, m: Messages) =>
   health.kind === "expired"
     ? m(msg("Expired. Link it again with a new pairing code."))
     : health.kind === "unreachable"
@@ -398,6 +408,10 @@ export interface FleetMapOptions<M, RS, RC = never> {
   readonly connectProblem: { readonly message: string; readonly onRetry: M } | null;
   readonly onSelect: (focus: FleetFocus | null) => M;
   readonly onTick: (ids: ReadonlyArray<string>) => M;
+  /** The machine that holds the map's tab stop. */
+  readonly roving: string;
+  readonly onRove: (id: string) => M;
+  readonly onArrow: (id: string, direction: FleetDirection) => M;
   readonly onLink: (sourceId: string, targetId: string | null) => M;
   readonly onLinkSeveral: (sourceId: string) => M;
   readonly onLinkOne: (sourceId: string, targetId: string) => M;
@@ -444,6 +458,7 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
 ) => {
   const { graph, stacks, m } = options;
   const layout = layoutFleetGraph(graph, stacks);
+  const tabStop = layout.nodes.has(options.roving) ? options.roving : FLEET_CLIENT_NODE_ID;
   const nodeById = new Map(graph.nodes.map((node) => [node.id, node]));
   const labelOf = (id: string) => nodeById.get(id)?.label ?? "";
   const links = graph.edges.filter(isLinkEdge);
@@ -974,14 +989,38 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
     if (rect === undefined) return null;
     const style = `left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px`;
     const selected = isSelected("node", node.id);
+    // apps/web's roving focus: one machine is the tab stop; arrow keys move between machines
+    // and Space ticks one for a batch link.
+    const tickable = node.kind !== "client";
     const base = (label: string) =>
       h.button
+        .ref(MapNodeRef.at(node.id))
         .attr("type", "button")
         .attr(MAP_ITEM_ATTRIBUTE, node.id)
-        .attr("aria-label", label)
+        .attr(
+          "aria-label",
+          options.ticked.has(node.id)
+            ? m(msg({ context: "a machine ticked on a map" })`${{ label }}, selected`)
+            : label,
+        )
         .attr("aria-pressed", selected ? "true" : "false")
+        .attr("tabindex", node.id === tabStop ? "0" : "-1")
         .attr("style", style)
-        .on("click", nodeClick(node.id));
+        .on("click", nodeClick(node.id))
+        .on("focus", () => options.onRove(node.id))
+        .on(
+          "keydown",
+          ({ key, repeat }) => {
+            if (key === " ") return tickable && !repeat ? options.onTick([node.id]) : undefined;
+            const direction = ARROW_ROVE[key];
+            return direction === undefined ? undefined : options.onArrow(node.id, direction);
+          },
+          { preventDefault: true },
+        )
+        // The keydown ticked the machine; without this the button would also click.
+        .on("keyup", ({ key }) => (key === " " && tickable ? options.onRove(node.id) : undefined), {
+          preventDefault: true,
+        });
     if (node.kind === "client") {
       return base(node.label)
         .key(node.id)

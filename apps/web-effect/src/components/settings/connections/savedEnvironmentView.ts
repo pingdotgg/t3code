@@ -23,7 +23,7 @@ import {
 } from "../../../ui/index.ts";
 import { MACHINE_KIND_LABELS, MachineIcon } from "../AgentsMachineIcon.ts";
 import { serverIsBehind } from "../../../domain/updates/updateEverything.logic.ts";
-import { CLIENT_VERSION, ServerUpdateAction } from "./ServerUpdate.ts";
+import { CLIENT_VERSION, OutdatedServerUpdateAction, ServerUpdateAction } from "./ServerUpdate.ts";
 import type { SessionGrantsResult } from "./connectionsData.ts";
 
 // apps/web/src/components/settings/itemRows.ts.
@@ -271,6 +271,13 @@ export const SavedRow = <M>(
             }),
           ),
         ),
+        // apps/web: a host that refuses this client is updated over a bare socket.
+        env.unsupported === true && env.serverUpdateRequired === true
+          ? OutdatedServerUpdateAction(h, {
+              key: `outdated-update:${env.environmentId}`,
+              props: { environmentId: env.environmentId, label: env.label },
+            })
+          : null,
         enabled
           ? ServerUpdateAction(h, {
               key: `server-update:${env.environmentId}`,

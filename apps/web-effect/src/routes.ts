@@ -117,8 +117,15 @@ export const AppRoute = Route.union({
   Settings: Route.make("/settings"),
   SettingsSection: Route.make("/settings/:section", {
     params: { section: Schema.String },
-    // The project in scope (its grouping key), as apps/web's `?project=`.
-    search: { project: Schema.optional(Schema.String) },
+    // The project in scope (its grouping key), as apps/web's `?project=`. On Environments,
+    // `connect` (with `label`, `host`) opens Add environment for that machine, as apps/web's
+    // addEnvironmentPrefillAtom.
+    search: {
+      project: Schema.optional(Schema.String),
+      connect: Schema.optional(Schema.String),
+      label: Schema.optional(Schema.String),
+      host: Schema.optional(Schema.String),
+    },
   }),
   /** A thread on an environment this client may not reach, read through one linked to it. */
   LinkedThread: Route.make("/linked/:viaEnvironmentId/:linkedEnvironmentId/:linkedThreadId", {
