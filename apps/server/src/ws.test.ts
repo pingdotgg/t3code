@@ -1,8 +1,9 @@
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
-import { WebSocket } from "@effect/platform-node/NodeWS";
+import { layerWebSocketConstructor, WebSocket } from "@effect/platform-node/NodeWS";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Bind an isolated WebSocket negotiation fixture.
 import * as NodeHttp from "node:http";
+import * as NodeZlib from "node:zlib";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -12,6 +13,8 @@ import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  CommandId,
+  DEFAULT_SERVER_SETTINGS,
   type ManagedPolicySummary,
   type WorkflowRun,
   type WorkflowStep,
@@ -20,11 +23,13 @@ import {
   AuthTerminalOperateScope,
   ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
+  ORCHESTRATION_V2_WS_METHODS,
   EnvironmentId,
   EventId,
   GitManagerError,
   VcsProcessSpawnError,
   MessageId,
+  NodeId,
   mcpClientScopes,
   ProjectId,
   ThreadId,
@@ -41,14 +46,25 @@ import {
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  OrchestrationV2ShellStreamItem,
   type OrchestrationV2StoredEvent,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
   type OrchestrationProjectShell,
   type ServerConfig,
-  type ServerConfigStreamEvent,
+  ServerConfigStreamEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
+import {
+  joinSocketFrameParts,
+  layerSocketSchemaBinary,
+  SCHEMA_BINARY_PING_FRAME,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+  SOCKET_RPC_CODEC_QUERY_PARAM,
+  SOCKET_RPC_CODEC_SCHEMA_BINARY,
+} from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
@@ -61,6 +77,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import * as Socket from "effect/socket/Socket";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
@@ -69,7 +87,15 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
+import {
+  Rpc,
+  RpcClient,
+  RpcGroup,
+  RpcMessage,
+  RpcSchema,
+  RpcSerialization,
+  RpcServer,
+} from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -3419,4 +3445,911 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect("compiles every WsRpcGroup schema under layerSocketSchemaBinary", () =>
+  Effect.gen(function* () {
+    const serialization = yield* RpcSerialization.RpcSerialization;
+    assert.isAbove(WsRpcGroup.requests.size, 100);
+    for (const rpc of WsRpcGroup.requests.values()) {
+      serialization.codecFor(rpc.payloadSchema);
+      serialization.codecFor(Rpc.exitSchema(rpc));
+      if (RpcSchema.isStreamSchema(rpc.successSchema)) {
+        serialization.codecFor(Schema.NonEmptyArray(rpc.successSchema.success));
+      }
+    }
+    serialization.codecFor(Schema.Defect());
+    serialization.codecFor(Schema.Exit(Schema.Never, Schema.Never, Schema.Defect()));
+  }).pipe(Effect.provide(layerSocketSchemaBinary)),
+);
+
+it.live(
+  "serves WsRpcGroup streams, commands, defects, split frames, and heartbeats over schema-binary",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* settings.updateSettings({ speechAcceleration: "gpu:cuda:0" });
+      yield* keybindings.upsertKeybindingRule({
+        key: "mod+alt+b",
+        command: "script.build.run",
+      });
+
+      const nowIso = "2026-11-01T12:00:00.000Z";
+      const nowUtc = DateTime.makeUnsafe(nowIso);
+      const instanceId = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project:binary");
+      const threadId = ThreadId.make("thread:binary");
+      const runId = RunId.make("run:binary-1");
+      const nodeId = NodeId.make("node:binary-1");
+      const messageId = MessageId.make("message:binary-1");
+      const itemId = TurnItemId.make("item:binary-1");
+      const liveItemId = TurnItemId.make("item:binary-live");
+      const largeText = "binary-payload-".repeat(15_000);
+
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: "1.0.0",
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: nowIso,
+        models: [
+          {
+            slug: "gpt-5",
+            name: "GPT-5",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [{ name: "review" }],
+        skills: [],
+      };
+      const projectShell: OrchestrationProjectShell = {
+        id: projectId,
+        title: "Binary Test Project",
+        workspaceRoot: "/tmp/binary-project",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      const threadShell: OrchestrationV2ThreadShell = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Binary thread",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "main",
+        worktreePath: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        activeProviderThreadId: null,
+        latestRunId: runId,
+        activeRunId: null,
+        status: "completed",
+        pendingRuntimeRequest: null,
+        latestVisibleMessage: {
+          id: messageId,
+          role: "assistant",
+          text: "Summary",
+          updatedAt: nowUtc,
+        },
+        latestUserMessageAt: nowUtc,
+        hasActionableProposedPlan: false,
+        pendingBackgroundTasks: [],
+        providerInstanceHistory: [instanceId],
+        itemCount: 1,
+        visibleItemCount: 1,
+        createdAt: nowUtc,
+        updatedAt: nowUtc,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        deletedAt: null,
+      };
+      const appThread: OrchestrationV2AppThread = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Binary thread",
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: "main",
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: nowUtc,
+        updatedAt: nowUtc,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: nowUtc,
+        deletedAt: null,
+      };
+      const largeAssistantItem: OrchestrationV2TurnItem = {
+        id: itemId,
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: null,
+        startedAt: nowUtc,
+        completedAt: nowUtc,
+        updatedAt: nowUtc,
+        type: "assistant_message",
+        messageId,
+        text: largeText,
+        streaming: false,
+      };
+      const largeProjection: OrchestrationV2ThreadProjection = {
+        thread: appThread,
+        runs: [],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [],
+        plans: [],
+        turnItems: [largeAssistantItem],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        contextTransfers: [],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: itemId,
+            item: largeAssistantItem,
+          },
+        ],
+        updatedAt: nowUtc,
+      };
+      const liveTurnItem: OrchestrationV2TurnItem = {
+        ...largeAssistantItem,
+        id: liveItemId,
+        ordinal: 1,
+        text: "live delta complete",
+      };
+
+      const liveThreadEvents = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const enrichmentChanges =
+        yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
+
+      const services = Layer.mergeAll(
+        layerUnusedConfigRpcServices,
+        Layer.mock(ServerBrowser.ServerBrowser)({
+          profileReporter: Effect.succeed(() => Effect.void),
+        }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateWebSocketUpgrade: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("binary-test"),
+              subject: "one-time-token",
+              method: "bearer-access-token",
+              scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+            }),
+          getDescriptor: () =>
+            Effect.succeed({
+              policy: "loopback-browser",
+              bootstrapMethods: [],
+              sessionMethods: ["browser-session-cookie"],
+              sessionCookieName: "binary-test-session",
+            }),
+        }),
+        Layer.mock(SessionStore.SessionStore)({
+          cookieName: "binary-test",
+          legacyCookieName: undefined,
+          markConnected: () => Effect.void,
+          markDisconnected: () => Effect.void,
+          awaitInvalidation: () => Effect.never,
+        }),
+        Layer.mock(AnalyticsService.AnalyticsService)({
+          recordOwners: () => Effect.void,
+          record: () => Effect.succeed(true),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          scratchRoot: Effect.succeedNone,
+          namedProjectsRoot: process.cwd(),
+        }),
+        Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([provider]),
+          streamChanges: Stream.never,
+        }),
+        Layer.mock(UsageLimitSources.UsageLimitSources)({ streamChanges: Stream.make([]) }),
+        Layer.mock(ExternalLauncher.ExternalLauncher)({
+          resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
+          resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+        }),
+        Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
+          resolveTargets: () => Effect.succeed([]),
+        }),
+        Layer.mock(DirectEndpoints.DirectEndpoints)({
+          resolveAvailable: () => Effect.succeed([]),
+          resolve: () => Effect.succeed([]),
+        }),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getDescriptor: Effect.succeed({
+            environmentId: EnvironmentId.make("binary-test"),
+            label: "Binary test",
+            platform: { os: "linux", arch: "x64" },
+            serverVersion: "0.0.0",
+            capabilities: {
+              repositoryIdentity: false,
+              wsRpcCodecs: ["json", SOCKET_RPC_CODEC_SCHEMA_BINARY],
+            },
+          }),
+        }),
+        Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({
+          enqueueCommand: (effect) => effect,
+        }),
+        Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({
+          latestApplicationSequence: Effect.succeed(7),
+          streamProjectedApplicationEvents: () => Stream.never,
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          listShells: () => Effect.succeed([projectShell]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+        }),
+        Layer.mock(ProjectEnrichment.ProjectEnrichmentService)({
+          subscribeChanges: PubSub.subscribe(enrichmentChanges),
+          getAvailable: () =>
+            Effect.succeed({
+              repositoryIdentity: null,
+              faviconPath: null,
+              repositoryIdentityResolved: true,
+            }),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          listActiveShellIndex: () => Effect.succeed([]),
+          readShellSnapshot: () =>
+            Effect.succeed(
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: 7,
+                threads: [threadShell],
+                archivedThreads: [],
+              }),
+            ),
+          ensureLegacyTranscript: () => Effect.void,
+          getThreadSnapshotWindow: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: 7,
+              projection: largeProjection,
+            }),
+          streamStoredEventsFrom: () => Stream.fromQueue(liveThreadEvents),
+          dispatch: (command) =>
+            command.commandId === CommandId.make("cmd-reject")
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorCommandRejectedError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                  }),
+                )
+              : Effect.succeed({ sequence: 42, storedEvents: [] }),
+        }),
+        Layer.mock(Workflows.Workflows)({
+          get: () => Effect.die("boom"),
+        }),
+        Layer.mock(VcsProcess.VcsProcess)({
+          run: (input) =>
+            Effect.fail(
+              new VcsProcessSpawnError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                cause: "No VCS commands in binary WS fixture",
+              }),
+            ),
+        }),
+        ProviderInstallationGate.layer,
+        FetchHttpClient.layer,
+      );
+
+      const serverContext = yield* Layer.build(
+        HttpRouter.serve(Ws.layer, { disableListenLog: true }).pipe(
+          Layer.provideMerge(
+            NodeHttpServer.layer(NodeHttp.createServer, {
+              host: "127.0.0.1",
+              port: 0,
+              websocket: { perMessageDeflate: true },
+            }),
+          ),
+          Layer.provide(services),
+        ),
+      );
+      const server = Context.get(serverContext, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const binaryUrl = `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}&${SOCKET_FRAME_PARTS_QUERY_PARAM}=1&${SOCKET_RPC_CODEC_QUERY_PARAM}=${SOCKET_RPC_CODEC_SCHEMA_BINARY}`;
+
+      const rawInboundFrames: Array<string | Uint8Array> = [];
+      const observedSocket = yield* Socket.makeWebSocket(binaryUrl, {
+        headers: { origin: "t3code://app" },
+      }).pipe(
+        Effect.provide(layerWebSocketConstructor),
+        Effect.map((baseSocket) =>
+          joinSocketFrameParts(
+            Socket.make({
+              reader: Effect.map(baseSocket.reader, (reader) => ({
+                ...reader,
+                pull: Effect.tap(reader.pull, (batch) =>
+                  Effect.sync(() => {
+                    for (const frame of batch) {
+                      rawInboundFrames.push(frame instanceof Uint8Array ? frame.slice() : frame);
+                    }
+                  }),
+                ),
+              })),
+              writer: baseSocket.writer,
+            }),
+          ),
+        ),
+      );
+      const clientProtocol = yield* Layer.build(
+        RpcClient.layerProtocolSocket({ retryTransientErrors: false }).pipe(
+          Layer.provide(
+            Layer.mergeAll(Layer.succeed(Socket.Socket, observedSocket), layerSocketSchemaBinary),
+          ),
+        ),
+      );
+      const client = yield* RpcClient.make(WsRpcGroup, { disableTracing: true }).pipe(
+        Effect.provide(clientProtocol),
+      );
+
+      const configQueue = yield* client[WS_METHODS.subscribeServerConfig]({}, { asQueue: true });
+      const initialConfig = yield* Queue.take(configQueue);
+      assert.equal(initialConfig.type, "snapshot");
+      if (initialConfig.type !== "snapshot") return yield* Effect.die("Missing config snapshot");
+      assert.equal(initialConfig.config.settings.speechAcceleration, "gpu:cuda:0");
+      assert.isTrue(
+        initialConfig.config.keybindings.some((rule) => rule.command === "terminal.toggle"),
+      );
+      assert.isTrue(
+        initialConfig.config.keybindings.some((rule) => rule.command === "script.build.run"),
+      );
+      assert.equal(initialConfig.config.providers[0]?.instanceId, instanceId);
+
+      yield* settings.updateSettings({ defaultAutoPull: true });
+      let liveConfig = yield* Queue.take(configQueue);
+      while (liveConfig.type === "snapshot") {
+        liveConfig = yield* Queue.take(configQueue);
+      }
+      assert.equal(liveConfig.type, "settingsUpdated");
+      if (liveConfig.type === "settingsUpdated") {
+        assert.isTrue(liveConfig.payload.settings.defaultAutoPull);
+      }
+
+      const [shellItem] = yield* client[ORCHESTRATION_V2_WS_METHODS.subscribeShell]({}).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      assert.equal(shellItem?.kind, "snapshot");
+      if (shellItem?.kind === "snapshot") {
+        assert.deepEqual(
+          shellItem.snapshot.projects.map((project) => project.id),
+          [projectId],
+        );
+        assert.equal(shellItem.snapshot.threads[0]?.id, threadId);
+        assert.deepEqual(shellItem.snapshot.threads[0]?.createdAt, nowUtc);
+      }
+
+      const threadQueue = yield* client[ORCHESTRATION_V2_WS_METHODS.subscribeThread](
+        {
+          threadId,
+          acceptBoundedSnapshot: true,
+          acceptCompactIds: true,
+        },
+        { asQueue: true },
+      );
+      const threadSnapshot = yield* Queue.take(threadQueue);
+      assert.equal(threadSnapshot.kind, "snapshot");
+      if (threadSnapshot.kind !== "snapshot") return yield* Effect.die("Missing thread snapshot");
+      assert.isUndefined(threadSnapshot.idTable);
+      assert.deepEqual(threadSnapshot.projection.thread.createdAt, nowUtc);
+      const decodedItem = threadSnapshot.projection.visibleTurnItems[0]?.item;
+      assert.equal(decodedItem?.type, "assistant_message");
+      if (decodedItem?.type === "assistant_message") {
+        assert.equal(decodedItem.text, largeText);
+      }
+      assert.isTrue(rawInboundFrames.every((frame) => frame instanceof Uint8Array));
+      assert.isTrue(
+        rawInboundFrames.some(
+          (frame) =>
+            frame instanceof Uint8Array &&
+            frame.byteLength >= 2 &&
+            frame[0] === 0x00 &&
+            frame[1] === 0x01,
+        ),
+      );
+      assert.isTrue(
+        rawInboundFrames.some(
+          (frame) =>
+            frame instanceof Uint8Array &&
+            frame.byteLength >= 2 &&
+            frame[0] === 0x00 &&
+            frame[1] === 0x02,
+        ),
+      );
+
+      yield* Queue.offer(liveThreadEvents, {
+        sequence: 8,
+        commandId: null,
+        event: {
+          id: EventId.make("evt:binary-live"),
+          threadId,
+          occurredAt: nowUtc,
+          type: "turn-item.updated",
+          payload: liveTurnItem,
+        },
+      });
+      const liveThreadItem = yield* Queue.take(threadQueue);
+      assert.equal(liveThreadItem.kind, "event");
+      if (liveThreadItem.kind === "event") {
+        assert.equal(liveThreadItem.sequence, 8);
+        assert.equal(liveThreadItem.event.type, "turn-item.updated");
+        if (
+          liveThreadItem.event.type === "turn-item.updated" &&
+          liveThreadItem.event.payload.type === "assistant_message"
+        ) {
+          assert.equal(liveThreadItem.event.payload.text, "live delta complete");
+        }
+      }
+
+      const dispatchOk = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "thread.pin",
+        commandId: CommandId.make("cmd-ok"),
+        threadId,
+      });
+      assert.deepEqual(dispatchOk, { sequence: 42 });
+
+      const dispatchError = yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        type: "thread.pin",
+        commandId: CommandId.make("cmd-reject"),
+        threadId,
+      }).pipe(Effect.flip);
+      assert.equal(dispatchError._tag, "OrchestrationV2DispatchCommandError");
+
+      const defectExit = yield* Effect.exit(
+        client[WS_METHODS.workflowsGet]({ runId: "run-defect" }),
+      );
+      assert.isTrue(Exit.isFailure(defectExit));
+      if (Exit.isFailure(defectExit)) {
+        assert.isTrue(Cause.hasDies(defectExit.cause));
+      }
+      const probeAfterDefect = yield* client[WS_METHODS.serverProbe]({});
+      assert.isString(probeAfterDefect.serverTime);
+
+      const roundTripRawPing = (url: string, payload: string | Uint8Array) =>
+        Effect.acquireUseRelease(
+          Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
+          (socket) =>
+            Effect.promise(
+              () =>
+                new Promise<{ readonly data: Buffer; readonly isBinary: boolean }>(
+                  (resolve, reject) => {
+                    socket.once("error", reject);
+                    socket.once("open", () => {
+                      socket.once("message", (data, isBinary) => {
+                        const buffer = Buffer.isBuffer(data)
+                          ? data
+                          : Array.isArray(data)
+                            ? Buffer.concat(data)
+                            : Buffer.from(data);
+                        resolve({ data: buffer, isBinary });
+                      });
+                      socket.send(payload);
+                    });
+                  },
+                ),
+            ),
+          (socket) => Effect.sync(() => socket.terminate()),
+        );
+
+      const binarySerialization = yield* RpcSerialization.RpcSerialization.pipe(
+        Effect.provide(layerSocketSchemaBinary),
+      );
+      const binaryPong = yield* roundTripRawPing(binaryUrl, SCHEMA_BINARY_PING_FRAME);
+      assert.isTrue(binaryPong.isBinary);
+      assert.deepEqual(
+        binarySerialization
+          .makeUnsafe()
+          .decode(
+            new Uint8Array(
+              binaryPong.data.buffer,
+              binaryPong.data.byteOffset,
+              binaryPong.data.byteLength,
+            ),
+          ),
+        [{ _tag: "Pong" }],
+      );
+
+      const legacyJsonUrl = `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
+      const legacyPong = yield* roundTripRawPing(legacyJsonUrl, '{"_tag":"Ping"}');
+      assert.isFalse(legacyPong.isBinary);
+      assert.equal(legacyPong.data.toString("utf8"), '{"_tag":"Pong"}');
+
+      const unknownCodecPong = yield* roundTripRawPing(
+        `${legacyJsonUrl}&${SOCKET_RPC_CODEC_QUERY_PARAM}=unknown`,
+        '{"_tag":"Ping"}',
+      );
+      assert.isFalse(unknownCodecPong.isBinary);
+      assert.equal(unknownCodecPong.data.toString("utf8"), '{"_tag":"Pong"}');
+    }).pipe(Effect.scoped, Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect(
+  "reduces raw and deflated wire bytes over JSON for realistic config, shell, and thread chunks",
+  () =>
+    Effect.gen(function* () {
+      const jsonSerialization = yield* RpcSerialization.RpcSerialization.pipe(
+        Effect.provide(RpcSerialization.layerJson),
+      );
+      const binarySerialization = yield* RpcSerialization.RpcSerialization.pipe(
+        Effect.provide(layerSocketSchemaBinary),
+      );
+
+      const measureChunkSavings = <A, E>(schema: Schema.Codec<A, E, never, never>, item: A) =>
+        Effect.gen(function* () {
+          const chunkSchema = Schema.NonEmptyArray(schema);
+          const jsonCodec = jsonSerialization.codecFor(chunkSchema);
+          const encodeJsonValues = Schema.encodeUnknownEffect(jsonCodec);
+          const jsonValues = yield* encodeJsonValues([item]);
+          const jsonWire = jsonSerialization
+            .makeUnsafe()
+            .encode({ _tag: "Chunk", requestId: 1, values: jsonValues });
+          if (typeof jsonWire !== "string") {
+            return yield* Effect.die("Expected JSON chunk frame to encode as a string.");
+          }
+          const jsonBytes = Buffer.from(jsonWire, "utf8");
+
+          const binaryCodec = binarySerialization.codecFor(chunkSchema);
+          const encodeBinaryValues = Schema.encodeUnknownEffect(binaryCodec);
+          const decodeBinaryValues = Schema.decodeUnknownEffect(binaryCodec);
+          const binaryValues = yield* encodeBinaryValues([item]);
+          const binaryParser = binarySerialization.makeUnsafe();
+          const encodedBinaryWire = binaryParser.encode({
+            _tag: "Chunk",
+            requestId: 1,
+            values: binaryValues instanceof Uint8Array ? binaryValues.slice() : binaryValues,
+          });
+          if (!(encodedBinaryWire instanceof Uint8Array)) {
+            return yield* Effect.die("Expected SchemaBinary chunk frame to encode as Uint8Array.");
+          }
+          const binaryWire = encodedBinaryWire.slice();
+
+          const decodedEnvelopes = binaryParser.decode(binaryWire);
+          assert.equal(decodedEnvelopes.length, 1);
+          const envelope = decodedEnvelopes[0] as {
+            readonly _tag: string;
+            readonly requestId: string | number;
+            readonly values: unknown;
+          };
+          assert.equal(envelope._tag, "Chunk");
+          assert.equal(envelope.requestId, 1);
+          const decodedItems = yield* decodeBinaryValues(envelope.values);
+          assert.deepEqual(decodedItems, [item]);
+
+          return {
+            jsonRaw: jsonBytes.byteLength,
+            binaryRaw: binaryWire.byteLength,
+            jsonDeflated: NodeZlib.deflateRawSync(jsonBytes).byteLength,
+            binaryDeflated: NodeZlib.deflateRawSync(binaryWire).byteLength,
+          };
+        });
+
+      const baseMs = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-11-01T12:00:00.000Z"));
+      const utcAt = (offsetSeconds: number) => DateTime.makeUnsafe(baseMs + offsetSeconds * 1000);
+      const isoAt = (offsetSeconds: number) => DateTime.formatIso(utcAt(offsetSeconds));
+      const instanceId = ProviderInstanceId.make("codex");
+      const projectIds = Array.from({ length: 4 }, (_, index) =>
+        ProjectId.make(`project:bench-${index}`),
+      );
+      const threadId = ThreadId.make("thread:bench-primary");
+
+      const configEvent: ServerConfigStreamEvent = {
+        version: 1,
+        type: "snapshot",
+        config: {
+          environment: {
+            environmentId: EnvironmentId.make("env:bench"),
+            label: "Workstation",
+            platform: { os: "linux", arch: "x64", machine: "desktop" },
+            serverVersion: "1.4.0",
+            capabilities: {
+              repositoryIdentity: true,
+              wsRpcCodecs: ["json", SOCKET_RPC_CODEC_SCHEMA_BINARY],
+            },
+          },
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: [],
+            sessionMethods: ["browser-session-cookie"],
+            sessionCookieName: "t3-session",
+          },
+          cwd: "/workspace/t3code",
+          keybindingsConfigPath: "/home/dev/.t3/keybindings.json",
+          keybindings: Array.from({ length: 24 }, (_, index) => ({
+            command: index % 4 === 0 ? (`script.task-${index}.run` as const) : "terminal.toggle",
+            shortcut: {
+              key: String.fromCharCode(97 + (index % 26)),
+              metaKey: index % 2 === 0,
+              ctrlKey: index % 3 === 0,
+              shiftKey: index % 5 === 0,
+              altKey: false,
+              modKey: true,
+            },
+          })),
+          issues: [],
+          providers: (["codex", "claudeAgent", "cursor"] as const).map((driver, providerIndex) => ({
+            instanceId: ProviderInstanceId.make(driver),
+            driver: ProviderDriverKind.make(driver),
+            enabled: true,
+            installed: true,
+            version: `2.${providerIndex}.1`,
+            status: "ready" as const,
+            auth: { status: "authenticated" as const },
+            checkedAt: isoAt(providerIndex * 10),
+            models: Array.from({ length: 12 }, (_, modelIndex) => ({
+              slug: `${driver}-model-${modelIndex}`,
+              name: `${driver} Model ${modelIndex}`,
+              isCustom: modelIndex === 11,
+              isDefault: modelIndex === 0,
+              capabilities: null,
+            })),
+            slashCommands: Array.from({ length: 15 }, (_, cmdIndex) => ({
+              name: `cmd-${providerIndex}-${cmdIndex}`,
+              description: `Run workflow action ${cmdIndex} for ${driver}`,
+            })),
+            skills: Array.from({ length: 10 }, (_, skillIndex) => ({
+              name: `skill-${providerIndex}-${skillIndex}`,
+              description: `Specialized engineering workflow ${skillIndex}`,
+              path: `/workspace/.agents/skills/skill-${providerIndex}-${skillIndex}/SKILL.md`,
+              enabled: skillIndex % 3 !== 0,
+            })),
+          })),
+          availableEditors: ["cursor", "vscode", "file-manager"],
+          observability: {
+            logsDirectoryPath: "/home/dev/.t3/logs",
+            localTracingEnabled: false,
+            otlpTracesEnabled: false,
+            otlpMetricsEnabled: false,
+            otlpLogsEnabled: false,
+          },
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            speechAcceleration: "gpu:cuda:0",
+          },
+        },
+      };
+
+      const shellEvent: OrchestrationV2ShellStreamItem = {
+        kind: "snapshot",
+        snapshot: {
+          schemaVersion: 1,
+          snapshotSequence: 240,
+          projects: projectIds.map((id, index) => ({
+            id,
+            title: `Repository ${index}`,
+            workspaceRoot: `/workspace/repo-${index}`,
+            defaultModelSelection: { instanceId, model: "gpt-5" },
+            scripts: [],
+            createdAt: isoAt(index),
+            updatedAt: isoAt(index + 50),
+          })),
+          threads: Array.from({ length: 40 }, (_, index) => {
+            const id = ThreadId.make(`thread:shell-${index}`);
+            const createdAt = utcAt(index * 17);
+            const updatedAt = utcAt(index * 17 + 120);
+            return {
+              createdBy: "user",
+              creationSource: "web",
+              id,
+              projectId: projectIds[index % projectIds.length]!,
+              title: `Implement feature #${100 + index} on module-${index % 7}`,
+              providerInstanceId: instanceId,
+              modelSelection: {
+                instanceId,
+                model: index % 2 === 0 ? "gpt-5" : "gpt-5-mini",
+                ...(index === 0 ? { options: [{ id: "reasoningEffort", value: "high" }] } : {}),
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: `feat/change-${index}`,
+              worktreePath: index % 3 === 0 ? `/workspace/worktrees/wt-${index}` : null,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+              forkedFrom: null,
+              activeProviderThreadId: ProviderThreadId.make(`prov-thread-${index}`),
+              latestRunId: RunId.make(`run:shell-${index}`),
+              activeRunId: null,
+              status: index % 5 === 0 ? "running" : "completed",
+              pendingRuntimeRequest: null,
+              latestVisibleMessage: {
+                id: MessageId.make(`msg:shell-${index}`),
+                role: "assistant",
+                text: `Completed step ${index} across files/mod-${index}.ts`,
+                updatedAt,
+              },
+              latestUserMessageAt: createdAt,
+              hasActionableProposedPlan: index % 9 === 0,
+              pendingBackgroundTasks: [],
+              providerInstanceHistory: [instanceId],
+              itemCount: 12 + index,
+              visibleItemCount: 8 + (index % 10),
+              createdAt,
+              updatedAt,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              deletedAt: null,
+            };
+          }),
+          archivedThreads: [],
+        },
+      };
+
+      const runs = Array.from({ length: 10 }, (_, index) => ({
+        id: RunId.make(`run:bench-${index}`),
+        threadId,
+        ordinal: index + 1,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5" },
+        providerThreadId: ProviderThreadId.make("prov-thread-bench"),
+        userMessageId: MessageId.make(`msg:user-${index}`),
+        rootNodeId: NodeId.make(`node:root-${index}`),
+        activeAttemptId: null,
+        status: "completed" as const,
+        requestedAt: utcAt(index * 60),
+        startedAt: utcAt(index * 60 + 1),
+        completedAt: utcAt(index * 60 + 45),
+        checkpointId: null,
+        contextHandoffId: null,
+      }));
+      const messages = Array.from({ length: 20 }, (_, index) => ({
+        createdBy: (index % 2 === 0 ? "user" : "agent") as "user" | "agent",
+        creationSource: (index % 2 === 0 ? "web" : "provider") as "web" | "provider",
+        id: MessageId.make(`msg:bench-${index}`),
+        threadId,
+        runId: runs[index % runs.length]!.id,
+        nodeId: NodeId.make(`node:msg-${index}`),
+        role: (index % 2 === 0 ? "user" : "assistant") as "user" | "assistant",
+        text: `Turn ${index} discussion covering module-${index % 6} serialization metrics and validation.`,
+        attachments: [],
+        streaming: false,
+        createdAt: utcAt(index * 30),
+        updatedAt: utcAt(index * 30 + 5),
+      }));
+      const turnItems: Array<OrchestrationV2TurnItem> = Array.from({ length: 60 }, (_, index) => {
+        const startedAt = utcAt(index * 11);
+        const completedAt = utcAt(index * 11 + 4);
+        const base = {
+          id: TurnItemId.make(`item:bench-${index}`),
+          threadId,
+          runId: runs[index % runs.length]!.id,
+          nodeId: NodeId.make(`node:item-${index}`),
+          providerThreadId: ProviderThreadId.make("prov-thread-bench"),
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index,
+          status: "completed" as const,
+          title: `Step ${index}`,
+          startedAt,
+          completedAt,
+          updatedAt: completedAt,
+        };
+        return index % 2 === 0
+          ? {
+              ...base,
+              type: "assistant_message",
+              messageId: messages[index % messages.length]!.id,
+              text: `Updated module-${index % 12}.ts with schema codec check #${index}.`,
+              streaming: false,
+            }
+          : {
+              ...base,
+              type: "command_execution",
+              input: `vp test run packages/shared/src/case-${index}.test.ts`,
+              output: `PASS case-${index}.test.ts (${12 + index}ms)`,
+              exitCode: 0,
+            };
+      });
+      const threadEvent: OrchestrationV2ThreadStreamItem = {
+        kind: "snapshot",
+        snapshotSequence: 512,
+        projection: {
+          thread: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: projectIds[0]!,
+            title: "Benchmark thread",
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "gpt-5" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: "feat/ws-binary",
+            worktreePath: "/workspace/worktrees/ws-binary",
+            activeProviderThreadId: ProviderThreadId.make("prov-thread-bench"),
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: utcAt(0),
+            updatedAt: utcAt(900),
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: utcAt(890),
+            deletedAt: null,
+          },
+          runs,
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          providerThreads: [],
+          providerTurns: [],
+          runtimeRequests: [],
+          messages,
+          plans: [],
+          turnItems,
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          contextTransfers: [],
+          visibleTurnItems: turnItems.map((item, position) => ({
+            position,
+            visibility: "local" as const,
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+          updatedAt: utcAt(900),
+        },
+        historyCursor: null,
+        hasMoreHistory: false,
+        latestLocalTurnOrdinal: 59,
+      };
+
+      const configMetrics = yield* measureChunkSavings(ServerConfigStreamEvent, configEvent);
+      const shellMetrics = yield* measureChunkSavings(OrchestrationV2ShellStreamItem, shellEvent);
+      const threadMetrics = yield* measureChunkSavings(
+        OrchestrationV2ThreadStreamItem,
+        threadEvent,
+      );
+
+      for (const metrics of [configMetrics, shellMetrics, threadMetrics]) {
+        assert.isBelow(metrics.binaryRaw, metrics.jsonRaw * 0.65);
+      }
+      assert.isBelow(threadMetrics.binaryDeflated, threadMetrics.jsonDeflated);
+      // Single-shot deflate without context takeover pays one-time evolution field IDs on wide structs.
+      assert.isBelow(configMetrics.binaryDeflated, configMetrics.jsonDeflated * 1.05);
+      assert.isBelow(shellMetrics.binaryDeflated, shellMetrics.jsonDeflated * 1.05);
+      assert.isBelow(
+        configMetrics.binaryDeflated + shellMetrics.binaryDeflated + threadMetrics.binaryDeflated,
+        configMetrics.jsonDeflated + shellMetrics.jsonDeflated + threadMetrics.jsonDeflated,
+      );
+    }),
 );

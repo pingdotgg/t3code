@@ -14,17 +14,29 @@ export function secretRequestPageUrl(value: string): URL | null {
   }
 }
 
+const SecretRequestSaveAnswer = Schema.Struct({
+  type: Schema.Literal("save"),
+  secret: Schema.optionalKey(Schema.String),
+  values: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+}).pipe(
+  Schema.decodeTo(
+    Schema.Union([
+      Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
+      /** A request with `fields`: one value per field name. */
+      Schema.Struct({
+        type: Schema.Literal("save"),
+        values: Schema.Record(Schema.String, TrimmedNonEmptyString),
+      }),
+    ]),
+  ),
+);
+
 /** Server stores the value under a one-use SecretRef; the thread learns only status. */
 export const SecretRequestAnswerInput = Schema.Struct({
   threadId: ThreadId,
   turnItemId: TurnItemId,
   answer: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("save"), secret: TrimmedNonEmptyString }),
-    /** A request with `fields`: one value per field name. */
-    Schema.Struct({
-      type: Schema.Literal("save"),
-      values: Schema.Record(Schema.String, TrimmedNonEmptyString),
-    }),
+    SecretRequestSaveAnswer,
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),

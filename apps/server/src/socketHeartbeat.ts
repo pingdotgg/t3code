@@ -12,8 +12,16 @@ export const SOCKET_HEARTBEAT_FRAME = '{"_tag":"Pong"}';
 
 const SOCKET_HEARTBEAT_INTERVAL_NANOS = Duration.toNanosUnsafe(SOCKET_HEARTBEAT_INTERVAL);
 
+export interface SocketHeartbeatOptions {
+  readonly frame?: string | Uint8Array;
+}
+
 /** Server side: writes a heartbeat frame after an idle interval for as long as the writer is open. */
-export function withSocketHeartbeat(socket: Socket.Socket): Socket.Socket {
+export function withSocketHeartbeat(
+  socket: Socket.Socket,
+  options?: SocketHeartbeatOptions,
+): Socket.Socket {
+  const frame = options?.frame ?? SOCKET_HEARTBEAT_FRAME;
   return Socket.make({
     reader: socket.reader,
     writer: Effect.gen(function* () {
@@ -35,7 +43,7 @@ export function withSocketHeartbeat(socket: Socket.Socket): Socket.Socket {
           }
           // Stamp before writing so an ignored write failure still sleeps a full interval.
           markWrite();
-          yield* writer.write(SOCKET_HEARTBEAT_FRAME).pipe(Effect.ignore);
+          yield* writer.write(frame).pipe(Effect.ignore);
         }
       });
 

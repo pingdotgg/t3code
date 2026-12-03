@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaAST from "effect/SchemaAST";
 import * as SchemaGetter from "effect/SchemaGetter";
+import * as SchemaIssue from "effect/SchemaIssue";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import {
@@ -27,10 +28,13 @@ import {
   MessageId,
   EnvironmentId,
   NodeId,
+  ForwardCompatibleNullable,
   ForwardCompatibleUnion,
   ForwardCompatibleUnionArray,
   hasUnknownUnionTag,
   isUnknownUnionMember,
+  SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION,
+  UnknownUnionMember,
   NonNegativeInt,
   PlanId,
   PositiveInt,
@@ -534,9 +538,7 @@ export type OrchestrationV2ThreadOpens = typeof OrchestrationV2ThreadOpens.Type;
 
 // Open stats only rank search results, so a value this build cannot read (an
 // older or newer shape) becomes null instead of failing the whole thread.
-const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
-  Schema.catchDecoding(() => Effect.succeedSome(null)),
-);
+const LenientThreadOpens = ForwardCompatibleNullable(OrchestrationV2ThreadOpens);
 
 const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   ...ThreadTitleRegenerationOutcome.fields,
@@ -1274,7 +1276,7 @@ const PendingBackgroundTaskFields = {
   awaited: Schema.optional(Schema.Literal(true)),
 };
 
-export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
+const OrchestrationV2PendingBackgroundTaskUnion = kindUnionWithFallback(
   [
     Schema.Struct({
       ...PendingBackgroundTaskFields,
@@ -1295,6 +1297,30 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     kind: "background_task",
   }),
 );
+
+// Flat binary wire struct skips unknown fields and lets kindUnionWithFallback handle future kinds.
+const OrchestrationV2PendingBackgroundTaskBinaryWire = Schema.Struct({
+  command: Schema.optional(Schema.String),
+  itemId: Schema.optional(Schema.String),
+  sourceThreadId: Schema.optional(Schema.String),
+  taskId: Schema.String,
+  description: Schema.optional(Schema.String),
+  parentTaskId: Schema.optional(Schema.String),
+  nativeItemId: Schema.optional(Schema.String),
+  runId: Schema.optional(Schema.String),
+  awaited: Schema.optional(Schema.Boolean),
+  kind: Schema.optional(Schema.String),
+  providerInstanceId: Schema.optional(Schema.String),
+  childThreadId: Schema.optional(Schema.String),
+});
+
+export const OrchestrationV2PendingBackgroundTask = Schema.toEncoded(
+  OrchestrationV2PendingBackgroundTaskUnion,
+)
+  .annotate({
+    [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: OrchestrationV2PendingBackgroundTaskBinaryWire.ast,
+  })
+  .pipe(Schema.decodeTo(OrchestrationV2PendingBackgroundTaskUnion));
 export type OrchestrationV2PendingBackgroundTask = typeof OrchestrationV2PendingBackgroundTask.Type;
 
 export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
@@ -1549,7 +1575,7 @@ const MonitorPullRequestStamp = Schema.Struct({
 });
 
 /** Encode legacy background_command/background_task shapes first so older clients accept command/subagent sources. */
-export const OrchestrationV2NotificationSource = kindUnionWithFallback(
+const OrchestrationV2NotificationSourceUnion = kindUnionWithFallback(
   [
     Schema.Struct({
       kind: Schema.Literal("delegated_task"),
@@ -1589,6 +1615,24 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
   (kind) => Schema.Struct({ kind }),
   () => ({ kind: "background_task" }),
 );
+
+// Flat binary wire struct skips unknown fields and lets kindUnionWithFallback handle future kinds.
+const OrchestrationV2NotificationSourceBinaryWire = Schema.Struct({
+  kind: Schema.optional(Schema.String),
+  work: Schema.optional(Schema.String),
+  taskIds: Schema.optional(Schema.Array(Schema.String)),
+  childThreadId: Schema.optional(Schema.String),
+  pullRequest: Schema.optional(Schema.toEncoded(MonitorPullRequestStamp)),
+  otherPullRequests: Schema.optional(Schema.Array(Schema.toEncoded(MonitorPullRequestStamp))),
+});
+
+export const OrchestrationV2NotificationSource = Schema.toEncoded(
+  OrchestrationV2NotificationSourceUnion,
+)
+  .annotate({
+    [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: OrchestrationV2NotificationSourceBinaryWire.ast,
+  })
+  .pipe(Schema.decodeTo(OrchestrationV2NotificationSourceUnion));
 export type OrchestrationV2NotificationSource = typeof OrchestrationV2NotificationSource.Type;
 
 export const OrchestrationV2Notification = Schema.Struct({
@@ -2287,6 +2331,40 @@ export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
 });
 export type OrchestrationV2ProjectedTurnItem = typeof OrchestrationV2ProjectedTurnItem.Type;
 
+// Optional `item` absorbs SchemaBinary ABSENT on unknown future turn items without failing the array.
+const OrchestrationV2ProjectedTurnItemBinary = OrchestrationV2ProjectedTurnItem.mapFields(
+  (fields) => ({
+    ...fields,
+    item: Schema.optionalKey(fields.item),
+  }),
+);
+
+const OrchestrationV2ProjectedTurnItemBinaryArray = Schema.Array(
+  OrchestrationV2ProjectedTurnItemBinary,
+).pipe(
+  Schema.decodeTo(
+    Schema.Array(Schema.toType(OrchestrationV2ProjectedTurnItem)),
+    SchemaTransformation.transform<
+      ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+      ReadonlyArray<typeof OrchestrationV2ProjectedTurnItemBinary.Type>
+    >({
+      decode: (rows) =>
+        rows.filter((row): row is OrchestrationV2ProjectedTurnItem => row.item !== undefined),
+      encode: (rows) => rows,
+    }),
+  ),
+);
+
+const OrchestrationV2ProjectedTurnItems = projectedTurnItemArray(
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
+    ...fields,
+    item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
+  })),
+).annotate({
+  [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: OrchestrationV2ProjectedTurnItemBinaryArray.ast,
+});
+
 const OrchestrationV2EventBase = Schema.Struct({
   id: EventId,
   threadId: ThreadId,
@@ -2298,42 +2376,39 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
-export const OrchestrationV2DomainEvent = Schema.Union([
+const threadUpdatedEventMember = <const Type extends string>(type: Type) =>
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("thread.created"),
+    type: Schema.Literal(type),
     payload: OrchestrationV2AppThread,
-  }),
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literals([
-      "thread.archived",
-      "thread.unarchived",
-      "thread.deleted",
-      "thread.settled",
-      "thread.unsettled",
-      "thread.snoozed",
-      "thread.unsnoozed",
-      "thread.pinned",
-      "thread.auto-settle-set",
-      "thread.unpinned",
-      "thread.pin-reordered",
-      "thread.active-reordered",
-      "thread.tags-updated",
-      "thread.tool-overrides-updated",
-      "thread.visited",
-      "thread.marked-unread",
-      "thread.metadata-updated",
-      "thread.pull-request-synced",
-      "thread.issue-synced",
-      "thread.runtime-mode-updated",
-      "thread.interaction-mode-updated",
-      "thread.model-selection-updated",
-      "thread.provider-switched",
-      "thread.guest-share-updated",
-    ]),
-    payload: OrchestrationV2AppThread,
-  }),
+  });
+
+const OrchestrationV2DomainEventMembersBeforeTurnItem = [
+  threadUpdatedEventMember("thread.created"),
+  threadUpdatedEventMember("thread.archived"),
+  threadUpdatedEventMember("thread.unarchived"),
+  threadUpdatedEventMember("thread.deleted"),
+  threadUpdatedEventMember("thread.settled"),
+  threadUpdatedEventMember("thread.unsettled"),
+  threadUpdatedEventMember("thread.snoozed"),
+  threadUpdatedEventMember("thread.unsnoozed"),
+  threadUpdatedEventMember("thread.pinned"),
+  threadUpdatedEventMember("thread.auto-settle-set"),
+  threadUpdatedEventMember("thread.unpinned"),
+  threadUpdatedEventMember("thread.pin-reordered"),
+  threadUpdatedEventMember("thread.active-reordered"),
+  threadUpdatedEventMember("thread.tags-updated"),
+  threadUpdatedEventMember("thread.tool-overrides-updated"),
+  threadUpdatedEventMember("thread.visited"),
+  threadUpdatedEventMember("thread.marked-unread"),
+  threadUpdatedEventMember("thread.metadata-updated"),
+  threadUpdatedEventMember("thread.pull-request-synced"),
+  threadUpdatedEventMember("thread.issue-synced"),
+  threadUpdatedEventMember("thread.runtime-mode-updated"),
+  threadUpdatedEventMember("thread.interaction-mode-updated"),
+  threadUpdatedEventMember("thread.model-selection-updated"),
+  threadUpdatedEventMember("thread.provider-switched"),
+  threadUpdatedEventMember("thread.guest-share-updated"),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.pull-request-link-updated"),
@@ -2386,7 +2461,12 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literals(["provider-session.attached", "provider-session.updated"]),
+    type: Schema.Literal("provider-session.attached"),
+    payload: OrchestrationV2ProviderSession,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("provider-session.updated"),
     payload: OrchestrationV2ProviderSession,
   }),
   Schema.Struct({
@@ -2414,11 +2494,15 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("message.updated"),
     payload: OrchestrationV2ConversationMessage,
   }),
-  Schema.Struct({
-    ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("turn-item.updated"),
-    payload: OrchestrationV2TurnItem,
-  }),
+] as const;
+
+const OrchestrationV2TurnItemUpdatedEvent = Schema.Struct({
+  ...OrchestrationV2EventBase.fields,
+  type: Schema.Literal("turn-item.updated"),
+  payload: OrchestrationV2TurnItem,
+});
+
+const OrchestrationV2DomainEventMembersAfterTurnItem = [
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("plan.updated"),
@@ -2454,6 +2538,12 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     type: Schema.Literal("context-transfer.updated"),
     payload: OrchestrationV2ContextTransfer,
   }),
+] as const;
+
+export const OrchestrationV2DomainEvent = Schema.Union([
+  ...OrchestrationV2DomainEventMembersBeforeTurnItem,
+  OrchestrationV2TurnItemUpdatedEvent,
+  ...OrchestrationV2DomainEventMembersAfterTurnItem,
 ]);
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
@@ -2474,13 +2564,7 @@ export const OrchestrationV2ThreadProjection = Schema.Struct({
   checkpoints: Schema.Array(OrchestrationV2Checkpoint),
   contextHandoffs: Schema.Array(OrchestrationV2ContextHandoff),
   contextTransfers: Schema.Array(OrchestrationV2ContextTransfer),
-  visibleTurnItems: projectedTurnItemArray(
-    OrchestrationV2ProjectedTurnItem,
-    OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
-      ...fields,
-      item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
-    })),
-  ),
+  visibleTurnItems: OrchestrationV2ProjectedTurnItems,
   updatedAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2ThreadProjection = typeof OrchestrationV2ThreadProjection.Type;
@@ -4576,13 +4660,7 @@ export type OrchestrationV2ThreadBoundedSnapshot = typeof OrchestrationV2ThreadB
 export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
   Schema.Struct({
     snapshotSequence: NonNegativeInt,
-    items: projectedTurnItemArray(
-      OrchestrationV2ProjectedTurnItem,
-      OrchestrationV2ProjectedTurnItem.mapFields((fields) => ({
-        ...fields,
-        item: ForwardCompatibleUnion(OrchestrationV2TurnItem.members, "type"),
-      })),
-    ),
+    items: OrchestrationV2ProjectedTurnItems,
     nextCursor: Schema.NullOr(TrimmedNonEmptyString),
     hasMoreHistory: Schema.Boolean,
     /** Records of the page's subagent items, which a bounded snapshot can omit. */
@@ -4596,10 +4674,7 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;
 
 const knownDomainEventTypes: ReadonlySet<string> = new Set(
-  OrchestrationV2DomainEvent.members.flatMap((member) => {
-    const type = member.fields.type;
-    return "literals" in type ? type.literals : [type.literal];
-  }),
+  OrchestrationV2DomainEvent.members.map((member) => member.fields.type.literal),
 );
 
 export function isKnownOrchestrationV2EventType(type: string): boolean {
@@ -4607,37 +4682,151 @@ export function isKnownOrchestrationV2EventType(type: string): boolean {
 }
 
 // Skip unknown event or turn-item types while advancing the resume cursor.
-const OrchestrationV2UnknownThreadStreamEvent = Schema.Struct({
-  kind: Schema.Literal("event"),
-  sequence: NonNegativeInt,
-  event: Schema.Struct({
-    type: Schema.String,
-    payload: Schema.optional(Schema.Unknown),
-  }).check(
+const OrchestrationV2UnknownDomainEvent = Schema.Struct({
+  type: Schema.String,
+  payload: Schema.optional(Schema.Unknown),
+})
+  .check(
     Schema.makeFilter(
       (event) =>
         !knownDomainEventTypes.has(event.type) ||
         (event.type === "turn-item.updated" && isUnknownTurnItem(event.payload)) ||
         "A known event type must decode in full.",
     ),
-  ),
-}).pipe(
-  Schema.decodeTo(
-    Schema.Struct({
-      kind: Schema.Literal("unknown-event"),
-      sequence: NonNegativeInt,
-      eventType: Schema.String,
-    }),
-    {
-      decode: SchemaGetter.transform((item) => ({
-        kind: "unknown-event" as const,
-        sequence: item.sequence,
-        eventType: item.event.type,
-      })),
+  )
+  .pipe(
+    Schema.decodeTo(Schema.instanceOf(UnknownUnionMember<"type">), {
+      decode: SchemaGetter.transform((event) => new UnknownUnionMember("type", event.type)),
       encode: SchemaGetter.forbidden(() => "Servers never send unknown thread events."),
-    },
+    }),
+  );
+
+// Single `kind: "event"` wire branch avoids a sentinel collision in SchemaBinary.
+const OrchestrationV2ThreadStreamEventWire = Schema.Struct({
+  kind: Schema.Literal("event"),
+  sequence: NonNegativeInt,
+  event: Schema.Union([...OrchestrationV2DomainEvent.members, OrchestrationV2UnknownDomainEvent]),
+});
+
+const OrchestrationV2ThreadStreamEventDecoded = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("event"),
+    sequence: NonNegativeInt,
+    event: OrchestrationV2DomainEvent,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("unknown-event"),
+    sequence: NonNegativeInt,
+    eventType: Schema.String,
+  }),
+]);
+
+const OrchestrationV2TurnItemUpdatedBinaryEvent = OrchestrationV2TurnItemUpdatedEvent.mapFields(
+  (fields) => ({
+    ...fields,
+    payload: Schema.optionalKey(fields.payload),
+  }),
+);
+
+const OrchestrationV2DomainEventBinary = Schema.Union([
+  ...OrchestrationV2DomainEventMembersBeforeTurnItem,
+  OrchestrationV2TurnItemUpdatedBinaryEvent,
+  ...OrchestrationV2DomainEventMembersAfterTurnItem,
+]);
+
+// Optional `event` and `turn-item.updated.payload` absorb SchemaBinary ABSENT on future variants.
+const OrchestrationV2ThreadStreamEventBinaryWire = Schema.Struct({
+  kind: Schema.Literal("event"),
+  sequence: NonNegativeInt,
+  event: Schema.optionalKey(OrchestrationV2DomainEventBinary),
+});
+
+const OrchestrationV2ThreadStreamEventBinary = OrchestrationV2ThreadStreamEventBinaryWire.pipe(
+  Schema.decodeTo(
+    Schema.toType(OrchestrationV2ThreadStreamEventDecoded),
+    SchemaTransformation.transformEffect<
+      typeof OrchestrationV2ThreadStreamEventDecoded.Type,
+      typeof OrchestrationV2ThreadStreamEventBinaryWire.Type
+    >({
+      decode: (item) => {
+        if (item.event === undefined) {
+          return Effect.succeed({
+            kind: "unknown-event" as const,
+            sequence: item.sequence,
+            eventType: "unknown",
+          });
+        }
+        if (item.event.type === "turn-item.updated" && item.event.payload === undefined) {
+          return Effect.succeed({
+            kind: "unknown-event" as const,
+            sequence: item.sequence,
+            eventType: "turn-item.updated",
+          });
+        }
+        return Effect.succeed({
+          kind: "event" as const,
+          sequence: item.sequence,
+          event: item.event as OrchestrationV2DomainEvent,
+        });
+      },
+      encode: (item, options) =>
+        item.kind === "unknown-event"
+          ? Effect.fail(
+              new SchemaIssue.Forbidden(
+                { message: "Servers never send unknown thread events." },
+                item,
+                options,
+              ),
+            )
+          : Effect.succeed({
+              kind: "event" as const,
+              sequence: item.sequence,
+              event: item.event,
+            }),
+    }),
   ),
 );
+
+const OrchestrationV2ThreadStreamEvent = OrchestrationV2ThreadStreamEventWire.pipe(
+  Schema.decodeTo(
+    Schema.toType(OrchestrationV2ThreadStreamEventDecoded),
+    SchemaTransformation.transformEffect<
+      typeof OrchestrationV2ThreadStreamEventDecoded.Type,
+      typeof OrchestrationV2ThreadStreamEventWire.Type
+    >({
+      decode: (item) =>
+        Effect.succeed(
+          isUnknownUnionMember(item.event)
+            ? {
+                kind: "unknown-event" as const,
+                sequence: item.sequence,
+                eventType: item.event.value,
+              }
+            : {
+                kind: "event" as const,
+                sequence: item.sequence,
+                event: item.event,
+              },
+        ),
+      encode: (item, options) =>
+        item.kind === "unknown-event"
+          ? Effect.fail(
+              new SchemaIssue.Forbidden(
+                { message: "Servers never send unknown thread events." },
+                item,
+                options,
+              ),
+            )
+          : Effect.succeed({
+              kind: "event" as const,
+              sequence: item.sequence,
+              event: item.event,
+            }),
+    }),
+  ),
+).annotate({
+  [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: OrchestrationV2ThreadStreamEventBinary.ast,
+});
 
 export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
@@ -4654,12 +4843,7 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
       turnItemsOmitLocalVisible: Schema.optionalKey(Schema.Literal(true)),
       idTable: IdTableMarker,
     }),
-    Schema.Struct({
-      kind: Schema.Literal("event"),
-      sequence: NonNegativeInt,
-      event: OrchestrationV2DomainEvent,
-    }),
-    OrchestrationV2UnknownThreadStreamEvent,
+    OrchestrationV2ThreadStreamEvent,
   ]),
   (item) => (item.kind === "snapshot" ? "projection" : undefined),
 );

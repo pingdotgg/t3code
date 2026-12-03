@@ -57,13 +57,17 @@ const queuedSize = (event: TerminalEvent | TerminalAttachStreamEvent) =>
               byteLengthOf(event.snapshot.label)
             : 0);
 
-// Byte-windowed streams carry TerminalAttachStreamEvent, whose encoded form is the
-// event itself, so charge it like the output queue does instead of serializing twice.
-const chunkSize = (values: ReadonlyArray<unknown>) =>
-  values.reduce<number>(
-    (total, value) => total + queuedSize(value as TerminalAttachStreamEvent),
-    EVENT_OVERHEAD,
-  );
+// Byte-windowed streams carry TerminalAttachStreamEvent (array on JSON, Uint8Array on binary),
+// so charge the already-encoded size instead of re-serializing.
+const chunkSize = (values: unknown) =>
+  values instanceof Uint8Array
+    ? EVENT_OVERHEAD + values.byteLength
+    : Array.isArray(values)
+      ? values.reduce<number>(
+          (total, value) => total + queuedSize(value as TerminalAttachStreamEvent),
+          EVENT_OVERHEAD,
+        )
+      : EVENT_OVERHEAD;
 
 interface Window {
   readonly bytes: boolean;

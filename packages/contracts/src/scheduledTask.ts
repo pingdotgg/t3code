@@ -363,7 +363,7 @@ export const ScheduledTaskWebhookDeliverySummary = Schema.Struct({
   contentType: Schema.NullOr(Schema.String),
   bodyBytes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   // Any string, so an outcome added later doesn't break a client's whole list.
-  outcome: Schema.Union([ScheduledTaskWebhookDeliveryOutcome, Schema.String]),
+  outcome: Schema.String,
   signatureVerified: Schema.Boolean,
   pendingWindow: Schema.optional(Schema.Boolean),
   missingFields: Schema.Array(Schema.String),

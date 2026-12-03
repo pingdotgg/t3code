@@ -134,13 +134,25 @@ export const UsageLimitSourceConsumeResetCreditInput = Schema.Struct({
 export type UsageLimitSourceConsumeResetCreditInput =
   typeof UsageLimitSourceConsumeResetCreditInput.Type;
 
-export const ProviderConsumeResetCreditInput = Schema.Union([
+const ProviderConsumeResetCreditInputTarget = Schema.Union([
   Schema.Struct({
     instanceId: ProviderInstanceId,
     creditId: Schema.optional(TrimmedNonEmptyString),
   }),
   UsageLimitSourceConsumeResetCreditInput,
 ]);
+
+// Single wire struct avoids an untagged struct-struct union in SchemaBinary while keeping JSON identical.
+const ProviderConsumeResetCreditInputWire = Schema.Struct({
+  instanceId: Schema.optionalKey(Schema.String),
+  sourceId: Schema.optionalKey(Schema.String),
+  accountId: Schema.optionalKey(Schema.String),
+  creditId: Schema.optional(Schema.String),
+});
+
+export const ProviderConsumeResetCreditInput = ProviderConsumeResetCreditInputWire.pipe(
+  Schema.decodeTo(ProviderConsumeResetCreditInputTarget),
+);
 export type ProviderConsumeResetCreditInput = typeof ProviderConsumeResetCreditInput.Type;
 
 export class UsageLimitSourceError extends Schema.TaggedError<UsageLimitSourceError>()(

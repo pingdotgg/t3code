@@ -5,6 +5,7 @@ import {
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
 import { PullRequestDiffLoader } from "@t3tools/client-runtime/state/pull-requests";
+import { SOCKET_RPC_CODEC_SCHEMA_BINARY } from "@t3tools/shared/socketFrameParts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
@@ -39,6 +40,7 @@ const layerProvidedClientConnection = layerSnapshotLoader.pipe(
       usageLimitSources: true,
       hostPressure: true,
       usageLimitsCommand: true,
+      rpcCodec: SOCKET_RPC_CODEC_SCHEMA_BINARY,
     }),
   ),
   Layer.provideMerge(

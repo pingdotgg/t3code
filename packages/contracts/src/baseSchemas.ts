@@ -4,6 +4,12 @@ import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
+/** Annotation carrying the inner AST for SchemaBinary to bypass JSON-only wrappers. */
+export const SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION = "t3/socket/binaryUnwrappedAst";
+/** Annotation carrying the element AST of a ForwardCompatibleArray for binary wire widening. */
+export const SOCKET_BINARY_FORWARD_COMPATIBLE_ARRAY_ANNOTATION =
+  "t3/socket/binaryForwardCompatibleArray";
+
 // Hermes copies the string on every `trim()`, even when nothing changes.
 // Returning the original keeps repeated IDs shared after decode.
 const trim = (value: string) => {
@@ -147,35 +153,37 @@ export const ForwardCompatibleArray = <Element extends Schema.Top>(element: Elem
     Schema.Union([element, UnknownArrayElement]).pipe(
       Schema.catchEncoding(() => Effect.succeedSome(undefined)),
     ),
-  ).pipe(
-    Schema.decodeTo(
-      Schema.Array(
-        Schema.UndefinedOr(Schema.toType(element)).pipe(
-          Schema.catchEncoding(() => Effect.succeedSome(undefined)),
+  )
+    .annotate({ [SOCKET_BINARY_FORWARD_COMPATIBLE_ARRAY_ANNOTATION]: element.ast })
+    .pipe(
+      Schema.decodeTo(
+        Schema.Array(
+          Schema.UndefinedOr(Schema.toType(element)).pipe(
+            Schema.catchEncoding(() => Effect.succeedSome(undefined)),
+          ),
+        ).check(
+          // Schema.is/make must reject holes; abort before later array checks.
+          Schema.makeFilter(
+            (values) => {
+              // Every index, not `every`, which skips the holes of a sparse array.
+              for (let index = 0; index < values.length; index++) {
+                if (values[index] === undefined) return false;
+              }
+              return true;
+            },
+            { expected: "an array without holes" },
+            true,
+          ),
         ),
-      ).check(
-        // Schema.is/make must reject holes; abort before later array checks.
-        Schema.makeFilter(
-          (values) => {
-            // Every index, not `every`, which skips the holes of a sparse array.
-            for (let index = 0; index < values.length; index++) {
-              if (values[index] === undefined) return false;
-            }
-            return true;
-          },
-          { expected: "an array without holes" },
-          true,
-        ),
+        SchemaTransformation.transform<
+          ReadonlyArray<Element["Type"]>,
+          ReadonlyArray<Element["Type"] | undefined>
+        >({
+          decode: (values) => values.filter((value) => value !== undefined),
+          encode: (values) => values.filter((value) => value !== undefined),
+        }),
       ),
-      SchemaTransformation.transform<
-        ReadonlyArray<Element["Type"]>,
-        ReadonlyArray<Element["Type"] | undefined>
-      >({
-        decode: (values) => values.filter((value) => value !== undefined),
-        encode: (values) => values.filter((value) => value !== undefined),
-      }),
-    ),
-  ) as unknown as ForwardCompatibleArray<Element>;
+    ) as unknown as ForwardCompatibleArray<Element>;
 export type ForwardCompatibleArray<Element extends Schema.Top> = Schema.Codec<
   ReadonlyArray<Element["Type"]>,
   ReadonlyArray<Element["Encoded"]>,
@@ -253,22 +261,45 @@ export const ForwardCompatibleUnionArray = <
 >(
   members: Members,
   tag: Tag,
-) =>
-  Schema.Array(ForwardCompatibleUnion(members, tag)).pipe(
+) => {
+  const knownUnion = Schema.Union(members);
+  // Optional struct key absorbs SchemaBinary ABSENT on unknown future variants while keeping broken known variants failing.
+  const binaryEntry = Schema.Struct({
+    item: Schema.optionalKey(knownUnion),
+  });
+  const binaryArray = Schema.Array(binaryEntry).pipe(
     Schema.decodeTo(
-      Schema.Array(Schema.toType(Schema.Union(members))),
+      Schema.Array(Schema.toType(knownUnion)),
       SchemaTransformation.transform<
         ReadonlyArray<Members[number]["Type"]>,
-        ReadonlyArray<Members[number]["Type"] | UnknownUnionMember<Tag>>
+        ReadonlyArray<{ readonly item?: Members[number]["Type"] }>
       >({
-        decode: (values) =>
-          values.filter((value) => !isUnknownUnionMember(value)) as ReadonlyArray<
-            Members[number]["Type"]
-          >,
-        encode: (values) => values,
+        decode: (entries) =>
+          entries.flatMap((entry) =>
+            entry.item === undefined ? [] : [entry.item as Members[number]["Type"]],
+          ),
+        encode: (values) => values.map((item) => ({ item })),
       }),
     ),
   );
+  return Schema.Array(ForwardCompatibleUnion(members, tag))
+    .pipe(
+      Schema.decodeTo(
+        Schema.Array(Schema.toType(knownUnion)),
+        SchemaTransformation.transform<
+          ReadonlyArray<Members[number]["Type"]>,
+          ReadonlyArray<Members[number]["Type"] | UnknownUnionMember<Tag>>
+        >({
+          decode: (values) =>
+            values.filter((value) => !isUnknownUnionMember(value)) as ReadonlyArray<
+              Members[number]["Type"]
+            >,
+          encode: (values) => values,
+        }),
+      ),
+    )
+    .annotate({ [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: binaryArray.ast });
+};
 
 const knownTags = (
   members: ReadonlyArray<Schema.Top & { readonly fields: object }>,

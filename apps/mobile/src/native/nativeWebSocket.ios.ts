@@ -188,6 +188,8 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
 
+export const supportsNativeBinaryWebSocket = native !== null;
+
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
   native === null ? Socket.layerWebSocketConstructorGlobal : layerFromModule(native);

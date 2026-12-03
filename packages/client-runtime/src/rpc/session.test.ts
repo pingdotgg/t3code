@@ -6,11 +6,22 @@ import {
   ServerConfigStreamEvent,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
   ServerProvider,
+  TerminalAttachStreamEvent,
   WS_METHODS,
+  WsRpcGroup,
   UsageLimitSourceId,
   CALM_HOST_PRESSURE,
 } from "@t3tools/contracts";
-import { DEFAULT_SOCKET_ACK_WINDOW, splitSocketFrame } from "@t3tools/shared/socketFrameParts";
+import {
+  DEFAULT_SOCKET_ACK_WINDOW,
+  layerSocketSchemaBinary,
+  SCHEMA_BINARY_PING_FRAME,
+  SCHEMA_BINARY_PONG_FRAME,
+  SOCKET_RPC_CODEC_JSON,
+  SOCKET_RPC_CODEC_SCHEMA_BINARY,
+  splitBinarySocketFrame,
+  splitSocketFrame,
+} from "@t3tools/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -22,6 +33,8 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -59,6 +72,7 @@ class TestWebSocket {
 
   readyState = TestWebSocket.CONNECTING;
   readonly sent: string[] = [];
+  readonly sentFrames: Array<string | Uint8Array> = [];
   readonly url: string;
   readonly sentChanges: Queue.Queue<void>;
   private readonly listeners = new Map<SocketEventType, Set<SocketListener>>();
@@ -78,8 +92,14 @@ class TestWebSocket {
     this.listeners.get(type)?.delete(listener);
   }
 
-  send(data: string) {
-    this.sent.push(data);
+  send(data: string | Uint8Array) {
+    if (typeof data === "string") {
+      this.sent.push(data);
+      this.sentFrames.push(data);
+    } else {
+      // Copy out of SchemaBinary's pooled output buffer before later sends overwrite it.
+      this.sentFrames.push(data.slice());
+    }
     Queue.offerUnsafe(this.sentChanges, undefined);
   }
 
@@ -96,7 +116,7 @@ class TestWebSocket {
     this.emit("open", { type: "open" });
   }
 
-  serverMessage(data: string) {
+  serverMessage(data: string | Uint8Array) {
     this.emit("message", { data, type: "message" });
   }
 
@@ -1637,5 +1657,210 @@ describe("RpcSessionFactory", () => {
       expect(sentAcks(socket, streamRequest.id)).toHaveLength(4);
       yield* Fiber.interrupt(streamFiber);
     }),
+  );
+
+  it.effect(
+    "negotiates schema-binary only when opted in and advertised, handling binary split frames, heartbeats, and terminal byte-window Acks",
+    () =>
+      Effect.gen(function* () {
+        const serialization = yield* RpcSerialization.RpcSerialization;
+        const parser = serialization.makeUnsafe();
+        const encodeConfigChunk = Schema.encodeEffect(
+          serialization.codecFor(Schema.NonEmptyArray(ServerConfigStreamEvent)),
+        );
+        const encodeTerminalChunk = Schema.encodeEffect(
+          serialization.codecFor(Schema.NonEmptyArray(TerminalAttachStreamEvent)),
+        );
+        const probeRpc = WsRpcGroup.requests.get(WS_METHODS.serverProbe)!;
+        const encodeProbeExit = Schema.encodeUnknownEffect(
+          serialization.codecFor(Rpc.exitSchema(probeRpc)),
+        );
+        const copyIfBytes = (value: unknown) =>
+          value instanceof Uint8Array ? value.slice() : value;
+        const encodeBinaryEnvelope = (message: unknown): Uint8Array => {
+          const encoded = parser.encode(message);
+          if (!(encoded instanceof Uint8Array)) {
+            throw new Error("Expected binary SchemaBinary envelope");
+          }
+          return encoded.slice();
+        };
+        const decodeBinarySent = (socket: TestWebSocket) =>
+          socket.sentFrames.flatMap((frame) =>
+            frame instanceof Uint8Array ? serialization.makeUnsafe().decode(frame) : [],
+          );
+        const awaitBinaryRequest = Effect.fn("TestRpcSessionFactory.awaitBinaryRequest")(function* (
+          socket: TestWebSocket,
+          index = 0,
+        ) {
+          for (;;) {
+            const request = decodeBinarySent(socket).filter(isRpcRequest)[index];
+            if (request) return request;
+            yield* Queue.take(socket.sentChanges);
+          }
+        });
+
+        const binaryDescriptor = {
+          ...SERVER_CONFIG.environment,
+          capabilities: {
+            ...SERVER_CONFIG.environment.capabilities,
+            wsAckWindow: 4,
+            wsRpcCodecs: [SOCKET_RPC_CODEC_JSON, SOCKET_RPC_CODEC_SCHEMA_BINARY],
+          },
+        };
+        const binaryConfig: ServerConfigType = {
+          ...SERVER_CONFIG,
+          environment: binaryDescriptor,
+          // Large enough to trigger splitBinarySocketFrame across multiple binary parts.
+          cwd: "/" + "é€😀x".repeat(40 * 1024),
+        };
+        const { factory, sockets } = yield* makeFactory({
+          rpcCodec: SOCKET_RPC_CODEC_SCHEMA_BINARY,
+        });
+        const session = yield* factory.connect({ ...PREPARED, descriptor: binaryDescriptor });
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+
+        expect(socket.url).toBe(
+          `${PREPARED.socketUrl}&frameParts=1&ackWindow=${DEFAULT_SOCKET_ACK_WINDOW}&rpcCodec=${SOCKET_RPC_CODEC_SCHEMA_BINARY}`,
+        );
+        socket.open();
+        const configRequest = yield* awaitBinaryRequest(socket, 0);
+        expect(configRequest.tag).toBe(WS_METHODS.subscribeServerConfig);
+        expect(socket.sent).toHaveLength(0);
+        expect(socket.sentFrames[0]).toBeInstanceOf(Uint8Array);
+
+        const snapshotFrame = encodeBinaryEnvelope({
+          _tag: "Chunk",
+          requestId: configRequest.id,
+          values: copyIfBytes(
+            yield* encodeConfigChunk([{ version: 1, type: "snapshot", config: binaryConfig }]),
+          ),
+        });
+        const binaryParts = splitBinarySocketFrame(snapshotFrame);
+        expect(binaryParts.length).toBeGreaterThan(1);
+        for (const part of binaryParts) {
+          socket.serverMessage(part);
+        }
+        yield* Fiber.join(readyFiber);
+        expect(yield* session.initialConfig).toEqual(binaryConfig);
+
+        const beforeInbound = yield* session.inboundFrames;
+        const probeFiber = yield* Effect.forkChild(session.probe);
+        const probeRequest = yield* awaitBinaryRequest(socket, 1);
+        expect(probeRequest.tag).toBe(WS_METHODS.serverProbe);
+        expect(yield* session.awaitingReply).toBe(true);
+        socket.serverMessage(SCHEMA_BINARY_PONG_FRAME);
+        expect(yield* session.inboundFrames).toBe(beforeInbound + 1);
+        expect(yield* session.awaitingReply).toBe(false);
+        socket.serverMessage(
+          encodeBinaryEnvelope({
+            _tag: "Exit",
+            requestId: probeRequest.id,
+            exit: copyIfBytes(yield* encodeProbeExit(Exit.succeed({}))),
+          }),
+        );
+        yield* Fiber.join(probeFiber);
+
+        // Idle ping uses SCHEMA_BINARY_PING_FRAME instead of JSON text.
+        const framesBeforePing = socket.sentFrames.length;
+        yield* TestClock.adjust("5 seconds");
+        expect(socket.sentFrames.slice(framesBeforePing)).toEqual([SCHEMA_BINARY_PING_FRAME]);
+        socket.serverMessage(SCHEMA_BINARY_PONG_FRAME);
+
+        // Byte-windowed terminalAttach flushes an Ack once binary chunk bytes cross 32 KiB.
+        const receivedTerminal = yield* Queue.unbounded<unknown>();
+        const terminalFiber = yield* session.client[WS_METHODS.terminalAttach]({
+          threadId: "thread-1",
+          terminalId: "default",
+        }).pipe(
+          Stream.runForEach((event) => Queue.offer(receivedTerminal, event)),
+          Effect.forkChild,
+        );
+        const terminalRequest = yield* awaitBinaryRequest(socket, 2);
+        const sentBinaryAcks = () =>
+          decodeBinarySent(socket)
+            .filter(isRpcAck)
+            .filter((ack) => String(ack.requestId) === String(terminalRequest.id));
+
+        socket.serverMessage(
+          encodeBinaryEnvelope({
+            _tag: "Chunk",
+            requestId: terminalRequest.id,
+            values: copyIfBytes(
+              yield* encodeTerminalChunk([
+                {
+                  type: "output",
+                  threadId: "thread-1",
+                  terminalId: "default",
+                  data: "hello",
+                },
+              ]),
+            ),
+          }),
+        );
+        yield* Queue.take(receivedTerminal);
+        yield* TestClock.adjust(0);
+        expect(sentBinaryAcks()).toHaveLength(0);
+
+        socket.serverMessage(
+          encodeBinaryEnvelope({
+            _tag: "Chunk",
+            requestId: terminalRequest.id,
+            values: copyIfBytes(
+              yield* encodeTerminalChunk([
+                {
+                  type: "output",
+                  threadId: "thread-1",
+                  terminalId: "default",
+                  data: "x".repeat(40 * 1024),
+                },
+              ]),
+            ),
+          }),
+        );
+        yield* Queue.take(receivedTerminal);
+        yield* TestClock.adjust(0);
+        expect(sentBinaryAcks()).toHaveLength(1);
+        yield* Fiber.interrupt(terminalFiber);
+      }).pipe(Effect.provide(layerSocketSchemaBinary), Effect.scoped),
+  );
+
+  it.effect.each([
+    {
+      name: "legacy server without descriptor",
+      options: { rpcCodec: SOCKET_RPC_CODEC_SCHEMA_BINARY } satisfies RpcSession.RpcSessionOptions,
+      descriptor: undefined,
+    },
+    {
+      name: "legacy server without wsRpcCodecs capability",
+      options: { rpcCodec: SOCKET_RPC_CODEC_SCHEMA_BINARY } satisfies RpcSession.RpcSessionOptions,
+      descriptor: SERVER_CONFIG.environment,
+    },
+    {
+      name: "client that omits rpcCodec (Android guardrail)",
+      options: {} satisfies RpcSession.RpcSessionOptions,
+      descriptor: {
+        ...SERVER_CONFIG.environment,
+        capabilities: {
+          ...SERVER_CONFIG.environment.capabilities,
+          wsRpcCodecs: [SOCKET_RPC_CODEC_JSON, SOCKET_RPC_CODEC_SCHEMA_BINARY],
+        },
+      },
+    },
+  ])("falls back to JSON for $name", ({ options, descriptor }) =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory(options);
+      const session = yield* factory.connect(
+        descriptor === undefined ? PREPARED : { ...PREPARED, descriptor },
+      );
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+
+      expect(new URL(socket.url).searchParams.get("rpcCodec")).toBeNull();
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+      expect(socket.sent.length).toBeGreaterThan(0);
+    }).pipe(Effect.scoped),
   );
 });

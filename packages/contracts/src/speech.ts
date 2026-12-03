@@ -98,11 +98,13 @@ export const SpeechCustomWords = Schema.Array(
 );
 export type SpeechCustomWords = typeof SpeechCustomWords.Type;
 
-export const SpeechAcceleration = Schema.Union([
+const SpeechAccelerationTarget = Schema.Union([
   Schema.Literal("auto"),
   Schema.Literal("cpu"),
   Schema.String.check(Schema.isPattern(/^gpu:.+/), Schema.isMaxLength(500)),
 ]);
+
+export const SpeechAcceleration = Schema.String.pipe(Schema.decodeTo(SpeechAccelerationTarget));
 export type SpeechAcceleration = typeof SpeechAcceleration.Type;
 
 export const SpeechModelUnloadTimeout = Schema.Literals([

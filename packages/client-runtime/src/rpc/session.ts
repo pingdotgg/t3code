@@ -9,9 +9,15 @@ import {
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
+  layerSocketSchemaBinary,
+  SCHEMA_BINARY_PING_FRAME,
   SOCKET_ACK_BYTE_FLUSH_THRESHOLD,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
+  SOCKET_RPC_CODEC_JSON,
+  SOCKET_RPC_CODEC_QUERY_PARAM,
+  SOCKET_RPC_CODEC_SCHEMA_BINARY,
+  type SocketRpcCodec,
   utf8ByteLength,
 } from "@t3tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
@@ -101,7 +107,13 @@ function estimateTerminalEventBytes(event: unknown): number {
   return bytes;
 }
 
-function estimateTerminalChunkBytes(values: ReadonlyArray<unknown>): number {
+function estimateTerminalChunkBytes(values: unknown): number {
+  if (values instanceof Uint8Array) {
+    return TERMINAL_EVENT_OVERHEAD + values.byteLength;
+  }
+  if (!Array.isArray(values)) {
+    return TERMINAL_EVENT_OVERHEAD;
+  }
   let total = TERMINAL_EVENT_OVERHEAD;
   for (const value of values) {
     total += estimateTerminalEventBytes(value);
@@ -115,9 +127,11 @@ function withIdleOnlyClientPings(
   options: {
     readonly pingInterval: Duration.Duration;
     readonly pingTimeout: Duration.Duration;
+    readonly pingFrame?: string | Uint8Array;
     readonly onPingTimeout: () => void;
   },
 ): Socket.Socket {
+  const pingFrame = options.pingFrame ?? CLIENT_PING_FRAME;
   const intervalMillis = Duration.toMillis(options.pingInterval);
   const timeoutMillis = Duration.toMillis(options.pingTimeout);
   if (!Number.isFinite(intervalMillis) || intervalMillis <= 0 || !Number.isFinite(timeoutMillis)) {
@@ -159,7 +173,7 @@ function withIdleOnlyClientPings(
             const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
             if (now >= nextPingAt) {
               lastPingSentNanos = now;
-              yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+              yield* writer.write(pingFrame).pipe(Effect.ignore);
               continue;
             }
             yield* Effect.sleep(Duration.nanos(minBigInt(timeoutAt, nextPingAt) - now));
@@ -173,7 +187,7 @@ function withIdleOnlyClientPings(
           }
           firstPingSentNanos = now;
           lastPingSentNanos = now;
-          yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+          yield* writer.write(pingFrame).pipe(Effect.ignore);
         }
       });
 
@@ -221,6 +235,7 @@ export interface RpcSessionOptions {
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
+  readonly rpcCodec?: SocketRpcCodec;
   readonly pingInterval?: Duration.Input;
   readonly onInitialConfig?: () => void;
 }
@@ -413,9 +428,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       });
       return socket;
     };
+    const effectiveRpcCodec: SocketRpcCodec =
+      options.rpcCodec === SOCKET_RPC_CODEC_SCHEMA_BINARY &&
+      connection.descriptor?.capabilities.wsRpcCodecs?.includes(SOCKET_RPC_CODEC_SCHEMA_BINARY) ===
+        true
+        ? SOCKET_RPC_CODEC_SCHEMA_BINARY
+        : SOCKET_RPC_CODEC_JSON;
+    const isBinaryRpcCodec = effectiveRpcCodec === SOCKET_RPC_CODEC_SCHEMA_BINARY;
     const socketUrl = new URL(connection.socketUrl);
     socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
     socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+    if (isBinaryRpcCodec) {
+      socketUrl.searchParams.set(SOCKET_RPC_CODEC_QUERY_PARAM, SOCKET_RPC_CODEC_SCHEMA_BINARY);
+    }
     const layerSocket = Layer.effect(
       Socket.Socket,
       Effect.gen(function* () {
@@ -424,6 +449,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         return withIdleOnlyClientPings(socket, clock, {
           pingInterval,
           pingTimeout: PING_TIMEOUT_DURATION,
+          pingFrame: isBinaryRpcCodec ? SCHEMA_BINARY_PING_FRAME : CLIENT_PING_FRAME,
           onPingTimeout: () => {
             pingTimedOut = true;
           },
@@ -540,7 +566,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Layer.provide(
         Layer.mergeAll(
           layerSocket,
-          RpcSerialization.layerJson,
+          isBinaryRpcCodec ? layerSocketSchemaBinary : RpcSerialization.layerJson,
           Layer.succeed(RpcClient.ConnectionHooks, hooks),
         ),
       ),

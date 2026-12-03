@@ -5,10 +5,12 @@ import {
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { layerSocketSchemaBinary } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
@@ -261,6 +263,81 @@ describe("terminal output window", () => {
         yield* write(0, { _tag: "Interrupt", requestId: "1" });
         assert.equal((yield* Queue.take(responses))._tag, "Exit");
       }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
+
+  it.effect(
+    "enforces byte-window backpressure on terminalAttach under SchemaBinary Uint8Array chunks",
+    () =>
+      Effect.gen(function* () {
+        const tag = WS_METHODS.terminalAttach;
+        const group = RpcGroup.make(
+          Rpc.make(tag, { success: TerminalAttachStreamEventSchema, stream: true }),
+        );
+        const serialization = yield* RpcSerialization.RpcSerialization;
+        const encodeVoid = Schema.encodeEffect(serialization.codecFor(Schema.Void));
+        const decodeChunk = Schema.decodeUnknownEffect(
+          serialization.codecFor(Schema.NonEmptyArray(TerminalAttachStreamEventSchema)),
+        );
+        const output = yield* Queue.unbounded<TerminalAttachStreamEvent>();
+        const responses = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
+        const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+        const protocol = yield* RpcServer.Protocol.make((write) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(receive, write);
+            return {
+              disconnects: yield* Queue.unbounded<number>(),
+              send: (_clientId, response) => Queue.offer(responses, response),
+              end: () => Effect.void,
+              clientIds: Effect.succeed(new Set([0])),
+              initialMessage: Effect.succeedNone,
+              supportsAck: true,
+              supportsTransferables: false,
+              supportsSpanPropagation: false,
+              supportsNotifications: true,
+              codecFor: serialization.codecFor,
+            };
+          }),
+        );
+        yield* RpcServer.make(group).pipe(
+          Effect.provide(group.toLayerHandler(tag, () => Stream.fromQueue(output))),
+          Effect.provideService(RpcServer.Protocol, withOutputWindow(protocol, { ackWindow: 4 })),
+          Effect.forkScoped,
+        );
+        const write = yield* Deferred.await(receive);
+        yield* write(0, {
+          _tag: "Request",
+          id: "1",
+          tag,
+          payload: yield* encodeVoid(undefined),
+          headers: [],
+        });
+
+        const large = eventWith("data", "x".repeat(64 * 1024));
+        yield* Queue.offer(output, large);
+        yield* TestClock.adjust(0);
+        const first = yield* Queue.take(responses);
+        assert.equal(first._tag, "Chunk");
+        if (first._tag === "Chunk") {
+          assert.instanceOf(first.values, Uint8Array);
+          assert.deepEqual(yield* decodeChunk(first.values), [large]);
+        }
+
+        const next = eventWith("data", "after-large");
+        yield* Queue.offer(output, next);
+        yield* TestClock.adjust(0);
+        assert.equal(yield* Queue.size(responses), 0);
+
+        yield* write(0, { _tag: "Ack", requestId: "1" });
+        const resumed = yield* Queue.take(responses);
+        assert.equal(resumed._tag, "Chunk");
+        if (resumed._tag === "Chunk") {
+          assert.instanceOf(resumed.values, Uint8Array);
+          assert.deepEqual(yield* decodeChunk(resumed.values), [next]);
+        }
+
+        yield* write(0, { _tag: "Interrupt", requestId: "1" });
+        assert.equal((yield* Queue.take(responses))._tag, "Exit");
+      }).pipe(Effect.provide(layerSocketSchemaBinary)),
   );
 });
 

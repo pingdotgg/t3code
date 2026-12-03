@@ -300,9 +300,16 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
 import {
+  layerSocketSchemaBinary,
   parseSocketAckWindow,
+  parseSocketRpcCodec,
+  SCHEMA_BINARY_PONG_FRAME,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
+  SOCKET_RPC_CODEC_JSON,
+  SOCKET_RPC_CODEC_QUERY_PARAM,
+  SOCKET_RPC_CODEC_SCHEMA_BINARY,
+  type SocketRpcCodec,
   splitLargeSocketFrames,
 } from "@t3tools/shared/socketFrameParts";
 import { isTelemetryIdHash } from "@t3tools/shared/telemetryId";
@@ -1492,6 +1499,7 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  rpcCodec: SocketRpcCodec = SOCKET_RPC_CODEC_JSON,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
@@ -2447,7 +2455,13 @@ export const layerWsRpc = (
           Stream.unwrap(
             Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
               Effect.andThen(threadViewers.view(input.threadId)),
-              Effect.andThen(subscribeOrchestrationV2Thread(input)),
+              Effect.andThen(
+                subscribeOrchestrationV2Thread(
+                  rpcCodec === SOCKET_RPC_CODEC_SCHEMA_BINARY
+                    ? { ...input, acceptCompactIds: false }
+                    : input,
+                ),
+              ),
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: (input) =>
@@ -4052,6 +4066,10 @@ export const layer = Layer.unwrap(
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
         );
+        const rpcCodec = parseSocketRpcCodec(
+          url.value.searchParams.get(SOCKET_RPC_CODEC_QUERY_PARAM),
+        );
+        const isBinaryRpcCodec = rpcCodec === SOCKET_RPC_CODEC_SCHEMA_BINARY;
         const rpcWebSocketHttpEffect = yield* Effect.gen(function* () {
           const { protocol, httpEffect } = yield* RpcServer.makeProtocolWithHttpEffectWebsocket;
           yield* RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
@@ -4087,8 +4105,11 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              rpcCodec,
             ).pipe(
-              Layer.provideMerge(RpcSerialization.layerJson),
+              Layer.provideMerge(
+                isBinaryRpcCodec ? layerSocketSchemaBinary : RpcSerialization.layerJson,
+              ),
               // Handler-context reporters see only request defects, not server-wide defects.
               Layer.provide(DefectReporter.layer),
               Layer.provide(AcpRegistrySessions.layer),
@@ -4146,7 +4167,10 @@ export const layer = Layer.unwrap(
             Object.create(request, {
               upgrade: {
                 value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                  withSocketHeartbeat(
+                    splitFrames ? splitLargeSocketFrames(socket) : socket,
+                    isBinaryRpcCodec ? { frame: SCHEMA_BINARY_PONG_FRAME } : undefined,
+                  ),
                 ),
               },
             }),

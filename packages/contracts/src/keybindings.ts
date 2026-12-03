@@ -129,10 +129,13 @@ export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([
   Schema.Literal(".run"),
 ]);
 
-export const KeybindingCommand = Schema.Union([
+const KeybindingCommandTarget = Schema.Union([
   Schema.Literals(STATIC_KEYBINDING_COMMANDS),
   SCRIPT_RUN_COMMAND_PATTERN,
 ]);
+
+// Encode as a single string leaf so SchemaBinary sees one string branch instead of colliding literals + pattern.
+export const KeybindingCommand = Schema.String.pipe(Schema.decodeTo(KeybindingCommandTarget));
 export type KeybindingCommand = typeof KeybindingCommand.Type;
 
 export const KeybindingValue = TrimmedString.check(

@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 
+import { SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION } from "./baseSchemas.ts";
+
 /**
  * Opt-in wire form: on each record (top-level array element, top-level object, or `item`), values
  * under `id`, `*Id`, and `*Ids` index the response's `ids` table. Both peers must apply this exact
@@ -121,5 +123,6 @@ export const withRecordIdTable = <S extends Schema.Top>(
         return { ...rest, [key]: internRecordIds(target, ids), ids };
       }),
     }),
+    Schema.annotate({ [SOCKET_BINARY_UNWRAPPED_AST_ANNOTATION]: schema.ast }),
   );
 };
