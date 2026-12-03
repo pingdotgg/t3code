@@ -31,6 +31,8 @@ type AudioPreviewProps = {
   readonly failed?: boolean;
   readonly onOpen?: (() => void) | undefined;
   readonly onRetry?: () => void;
+  /** A web source the browser can open or save when it cannot play the file itself. */
+  readonly href?: string | undefined;
 };
 
 export function AudioPreview(props: AudioPreviewProps) {
@@ -156,7 +158,17 @@ function AudioChip(props: AudioPreviewProps) {
         {loading && props.src ? <Spinner aria-hidden /> : <Icon aria-hidden />}
       </ContextChipAction>
       <ContextChipLabel className={props.variant === "bubble" ? "flex-1" : "max-w-72"}>
-        {open ? (
+        {props.failed && !props.onOpen && props.href ? (
+          <a
+            href={props.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="block max-w-full truncate rounded-sm focus-visible:outline-2 focus-visible:outline-foreground"
+            aria-label={gt`Open ${{ name: props.name }}`}
+          >
+            {middleTruncateAttachmentName(props.name)}
+          </a>
+        ) : open ? (
           <button
             type="button"
             className="block max-w-full cursor-pointer truncate rounded-sm text-left focus-visible:outline-2 focus-visible:outline-foreground"
