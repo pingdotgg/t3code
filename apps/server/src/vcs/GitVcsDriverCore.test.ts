@@ -1904,7 +1904,7 @@ describe("pullCurrentBranch", () => {
       yield* git(updater, ["push", "--quiet", "origin", "feature"]);
       yield* git(cwd, ["fetch", "--quiet", "origin"]);
 
-      // Someone switches the checkout after Pull read its branch and HEAD.
+      // Someone switches the checkout after Pull read its branch and before it starts pulling.
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       let switched = false;
       const driver = yield* makeGitVcsDriverCore().pipe(
@@ -1914,8 +1914,7 @@ describe("pullCurrentBranch", () => {
             if (
               !switched &&
               ChildProcess.isStandardCommand(command) &&
-              command.args.includes("pull") &&
-              command.args.includes("--ff-only")
+              command.args.includes(`branch.${initialBranch}.remote`)
             ) {
               switched = true;
               NodeChildProcess.execFileSync("git", ["switch", "--quiet", "feature"], { cwd });
@@ -1931,6 +1930,19 @@ describe("pullCurrentBranch", () => {
       assert.equal(yield* git(cwd, ["rev-parse", "feature"]), originalHead);
       assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), originalHead);
       assert.isFalse(Result.isSuccess(result) && result.success.status === "pulled");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("does not pull a branch other than the one the caller expects", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch } = yield* cloneBehindRemote;
+      const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const error = yield* Effect.flip(driver.pullCurrentBranch(cwd, `not-${initialBranch}`));
+
+      assert.include(error.detail, "branch changed");
+      assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), originalHead);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -2038,7 +2050,8 @@ describe("pullCurrentBranch", () => {
       Effect.gen(function* () {
         const fixtureDriver = yield* GitVcsDriver.GitVcsDriver;
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const { cwd, updater } = yield* cloneBehindRemote;
+        const { cwd, updater, remoteHead } = yield* cloneBehindRemote;
+        yield* git(cwd, ["branch", "moved"]);
         yield* git(updater, ["push", "origin", "HEAD:refs/heads/other"]);
         yield* writeTextFile(cwd, ".git/refs/remotes/origin/other.lock", "");
         let pulls = 0;
@@ -2055,9 +2068,10 @@ describe("pullCurrentBranch", () => {
                 Effect.tap(() =>
                   git(
                     cwd,
+                    // Pull holds the index lock, so only ref writes can move the checkout.
                     moved === "branch"
-                      ? ["checkout", "-b", "moved"]
-                      : ["commit", "--allow-empty", "-m", "concurrent commit"],
+                      ? ["symbolic-ref", "HEAD", "refs/heads/moved"]
+                      : ["update-ref", "HEAD", remoteHead],
                   ).pipe(
                     Effect.provideService(GitVcsDriver.GitVcsDriver, fixtureDriver),
                     Effect.orDie,

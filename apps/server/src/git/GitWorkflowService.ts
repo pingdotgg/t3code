@@ -18,7 +18,6 @@ import {
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
-  type VcsPullResult,
   type VcsRemoveWorktreeInput,
   type GitResolvePullRequestResult,
   type GitRunStackedActionInput,
@@ -76,7 +75,7 @@ export class GitWorkflowService extends Context.Service<
     readonly invalidateStatus: (cwd: string) => Effect.Effect<void, never>;
     /** The checkout's own HEAD file, inside a linked worktree's admin directory when there is one. */
     readonly headPath: (cwd: string) => Effect.Effect<string | null, never>;
-    readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
+    readonly pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"];
     readonly runStackedAction: (
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
@@ -428,11 +427,13 @@ export const make = Effect.gen(function* () {
           Effect.orElseSucceed(() => null),
         );
     }),
-    pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(function (cwd) {
-      return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
-        Effect.andThen(git.pullCurrentBranch(cwd)),
-      );
-    }),
+    pullCurrentBranch: Effect.fn("GitWorkflowService.pullCurrentBranch")(
+      function (cwd, expectedRefName) {
+        return ensureGitCommand("GitWorkflowService.pullCurrentBranch", cwd).pipe(
+          Effect.andThen(git.pullCurrentBranch(cwd, expectedRefName)),
+        );
+      },
+    ),
     runStackedAction: Effect.fn("GitWorkflowService.runStackedAction")(function (input, options) {
       return ensureGit("GitWorkflowService.runStackedAction", input.cwd).pipe(
         Effect.flatMap((handle) =>

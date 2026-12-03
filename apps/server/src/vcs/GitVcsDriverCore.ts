@@ -4938,9 +4938,81 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  // Holding index.lock keeps git switch, merge and reset from starting, so HEAD keeps naming the
+  // branch checked under it. Git run with GIT_INDEX_FILE set to the lock edits it in place, and
+  // closing the scope installs it as the index.
+  const lockIndex = Effect.fn("lockIndex")(function* (cwd: string, operation: string) {
+    const lockFailed = (cause: unknown) =>
+      new GitCommandError({
+        operation,
+        command: "lock index",
+        cwd,
+        detail: "Git index is locked by another command.",
+        cause,
+      });
+    // Git's relative paths use the physical cwd, even when the project uses a symlink.
+    const indexPath = path.resolve(
+      yield* fileSystem.realPath(cwd).pipe(Effect.mapError(lockFailed)),
+      yield* runGitStdout(`${operation}.indexPath`, cwd, ["rev-parse", "--git-path", "index"]).pipe(
+        Effect.map((stdout) => stdout.trim()),
+      ),
+    );
+    const lockPath = `${indexPath}.lock`;
+    let held = false;
+    let valid = false;
+    const unlock = Effect.try({
+      try: () => {
+        if (!held) return;
+        if (valid) NodeFS.renameSync(lockPath, indexPath);
+        else NodeFS.rmSync(lockPath, { force: true });
+        held = false;
+      },
+      catch: lockFailed,
+    });
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          try {
+            NodeFS.copyFileSync(indexPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
+          } catch (cause) {
+            // No index means an empty one; claim the lock and let Git write it below.
+            if (!NodeFS.existsSync(indexPath) && !NodeFS.existsSync(lockPath)) {
+              NodeFS.writeFileSync(lockPath, "", { flag: "wx" });
+              held = true;
+              return;
+            }
+            throw cause;
+          }
+          held = true;
+          valid = true;
+          // A fresh index mtime would let git trust racily clean entries and overwrite an edit.
+          const { atimeNs, mtimeNs } = NodeFS.statSync(indexPath, { bigint: true });
+          const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
+          NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
+        },
+        catch: (cause) => {
+          if (held) NodeFS.rmSync(lockPath, { force: true });
+          held = false;
+          return lockFailed(cause);
+        },
+      }),
+      () =>
+        unlock.pipe(
+          Effect.catch(() => Effect.sync(() => NodeFS.rmSync(lockPath, { force: true }))),
+        ),
+    );
+    if (!valid) {
+      yield* executeGit(`${operation}.emptyIndex`, cwd, ["read-tree", "--empty"], {
+        env: { GIT_INDEX_FILE: lockPath },
+      });
+      valid = true;
+    }
+    return { lockPath, unlock };
+  });
+
   const pullCurrentBranch: GitVcsDriver.GitVcsDriver["Service"]["pullCurrentBranch"] = Effect.fn(
     "pullCurrentBranch",
-  )(function* (cwd) {
+  )(function* (cwd, expectedRefName) {
     const [refName, currentUpstreamRef] = yield* Effect.all(
       [
         readCurrentBranch("GitVcsDriver.pullCurrentBranch.branch", cwd),
@@ -4977,6 +5049,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           args: ["pull", "--ff-only"],
         }),
         detail: "Cannot pull from detached HEAD.",
+      });
+    }
+    if (expectedRefName !== undefined && refName !== expectedRefName) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pullCurrentBranch",
+          cwd,
+          args: ["pull", "--ff-only"],
+        }),
+        detail: "The checked-out branch changed before the pull started.",
       });
     }
     if (upstreamRef === null) {
@@ -5016,6 +5098,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (!claimed) yield* Fiber.await(pending.fiber);
       }
     }
+    // `git pull` fast-forwards whatever is checked out when it starts, so the lock keeps a
+    // concurrent switch from swapping in another branch after the check below.
+    const { lockPath } = yield* lockIndex(cwd, "GitVcsDriver.pullCurrentBranch.lockIndex");
+    const headRef = yield* runGitStdout(
+      "GitVcsDriver.pullCurrentBranch.headRef",
+      cwd,
+      ["symbolic-ref", "--quiet", "HEAD"],
+      true,
+    ).pipe(Effect.map((stdout) => stdout.trim()));
+    if (headRef !== `refs/heads/${refName}`) {
+      return yield* new GitCommandError({
+        ...gitCommandContext({
+          operation: "GitVcsDriver.pullCurrentBranch",
+          cwd,
+          args: ["pull", "--ff-only"],
+        }),
+        detail: "The checked-out branch changed before the pull started.",
+      });
+    }
     const beforeSha = yield* runGitStdout(
       "GitVcsDriver.pullCurrentBranch.beforeSha",
       cwd,
@@ -5027,6 +5128,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // pull Git applied.
     // A deadline would kill git mid-checkout (e.g. a slow LFS smudge) and strand a half-updated tree.
     const options = {
+      env: { GIT_INDEX_FILE: lockPath },
       timeoutMs: null,
       appendTruncationMarker: true,
       allowNonZeroExit: true,
@@ -7569,39 +7671,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { headCommit, moved: false, onTarget: false };
       }
 
-      const lockFailed = (cause: unknown) =>
-        new GitCommandError({
-          operation: "GitVcsDriver.refreshCheckedOutBranch.lockIndex",
-          command: "lock index",
-          cwd: input.cwd,
-          detail: "Git index is locked by another command.",
-          cause,
-        });
-      // Git's relative paths use the physical cwd, even when the project uses a symlink.
-      const indexPath = path.resolve(
-        yield* fileSystem.realPath(input.cwd).pipe(Effect.mapError(lockFailed)),
-        yield* runGitStdout("GitVcsDriver.refreshCheckedOutBranch.indexPath", input.cwd, [
-          "rev-parse",
-          "--git-path",
-          "index",
-        ]).pipe(Effect.map((stdout) => stdout.trim())),
-      );
-      const lockPath = `${indexPath}.lock`;
-      let lockHeld = false;
-      // Holding index.lock keeps git switch, merge and reset from starting, so HEAD names the same
-      // branch from the check below until the index is committed; the move edits that locked index.
+      // HEAD names the same branch from the check below until the index is committed; the move
+      // edits that locked index.
       return yield* Effect.gen(function* () {
-        yield* Effect.try({
-          try: () => {
-            NodeFS.copyFileSync(indexPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
-            lockHeld = true;
-            // A fresh index mtime would let git trust racily clean entries and overwrite an edit.
-            const { atimeNs, mtimeNs } = NodeFS.statSync(indexPath, { bigint: true });
-            const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
-            NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
-          },
-          catch: lockFailed,
-        });
+        const { lockPath, unlock } = yield* lockIndex(
+          input.cwd,
+          "GitVcsDriver.refreshCheckedOutBranch.lockIndex",
+        );
         const headRef = yield* readHeadRef;
         const { commitSha: lockedHead } = yield* resolveCommit({
           cwd: input.cwd,
@@ -7658,23 +7734,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ).pipe(
               Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)),
             );
-            yield* Effect.try({
-              try: () => {
-                NodeFS.renameSync(lockPath, indexPath);
-                lockHeld = false;
-              },
-              catch: lockFailed,
-            });
+            yield* unlock;
           }),
         );
         return { headCommit: input.targetCommit, moved: true, onTarget: true };
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (lockHeld) NodeFS.rmSync(lockPath, { force: true });
-          }),
-        ),
-      );
+      }).pipe(Effect.scoped);
     });
 
   const fetchRemote = Effect.fn("fetchRemote")(function* (input: GitVcsDriver.GitFetchRemoteInput) {
@@ -8402,8 +8466,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     pushCurrentBranch: Effect.fnUntraced(function* (cwd, fallbackBranch, options) {
       return yield* withListRefsInvalidation(cwd, pushCurrentBranch(cwd, fallbackBranch, options));
     }),
-    pullCurrentBranch: Effect.fnUntraced(function* (cwd) {
-      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd));
+    pullCurrentBranch: Effect.fnUntraced(function* (cwd, expectedRefName) {
+      return yield* withListRefsInvalidation(cwd, pullCurrentBranch(cwd, expectedRefName));
     }),
     readRangeContext,
     getReviewBranchCommits,

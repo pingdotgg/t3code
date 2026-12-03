@@ -710,12 +710,13 @@ export const make = Effect.gen(function* () {
         !local.isRepo ||
         !local.isDefaultRef ||
         local.hasWorkingTreeChanges ||
+        local.refName === null ||
         local.refName !== remoteRead?.branch
       )
         return null;
 
       pullAttempted = true;
-      yield* workflow.pullCurrentBranch(cwd);
+      yield* workflow.pullCurrentBranch(cwd, local.refName);
       yield* workflow.invalidateStatus(cwd);
       yield* refreshLocalStatusCore(cwd);
       const { remote: refreshedRemote } = yield* readRemoteStatus(cwd, { refreshUpstream: false });
