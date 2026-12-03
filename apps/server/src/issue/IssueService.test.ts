@@ -2,13 +2,18 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as RpcTest from "effect/rpc/RpcTest";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import {
+  AuthOrchestrationReadScope,
+  AuthSourceControlWriteScope,
   IssueTrackerKind,
   type IssueTrackerProjectBinding,
   SourceControlProviderKind,
   type OrchestrationProjectShell,
-  type ProjectId,
+  ProjectId,
+  WS_METHODS,
+  WsRpcGroup,
 } from "@t3tools/contracts";
 import {
   IssueTrackerError,
@@ -17,6 +22,7 @@ import {
   type TrackerIssueDetail,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
+import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import { PersistenceSqlError } from "../persistence/Errors.ts";
 import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
@@ -199,6 +205,112 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
+  it.effect("reconciles a renamed GitHub repository in detail and comment RPCs", () =>
+    Effect.gen(function* () {
+      const writes: string[] = [];
+      const originUrl = "https://github.com/YmSaki/t3code.git";
+      const checkout = project({ id: "checkout", repository: "pingdotgg/t3code" });
+      const lookupError = new IssueTrackerError({
+        tracker: GITHUB,
+        operation: "getRepositoryIdentity",
+        reason: "failed",
+        detail: "Repository lookup failed.",
+      });
+      const github = {
+        ...fakeTracker({
+          comment: ({ scope }) => Effect.sync(() => void writes.push(scope)),
+        }),
+        getRepositoryIdentity: ({ scope }: { readonly scope: string }) => {
+          switch (scope.toLowerCase()) {
+            case "pingdotgg/t3code":
+              return Effect.succeed({ id: "R_upstream", scope: "pingdotgg/t3code" });
+            case "ymsaki/t3code":
+            case "ymsaki/t3codejp":
+              return Effect.succeed({ id: "R_same", scope: "YmSaki/t3codeJP" });
+            case "ymsaki/other":
+              return Effect.succeed({ id: "R_other", scope: "YmSaki/other" });
+            default:
+              return Effect.fail(lookupError);
+          }
+        },
+      };
+      const service = yield* makeService({
+        projects: [
+          {
+            ...checkout,
+            repositoryIdentity: {
+              ...checkout.repositoryIdentity!,
+              origin: {
+                canonicalKey: normalizeGitRemoteUrl(originUrl),
+                remoteUrl: originUrl,
+                displayName: "YmSaki/t3code",
+              },
+            },
+          },
+        ],
+        trackers: [github],
+      });
+      const tested = [WS_METHODS.issuesDetail, WS_METHODS.issuesComment] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<
+            keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+            (typeof tested)[number]
+          > => !(tested as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const handlers = Layer.mergeAll(
+        group.toLayerHandler(WS_METHODS.issuesDetail, service.detail),
+        group.toLayerHandler(WS_METHODS.issuesComment, service.comment),
+      );
+      const reader = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+      );
+      const writer = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer([AuthOrchestrationReadScope, AuthSourceControlWriteScope]),
+          ),
+        ),
+      );
+      const current = {
+        projectId: ProjectId.make("checkout"),
+        tracker: GITHUB,
+        host: "github.com",
+        scope: "ymsaki/t3codejp",
+        key: "156",
+      };
+      expect(yield* reader[WS_METHODS.issuesDetail](current)).toMatchObject({
+        writable: true,
+        scope: "YmSaki/t3codeJP",
+      });
+      expect(
+        yield* reader[WS_METHODS.issuesComment]({ ...current, body: "Denied" }).pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthSourceControlWriteScope,
+      });
+      expect(writes).toEqual([]);
+
+      for (const scope of ["YmSaki/other", "YmSaki/unavailable"]) {
+        const reference = { ...current, scope };
+        expect(yield* writer[WS_METHODS.issuesDetail](reference)).toMatchObject({
+          writable: false,
+        });
+        expect(
+          yield* writer[WS_METHODS.issuesComment]({ ...reference, body: "Denied" }).pipe(
+            Effect.flip,
+          ),
+        ).toMatchObject({ _tag: "IssueOperationError", reason: "read-only" });
+      }
+      yield* writer[WS_METHODS.issuesComment]({ ...current, body: "Allowed" });
+      expect(writes).toEqual(["YmSaki/t3codeJP"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("places a project where its host keeps its issues", () =>
     Effect.gen(function* () {
       const azure = IssueTrackerKind.make("azure-devops");

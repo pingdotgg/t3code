@@ -712,6 +712,41 @@ export declare namespace IssueLinkMetadata {
   export type Result = typeof IssueLinkMetadata.result.Type
 }
 
+/** A repository contains the content for a project. */
+export const IssueRepositoryIdentityRepositoryRepository = Schema.Struct({
+  /** The Node ID of the Repository object */
+  id: Shared.ID,
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface IssueRepositoryIdentityRepositoryRepository extends Schema.Struct.Type<typeof IssueRepositoryIdentityRepositoryRepository.fields> {}
+
+/** `query IssueRepositoryIdentity` */
+export const IssueRepositoryIdentity = GraphQL.query("IssueRepositoryIdentity", {
+  document: {
+    variables: [
+      { name: "owner", body: "String!" },
+      { name: "name", body: "String!" }
+    ],
+    selections: [
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", " followRenames:true){id nameWithOwner}"] }
+    ],
+    fragments: []
+  },
+  variables: {
+    owner: Schema.String,
+    name: Schema.String
+  },
+  result: Schema.Struct({
+    /** Lookup a given repository by the owner and repository name. */
+    repository: Schema.NullOr(IssueRepositoryIdentityRepositoryRepository)
+  })
+})
+export declare namespace IssueRepositoryIdentity {
+  export type Variables = typeof IssueRepositoryIdentity.variables.Type
+  export type Result = typeof IssueRepositoryIdentity.result.Type
+}
+
 /** An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project. */
 export const IssueNodeIdRepositoryIssueIssue = Schema.Struct({
   /** The Node ID of the Issue object */
@@ -1084,4 +1119,4 @@ export declare namespace IssueCollections {
 }
 
 /** Every operation in issues.graphql. */
-export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueComments, IssueLinkMetadata, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections)
+export const IssuesGraphQLGroup = GraphQLGroup.make(IssueSearch, IssueDetail, IssueComments, IssueLinkMetadata, IssueRepositoryIdentity, IssueNodeId, IssueCommentScope, IssueCandidates, IssueTemplates, IssueViewer, IssueCollections)
