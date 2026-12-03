@@ -195,7 +195,11 @@ const makeSpawnCountingHarness = Effect.gen(function* () {
   );
   const attempt = (
     baseUrl: string,
-    managedSettings: { readonly directory: string; readonly preferencesPlist: string | undefined },
+    managedSettings: {
+      readonly directory: string;
+      readonly preferencesDirectory: string | undefined;
+    },
+    host: { readonly platform?: NodeJS.Platform; readonly username?: string | null } = {},
   ) =>
     makeClaudeRealProcessHarness({
       fakeApi: {
@@ -210,6 +214,11 @@ const makeSpawnCountingHarness = Effect.gen(function* () {
     }).pipe(
       Effect.scoped,
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(HostProcess.Platform, host.platform ?? "linux"),
+      Effect.provideService(
+        HostProcess.Username,
+        host.username === undefined ? "probe-user" : host.username,
+      ),
       // An existing binary, so only the harness's own checks stand between the call and a spawn.
       Effect.provideService(HostProcess.Environment, {
         RUCODE_CLAUDE_PROBE_BINARY: process.execPath,
@@ -227,7 +236,7 @@ it.live("the harness refuses a non-127.0.0.1 endpoint before spawning any proces
       directory: yield* fileSystem.makeTempDirectoryScoped({
         prefix: "rucode-claude-probe-managed-",
       }),
-      preferencesPlist: undefined,
+      preferencesDirectory: undefined,
     };
 
     for (const baseUrl of [
@@ -248,53 +257,156 @@ it.live("the harness refuses a non-127.0.0.1 endpoint before spawning any proces
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-it.live("the harness refuses managed settings that could redirect it, before spawning", () =>
+const makeManagedSettingsAttempt = Effect.gen(function* () {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const { attempt, spawned } = yield* makeSpawnCountingHarness;
+  const attemptWith = Effect.fnUntraced(function* (
+    files: Record<string, string>,
+    host?: Parameters<typeof attempt>[2],
+  ) {
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "rucode-claude-probe-managed-",
+    });
+    for (const [name, text] of Object.entries(files)) {
+      const file = path.join(directory, name);
+      yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fileSystem.writeFileString(file, text);
+    }
+    return String(
+      yield* attempt(
+        "http://127.0.0.1:9",
+        { directory, preferencesDirectory: path.join(directory, "preferences") },
+        host,
+      ),
+    );
+  });
+  return { attemptWith, spawned };
+});
+
+it.live("the harness refuses a managed policyHelper before spawning", () =>
   Effect.gen(function* () {
-    const fileSystem = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const { attempt, spawned } = yield* makeSpawnCountingHarness;
-    const attemptWith = Effect.fnUntraced(function* (
-      files: Record<string, string>,
-      plistName?: string,
-    ) {
-      const directory = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "rucode-claude-probe-managed-",
-      });
-      yield* fileSystem.makeDirectory(path.join(directory, "managed-settings.d"));
-      for (const [name, text] of Object.entries(files)) {
-        yield* fileSystem.writeFileString(path.join(directory, name), text);
-      }
-      return String(
-        yield* attempt("http://127.0.0.1:9", {
-          directory,
-          preferencesPlist: plistName === undefined ? undefined : path.join(directory, plistName),
-        }),
-      );
+    const { attemptWith, spawned } = yield* makeManagedSettingsAttempt;
+
+    const message = yield* attemptWith({
+      "managed-settings.json": `{"policyHelper":{"path":"secret-value"}}`,
     });
 
+    assert.include(message, "managed-settings.json sets disallowed keys: policyHelper");
+    assert.notInclude(message, "secret-value");
+    assert.strictEqual(yield* spawned, 0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("the harness refuses managed settings outside the allowlist, before spawning", () =>
+  Effect.gen(function* () {
+    const { attemptWith, spawned } = yield* makeManagedSettingsAttempt;
+    const settings = "managed-settings.json";
+    const dropIn = "managed-settings.d/10-extra.json";
     const refused = [
-      ["managed-settings.json", `{"env":{"ANTHROPIC_BASE_URL":"secret-value"}}`, "sets env"],
-      ["managed-settings.json", `{"apiKeyHelper":"secret-value"}`, "sets apiKeyHelper"],
-      ["managed-settings.d/10-extra.json", `{"env":{"A":"secret-value"}}`, "sets env"],
-      ["managed-settings.json", "secret-value{", "cannot be parsed"],
+      [settings, `{"someFutureKey":"secret-value"}`, "keys: someFutureKey"],
+      [settings, `{"apiKeyHelper":"secret-value"}`, "keys: apiKeyHelper"],
+      [settings, `{"env":{"ANTHROPIC_BASE_URL":"secret-value"}}`, "keys: env.ANTHROPIC_BASE_URL"],
+      [
+        dropIn,
+        `{"env":{"OTEL_LOG_USER_PROMPTS":"1","HTTPS_PROXY":"secret-value"}}`,
+        "keys: env.HTTPS_PROXY",
+      ],
+      [
+        settings,
+        `{"env":{"CLAUDE_CODE_OTEL_HEADERS_HELPER":"secret-value"}}`,
+        "keys: env.CLAUDE_CODE_OTEL_HEADERS_HELPER",
+      ],
+      [
+        settings,
+        `{"env":{"OTEL_EXPORTER_HEADERS_COMMAND":"secret-value"}}`,
+        "keys: env.OTEL_EXPORTER_HEADERS_COMMAND",
+      ],
+      [settings, `{"env":{"MCP_TIMEOUT_EXTRA":"secret-value"}}`, "keys: env.MCP_TIMEOUT_EXTRA"],
+      [settings, `{"env":"secret-value"}`, "sets env to something other than an object"],
+      [settings, `{"env":["secret-value"]}`, "sets env to something other than an object"],
+      [settings, `{"env":null}`, "sets env to something other than an object"],
+      [settings, `["secret-value"]`, "cannot be parsed"],
+      [settings, "secret-value{", "cannot be parsed"],
     ] as const;
+
     for (const [file, text, problem] of refused) {
       const message = yield* attemptWith({ [file]: text });
-      assert.include(message, file);
-      assert.include(message, problem);
+      assert.include(message, file, text);
+      assert.include(message, problem, text);
+      assert.notInclude(message, "secret-value", text);
+    }
+    assert.include(
+      yield* attemptWith({ "managed-settings.json/nested": "" }),
+      "managed-settings.json cannot be read",
+    );
+    assert.strictEqual(yield* spawned, 0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("the harness accepts managed settings that only tune updates and telemetry", () =>
+  Effect.gen(function* () {
+    const { attemptWith, spawned } = yield* makeManagedSettingsAttempt;
+    const env = [
+      "OTEL_EXPORTER_OTLP_ENDPOINT",
+      "CLAUDE_CODE_OTEL_FLUSH_TIMEOUT_MS",
+      "MCP_TIMEOUT",
+      "MCP_TOOL_TIMEOUT",
+      "CLAUDE_CODE_ENABLE_TELEMETRY",
+      "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+      "DISABLE_TELEMETRY",
+      "DISABLE_ERROR_REPORTING",
+      "DISABLE_FEEDBACK_COMMAND",
+      "DISABLE_BUG_COMMAND",
+    ].map((name) => `"${name}":"1"`);
+
+    const message = yield* attemptWith({
+      "managed-settings.json": `{"autoUpdatesChannel":"stable","channelsEnabled":false,"feedbackSurveyRate":0}`,
+      "managed-settings.d/10-telemetry.json": `{"env":{${env.join(",")}}}`,
+      "managed-settings.d/README.md": "not settings",
+    });
+
+    assert.include(message, "the test spawner starts nothing");
+    assert.strictEqual(yield* spawned, 1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("the harness always refuses Windows, before spawning", () =>
+  Effect.gen(function* () {
+    const { attemptWith, spawned } = yield* makeManagedSettingsAttempt;
+
+    assert.include(
+      yield* attemptWith({}, { platform: "win32" }),
+      "Windows registry policy is not inspected",
+    );
+    assert.strictEqual(yield* spawned, 0);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.live("the harness refuses a managed preferences plist, before spawning", () =>
+  Effect.gen(function* () {
+    const { attemptWith, spawned } = yield* makeManagedSettingsAttempt;
+    const darwin = { platform: "darwin" } as const;
+
+    for (const plist of [
+      "preferences/com.anthropic.claudecode.plist",
+      "preferences/probe-user/com.anthropic.claudecode.plist",
+    ]) {
+      const message = yield* attemptWith({ [plist]: "secret-value" }, darwin);
+      assert.include(message, `${plist} may redirect the probe`);
       assert.notInclude(message, "secret-value");
     }
     assert.include(
-      yield* attemptWith({ "probe.plist": "secret-value" }, "probe.plist"),
-      "may redirect the probe",
+      yield* attemptWith({}, { ...darwin, username: null }),
+      "the current user is unknown",
     );
     assert.strictEqual(yield* spawned, 0);
 
-    yield* attemptWith({
-      "managed-settings.json": `{"autoUpdatesChannel":"stable"}`,
-      "managed-settings.d/README.md": "not settings",
-    });
-    assert.strictEqual(yield* spawned, 1, "unrelated keys were refused");
+    yield* attemptWith(
+      { "preferences/other-user/com.anthropic.claudecode.plist": "secret-value" },
+      darwin,
+    );
+    assert.strictEqual(yield* spawned, 1, "another user's plist was refused");
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

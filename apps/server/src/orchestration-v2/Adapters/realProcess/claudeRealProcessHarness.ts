@@ -70,44 +70,72 @@ class ClaudeRealProcessHarnessError extends Schema.TaggedError<ClaudeRealProcess
 
 interface ClaudeManagedSettingsLocations {
   readonly directory: string;
-  readonly preferencesPlist: string | undefined;
+  /** macOS only: holds the machine-wide plist and one subdirectory per user. */
+  readonly preferencesDirectory: string | undefined;
 }
 
 const hostManagedSettingsLocations = (
   platform: NodeJS.Platform,
 ): ClaudeManagedSettingsLocations => ({
-  directory:
-    platform === "darwin"
-      ? "/Library/Application Support/ClaudeCode"
-      : platform === "win32"
-        ? "C:\\Program Files\\ClaudeCode"
-        : "/etc/claude-code",
-  preferencesPlist:
-    platform === "darwin"
-      ? "/Library/Managed Preferences/com.anthropic.claudecode.plist"
-      : undefined,
+  directory: platform === "darwin" ? "/Library/Application Support/ClaudeCode" : "/etc/claude-code",
+  preferencesDirectory: platform === "darwin" ? "/Library/Managed Preferences" : undefined,
 });
 
-const decodeManagedSettings = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
+const ALLOWED_MANAGED_KEYS: ReadonlySet<string> = new Set([
+  "autoUpdatesChannel",
+  "channelsEnabled",
+  "feedbackSurveyRate",
+  "env",
+]);
+
+const ALLOWED_MANAGED_ENV_NAMES: ReadonlySet<string> = new Set([
+  "MCP_TIMEOUT",
+  "MCP_TOOL_TIMEOUT",
+  "CLAUDE_CODE_ENABLE_TELEMETRY",
+  "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY",
+  "DISABLE_TELEMETRY",
+  "DISABLE_ERROR_REPORTING",
+  "DISABLE_FEEDBACK_COMMAND",
+  "DISABLE_BUG_COMMAND",
+]);
+
+// The telemetry prefixes must not admit a name that could carry a program to run.
+const isAllowedManagedEnvName = (name: string) =>
+  ALLOWED_MANAGED_ENV_NAMES.has(name) ||
+  (/^(CLAUDE_CODE_)?OTEL_/.test(name) && !/HELPER|COMMAND/.test(name));
+
+const JsonObject = Schema.Record(Schema.String, Schema.Unknown);
+const decodeManagedSettings = Schema.decodeUnknownEffect(Schema.fromJsonString(JsonObject));
+const decodeManagedEnv = Schema.decodeUnknownEffect(JsonObject);
 
 // Managed settings outrank HOME and CLAUDE_CONFIG_DIR, so they could send a real credential out.
 const refuseRedirectingManagedSettings = Effect.fnUntraced(function* (
   locations: ClaudeManagedSettingsLocations,
 ) {
+  if (yield* HostProcess.isWindows) {
+    return yield* new ClaudeRealProcessHarnessError({
+      reason: "Windows registry policy is not inspected, so the probe never runs on Windows",
+    });
+  }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // No cause is attached: a parse error quotes the file, which can hold credentials.
   const refuse = (file: string, problem: string) =>
     new ClaudeRealProcessHarnessError({ reason: `managed settings ${file} ${problem}` });
 
-  const { directory, preferencesPlist } = locations;
-  if (preferencesPlist !== undefined) {
-    const present = yield* fileSystem
-      .exists(preferencesPlist)
-      .pipe(Effect.mapError(() => refuse(preferencesPlist, "cannot be read")));
-    if (present) return yield* refuse(preferencesPlist, "may redirect the probe");
+  const { directory, preferencesDirectory } = locations;
+  if (preferencesDirectory !== undefined) {
+    const username = yield* HostProcess.Username;
+    if (username === null) {
+      return yield* refuse(preferencesDirectory, "cannot be checked: the current user is unknown");
+    }
+    for (const owner of [preferencesDirectory, path.join(preferencesDirectory, username)]) {
+      const plist = path.join(owner, "com.anthropic.claudecode.plist");
+      const present = yield* fileSystem
+        .exists(plist)
+        .pipe(Effect.mapError(() => refuse(plist, "cannot be read")));
+      if (present) return yield* refuse(plist, "may redirect the probe");
+    }
   }
 
   const dropInDirectory = path.join(directory, "managed-settings.d");
@@ -136,8 +164,20 @@ const refuseRedirectingManagedSettings = Effect.fnUntraced(function* (
     const settings = yield* decodeManagedSettings(text).pipe(
       Effect.mapError(() => refuse(file, "cannot be parsed as a JSON object")),
     );
-    const key = ["env", "apiKeyHelper"].find((name) => Object.hasOwn(settings, name));
-    if (key !== undefined) return yield* refuse(file, `sets ${key}`);
+    const env = Object.hasOwn(settings, "env")
+      ? yield* decodeManagedEnv(settings.env).pipe(
+          Effect.mapError(() => refuse(file, "sets env to something other than an object")),
+        )
+      : {};
+    const disallowed = [
+      ...Object.keys(settings).filter((key) => !ALLOWED_MANAGED_KEYS.has(key)),
+      ...Object.keys(env)
+        .filter((name) => !isAllowedManagedEnvName(name))
+        .map((name) => `env.${name}`),
+    ];
+    if (disallowed.length > 0) {
+      return yield* refuse(file, `sets disallowed keys: ${disallowed.join(", ")}`);
+    }
   }
 });
 
@@ -233,7 +273,7 @@ export const makeClaudeRealProcessHarness = Effect.fn("ClaudeRealProcessHarness.
     readonly fakeApi: FakeMessagesApi;
     /** Written before the session opens to `<cwd>/.claude/settings.json`, which the CLI and the adapter both read under a custom home. */
     readonly userSettings?: Record<string, unknown>;
-    /** Defaults to this platform's machine-wide locations. */
+    /** Defaults to this platform's managed-settings locations. */
     readonly managedSettings?: ClaudeManagedSettingsLocations;
   }) {
     const fileSystem = yield* FileSystem.FileSystem;
