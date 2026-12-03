@@ -257,4 +257,32 @@ describe("mobile preferences store", () => {
     });
     expect(readBootSnapshotSync()?.preferences?.language).toBe("es");
   });
+
+  it("strips removed-environment threadsDraft selections alongside threads, pullRequests, and issues", () => {
+    const stripped = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
+      {
+        threads: { environmentId: "env-removed", threadId: "t-1" },
+        threadsDraft: {
+          key: "draft-1",
+          params: { draft: { environmentId: ["env-removed"], projectId: "p-1" } },
+        },
+        settings: "SettingsEnvironments",
+      },
+      "env-removed",
+    );
+    expect(stripped.changed).toBe(true);
+    expect(stripped.next).toEqual({ settings: "SettingsEnvironments" });
+
+    const kept = MobilePreferences.stripWorkspaceSelectionsForEnvironment(
+      {
+        threadsDraft: {
+          key: "draft-2",
+          params: { draft: { environmentId: "env-kept", projectId: "p-2" } },
+        },
+      },
+      "env-removed",
+    );
+    expect(kept.changed).toBe(false);
+    expect(kept.next.threadsDraft?.key).toBe("draft-2");
+  });
 });

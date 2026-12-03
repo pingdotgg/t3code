@@ -504,6 +504,28 @@ function scrubWorkspaceSelectionsForEnvironment(
     delete next.issues;
     changed = true;
   }
+  const draftParams = next.threadsDraft?.params;
+  if (draftParams !== null && typeof draftParams === "object") {
+    const firstString = (value: unknown): string | undefined =>
+      typeof value === "string"
+        ? value
+        : Array.isArray(value) && typeof value[0] === "string"
+          ? value[0]
+          : undefined;
+    const record = draftParams as {
+      readonly environmentId?: unknown;
+      readonly draft?: { readonly environmentId?: unknown } | null;
+    };
+    const draftEnvId =
+      firstString(record.environmentId) ??
+      (record.draft !== null && typeof record.draft === "object"
+        ? firstString(record.draft.environmentId)
+        : undefined);
+    if (draftEnvId === environmentId) {
+      delete next.threadsDraft;
+      changed = true;
+    }
+  }
   return { changed, next: Object.keys(next).length > 0 ? next : undefined };
 }
 
