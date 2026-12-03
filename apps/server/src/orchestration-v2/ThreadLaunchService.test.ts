@@ -2978,17 +2978,11 @@ it.effect("does not report a native ACP session as imported when its history rea
 
   return Effect.gen(function* () {
     const sessions = yield* AcpRegistrySessions.AcpRegistrySessions;
-    const reported = yield* sessions
+    const error = yield* sessions
       .importSession({ projectId, instanceId, sessionId: "native-session-unreadable-history" })
-      .pipe(
-        Effect.match({
-          onFailure: (error) => ({ status: "failed", threadId: error.threadId }),
-          onSuccess: (result) => ({ status: result.imported ? "imported" : "not imported" }),
-        }),
-      );
-    assert.notStrictEqual(reported.status, "imported");
+      .pipe(Effect.flip);
     // The launched thread owns the session, so the client must know it to block deletion.
-    assert.isDefined(reported.threadId);
+    assert.isDefined(error._tag === "AcpRegistryOperationError" ? error.threadId : undefined);
   }).pipe(Effect.provide(importLayer));
 });
 
