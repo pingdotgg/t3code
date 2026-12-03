@@ -56,6 +56,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
   useRef,
   useState,
   type ComponentProps,
@@ -2127,6 +2128,20 @@ function LargeFileActions(props: {
   );
 }
 
+/** Answers Copy contents while the large file's viewer is not mounted. */
+function UnavailableCopy(props: {
+  copyContents: RefObject<(() => Promise<string>) | null>;
+  message: string;
+}) {
+  const { message } = props;
+  useImperativeHandle(
+    props.copyContents,
+    () => () => Promise.reject(new Error(message)),
+    [message],
+  );
+  return null;
+}
+
 export function WorkspaceLargeTextPreview(props: {
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
@@ -2175,15 +2190,30 @@ export function WorkspaceLargeTextPreview(props: {
   }
   if (assetUrl._tag === "Failure")
     return (
-      <FileSurfaceFailure
-        message={gt`Unable to load file preview.`}
-        onRetry={() => {
-          setRevision((value) => value + 1);
-          void refreshAssetUrl().catch(showError);
-        }}
-      />
+      <>
+        <UnavailableCopy
+          copyContents={props.copyContents}
+          message={gt`The file preview failed to load. Retry it, then copy again.`}
+        />
+        <FileSurfaceFailure
+          message={gt`Unable to load file preview.`}
+          onRetry={() => {
+            setRevision((value) => value + 1);
+            void refreshAssetUrl().catch(showError);
+          }}
+        />
+      </>
     );
-  if (assetUrl._tag !== "Success" || loaded === null) return <FileSurfaceLoading />;
+  if (assetUrl._tag !== "Success" || loaded === null)
+    return (
+      <>
+        <UnavailableCopy
+          copyContents={props.copyContents}
+          message={gt`The file is still loading. Try again in a moment.`}
+        />
+        <FileSurfaceLoading />
+      </>
+    );
   const src = `${loaded.url}${loaded.url.includes("?") ? "&" : "?"}revision=${encodeURIComponent(loaded.revision)}`;
   const retry = () => {
     void refreshAssetUrl()
