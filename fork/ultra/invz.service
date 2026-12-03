@@ -1,0 +1,39 @@
+# Root's own: /etc/systemd/system/invz-@ZONE@.service, written by fork/release-ultra.sh from this checkout (fork/ultra/zone.sh).
+# One zone's server: it and every thread it starts are invz-@ZONE@'s and live in here; they write their home and a /tmp of
+# their own, and see no other user's processes. What they run is root's. No other zone's, and not the old fork's live server.
+[Unit]
+Description=Invincible app server, zone @ZONE@
+Wants=network-online.target invz-@ZONE@-egress.service
+After=network-online.target invz-@ZONE@-egress.service
+
+[Service]
+User=invz-@ZONE@
+Group=invz-@ZONE@
+WorkingDirectory=/home/invz-@ZONE@
+Environment=PATH=/home/invz-@ZONE@/.local/bin:/opt/invz-@ZONE@/node/bin:/usr/local/bin:/usr/bin:/bin
+Environment=LANG=C.UTF-8
+Environment=DO_NOT_TRACK=1
+# The compiled code the server would keep in its home is code a thread could write for the next start.
+Environment=NODE_DISABLE_COMPILE_CACHE=1
+# Never without the rule of what this zone may reach (fork/ultra/invz-egress.nft). As root (+), by its whole path.
+ExecStartPre=+/usr/sbin/nft list table inet invz_@ZONE@
+ExecStart=/opt/invz-@ZONE@/node/bin/node /opt/invz-@ZONE@/current/apps/server/dist/bin.mjs serve --host 127.0.0.1 --port @PORT@ --no-browser
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=45
+UMask=0027
+OOMPolicy=continue
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectProc=invisible
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/invz-@ZONE@
+ReadWritePaths=/home/invz-@ZONE@
+MemoryMax=32G
+TasksMax=16384
+CPUWeight=80
+
+[Install]
+WantedBy=multi-user.target

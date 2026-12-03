@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Makes a zone on the server's machine, as root, once and again after a change (fork/ultra/zone.sh names it). Copy fork/ultra/
+# to a root-owned folder there, then: INVAPP_ZONE=<zone> INVAPP_PORT=<port> [INVAPP_PUBLIC_URL=https://<name>:<port>] bash setup.sh
+# It makes: the zone's user (invz-<zone>, no sudo, no docker, a group of its own), its folder /opt/invz-<zone> with a Node
+# checked by its sum, its egress rule and the unit that loads it, /etc/invz-<zone>/public-url, and the zone's command
+# (/usr/local/bin/invapp-<zone>, which runs as the zone's user whoever asks). The builders (invbuild, invrelease) are the
+# machine's already. Nothing of another zone, or of the old fork's live server, is touched. The server's own unit comes with
+# its first release (fork/release-ultra.sh).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
+HERE=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=fork/ultra/zone.sh
+. "$HERE/zone.sh"
+PUBLIC=${INVAPP_PUBLIC_URL:-}
+case "$PUBLIC" in "" | https://* | http://*) ;; *) echo "not an address: $PUBLIC" >&2; exit 1;; esac
+NODE=v26.14.0 SUM=9d71dc178e15eb59247e7acfc863b1ad501d0c8feffbec81ff775d43cfb0e8f1
+for u in invbuild invrelease; do id "$u" > /dev/null 2>&1 || { echo "no $u: the machine's builders first" >&2; exit 1; }; done
+
+id "$ZONE_USER" > /dev/null 2>&1 || useradd --create-home --shell /bin/bash --user-group --comment "Invincible zone $INVAPP_ZONE" "$ZONE_USER"
+[ "$(id -Gn "$ZONE_USER")" = "$ZONE_USER" ] || { echo "$ZONE_USER is in another group: $(id -Gn "$ZONE_USER")" >&2; exit 1; }
+chmod 700 "/home/$ZONE_USER"
+
+install -d -m 755 "$ZONE_BASE" "$ZONE_BASE/releases" "$ZONE_ETC"
+if [ ! -x "$ZONE_BASE/node-$NODE/bin/node" ]; then
+  T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+  curl -fsS -o "$T/node.tar.xz" "https://nodejs.org/dist/$NODE/node-$NODE-linux-x64.tar.xz"
+  echo "$SUM  $T/node.tar.xz" | sha256sum --check --quiet
+  mkdir "$T/node" && tar -xJf "$T/node.tar.xz" -C "$T/node" --strip-components=1 --no-same-owner
+  mv -T "$T/node" "$ZONE_BASE/node-$NODE"
+fi
+chown -hR root:root "$ZONE_BASE/node-$NODE"; chmod -R go-w,u+rwX,go+rX "$ZONE_BASE/node-$NODE"
+ln -sfnT "node-$NODE" "$ZONE_BASE/node"
+
+umask 022
+sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$HERE/invz-egress.nft" > "$ZONE_ETC/.egress.nft" && mv "$ZONE_ETC/.egress.nft" "$ZONE_ETC/egress.nft"
+nft -c -f "$ZONE_ETC/egress.nft"
+sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" &&
+  mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
+systemctl daemon-reload
+systemctl enable --now "invz-$INVAPP_ZONE-egress.service"
+nft list table inet "$ZONE_TABLE" > /dev/null
+[ -z "$PUBLIC" ] || printf '%s\n' "$PUBLIC" > "$ZONE_ETC/public-url"
+
+cat > "/usr/local/bin/.invapp-$INVAPP_ZONE" <<CMD
+#!/bin/sh
+# Zone $INVAPP_ZONE's command, as its user whoever asks. Root's own file: nothing of the zone's runs as root.
+BIN="$ZONE_BASE/node/bin/node $ZONE_BASE/current/apps/server/dist/bin.mjs"
+INVAPP_PUBLIC_URL=\$(cat $ZONE_ETC/public-url 2>/dev/null)
+[ "\$(id -un)" = $ZONE_USER ] && { export INVAPP_PUBLIC_URL; exec \$BIN "\$@"; }
+[ "\$(id -u)" = 0 ] || { echo "invapp-$INVAPP_ZONE: as root or as $ZONE_USER" >&2; exit 1; }
+cd / && exec runuser -u $ZONE_USER -- env -i HOME=/home/$ZONE_USER USER=$ZONE_USER LOGNAME=$ZONE_USER SHELL=/bin/bash LANG=C.UTF-8 TERM="\${TERM:-dumb}" NODE_DISABLE_COMPILE_CACHE=1 INVAPP_PUBLIC_URL="\$INVAPP_PUBLIC_URL" PATH=/usr/bin:/bin \$BIN "\$@"
+CMD
+chmod 755 "/usr/local/bin/.invapp-$INVAPP_ZONE" && mv "/usr/local/bin/.invapp-$INVAPP_ZONE" "/usr/local/bin/invapp-$INVAPP_ZONE"
+echo "zone $INVAPP_ZONE ready: user $ZONE_USER ($(id -u "$ZONE_USER")), port $INVAPP_PORT, $("$ZONE_BASE/node/bin/node" -v); next: fork/release-ultra.sh"
