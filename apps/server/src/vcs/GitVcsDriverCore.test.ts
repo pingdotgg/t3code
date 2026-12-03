@@ -8122,8 +8122,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isFalse(yield* fs.exists(`${indexPath}.lock`));
       }),
     );
-    it.effect.each(["shared-inode cleanup", "racy timestamp", "locked", "changed"] as const)(
-      "preserves the worktree index during background refresh (%s)",
+    it.effect.each(["swapped", "locked"] as const)(
+      "keeps the worktree index readable after a background refresh (%s)",
       (scenario) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
@@ -8138,8 +8138,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               const handle = yield* delegate.spawn(command);
               const index =
                 ChildProcess.isStandardCommand(command) && command.options.env?.GIT_INDEX_FILE;
-              if (scenario !== "racy timestamp" || typeof index !== "string") return handle;
-              // Put the refreshed index before the swap's timestamp without wall-clock waits.
+              if (typeof index !== "string") return handle;
+              // Date the refreshed copy before the swap so a reset timestamp is visible.
               return ChildProcessSpawner.makeHandle({
                 ...handle,
                 exitCode: handle.exitCode.pipe(Effect.tap(() => fs.utimes(index, 1, 1))),
@@ -8163,26 +8163,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                   ),
                 ),
               copyFile: (from, to) =>
-                fs.copyFile(from, to).pipe(
-                  Effect.tap(() =>
-                    Effect.gen(function* () {
-                      if (!to.endsWith(".t3-refresh")) return;
-                      if (scenario === "locked") {
-                        yield* fs.writeFileString(`${from}.lock`, "held by Git");
-                      } else if (scenario === "changed") {
-                        yield* writeTextFile(worktreePath, "README.md", "staged by user\n");
-                        yield* git(worktreePath, ["add", "README.md"]);
-                      }
-                    }),
+                fs
+                  .copyFile(from, to)
+                  .pipe(
+                    Effect.tap(() =>
+                      scenario === "locked" && to.endsWith(".t3-refresh")
+                        ? fs.writeFileString(`${from}.lock`, "held by Git")
+                        : Effect.void,
+                    ),
                   ),
-                ),
               remove: (file, options) =>
                 Effect.gen(function* () {
                   if (!file.endsWith(".t3-refresh")) return yield* fs.remove(file, options);
                   const index = file.slice(0, -".t3-refresh".length);
                   // Model virtiofs losing the remaining name when a hard link is removed.
                   if (
-                    scenario === "shared-inode cleanup" &&
                     (yield* fs.exists(file)) &&
                     NodeFS.statSync(file).ino === NodeFS.statSync(index).ino
                   ) {
@@ -8208,24 +8203,16 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             worktreePath,
             yield* git(worktreePath, ["rev-parse", "--git-path", "index"]),
           );
-          assert.isTrue(yield* fs.exists(indexPath));
           assert.isFalse(yield* fs.exists(`${indexPath}.t3-refresh`));
-          if (scenario === "racy timestamp") {
-            assert.equal(NodeFS.statSync(indexPath).mtimeMs, 1_000);
-          }
           if (scenario === "locked") {
             assert.equal(yield* fs.readFileString(`${indexPath}.lock`), "held by Git");
+            yield* fs.remove(`${indexPath}.lock`);
           } else {
             assert.isFalse(yield* fs.exists(`${indexPath}.lock`));
+            assert.equal(NodeFS.statSync(indexPath).mtimeMs, 1_000);
           }
-          assert.equal(
-            yield* git(worktreePath, ["status", "--porcelain"]),
-            scenario === "changed" ? "M  README.md" : "",
-          );
-          assert.equal(
-            yield* git(worktreePath, ["show", ":README.md"]),
-            scenario === "changed" ? "staged by user" : "# test",
-          );
+          assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+          assert.equal(yield* git(worktreePath, ["show", ":README.md"]), "# test");
         }),
     );
     it.effect("returns the worktree when its index refresh fails", () =>

@@ -6729,10 +6729,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         try: () => {
           NodeFS.copyFileSync(copyPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
           try {
-            // Preserve Git's racy-clean cutoff on platforms where copying resets the mtime.
-            const { atimeNs, mtimeNs } = NodeFS.statSync(copyPath, { bigint: true });
-            const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
-            NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
+            // A copy is stamped now, which would mark files changed since the refresh as clean.
+            // Millisecond truncation only moves the stamp earlier, which Git treats as racier.
+            const { atime, mtime } = NodeFS.statSync(copyPath);
+            NodeFS.utimesSync(lockPath, atime, mtime);
             if (stamp() === copied) NodeFS.renameSync(lockPath, indexPath);
             else NodeFS.rmSync(lockPath);
           } catch (cause) {
