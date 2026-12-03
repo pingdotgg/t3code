@@ -46,9 +46,10 @@ export default function PreviewImageContent(props: {
     : 1;
   const scale = zoom ?? fit;
   const changeZoom = (factor: number) => {
+    const limit = factor > 1 ? 8 : 0.05;
     const next = Math.max(0.05, Math.min(8, scale * factor));
     // The limit disables the pressed button, so focus moves to the image before the browser drops it.
-    if (next <= 0.05 || next >= 8) ref.current?.focus({ preventScroll: true });
+    if (next === limit) ref.current?.focus({ preventScroll: true });
     setZoom(next);
   };
   if (failed) return <FileSurfaceFailure message={gt`Unable to load image.`} />;
