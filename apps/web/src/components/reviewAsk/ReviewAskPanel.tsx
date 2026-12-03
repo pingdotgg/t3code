@@ -597,7 +597,9 @@ function ReviewAskEditor({
                   >
                     {reviewer !== null ? (
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-foreground">{reviewer.name}</span>
+                        <span className="max-w-full shrink-0 truncate text-foreground">
+                          {reviewer.name}
+                        </span>
                         {reviewerReason === null ? null : (
                           <span className="truncate text-muted-foreground">{reviewerReason}</span>
                         )}
@@ -696,7 +698,9 @@ function ReviewAskEditor({
                     <SelectValue>
                       {() => (
                         <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-foreground">{selectedWhere.name}</span>
+                          <span className="max-w-full shrink-0 truncate text-foreground">
+                            {selectedWhere.name}
+                          </span>
                           <span className="truncate text-muted-foreground">
                             {selectedWhere.detail}
                           </span>
