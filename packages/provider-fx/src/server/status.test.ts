@@ -14,6 +14,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
+import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
+
 import { FxSettings } from "../settings.ts";
 import { checkFxProviderStatus, readFxDefaultChoice } from "./status.ts";
 
@@ -353,6 +355,31 @@ describe("checkFxProviderStatus", () => {
 
       const empty = yield* check(outputs(models([])));
       assert.equal(empty.draft.status, "ready");
+      assert.deepEqual(empty.draft.slashCommands, []);
+    }),
+  );
+
+  it.effect("advertises /compact only when `fx status --json` lists it", () =>
+    Effect.gen(function* () {
+      const withCompact = yield* check({
+        " status --json": status("fx login", {
+          commands: [{ name: "compact", description: "Summarize context into a fresh window" }],
+        }),
+        "gateway status --json": status("fx login"),
+        "gateway models --json": GATEWAY_MODELS,
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.deepEqual(withCompact.draft.slashCommands, [COMPACT_SLASH_COMMAND]);
+
+      const withoutCompact = yield* check({
+        " status --json": status("fx login"),
+        "gateway status --json": status("fx login"),
+        "gateway models --json": GATEWAY_MODELS,
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.deepEqual(withoutCompact.draft.slashCommands, []);
     }),
   );
 });

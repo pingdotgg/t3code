@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as EffectAcpErrors from "effect-acp/errors";
 
-import { fxSubagentOutcome } from "./adapter.ts";
+import { fxPromptFailure, fxSubagentOutcome } from "./adapter.ts";
 
 describe("fx subagent replies", () => {
   it.each(["", "1", "12", "123"])("preserves literal Unicode spelling ending in u%s", (digits) => {
@@ -40,5 +41,41 @@ describe("fx subagent replies", () => {
     ['{"ok":true,"result":"\\q', { ok: true, result: null }],
   ])("retains existing normalization for %s", (text, expected) => {
     expect(fxSubagentOutcome(text)).toEqual(expected);
+  });
+});
+
+describe("fxPromptFailure", () => {
+  it("preserves allowlisted compaction and credential messages while suppressing unknown errors", () => {
+    const noContext = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage: "No context to compact.",
+        method: "session/prompt",
+      }),
+    );
+    expect(noContext.class).toBe("validation_error");
+    expect(noContext.message).toBe("No context to compact.");
+
+    const codexLogin = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32600,
+        errorMessage: "fx needs a Codex subscription login for this model. Run fx login codex.",
+        method: "session/prompt",
+      }),
+    );
+    expect(codexLogin.class).toBe("permission_error");
+    expect(codexLogin.message).toBe(
+      "fx needs a Codex subscription login for this model. Run fx login codex.",
+    );
+
+    const unknown = fxPromptFailure(
+      new EffectAcpErrors.AcpRequestError({
+        code: -32603,
+        errorMessage: "Internal stack detail",
+        method: "session/prompt",
+      }),
+    );
+    expect(unknown.class).toBe("provider_error");
+    expect(unknown.message).not.toContain("Internal stack detail");
   });
 });
