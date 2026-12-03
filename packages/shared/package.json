@@ -16,6 +16,10 @@
       "types": "./src/markdownFileIcon.ts",
       "import": "./src/markdownFileIcon.ts"
     },
+    "./rocc/brand": {
+      "types": "./src/rocc/brand.ts",
+      "import": "./src/rocc/brand.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"
