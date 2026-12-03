@@ -104,6 +104,39 @@ it.effect.each([400, 500])(
     }),
 );
 
+// regression: #31730 a stuck serve-sim launch lock surfaced as "Could not communicate with device support"
+it.effect("keeps the hub's error when it rejects an iOS stream attach", () =>
+  Effect.gen(function* () {
+    const hubError =
+      "Could not release launch state for SIM: /tmp/serve-sim/launch-SIM.lock is still locked. Retry cleanup after the active command finishes.";
+    const operations = makeDeviceHubOperations({
+      hostId: LOCAL_DEVICE_HOST_ID,
+      origin: "http://device.test",
+      http: HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ ok: false, error: hubError }, { status: 500 }),
+          ),
+        ),
+      ),
+      run: () => Effect.succeed({ code: 0, stdout: "", stderr: "" }),
+      platformAvailable: () => Effect.succeed(true),
+    });
+    const error = yield* operations
+      .attach({
+        id: "SIM",
+        name: "iPhone 17",
+        version: "iOS 27.2",
+        platform: "ios",
+        booted: true,
+        physical: false,
+      })
+      .pipe(Effect.flip);
+    expect(error.message).toContain(hubError);
+  }),
+);
+
 // regression: #30629 hosts with only Platform-Tools listed no connected phones
 it.effect.each([
   { emulatorTooling: true, adbFails: false },
