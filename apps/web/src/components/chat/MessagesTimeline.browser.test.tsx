@@ -1061,6 +1061,76 @@ describe("MessagesTimeline work rows", () => {
     await screen.rerender(<MessagesTimeline {...props} timelineEntries={entries} />);
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   });
+
+  it("animates an active running tool label with compositor transforms and respects reduced motion", async () => {
+    setup();
+    const runId = RunId.make("run-live-shine");
+    const props = baseProps();
+    const timeline = (completed: boolean) => (
+      <MessagesTimeline
+        {...props}
+        isWorking={!completed}
+        latestRun={{
+          runId,
+          status: completed ? "completed" : "running",
+          startedAt: CREATED_AT,
+          completedAt: completed ? CREATED_AT : null,
+        }}
+        timelineEntries={[
+          work("cmd-1", {
+            runId,
+            label: "Ran command",
+            tone: "tool",
+            itemType: "command_execution",
+            command: "pnpm test",
+            toolLifecycleStatus: completed ? "completed" : "inProgress",
+          }),
+        ]}
+      />
+    );
+    await using screen = await renderElement(timeline(false));
+    const liveRow = screen.container.querySelector<HTMLElement>(
+      '[data-timeline-row-kind="work-live"]',
+    );
+    expect(liveRow).not.toBeNull();
+
+    await vi.waitFor(() => {
+      const animations = liveRow!
+        .getAnimations({ subtree: true })
+        .filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation);
+      expect(animations.map((animation) => animation.animationName).toSorted()).toEqual([
+        "live-activity-focus",
+        "live-activity-focus-counter",
+      ]);
+      for (const animation of animations) {
+        expect(animation.playState).toBe("running");
+        const keyframes = (animation.effect as KeyframeEffect).getKeyframes();
+        expect(keyframes.every((frame) => !("backgroundPosition" in frame))).toBe(true);
+      }
+    });
+
+    const overlay = liveRow!.querySelector<HTMLElement>(".live-activity-focus");
+    expect(overlay).not.toBeNull();
+    expect(overlay!.getAttribute("aria-hidden")).toBe("true");
+
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await vi.waitFor(() => {
+        expect(getComputedStyle(overlay!).animationName).toBe("none");
+        expect(getComputedStyle(overlay!).opacity).toBe("0");
+      });
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+
+    await screen.rerender(timeline(true));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector(".live-activity-focus")).toBeNull();
+    });
+  });
 });
 
 describe("MessagesTimeline messages", () => {
