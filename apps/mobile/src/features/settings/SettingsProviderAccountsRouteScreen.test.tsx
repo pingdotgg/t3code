@@ -16,11 +16,16 @@ const { Children, mocks } = vi.hoisted(() => ({
   mocks: {
     authState: null as ProviderAuthState | null,
     providers: [] as ServerProvider[],
+    announcements: [] as string[],
   },
 }));
 
 vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibility: () => undefined },
+  AccessibilityInfo: {
+    announceForAccessibility: (message: string) => {
+      mocks.announcements.push(message);
+    },
+  },
   Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: Children,
@@ -210,6 +215,7 @@ beforeEach(() => {
   root = createRoot(container);
   mocks.authState = null;
   mocks.providers = [makeCodexProvider()];
+  mocks.announcements = [];
 });
 
 afterEach(() => {
@@ -223,6 +229,12 @@ describe("SettingsProviderAccountsRouteScreen", () => {
 
     expect(container.textContent).toContain("Not signed in");
     expect(container.textContent).toContain(LOCAL_LOGOUT_WARNING);
+    // The warning is the reason to revisit ChatGPT Settings, so it has to reach
+    // VoiceOver (an explicit announcement) and TalkBack (a live region).
+    expect(mocks.announcements).toContain(LOCAL_LOGOUT_WARNING);
+    expect(
+      [...container.querySelectorAll('[aria-live="polite"]')].map((node) => node.textContent),
+    ).toContain(LOCAL_LOGOUT_WARNING);
   });
 
   it("keeps ordinary successful sign-out quiet", () => {
@@ -231,6 +243,7 @@ describe("SettingsProviderAccountsRouteScreen", () => {
 
     expect(container.textContent).toContain("Not signed in");
     expect(container.textContent).not.toContain("Signed out.");
+    expect(mocks.announcements).toEqual([]);
   });
 
   it("hides a stale local sign-out warning once the provider is signed in again", () => {
