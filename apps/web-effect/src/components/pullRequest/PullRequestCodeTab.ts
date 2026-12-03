@@ -99,6 +99,9 @@ export const PullRequestCodeTabProps = Schema.Struct({
       replyDraft: Schema.String,
       pending: Schema.NullOr(Schema.String),
       replies: PullRequestDetailPanelModel.fields.replies,
+      editingCommentId: PullRequestDetailPanelModel.fields.editingCommentId,
+      editingCommentBody: Schema.String,
+      reactionPickerFor: PullRequestDetailPanelModel.fields.reactionPickerFor,
     }),
   ),
   /** The host, for its word ("merge request" on GitLab). */

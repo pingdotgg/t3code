@@ -107,10 +107,11 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     yield* play.expect(Locator.text("Looks super clean!")).toExist();
 
-    // theo's comment is the only article with reactions; review threads have none.
+    // theo's comment is the only top-level article with reactions.
+    const thread = Locator.attr("data-slot", "review-thread");
     yield* play.click(
       Locator.inside(
-        Locator.tag("article"),
+        Locator.and(Locator.tag("article"), Locator.not(thread)),
         HtmlLocator.role("button", { name: "Add a reaction" }),
       ),
     );
@@ -120,6 +121,17 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
 
     yield* play.click(HtmlLocator.role("button", { name: "1 more reply" }));
     yield* play.expect(Locator.text("It does, through AppServicesLive.")).toExist();
+
+    // A thread's comments edit and react in place, as apps/web's.
+    const reply = Locator.attr("data-thread-comment", "rtc-older-1");
+    yield* play.click(Locator.inside(reply, HtmlLocator.role("button", { name: "Edit comment" })));
+    yield* play.type(Locator.inside(reply, HtmlLocator.label("Edit comment")), " Also in main.ts.");
+    yield* play.click(Locator.inside(reply, HtmlLocator.role("button", { name: "Save" })));
+    yield* play.expect(Locator.text("Comment saved")).toExist();
+    const root = Locator.attr("data-thread-comment", "rtc-1");
+    yield* play.click(Locator.inside(root, HtmlLocator.role("button", { name: "Add a reaction" })));
+    yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
+    yield* play.expect(Locator.text("Reaction added")).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "More pull request actions" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Ask a question" }));

@@ -241,7 +241,13 @@ const moreReplies = (count: number, m: M) =>
 /** What a conversation card reads of the panel's state. */
 export type ThreadCardState = Pick<
   DetailState,
-  "replyThreadId" | "replyDraft" | "pending" | "replies"
+  | "replyThreadId"
+  | "replyDraft"
+  | "pending"
+  | "replies"
+  | "editingCommentId"
+  | "editingCommentBody"
+  | "reactionPickerFor"
 >;
 
 /**
@@ -279,6 +285,7 @@ export function ThreadCard<Out>(
   const hidden = Math.max(0, (thread.commentCount ?? comments.length) - comments.length);
   return h.article
     .key(thread.id)
+    .attr("data-slot", "review-thread")
     .class("group rounded-lg border border-border/60 p-3", thread.isResolved ? "opacity-70" : "")
     .children(
       h.div.class(`mb-2 flex items-center justify-between gap-2 text-[11px] ${MUTED}`).children(
@@ -319,25 +326,68 @@ export function ThreadCard<Out>(
         comments.map((comment) =>
           h.div
             .key(comment.id)
+            .attr("data-thread-comment", comment.id)
             .class("flex gap-2")
             .children(
               ActorAvatar(h, comment.author, 18),
               h.div.class("min-w-0 flex-1").children(
-                h.div
-                  .class("mb-1 flex items-center gap-2 text-[11px]")
-                  .children(
-                    h.span
-                      .class("font-medium text-foreground")
-                      .children(comment.author?.login ?? "ghost"),
-                    h.span
-                      .class(`font-mono ${MUTED}`)
-                      .children(formatRelativeTimeLabel(comment.createdAt, Date.now(), m)),
-                  ),
-                Markdown(h, {
-                  key: `pr-tc:${comment.id}`,
-                  markdown: comment.body,
-                  theme,
-                  detail,
+                h.div.class("mb-1 flex items-center gap-2 text-[11px]").children(
+                  h.span
+                    .class("font-medium text-foreground")
+                    .children(comment.author?.login ?? "ghost"),
+                  h.span
+                    .class(`font-mono ${MUTED}`)
+                    .children(formatRelativeTimeLabel(comment.createdAt, Date.now(), m)),
+                  // apps/web edits a reply in place, as a top-level comment.
+                  canEditPullRequestComment(detail, { ...comment, kind: "review-comment" }) &&
+                    model.editingCommentId !== comment.id
+                    ? Button(h, {
+                        variant: "ghost-muted",
+                        size: "icon-micro",
+                        onPress: wrap(
+                          Msg.PressedEditComment({ commentId: comment.id, body: comment.body }),
+                        ),
+                      })
+                        .class("ms-auto")
+                        .attr("aria-label", m(msg("Edit comment")))
+                        .children(Icons.pencil(h, 10))
+                    : null,
+                ),
+                model.editingCommentId === comment.id
+                  ? h.div.class("flex flex-col gap-2").children(
+                      Textarea(h, { size: "sm" })
+                        .attr("rows", "4")
+                        .attr("aria-label", m(msg("Edit comment")))
+                        .value(model.editingCommentBody)
+                        .on("input", ({ value }) => wrap(Msg.UpdatedEditCommentBody({ value }))),
+                      h.div.class("flex justify-end gap-2").children(
+                        Button(h, {
+                          variant: "outline",
+                          size: "compact",
+                          onPress: wrap(Msg.PressedCancelEditComment()),
+                        }).children(m(msg("Cancel"))),
+                        Button(h, {
+                          variant: "default",
+                          size: "compact",
+                          disabled: model.pending === "edit-comment",
+                          onPress: wrap(Msg.PressedSaveComment({ kind: "review-comment" })),
+                        }).children(m(msg("Save"))),
+                      ),
+                    )
+                  : Markdown(h, {
+                      key: `pr-tc:${comment.id}`,
+                      markdown: comment.body,
+                      theme,
+                      detail,
+                    }),
+                ReactionBar(h, {
+                  reactions: comment.reactions,
+                  m,
+                  canReact: canReactPullRequestComment(detail, { kind: "review-comment" }),
+                  pickerOpen: model.reactionPickerFor === comment.id,
+                  onToggle: (content, reacted) =>
+                    wrap(Msg.PressedToggleReaction({ subject: comment.id, content, reacted })),
+                  onTogglePicker: wrap(Msg.ToggledReactionPicker({ subject: comment.id })),
                 }),
               ),
             ),

@@ -1180,6 +1180,9 @@ export const PullRequestDetailPanel = Html.component({
                   replyDraft: model.replyDraft,
                   pending: model.pending,
                   replies: model.replies,
+                  editingCommentId: model.editingCommentId,
+                  editingCommentBody: model.editingCommentBody,
+                  reactionPickerFor: model.reactionPickerFor,
                 },
                 canInlineComment:
                   detail.capabilities.review.inlineComment && detail.viewerPermissions.comment,
