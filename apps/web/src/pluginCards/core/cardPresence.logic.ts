@@ -54,6 +54,9 @@ export function cardPresence(card: PluginCard, cards: ReadonlyArray<PluginCard>)
       return card.data.resolutions.length > 0 ? "needs-you" : "background";
     case "jarvis.proposal":
       return "needs-you";
+    case "reviewdesk.queue":
+      if (card.data.status === "failed") return "failed";
+      return card.data.rows.length > 0 ? "needs-you" : "background";
     case "dispatch.runProgress":
       return card.data.outcome !== "running" &&
         card.data.outcome !== "passed" &&
@@ -231,5 +234,16 @@ export function cardSummary(
       return { label: `${resolve(msg("Merge conflict"))} · ${card.data.file}`, outcome: null };
     case "jarvis.proposal":
       return { label: card.data.card.title, outcome: null };
+    case "reviewdesk.queue":
+      if (card.data.status === "failed") {
+        return { label: resolve(msg("Could not read reviewdesk")), outcome: null };
+      }
+      return {
+        label:
+          card.data.total > 0
+            ? `${resolve(msg("Your turn"))} · ${card.data.total}`
+            : resolve(msg("Nothing waiting on you")),
+        outcome: null,
+      };
   }
 }

@@ -25,6 +25,7 @@ export const PluginCardKind = Schema.Literals([
   "gitty.push",
   "gitty.conflict",
   "jarvis.proposal",
+  "reviewdesk.queue",
 ]);
 export type PluginCardKind = typeof PluginCardKind.Type;
 
@@ -426,6 +427,33 @@ export const JarvisProposalCard = Schema.Struct({
 });
 export type JarvisProposalCard = typeof JarvisProposalCard.Type;
 
+export const ReviewdeskQueueRow = Schema.Struct({
+  ref: Schema.String,
+  title: Schema.String,
+  url: Schema.String,
+  role: Schema.Literals(["author", "reviewer"]),
+  turn: Schema.NullOr(
+    Schema.Struct({ who: Schema.Literals(["you", "them"]), name: Schema.String }),
+  ),
+  why: Schema.NullOr(Schema.Struct({ text: Schema.String, at: Schema.NullOr(IsoDateTime) })),
+  ballSince: IsoDateTime,
+});
+export type ReviewdeskQueueRow = typeof ReviewdeskQueueRow.Type;
+
+export const ReviewdeskQueueCardData = Schema.Struct({
+  status: Schema.Literals(["ok", "failed"]),
+  rows: Schema.Array(ReviewdeskQueueRow).check(Schema.isMaxLength(50)),
+  total: NonNegativeInt,
+  readAt: IsoDateTime,
+});
+export type ReviewdeskQueueCardData = typeof ReviewdeskQueueCardData.Type;
+export const ReviewdeskQueueCard = Schema.Struct({
+  ...cardBase,
+  kind: Schema.Literal("reviewdesk.queue"),
+  data: ReviewdeskQueueCardData,
+});
+export type ReviewdeskQueueCard = typeof ReviewdeskQueueCard.Type;
+
 export const PluginCard = Schema.Union([
   DispatchDecisionCard,
   DispatchPlanCard,
@@ -437,6 +465,7 @@ export const PluginCard = Schema.Union([
   GittyPushCard,
   GittyConflictCard,
   JarvisProposalCard,
+  ReviewdeskQueueCard,
 ]);
 export type PluginCard = typeof PluginCard.Type;
 
