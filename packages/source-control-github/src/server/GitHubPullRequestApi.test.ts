@@ -5013,4 +5013,50 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert.strictEqual(lookupsOf.get(HOT), 1);
     }),
   );
+
+  it.effect("submits the viewer's pending review instead of starting a second one", () =>
+    Effect.gen(function* () {
+      const reviews = "repos/acme/web/pulls/7/reviews";
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "rest" && call.method === "POST" && call.path === reviews) {
+          return Effect.fail(
+            new GitHubRequestPolicy.GitHubApiResponseError({
+              host: "github.com",
+              operation: "submitReview",
+              status: 422,
+              githubErrors: ["User can only have one pending review per pull request"],
+            }),
+          );
+        }
+        if (call.kind === "rest" && call.path.startsWith(reviews)) {
+          return Effect.succeed(
+            output(
+              call.method === "GET"
+                ? encodeJson([{ id: 99, node_id: "PRR_99", state: "PENDING" }])
+                : encodeJson({ id: 99, state: "APPROVED" }),
+            ),
+          );
+        }
+        return Effect.succeed(output("{}"));
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      yield* cli.submitReview({
+        ...pullRequestInput,
+        verdict: "approve",
+        body: "Looks good",
+        comments: [],
+      });
+
+      expect(
+        restCallsTo("/reviews/99/events").map((call) => [call.method, call.path, call.body]),
+      ).toEqual([
+        [
+          "POST",
+          "repos/acme/web/pulls/7/reviews/99/events",
+          { event: "APPROVE", body: "Looks good" },
+        ],
+      ]);
+    }),
+  );
 });
