@@ -6621,6 +6621,58 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect.each([
+    { headBranch: "main", baseBranch: "production" },
+    { headBranch: "release", baseBranch: "release" },
+  ])(
+    "createPullRequest honors the explicit base before pushing $headBranch to $baseBranch",
+    ({ headBranch, baseBranch }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const originDir = yield* createBareRemote();
+        yield* runGit(originDir, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
+        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["branch", baseBranch]);
+        if (headBranch !== "main") yield* runGit(repoDir, ["checkout", headBranch]);
+        yield* runGit(repoDir, ["push", "-u", "origin", baseBranch]);
+        const readRemoteHead = () =>
+          runGit(originDir, ["--git-dir=.", "rev-parse", `refs/heads/${headBranch}`]);
+        const before = (yield* readRemoteHead()).stdout;
+        NodeFS.writeFileSync(NodePath.join(repoDir, "release.txt"), "Release\n");
+        yield* runGit(repoDir, ["add", "release.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Release commit"]);
+        const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout;
+        const { manager, providerCalls } = yield* makeManager();
+        const result = yield* manager
+          .createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: `Release to ${baseBranch}`,
+            body: "Body",
+            baseBranch,
+          })
+          .pipe(Effect.result);
+
+        if (headBranch === baseBranch) {
+          expect((yield* readRemoteHead()).stdout).toBe(before);
+          expect(created(providerCalls)).toEqual([]);
+          expect(Result.isFailure(result) && result.failure.message).toContain(
+            `${baseBranch} is the base branch`,
+          );
+        } else {
+          expect(Result.isSuccess(result) ? result.success.status : result.failure.message).toBe(
+            "created",
+          );
+          expect((yield* readRemoteHead()).stdout).toBe(localHead);
+          expect(created(providerCalls)).toEqual([
+            { baseRefName: baseBranch, headSelector: headBranch },
+          ]);
+        }
+      }),
+  );
+
   it.effect("generates PR content from the created worktree's selected remote base", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
