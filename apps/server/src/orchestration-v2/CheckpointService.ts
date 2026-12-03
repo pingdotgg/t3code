@@ -231,8 +231,9 @@ export interface CheckpointServiceV2Shape {
   readonly capturesSoFar: (cwd: string) => Effect.Effect<number>;
   /**
    * A tracked repository's checkpoint for a run, with the baseline before it unless that is
-   * already recorded. None when the run left the repository as it found it, which costs one
-   * status and writes nothing: a project can track dozens of repositories a turn never touches.
+   * already recorded. None when the run left the repository as it found it, which costs a status
+   * and, with uncommitted work in it, a copied ref instead of a capture: a project can track
+   * dozens of repositories a turn never touches.
    */
   readonly captureRepository: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -1084,6 +1085,25 @@ export const layer: Layer.Layer<
             scopeId: id,
             ordinalWithinScope: baselineOrdinal,
           });
+          // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
+          // copied instead of every file being staged: most repositories of a turn are untouched.
+          if (
+            cleanHead === null &&
+            cleanAtStart === null &&
+            (yield* checkpointStore
+              .copyCheckpointRefIfUnchanged({
+                cwd,
+                fromCheckpointRef: baselineRef,
+                toCheckpointRef: yield* checkpointRefFor({
+                  scopeId: id,
+                  ordinalWithinScope: input.ordinalWithinScope,
+                }),
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              })
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            return unchanged;
+          }
           const baselineExists = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
             .pipe(Effect.orElseSucceed(() => false));

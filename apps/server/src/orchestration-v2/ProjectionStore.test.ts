@@ -1438,10 +1438,63 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       both,
     );
 
+    // Keep runs that still affect the queued ordinal, execution order, fresh context, or a named prompt.
+    const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+    const readPlanning = () =>
+      store.getThreadRecords(threadId, ["runs", "turnItems"], {
+        recentCommandRuns: {
+          keepRunIds: [],
+          keepMessageId: messageId(6),
+          omitOlderCompletedRuns: true,
+        },
+      });
+    assert.lengthOf((yield* readPlanning()).runs, 15);
+
+    const movedQueue = { ...storedRuns.find((run) => run.id === runId(2))!, ordinal: 16 };
+    const endedRun = {
+      ...storedRuns.find((run) => run.id === runId(15))!,
+      status: "interrupted" as const,
+      completedAt: at(15.5),
+    };
+    const changed = [
+      movedQueue,
+      endedRun,
+      { ...storedRuns.find((run) => run.id === runId(4))!, completedAt: at(17) },
+      { ...storedRuns.find((run) => run.id === runId(5))!, status: "failed" as const },
+      {
+        ...storedRuns.find((run) => run.id === runId(8))!,
+        startedAt: at(14.1),
+        completedAt: at(14.2),
+      },
+    ];
+    const updatePlanningFixtures = (runs: typeof storedRuns, suffix: string) =>
+      Effect.forEach(
+        runs,
+        (run) =>
+          store.apply({
+            id: EventId.make(`event:compacted:planning:${run.id}:${suffix}`),
+            type: "run.updated",
+            threadId,
+            occurredAt: created,
+            payload: run,
+          }),
+        { discard: true },
+      );
+    yield* updatePlanningFixtures([endedRun], "idle");
+    assert.lengthOf((yield* readPlanning()).runs, 15);
+    yield* updatePlanningFixtures(changed, "narrow");
+    assert.deepEqual(
+      (yield* readPlanning()).runs.map((run) => run.ordinal),
+      [1, 3, 4, 5, 6, 8, 13, 14, 15, 16],
+    );
+    yield* updatePlanningFixtures(
+      storedRuns.filter((run) => changed.some((entry) => entry.id === run.id)),
+      "restore",
+    );
+
     // A prompt that clients do not show cannot anchor a model switch. With the recent ones, and
     // run 4's, folded into async answers, the switch is measured from run 10, so its prompt is
     // read, with run 9's from the same batch.
-    const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
     for (const ordinal of [4, 11, 12, 14, 15]) {
       yield* store.apply({
         id: EventId.make(`event:compacted:async-run-${ordinal}`),
@@ -1478,6 +1531,8 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       (yield* read()).turnItems,
       expected([2, 15], [2, 3, 4, 9, 10, 11, 12, 14, 15]).turnItems,
     );
+    yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
+    assert.lengthOf((yield* readPlanning()).runs, 15);
   }).pipe(Effect.provide(layerTest)),
 );
 
