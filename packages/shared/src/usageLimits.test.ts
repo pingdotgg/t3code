@@ -114,6 +114,40 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  // regression: #48330 a provider routed through a hub falls back when the hub's pool is spent
+  it("falls back when the hub the default provider routes through is exhausted", () => {
+    const proxied = provider({
+      auth: { status: "authenticated", type: "chatgpt", endpoint: "http://127.0.0.1:8317" },
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [],
+        unavailable: { reason: "unsupported" },
+      },
+    });
+    const usageLimitSources = [
+      {
+        id: UsageLimitSourceId.make("cliproxy-127.0.0.1-8317"),
+        kind: "cliproxy" as const,
+        label: "Accounts",
+        origin: "http://127.0.0.1:8317",
+        checkedAt: limited.checkedAt,
+        accounts: [
+          {
+            id: "codex-a",
+            driver: proxied.driver,
+            usageLimits: limited.usageLimits!,
+          },
+        ],
+      },
+    ];
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [proxied, available],
+        usageLimitSources,
+      }).selection,
+    ).toEqual(fallback);
+  });
   it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
