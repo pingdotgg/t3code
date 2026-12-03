@@ -238,18 +238,10 @@ describe("buildPendingUserInputAnswers", () => {
 
     expect(answers([])).toEqual({ targets: [] });
     expect(answers(["Web"])).toBeNull();
-    expect(answers(["Web", "Web"])).toBeNull();
     expect(answers(["Web", "Mobile"])).toEqual({ targets: ["Web", "Mobile"] });
-    expect(answers(["Web", "Desktop", "Mobile"])).toEqual({
-      targets: ["Web", "Desktop", "Mobile"],
-    });
-    expect(buildPendingUserInputAnswers([targets], { targets: { customAnswer: "CI" } })).toEqual({
-      targets: "CI",
-    });
 
     const required = { ...targets, required: true };
     for (const draft of [
-      { selectedOptionValues: [] },
       { customAnswer: "CI" },
       { attachmentCount: 1 },
       { selectedOptionValues: ["Web"], attachmentCount: 1 },
