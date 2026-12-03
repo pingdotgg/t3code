@@ -7602,6 +7602,88 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect(
+    "does not reread unchanged activity every sweep while the review-thread list stays unreadable",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("unreadable-threads-watch");
+        const projectId = ProjectId.make("unreadable-threads-project");
+        yield* seedProject({
+          projectId,
+          title: "Unreadable threads",
+          workspaceRoot: "/workspace/watch",
+          defaultModelSelection: null,
+          createdAt: "2026-10-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("unreadable-threads-create"),
+          threadId,
+          projectId,
+          title: "Unreadable threads",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make("unreadable-threads-start"),
+          threadId,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 7,
+          watching: true,
+          link: { url: "https://github.com/pingdotgg/t3code/pull/7", source: "agent" },
+        });
+        let activityReads = 0;
+        const host = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(PullRequestService.PullRequestService)({
+            watchFingerprint: () => Effect.succeed({ status: "green", remarks: "none" }),
+            invalidate: () => Effect.void,
+            detail: () =>
+              Effect.succeed({
+                ...watchedPullRequestDetail({
+                  projectId,
+                  number: 7,
+                  at: "2026-10-02T12:00:00.000Z",
+                }),
+                checks: [{ name: "lint", status: "success", description: null, url: null }],
+              }),
+            // What GitHub's provider returns when the review-thread read keeps failing.
+            activity: () =>
+              Effect.sync(() => {
+                activityReads += 1;
+                return {
+                  comments: [],
+                  commentCount: 0,
+                  commentsTruncated: true,
+                  reviewThreadsTruncated: true,
+                  reviewThreads: [],
+                  commits: [],
+                };
+              }),
+          }),
+        );
+        const reactor = yield* PullRequestWatchReactor.make.pipe(Effect.provide(host));
+        yield* reactor.sweep;
+        yield* worker.drain();
+        for (let sweep = 0; sweep < 5; sweep++) {
+          yield* TestClock.adjust("2 minutes");
+          yield* reactor.sweep;
+          yield* worker.drain();
+        }
+        assert.equal(activityReads, 1);
+      }),
+  );
+
   it.effect("persists each merge queue removal wake across reactor restarts", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
