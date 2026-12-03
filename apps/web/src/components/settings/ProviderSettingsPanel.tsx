@@ -175,6 +175,12 @@ const PROVIDER_SETTINGS = providerClients.definitions.map((definition) => ({
   hasDefaultInstance: definition.hasDefaultInstance !== false,
 }));
 
+function isPinnedDefaultDriver(driver: ProviderDriverKind): boolean {
+  return (
+    driver === "codex" || driver === "claudeAgent" || resolveProviderInstanceEnabled({ driver })
+  );
+}
+
 function configuredBinaryPath(config: unknown): string {
   if (config === null || typeof config !== "object" || !("binaryPath" in config)) return "";
   return typeof config.binaryPath === "string" ? config.binaryPath.trim() : "";
@@ -752,12 +758,6 @@ export function EnvironmentProviderSettings({
     instancesByDriver.set(driver, list);
   }
 
-  const defaultSlotIdsBySource = new Set<string>(
-    visibleProviderSettings.map((providerSettings) =>
-      String(defaultInstanceIdForDriver(providerSettings.provider)),
-    ),
-  );
-
   const rows: InstanceRow[] = [];
   const visibleDriverKinds = new Set<ProviderDriverKind>(
     visibleProviderSettings.map((providerSettings) => providerSettings.provider),
@@ -769,19 +769,14 @@ export function EnvironmentProviderSettings({
     const explicitInstance = settings.providerInstances?.[defaultInstanceId];
     const isDirty = explicitInstance !== undefined;
     const hasDefaultSlot = providerSettings.hasDefaultInstance || explicitInstance !== undefined;
-    if (
-      hasDefaultSlot &&
-      (driver === "codex" ||
-        driver === "claudeAgent" ||
-        isDirty ||
-        resolveProviderInstanceEnabled(explicitInstance ?? { driver }) ||
-        defaultInstanceId === targetInstanceId)
-    ) {
+    // Default-off slots only appear once configured, so they delete like added instances.
+    const isPinnedDefault = isPinnedDefaultDriver(driver);
+    if (hasDefaultSlot && (isPinnedDefault || isDirty || defaultInstanceId === targetInstanceId)) {
       rows.push({
         instanceId: defaultInstanceId,
         explicitInstance,
         driver,
-        isDefault: true,
+        isDefault: isPinnedDefault || !isDirty,
         isDirty,
       });
     }
@@ -798,11 +793,14 @@ export function EnvironmentProviderSettings({
   for (const [driver, list] of instancesByDriver) {
     if (visibleDriverKinds.has(driver)) continue;
     for (const [id, instance] of list) {
+      const isPinnedDefault =
+        id === defaultInstanceIdForDriver(driver) && isPinnedDefaultDriver(driver);
       rows.push({
         instanceId: id,
         explicitInstance: instance,
         driver: instance.driver,
-        isDefault: defaultSlotIdsBySource.has(String(id)),
+        isDefault: isPinnedDefault,
+        isDirty: true,
       });
     }
   }
