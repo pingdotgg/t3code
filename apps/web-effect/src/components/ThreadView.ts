@@ -188,7 +188,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
+import { openEscapeLayer, openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 
 export { ThreadViewMessage };
 
@@ -2660,8 +2660,8 @@ const ThreadViewBase = Html.component({
                 return ThreadViewMessage.ToggledDetailsCard();
               // Bindable through the user's keymap, as in apps/web; neither has a default key.
               case "thread.stop": {
-                // apps/web: an Escape binding first closes an open dialog or menu.
-                if (press.key === "Escape" && openFloatingLayer() !== null) {
+                // apps/web: an Escape binding first closes an open dialog, menu or narrow panel.
+                if (press.key === "Escape" && openEscapeLayer() !== null) {
                   return undefined;
                 }
                 const detail = snapshot?.detail ?? null;

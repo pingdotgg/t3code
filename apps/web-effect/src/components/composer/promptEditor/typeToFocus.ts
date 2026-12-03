@@ -58,6 +58,12 @@ export const queryOnScreen = (
 /** An open menu, popup or dialog on screen. */
 export const openFloatingLayer = (document?: Document) => queryOnScreen(FLOATING_LAYER, document);
 
+// The narrow right panel is a modal `dialog` sheet, which Escape closes.
+const ESCAPE_LAYER = `${FLOATING_LAYER},dialog[data-sheet]:modal`;
+
+/** An open layer Escape dismisses before it stops a turn, the narrow right panel included. */
+export const openEscapeLayer = (document?: Document) => queryOnScreen(ESCAPE_LAYER, document);
+
 const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "rightPanel.close",
   "rightPanel.toggle",
