@@ -388,7 +388,9 @@ function serializeAnchor(anchor: Element, inTableCell: boolean): string {
   const href = anchor.getAttribute("href") ?? "";
   if (!/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
-  if (!label) return "";
+  if (!label) return content;
+  // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
+  if (label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href);
@@ -446,7 +448,10 @@ function serializeNode(node: Node, inTableCell = false): string {
 
   const headingLevel = /^H([1-6])$/.exec(element.tagName)?.[1];
   if (headingLevel) {
-    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${serializeChildren(element, inTableCell).trim()}\n\n`;
+    const content = serializeChildren(element, inTableCell)
+      .trim()
+      .replace(/(^|[ \t])(#+)$/, "$1\\$2");
+    return `${BLOCK_GUARD}${"#".repeat(Number(headingLevel))} ${content}\n\n`;
   }
 
   switch (element.tagName) {

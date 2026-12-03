@@ -629,9 +629,11 @@ export type RespondToPullRequestResult = typeof RespondToPullRequestResult.Type;
 
 export const MergePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
-  state: PullRequestState.annotate({
-    description: "open while auto-merge or a merge queue waits for checks.",
+  state: Schema.NullOr(PullRequestState).annotate({
+    description:
+      "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
   }),
+  note: Schema.optional(Schema.String),
 });
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
