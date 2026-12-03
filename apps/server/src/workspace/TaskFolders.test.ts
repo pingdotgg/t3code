@@ -1004,6 +1004,45 @@ it.live("removes what it created when one repository fails", () =>
   ),
 );
 
+it.live("removes a thread's worktree only from T3's worktree folder", () =>
+  withState(() =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
+      const demo = yield* repository("demo");
+      const config = yield* ServerConfig.ServerConfig;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const own = path.join(tmp, "demo-feature");
+      yield* run(demo, "worktree", "add", "-q", own, "-b", "feature-x");
+      yield* fileSystem.writeFileString(path.join(own, "README.md"), "wip\n");
+
+      const refused = yield* taskFolders
+        .removeThreadWorktree({
+          cwd: demo,
+          path: own,
+          force: true,
+          projectCommands: "permitted",
+        })
+        .pipe(Effect.flip);
+      assert.include(refused.detail, "outside T3 Code's worktree folder");
+      assert.equal(yield* fileSystem.readFileString(path.join(own, "README.md")), "wip\n");
+
+      const managed = path.join(
+        yield* fileSystem.realPath(config.worktreesDir),
+        "demo",
+        "feature-y",
+      );
+      yield* run(demo, "worktree", "add", "-q", managed, "-b", "feature-y");
+      yield* taskFolders.removeThreadWorktree({
+        cwd: demo,
+        path: managed,
+        force: true,
+        projectCommands: "permitted",
+      });
+      assert.isFalse(yield* fileSystem.exists(managed));
+    }),
+  ),
+);
+
 it.live("selects every tracked repository up to eight and none beyond", () =>
   withState((state) =>
     Effect.gen(function* () {

@@ -2134,8 +2134,6 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const browser = yield* ServerBrowser.ServerBrowser;
-      const { worktreesDir } = yield* ServerConfigModule.ServerConfig;
-      const managedPath = `${worktreesDir}/repo/feature`;
       const requested = Effect.fnUntraced(function* (scopes: ReadonlyArray<AuthEnvironmentScope>) {
         const seen: TaskFolders.ProjectCommandsNow[] = [];
         const exits = yield* Queue.unbounded<string>();
@@ -2146,8 +2144,8 @@ it.effect(
               Effect.sync(() => seen.push(options.projectCommands)).pipe(
                 Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
               ),
-            removeIfTaskFolder: (input) =>
-              Effect.sync(() => seen.push(input.projectCommands)).pipe(Effect.as(true)),
+            removeThreadWorktree: (input) =>
+              Effect.sync(() => void seen.push(input.projectCommands)),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),
@@ -2194,19 +2192,10 @@ it.effect(
           _tag: "Request",
           id: RpcMessage.RequestId("remove"),
           tag: WS_METHODS.vcsRemoveWorktree,
-          payload: { cwd: "/repo", path: managedPath },
+          payload: { cwd: "/repo", path: "/repo-worktrees/feature" },
           headers: Headers.empty,
         });
         assert.equal(yield* Queue.take(exits), "Success");
-        // A worktree the user made outside T3's folder is never removed.
-        yield* server.write(0, {
-          _tag: "Request",
-          id: RpcMessage.RequestId("remove-unmanaged"),
-          tag: WS_METHODS.vcsRemoveWorktree,
-          payload: { cwd: "/repo", path: "/repo-feature", force: true },
-          headers: Headers.empty,
-        });
-        assert.equal(yield* Queue.take(exits), "Failure");
         return seen;
       }, Effect.scoped);
 

@@ -16,6 +16,7 @@ import {
   type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+  type VcsRemoveWorktreeInput,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
   T3_PROJECT_FILE_NAME,
@@ -51,7 +52,7 @@ import {
   removeEmptyDirectory,
   type RemoveEmptyDirectoryError,
 } from "../vcs/removeEmptyDirectory.ts";
-import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
+import { makeIsManagedWorktreePath, resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -215,6 +216,15 @@ export class TaskFolders extends Context.Service<
       readonly force: boolean;
       readonly projectCommands: ProjectCommandsNow;
     }) => Effect.Effect<boolean, TaskFolderError>;
+    /** Whether `path` is, or is inside, a worktree in T3's worktree folders. */
+    readonly isManagedWorktree: (path: string) => Effect.Effect<boolean>;
+    /**
+     * Removes a thread's worktree, with its repositories when it is a task folder. A worktree
+     * outside T3's worktree folders is the user's own, and is kept with a failure.
+     */
+    readonly removeThreadWorktree: (
+      input: VcsRemoveWorktreeInput & { readonly projectCommands: ProjectCommandsNow },
+    ) => Effect.Effect<void, TaskFolderError | GitCommandError>;
     /** Renames the branch in every checkout to one name free in all of them. */
     readonly renameBranch: (input: {
       readonly root: string;
@@ -1640,6 +1650,27 @@ const make = Effect.gen(function* () {
     return true;
   });
 
+  const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+  const isManagedWorktree: TaskFolders["Service"]["isManagedWorktree"] = (target) =>
+    isManagedWorktreePath(target, { within: true });
+
+  const removeThreadWorktree: TaskFolders["Service"]["removeThreadWorktree"] = Effect.fn(
+    "TaskFolders.removeThreadWorktree",
+  )(function* ({ projectCommands, ...input }) {
+    if (!(yield* isManagedWorktree(input.path))) {
+      return yield* new TaskFolderError({
+        operation: "remove",
+        detail: `${input.path} is outside T3 Code's worktree folder, so it was kept.`,
+      });
+    }
+    const removed = yield* removeIfTaskFolder({
+      path: input.path,
+      force: input.force === true,
+      projectCommands,
+    });
+    if (!removed) yield* git.removeWorktree(input);
+  });
+
   const renameBranch: TaskFolders["Service"]["renameBranch"] = Effect.fn(
     "TaskFolders.renameBranch",
   )(function* (input) {
@@ -1818,6 +1849,8 @@ const make = Effect.gen(function* () {
     find: store.findContaining,
     remove,
     removeIfTaskFolder,
+    isManagedWorktree,
+    removeThreadWorktree,
     renameBranch,
     restore,
     layoutCommands,

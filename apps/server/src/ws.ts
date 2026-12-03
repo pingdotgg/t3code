@@ -234,7 +234,6 @@ import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
-import { makeIsManagedWorktreePath } from "./worktreesDirectory.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
 import { readWorkflowScript } from "./orchestration-v2/workflowScriptQuery.ts";
@@ -316,6 +315,7 @@ import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
+const isGitCommandError = Schema.is(GitCommandError);
 
 const resolveDiscoveryForConfig = <A, E, R>(
   discovery: Effect.Effect<A, E, R>,
@@ -1631,7 +1631,6 @@ export const layerWsRpc = (
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
-      const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -2271,7 +2270,7 @@ export const layerWsRpc = (
             "Failed to load the worktree's threads",
           ).pipe(
             Effect.map(({ threads }) => threads.map((thread) => thread.id)),
-            Effect.zip(isManagedWorktreePath(input.worktreePath, { within: true })),
+            Effect.zip(taskFolders.isManagedWorktree(input.worktreePath)),
             Effect.map(([threadIds, managed]) => ({ threadIds, managed })),
           ),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) =>
@@ -3559,40 +3558,16 @@ export const layerWsRpc = (
             Effect.tap(() => refreshGitStatus(input.cwd)),
           ),
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
-          // Only worktrees T3 made: a user's own checkout and its uncommitted work stay.
-          isManagedWorktreePath(input.path, { within: true }).pipe(
-            Effect.filterOrFail(
-              (managed) => managed,
-              () =>
-                new GitCommandError({
-                  operation: "GitWorkflowService.removeWorktree",
-                  command: "git worktree remove",
-                  cwd: input.cwd,
-                  detail: `${input.path} is outside T3 Code's worktree folder, so it was kept.`,
-                }),
-            ),
-            // A thread's worktree may be a task folder: its repositories' worktrees go with it.
-            Effect.andThen(
-              taskFolders
-                .removeIfTaskFolder({
-                  path: input.path,
-                  force: input.force === true,
-                  projectCommands,
-                })
-                .pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new GitCommandError({
-                        operation: "TaskFolders.remove",
-                        command: "git worktree remove",
-                        cwd: input.cwd,
-                        detail: cause.detail,
-                      }),
-                  ),
-                ),
-            ),
-            Effect.flatMap((removed) =>
-              removed ? Effect.void : gitWorkflow.removeWorktree(input),
+          taskFolders.removeThreadWorktree({ ...input, projectCommands }).pipe(
+            Effect.mapError((cause) =>
+              isGitCommandError(cause)
+                ? cause
+                : new GitCommandError({
+                    operation: "TaskFolders.remove",
+                    command: "git worktree remove",
+                    cwd: input.cwd,
+                    detail: cause.detail,
+                  }),
             ),
             // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
             // second refresh would queue behind this one and reread an unchanged repository.
