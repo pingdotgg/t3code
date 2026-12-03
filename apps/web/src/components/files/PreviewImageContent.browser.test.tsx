@@ -100,7 +100,7 @@ it("groups the image size in the app language, not the browser's", async () => {
   }
 });
 
-it("moves keyboard focus to the image at the maximum zoom", async () => {
+it("moves keyboard focus to the image viewport at the maximum zoom", async () => {
   const host = document.createElement("div");
   host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
   await using screen = await render(
@@ -114,13 +114,10 @@ it("moves keyboard focus to the image at the maximum zoom", async () => {
 
   await expect.element(screen.getByText("800%", { exact: true })).toBeVisible();
   await expect.element(zoomIn).toBeDisabled();
-  expect(
-    host.contains(document.activeElement) ? "Focus is in the preview" : "Focus left the preview",
-  ).toBe("Focus is in the preview");
-  expect(document.activeElement?.getAttribute("aria-label")).toBe("small.png");
+  await expect.element(screen.getByRole("region", { name: "small.png" })).toHaveFocus();
 });
 
-it("moves keyboard focus to the image at the minimum zoom", async () => {
+it("moves keyboard focus to the image viewport at the minimum zoom", async () => {
   const host = document.createElement("div");
   host.style.cssText = "display:flex;flex-direction:column;width:500px;height:600px";
   await using screen = await render(

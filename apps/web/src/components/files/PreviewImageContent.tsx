@@ -48,7 +48,7 @@ export default function PreviewImageContent(props: {
   const changeZoom = (factor: number) => {
     const limit = factor > 1 ? 8 : 0.05;
     const next = Math.max(0.05, Math.min(8, scale * factor));
-    // The limit disables the pressed button, so focus moves to the image before the browser drops it.
+    // The limit disables the pressed button, so focus moves to the viewport before the browser drops it.
     if (next === limit) ref.current?.focus({ preventScroll: true });
     setZoom(next);
   };
