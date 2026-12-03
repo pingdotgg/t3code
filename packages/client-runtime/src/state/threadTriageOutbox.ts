@@ -43,7 +43,7 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(thread: OrchestrationV2ThreadShell) {
+function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -57,6 +57,7 @@ function seenState(thread: OrchestrationV2ThreadShell) {
       thread.snoozedAt,
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
+    ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
   ]);
 }
 
@@ -180,7 +181,8 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       const thread = find(family?.value ?? current);
       if (
         thread !== undefined &&
-        seenState(thread) === entry.seen &&
+        // A change stored before order keys were compared has none, so it matches without them.
+        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
         applyQueuedTriage(thread, entry.action, yield* DateTime.now) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(entry));

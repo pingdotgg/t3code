@@ -62,7 +62,25 @@ describe("main app return location", () => {
     await settled(router, router.navigate({ href: "/usage" }));
     await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
     await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
-    expect(go).not.toHaveBeenCalled();
+    // Only the thread's own entry, never the entry before this document.
+    expect(go.mock.calls).toEqual([[-1]]);
+  });
+
+  it("closes Settings on the document's first entry without adding a back stop", async () => {
+    await using screen = await render(<ReturnControls />, { router: "/" });
+    const router = screen.router!;
+    await settled(router, router.navigate({ href: THREAD_PATH }));
+    using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
+
+    await settled(router, router.navigate({ href: "/settings/general" }));
+    await userEvent.click(screen.getByRole("button", { name: "Close modal" }));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+
+    router.history.forward();
+    await vi.waitFor(() => expect(router.history.location.pathname).toBe(THREAD_PATH));
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(THREAD_PATH));
+    router.history.back();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/"));
   });
 
   it("returns to the thread without re-opening the quote source it was opened at", async () => {
