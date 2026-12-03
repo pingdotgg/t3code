@@ -69,6 +69,7 @@ import * as CloudflareApiPause from "./environments/CloudflareApiPause.ts";
 import * as EnvironmentConnector from "./environments/EnvironmentConnector.ts";
 import * as EnvironmentLinker from "./environments/EnvironmentLinker.ts";
 import * as EnvironmentPublishSignatures from "./environments/EnvironmentPublishSignatures.ts";
+import * as EnvironmentWakeClient from "./environments/EnvironmentWakeClient.ts";
 import * as ManagedEndpointProvider from "./environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./environments/ManagedEndpointReaper.ts";
 import * as ManagedTunnelLimits from "./environments/ManagedTunnelLimits.ts";
@@ -376,6 +377,7 @@ export const layer = Api.make(
         Layer.mergeAll(
           CloudflareApiPause.layer,
           EnvironmentLinks.layer,
+          EnvironmentWakeClient.layerNoop,
           ManagedEndpointAllocations.layer,
           ManagedTunnelLimits.layer,
         ),

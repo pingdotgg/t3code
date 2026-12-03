@@ -1,0 +1,225 @@
+import type * as DaytonaV2 from "@alchemy.run/daytona-v2";
+import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
+import type * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+
+import * as DaytonaV2SandboxBootstrap from "./DaytonaV2SandboxBootstrap.ts";
+import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
+
+const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
+const encoder = new TextEncoder();
+
+describe("DaytonaV2SandboxBootstrap", () => {
+  it.effect(
+    "mounts Archil, runs t3 connect link --headless, returns approval URL, and starts t3 without pre-seeded secrets",
+    () => {
+      const seenDirs: Array<string> = [];
+      const seenExecs: Array<{
+        readonly command: ReadonlyArray<string>;
+        readonly env?: Record<string, string>;
+      }> = [];
+      const seenStarts: Array<{
+        readonly command: ReadonlyArray<string>;
+        readonly env?: Record<string, string>;
+      }> = [];
+
+      const fakeSandbox = {
+        sandboxId: "sbx_acme_1",
+        files: {
+          makeDir: (path: string) =>
+            Effect.sync(() => {
+              seenDirs.push(path);
+            }),
+        },
+        exec: (
+          command: ReadonlyArray<string>,
+          options?: { readonly env?: Record<string, string> },
+        ) =>
+          Effect.sync(() => {
+            seenExecs.push({
+              command,
+              ...(options?.env === undefined ? {} : { env: options.env }),
+            });
+            return { exitCode: 0, stdout: "", stderr: "", result: "" };
+          }),
+        start: (
+          command: ReadonlyArray<string>,
+          options?: { readonly env?: Record<string, string> },
+        ) =>
+          Effect.sync(() => {
+            seenStarts.push({
+              command,
+              ...(options?.env === undefined ? {} : { env: options.env }),
+            });
+            if (command[1] === "connect") {
+              return {
+                id: "proc-link-1",
+                output: Stream.fromIterable([
+                  {
+                    stream: "stdout" as const,
+                    data: encoder.encode(
+                      "T3 Connect\n\n✓ Relay client ready · cloudflared 2026.10.4\n",
+                    ),
+                  },
+                  {
+                    stream: "stdout" as const,
+                    data: encoder.encode(
+                      [
+                        "Sign in to T3 Connect. Open on any device:",
+                        "  https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
+                        "Code: ABCD-EFGH",
+                        "Waiting for approval. Expires in 10 min. Ctrl+C cancels.",
+                      ].join("\n"),
+                    ),
+                  },
+                ]),
+              };
+            }
+            return {
+              id: "proc-t3-1",
+              output: Stream.empty,
+            };
+          }),
+      } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+
+      const fakeClient = {
+        get: (sandboxId: string) =>
+          Effect.succeed(sandboxId === "sbx_acme_1" ? fakeSandbox : undefined),
+      } as unknown as DaytonaV2.CreateSandboxClient;
+
+      const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+        Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+      );
+
+      return Effect.gen(function* () {
+        const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+        const linked = yield* bootstrapper.bootstrapAndStartLink({
+          target: {
+            providerInstanceId: "plana-prod-acme",
+            externalId: "sbx_acme_1",
+          },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+          archil: {
+            diskId: "dsk-acme-1",
+            mountToken: Redacted.make("archil-mount-secret"),
+          },
+        });
+
+        expect(linked).toEqual({
+          environmentId: EnvironmentId.make("env-acme-1"),
+          externalId: "sbx_acme_1",
+          linkProcessId: "proc-link-1",
+          verificationUri: "https://accounts.clerk.dev/oauth/device?user_code=ABCD-EFGH",
+          userCode: "ABCD-EFGH",
+          archilMounted: true,
+        });
+
+        const started = yield* bootstrapper.startT3Server({
+          target: {
+            providerInstanceId: "plana-prod-acme",
+            externalId: "sbx_acme_1",
+          },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+        });
+        expect(started).toEqual({
+          environmentId: EnvironmentId.make("env-acme-1"),
+          externalId: "sbx_acme_1",
+          t3ProcessId: "proc-t3-1",
+          archilMounted: false,
+        });
+
+        expect(seenDirs).toEqual([
+          "/var/lib/t3/env-acme-1/userdata",
+          "/mnt/plana",
+          "/var/lib/t3/env-acme-1/userdata",
+          "/mnt/plana",
+        ]);
+        expect(seenExecs).toEqual([
+          {
+            command: [
+              "archil",
+              "mount",
+              "dsk-acme-1",
+              "/mnt/plana",
+              "--region",
+              "aws-us-east-1",
+              "--conditional",
+            ],
+            env: { ARCHIL_MOUNT_TOKEN: "archil-mount-secret" },
+          },
+        ]);
+        expect(seenStarts).toHaveLength(2);
+        expect(seenStarts[0]).toMatchObject({
+          command: ["t3", "connect", "link", "--headless", "--base-dir", "/var/lib/t3/env-acme-1"],
+        });
+        expect(seenStarts[0]?.env).toMatchObject({
+          T3CODE_RELAY_URL: "https://relay.planasolutions.ai",
+          T3CODE_CLOUDFLARED_PATH: "/usr/local/bin/cloudflared",
+        });
+        expect(seenStarts[1]).toMatchObject({
+          command: [
+            "t3",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "3773",
+            "--base-dir",
+            "/var/lib/t3/env-acme-1",
+            "--no-browser",
+          ],
+        });
+        expect(seenStarts[1]?.env).not.toHaveProperty("ARCHIL_MOUNT_TOKEN");
+        expect(seenStarts[1]?.env).not.toHaveProperty("CLOUDFLARED_TUNNEL_TOKEN");
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
+  it.effect("fails with DaytonaV2BootstrapError when archil mount exits non-zero", () => {
+    const fakeSandbox = {
+      sandboxId: "sbx_acme_1",
+      files: {
+        makeDir: () => Effect.undefined,
+      },
+      exec: () => Effect.succeed({ exitCode: 1, stdout: "", stderr: "mount failed", result: "" }),
+    } as unknown as DaytonaV2.ScopedDaytonaV2Sandbox;
+    const fakeClient = {
+      get: () => Effect.succeed(fakeSandbox),
+    } as unknown as DaytonaV2.CreateSandboxClient;
+
+    const layer = DaytonaV2SandboxBootstrap.layer.pipe(
+      Layer.provide(DaytonaV2SandboxPool.layerCreateSandbox(fakeClient, FAKE_RUNTIME_CONTEXT)),
+    );
+
+    return Effect.gen(function* () {
+      const bootstrapper = yield* DaytonaV2SandboxBootstrap.DaytonaV2SandboxBootstrap;
+      const result = yield* Effect.result(
+        bootstrapper.bootstrapAndStartLink({
+          target: { providerInstanceId: "plana-prod-acme", externalId: "sbx_acme_1" },
+          environmentId: EnvironmentId.make("env-acme-1"),
+          orgId: "org_acme",
+          relayUrl: "https://relay.planasolutions.ai",
+          archil: {
+            diskId: "dsk-acme-1",
+            mountToken: Redacted.make("archil-mount-secret"),
+          },
+        }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "DaytonaV2BootstrapError",
+          step: "mount_archil",
+        });
+      }
+    }).pipe(Effect.provide(layer));
+  });
+});

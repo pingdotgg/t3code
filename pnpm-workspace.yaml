@@ -29,11 +29,13 @@ allowBuilds:
   workerd: false
 
 catalog:
-  "@alchemy.run/axiom": 2.0.0-beta.85
-  "@alchemy.run/cloudflare": 2.0.0-beta.85
-  "@alchemy.run/drizzle": 2.0.0-beta.85
-  "@alchemy.run/planetscale": 2.0.0-beta.85
-  "@alchemy.run/test": 2.0.0-beta.85
+  "@alchemy.run/archil": 2.0.0-beta.88
+  "@alchemy.run/axiom": 2.0.0-beta.88
+  "@alchemy.run/cloudflare": 2.0.0-beta.88
+  "@alchemy.run/docker": 2.0.0-beta.88
+  "@alchemy.run/drizzle": 2.0.0-beta.88
+  "@alchemy.run/planetscale": 2.0.0-beta.88
+  "@alchemy.run/test": 2.0.0-beta.88
   "@clerk/backend": 3.33.0
   "@clerk/clerk-js": 6.47.0
   "@clerk/electron": 0.1.20
@@ -43,7 +45,7 @@ catalog:
   "@clerk/shared": 4.49.0
   # Must match the version alchemy depends on: the relay overrides its
   # Cloudflare retry policy through this package's Retry service.
-  "@distilled.cloud/cloudflare": 1.0.0-rc.18
+  "@distilled.cloud/cloudflare": 1.0.0-rc.23
   "@effect/atom-react": 4.1.6
   "@effect/graphql-generator": 4.1.6
   "@effect/openapi-generator": 4.1.6
@@ -68,7 +70,7 @@ catalog:
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/ws": 8.18.2
-  alchemy: 2.0.0-beta.85
+  alchemy: 2.0.0-beta.88
   effect: 4.1.6
   electron-webauthn: 1.3.1
   jose: 6.2.2
@@ -253,7 +255,7 @@ patchedDependencies:
   expo-video@58.0.14: patches/expo-video@58.0.14.patch
   expo-network@58.0.5: patches/expo-network@58.0.5.patch
   "@clerk/expo-native-components@0.4.8": patches/@clerk__expo-native-components@0.4.8.patch
-  "@alchemy.run/test@2.0.0-beta.85": patches/@alchemy.run__test@2.0.0-beta.85.patch
+  "@alchemy.run/test@2.0.0-beta.88": patches/@alchemy.run__test@2.0.0-beta.88.patch
   "@effect/vitest@4.1.6": patches/@effect__vitest@4.1.6.patch
   expo-sharing@58.0.23: patches/expo-sharing@58.0.23.patch
   expo-widgets@58.0.29: patches/expo-widgets@58.0.29.patch
@@ -294,8 +296,6 @@ patchedDependencies:
   # Local agents expose agent.resume() (the protocol's ResumeAction), report startup progress,
   # offer background shells to the host, and refresh a cached model list on a miss.
   "@cursor/sdk@1.5.3": patches/@cursor__sdk@1.5.3.patch
-  # A failed Artifacts.cached effect hangs every later caller: https://github.com/alchemy-run/alchemy/issues/2981
-  alchemy@2.0.0-beta.85: patches/alchemy@2.0.0-beta.85.patch
   # Android: a marker orient other than "auto" or a number (auto-start-reverse) no longer throws.
   react-native-svg@15.16.1: patches/react-native-svg@15.16.1.patch
   # Android: double-tap zoom no longer cancels itself, and taps near a link open it.
@@ -334,6 +334,15 @@ peerDependencyRules:
     "@react-navigation/native-stack>react-native-screens": "*"
     # ws 7 (React Native dev tooling) only calls isValidUTF8, unchanged in v6.
     "ws@7>utf-8-validate": "6"
+    # Alchemy beta.88 / distilled#2047 request ~4.1.7 / ~4.2.0 while the monorepo pins patched effect@4.1.6.
+    "alchemy>effect": "4.1.6"
+    "alchemy>@effect/platform-node": "4.1.6"
+    "alchemy>@effect/platform-bun": "4.1.6"
+    "@alchemy.run/*>effect": "4.1.6"
+    "@alchemy.run/*>@effect/platform-node": "4.1.6"
+    "@alchemy.run/*>@effect/platform-bun": "4.1.6"
+    "@alchemy.run/cloudflare>@cloudflare/workers-types": "*"
+    "@distilled.cloud/*>effect": "4.1.6"
 
 # pnpm 12 links agent skills that dependencies ship into .claude/skills once
 # approved. We curate our own skills, so deny these to keep installs quiet.
@@ -352,6 +361,24 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
+  - "@alchemy.run/acme@2.0.0-beta.88"
+  - "@alchemy.run/axiom@2.0.0-beta.88"
+  - "@alchemy.run/cloudflare-runtime@2.0.0-beta.88"
+  - "@alchemy.run/cloudflare@2.0.0-beta.88"
+  - "@alchemy.run/docker@2.0.0-beta.88"
+  - "@alchemy.run/drizzle@2.0.0-beta.88"
+  - "@alchemy.run/frontend-frameworks@2.0.0-beta.88"
+  - "@alchemy.run/planetscale@2.0.0-beta.88"
+  - "@alchemy.run/sql@2.0.0-beta.88"
+  - "@alchemy.run/test@2.0.0-beta.88"
+  - "@distilled.cloud/aws4signer@1.0.0-rc.23"
+  - "@distilled.cloud/aws@1.0.0-rc.23"
+  - "@distilled.cloud/axiom@1.0.0-rc.23"
+  - "@distilled.cloud/cloudflare@1.0.0-rc.23"
+  - "@distilled.cloud/core@1.0.0-rc.23"
+  - "@distilled.cloud/iceberg@1.0.0-rc.23"
+  - "@distilled.cloud/planetscale@1.0.0-rc.23"
+  - "alchemy@2.0.0-beta.88"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.67.1"
   - "@effect/tsgo-darwin-x64@0.67.1"
@@ -412,3 +439,9 @@ minimumReleaseAgeExclude:
   - gt-react-native@12.0.0-samsara.15
   - gt-react@12.0.0-samsara.15
   - gt@3.0.0-samsara.16
+  - "@alchemy.run/archil@2.0.0-beta.88"
+  - "@alchemy.run/docker@2.0.0-beta.88"
+  - "@alchemy.run/node-utils@2.0.0-beta.88"
+  - "@distilled.cloud/acme@1.0.0-rc.23"
+  - "@distilled.cloud/archil@1.0.0-rc.23"
+  - "@distilled.cloud/s3@1.0.0-rc.23"
