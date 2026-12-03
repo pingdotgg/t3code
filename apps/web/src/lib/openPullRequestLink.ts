@@ -26,7 +26,8 @@ import {
 } from "../diffPanelStore";
 
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProject, readProjects, readThreadShell, useProjects } from "../state/entities";
+import { readProject, readProjects, useProjects } from "../state/entities";
+import { readResolvedThreadShell } from "../hooks/useResolvedThreadShell";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { reviewEnvironment } from "../state/review";
@@ -159,7 +160,7 @@ export function useOpenChangeRequestLink(
       });
       return true;
     };
-    const commitThread = resolvedThreadRef ? readThreadShell(resolvedThreadRef) : null;
+    const commitThread = resolvedThreadRef ? readResolvedThreadShell(resolvedThreadRef) : null;
     const commitProject =
       commitThread && resolvedThreadRef
         ? readProject({

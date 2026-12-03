@@ -48,10 +48,13 @@ import {
   answerRpc,
   assistantItem,
   dispatchedCommands,
+  emitFakeThreadDeleted,
   emitThreadEvent,
   hasPendingAssetUrl,
   installFakeEnvironment,
   rejectPendingCommand,
+  setFakeHiddenThreadTags,
+  threadCreatedItem,
   threadWithHistory,
   threadWithQuestion,
   type FakeDriver,
@@ -840,6 +843,202 @@ it("opens the thread actions menu for an older settled thread the shell leaves o
   await expect
     .element(page.getByRole("menuitem", { name: "Rename thread" }), { timeout: 5_000 })
     .toBeVisible();
+});
+
+it("opens an archived thread link with unarchive controls instead of redirecting to a new draft", async () => {
+  const active = threadWithHistory("active-sibling", 1);
+  const archived = { ...threadWithHistory("archived-target", 1), archived: true as const };
+  using _environment = installFakeEnvironment([active, archived], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${archived.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  await expect.element(page.getByText("archived-target: question 0")).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${archived.id}`);
+  const unarchiveButton = page.getByRole("button", { name: "Unarchive", exact: true });
+  await expect.element(unarchiveButton).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Unarchive to send messages" }))
+    .toBeDisabled();
+
+  await page.getByRole("button", { name: `Thread actions for ${archived.title}` }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Unarchive thread" }), { timeout: 5_000 })
+    .toBeVisible();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Archive thread" }))
+    .not.toBeInTheDocument();
+
+  await page.getByRole("menuitem", { name: "Unarchive thread" }).click();
+  await vi.waitFor(() => {
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.unarchive", threadId: archived.id }),
+    );
+  });
+  await expect.element(unarchiveButton).not.toBeInTheDocument();
+  await userEvent.click(page.getByTestId("composer-editor"));
+  await insertText("follow up");
+  await expect.element(page.getByRole("button", { name: "Submit message" })).toBeEnabled();
+});
+
+it("deleting an open archived thread in an archive-only environment leaves the route", async () => {
+  const archived = { ...threadWithHistory("only-archived", 1), archived: true as const };
+  using _environment = installFakeEnvironment([archived], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    confirmThreadDelete: false,
+  });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${archived.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    router: false,
+  });
+
+  await expect.element(page.getByText("only-archived: question 0")).toBeVisible();
+  await page.getByRole("button", { name: `Thread actions for ${archived.title}` }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await vi.waitFor(() => {
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "thread.delete", threadId: archived.id }),
+    );
+    expect(router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${archived.id}`);
+  });
+});
+
+it("redirects away when an open archived thread is deleted remotely in an archive-only environment", async () => {
+  const archived = { ...threadWithHistory("only-archived-remote", 1), archived: true as const };
+  using _environment = installFakeEnvironment([archived]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${archived.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByText("only-archived-remote: question 0")).toBeVisible();
+
+  await act(() => emitFakeThreadDeleted(archived.id));
+  await vi.waitFor(() => {
+    expect(router.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${archived.id}`);
+  });
+});
+
+it("respects tag hiding for archived links, re-hides reactively, and keeps unarchived threads mounted", async () => {
+  const visible = {
+    ...threadWithHistory("archived-visible", 1),
+    archived: true as const,
+    tags: ["later"],
+  };
+  const hidden = {
+    ...threadWithHistory("archived-hidden", 1),
+    archived: true as const,
+    tags: ["secret"],
+  };
+  const active = threadWithHistory("active-home", 1);
+  using _environment = installFakeEnvironment([active, visible, hidden], {
+    acceptCommands: true,
+    hiddenThreadTags: ["secret"],
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  // Hidden-tagged archived thread redirects away without mounting its transcript.
+  const hiddenRouter = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${hidden.id}`] }),
+  );
+  await hiddenRouter.load();
+  {
+    await using _hiddenApp = await render(<AppRoot router={hiddenRouter} />, { router: false });
+    await vi.waitFor(() => {
+      expect(hiddenRouter.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${hidden.id}`);
+    });
+    await expect.element(page.getByText("archived-hidden: question 0")).not.toBeInTheDocument();
+  }
+
+  // Open archived thread re-hides immediately when its tag is added to the hidden filter.
+  const reactiveRouter = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${visible.id}`] }),
+  );
+  await reactiveRouter.load();
+  {
+    await using _reactiveApp = await render(<AppRoot router={reactiveRouter} />, { router: false });
+    await expect.element(page.getByText("archived-visible: question 0")).toBeVisible();
+    await act(() => setFakeHiddenThreadTags(["secret", "later"]));
+    await vi.waitFor(() => {
+      expect(reactiveRouter.state.location.pathname).not.toBe(`/${ENVIRONMENT_ID}/${visible.id}`);
+    });
+    await expect.element(page.getByText("archived-visible: question 0")).not.toBeInTheDocument();
+  }
+  await act(() => setFakeHiddenThreadTags(["secret"]));
+
+  // Visible archived thread opens and stays mounted through unarchive.
+  const visibleRouter = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${visible.id}`] }),
+  );
+  await visibleRouter.load();
+  await using _visibleApp = await render(<AppRoot router={visibleRouter} />, { router: false });
+  await expect.element(page.getByText("archived-visible: question 0")).toBeVisible();
+  const unarchiveButton = page.getByRole("button", { name: "Unarchive", exact: true });
+  await expect.element(unarchiveButton).toBeVisible();
+  await unarchiveButton.click();
+  await expect.element(unarchiveButton).not.toBeInTheDocument();
+  expect(visibleRouter.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${visible.id}`);
+  await expect.element(page.getByText("archived-visible: question 0")).toBeVisible();
+});
+
+it("opens an archived thread from an Open chat card when shellThreadFamilies is off", async () => {
+  const archived = { ...threadWithHistory("archived-child", 1), archived: true as const };
+  const parentBase = threadWithHistory("parent-launcher", 1);
+  const parent = {
+    ...parentBase,
+    items: [
+      ...parentBase.items,
+      threadCreatedItem(
+        parentBase.id,
+        parentBase.runs[0]!.id,
+        "created-archived-child",
+        parentBase.items.length,
+        archived.id,
+        archived.title,
+      ),
+    ],
+  };
+  using _environment = installFakeEnvironment([parent, archived], {
+    shellThreadFamilies: false,
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${parent.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await page.getByRole("button", { name: `Open ${archived.title}` }).click();
+  await expect.element(page.getByText("archived-child: question 0")).toBeVisible();
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${archived.id}`);
+  await expect.element(page.getByRole("button", { name: "Unarchive", exact: true })).toBeVisible();
 });
 
 it("retains each thread's diff selection when returning from another thread or Settings", async () => {

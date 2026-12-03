@@ -40,9 +40,9 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
-  readThreadShell,
   useProjects,
 } from "../state/entities";
+import { readResolvedThreadShell } from "./useResolvedThreadShell";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { configuredHostedAppUrl } from "../hostedPairing";
@@ -95,6 +95,7 @@ export function useThreadActionMenu(input: {
     confirmAndUnpinThread,
     setThreadAutoSettle,
     archiveThread,
+    unarchiveThread,
     deleteThread,
     markThreadUnread,
     turnThreadIntoProject,
@@ -124,7 +125,7 @@ export function useThreadActionMenu(input: {
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
   const readMenu = () => {
     if (threadRef === null) return null;
-    const thread = readThreadShell(threadRef);
+    const thread = readResolvedThreadShell(threadRef);
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
@@ -146,6 +147,7 @@ export function useThreadActionMenu(input: {
       projectFilter: null,
       isPinned: thread.pinnedAt != null,
       isSettled: supports.settlement && thread.settledOverride === "settled",
+      isArchived: thread.archivedAt != null,
       autoSettleEnabled: thread.autoSettleDisabledAt == null,
       isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
       canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -356,6 +358,11 @@ export function useThreadActionMenu(input: {
           }
           return;
         }
+        case "unarchive":
+          await reportFailure(m(msg("Failed to unarchive thread")), () =>
+            unarchiveThread(threadRef),
+          );
+          return;
         case "delete": {
           if (confirmThreadDelete) {
             const confirmed = await settlePromise(() =>
@@ -374,7 +381,7 @@ export function useThreadActionMenu(input: {
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&
             // A missing thread means cleanup failed after deletion; deleteThread already toasted that failure.
-            readThreadShell(threadRef) !== null
+            readResolvedThreadShell(threadRef) !== null
           ) {
             failureToast(m(msg("Failed to delete thread")), squashAtomCommandFailure(deleted));
           }

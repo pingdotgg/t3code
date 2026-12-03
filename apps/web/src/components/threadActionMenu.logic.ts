@@ -32,6 +32,7 @@ export type ThreadActionMenuId =
   | "copy-thread"
   | "copy-thread-id"
   | "archive"
+  | "unarchive"
   | "delete";
 
 export type DraftActionMenuId =
@@ -109,6 +110,7 @@ export interface ThreadActionMenuState {
   } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
+  readonly isArchived: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
@@ -174,6 +176,7 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const isArchived = state.isArchived;
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
@@ -187,14 +190,14 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.pinning
+    ...(!isArchived && state.supports.pinning
       ? [
           state.isPinned
             ? { id: "unpin" as const, label: resolve(msg("Unpin thread")), icon: "pin-off" }
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
-    ...(state.supports.settlement
+    ...(!isArchived && state.supports.settlement
       ? [
           state.isSettled
             ? {
@@ -205,7 +208,7 @@ export function buildThreadActionMenuItems(
             : { id: "settle" as const, label: resolve(msg("Settle thread")), icon: "circle-check" },
         ]
       : []),
-    ...(state.supports.snooze
+    ...(!isArchived && state.supports.snooze
       ? [
           state.isSnoozed
             ? { id: "unsnooze" as const, label: resolve(msg("Wake thread")), icon: "clock" }
@@ -229,14 +232,18 @@ export function buildThreadActionMenuItems(
               },
         ]
       : []),
-    {
-      id: "rename",
-      label: resolve(msg("Rename thread")),
-      icon: "pencil",
-      disabled: state.canRename === false,
-      separatorBefore: true,
-    },
-    ...(state.supports.titleRegeneration
+    ...(!isArchived
+      ? [
+          {
+            id: "rename" as const,
+            label: resolve(msg("Rename thread")),
+            icon: "pencil",
+            disabled: state.canRename === false,
+            separatorBefore: true,
+          },
+        ]
+      : []),
+    ...(!isArchived && state.supports.titleRegeneration
       ? [
           {
             id: "regenerate-title" as const,
@@ -248,13 +255,13 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning
+    ...(!isArchived && state.hasCompletedRun && !state.isRunning
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
-    ...(state.canShareWithGuest
+    ...(!isArchived && state.canShareWithGuest
       ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest")), icon: "user-plus" }]
       : []),
-    ...(state.canMoveWorkspace
+    ...(!isArchived && state.canMoveWorkspace
       ? [
           {
             id: "move-workspace" as const,
@@ -264,7 +271,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.canContinueElsewhere
+    ...(!isArchived && state.canContinueElsewhere
       ? [
           {
             id: "continue-elsewhere" as const,
@@ -286,7 +293,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.canTurnIntoProject
+    ...(!isArchived && state.canTurnIntoProject
       ? [
           {
             id: "turn-into-project" as const,
@@ -296,7 +303,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.supports.autoSettleOptOut
+    ...(!isArchived && state.supports.autoSettleOptOut
       ? [
           {
             id: "auto-settle" as const,
@@ -346,13 +353,20 @@ export function buildThreadActionMenuItems(
       ],
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
-    {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
-      separatorBefore: true,
-    },
+    isArchived
+      ? {
+          id: "unarchive",
+          label: resolve(msg("Unarchive thread")),
+          icon: "archive",
+          separatorBefore: true,
+        }
+      : {
+          id: "archive",
+          label: resolve(msg("Archive thread")),
+          icon: "archive",
+          disabled: state.isRunning,
+          separatorBefore: true,
+        },
     {
       id: "delete",
       label: resolve(msg({ context: "verb, delete the thread" })`Delete`),

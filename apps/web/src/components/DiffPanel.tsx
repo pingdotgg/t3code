@@ -85,6 +85,7 @@ import {
   useQuietThreadVisibleTurnItems,
   useQuietThreadProjection,
 } from "../state/entities";
+import { useThreadShellFallback } from "../hooks/useResolvedThreadShell";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
@@ -276,7 +277,13 @@ export default function DiffPanel({
 
   const routeThreadRef = useThreadRouteRef();
   const activeThreadId = routeThreadRef?.threadId ?? null;
-  const serverThread = useQuietThreadShell(routeThreadRef);
+  const serverThreadShell = useQuietThreadShell(routeThreadRef);
+  const repositoryStructure = useQuietThreadProjection(routeThreadRef);
+  const serverThread = useThreadShellFallback(
+    routeThreadRef,
+    serverThreadShell,
+    repositoryStructure?.projection ?? null,
+  );
   // A new thread has no server thread yet; its draft names the checkout to diff.
   const draftThread = useComposerDraftStore((store) =>
     routeThreadRef === null && typeof composerDraftTarget === "string"
@@ -323,9 +330,6 @@ export default function DiffPanel({
     selectThreadDiffPanelSelection(state.byThreadKey, panelThreadRef),
   );
   const threadFolderIsRepo = gitStatusQuery.data?.isRepo ?? true;
-  // The checkout the Git scopes read: the thread's folder, or a repository the thread changed.
-  // A plain folder has no history of its own, so it starts on the latest one changed.
-  const repositoryStructure = useQuietThreadProjection(routeThreadRef);
   const tracksFolders = (activeProject?.trackedFolders?.length ?? 0) > 0;
   const threadWorktreePath = activeThread?.worktreePath ?? null;
   // Unchanged repositories are listed too: work done outside a turn only shows in these scopes.

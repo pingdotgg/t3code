@@ -36,7 +36,8 @@ import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
-import { readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
+import { readThreadShell, useProject } from "../state/entities";
+import { useResolvedThreadShell } from "../hooks/useResolvedThreadShell";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../state/threads";
@@ -157,11 +158,13 @@ export function BranchToolbarBranchSelector({
     reportFailure: false,
   });
   const threadRef = scopeThreadRef(environmentId, threadId);
-  const serverThread = useQuietThreadShell(threadRef);
-  const serverSession = serverThread?.runtime ?? null;
   const draftThread = useComposerDraftStore((store) =>
     draftId ? store.getDraftSession(draftId) : store.getDraftThreadByRef(threadRef),
   );
+  const serverThread = useResolvedThreadShell(threadRef, {
+    allowDetailFallback: draftId === undefined,
+  });
+  const serverSession = serverThread?.runtime ?? null;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
 
   const activeProjectRef = serverThread
@@ -184,7 +187,8 @@ export function BranchToolbarBranchSelector({
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const branchCwd = activeWorktreePath ?? activeProjectCwd;
   const hasServerThread = serverThread !== null;
-  const canUpdateThreadBranch = !hasServerThread || canOperateThread;
+  const isArchivedServerThread = serverThread?.archivedAt != null;
+  const canUpdateThreadBranch = !hasServerThread || (canOperateThread && !isArchivedServerThread);
   const canChangeThreadBranch = canWriteSourceControl && canUpdateThreadBranch;
   const effectiveEnvMode =
     effectiveEnvModeOverride ??
@@ -207,6 +211,7 @@ export function BranchToolbarBranchSelector({
     if (
       !activeThreadId ||
       !activeProject ||
+      isArchivedServerThread ||
       (hasServerThread && !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
     )
       return false;
@@ -710,6 +715,7 @@ export function BranchToolbarBranchSelector({
   useEffect(() => {
     if (
       threadStarted ||
+      isArchivedServerThread ||
       effectiveEnvMode !== "worktree" ||
       activeWorktreePath ||
       activeThreadBranch ||
@@ -722,6 +728,7 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     activeWorktreePath,
     effectiveEnvMode,
+    isArchivedServerThread,
     setThreadBranch,
     threadStarted,
     worktreeBaseBranchCandidate,

@@ -8,10 +8,16 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 
-import { useProjects, useThreadShell } from "~/state/entities";
+import {
+  readThreadDetailSnapshot,
+  readThreadShell,
+  useProjects,
+  useQuietThreadProjection,
+  useThreadShell,
+} from "~/state/entities";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { registerThreadOverlay } from "../chat/threadOverlayRetention";
@@ -41,7 +47,15 @@ registerThreadOverlay((threadKey) => {
   }
 });
 
+function isThreadArchived(threadRef: ScopedThreadRef): boolean {
+  return (
+    readThreadShell(threadRef)?.archivedAt != null ||
+    readThreadDetailSnapshot(threadRef)?.projection.thread.archivedAt != null
+  );
+}
+
 export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
+  if (isThreadArchived(threadRef)) return;
   const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
   if (current !== null && scopedThreadKey(current) === scopedThreadKey(threadRef)) return;
   appAtomRegistry.set(linkPullRequestDialogThreadAtom, { ...threadRef });
@@ -57,8 +71,20 @@ interface LinkPullRequestDialogProps {
 export function LinkPullRequestDialogHost() {
   const threadRef = useAtomValue(linkPullRequestDialogThreadAtom);
   const thread = useThreadShell(threadRef);
+  const detail = useQuietThreadProjection(threadRef !== null && thread === null ? threadRef : null);
   const linking = usePullRequestLinking(threadRef?.environmentId);
-  if (threadRef === null || linking.mode === "unsupported") return null;
+  const archived = thread?.archivedAt != null || detail?.projection.thread.archivedAt != null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dismiss the external dialog atom when the target thread archives so later unarchiving does not reopen it
+  useEffect(() => {
+    if (
+      archived &&
+      threadRef !== null &&
+      appAtomRegistry.get(linkPullRequestDialogThreadAtom) === threadRef
+    ) {
+      appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
+    }
+  }, [archived, threadRef]);
+  if (threadRef === null || linking.mode === "unsupported" || archived) return null;
   return (
     <LinkPullRequestDialog
       open
@@ -116,6 +142,10 @@ function LinkPullRequestDialog({
 
   const submit = async () => {
     if (submittingRef.current) return;
+    if (isThreadArchived(threadRef)) {
+      onOpenChange(false);
+      return;
+    }
     setDirty(true);
     if (resolved === null || "error" in resolved) return;
     submittingRef.current = true;

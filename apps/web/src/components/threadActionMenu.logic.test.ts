@@ -8,6 +8,7 @@ const baseState: ThreadActionMenuState = {
   projectFilter: null,
   isPinned: false,
   isSettled: false,
+  isArchived: false,
   autoSettleEnabled: true,
   isSnoozed: false,
   canSnoozeNow: true,
@@ -89,5 +90,37 @@ describe("buildThreadActionMenuItems", () => {
   it("disables only rename where no inline title editor exists", () => {
     const items = buildThreadActionMenuItems({ ...baseState, canRename: false });
     expect(items.filter((item) => item.disabled).map((item) => item.id)).toEqual(["rename"]);
+  });
+
+  it("replaces active-only actions with unarchive for an archived thread", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      isArchived: true,
+      canFind: true,
+      branch: "main",
+      canShareWithGuest: true,
+      canMoveWorkspace: true,
+      canContinueElsewhere: true,
+      canTurnIntoProject: true,
+    });
+    expect(items.map((item) => item.id)).toEqual([
+      "find",
+      "new-thread-on-branch",
+      "copy",
+      "project-settings",
+      "unarchive",
+      "delete",
+    ]);
+
+    const readOnlyItems = buildThreadActionMenuItems({
+      ...baseState,
+      isArchived: true,
+      canOperate: false,
+      canTriage: true,
+    });
+    expect(readOnlyItems.filter((item) => item.disabled).map((item) => item.id)).toEqual([
+      "unarchive",
+      "delete",
+    ]);
   });
 });

@@ -1,11 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import type {
-  PullRequestRef,
-  EnvironmentId,
-  PullRequestSummary,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
+import {
+  AuthOrchestrationOperateScope,
+  type PullRequestRef,
+  type EnvironmentId,
+  type PullRequestSummary,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import {
   sourceControlClients,
@@ -46,7 +47,9 @@ import {
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
-import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useProjects, useServerConfigs } from "~/state/entities";
+import { useEnvironmentScope } from "~/state/session";
+import { useResolvedThreadShell } from "~/hooks/useResolvedThreadShell";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
@@ -120,7 +123,7 @@ function LinkRowImpl({
   threadRef: ScopedThreadRef;
   reference: PullRequestRef | null;
   speedMode: boolean;
-  onUnlink: (link: ThreadPullRequestLink) => void;
+  onUnlink: ((link: ThreadPullRequestLink) => void) | null;
   onSetWatching: ((link: ThreadPullRequestLink, watching: boolean) => void) | null;
   onIntent: (link: ThreadPullRequestLink | null) => void;
   canStartWatch: boolean;
@@ -388,10 +391,12 @@ function LinkRowImpl({
                 {watching ? gt`Stop watching` : gt`Watch for changes`}
               </MenuItem>
             ) : null}
-            <MenuItem onClick={() => onUnlink(link)}>
-              <PullRequestGlyph.unlink className="size-3.5" />
-              {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
-            </MenuItem>
+            {onUnlink !== null ? (
+              <MenuItem onClick={() => onUnlink(link)}>
+                <PullRequestGlyph.unlink className="size-3.5" />
+                {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
+              </MenuItem>
+            ) : null}
           </MenuPopup>
         </Menu>
       </span>
@@ -444,7 +449,12 @@ const linkedOpenCountAtom = Atom.family((key: string) => {
 
 function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThreadRef }) {
   const gt = useGT();
-  const thread = useThreadShell(threadRef);
+  const thread = useResolvedThreadShell(threadRef);
+  const canOperateThread = useEnvironmentScope(
+    threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canEditLinks = canOperateThread && thread !== null && thread.archivedAt == null;
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
@@ -514,7 +524,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     );
   };
   const supportsWatch = capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = thread !== null && canStartThreadPullRequestWatch(thread);
+  const canStartWatch = canEditLinks && thread !== null && canStartThreadPullRequestWatch(thread);
   const handleUnlink = (link: ThreadPullRequestLink) => {
     void unlink({
       environmentId: threadRef.environmentId,
@@ -544,6 +554,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
     speedMode,
     references,
     supportsWatch,
+    canEditLinks,
     thread,
     opensInApp,
     primaryEnvironmentId,
@@ -562,10 +573,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
             or a number.
           </T>
         </p>
-        <Button size="sm" variant="outline" onClick={openLinkDialog}>
-          <PlusIcon className="size-3.5" />
-          <T>Link pull request</T>
-        </Button>
+        {canEditLinks ? (
+          <Button size="sm" variant="outline" onClick={openLinkDialog}>
+            <PlusIcon className="size-3.5" />
+            <T>Link pull request</T>
+          </Button>
+        ) : null}
       </div>
     );
   }
@@ -607,8 +620,8 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               threadRef={threadRef}
               reference={references.get(line.link) ?? null}
               speedMode={speedMode}
-              onUnlink={handleUnlink}
-              onSetWatching={supportsWatch ? handleSetWatching : null}
+              onUnlink={canEditLinks ? handleUnlink : null}
+              onSetWatching={supportsWatch && canEditLinks ? handleSetWatching : null}
               onIntent={intendLink}
               canStartWatch={canStartWatch}
             />
@@ -646,10 +659,12 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
               </>
             ) : null}
           </span>
-          <Button size="xs" variant="ghost" onClick={openLinkDialog}>
-            <PlusIcon className="size-3.5" />
-            <T context="verb, button">Link pull request</T>
-          </Button>
+          {canEditLinks ? (
+            <Button size="xs" variant="ghost" onClick={openLinkDialog}>
+              <PlusIcon className="size-3.5" />
+              <T context="verb, button">Link pull request</T>
+            </Button>
+          ) : null}
         </footer>
       </div>
     </PullRequestSpeedModeContext>

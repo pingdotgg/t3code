@@ -371,6 +371,7 @@ export function useThreadActions() {
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const confirmThreadUnpin = useClientSettings((settings) => settings.confirmThreadUnpin);
   const clearComposerDraftForThread = useComposerDraftStore((store) => store.clearDraftThread);
+  const getDraftIdByRef = useComposerDraftStore((store) => store.getDraftIdByRef);
   const clearProjectDraftThreadById = useComposerDraftStore(
     (store) => store.clearProjectDraftThreadById,
   );
@@ -445,6 +446,12 @@ export function useThreadActions() {
       return archiveResult;
     }
     expireThreadUndos(threadRef, LIST_PLACEMENT_UNDO_KINDS);
+    // Clear only a lingering draft-thread entry without erasing unsent reply text keyed by threadRef.
+    const lingeringDraftId = getDraftIdByRef(threadRef);
+    if (lingeringDraftId) {
+      releaseComposerDraftUploads(lingeringDraftId);
+      clearComposerDraftForThread(lingeringDraftId);
+    }
     const wokeAt = threadWokeAt(thread, { now: new Date().toISOString() });
     if (wokeAt !== null) {
       markThreadVisited(scopedThreadKey(threadRef), wokeAt);
@@ -514,6 +521,13 @@ export function useThreadActions() {
         refreshArchivedThreadsForEnvironment(target.environmentId);
         clearTerminalUiState(target);
         clearDeletedThreadPanelState(target);
+        const currentRouteThreadRef = getCurrentRouteThreadRef();
+        if (
+          currentRouteThreadRef?.threadId === target.threadId &&
+          currentRouteThreadRef.environmentId === target.environmentId
+        ) {
+          await navigateAfterThreadDeletion(() => router.navigate({ to: "/", replace: true }));
+        }
       }
       return result;
     }

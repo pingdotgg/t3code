@@ -1,10 +1,11 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
-import type {
-  EnvironmentId,
-  ProjectId,
-  ScopedThreadRef,
-  ThreadPullRequestLink,
-  VcsStatusResult,
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedThreadRef,
+  type ThreadPullRequestLink,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -22,7 +23,9 @@ import {
 } from "@t3tools/client-runtime/change-request-links";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
-import { useProjects, useQuietThreadShell } from "~/state/entities";
+import { useResolvedThreadShell } from "~/hooks/useResolvedThreadShell";
+import { useProjects } from "~/state/entities";
+import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 
@@ -86,6 +89,7 @@ function ThreadDetailsPrRows({
   projectId,
   links,
   currentLink,
+  canEditWatch,
   onOpenLink,
   ...row
 }: ComponentProps<typeof ThreadDetailsPrRow> & {
@@ -93,12 +97,13 @@ function ThreadDetailsPrRows({
   projectId: ProjectId | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
   currentLink: ThreadPullRequestLink | null;
+  canEditWatch: boolean;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
-    link?.watch === undefined
+    !canEditWatch || link?.watch === undefined
       ? undefined
       : () =>
           void watch({
@@ -164,7 +169,12 @@ export function ThreadDetailsThreadPrRows({
   onActed?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
-  const thread = useQuietThreadShell(threadRef);
+  const thread = useResolvedThreadShell(threadRef);
+  const canOperateThread = useEnvironmentScope(
+    threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const canEditWatch = canOperateThread && thread !== null && thread.archivedAt == null;
   const displayed = useThreadDisplayedPullRequest(
     threadRef.environmentId,
     thread,
@@ -193,6 +203,7 @@ export function ThreadDetailsThreadPrRows({
       projectId={thread?.projectId ?? null}
       links={thread?.pullRequests ?? []}
       currentLink={currentLink}
+      canEditWatch={canEditWatch}
       onOpenLink={openPrLink}
       environmentId={threadRef.environmentId}
       pr={pr}
@@ -202,7 +213,7 @@ export function ThreadDetailsThreadPrRows({
       project={rowProject}
       label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
       onOpen={(event) => openPrLink(event, url)}
-      composerTarget={composerTarget}
+      composerTarget={thread?.archivedAt != null ? undefined : composerTarget}
       {...(onActed ? { onActed } : {})}
     />
   );

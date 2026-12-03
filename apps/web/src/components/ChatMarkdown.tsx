@@ -159,6 +159,7 @@ import { useOpenIssueLink } from "../lib/openIssueLink";
 import { issueTrackerEnvironment } from "../state/issueTrackers";
 import { useEnvironmentQuery } from "../state/query";
 import { readThreadShell, useProjects } from "../state/entities";
+import { readResolvedThreadShell } from "../hooks/useResolvedThreadShell";
 import { serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
@@ -935,7 +936,7 @@ function useChatMarkdownState(
     const own = await searchRoot(cwd);
     const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
     if (ownMatch !== null) return ownMatch;
-    const threadProjectId = threadRef ? readThreadShell(threadRef)?.projectId : undefined;
+    const threadProjectId = threadRef ? readResolvedThreadShell(threadRef)?.projectId : undefined;
     const otherRoots = projects.flatMap((project) =>
       project.environmentId === environmentId &&
       project.id !== threadProjectId &&
@@ -972,7 +973,7 @@ function useChatMarkdownState(
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
-    const shell = readThreadShell(threadRef);
+    const shell = readResolvedThreadShell(threadRef);
     const panelRoot =
       shell?.worktreePath ??
       projects.find(

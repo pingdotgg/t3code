@@ -1,20 +1,25 @@
+import * as Option from "effect/Option";
+import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isAtomCommandInterrupted,
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { Trash2Icon, XIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useOffShellThreadVisibility } from "../../lib/archivedThreadsState";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
@@ -27,7 +32,11 @@ import {
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { useEnvironmentShellStatus } from "../../state/shell";
-import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import {
+  environmentThreadShells,
+  threadEnvironment,
+  useEnvironmentThread,
+} from "../../state/threads";
 import {
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
@@ -56,6 +65,7 @@ export default function SideThreadPane(props: {
   const { parentRef, surface } = props;
   const { threadId } = surface;
   const gt = useGT();
+  const messages = useMessages();
   const threadRef = scopeThreadRef(parentRef.environmentId, threadId);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the parent panel as host in the panel store, and closes this side chat's find with its pane
   useEffect(() => {
@@ -74,11 +84,16 @@ export default function SideThreadPane(props: {
     useEnvironmentShellStatus(parentRef.environmentId),
   );
   // The shell can leave an idle subagent out, so its own detail says whether it still exists.
+  const unlistedThreadRef = shell === null ? threadRef : null;
   const unlistedDetail = useEnvironmentThread(
-    shell === null ? parentRef.environmentId : null,
-    shell === null ? threadId : null,
+    unlistedThreadRef?.environmentId ?? null,
+    unlistedThreadRef?.threadId ?? null,
   );
   useOpenThreadFamily(threadRef, bootstrapComplete && shell === null);
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hiddenByTagFilter = hiddenKeys.has(threadKey(threadRef));
+  const unlistedError = Option.getOrNull(unlistedDetail.error);
+  const offShellVisibility = useOffShellThreadVisibility(unlistedThreadRef, unlistedDetail);
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: shell !== null,
@@ -87,7 +102,8 @@ export default function SideThreadPane(props: {
     draftThreadExists: false,
   });
   const projection = useQuietThreadProjection(threadRef)?.projection;
-  const thread = shell ?? projection?.thread ?? null;
+  const visibleShell = hiddenByTagFilter ? null : shell;
+  const thread = visibleShell ?? (offShellVisibility.blocked ? null : (projection?.thread ?? null));
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
   const kind = sideThreadKindOf(thread) ?? "subagent";
   const isSideChat = kind === "side-chat";
@@ -96,25 +112,25 @@ export default function SideThreadPane(props: {
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
   // Closing an unused side chat deletes it, which would leave the link unreadable.
-  const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
+  const canAddToChat = visibleShell !== null && visibleShell.latestUserMessageAt !== null;
   const addToChat = () => {
     if (!canAddToChat) return;
     useComposerDraftStore
       .getState()
-      .addThreadContexts(parentRef, [threadContextRecord(threadRef, shell.title)], {
+      .addThreadContexts(parentRef, [threadContextRecord(threadRef, visibleShell.title)], {
         insertAtCaret: false,
       });
   };
 
   const deleteSideChat = async () => {
-    if (!canOperate || shell === null || deleting) return;
+    if (!canOperate || visibleShell === null || deleting) return;
     if (confirmThreadDelete) {
       const api = readLocalApi();
       if (!api) return;
       const confirmed = await settlePromise(() =>
         api.dialogs.confirm(
           [
-            gt`Delete side chat "${{ title: shell.title }}"?`,
+            gt`Delete side chat "${{ title: visibleShell.title }}"?`,
             gt`This permanently clears its conversation history.`,
           ].join("\n"),
           { variant: "destructive" },
@@ -182,7 +198,7 @@ export default function SideThreadPane(props: {
             variant="ghost"
             size="icon-xs"
             aria-label={gt`Delete side chat`}
-            disabled={!canOperate || shell === null || deleting}
+            disabled={!canOperate || visibleShell === null || deleting}
             onClick={() => void deleteSideChat()}
           >
             <Trash2Icon />
@@ -205,7 +221,26 @@ export default function SideThreadPane(props: {
             <T>This thread is no longer available.</T>
           )}
         </p>
-      ) : renderState === "loading" && thread === null ? null : (
+      ) : hiddenByTagFilter ||
+        (offShellVisibility.blocked &&
+          bootstrapComplete &&
+          !offShellVisibility.pending &&
+          offShellVisibility.error === null) ? (
+        <p className="p-3 text-xs text-muted-foreground">
+          <T>This thread is no longer available.</T>
+        </p>
+      ) : offShellVisibility.blocked && offShellVisibility.error !== null ? (
+        <p className="p-3 text-xs text-muted-foreground">
+          {threadErrorText(offShellVisibility.error, messages)}
+        </p>
+      ) : !offShellVisibility.blocked &&
+        renderState === "loading" &&
+        bootstrapComplete &&
+        unlistedError !== null ? (
+        <p className="p-3 text-xs text-muted-foreground">
+          {threadErrorText(unlistedError, messages)}
+        </p>
+      ) : offShellVisibility.blocked || (renderState === "loading" && thread === null) ? null : (
         <BackgroundThreadContext value>
           <ComposerHandleContext value={null}>
             <ChatView

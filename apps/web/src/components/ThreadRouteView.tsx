@@ -1,11 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
@@ -15,9 +15,10 @@ import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { useOffShellThreadVisibility } from "../lib/archivedThreadsState";
 import {
-  useEnvironmentThreadRefs,
   useAnyEnvironmentHiding,
+  useEnvironmentThreadRefs,
   useQuietThreadShell,
 } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
@@ -63,6 +64,7 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
+  const messages = useMessages();
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
     draftId === null ? null : store.getDraftSession(draftId),
@@ -105,8 +107,8 @@ export function ThreadRouteView({
     serverThreadRef ? store.hasDraftThreadsInEnvironment(serverThreadRef.environmentId) : false,
   );
   // Until the shell lists the thread, its own load (HTTP, then the socket)
-  // decides whether it exists. Read only then: once listed, ChatView keeps
-  // this stream open and its updates need not re-render the route.
+  // decides whether it exists. Keep waiting on the shell while a local draft
+  // exists: `promotedTo` is set before `thread.create` lands on the server.
   const unlistedThreadRef =
     target.kind === "server" && serverThreadShell === null && draftThread === null
       ? target.threadRef
@@ -117,27 +119,11 @@ export function ThreadRouteView({
   );
   useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
   const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
-  const unlistedParentKey =
-    unlistedThreadRef === null || unlistedThread === null
-      ? null
-      : visibilityParentKey(unlistedThreadRef.environmentId, unlistedThread);
-  const unlistedParentShell = useQuietThreadShell(
-    unlistedParentKey === null ? null : parseThreadKey(unlistedParentKey),
-  );
+  const unlistedThreadError = Option.getOrNull(unlistedThreadDetail.error);
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
   const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
-  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
-  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
-  const offShellBlocked =
-    hidingAnywhere &&
-    unlistedThreadRef !== null &&
-    !(
-      unlistedParentKey !== null &&
-      unlistedParentShell !== null &&
-      !hiddenKeys.has(unlistedParentKey)
-    );
+  const offShellVisibility = useOffShellThreadVisibility(unlistedThreadRef, unlistedThreadDetail);
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
     serverThreadExists: serverThreadShell !== null,
@@ -146,21 +132,47 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
+  const serverThreadKey = serverThreadRef === null ? null : scopedThreadKey(serverThreadRef);
+  const [openedServerThreadKey, setOpenedServerThreadKey] = useState<string | null>(null);
+  const nextOpenedServerThreadKey =
+    serverThreadKey === null
+      ? null
+      : (renderState === "ready" && draftThread === null && !offShellVisibility.blocked) ||
+          openedServerThreadKey === serverThreadKey
+        ? serverThreadKey
+        : null;
+  if (nextOpenedServerThreadKey !== openedServerThreadKey) {
+    setOpenedServerThreadKey(nextOpenedServerThreadKey);
+  }
+  const confirmedOpenThreadDeleted =
+    target.kind === "server" &&
+    nextOpenedServerThreadKey === serverThreadKey &&
+    (serverThreadShell?.deletedAt != null ||
+      unlistedThreadDetail.status === "deleted" ||
+      Option.getOrNull(unlistedThreadDetail.data)?.thread.deletedAt != null);
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
   useEffect(() => {
-    if (target.kind !== "server" || !bootstrapComplete) {
+    if (target.kind !== "server") {
       return;
     }
-    if (renderState === "missing") {
+    if ((bootstrapComplete && renderState === "missing") || confirmedOpenThreadDeleted) {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      if (environmentHasAnyThreads && !background) {
+      if ((environmentHasAnyThreads || confirmedOpenThreadDeleted) && !background) {
         void navigate({ to: "/", replace: true });
       }
     }
-  }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [
+    background,
+    bootstrapComplete,
+    confirmedOpenThreadDeleted,
+    environmentHasAnyThreads,
+    navigate,
+    renderState,
+    target,
+  ]);
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
@@ -218,11 +230,19 @@ export function ThreadRouteView({
     }
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState />;
+  } else if (renderState === "missing" || confirmedOpenThreadDeleted) {
+    // Missing/deleted redirect is handled by the effect above; never mount or flash unavailable.
   } else if (hiddenByTagFilter) {
     redirect = <Navigate to="/" replace />;
-  } else if (offShellBlocked) {
-    // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+  } else if (offShellVisibility.blocked) {
+    // Keep transcript closed on lookup failure; redirect only after an authoritative check excludes it.
+    if (offShellVisibility.error !== null) {
+      view = (
+        <ThreadUnavailableState description={threadErrorText(offShellVisibility.error, messages)} />
+      );
+    } else if (bootstrapComplete && !offShellVisibility.pending) {
+      redirect = <Navigate to="/" replace />;
+    }
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -232,6 +252,8 @@ export function ThreadRouteView({
         routeKind="server"
       />
     );
+  } else if (renderState === "loading" && bootstrapComplete && unlistedThreadError !== null) {
+    view = <ThreadUnavailableState description={threadErrorText(unlistedThreadError, messages)} />;
   }
 
   return (
@@ -244,6 +266,19 @@ export function ThreadRouteView({
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+function ThreadUnavailableState({ description }: { readonly description: string }) {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Thread unavailable</T>
+        </EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }
 

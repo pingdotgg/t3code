@@ -212,7 +212,7 @@ describe("threadRoutes", () => {
     ).toBe("ready");
   });
 
-  it.each(["missing", "deleted", "archived"] as const)(
+  it.each(["missing", "deleted"] as const)(
     "redirects an unlisted thread only after detail confirms it is %s",
     (outcome) => {
       const route = {
@@ -233,28 +233,70 @@ describe("threadRoutes", () => {
 
       const projection = makeThreadProjectionFixture();
       const removedAt = DateTime.makeUnsafe("2026-01-02T00:00:00Z");
+      const detail =
+        outcome === "missing"
+          ? { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" as const }
+          : {
+              ...EMPTY_ENVIRONMENT_THREAD_STATE,
+              status: "live" as const,
+              data: Option.some({
+                ...projection,
+                thread: {
+                  ...projection.thread,
+                  deletedAt: removedAt,
+                },
+              }),
+            };
+      expect(resolveThreadRouteRenderState({ ...route, unlistedThreadDetail: detail })).toBe(
+        "missing",
+      );
+    },
+  );
+
+  it("opens an archived thread from its detail and keeps it mounted across reconnects and stream errors", () => {
+    const projection = makeThreadProjectionFixture();
+    const archivedProjection = {
+      ...projection,
+      thread: {
+        ...projection.thread,
+        archivedAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
+      },
+    };
+    const route = {
+      // The active shell snapshot does not list archived threads.
+      serverThreadExists: false,
+      serverThreadDeleted: false,
+      draftThreadExists: false,
+    };
+
+    expect(
+      resolveThreadRouteRenderState({
+        ...route,
+        bootstrapComplete: isThreadRouteSnapshotAuthoritative("live"),
+        unlistedThreadDetail: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          status: "live",
+          data: Option.some(archivedProjection),
+        },
+      }),
+    ).toBe("ready");
+
+    // Reconnects drop shell bootstrap and detail status together; cached stream errors keep data.
+    for (const status of ["synchronizing", "cached"] as const) {
       expect(
         resolveThreadRouteRenderState({
           ...route,
-          unlistedThreadDetail:
-            outcome === "missing"
-              ? { ...EMPTY_ENVIRONMENT_THREAD_STATE, status: "deleted" }
-              : {
-                  ...EMPTY_ENVIRONMENT_THREAD_STATE,
-                  status: "live",
-                  data: Option.some({
-                    ...projection,
-                    thread: {
-                      ...projection.thread,
-                      deletedAt: outcome === "deleted" ? removedAt : null,
-                      archivedAt: outcome === "archived" ? removedAt : null,
-                    },
-                  }),
-                },
+          bootstrapComplete: isThreadRouteSnapshotAuthoritative("cached"),
+          unlistedThreadDetail: {
+            ...EMPTY_ENVIRONMENT_THREAD_STATE,
+            status,
+            error: status === "cached" ? Option.some("Connection interrupted") : Option.none(),
+            data: Option.some(archivedProjection),
+          },
         }),
-      ).toBe("missing");
-    },
-  );
+      ).toBe("ready");
+    }
+  });
 
   it("waits for the live shell before redirecting a deleted thread", () => {
     expect(

@@ -65,7 +65,11 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
   const existingOpenTerminalThreadKeys = (() => {
-    const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
+    const existingThreadKeys = new Set<string>([
+      ...serverThreadKeys,
+      ...draftThreadKeys,
+      ...(activeThreadKey ? [activeThreadKey] : []),
+    ]);
     return openTerminalThreadKeys.filter((nextThreadKey) => existingThreadKeys.has(nextThreadKey));
   })();
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({
