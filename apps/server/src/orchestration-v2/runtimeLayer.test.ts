@@ -4588,6 +4588,36 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const rebuilt = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(rebuilt.thread.linkedPullRequest);
       assert.deepEqual(rebuilt.thread.pullRequests, []);
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-link-other"),
+        threadId,
+        ...key,
+        number: previous.number,
+        url: previous.url,
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("dismissed-pr-replacement-relink"),
+        threadId,
+        ...key,
+        number: dismissed.number,
+        url: dismissed.url,
+        source: "manual",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.pullRequests?.map(
+          ({ number }) => number,
+        ),
+        [previous.number, dismissed.number],
+      );
     }),
   );
 

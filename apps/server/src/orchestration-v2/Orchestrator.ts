@@ -5636,6 +5636,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               branch &&
               branchKey &&
               visibleThreadPullRequests(links).length === 0 &&
+              !dismissedPullRequests.some((entry) =>
+                threadPullRequestKeysEqual(entry, branchKey),
+              ) &&
               !threadPullRequestKeysEqual(branchKey, key) &&
               !links.some((entry) => threadPullRequestKeysEqual(entry, branchKey))
                 ? [
