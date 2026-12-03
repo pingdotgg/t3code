@@ -50,6 +50,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -3411,6 +3412,7 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
     const mcpConfigs = yield* Ref.make<
       ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
     >([]);
+    const revokedRoutes: Array<string> = [];
     const effect = Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -3437,7 +3439,10 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         modelSelection,
         runtimePolicy,
       });
+      const original = (yield* Ref.get(mcpConfigs)).at(-1);
       yield* manager.detach({ providerSessionId: oldSessionId, threadId });
+      // The detached attachment's gateway routes end with it.
+      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
       yield* manager.open({
         threadId,
         providerSessionId: replacementSessionId,
@@ -3461,6 +3466,8 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
         replacement?.providerSessionId,
       );
       assert.equal((yield* registry.resolve(replacementToken!))?.thread.threadId, threadId);
+      // A late duplicate of the old detach leaves the replacement's gateway routes alone.
+      assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
     });
 
     yield* effect.pipe(
@@ -3470,7 +3477,15 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
           idleTimeoutMs: 1_000,
           capabilities: ExclusiveCapabilities,
           mcpConfigs,
-        }),
+        }).pipe(
+          Layer.provide(
+            Layer.mock(McpGateway.McpGateway)({
+              route: (input) => Effect.succeed(input.tools),
+              revokeCredential: (credentialId) =>
+                Effect.sync(() => void revokedRoutes.push(credentialId)),
+            }),
+          ),
+        ),
       ),
     );
   }),

@@ -1,0 +1,38 @@
+import type { ServerSettings, ThreadToolOverrides, ProjectId } from "@t3tools/contracts";
+
+import type { McpGatewayUpstream } from "./McpGateway.ts";
+import { resolveAgentTools } from "./resolveAgentTools.ts";
+
+/** Key order can differ between a read and a copy; values can't. */
+const canonical = (value: unknown): string =>
+  JSON.stringify(value, (_key, entry: unknown) =>
+    entry !== null && typeof entry === "object" && !Array.isArray(entry)
+      ? Object.fromEntries(
+          Object.entries(entry as Record<string, unknown>).toSorted(([left], [right]) =>
+            left.localeCompare(right),
+          ),
+        )
+      : entry,
+  );
+
+/**
+ * Whether current settings still give a thread this server, configured exactly as it was routed with. Routes and sign-ins are recorded when a session is
+ * prepared; settings and the thread's switches may have changed since.
+ */
+export const gatewayStillAllows = (
+  settings: ServerSettings,
+  thread: {
+    readonly projectId: ProjectId | null;
+    readonly toolOverrides?: ThreadToolOverrides | undefined;
+  } | null,
+  upstream: McpGatewayUpstream,
+): boolean => {
+  if (!settings.mcpGatewayEnabled || thread === null) return false;
+  const server = resolveAgentTools(settings, thread.projectId, thread.toolOverrides).servers.find(
+    (candidate) => candidate.name === upstream.name,
+  );
+  if (server?.transport.type !== "http") return false;
+  // The whole effective configuration, secrets included: a rotated or removed header or client
+  // secret ends the route just as a new address does, so a route never outlives its credentials.
+  return canonical(server.transport) === canonical(upstream.transport);
+};
