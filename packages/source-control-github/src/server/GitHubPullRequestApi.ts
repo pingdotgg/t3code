@@ -112,6 +112,7 @@ import {
   decodePullRequestStacksJson,
   buildLabelRequest,
   PULL_REQUEST_SEARCH_MAX_ROWS,
+  REVIEW_EVENTS,
   gitHubReactionContent,
   reviewThreadConversation,
   type GitHubPullRequestActivity,
@@ -240,6 +241,15 @@ export class GitHubSubjectScopeError extends Schema.TaggedError<GitHubSubjectSco
   }
 }
 
+export class GitHubPendingReviewConflictError extends Schema.TaggedError<GitHubPendingReviewConflictError>()(
+  "GitHubPendingReviewConflictError",
+  { number: Schema.Int },
+) {
+  override get message(): string {
+    return `You have a pending review on pull request #${this.number} on GitHub. T3 Code can submit it only when it is on the commit you reviewed and you have no line comments in T3 Code. Submit or discard it on GitHub.`;
+  }
+}
+
 export class GitHubWorkflowApprovalRefusedError extends Schema.TaggedError<GitHubWorkflowApprovalRefusedError>()(
   "GitHubWorkflowApprovalRefusedError",
   {
@@ -325,6 +335,7 @@ export type GitHubPullRequestApiError =
   | GitHubDiffFileContentsUnavailableError
   | GitHubRepositorySelectorError
   | GitHubSubjectScopeError
+  | GitHubPendingReviewConflictError
   | GitHubWorkflowApprovalRefusedError
   | GitHubWorkflowApprovalHeadUnavailableError
   | GitHubWorkflowApprovalHeadChangedError
@@ -3191,6 +3202,7 @@ export const make = Effect.gen(function* () {
 
     submitReview: Effect.fn("GitHubPullRequestApi.submitReview")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
+      const target = { ...input, operation: "submitReview" };
       return api
         .rest({
           host: input.host,
@@ -3204,7 +3216,43 @@ export const make = Effect.gen(function* () {
             expectedHeadSha: input.expectedHeadSha,
           }),
         })
-        .pipe(Effect.asVoid);
+        .pipe(
+          Effect.asVoid,
+          // GitHub refuses a second pending review; one started elsewhere is the one to submit.
+          Effect.catchTags({
+            // The enclosing operation owns the span for this inline handler.
+            GitHubApiResponseError: Effect.fnUntraced(function* (error) {
+              if (error.status !== 422) return yield* error;
+              // A failed lookup counts as no pending review, so GitHub's own 422 (which can
+              // also be a validation error) reaches the caller.
+              const pending = yield* client
+                .ViewerPendingReview({ owner, name, number: input.number })
+                .pipe(
+                  graphql(target),
+                  Effect.map(
+                    (result) => result.repository?.pullRequest?.reviews?.nodes?.[0] ?? null,
+                  ),
+                  Effect.orElseSucceed(() => null),
+                );
+              if (pending === null) return yield* error;
+              // GitHub records the verdict on the commit the pending review was started on.
+              if (
+                input.comments.length > 0 ||
+                input.expectedHeadSha === undefined ||
+                pending.commit?.oid !== input.expectedHeadSha
+              ) {
+                return yield* new GitHubPendingReviewConflictError({ number: input.number });
+              }
+              yield* client
+                .SubmitPendingReview({
+                  reviewId: pending.id,
+                  event: REVIEW_EVENTS[input.verdict],
+                  ...(input.body.trim().length === 0 ? {} : { body: input.body }),
+                })
+                .pipe(graphql(target));
+            }),
+          }),
+        );
     }),
 
     replyToReviewThread: Effect.fn("GitHubPullRequestApi.replyToReviewThread")(function (input) {

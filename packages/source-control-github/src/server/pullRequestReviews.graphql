@@ -275,3 +275,20 @@ query ReviewDismissals($owner: String!, $name: String!, $number: Int!, $after: S
     }
   }
 }
+
+# GitHub keeps at most one pending review per person on a pull request and shows it only to them,
+# so this finds the viewer's own unsubmitted review, if any.
+query ViewerPendingReview($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviews(states: [PENDING], first: 1) {
+        nodes {
+          id
+          commit {
+            oid
+          }
+        }
+      }
+    }
+  }
+}
