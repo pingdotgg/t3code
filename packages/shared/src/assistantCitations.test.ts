@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderDriverKind,
+  ThreadId,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
   expandAssistantCitationsForProvider,
   formatAssistantCitationHref,
+  isQuotableAssistantMessage,
   parseAssistantCitationHref,
   renderAssistantCitationsAsText,
   serializeAssistantCitation,
@@ -149,5 +156,19 @@ describe("assistant citation references", () => {
     expect(assistantCitationsToPlainText(prompt)).toBe(
       `${citation.text}${second.text}\n${citation.text}`,
     );
+  });
+});
+
+describe("isQuotableAssistantMessage", () => {
+  it("does not offer quotes on Claude thinking shown as a reply", () => {
+    const ref = (driver: string, nativeId: string) => ({
+      driver: ProviderDriverKind.make(driver),
+      nativeId,
+      strength: "strong" as const,
+    });
+    expect(isQuotableAssistantMessage(ref("claudeAgent", "msg_01:thinking:1"))).toBe(false);
+    expect(isQuotableAssistantMessage(ref("claudeAgent", "6b1f0c2e-uuid"))).toBe(true);
+    expect(isQuotableAssistantMessage(ref("codex", "msg_01:thinking:1"))).toBe(true);
+    expect(isQuotableAssistantMessage(null)).toBe(true);
   });
 });
