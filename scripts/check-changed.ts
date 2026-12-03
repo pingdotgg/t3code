@@ -176,7 +176,9 @@ export const ignoredCheckInputs = Effect.fn("checkChanged.ignoredCheckInputs")(f
   const size = Math.max(1, Math.floor(30_000 / (longest + 16)));
   for (let start = 0; start < directories.length; start += size) {
     const batch = directories.slice(start, start + size).map((dir) => `:(literal)${dir}`);
-    files.push(...(yield* list([...ignored, "--", ":(literal).git/", ...batch])));
+    for (const file of yield* list([...ignored, "--", ":(literal).git/", ...batch])) {
+      files.push(file);
+    }
   }
   // A nested repository is listed by its directory, as the old pathspecs listed it.
   return files
@@ -222,7 +224,7 @@ const TEST_HELPER = /\.(?:testkit|fixture)\.ts$|(?:^|\/)(?:test|testing|__fixtur
 // CI runs the .github/scripts tests with `node --test`; vitest passes a failing node:test file.
 const NODE_TEST = /^\.github[/\\]scripts[/\\]/;
 export const splitTests = (tests: Iterable<string>) => {
-  const all = [...tests];
+  const all = [...new Set([...tests].map((file) => file.replaceAll("\\", "/")))];
   return {
     vitestTests: all.filter((file) => !NODE_TEST.test(file)),
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
@@ -443,7 +445,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const dir = path.dirname(file);
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) tests.add(path.join(dir, entry));
+      if (entry.startsWith(prefix) && TEST.test(entry)) {
+        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
+      }
     }
   }
   for (const test of yield* testHelperImporters(root, files, packages)) tests.add(test);

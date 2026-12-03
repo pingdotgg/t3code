@@ -1227,6 +1227,102 @@ it.live("removes a task folder's clean checkout whose branch was renamed", () =>
   ),
 );
 
+it.live.each([
+  {
+    name: "removes a task folder whose thread's pull request was merged",
+    trackedCommit: false,
+    outcome: "removed",
+  },
+  {
+    name: "keeps a merged task folder whose tracked checkout has an unpushed commit",
+    trackedCommit: true,
+    outcome: "kept",
+  },
+] as const)("$name", ({ trackedCommit, outcome }) =>
+  runCleanupTest(
+    Effect.gen(function* () {
+      const { service, fs, repo, command, setTaskFolders, setThreads, setBranchPullRequests } =
+        yield* cleanupFixture({
+          ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeAfterDays: null,
+          worktreeSettledAfterDays: null,
+        });
+      const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
+      yield* command(remote, ["init", "--bare", "-b", "main"]);
+      yield* command(repo, ["remote", "add", "origin", remote]);
+      yield* command(repo, ["push", "origin", "main"]);
+      const folder = `${repo}/dist/api`;
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* command(folder, ["init", "-b", "main"]);
+      yield* command(folder, ["config", "user.email", "cleanup@example.test"]);
+      yield* command(folder, ["config", "user.name", "Cleanup test"]);
+      yield* fs.writeFileString(`${folder}/tracked.txt`, "original\n");
+      yield* command(folder, ["add", "."]);
+      yield* command(folder, ["commit", "-m", "initial"]);
+      const context = yield* Layer.build(
+        layerTaskFoldersWithGit({
+          workspaceRoot: repo,
+          trackedFolders: [{ name: "api", path: folder }],
+          thread: null,
+        }).pipe(Layer.provide(NodeCrypto.layer)),
+      );
+      const taskFolders = Context.get(context, TaskFolders.TaskFolders);
+      const plan = yield* taskFolders.plan({ projectId: ProjectId.make("project-1") });
+      const { taskFolder } = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      const root = taskFolder.root;
+      const projectCheckout = taskFolder.projectPath;
+      if (trackedCommit) {
+        const trackedCheckout = taskFolder.repositories[0]!.worktreePath;
+        yield* fs.writeFileString(`${trackedCheckout}/tracked.txt`, "unpushed\n");
+        yield* command(trackedCheckout, ["commit", "-am", "unpushed"]);
+      }
+      // The project's branch was pushed, reviewed and merged.
+      yield* fs.writeFileString(`${projectCheckout}/tracked.txt`, "shipped\n");
+      yield* command(projectCheckout, ["commit", "-am", "ship"]);
+      yield* command(projectCheckout, ["push", "origin", "task"]);
+      yield* command(repo, ["merge", "--no-ff", "-m", "merge pull request", "task"]);
+      yield* command(repo, ["push", "origin", "main"]);
+      setBranchPullRequests({
+        task: {
+          number: 7,
+          title: "Task",
+          url: "https://github.com/example/repo/pull/7",
+          baseRef: "main",
+          headRef: "task",
+          headSha: (yield* command(repo, ["rev-parse", "task"])).stdout.trim(),
+          state: "merged",
+          repositoryKey: null,
+          updatedAt: "2026-06-08T12:00:00.000Z",
+        } as GitManager.GitBranchPullRequest,
+      });
+      setTaskFolders(taskFolders);
+      setThreads([
+        shell({
+          branch: "task",
+          worktreePath: projectCheckout,
+          status: "completed",
+          createdAt: at(-3 * DAY_MS),
+          latestRunCompletedAt: at(-2 * DAY_MS),
+          updatedAt: at(-2 * DAY_MS),
+        }),
+      ]);
+
+      const report = yield* service.runNow;
+
+      expect(report.entries.find((entry) => entry.path === root)).toMatchObject({ outcome });
+      expect(yield* fs.exists(root)).toBe(outcome === "kept");
+    }),
+  ),
+);
+
 it.live("removes clean submodules recursively, including deinitialized repositories", () =>
   runCleanupTest(
     Effect.gen(function* () {
@@ -3697,6 +3793,36 @@ describe("storage cleanup reports and local file policies", () => {
         expect((yield* command(oldRepo, ["worktree", "list", "--porcelain"])).stdout).not.toContain(
           oldWorktree,
         );
+      }),
+    ),
+  );
+  it.effect.each([
+    ["a .bare folder beside a gitfile", ".bare", true],
+    ["a plain bare repository", "repo.git", false],
+  ] as const)("removes a worktree of %s and its metadata", ([, gitDirName, withGitFile]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const { fs, command, config } = fixture;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-bare-repo-" }),
+        );
+        const bare = `${root}/${gitDirName}`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, bare]);
+        if (withGitFile) yield* fs.writeFileString(`${root}/.git`, `gitdir: ./${gitDirName}\n`);
+        yield* fs.makeDirectory(`${config.worktreesDir}/bare-repo`, { recursive: true });
+        const worktree = `${config.worktreesDir}/bare-repo/feature`;
+        yield* command(root, [`--git-dir=${bare}`, "worktree", "add", worktree, "feature"]);
+        fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* fs.exists(`${bare}/worktrees/feature`)).toBe(false);
       }),
     ),
   );

@@ -13,6 +13,7 @@ const TEST_EXCLUDE = [
   "**/node_modules/**",
   "**/dist/**",
   "**/dist-electron/**",
+  ".github/scripts/*.test.cjs", // Runs under node:test via scripts/github-node-tests.test.ts.
   "**/.{idea,git,cache,output,temp}/**",
 ];
 

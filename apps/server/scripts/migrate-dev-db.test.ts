@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -623,6 +624,37 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       if (error._tag === "MigrateDevDbServerRunningError") {
         assert.equal(error.pid, process.pid);
       }
+    }),
+  );
+
+  it.effect("refuses while another seed holds the destination lock", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-seed-" });
+      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-seed-dest-" });
+      const source = yield* createFixtureSource(sourceDir);
+      const stateDir = path.join(destDir, "userdata");
+      const inFlightSnapshot = path.join(stateDir, "statev2.sqlite.migrate-dev-db-tmp");
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(inFlightSnapshot, "first seed's snapshot");
+      const otherSeed = yield* Effect.acquireRelease(
+        Effect.sync(
+          () => new NodeSqlite.DatabaseSync(path.join(stateDir, "migrate-dev-db-lock.sqlite")),
+        ),
+        (db) => Effect.sync(() => db.close()),
+      );
+      otherSeed.exec("BEGIN IMMEDIATE");
+
+      const error = yield* runMigrateDevDb(
+        { baseDir: destDir, source, projects: 5, threadsPerProject: 10 },
+        { sharedHome: sourceDir },
+      ).pipe(Effect.flip);
+      assert.equal(error._tag, "MigrateDevDbDestinationBusyError");
+      if (error._tag === "MigrateDevDbDestinationBusyError") {
+        assert.equal(error.reason, "seed-running");
+      }
+      assert.equal(yield* fs.readFileString(inFlightSnapshot), "first seed's snapshot");
     }),
   );
 

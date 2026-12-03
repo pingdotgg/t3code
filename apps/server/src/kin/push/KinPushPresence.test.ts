@@ -8,6 +8,7 @@ import {
   KinOrgId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -108,10 +109,24 @@ it.effect("marks the chat open for the watching session through the real handler
     const presence = Context.get(services, Presence.KinPushPresence);
     const handlers = yield* makeKinPushHandlers(session);
     const beat = yield* Deferred.make<void>();
+    const scheduled = yield* Deferred.make<void>();
+    const clock = yield* Clock.Clock;
     const watch = yield* handlers["kin.push.watch"]({ chatId }).pipe(
       Stream.runForEach(() => Deferred.succeed(beat, undefined)),
+      Effect.provideService(Clock.Clock, {
+        ...clock,
+        sleep: (duration) =>
+          clock.sleep(duration).pipe(
+            Effect.forkChild({ startImmediately: true }),
+            Effect.tap(() => Deferred.succeed(scheduled, undefined)),
+            Effect.flatMap(Fiber.join),
+          ),
+      }),
       Effect.forkChild,
     );
+    // The handler resolves membership before the first beat is scheduled.
+    yield* Deferred.await(scheduled);
+    assert.isTrue(yield* presence.isWatching(sessionId, chatId));
     yield* TestClock.adjust("5 seconds");
     yield* Deferred.await(beat);
     assert.isTrue(yield* presence.isWatching(sessionId, chatId));

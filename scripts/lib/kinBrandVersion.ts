@@ -10,7 +10,7 @@ export const decodeBrandVersion = Schema.decodeEffect(
 );
 
 const mobileConfig = "apps/mobile/app.config.ts";
-const mobileUpstream = 'repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0"';
+const mobileUpstream = 'repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.1"';
 
 const pair = (source: string) => ({ context: `({ ${source} })`, selector: "pair" });
 

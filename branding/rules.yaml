@@ -1534,6 +1534,26 @@ leaks:
       files:
         - apps/web/src/components/GitHubStarPrompt.tsx
         - apps/web/src/components/desktopUpdate.logic.ts
+    - reason: Blume uses T3 Code's marketing home as its logo link and canonical origin for upstream's /docs deployment.
+      leak: t3-domain
+      text: "^https://t3\\.codes$"
+      files: [apps/docs/blume.config.ts]
+    - reason: The upstream documentation website's Download action goes to upstream's own releases.
+      leak: t3-domain
+      text: "^https://t3\\.codes/download$"
+      files: [apps/docs/blume.config.ts]
+    - reason: Blume assembles edit links to upstream's documentation repository; Avalon Flow does not publish this site.
+      leak: expo-owner
+      text: "^pingdotgg$"
+      files: [apps/docs/blume.config.ts]
+    - reason: The repository component of the same upstream Blume edit links, not an application URL scheme.
+      leak: scheme-name
+      text: "^t3code$"
+      files: [apps/docs/blume.config.ts]
+    - reason: A CSS comment credits the upstream marketing palette; it makes no request.
+      leak: t3-domain
+      text: "Matches the t3[.]codes palette in apps/marketing/src/layouts/Layout[.]astro"
+      files: [apps/docs/theme.css]
     # Ignored files are still leak-scanned; these are what they keep, and why.
     - reason: >-
         Upstream's marketing site, relay, CI, devcontainer, docs, evals, packaging, vendored

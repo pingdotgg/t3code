@@ -1168,6 +1168,7 @@ describe("CodexAdapterV2 process exit", () => {
               ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(999_999_999),
                 exitCode: Effect.never,
+                exitStatus: Effect.never,
                 isRunning: Effect.succeed(true),
                 kill: () => Effect.void,
                 unref: Effect.succeed(Effect.void),
@@ -1229,6 +1230,10 @@ describe("CodexAdapterV2 process exit", () => {
               return ChildProcessSpawner.makeHandle({
                 pid: ChildProcessSpawner.ProcessId(999_999_998),
                 exitCode: Deferred.await(exited),
+                exitStatus: Effect.map(Deferred.await(exited), (code) => ({
+                  _tag: "Exited",
+                  code,
+                })),
                 isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
                 kill: () => Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)),
                 unref: Effect.succeed(Effect.void),
@@ -3381,15 +3386,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const turn = (attempt: string) =>
         Effect.gen(function* () {
-          return yield* runtime.startTurn(
-            makeCodexTestTurnInput({
+          return yield* runtime.startTurn({
+            ...makeCodexTestTurnInput({
               threadId,
               providerThread,
               now: yield* DateTime.now,
               attemptId: RunAttemptId.make(attempt),
               text: attempt,
             }),
-          );
+            modelSelection: {
+              ...CODEX_TEST_MODEL_SELECTION,
+              options: [{ id: "reasoningEffort", value: "high" }],
+            },
+          });
         });
 
       yield* turn("attempt-1");
@@ -3398,6 +3407,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
       assert.equal(turnSeq, 2);
       assert.equal(loadedConfig["mcp_servers.alpha.env.T3CODE_THREAD_ID"], threadId);
+      assert.equal(loadedConfig["model_reasoning_effort"], "high");
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -6042,6 +6052,87 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         null,
       ]);
     }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  // regression: a thread loaded without its effort ignored a higher turn/start effort
+  it.effect("resumes and forks a thread at the selected reasoning effort", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "effort-source";
+      const config = { ...CodexAdapterV2.CODEX_THREAD_CONFIG, model_reasoning_effort: "high" };
+      const exchange = (
+        id: number,
+        method: string,
+        params: unknown,
+        result: unknown,
+      ): Array<CodexReplay.CodexAppServerReplayEntry> => [
+        { type: "expect_outbound", label: method, frame: { id, method, params } },
+        { type: "emit_inbound", label: method, frame: { id, result } },
+      ];
+      const transcript = makeCodexReplayTranscript({
+        scenario: "codex-load-effort",
+        entries: [
+          ...codexReplayPreamble({
+            nativeThreadId,
+            nativeTurnId: "effort-turn",
+            prompt: "unused",
+          }).slice(0, 5),
+          ...exchange(
+            3,
+            "thread/resume",
+            { threadId: nativeThreadId, excludeTurns: true, config },
+            { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+          ),
+          ...exchange(
+            4,
+            "thread/fork",
+            {
+              threadId: nativeThreadId,
+              lastTurnId: "native-turn-first",
+              excludeTurns: true,
+              config,
+            },
+            codexReplayThreadResult({
+              nativeThreadId: "effort-fork",
+              forkedFromId: nativeThreadId,
+            }),
+          ),
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(transcript);
+      const modelSelection = {
+        ...CODEX_TEST_MODEL_SELECTION,
+        options: [{ id: "reasoningEffort", value: "high" }],
+      } satisfies ModelSelection;
+      yield* harness.runtime.resumeThread({
+        providerThread: harness.providerThread,
+        modelSelection,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      const firstTurn = codexReplaySourceTurn({
+        id: "provider-turn-first",
+        ordinal: 1,
+        nativeId: "native-turn-first",
+        providerThreadId: harness.providerThread.id,
+        now: yield* DateTime.now,
+      });
+      yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.providerThread,
+        sourceProviderTurns: [firstTurn],
+        providerTurnId: firstTurn.id,
+        targetThreadId: ThreadId.make("thread-effort-fork"),
+        modelSelection,
+      });
+    }).pipe(
+      Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer,

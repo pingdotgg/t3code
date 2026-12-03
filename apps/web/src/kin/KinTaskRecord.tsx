@@ -813,6 +813,7 @@ export function KinTaskNoteComposer(props: TaskTarget) {
               <div className="flex items-end gap-1 p-1.5">
                 {files.canAttach ? (
                   <KinAttachButton
+                    key={draftKey}
                     addComposerAttachments={(picked) => files.add(picked)}
                     focusComposer={() => textareaRef.current?.focus()}
                   />

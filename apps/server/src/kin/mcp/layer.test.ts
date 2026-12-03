@@ -1662,7 +1662,10 @@ it.effect.each([true, false])(
             [],
           );
         // One marker set across seats; hiding a tool from a seat hides its schema too.
-        assert.sameMembers(engineering.upFront, [...KIN_CLAUDE_ALWAYS_LOADED]);
+        assert.sameMembers(engineering.upFront, [
+          ...KIN_CLAUDE_ALWAYS_LOADED,
+          "t3_background_wait",
+        ]);
         for (const seat of Object.values(seats))
           assert.deepStrictEqual(
             { upFront: seat.upFront, bytes: seat.upFrontBytes },

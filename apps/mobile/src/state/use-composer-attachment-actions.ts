@@ -56,7 +56,11 @@ export function useComposerAttachmentActions(props: {
       return 0;
     }
     return inline
-      ? appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion })
+      ? appendComposerDraftAttachments(key, attachments, {
+          appendReference: true,
+          skipImageReferencesWithoutText: true,
+          insertion,
+        })
       : appendComposerDraftAttachments(key, attachments);
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
