@@ -1,3 +1,4 @@
+import CoreText
 import GhosttyVt
 import UIKit
 
@@ -20,10 +21,18 @@ final class VTTerminalViewport: UIView {
   private var cells: GhosttyRenderStateRowCells?
   private var mouseEncoder: GhosttyMouseEncoder?
   private var mouseEvent: GhosttyMouseEvent?
+  private var syncTimeout: DispatchWorkItem?
   private var grid = CGSize.zero
   private var gridScale: CGFloat = 0
   private var cellSize = CGSize(width: 1, height: 1)
   private var font = UIFont.monospacedSystemFont(ofSize: 10, weight: .regular)
+  // Indexed by bold | italic << 1. Glyph and color caches keep CoreText layout out of the
+  // per-cell path; only cells the primary font cannot draw go through NSString.
+  private var styledFonts: [UIFont] = []
+  private var glyphCache: [[UInt32: CGGlyph]] = []
+  private var colorCache: [UInt32: CGColor] = [:]
+  private var runGlyphs: [CGGlyph] = []
+  private var runPositions: [CGPoint] = []
   private var defaultPalette = [GhosttyColorRgb](repeating: GhosttyColorRgb(), count: 256)
   private var graphemeBuffer = [UInt8](repeating: 0, count: 32)
   var onReply: ((String) -> Void)?
@@ -68,10 +77,24 @@ final class VTTerminalViewport: UIView {
       viewport.onReply?(text)
     }
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, unsafeBitCast(reply, to: UnsafeRawPointer.self))
+    let size: GhosttyTerminalSizeFn = { _, userdata, out in
+      guard let userdata, let out else { return false }
+      let viewport = Unmanaged<VTTerminalViewport>.fromOpaque(userdata).takeUnretainedValue()
+      guard viewport.grid.width > 0, viewport.grid.height > 0 else { return false }
+      let scale = max(viewport.gridScale, 1)
+      out.pointee = GhosttySizeReportSize(
+        rows: UInt16(viewport.grid.height), columns: UInt16(viewport.grid.width),
+        cell_width: UInt32((viewport.cellSize.width * scale).rounded()),
+        cell_height: UInt32((viewport.cellSize.height * scale).rounded()))
+      return true
+    }
+    ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_SIZE, unsafeBitCast(size, to: UnsafeRawPointer.self))
     return true
   }
 
   func reset() {
+    syncTimeout?.cancel()
+    syncTimeout = nil
     if let mouseEvent { ghostty_mouse_event_free(mouseEvent) }
     if let mouseEncoder { ghostty_mouse_encoder_free(mouseEncoder) }
     if let cells { ghostty_render_state_row_cells_free(cells) }
@@ -93,6 +116,20 @@ final class VTTerminalViewport: UIView {
     data.withUnsafeBytes { bytes in
       ghostty_terminal_vt_write(terminal, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
     }
+    // Synchronized output (mode 2026) holds the last complete frame until the program
+    // releases it, or for at most a second, as Ghostty does.
+    if modeEnabled(2026) {
+      guard syncTimeout == nil else { return }
+      let timeout = DispatchWorkItem { [weak self] in
+        self?.syncTimeout = nil
+        self?.setNeedsDisplay()
+      }
+      syncTimeout = timeout
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: timeout)
+      return
+    }
+    syncTimeout?.cancel()
+    syncTimeout = nil
     setNeedsDisplay()
   }
 
@@ -176,7 +213,17 @@ final class VTTerminalViewport: UIView {
 
   func resize(font: UIFont, scale: CGFloat, sharedGrid: [Int]) -> (cols: Int, rows: Int) {
     let previousCellSize = cellSize
-    self.font = font
+    if font != self.font || styledFonts.isEmpty {
+      self.font = font
+      styledFonts = (0..<4).map { index in
+        var traits: UIFontDescriptor.SymbolicTraits = []
+        if index & 1 != 0 { traits.insert(.traitBold) }
+        if index & 2 != 0 { traits.insert(.traitItalic) }
+        guard !traits.isEmpty, let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+      }
+      glyphCache = Array(repeating: [:], count: 4)
+    }
     cellSize = CGSize(
       width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width * scale) / scale,
       height: ceil(font.lineHeight * scale) / scale)
@@ -254,7 +301,7 @@ final class VTTerminalViewport: UIView {
   }
 
   override func draw(_ rect: CGRect) {
-    guard let context = UIGraphicsGetCurrentContext(), let state else { return }
+    guard let context = UIGraphicsGetCurrentContext(), let state, !styledFonts.isEmpty else { return }
     var colors = GhosttyRenderStateColors()
     colors.size = MemoryLayout<GhosttyRenderStateColors>.size
     var cursor = GhosttyRenderStateCursor()
@@ -264,7 +311,7 @@ final class VTTerminalViewport: UIView {
     }, prepare: {
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors)
       ghostty_render_state_get(state, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cursor)
-      context.setFillColor(Self.color(colors.background).cgColor)
+      context.setFillColor(self.cgColor(colors.background))
       context.fill(rect)
     })
   }
@@ -273,41 +320,71 @@ final class VTTerminalViewport: UIView {
     _ row: Int, cells: GhosttyRenderStateRowCells, colors: GhosttyRenderStateColors,
     cursor: GhosttyRenderStateCursor, in context: CGContext
   ) {
-    var glyphs: [Glyph] = []
+    var fallbackGlyphs: [Glyph] = []
     var cursorRect = CGRect.zero
     let cursorColor = colors.cursor_has_value ? colors.cursor : colors.foreground
+    let top = CGFloat(row) * cellSize.height
+    let baseline = top + font.ascender
+    var runFont = -1
+    var runColor: UInt32 = 0
+    var fillStart = 0
+    var fillColor = Self.key(colors.background, faint: false)
     var column = 0
-    while ghostty_render_state_row_cells_next(cells) {
-      var fg = colors.foreground
-      var bg = colors.background
-      var style = GhosttyStyle()
-      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg)
-      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg)
-      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
-      let flags = StyleFlags(rawValue: style.flags)
-      if flags.contains(.inverse) { swap(&fg, &bg) }
-      var cell = CGRect(
-        x: CGFloat(column) * cellSize.width, y: CGFloat(row) * cellSize.height,
-        width: cellSize.width, height: cellSize.height)
-      if cursor.visible, cursor.viewport_has_value, column == Int(cursor.viewport_x), row == Int(cursor.viewport_y) {
-        cursorRect = cell
-        if cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK {
-          fg = bg
-          bg = cursorColor
-        }
+
+    func flushRun() {
+      guard !runGlyphs.isEmpty else { return }
+      // NSString drawing for fallback cells leaves its own text matrix behind.
+      context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+      context.setFillColor(cachedColor(runColor))
+      CTFontDrawGlyphs(styledFonts[runFont] as CTFont, runGlyphs, runPositions, runGlyphs.count, context)
+      runGlyphs.removeAll(keepingCapacity: true)
+      runPositions.removeAll(keepingCapacity: true)
+    }
+    func flushFill(to end: Int) {
+      if fillColor != Self.key(colors.background, faint: false), end > fillStart {
+        context.setFillColor(cachedColor(fillColor))
+        context.fill(CGRect(
+          x: CGFloat(fillStart) * cellSize.width, y: top,
+          width: CGFloat(end - fillStart) * cellSize.width, height: cellSize.height))
       }
-      if bg.r != colors.background.r || bg.g != colors.background.g || bg.b != colors.background.b {
-        context.setFillColor(Self.color(bg).cgColor)
-        context.fill(cell)
+    }
+
+    while ghostty_render_state_row_cells_next(cells) {
+      let isCursor = cursor.visible && cursor.viewport_has_value
+        && column == Int(cursor.viewport_x) && row == Int(cursor.viewport_y)
+      let style = cellStyle(
+        cells, colors: colors, blockCursor: isCursor && cursor.visual_style == GHOSTTY_CURSOR_STYLE_BLOCK
+          ? cursorColor : nil)
+      let flags = style.flags
+      let x = CGFloat(column) * cellSize.width
+      if isCursor { cursorRect = CGRect(x: x, y: top, width: cellSize.width, height: cellSize.height) }
+      let bgKey = Self.key(style.background, faint: false)
+      if bgKey != fillColor {
+        flushFill(to: column)
+        fillStart = column
+        fillColor = bgKey
       }
       column += 1
-      guard !flags.contains(.invisible) else { continue }
-      let text = readGrapheme(cells)
-      guard !text.isEmpty else { continue }
-      if cellWidth(cells) == GHOSTTY_CELL_WIDE_WIDE { cell.size.width *= 2 }
-      glyphs.append(Glyph(text: text, rect: cell, attributes: glyphAttributes(flags, foreground: fg)))
+      let fontIndex = (flags.contains(.bold) ? 1 : 0) | (flags.contains(.italic) ? 2 : 0)
+      guard !flags.contains(.invisible), let glyph = primaryGlyph(cells, font: fontIndex) else { continue }
+      guard glyph != 0 else {
+        fallbackGlyphs.append(fallbackGlyph(cells, style: style, font: fontIndex, origin: CGPoint(x: x, y: top)))
+        continue
+      }
+      let colorKey = Self.key(style.foreground, faint: flags.contains(.faint))
+      if fontIndex != runFont || colorKey != runColor {
+        flushRun()
+        runFont = fontIndex
+        runColor = colorKey
+      }
+      runGlyphs.append(glyph)
+      // Positions are in text space, which the flipped text matrix also flips.
+      runPositions.append(CGPoint(x: x, y: -baseline))
+      drawDecorations(flags, font: fontIndex, color: colorKey, at: CGPoint(x: x, y: baseline), in: context)
     }
-    for glyph in glyphs {
+    flushFill(to: column)
+    flushRun()
+    for glyph in fallbackGlyphs where !glyph.text.isEmpty {
       context.saveGState()
       context.clip(to: glyph.rect)
       (glyph.text as NSString).draw(at: glyph.rect.origin, withAttributes: glyph.attributes)
@@ -316,21 +393,89 @@ final class VTTerminalViewport: UIView {
     drawCursor(cursor.visual_style, rect: cursorRect, color: cursorColor, in: context)
   }
 
-  private func glyphAttributes(
-    _ flags: StyleFlags, foreground: GhosttyColorRgb
-  ) -> [NSAttributedString.Key: Any] {
-    var traits: UIFontDescriptor.SymbolicTraits = []
-    if flags.contains(.bold) { traits.insert(.traitBold) }
-    if flags.contains(.italic) { traits.insert(.traitItalic) }
-    let styledFont: UIFont
-    if !traits.isEmpty, let descriptor = font.fontDescriptor.withSymbolicTraits(traits) {
-      styledFont = UIFont(descriptor: descriptor, size: font.pointSize)
-    } else {
-      styledFont = font
+  private struct CellStyle {
+    var flags: StyleFlags
+    var foreground: GhosttyColorRgb
+    var background: GhosttyColorRgb
+  }
+
+  private func cellStyle(
+    _ cells: GhosttyRenderStateRowCells, colors: GhosttyRenderStateColors, blockCursor: GhosttyColorRgb?
+  ) -> CellStyle {
+    var fg = colors.foreground
+    var bg = colors.background
+    var style = GhosttyStyle()
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg)
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg)
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style)
+    let flags = StyleFlags(rawValue: style.flags)
+    if flags.contains(.inverse) { swap(&fg, &bg) }
+    if let blockCursor { return CellStyle(flags: flags, foreground: bg, background: blockCursor) }
+    return CellStyle(flags: flags, foreground: fg, background: bg)
+  }
+
+  /// nil for a cell without text, 0 when the primary font cannot draw it in one narrow cell.
+  private func primaryGlyph(_ cells: GhosttyRenderStateRowCells, font index: Int) -> CGGlyph? {
+    var length: UInt32 = 0
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &length)
+    guard length > 0 else { return nil }
+    guard length == 1 else { return 0 }
+    var raw = GhosttyCell()
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw)
+    var width = GHOSTTY_CELL_WIDE_NARROW
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &width)
+    guard width == GHOSTTY_CELL_WIDE_NARROW else { return 0 }
+    var codepoint: UInt32 = 0
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &codepoint)
+    return glyph(codepoint, font: index)
+  }
+
+  private func fallbackGlyph(
+    _ cells: GhosttyRenderStateRowCells, style: CellStyle, font index: Int, origin: CGPoint
+  ) -> Glyph {
+    var rect = CGRect(origin: origin, size: cellSize)
+    if cellWidth(cells) == GHOSTTY_CELL_WIDE_WIDE { rect.size.width *= 2 }
+    return Glyph(
+      text: readGrapheme(cells), rect: rect,
+      attributes: glyphAttributes(style.flags, fontIndex: index, foreground: style.foreground))
+  }
+
+  private func drawDecorations(
+    _ flags: StyleFlags, font index: Int, color: UInt32, at origin: CGPoint, in context: CGContext
+  ) {
+    let (x, baseline) = (origin.x, origin.y)
+    let underline = !flags.isDisjoint(with: .underline)
+    guard underline || flags.contains(.strikethrough) else { return }
+    let font = styledFonts[index] as CTFont
+    let thickness = max(CTFontGetUnderlineThickness(font), 1 / max(gridScale, 1))
+    context.setFillColor(cachedColor(color))
+    if underline {
+      context.fill(CGRect(
+        x: x, y: baseline - CTFontGetUnderlinePosition(font), width: cellSize.width, height: thickness))
     }
-    let alpha: CGFloat = flags.contains(.faint) ? 0.6 : 1
+    if flags.contains(.strikethrough) {
+      context.fill(CGRect(
+        x: x, y: baseline - CTFontGetXHeight(font) / 2, width: cellSize.width, height: thickness))
+    }
+  }
+
+  private func glyph(_ codepoint: UInt32, font index: Int) -> CGGlyph {
+    if let cached = glyphCache[index][codepoint] { return cached }
+    guard codepoint != 0x20, let scalar = Unicode.Scalar(codepoint) else { return 0 }
+    var glyphs: [CGGlyph] = [0, 0]
+    var units = Array(String(Character(scalar)).utf16)
+    let found = CTFontGetGlyphsForCharacters(styledFonts[index] as CTFont, &units, &glyphs, units.count)
+    let glyph = found && units.count == 1 ? glyphs[0] : 0
+    glyphCache[index][codepoint] = glyph
+    return glyph
+  }
+
+  private func glyphAttributes(
+    _ flags: StyleFlags, fontIndex: Int, foreground: GhosttyColorRgb
+  ) -> [NSAttributedString.Key: Any] {
     var attributes: [NSAttributedString.Key: Any] = [
-      .font: styledFont, .foregroundColor: Self.color(foreground).withAlphaComponent(alpha),
+      .font: styledFonts[fontIndex],
+      .foregroundColor: UIColor(cgColor: cachedColor(Self.key(foreground, faint: flags.contains(.faint)))),
     ]
     if !flags.isDisjoint(with: .underline) {
       attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
@@ -339,6 +484,25 @@ final class VTTerminalViewport: UIView {
       attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
     }
     return attributes
+  }
+
+  private static func key(_ rgb: GhosttyColorRgb, faint: Bool) -> UInt32 {
+    UInt32(rgb.r) << 16 | UInt32(rgb.g) << 8 | UInt32(rgb.b) | (faint ? 1 << 24 : 0)
+  }
+
+  private func cachedColor(_ key: UInt32) -> CGColor {
+    if let color = colorCache[key] { return color }
+    let color = UIColor(
+      red: CGFloat((key >> 16) & 0xFF) / 255, green: CGFloat((key >> 8) & 0xFF) / 255,
+      blue: CGFloat(key & 0xFF) / 255, alpha: key >> 24 != 0 ? 0.6 : 1
+    ).cgColor
+    if colorCache.count > 512 { colorCache.removeAll() }
+    colorCache[key] = color
+    return color
+  }
+
+  private func cgColor(_ rgb: GhosttyColorRgb) -> CGColor {
+    cachedColor(Self.key(rgb, faint: false))
   }
 
   private func drawCursor(
