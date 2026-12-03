@@ -14,7 +14,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -36,6 +38,17 @@ const { logInfo, logWarning } = makeComponentLogger("desktop-live-build");
 const BUILD_TIMEOUT = Duration.minutes(15);
 const COPY_TIMEOUT = Duration.minutes(2);
 const GIT_TIMEOUT = Duration.seconds(15);
+// A fetch waits on the network, and a fast-forward rewrites the working tree.
+const SYNC_TIMEOUT = Duration.minutes(2);
+const INSTALL_TIMEOUT = Duration.minutes(15);
+// The app looks for new commits by itself, so the upgrade button can say how many there are.
+const CHECK_START_DELAY = Duration.seconds(30);
+const CHECK_INTERVAL = Duration.minutes(30);
+// A fetch runs with no terminal; a remote that wants a password fails instead of waiting for one.
+const GIT_NO_PROMPT = { GIT_TERMINAL_PROMPT: "0" };
+const LOCKFILE = "pnpm-lock.yaml";
+// In the checkout's node_modules: the hash of the lockfile they were last installed from.
+const INSTALLED_LOCKFILE_MARKER = ".t3code-live-build-lockfile";
 // The backend manager gives a start 3 minutes before it reports failure; this outlasts that.
 const BACKEND_READY_TIMEOUT = Duration.minutes(4);
 const OUTPUT_TAIL_CHARS = 4_000;
@@ -65,7 +78,36 @@ interface Phase {
   readonly pending: Option.Option<DesktopLiveBuild.LiveBuildRecord>;
   readonly shellOutdated: boolean;
   readonly message: Option.Option<string>;
+  readonly upstream: Option.Option<string>;
+  readonly behind: Option.Option<number>;
+  readonly pullSkipped: Option.Option<string>;
 }
+
+/** Why new commits of the upstream branch stay out of the checkout. */
+type PullSkip = "fetch-failed" | "diverged" | "dirty" | "not-fast-forward";
+
+interface Upstream {
+  /** `remote/branch`, the way git shortens it. */
+  readonly name: string;
+  readonly remote: string;
+  /** The branch's full ref on the remote. */
+  readonly remoteRef: string;
+}
+
+const pullSkippedMessage = (skip: PullSkip, upstream: string) => {
+  switch (skip) {
+    case "fetch-failed":
+      return m(msg("The latest commits of {upstream} could not be fetched."), { upstream });
+    case "diverged":
+      return m(msg("The checkout has commits that {upstream} lacks, so it is not pulled."), {
+        upstream,
+      });
+    case "dirty":
+      return m(msg("The checkout has uncommitted changes, so new commits are not pulled."));
+    case "not-fast-forward":
+      return m(msg("The checkout could not fast-forward to {upstream}."), { upstream });
+  }
+};
 
 const outputTail = (output: string) =>
   output
@@ -86,8 +128,13 @@ export class DesktopLiveBuildUpgrade extends Context.Service<
   DesktopLiveBuildUpgrade,
   {
     readonly getState: Effect.Effect<DesktopLiveBuildState>;
-    /** Builds the source checkout and applies it; a server change waits for `restart`. */
+    /**
+     * Pulls the branch the source checkout follows, installs changed dependencies, builds and
+     * applies the result; a server change waits for `restart`.
+     */
     readonly upgrade: Effect.Effect<DesktopLiveBuildResult>;
+    /** Fetches the branch the source checkout follows and counts its new commits. Changes no file. */
+    readonly checkForUpdates: Effect.Effect<DesktopLiveBuildState>;
     /** Restarts the backend onto the pending build. */
     readonly restart: Effect.Effect<DesktopLiveBuildResult>;
     /** Returns to the copy bundled in the app. */
@@ -112,8 +159,13 @@ export const make = Effect.gen(function* () {
     pending: Option.none(),
     shellOutdated: false,
     message: Option.none(),
+    upstream: Option.none(),
+    behind: Option.none(),
+    pullSkipped: Option.none(),
   });
   const busyRef = yield* Ref.make(false);
+  // Two fetches of one branch at once fight over its ref lock.
+  const fetchPermit = yield* Semaphore.make(1);
 
   const getState = Effect.gen(function* () {
     const phase = yield* Ref.get(phaseRef);
@@ -140,6 +192,9 @@ export const make = Effect.gen(function* () {
           ),
         ),
       ),
+      upstream: Option.getOrNull(phase.upstream),
+      behind: Option.getOrNull(phase.behind),
+      pullSkipped: Option.getOrNull(phase.pullSkipped),
     } satisfies DesktopLiveBuildState;
   });
 
@@ -188,12 +243,17 @@ export const make = Effect.gen(function* () {
       }),
     ).pipe(Effect.timeoutOption(input.timeout));
 
-  const git = (sourceRoot: string, args: ReadonlyArray<string>) =>
+  const git = (
+    sourceRoot: string,
+    args: ReadonlyArray<string>,
+    options: { readonly timeout?: Duration.Duration; readonly env?: Record<string, string> } = {},
+  ) =>
     run({
       command: "git",
       args: ["-C", sourceRoot, ...args],
       cwd: sourceRoot,
-      timeout: GIT_TIMEOUT,
+      timeout: options.timeout ?? GIT_TIMEOUT,
+      ...(options.env === undefined ? {} : { env: options.env }),
     }).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
@@ -219,6 +279,138 @@ export const make = Effect.gen(function* () {
       sourceDirty: status?.exitCode === 0 && status.output.trim() !== "",
       shellOutdated: shellDiff?.exitCode === 1,
     };
+  });
+
+  /** None for a detached HEAD, and for a branch that follows nothing on a remote. */
+  const upstreamOf = Effect.fn("desktop.liveBuildUpgrade.upstreamOf")(function* (
+    sourceRoot: string,
+  ) {
+    const branch = yield* git(sourceRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    if (branch?.exitCode !== 0) return Option.none<Upstream>();
+    const tracking = yield* git(sourceRoot, [
+      "for-each-ref",
+      "--format=%(upstream:remotename)%09%(upstream:remoteref)%09%(upstream:short)",
+      `refs/heads/${branch.output.trim()}`,
+    ]);
+    const [remote = "", remoteRef = "", name = ""] =
+      tracking?.exitCode === 0 ? tracking.output.trim().split("\t") : [];
+    // A branch that follows another local branch names "." as its remote.
+    return remote === "" || remote === "." || remoteRef === "" || name === ""
+      ? Option.none<Upstream>()
+      : Option.some<Upstream>({ name, remote, remoteRef });
+  });
+
+  /**
+   * Fetches the branch the checkout follows and counts the commits the checkout lacks. With
+   * `pull`, a clean checkout that is only behind fast-forwards to it; nothing else is ever
+   * rewritten, so work in the checkout is safe.
+   */
+  const followUpstream = Effect.fn("desktop.liveBuildUpgrade.followUpstream")(function* (
+    sourceRoot: string,
+    options: { readonly pull: boolean },
+  ) {
+    const upstream = yield* upstreamOf(sourceRoot);
+    if (Option.isNone(upstream)) {
+      return {
+        upstream: Option.none<string>(),
+        fetched: false,
+        behind: Option.none<number>(),
+        skipped: Option.none<PullSkip>(),
+      };
+    }
+    const { name, remote, remoteRef } = upstream.value;
+    const fetched = yield* git(sourceRoot, ["fetch", "--quiet", remote, remoteRef], {
+      timeout: SYNC_TIMEOUT,
+      env: GIT_NO_PROMPT,
+    }).pipe(
+      fetchPermit.withPermits(1),
+      Effect.map((fetch) => fetch?.exitCode === 0),
+    );
+    const counted = yield* git(sourceRoot, [
+      "rev-list",
+      "--left-right",
+      "--count",
+      "HEAD...@{upstream}",
+    ]);
+    const counts = counted?.exitCode === 0 ? /^(\d+)\s+(\d+)$/.exec(counted.output.trim()) : null;
+    const ahead = counts === null ? 0 : Number(counts[1]);
+    const behind = counts === null ? Option.none<number>() : Option.some(Number(counts[2]));
+    const at = (left: Option.Option<number>, skipped?: PullSkip) => ({
+      upstream: Option.some(name),
+      fetched,
+      behind: left,
+      skipped: Option.fromUndefinedOr(skipped),
+    });
+    // What an earlier fetch left behind still tells how far the checkout was then.
+    if (!fetched) return at(behind, "fetch-failed");
+    if (!Option.exists(behind, (count) => count > 0)) return at(behind);
+    if (ahead > 0) return at(behind, "diverged");
+    // Untracked files do not stop a fast-forward; git refuses by itself to overwrite one.
+    const status = yield* git(sourceRoot, ["status", "--porcelain", "--untracked-files=no"]);
+    if (status?.exitCode !== 0 || status.output.trim() !== "") return at(behind, "dirty");
+    if (!options.pull) return at(behind);
+    const merged = yield* git(sourceRoot, ["merge", "--ff-only", "--quiet", "@{upstream}"], {
+      timeout: SYNC_TIMEOUT,
+    });
+    if (merged?.exitCode !== 0) return at(behind, "not-fast-forward");
+    yield* logInfo("live build pulled the source checkout", {
+      upstream: name,
+      commits: Option.getOrElse(behind, () => 0),
+    });
+    return at(Option.some(0));
+  });
+
+  const followingPhase = (following: {
+    readonly upstream: Option.Option<string>;
+    readonly behind: Option.Option<number>;
+    readonly skipped: Option.Option<PullSkip>;
+  }) => ({
+    upstream: following.upstream,
+    behind: following.behind,
+    pullSkipped: Option.flatMap(following.skipped, (skip) =>
+      Option.map(following.upstream, (upstream) => pullSkippedMessage(skip, upstream)),
+    ),
+  });
+
+  const lockfileHash = (sourceRoot: string) =>
+    fileSystem
+      .readFile(path.join(sourceRoot, LOCKFILE))
+      .pipe(Effect.map(DesktopLiveBuild.hashBytes), Effect.option);
+
+  const installDependencies = Effect.fn("desktop.liveBuildUpgrade.installDependencies")(function* (
+    sourceRoot: string,
+  ) {
+    const installed = yield* run({
+      command: path.join(sourceRoot, "node_modules", ".bin", "vp"),
+      // Frozen: an install that rewrote the lockfile would leave the checkout changed, and a
+      // changed checkout is no longer pulled.
+      args: ["install", "--frozen-lockfile"],
+      cwd: sourceRoot,
+      env: { NO_COLOR: "1", FORCE_COLOR: "0" },
+      timeout: INSTALL_TIMEOUT,
+    }).pipe(
+      Effect.mapError(
+        (error) =>
+          new DesktopLiveBuildError({
+            message: [m(msg("Installing dependencies could not start.")), error.message].join("\n"),
+          }),
+      ),
+    );
+    if (Option.isNone(installed)) {
+      return yield* new DesktopLiveBuildError({
+        message: m(msg("Installing dependencies did not finish in time.")),
+      });
+    }
+    if (installed.value.exitCode !== 0) {
+      return yield* new DesktopLiveBuildError({
+        message: [
+          m(msg("Installing dependencies failed (exit code {code})."), {
+            code: String(installed.value.exitCode),
+          }),
+          outputTail(installed.value.output),
+        ].join("\n"),
+      });
+    }
   });
 
   const stage = Effect.fn("desktop.liveBuildUpgrade.stage")(function* (
@@ -303,16 +495,6 @@ export const make = Effect.gen(function* () {
   const buildAndStage = Effect.fn("desktop.liveBuildUpgrade.buildAndStage")(function* (
     sourceRoot: string,
   ) {
-    const hasSource = yield* fileSystem
-      .exists(path.join(sourceRoot, "package.json"))
-      .pipe(Effect.orElseSucceed(() => false));
-    if (!hasSource) {
-      return yield* new DesktopLiveBuildError({
-        message: m(msg("The source checkout at {path} was not found."), { path: sourceRoot }),
-      });
-    }
-    // An app opened from the Finder has no Node on its PATH until the login shell's is installed.
-    yield* shellEnvironment.installIntoProcess;
     const built = yield* run({
       command: path.join(sourceRoot, "node_modules", ".bin", "vp"),
       args: ["run", "--filter", "t3", "build"],
@@ -433,7 +615,44 @@ export const make = Effect.gen(function* () {
   const upgrade = guarded(
     Effect.gen(function* () {
       const sourceRoot = Option.getOrThrow(liveBuild.sourceRoot);
-      yield* setPhase({ status: "building", message: Option.none() });
+      const hasSource = yield* fileSystem
+        .exists(path.join(sourceRoot, "package.json"))
+        .pipe(Effect.orElseSucceed(() => false));
+      if (!hasSource) {
+        return yield* new DesktopLiveBuildError({
+          message: m(msg("The source checkout at {path} was not found."), { path: sourceRoot }),
+        });
+      }
+      yield* setPhase({ status: "pulling", message: Option.none() });
+      // An app opened from the Finder has no Node on its PATH until the login shell's is installed.
+      yield* shellEnvironment.installIntoProcess;
+
+      // The first upgrade takes the packages as installed from the lockfile it finds. It records
+      // that before it pulls, so an install that fails is tried again by the next upgrade.
+      const marker = path.join(sourceRoot, "node_modules", INSTALLED_LOCKFILE_MARKER);
+      const recorded = yield* fileSystem.readFileString(marker).pipe(
+        Effect.map((hash) => hash.trim()),
+        Effect.option,
+      );
+      const lockfileBefore = yield* lockfileHash(sourceRoot);
+      if (Option.isNone(recorded) && Option.isSome(lockfileBefore)) {
+        yield* fileSystem.writeFileString(marker, lockfileBefore.value).pipe(Effect.ignore);
+      }
+      const installedFrom = Option.orElse(recorded, () => lockfileBefore);
+
+      const following = followingPhase(yield* followUpstream(sourceRoot, { pull: true }));
+      const lockfile = yield* lockfileHash(sourceRoot);
+      const dependenciesChanged =
+        Option.isSome(lockfile) &&
+        Option.isSome(installedFrom) &&
+        lockfile.value !== installedFrom.value;
+      if (dependenciesChanged) {
+        yield* setPhase({ status: "installing", ...following });
+        yield* installDependencies(sourceRoot);
+        yield* fileSystem.writeFileString(marker, lockfile.value).pipe(Effect.ignore);
+        yield* logInfo("live build installed the checkout's dependencies");
+      }
+      yield* setPhase({ status: "building", ...following });
       const { build, shellOutdated } = yield* buildAndStage(sourceRoot);
       const running = yield* runningHashes;
       if (build.serverHash !== running.serverHash) {
@@ -496,10 +715,47 @@ export const make = Effect.gen(function* () {
     }),
   );
 
-  return DesktopLiveBuildUpgrade.of({ getState, upgrade, restart, useBundled });
+  // Skipped while an operation runs: an upgrade fetches by itself and reports what it finds.
+  const checkForUpdates = Effect.gen(function* () {
+    if (Option.isNone(liveBuild.sourceRoot) || (yield* Ref.get(busyRef))) return yield* getState;
+    yield* shellEnvironment.installIntoProcess;
+    const following = yield* followUpstream(liveBuild.sourceRoot.value, { pull: false });
+    // A fetch that failed, as it does offline, keeps the last count and says nothing.
+    if (Option.isSome(following.upstream) && !following.fetched) return yield* getState;
+    if (yield* Ref.get(busyRef)) return yield* getState;
+    const before = yield* getState;
+    const next = followingPhase(following);
+    const unchanged =
+      before.upstream === Option.getOrNull(next.upstream) &&
+      before.behind === Option.getOrNull(next.behind) &&
+      before.pullSkipped === Option.getOrNull(next.pullSkipped);
+    if (!unchanged) yield* setPhase(next);
+    return yield* getState;
+  }).pipe(
+    Effect.catchCause((cause) =>
+      logWarning("could not look for new commits", { cause: Cause.pretty(cause) }).pipe(
+        Effect.andThen(getState),
+      ),
+    ),
+    Effect.withSpan("desktop.liveBuildUpgrade.checkForUpdates"),
+  );
+
+  return DesktopLiveBuildUpgrade.of({ getState, upgrade, checkForUpdates, restart, useBundled });
 });
 
-export const layer = Layer.effect(DesktopLiveBuildUpgrade, make);
+export const layer = Layer.effect(
+  DesktopLiveBuildUpgrade,
+  Effect.gen(function* () {
+    const upgrade = yield* make;
+    if ((yield* upgrade.getState).available) {
+      yield* Effect.sleep(CHECK_START_DELAY).pipe(
+        Effect.andThen(Effect.repeat(upgrade.checkForUpdates, Schedule.spaced(CHECK_INTERVAL))),
+        Effect.forkScoped,
+      );
+    }
+    return upgrade;
+  }),
+);
 
 const unavailableState: DesktopLiveBuildState = {
   available: false,
@@ -509,6 +765,9 @@ const unavailableState: DesktopLiveBuildState = {
   pending: null,
   shellOutdated: false,
   message: null,
+  upstream: null,
+  behind: null,
+  pullSkipped: null,
 };
 
 /** An app with no source checkout, where every request answers "unavailable". */
@@ -522,6 +781,7 @@ export const layerTest = (overrides: Partial<DesktopLiveBuildUpgrade["Service"]>
     DesktopLiveBuildUpgrade.of({
       getState: Effect.succeed(unavailableState),
       upgrade: unavailable,
+      checkForUpdates: Effect.succeed(unavailableState),
       restart: unavailable,
       useBundled: unavailable,
       ...overrides,

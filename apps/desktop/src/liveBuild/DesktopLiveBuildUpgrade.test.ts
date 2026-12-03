@@ -83,6 +83,21 @@ interface Harness {
     exitCode: number;
     output: string;
     shellChanged: boolean;
+    /** The remote branch the checkout follows, and what a pull of it would bring. */
+    readonly remote: {
+      /** False for a branch that follows nothing. */
+      tracked: boolean;
+      reachable: boolean;
+      behind: number;
+      ahead: number;
+      /** The checkout has uncommitted changes to tracked files. */
+      dirty: boolean;
+      /** The lockfile the new commits carry; none when they leave it alone. */
+      lockfile: Option.Option<string>;
+    };
+    installExitCode: number;
+    /** Every command that fetches, changes the checkout or builds it, in order. */
+    readonly commands: Array<string>;
     /** Set to keep the next build running until it is released. */
     hold: Option.Option<{
       readonly started: Deferred.Deferred<void>;
@@ -130,6 +145,16 @@ const withUpgrade = <A, E>(
       exitCode: 0,
       output: "",
       shellChanged: false,
+      remote: {
+        tracked: false,
+        reachable: true,
+        behind: 0,
+        ahead: 0,
+        dirty: false,
+        lockfile: Option.none(),
+      },
+      installExitCode: 0,
+      commands: [],
       hold: Option.none(),
     };
     const backend: Harness["backend"] = { starts: [], stops: 0, startsUp: true };
@@ -140,12 +165,56 @@ const withUpgrade = <A, E>(
         if (args.includes("rev-parse")) {
           return Effect.succeed({ exitCode: 0, output: "abc123def456\n" });
         }
-        if (args.includes("status")) return Effect.succeed({ exitCode: 0, output: "" });
+        if (args.includes("status")) {
+          return Effect.succeed({ exitCode: 0, output: checkout.remote.dirty ? " M file\n" : "" });
+        }
         if (args.includes("diff")) {
           return Effect.succeed({ exitCode: checkout.shellChanged ? 1 : 0, output: "" });
         }
+        if (args.includes("symbolic-ref")) return Effect.succeed({ exitCode: 0, output: "main\n" });
+        if (args.includes("for-each-ref")) {
+          return Effect.succeed({
+            exitCode: 0,
+            output: checkout.remote.tracked ? "origin\trefs/heads/main\torigin/main\n" : "\t\t\n",
+          });
+        }
+        if (args.includes("fetch")) {
+          checkout.commands.push(`git fetch ${args.slice(-2).join(" ")}`);
+          return Effect.succeed({ exitCode: checkout.remote.reachable ? 0 : 128, output: "" });
+        }
+        if (args.includes("rev-list")) {
+          return Effect.succeed({
+            exitCode: 0,
+            output: `${checkout.remote.ahead}\t${checkout.remote.behind}\n`,
+          });
+        }
+        if (args.includes("merge")) {
+          checkout.commands.push("git merge");
+          return Effect.gen(function* () {
+            if (Option.isSome(checkout.remote.lockfile)) {
+              yield* fileSystem.writeFileString(
+                path.join(sourceRoot, "pnpm-lock.yaml"),
+                checkout.remote.lockfile.value,
+              );
+            }
+            checkout.remote.behind = 0;
+            checkout.remote.lockfile = Option.none();
+            return { exitCode: 0, output: "" };
+          }).pipe(Effect.orDie);
+        }
+      }
+      if (
+        command === path.join(sourceRoot, "node_modules", ".bin", "vp") &&
+        args[0] === "install"
+      ) {
+        checkout.commands.push(`vp ${args.join(" ")}`);
+        return Effect.succeed({
+          exitCode: checkout.installExitCode,
+          output: checkout.installExitCode === 0 ? "" : "ERR_PNPM_OUTDATED_LOCKFILE\n",
+        });
       }
       if (command === path.join(sourceRoot, "node_modules", ".bin", "vp")) {
+        checkout.commands.push("vp build");
         return Effect.gen(function* () {
           if (Option.isSome(checkout.hold)) {
             yield* Deferred.succeed(checkout.hold.value.started, undefined);
@@ -295,7 +364,11 @@ describe("DesktopLiveBuildUpgrade", () => {
         assert.strictEqual(result.state.status, "idle");
         assert.strictEqual(result.state.active?.sourceCommit, "abc123def456");
         assert.isFalse(result.state.shellOutdated);
-        assert.deepStrictEqual(window.statuses, ["building", "idle"]);
+        assert.deepStrictEqual(window.statuses, ["pulling", "building", "idle"]);
+        // A branch that follows nothing is built as it is.
+        assert.deepStrictEqual(checkout.commands, ["vp build"]);
+        assert.isNull(result.state.upstream);
+        assert.isNull(result.state.behind);
         assert.strictEqual(window.reloads, 1);
         assert.strictEqual(backend.stops, 0);
         // The window loads the staged client; the staged server finds the checkout's packages.
@@ -365,6 +438,7 @@ describe("DesktopLiveBuildUpgrade", () => {
         ]);
         assert.strictEqual(window.reloads, 1);
         assert.deepStrictEqual(window.statuses, [
+          "pulling",
           "building",
           "restart-required",
           "restarting",
@@ -474,9 +548,178 @@ describe("DesktopLiveBuildUpgrade", () => {
 
         assert.strictEqual((yield* upgrade.upgrade).outcome, "busy");
         assert.strictEqual((yield* upgrade.getState).status, "building");
+        // Looking for new commits stays out of a running upgrade's way.
+        checkout.remote.tracked = true;
+        yield* upgrade.checkForUpdates;
+        assert.deepStrictEqual(checkout.commands, ["vp build"]);
 
         yield* Deferred.succeed(hold.release, undefined);
         assert.strictEqual((yield* Fiber.join(first)).outcome, "applied");
+      }),
+    ),
+  );
+
+  it.effect("pulls new commits and installs changed dependencies before it builds", () =>
+    withUpgrade(({ upgrade, checkout, window }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sourceRoot = (yield* upgrade.getState).sourceRoot!;
+        yield* writeFile(path.join(sourceRoot, "pnpm-lock.yaml"), "lock-1");
+        yield* fileSystem.makeDirectory(path.join(sourceRoot, "node_modules"));
+        checkout.remote.tracked = true;
+        checkout.remote.behind = 3;
+        checkout.remote.lockfile = Option.some("lock-2");
+        checkout.dist = { server: "server-1", client: "client-2" };
+
+        const result = yield* upgrade.upgrade;
+
+        assert.strictEqual(result.outcome, "applied");
+        assert.deepStrictEqual(checkout.commands, [
+          "git fetch origin refs/heads/main",
+          "git merge",
+          "vp install --frozen-lockfile",
+          "vp build",
+        ]);
+        assert.deepStrictEqual(window.statuses, ["pulling", "installing", "building", "idle"]);
+        assert.strictEqual(result.state.upstream, "origin/main");
+        assert.strictEqual(result.state.behind, 0);
+        assert.isNull(result.state.pullSkipped);
+
+        // Nothing new: no pull, and the packages already match the lockfile.
+        checkout.commands.length = 0;
+        yield* TestClock.adjust(Duration.seconds(1));
+        assert.strictEqual((yield* upgrade.upgrade).outcome, "unchanged");
+        assert.deepStrictEqual(checkout.commands, ["git fetch origin refs/heads/main", "vp build"]);
+
+        // New commits that leave the lockfile alone are pulled without an install.
+        checkout.commands.length = 0;
+        checkout.remote.behind = 1;
+        yield* TestClock.adjust(Duration.seconds(1));
+        yield* upgrade.upgrade;
+        assert.deepStrictEqual(checkout.commands, [
+          "git fetch origin refs/heads/main",
+          "git merge",
+          "vp build",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("builds the checkout as it is when new commits cannot be pulled safely", () =>
+    withUpgrade(({ upgrade, checkout }) =>
+      Effect.gen(function* () {
+        checkout.remote.tracked = true;
+        checkout.remote.behind = 2;
+        checkout.dist = { server: "server-1", client: "client-2" };
+
+        checkout.remote.dirty = true;
+        const dirty = yield* upgrade.upgrade;
+        assert.strictEqual(dirty.outcome, "applied");
+        assert.strictEqual(dirty.state.behind, 2);
+        assert.strictEqual(
+          dirty.state.pullSkipped,
+          "The checkout has uncommitted changes, so new commits are not pulled.",
+        );
+
+        checkout.remote.dirty = false;
+        checkout.remote.ahead = 1;
+        yield* TestClock.adjust(Duration.seconds(1));
+        const diverged = yield* upgrade.upgrade;
+        assert.strictEqual(diverged.state.behind, 2);
+        assert.strictEqual(
+          diverged.state.pullSkipped,
+          "The checkout has commits that origin/main lacks, so it is not pulled.",
+        );
+
+        checkout.remote.ahead = 0;
+        checkout.remote.reachable = false;
+        yield* TestClock.adjust(Duration.seconds(1));
+        const offline = yield* upgrade.upgrade;
+        assert.strictEqual(offline.outcome, "unchanged");
+        assert.strictEqual(
+          offline.state.pullSkipped,
+          "The latest commits of origin/main could not be fetched.",
+        );
+        assert.isFalse(checkout.commands.includes("git merge"));
+
+        checkout.remote.reachable = true;
+        yield* TestClock.adjust(Duration.seconds(1));
+        const pulled = yield* upgrade.upgrade;
+        assert.isTrue(checkout.commands.includes("git merge"));
+        assert.strictEqual(pulled.state.behind, 0);
+        assert.isNull(pulled.state.pullSkipped);
+      }),
+    ),
+  );
+
+  it.effect("tries a failed install again on the next upgrade", () =>
+    withUpgrade(({ upgrade, checkout, window }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const sourceRoot = (yield* upgrade.getState).sourceRoot!;
+        yield* writeFile(path.join(sourceRoot, "pnpm-lock.yaml"), "lock-1");
+        yield* fileSystem.makeDirectory(path.join(sourceRoot, "node_modules"));
+        checkout.remote.tracked = true;
+        checkout.remote.behind = 1;
+        checkout.remote.lockfile = Option.some("lock-2");
+        checkout.installExitCode = 1;
+
+        const failed = yield* upgrade.upgrade;
+
+        assert.strictEqual(failed.outcome, "failed");
+        assert.strictEqual(failed.state.status, "idle");
+        assert.deepStrictEqual(failed.state.message?.split("\n"), [
+          "Installing dependencies failed (exit code 1).",
+          "ERR_PNPM_OUTDATED_LOCKFILE",
+        ]);
+        assert.isFalse(checkout.commands.includes("vp build"));
+        assert.strictEqual(window.reloads, 0);
+
+        // The commits are in the checkout now, so only the lockfile says an install is owed.
+        checkout.commands.length = 0;
+        checkout.installExitCode = 0;
+        checkout.dist = { server: "server-1", client: "client-2" };
+        assert.strictEqual((yield* upgrade.upgrade).outcome, "applied");
+        assert.deepStrictEqual(checkout.commands, [
+          "git fetch origin refs/heads/main",
+          "vp install --frozen-lockfile",
+          "vp build",
+        ]);
+      }),
+    ),
+  );
+
+  it.effect("counts new commits without changing the checkout", () =>
+    withUpgrade(({ upgrade, checkout, window }) =>
+      Effect.gen(function* () {
+        checkout.remote.tracked = true;
+        checkout.remote.behind = 4;
+
+        const found = yield* upgrade.checkForUpdates;
+
+        assert.strictEqual(found.upstream, "origin/main");
+        assert.strictEqual(found.behind, 4);
+        assert.isNull(found.pullSkipped);
+        assert.deepStrictEqual(checkout.commands, ["git fetch origin refs/heads/main"]);
+        assert.deepStrictEqual(window.statuses, ["idle"]);
+
+        // The same answer is not sent to the window again, and an unreachable remote keeps it.
+        yield* upgrade.checkForUpdates;
+        checkout.remote.reachable = false;
+        checkout.remote.behind = 0;
+        assert.strictEqual((yield* upgrade.checkForUpdates).behind, 4);
+        assert.deepStrictEqual(window.statuses, ["idle"]);
+
+        // The button says why the commits it counts will not be pulled.
+        checkout.remote.reachable = true;
+        checkout.remote.behind = 5;
+        checkout.remote.dirty = true;
+        const blocked = yield* upgrade.checkForUpdates;
+        assert.strictEqual(blocked.behind, 5);
+        assert.isNotNull(blocked.pullSkipped);
+        assert.isFalse(checkout.commands.includes("git merge"));
       }),
     ),
   );
@@ -489,6 +732,7 @@ describe("DesktopLiveBuildUpgrade", () => {
           assert.strictEqual((yield* upgrade.upgrade).outcome, "unavailable");
           assert.strictEqual((yield* upgrade.restart).outcome, "unavailable");
           assert.strictEqual((yield* upgrade.useBundled).outcome, "unavailable");
+          assert.isFalse((yield* upgrade.checkForUpdates).available);
         }),
       { sourceRecorded: false },
     ),

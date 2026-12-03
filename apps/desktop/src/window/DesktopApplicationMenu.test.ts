@@ -444,6 +444,9 @@ describe("DesktopApplicationMenu", () => {
         pending: null,
         shellOutdated: false,
         message: null,
+        upstream: null,
+        behind: null,
+        pullSkipped: null,
       };
       const requests: string[] = [];
       const shownMessageBox = yield* Deferred.make<Electron.MessageBoxOptions>();

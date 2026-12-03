@@ -89,6 +89,10 @@ export class DesktopLiveBuild extends Context.Service<
 const byName = (left: { readonly name: string }, right: { readonly name: string }) =>
   left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 
+/** The content hash of one file's bytes. */
+export const hashBytes = (data: Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(data).digest("hex").slice(0, HASH_LENGTH);
+
 /** Hashes the server half of a server dist: everything but `client/` and source maps. */
 export const hashServerDist = Effect.fn("desktop.liveBuild.hashServerDist")(function* (
   distDir: string,

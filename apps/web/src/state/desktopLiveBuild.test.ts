@@ -13,6 +13,9 @@ const idleState: DesktopLiveBuildState = {
   pending: null,
   shellOutdated: false,
   message: null,
+  upstream: null,
+  behind: null,
+  pullSkipped: null,
 };
 
 describe("desktopLiveBuildStateAtom", () => {

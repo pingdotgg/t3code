@@ -15,12 +15,28 @@ import { msg } from "gt-react";
 
 import { toastManager } from "../components/ui/toast";
 import { m } from "../i18n/messages";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 
 type DesktopLiveBuildBridge = DesktopBridge["liveBuild"];
 
 // Session storage outlives the reload that loads an upgraded build, and ends with the window.
 const AWAITING_RELOAD_KEY = "t3code:live-build:awaiting-reload";
 const REPORTED_FAILURE_KEY = "t3code:live-build:reported-failure";
+const AUTO_RESTART_KEY = "t3code:live-build:auto-restart";
+
+/**
+ * True from an upgrade this window asked for until its backend restart: the restart then starts
+ * by itself once no task runs. An upgrade from the app menu asks there and leaves this off.
+ */
+export const liveBuildAutoRestartAtom = Atom.make(
+  typeof sessionStorage !== "undefined" && sessionStorage.getItem(AUTO_RESTART_KEY) !== null,
+).pipe(Atom.keepAlive, Atom.withLabel("desktop:live-build-auto-restart"));
+
+function setAutoRestart(armed: boolean): void {
+  if (armed) sessionStorage.setItem(AUTO_RESTART_KEY, "1");
+  else sessionStorage.removeItem(AUTO_RESTART_KEY);
+  appAtomRegistry.set(liveBuildAutoRestartAtom, armed);
+}
 
 function getDesktopLiveBuildBridge(): DesktopLiveBuildBridge | undefined {
   return typeof window === "undefined" ? undefined : window.desktopBridge?.liveBuild;
@@ -45,6 +61,8 @@ function toastFailure(description: string | null): void {
  */
 function reportAfterLoad(state: DesktopLiveBuildState): void {
   if (!state.available) return;
+  // The restart this window waited for has happened, or the build it was for is gone.
+  if (state.status !== "restart-required") setAutoRestart(false);
   const awaited = sessionStorage.getItem(AWAITING_RELOAD_KEY) !== null;
   sessionStorage.removeItem(AWAITING_RELOAD_KEY);
   if (state.message !== null) {
@@ -145,22 +163,32 @@ async function request(
 }
 
 /**
- * The upgrade button's whole flow: build the source checkout and apply it. A build that changes
- * the backend restarts it only after `confirmRestart`, since that interrupts running tasks.
+ * The upgrade button's whole flow: pull, build and apply the source checkout. A build that
+ * changes the backend needs a restart, which interrupts running tasks. `tasksRunning` says
+ * whether any run now; the restart then waits for them, and `LiveBuildAutoRestart` starts it.
  */
-export async function upgradeFromSource(confirmRestart: () => Promise<boolean>): Promise<void> {
+export async function upgradeFromSource(tasksRunning: () => boolean): Promise<void> {
   const bridge = getDesktopLiveBuildBridge();
   if (!bridge) return;
   sessionStorage.removeItem(REPORTED_FAILURE_KEY);
   if ((await request(() => bridge.upgrade())) !== "restart-required") return;
-  const confirmed = await settlePromise(confirmRestart);
-  if (confirmed._tag === "Failure" || !confirmed.value) {
-    toastManager.add({
-      type: "info",
-      title: m(msg("The upgrade is built")),
-      description: m(msg("It takes effect after a backend restart. Upgrade again when ready.")),
-    });
-    return;
-  }
+  setAutoRestart(true);
+  if (!tasksRunning()) return;
+  toastManager.add({
+    type: "info",
+    title: m(msg("The upgrade is built")),
+    description: m(
+      msg(
+        "The backend restarts by itself once the running tasks finish. Click the hammer again to restart now.",
+      ),
+    ),
+  });
+}
+
+/** Restarts the backend onto the build that waits for it. */
+export async function restartIntoPendingBuild(): Promise<void> {
+  const bridge = getDesktopLiveBuildBridge();
+  if (!bridge) return;
+  setAutoRestart(false);
   await request(() => bridge.restart());
 }
