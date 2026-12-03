@@ -333,10 +333,9 @@ describe("AzureDevOpsIssueTracker", () => {
       expect(bodies[1]).toBe(bodies[0]);
       expect(bodies[0]).toContain("AND [System.State] NOT IN ('shipped')");
       const { query } = JSON.parse(bodies[0]!) as { query: string };
-      // Mentions cannot be asked for over REST, so the filter sends no clause for them.
-      expect(query).not.toContain("@RecentMentions");
       expect(query).toContain(
-        " AND [System.Tags] CONTAINS 'o''hare' AND [System.AssignedTo] = 'theo@acme.test'" +
+        " AND [System.Id] IN (@RecentMentions)" +
+          " AND [System.Tags] CONTAINS 'o''hare' AND [System.AssignedTo] = 'theo@acme.test'" +
           " AND ([System.CreatedDate] < '2026-07-01T00:00:00Z' OR ([System.CreatedDate] = '2026-07-01T00:00:00Z' AND [System.Id] < 7))" +
           " ORDER BY [System.CreatedDate] DESC, [System.Id] DESC",
       );
