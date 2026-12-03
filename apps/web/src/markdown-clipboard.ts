@@ -148,15 +148,9 @@ function serializeTable(table: Element): string {
   return `${BLOCK_GUARD}${lines.join(`\n${BLOCK_GUARD}`)}\n\n`;
 }
 
-function serializeListItem(
-  item: Element,
-  ordered: boolean,
-  index: number,
-  inTableCell: boolean,
-): string {
+function serializeListItem(item: Element, bullet: string, inTableCell: boolean): string {
   const checkbox = item.querySelector<HTMLInputElement>(LIST_ITEM_CHECKBOX);
   const task = checkbox ? `[${checkbox.checked ? "x" : " "}] ` : "";
-  const bullet = ordered ? `${index}. ` : "- ";
   const marker = `${bullet}${task}`;
   let content = outsideCode(serializeChildren(item, inTableCell), (prose) =>
     prose.replace(/\n{3,}/g, "\n\n"),
@@ -187,9 +181,11 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
     });
 }
 
-function serializeList(list: Element, ordered: boolean, inTableCell: boolean): string {
+function serializeList(list: Element, inTableCell: boolean, alternate: boolean): string {
   const items = numberedListItems(list);
   if (items.length === 0) return "";
+  const ordered = list.tagName === "OL";
+  const delimiter = ordered ? (alternate ? ")" : ".") : alternate ? "*" : "-";
   // CommonMark markers stop at nine digits and only the first sets the numbering, so items
   // counted on from a valid marker stay at the limit instead of turning into paragraph text.
   let cap = Infinity;
@@ -197,22 +193,16 @@ function serializeList(list: Element, ordered: boolean, inTableCell: boolean): s
     .map(({ item, number }, index) => {
       if (index === 0 || item.hasAttribute("value")) {
         cap = number <= 999_999_999 ? 999_999_999 : Infinity;
-        return serializeListItem(item, ordered, number, inTableCell);
       }
-      return serializeListItem(item, ordered, Math.min(number, cap), inTableCell);
+      const bullet = ordered ? `${Math.min(number, cap)}${delimiter} ` : `${delimiter} `;
+      return serializeListItem(item, bullet, inTableCell);
     })
     .join("\n")}\n\n`;
 }
 
 function serializeQuoteBody(quote: Element, inTableCell: boolean): string {
-  let content = "";
-  for (const child of quote.childNodes) {
-    // A callout's rendered label stands for the marker its serializer writes.
-    if (child.nodeType === Node.ELEMENT_NODE && (child as Element).hasAttribute(ALERT_LABEL)) {
-      continue;
-    }
-    content += serializeNode(child, inTableCell);
-  }
+  // A callout's rendered label stands for the marker its serializer writes.
+  let content = serializeChildren(quote, inTableCell, true);
   if (!inTableCell) content = escapeBlockStarts(content);
   return outsideCode(content, (prose) => prose.replace(/\n{3,}/g, "\n\n")).trim();
 }
@@ -409,15 +399,26 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
   return inTableCell ? text.replaceAll("|", "\\|") : text;
 }
 
-function serializeChildren(node: Node, inTableCell = false): string {
+function serializeChildren(node: Node, inTableCell = false, skipAlertLabel = false): string {
   let out = "";
+  let previousTag: string | undefined;
+  let alternate = false;
   for (const child of node.childNodes) {
-    out += serializeNode(child, inTableCell);
+    const element = child.nodeType === Node.ELEMENT_NODE ? (child as Element) : null;
+    if (skipAlertLabel && element?.hasAttribute(ALERT_LABEL)) continue;
+    const nextAlternate: boolean =
+      element !== null && element.tagName === previousTag && !alternate;
+    const chunk = serializeNode(child, inTableCell, nextAlternate);
+    if (chunk.trim()) {
+      previousTag = element?.tagName;
+      alternate = nextAlternate;
+    }
+    out += chunk;
   }
   return out;
 }
 
-function serializeNode(node: Node, inTableCell = false): string {
+function serializeNode(node: Node, inTableCell: boolean, alternateList: boolean): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
@@ -485,9 +486,8 @@ function serializeNode(node: Node, inTableCell = false): string {
       return alt && src ? `![${alt}](${src})` : "";
     }
     case "UL":
-      return serializeList(element, false, inTableCell);
     case "OL":
-      return serializeList(element, true, inTableCell);
+      return serializeList(element, inTableCell, alternateList);
     case "BLOCKQUOTE":
       return serializeBlockquote(element, inTableCell);
     case "TABLE":
