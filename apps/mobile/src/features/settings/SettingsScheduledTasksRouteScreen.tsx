@@ -470,18 +470,18 @@ function WeekdayRow(props: {
   const locale = useLocale();
   return (
     <SelectRow
-      label={gt("Repeat", { $context: "noun, which days a task repeats on" })}
+      label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
       value={repeatLabel(props.weekdays, m, locale)}
       borderTop
       actions={[
         {
           id: "every_day",
-          title: gt("Every day"),
+          title: gt`Every day`,
           state: props.weekdays.length === 7 ? "on" : undefined,
         },
         {
           id: "weekdays",
-          title: gt("Weekdays"),
+          title: gt`Weekdays`,
           state: isWeekdays(props.weekdays) ? "on" : undefined,
         },
         ...DAYS.map((day) => ({
@@ -939,8 +939,8 @@ function TaskForm({
       !offersIntervalWindow
     ) {
       Dialog.alert(
-        gt("Time windows are not available here"),
-        gt("Update this environment to use interval time windows."),
+        gt`Time windows are not available here`,
+        gt`Update this environment to use interval time windows.`,
       );
       return;
     }
@@ -1522,7 +1522,7 @@ function TaskForm({
                   <T>Time window</T>
                 </Text>
                 <ThemedSwitch
-                  accessibilityLabel={gt("Time window")}
+                  accessibilityLabel={gt`Time window`}
                   disabled={!offersIntervalWindow && !draft.schedule.intervalWindowEnabled}
                   value={draft.schedule.intervalWindowEnabled}
                   onValueChange={(intervalWindowEnabled) => {
@@ -1537,7 +1537,7 @@ function TaskForm({
               {draft.schedule.intervalWindowEnabled ? (
                 <>
                   <ClockField
-                    label={gt("Start")}
+                    label={gt`Start`}
                     value={draft.schedule.intervalWindowStart}
                     open={windowClock === "start"}
                     onToggle={() => setWindowClock((open) => (open === "start" ? null : "start"))}
@@ -1550,7 +1550,7 @@ function TaskForm({
                     }
                   />
                   <ClockField
-                    label={gt("End")}
+                    label={gt`End`}
                     value={draft.schedule.intervalWindowEnd}
                     open={windowClock === "end"}
                     onToggle={() => setWindowClock((open) => (open === "end" ? null : "end"))}

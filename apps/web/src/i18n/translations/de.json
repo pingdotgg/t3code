@@ -23131,5 +23131,19 @@
   "b04d07a7e53f477b": "Das OpenRouter-Modell, das dein Diktat transkribiert.",
   "e7099a2abf7a2773": "tts text to speech sprachausgabe vorlesen sprechen stimme wiedergabe Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Pull Requests ", ["references"], " werden beobachtet"],
-  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung."
+  "8aa9ad39cfb09049": "Das Relay begrenzt Agentenaktivitäts-Updates von dieser Umgebung.",
+  "ea79a9bdaf3f211e": "Zeitfenster sind hier nicht verfügbar",
+  "97de3739aca711e7": "Aktualisiere diese Umgebung, um Intervall-Zeitfenster zu verwenden.",
+  "e08770fb8b445af3": "Zeitfenster",
+  "5435566ccb3acc50": "Nur an den folgenden Tagen zwischen diesen Uhrzeiten ausführen. Aus bedeutet ganztägig, jeden Tag. Es gilt die Zeitzone der Umgebung, die von der Zeitzone deines Telefons abweichen kann.",
+  "7a4e5e17bc86fd03": "Beginn",
+  "e72a5d4b2081c99a": "Ende",
+  "9cb25f85b72e8dcf": "jeden Tag",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]],
+  "a059de8e68c36ebb": "Ungültiges Zeitfenster",
+  "a2f7b8d400f9345e": "Gib eine Start- und Endzeit ein.",
+  "6658b7af9942d482": "Das Ende muss nach dem Beginn liegen.",
+  "3ee11581d8862b41": "Tage auswählen",
+  "3837bda636c984a9": "Wähle mindestens einen Tag."
 }

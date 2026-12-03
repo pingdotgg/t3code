@@ -23056,5 +23056,19 @@
   "b04d07a7e53f477b": "El modelo de OpenRouter que transcribe tu dictado.",
   "e7099a2abf7a2773": "tts texto a voz hablar leer en voz alta voz reproducción Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Siguiendo las solicitudes de incorporación ", ["references"]],
-  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno."
+  "8aa9ad39cfb09049": "El relay está limitando las actualizaciones de actividad del agente de este entorno.",
+  "ea79a9bdaf3f211e": "Las franjas horarias no están disponibles aquí",
+  "97de3739aca711e7": "Actualiza este entorno para usar franjas horarias de intervalo.",
+  "e08770fb8b445af3": "Franja horaria",
+  "5435566ccb3acc50": "Ejecutar solo entre estas horas en los días indicados. Desactivado significa todo el día, todos los días. Se usa la zona horaria del entorno, que puede diferir de la del teléfono.",
+  "7a4e5e17bc86fd03": "Inicio",
+  "e72a5d4b2081c99a": "Fin",
+  "9cb25f85b72e8dcf": "cada día",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]],
+  "a059de8e68c36ebb": "Franja horaria no válida",
+  "a2f7b8d400f9345e": "Introduce una hora de inicio y de fin.",
+  "6658b7af9942d482": "El fin debe ser posterior al inicio.",
+  "3ee11581d8862b41": "Elegir días",
+  "3837bda636c984a9": "Selecciona al menos un día."
 }

@@ -241,6 +241,22 @@ describe("scheduled task schedule calculation", () => {
     expect(next).toBeNull();
   });
 
+  it("compares effective legacy intervals and their windows together", () => {
+    const window = { start: "09:00", end: "17:00" };
+    expect(
+      isSameSchedule(
+        { type: "interval", everyMs: 30_000, window },
+        { type: "interval", everyMs: 60_000, window },
+      ),
+    ).toBe(true);
+    expect(
+      isSameSchedule(
+        { type: "interval", everyMs: 30_000, window },
+        { type: "interval", everyMs: 60_000, window: { ...window, end: "18:00" } },
+      ),
+    ).toBe(false);
+  });
+
   it("compares schedules structurally", () => {
     expect(
       isSameSchedule(

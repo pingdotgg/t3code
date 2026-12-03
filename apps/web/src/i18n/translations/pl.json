@@ -24697,5 +24697,19 @@
   "b04d07a7e53f477b": "Model OpenRouter, który transkrybuje Twoje dyktowanie.",
   "e7099a2abf7a2773": "tts text to speech synteza mowy czytanie na głos czytaj mów głos odtwarzanie Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Obserwowanie pull requestów ", ["references"]],
-  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska."
+  "8aa9ad39cfb09049": "Relay ogranicza aktualizacje aktywności agenta z tego środowiska.",
+  "ea79a9bdaf3f211e": "Time windows are not available here",
+  "97de3739aca711e7": "Update this environment to use interval time windows.",
+  "e08770fb8b445af3": "Time window",
+  "5435566ccb3acc50": "Run only between these hours on the days below. Off means all day, every day. Time uses the environment's time zone, which may differ from your phone's.",
+  "7a4e5e17bc86fd03": "Start",
+  "e72a5d4b2081c99a": "End",
+  "9cb25f85b72e8dcf": "every day",
+  "068622feb6500600": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"]],
+  "c5735137dd60d908": [["cadence"], ", ", ["days"], " ", ["start"], "–", ["end"], " ", ["zone"]],
+  "a059de8e68c36ebb": "Invalid time window",
+  "a2f7b8d400f9345e": "Enter a start and end time.",
+  "6658b7af9942d482": "End must be after start.",
+  "3ee11581d8862b41": "Choose days",
+  "3837bda636c984a9": "Select at least one day."
 }
