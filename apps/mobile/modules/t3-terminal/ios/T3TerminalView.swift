@@ -1,9 +1,12 @@
 import ExpoModulesCore
 import Foundation
+#if !T3_TERMINAL_VT
 import GhosttyKit
+#endif
 import QuartzCore
 import UIKit
 
+#if !T3_TERMINAL_VT
 private enum GhosttyRuntime {
   private static let lock = NSLock()
   private static var initialized = false
@@ -21,6 +24,7 @@ private enum GhosttyRuntime {
     return initialized
   }
 }
+#endif
 
 /// While a text field is first responder, iPadOS may consume presses before pressesBegan.
 /// Priority UIKeyCommands capture terminal shortcuts before the text-input system handles them.
@@ -110,10 +114,12 @@ private enum TerminalHardwareKeyEncoder {
   }
 }
 
+#if !T3_TERMINAL_VT
 /// Ghostty callbacks can fire during deinit and hop to main after it, so they must not retain the view.
 private final class TerminalViewRef {
   weak var view: T3TerminalView?
 }
+#endif
 
 private enum TerminalInputSequence {
   /// Terminal Enter is carriage return. Sending line feed instead is Ctrl+J,
@@ -181,6 +187,7 @@ private enum TerminalAppearanceScheme: String {
     self = TerminalAppearanceScheme(rawValue: value) ?? .dark
   }
 
+#if !T3_TERMINAL_VT
   var ghosttyColorScheme: ghostty_color_scheme_e {
     switch self {
     case .light:
@@ -189,6 +196,7 @@ private enum TerminalAppearanceScheme: String {
       return GHOSTTY_COLOR_SCHEME_DARK
     }
   }
+#endif
 }
 
 private extension UIColor {
@@ -208,7 +216,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private static let minimumVerticalScrollStepPoints: CGFloat = 18
   private static let verticalScrollStepMultiplier: CGFloat = 1.15
 
+#if T3_TERMINAL_VT
+  private let terminalViewport = VTTerminalViewport()
+#else
   private let terminalViewport = UIView()
+#endif
+
   private let inputField = TerminalInputField()
   private let focusTapGesture = UITapGestureRecognizer()
   private let scrollPanGesture = UIPanGestureRecognizer()
@@ -222,10 +235,13 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   private var pendingVerticalScrollPoints: CGFloat = 0
   private var menuText: String?
   private var sentInput = ""
+#if !T3_TERMINAL_VT
   private var app: ghostty_app_t?
   private let callbackRef = TerminalViewRef()
   private var surface: ghostty_surface_t?
   private var isCreatingSurface = false
+#endif
+
   private var surfaceCreationFailed = false
   private var appearance = TerminalAppearanceScheme.dark
   private var backgroundColorValue = UIColor(hexString: "#24292e")
@@ -348,12 +364,24 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     }
   }
 
-  var foregroundColorHex: String = "#d1d5da"
+  var foregroundColorHex: String = "#d1d5da" {
+    didSet {
+      #if T3_TERMINAL_VT
+      updateVTTheme()
+      #endif
+    }
+  }
   var mutedForegroundColorHex: String = "#959da5"
 
   public required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
+    #if T3_TERMINAL_VT
+    terminalViewport.onReply = { [weak self] reply in
+      self?.emitInput(reply)
+    }
+    #else
     callbackRef.view = self
+    #endif
 
     applyTheme()
     clipsToBounds = true
@@ -433,7 +461,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     updateContentScale()
 
     let viewportSize = terminalViewport.bounds.size
-    if surface == nil {
+    if !hasSurface {
       createSurfaceIfPossible()
     }
 
@@ -469,6 +497,9 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func readViewportText() -> String? {
+    #if T3_TERMINAL_VT
+    return terminalViewport.viewportText()
+    #else
     guard let surface else { return nil }
     let selection = ghostty_selection_s(
       top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
@@ -483,12 +514,14 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         start: UnsafeRawPointer(text).assumingMemoryBound(to: UInt8.self),
         count: Int(captured.text_len)),
       encoding: .utf8)
+    #endif
   }
 
   @objc
   private func handleViewportPan(_ gesture: UIPanGestureRecognizer) {
+    guard hasSurface else { return }
+    #if !T3_TERMINAL_VT
     guard let surface else { return }
-
     let location = gesture.location(in: terminalViewport)
     ghostty_surface_mouse_pos(
       surface,
@@ -496,6 +529,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       Double(location.y * contentScaleFactor),
       GHOSTTY_MODS_NONE
     )
+    #endif
 
     switch gesture.state {
     case .began:
@@ -516,8 +550,12 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
         return
       }
 
+      #if T3_TERMINAL_VT
+      terminalViewport.scroll(rows: -verticalSteps)
+      #else
       ghostty_surface_mouse_scroll(surface, 0, Double(verticalSteps), 0)
       redrawSurface()
+      #endif
       gesture.setTranslation(.zero, in: terminalViewport)
     default:
       pendingVerticalScrollPoints = 0
@@ -641,6 +679,32 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     sentInput = ""
   }
 
+  private var hasSurface: Bool {
+    #if T3_TERMINAL_VT
+    terminalViewport.hasTerminal
+    #else
+    surface != nil
+    #endif
+  }
+
+#if T3_TERMINAL_VT
+  private func createSurfaceIfPossible() {
+    guard !hasSurface, !surfaceCreationFailed,
+      terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0
+    else { return }
+    guard terminalViewport.start() else {
+      surfaceCreationFailed = true
+      return
+    }
+    updateVTTheme()
+    resizeSurface()
+    if let streamedOutput {
+      feedData(streamedOutput.data)
+    } else if !hasPendingBuffer {
+      feedBuffer(initialBuffer)
+    }
+  }
+#else
   private func createSurfaceIfPossible() {
     guard surface == nil, app == nil, !isCreatingSurface, !surfaceCreationFailed else { return }
     guard terminalViewport.bounds.width > 0, terminalViewport.bounds.height > 0 else { return }
@@ -710,6 +774,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       feedBuffer(initialBuffer)
     }
   }
+#endif
 
   private func resetSurface() {
     destroySurface()
@@ -721,6 +786,21 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     setNeedsLayout()
   }
 
+#if T3_TERMINAL_VT
+  private func applyConfigInPlace() {
+    updateVTTheme()
+    resizeSurface()
+  }
+
+  private func updateVTTheme() {
+    terminalViewport.applyTheme(
+      foreground: foregroundColorHex, background: backgroundColorHex, config: themeConfig)
+  }
+
+  private func destroySurface() {
+    terminalViewport.reset()
+  }
+#else
   // Font and theme change in place: a new surface would replay output and re-answer its queries.
   private func applyConfigInPlace() {
     guard let app, let surface else {
@@ -762,6 +842,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     terminalViewport.layer.sublayers?.forEach { $0.removeFromSuperlayer() }
     CATransaction.commit()
   }
+#endif
 
   func applyPendingBuffer() {
     guard hasPendingBuffer else { return }
@@ -769,14 +850,16 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     applyRemoteBuffer(initialBuffer)
   }
 
+#if !T3_TERMINAL_VT
   private func tickApp() {
     guard let app else { return }
     ghostty_app_tick(app)
   }
+#endif
 
   private func applyRemoteBuffer(_ buffer: String) {
     guard streamedOutput == nil else { return }
-    guard surface != nil else {
+    guard hasSurface else {
       createSurfaceIfPossible()
       return
     }
@@ -805,7 +888,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     streamedOutput = output
     if reset {
       resetSurface()
-    } else if surface == nil {
+    } else if !hasSurface {
       createSurfaceIfPossible()
     } else {
       feedData(bytes)
@@ -818,6 +901,18 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     lastAppliedBuffer = buffer
   }
 
+#if T3_TERMINAL_VT
+  private func feedData(_ data: Data) {
+    terminalViewport.feed(data)
+  }
+
+  private func resizeSurface() {
+    guard hasSurface else { return }
+    let font = terminalMonoFont(family: fontFamily, size: max(fontSize, 1))
+    let fitted = terminalViewport.resize(font: font, scale: max(contentScaleFactor, 1), sharedGrid: sharedGrid)
+    emitResize(cols: fitted.cols, rows: fitted.rows)
+  }
+#else
   private func feedData(_ data: Data) {
     guard let surface, !data.isEmpty else { return }
 
@@ -888,6 +983,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
     ghostty_surface_draw(surface)
     markIOSurfaceLayersForDisplay()
   }
+#endif
 
   private func emitEstimatedResize() {
     guard bounds.width > 0, bounds.height > 0 else { return }
@@ -938,10 +1034,13 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
   }
 
   private func textInputModeDidChange() {
+    #if !T3_TERMINAL_VT
     guard let app else { return }
     ghostty_app_keyboard_changed(app)
+    #endif
   }
 
+#if !T3_TERMINAL_VT
   private func configureIOSurfaceLayers(size: CGSize) {
     let targetBounds = CGRect(origin: .zero, size: size)
     CATransaction.begin()
@@ -959,12 +1058,17 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       layer.setNeedsDisplay()
     }
   }
+#endif
 
   private func applyTheme() {
     backgroundColor = backgroundColorValue
     terminalViewport.backgroundColor = backgroundColorValue
+    #if T3_TERMINAL_VT
+    updateVTTheme()
+    #endif
   }
 
+#if !T3_TERMINAL_VT
   private func loadThemeConfig(into config: ghostty_config_t) -> Bool {
     guard let path = writeThemeConfigFile() else { return false }
     path.withCString { cString in
@@ -992,6 +1096,7 @@ public final class T3TerminalView: ExpoView, UITextFieldDelegate, UIEditMenuInte
       return nil
     }
   }
+#endif
 }
 
 func terminalMonoFont(family: String, size: CGFloat) -> UIFont {

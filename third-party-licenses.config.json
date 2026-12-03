@@ -139,7 +139,7 @@
       ]
     },
     {
-      "bundles": ["android", "assets", "mobile", "web"],
+      "bundles": ["android", "assets", "ios", "mobile", "web"],
       "license": "MIT",
       "name": "libghostty-vt",
       "noticeFile": "native/libghostty-vt/LICENSE",

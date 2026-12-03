@@ -51,3 +51,19 @@ apps/mobile/modules/t3-terminal/scripts/build-libghostty-android.sh
 
 The script downloads Zig 0.17.0 when needed, checks out the pinned upstream Ghostty revision, and
 rebuilds all four Android ABIs with 16 KB page-size support.
+
+## Trying the iOS libghostty-vt renderer
+
+Set `T3_IOS_TERMINAL_VT=1` in the environment for the native iOS build, including
+CocoaPods installation and fingerprint generation. Use a fresh dev client for
+this build. With the variable unset, CocoaPods selects the embedded GhosttyKit
+renderer.
+
+The prototype links the official libghostty-vt 1.0.2 iOS slices and draws the
+viewport in UIKit. It uses the same Expo view, keyboard and IME handling, and
+remote terminal contract as the embedded renderer. The prototype still needs
+device parity checks before it becomes the default.
+
+To refresh the checked-in iOS XCFramework, run
+`scripts/vendor-libghostty-vt-ios.sh` from this module. The script verifies the
+upstream ZIP checksum and checks the source revision against the shared VT pin.
