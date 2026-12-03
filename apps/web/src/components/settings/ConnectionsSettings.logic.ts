@@ -246,8 +246,8 @@ export function parseManualDesktopSshTarget(
 export function parsePairingUrlFields(
   input: string,
 ): { readonly host: string; readonly pairingCode: string } | null {
-  const rawInput = input.trim();
-  const trimmed = readPairingAppLink(rawInput) ?? rawInput;
+  const pasted = input.trim();
+  const trimmed = readPairingAppLink(pasted) ?? pasted;
   if (!trimmed) return null;
 
   try {

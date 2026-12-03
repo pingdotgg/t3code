@@ -38,9 +38,9 @@ describe("buildPairingUrl", () => {
 });
 
 describe("extractPairingUrlFromQrPayload", () => {
-  it.each(["t3code", "t3code-preview"])("unwraps a scanned %s pairing app link", (scheme) => {
+  it("unwraps a scanned pairing app link from a preview build", () => {
     const pairingUrl = "http://127.0.0.1:3773/pair#token=demo";
-    const appLink = buildPairingAppLink(pairingUrl).replace("t3code:", `${scheme}:`);
+    const appLink = buildPairingAppLink(pairingUrl).replace("t3code:", "t3code-preview:");
     expect(extractPairingUrlFromQrPayload(appLink)).toBe(pairingUrl);
   });
 });

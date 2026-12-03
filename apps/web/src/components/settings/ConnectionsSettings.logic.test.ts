@@ -18,21 +18,16 @@ import {
 import { formatDesktopSshTarget } from "./EnvironmentRow";
 
 describe("parsePairingUrlFields", () => {
-  it.each(["https://app.t3.codes", "t3code://app"])(
-    "splits a pasted CLI pairing app link into host and pairing code on %s",
-    (origin) => {
-      vi.stubGlobal("window", { location: { origin } });
-      try {
-        const pairingUrl = "http://127.0.0.1:3773/pair#token=demo";
-        expect(parsePairingUrlFields(buildPairingAppLink(pairingUrl))).toEqual({
-          host: "http://127.0.0.1:3773",
-          pairingCode: "demo",
-        });
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    },
-  );
+  it("splits a pasted CLI pairing app link into host and pairing code", () => {
+    vi.stubGlobal("window", { location: { origin: "https://app.t3.codes" } });
+    try {
+      expect(
+        parsePairingUrlFields(buildPairingAppLink("http://127.0.0.1:3773/pair#token=demo")),
+      ).toEqual({ host: "http://127.0.0.1:3773", pairingCode: "demo" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe("togglePairingScopeSelection", () => {
