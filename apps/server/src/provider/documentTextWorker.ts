@@ -296,9 +296,14 @@ function hasImportantDisplayNone(style: string): boolean {
     return false;
   let badString = false;
   const declarations = style.replaceAll(
-    /\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/g,
+    /(?<![\w-])url\((?![\t\n\f\r ]*["'])[^)]*(?:\)|$)|\/\*[\s\S]*?(?:\*\/|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)/gi,
     (token) => {
       if (token.startsWith("/")) return " ";
+      // Unquoted URLs keep comment and bracket characters as content.
+      if (/^url/i.test(token)) {
+        if (!/^url\([\t\n\f\r ]*[^\s"'()]*[\t\n\f\r ]*\)$/i.test(token)) badString = true;
+        return "url()";
+      }
       // CSS ends a string at a newline, so later declarations can still apply.
       if (/[\n\r\f]/.test(token)) badString = true;
       return '""';
