@@ -7136,6 +7136,20 @@
   "05b9f9c7cbd9009d": "Zmień rozmiar terminala",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Nie ma jeszcze sesji terminala dla tego wątku.",
+  "8a2d2c84b7651e57": "Czat boczny czeka",
+  "cf1deab87ce46a07": "Subagent czeka",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " w kolejce"],
+        "many": [["count"], " w kolejce"],
+        "one": [["count"], " w kolejce"],
+        "other": [["count"], " w kolejce"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Nie można przeciągnąć pliku",
   "9fc9c45ad6a9bd17": "Działanie na wątku niedostępne",
   "e45dcf348dd8213e": "To połączenie nie może zmieniać wątków.",

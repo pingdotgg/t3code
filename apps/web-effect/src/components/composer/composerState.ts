@@ -572,6 +572,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
 export type ComposerMessage = typeof ComposerMessage.Type;
 
 export const ComposerEvents = UiSchema.TaggedEnum({
+  /** The composer sent a prompt into its thread itself, as `SubmittedPrompt` leaves to its owner. */
+  SentPrompt: {},
   SubmittedPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

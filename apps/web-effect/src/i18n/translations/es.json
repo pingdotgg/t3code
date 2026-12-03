@@ -6451,6 +6451,18 @@
   "05b9f9c7cbd9009d": "Redimensionar terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Aún no hay sesiones de terminal en este hilo.",
+  "8a2d2c84b7651e57": "Chat lateral en espera",
+  "cf1deab87ce46a07": "Subagente en espera",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en cola"],
+        "other": [["count"], " en cola"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "No se puede arrastrar el archivo",
   "9fc9c45ad6a9bd17": "Acción de hilo no disponible",
   "e45dcf348dd8213e": "Esta conexión no puede cambiar hilos.",

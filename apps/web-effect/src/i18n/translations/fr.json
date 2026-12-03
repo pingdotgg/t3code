@@ -6496,6 +6496,18 @@
   "05b9f9c7cbd9009d": "Redimensionner le terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Pas encore de session de terminal pour ce fil.",
+  "8a2d2c84b7651e57": "Discussion annexe en attente",
+  "cf1deab87ce46a07": "Sous-agent en attente",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " en file d’attente"],
+        "other": [["count"], " en file d’attente"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",

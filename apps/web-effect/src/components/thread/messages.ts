@@ -73,6 +73,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ScrolledTimeline: { firstRowId: Schema.NullOr(Schema.String), atEnd: Schema.Boolean },
   /** The reader moved the timeline up, letting go of the live end. */
   NavigatedTimelineAway: {},
+  /** The composer sent a prompt into this thread itself. */
+  SentComposerPrompt: {},
   DismissedErrors: {},
   /** The runtime error banner's Dismiss; `key` names the error, so a new one shows again. */
   DismissedRuntimeError: { key: Schema.String },

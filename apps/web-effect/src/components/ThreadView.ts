@@ -119,6 +119,7 @@ import { QueuedMessages } from "./thread/queuedMessages.ts";
 import { ThreadRow, ThreadSnapshot, type ThreadMeta } from "../domain/thread/timeline.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
 import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
 import { withWorktreeSetupRow, type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
@@ -854,6 +855,38 @@ const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   nonce: nonce + 1,
 });
 
+/**
+ * What "Scroll to end" names as waiting past the view, as apps/web's: subagents or side chats
+ * waiting on the user, unless this thread itself waits on them, then queued messages.
+ */
+function scrollToEndSummaryOf(
+  childInputs: ReadonlyArray<ChildThreadInput>,
+  snapshot: ThreadSnapshot | null,
+  m: M,
+): string | null {
+  const awaitingUser =
+    snapshot?.rows.some(
+      (row) => row._tag === "ApprovalRequest" || row._tag === "UserInputRequest",
+    ) ?? false;
+  const queued = snapshot?.meta.queued.length ?? 0;
+  const parts = [
+    childInputs.length === 0 || awaitingUser
+      ? null
+      : childInputs.every((child) => child.sideChat)
+        ? m(msg("Side chat waiting"))
+        : m(msg("Subagent waiting")),
+    queued === 0
+      ? null
+      : m(
+          msg`${plural(
+            { count: queued },
+            { one: part`${{ count: queued }} queued`, other: part`${{ count: queued }} queued` },
+          )}`,
+        ),
+  ].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : parts.join(" · ");
+}
+
 /** The newest user message in the timeline, which the next send's message follows. */
 const lastUserRowId = (rows: ReadonlyArray<ThreadRow>) =>
   rows.findLast((row) => row._tag === "UserMessage")?.id ?? null;
@@ -1031,6 +1064,11 @@ const ThreadViewBase = Html.component({
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
     worktreeSetup: {
       query: LiveWorktreeSetup,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
+    childInputs: {
+      query: LiveChildThreadInputs,
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
       restore: false,
     },
@@ -1428,6 +1466,10 @@ const ThreadViewBase = Html.component({
         $.model.followRelease === "following" ? $.evolve({ followRelease: "navigated" }) : $,
       DismissedErrors: ($) => $.evolve({ actionError: null }),
       DismissedRuntimeError: ($, { key }) => $.evolve({ dismissedRuntimeError: key }),
+      // apps/web's anchorNewTurn: whatever the reader was doing, the message they just sent is
+      // held in view once it lands.
+      SentComposerPrompt: ($) =>
+        $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" }),
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({
           actionError: null,
@@ -1853,6 +1895,11 @@ const ThreadViewBase = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       // Kept mounted under another thread: nothing it holds may act on the page.
       const hidden = h.props.onScreen === false;
+      const scrollToEndSummary = scrollToEndSummaryOf(
+        Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
+        snapshotOf(h.queries.thread),
+        m,
+      );
       const snapshot = snapshotOf(h.queries.thread);
       const streamError = Option.getOrNull(AsyncResult.error(h.queries.thread));
       const timestampFormat = Option.getOrElse(
@@ -2335,19 +2382,13 @@ const ThreadViewBase = Html.component({
                               LucideIcon(h, ChevronDown, { size: 14 }),
                               m(msg("Scroll to end")),
                               // What waits at the end, out of view while this shows.
-                              (meta?.queued.length ?? 0) > 0 &&
-                                h.span.class("text-muted-foreground").children(
-                                  h.span.attr("aria-hidden", "true").children("· "),
-                                  m(
-                                    msg`${plural(
-                                      { count: meta?.queued.length ?? 0 },
-                                      {
-                                        one: part`${{ count: meta?.queued.length ?? 0 }} queued`,
-                                        other: part`${{ count: meta?.queued.length ?? 0 }} queued`,
-                                      },
-                                    )}`,
+                              scrollToEndSummary !== null &&
+                                h.span
+                                  .class("text-muted-foreground")
+                                  .children(
+                                    h.span.attr("aria-hidden", "true").children("· "),
+                                    scrollToEndSummary,
                                   ),
-                                ),
                             ),
                         ),
                   ),
@@ -2442,6 +2483,8 @@ const ThreadViewBase = Html.component({
                                   : event.command === "thread.steerQueuedMessage"
                                     ? ThreadViewMessage.PressedSendFirstQueued()
                                     : undefined;
+                              case "SentPrompt":
+                                return ThreadViewMessage.SentComposerPrompt();
                               case "SubmittedPrompt":
                                 return ThreadViewMessage.SubmittedComposerPrompt({
                                   text: event.text,
@@ -2620,6 +2663,7 @@ export const ThreadView = Component.provide(ThreadViewBase, {
       LiveServerConfig.layer,
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,
+      LiveChildThreadInputs.layer,
     ),
   ),
 );

@@ -6293,6 +6293,18 @@
   "05b9f9c7cbd9009d": "Resize terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "No terminal sessions for this thread yet.",
+  "8a2d2c84b7651e57": "Side chat waiting",
+  "cf1deab87ce46a07": "Subagent waiting",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued"],
+        "other": [["count"], " queued"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Unable to drag file",
   "9fc9c45ad6a9bd17": "Thread action unavailable",
   "e45dcf348dd8213e": "This connection cannot change threads.",
@@ -13478,16 +13490,6 @@
       {
         "one": [["count"], " queued message"],
         "other": [["count"], " queued messages"]
-      }
-    ]
-  ],
-  "a4207f6bc2774754": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " queued"],
-        "other": [["count"], " queued"]
       }
     ]
   ],

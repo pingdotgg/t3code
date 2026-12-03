@@ -2737,7 +2737,10 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             }),
           ).pipe(Command.asNoop),
         )
-      : sent;
+      : side === null
+        ? // Its thread holds the sent message in view as the turn starts, as for SubmittedPrompt.
+          sent.emit(ComposerEvents.SentPrompt())
+        : sent;
   }
   return cleared.run(...clearStored).emit(
     ComposerEvents.SubmittedPrompt({

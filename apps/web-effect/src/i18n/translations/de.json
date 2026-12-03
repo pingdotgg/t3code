@@ -6508,6 +6508,18 @@
   "05b9f9c7cbd9009d": "Terminal in der Größe ändern",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Noch keine Terminal-Sitzungen für diesen Thread.",
+  "8a2d2c84b7651e57": "Nebenchat wartet",
+  "cf1deab87ce46a07": "Subagent wartet",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereiht"],
+        "other": [["count"], " eingereiht"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Datei kann nicht gezogen werden",
   "9fc9c45ad6a9bd17": "Thread-Aktion nicht verfügbar",
   "e45dcf348dd8213e": "Diese Verbindung kann keine Threads ändern.",

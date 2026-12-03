@@ -67,6 +67,7 @@ describe("ThreadView", () => {
         .keepPending("config")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
         .loaded("thread", snapshot([["m-new", "nothing here"]]))
         .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
       const before = s.model.scrollRequest.nonce;
@@ -107,6 +108,7 @@ describe("ThreadView", () => {
       s.keepPending("config")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
       assert.strictEqual(s.model.settledNonce, s.model.scrollRequest.nonce);
@@ -125,6 +127,7 @@ describe("ThreadView", () => {
       s.keepPending("config")
         .keepPending("settings")
         .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loadFailed(
           "thread",
@@ -146,6 +149,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("config", ServerConfigFixtures.serverConfig())
@@ -168,6 +173,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
         .keepPending("settings")
@@ -179,6 +186,7 @@ describe("ThreadView", () => {
       const closed = yield* Story.make(ThreadView, props);
       closed
         .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
         .keepPending("settings")
@@ -193,6 +201,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .given((model) => ({ ...model, findOpen: true }))
         .keepPending("config")
         .keepPending("settings")
@@ -217,6 +227,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
@@ -257,6 +269,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
@@ -271,6 +285,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .keepPending("config")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true })
@@ -291,6 +307,8 @@ describe("ThreadView", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
       s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .loaded("childInputs", [])
         .keepPending("config")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
@@ -306,7 +324,8 @@ describe("ThreadView", () => {
       s.keepPending("config")
         .keepPending("settings")
         .keepPending("thread")
-        .loaded("worktreeSetup", null);
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", []);
       s.send(ThreadViewMessage.ChangedCanvasFit({ fits: false })).send(
         ThreadViewMessage.ToggledDetailsCard(),
       );
@@ -338,6 +357,7 @@ describe("ThreadView timeline follow", () => {
       s.keepPending("config")
         .keepPending("settings")
         .keepPending("worktreeSetup")
+        .keepPending("childInputs")
         .loaded("thread", turn("idle", ["m-1"]));
       assert.isNull(s.model.anchor);
 
@@ -364,10 +384,31 @@ describe("ThreadView timeline follow", () => {
       s.keepPending("config")
         .keepPending("settings")
         .keepPending("worktreeSetup")
+        .keepPending("childInputs")
         .loaded("thread", turn("idle", ["m-1"]));
       s.send(ThreadViewMessage.NavigatedTimelineAway());
       s.loaded("thread", turn("running", ["m-1", "m-2"]));
       assert.isNull(s.model.anchor);
+    }),
+  );
+
+  it.effect("holds the reader's own sent message even after they moved away", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .keepPending("worktreeSetup")
+        .keepPending("childInputs")
+        .loaded("thread", turn("idle", ["m-1"]));
+      s.send(ThreadViewMessage.NavigatedTimelineAway());
+      // The composer sent it itself, as apps/web's anchorNewTurn follows a send.
+      s.send(ThreadViewMessage.SentComposerPrompt());
+      const started = turn("running", ["m-1", "m-2"]);
+      s.loaded("thread", started);
+      assert.strictEqual(
+        s.model.anchor?.rowId,
+        started.rows.findLast((row) => row._tag === "UserMessage")!.id,
+      );
     }),
   );
 
@@ -377,6 +418,7 @@ describe("ThreadView timeline follow", () => {
       s.keepPending("config")
         .keepPending("settings")
         .keepPending("worktreeSetup")
+        .keepPending("childInputs")
         .loaded("thread", turn("idle", ["m-1"]));
 
       // Content running past the view is not the reader moving away.

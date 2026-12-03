@@ -6402,6 +6402,18 @@
   "05b9f9c7cbd9009d": "Ändra storlek på terminalen",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Inga terminalsessioner för den här tråden än.",
+  "8a2d2c84b7651e57": "Sidochatt väntar",
+  "cf1deab87ce46a07": "Subagent väntar",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " i kö"],
+        "other": [["count"], " i kö"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Det gick inte att dra filen",
   "9fc9c45ad6a9bd17": "Trådåtgärden är inte tillgänglig",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",

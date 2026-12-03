@@ -6451,6 +6451,18 @@
   "05b9f9c7cbd9009d": "Redimensionar terminal",
   "e656320ba55dca04": "Terminal",
   "693e4d6665676635": "Ainda não há sessões de terminal nesta thread.",
+  "8a2d2c84b7651e57": "Chat paralelo aguardando",
+  "cf1deab87ce46a07": "Subagente aguardando",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " na fila"],
+        "other": [["count"], " na fila"]
+      }
+    ]
+  ],
   "5e082ee6394012c0": "Não foi possível arrastar o arquivo",
   "9fc9c45ad6a9bd17": "Ação de thread indisponível",
   "e45dcf348dd8213e": "Esta conexão não pode alterar threads.",
