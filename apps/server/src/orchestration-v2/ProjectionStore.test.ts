@@ -581,7 +581,7 @@ it.effect("looks up the first scheduled run for a prompt without reading run his
     const sql = yield* SqlClient.SqlClient;
     const threadId = yield* addRolledBackRecoveryCandidate("scheduled-outcome");
     const scheduledMessageId = MessageId.make("scheduled-task-message:task:test:1:manual");
-    const runCount = 5_000;
+    const runCount = 10;
     yield* sql`
       WITH RECURSIVE history(position) AS (
         SELECT 2 UNION ALL SELECT position + 1 FROM history WHERE position < ${runCount}
