@@ -129,6 +129,39 @@ export function applyT3ThemeColors(
   });
 }
 
+const opaqueColor = (value: string): string | null => {
+  const color = value.trim();
+  const lower = color.toLowerCase();
+  return color === "" || lower === "transparent" || lower === "rgba(0, 0, 0, 0)" ? null : color;
+};
+
+/**
+ * apps/web's syncBrowserChromeTheme: the page and the browser's toolbar (`theme-color`) take
+ * the app's chrome colour, so overscroll and the mobile address bar match the theme.
+ */
+function syncBrowserChrome(): void {
+  const root = document.documentElement;
+  // Measure the theme's own colour, not the one this wrote last time.
+  root.style.removeProperty("background-color");
+  document.body.style.removeProperty("background-color");
+  const color =
+    (root.dataset.themeId === undefined
+      ? null
+      : opaqueColor(getComputedStyle(root).getPropertyValue("--app-chrome-background"))) ??
+    opaqueColor(getComputedStyle(document.body).backgroundColor);
+  if (color === null) return;
+  root.style.backgroundColor = color;
+  document.body.style.backgroundColor = color;
+  const metas = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+  if (metas.length === 0) {
+    const meta = document.createElement("meta");
+    meta.name = "theme-color";
+    meta.content = color;
+    document.head.append(meta);
+  }
+  for (const meta of metas) meta.content = color;
+}
+
 function paintTheme(
   colors: ThemeColors,
   appearance: ThemeAppearance,
@@ -139,6 +172,8 @@ function paintTheme(
 ): void {
   const root = document.documentElement;
   const variables: Record<string, string> = {};
+  // apps/web's applyTheme: a switch repaints at once instead of animating every transition.
+  root.classList.add("no-transitions");
   root.classList.toggle("dark", appearance === "dark");
   root.classList.toggle("light", appearance === "light");
   root.style.colorScheme = appearance;
@@ -165,6 +200,9 @@ function paintTheme(
     root.style.setProperty(variable, value);
     variables[variable] = value;
   }
+  syncBrowserChrome();
+  void root.offsetHeight;
+  requestAnimationFrame(() => root.classList.remove("no-transitions"));
   storedPaintedTheme.write({ appearance, themeId, followsSystem, variables });
   // Last: code blocks redraw synchronously for the new syntax colours, against the painted root.
   setAppliedThemeSyntax(syntax);

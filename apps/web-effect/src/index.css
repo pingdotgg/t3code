@@ -1521,3 +1521,12 @@ code {
     --chat-lane-edge: calc(var(--chat-canvas) - var(--thread-details-panel-width) - 12px - 32px);
   }
 }
+
+/* apps/web: suppress all transitions during theme changes */
+.no-transitions,
+.no-transitions *,
+.no-transitions *::before,
+.no-transitions *::after {
+  transition-duration: 0s !important;
+  animation-duration: 0s !important;
+}
