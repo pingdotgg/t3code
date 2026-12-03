@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
 
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as ToolFailures from "../mcp/ToolFailures.ts";
@@ -43,6 +44,14 @@ import { listFeedbackReports } from "./FeedbackList.ts";
 import * as Feedback from "./FeedbackService.ts";
 import { buildFeedbackTrace } from "./FeedbackTrace.ts";
 import * as Store from "./FeedbackStore.ts";
+
+vi.mock("node:os", async (importOriginal) => {
+  const os = await importOriginal<typeof NodeOS>();
+  return {
+    ...os,
+    userInfo: () => ({ ...os.userInfo(), username: "feedback-test-user" }),
+  };
+});
 
 const threadId = ThreadId.make("thread:feedback");
 const instanceId = ProviderInstanceId.make("work-codex");
