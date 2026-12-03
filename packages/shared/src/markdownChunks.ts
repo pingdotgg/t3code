@@ -1052,9 +1052,21 @@ function splitMarkdownBlocks(
             ) {
               const markerEnd = itemIndent + item[1]!.length;
               const padded = indentationColumn(item[2]!, column + markerEnd) - column;
-              itemIndent = itemIsEmpty || padded - markerEnd > 4 ? markerEnd + 1 : padded;
-              (quotedListIndents[depth - 1] ??= []).push(itemIndent);
-              relative = padded - markerEnd > 4 ? "" : itemContent;
+              const startsIndentedCode = padded - markerEnd > 4;
+              itemIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : padded;
+              const indents = (quotedListIndents[depth - 1] ??= []);
+              indents.push(itemIndent);
+              relative = startsIndentedCode ? "" : itemContent;
+              if (!startsIndentedCode && !itemIsEmpty) {
+                for (const [matched, nested, padding] of itemContent.matchAll(NESTED_LIST_MARKER)) {
+                  const nestedEnd = itemIndent + nested!.length;
+                  relative = relative.slice(matched.length);
+                  itemIndent = BLANK_LINE.test(relative)
+                    ? nestedEnd + 1
+                    : indentationColumn(padding!, column + nestedEnd) - column;
+                  indents.push(itemIndent);
+                }
+              }
             }
           }
           if (FENCE_OPEN.test(relative) || HTML_COMMENT_OPEN.test(relative)) {

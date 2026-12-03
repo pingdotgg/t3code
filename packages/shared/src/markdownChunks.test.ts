@@ -910,6 +910,10 @@ describe("chunked Markdown footnotes", () => {
   it.each([
     ["a list item ends", ["> - item", ">", ">   ~~~", ">   [^fake]", "> Outside[^real]"]],
     [
+      "a fence after nested list markers closes",
+      ["> - - ~~~", ">     [^fake]", ">     ~~~", "> Outside[^real]"],
+    ],
+    [
       "an HTML comment ends",
       ["> <!--", "> ~~~", "> -->", "> Quoted prose[^real]", "> ~~~", "> [^fake]", "> ~~~"],
     ],
