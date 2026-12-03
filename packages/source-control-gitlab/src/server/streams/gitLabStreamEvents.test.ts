@@ -205,10 +205,10 @@ it.effect("reads configuration again on reconnect and stops after the host is re
       Effect.forkChild,
     );
     yield* reconnect.next;
-    yield* TestClock.adjust(100);
+    yield* TestClock.adjust(3000);
     assert.strictEqual(mock.requests.length, 2);
     yield* reconnect.next;
-    yield* TestClock.adjust(100);
+    yield* TestClock.adjust(3000);
     assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined, undefined]);
     assert.deepStrictEqual(
       mock.requests.map(({ url }) => url),
@@ -526,7 +526,7 @@ it.effect("reconnects using close ids, clears the cursor on an empty id, and ign
     );
     for (const attempts of [1, 2, 3]) {
       yield* reconnect.next;
-      yield* TestClock.adjust(249);
+      yield* TestClock.adjust(2999);
       assert.strictEqual(mock.requests.length, attempts);
       yield* TestClock.adjust(1);
       assert.strictEqual(mock.requests.length, attempts + 1);
@@ -540,7 +540,7 @@ it.effect("reconnects using close ids, clears the cursor on an empty id, and ign
 );
 
 it.effect.each([
-  { retry: "0", delay: 0 },
+  { retry: "0", delay: 3000 },
   { retry: "300001", delay: 300_000 },
   { retry: "500ms", delay: 3000 },
 ])("uses the base delay from retry $retry after a clean EOF", ({ retry, delay }) =>
@@ -556,13 +556,9 @@ it.effect.each([
       Effect.forkChild,
     );
     yield* reconnect.next;
-    if (delay > 0) {
-      yield* TestClock.adjust(delay - 1);
-      assert.strictEqual(mock.requests.length, 1);
-      yield* TestClock.adjust(1);
-    } else {
-      yield* TestClock.adjust(0);
-    }
+    yield* TestClock.adjust(delay - 1);
+    assert.strictEqual(mock.requests.length, 1);
+    yield* TestClock.adjust(1);
     assert.strictEqual(mock.requests.length, 2);
     assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined, undefined]);
     assert.strictEqual(mock.requests[1]?.headers["last-event-id"], "last");
@@ -649,19 +645,44 @@ it.effect.each(["transport-error", 408, 429, 500, 503, 599] as const)(
     }).pipe(Effect.provideService(Random.Random, fixedRandom)),
 );
 
-it.effect("doubles failure backoff, caps it before jitter, and resets the count after a 200", () =>
+it.effect("doubles failure backoff, caps it before jitter, and resets after a valid frame", () =>
   Effect.gen(function* () {
     const mock = fixture({
       answer: (_request, attempt) => {
         if (attempt < 7 || attempt === 8) return new Response(null, { status: 500 });
-        return attempt === 7 ? sse("retry: 1000\n") : sse(close("terminal"));
+        return attempt === 7 ? sse("retry: 1000\nevent: snapshot\n\n") : sse(close("terminal"));
       },
     });
     const events = yield* mock.events;
     const fiber = yield* Stream.runCollect(events(target)).pipe(Effect.forkChild);
     for (const [index, delay] of [
-      4500, 9000, 18_000, 36_000, 72_000, 90_000, 1000, 1500,
+      4500, 9000, 18_000, 36_000, 72_000, 90_000, 3000, 4500,
     ].entries()) {
+      yield* TestClock.adjust(delay - 1);
+      assert.strictEqual(mock.requests.length, index + 1);
+      yield* TestClock.adjust(1);
+      assert.strictEqual(mock.requests.length, index + 2);
+    }
+    assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined, undefined]);
+  }).pipe(Effect.provideService(Random.Random, fixedRandom)),
+);
+
+it.effect("does not let retry 0 remove the delay or stop failure backoff from growing", () =>
+  Effect.gen(function* () {
+    const mock = fixture({
+      answer: (_request, attempt) => {
+        if (attempt === 1) return sse("retry: 0\n");
+        return attempt < 5 ? new Response(null, { status: 500 }) : sse(close("terminal"));
+      },
+    });
+    const events = yield* mock.events;
+    const reconnect = yield* reconnects;
+    const fiber = yield* Stream.runCollect(events(target)).pipe(
+      Effect.provide(reconnect.layer),
+      Effect.forkChild,
+    );
+    for (const [index, delay] of [3000, 4500, 9000, 18_000].entries()) {
+      yield* reconnect.next;
       yield* TestClock.adjust(delay - 1);
       assert.strictEqual(mock.requests.length, index + 1);
       yield* TestClock.adjust(1);
@@ -698,7 +719,7 @@ it.effect("times out 60 seconds from the last chunk, including a comment heartbe
     yield* TestClock.adjust(59_999);
     assert.strictEqual(mock.requests.length, 1);
     body!.enqueue(new TextEncoder().encode("retry: 400\n"));
-    yield* TestClock.adjust(60_599);
+    yield* TestClock.adjust(64_499);
     assert.strictEqual(mock.requests.length, 1);
     assert.deepStrictEqual(changes, [undefined]);
     yield* TestClock.adjust(1);
@@ -771,6 +792,42 @@ it.effect.each(["decoder", "body"] as const)(
     }).pipe(Effect.provideService(Random.Random, fixedRandom)),
 );
 
+it.effect.each(["decoder", "body"] as const)(
+  "keeps growing the backoff while every 200 ends in a %s failure",
+  (failure) =>
+    Effect.gen(function* () {
+      const mock = fixture({
+        answer: (_request, attempt) =>
+          attempt > 3
+            ? sse(close("terminal"))
+            : failure === "decoder"
+              ? sse("x".repeat(1_048_577))
+              : new Response(
+                  new ReadableStream({
+                    start(controller) {
+                      controller.error(new Error("private response text"));
+                    },
+                  }),
+                ),
+      });
+      const events = yield* mock.events;
+      const reconnect = yield* reconnects;
+      const fiber = yield* Stream.runCollect(events(target)).pipe(
+        Effect.provide(reconnect.layer),
+        Effect.forkChild,
+      );
+      for (const [index, delay] of [4500, 9000, 18_000].entries()) {
+        yield* reconnect.next;
+        yield* TestClock.adjust(delay - 1);
+        assert.strictEqual(mock.requests.length, index + 1);
+        yield* TestClock.adjust(1);
+        assert.strictEqual(mock.requests.length, index + 2);
+      }
+      const changes = yield* Fiber.join(fiber);
+      assert.deepStrictEqual(changes, [undefined, undefined, undefined, undefined]);
+    }).pipe(Effect.provideService(Random.Random, fixedRandom)),
+);
+
 it.effect("treats a 200 with no body as clean EOF", () =>
   Effect.gen(function* () {
     const mock = fixture({
@@ -840,7 +897,7 @@ it.effect(
         Effect.provideService(Random.Random, fixedRandom),
         Effect.forkChild,
       );
-      yield* TestClock.adjust(4510);
+      yield* TestClock.adjust(7500);
       assert.strictEqual(mock.requests.length, 3);
       assert.deepStrictEqual(yield* Fiber.join(fiber), [undefined, undefined]);
       const diagnostics = JSON.stringify(logs);

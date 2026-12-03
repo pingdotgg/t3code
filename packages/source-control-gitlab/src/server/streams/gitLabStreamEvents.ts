@@ -34,6 +34,7 @@ type Session = { cursor: string | undefined; base: number; failures: number };
 const ending = (kind: Ending["kind"], reason: string): Ending => ({ kind, reason });
 
 function applyFrame(frame: GitLabStreamFrame, session: Session): Stream.Stream<"change", Ending> {
+  if (frame._tag !== "Retry") session.failures = 0;
   switch (frame._tag) {
     case "Change":
       return Stream.succeed("change");
@@ -43,7 +44,7 @@ function applyFrame(frame: GitLabStreamFrame, session: Session): Stream.Stream<"
       session.cursor = frame.id === "" ? undefined : frame.id;
       return Stream.empty;
     case "Retry":
-      session.base = frame.millis;
+      session.base = Math.max(DEFAULT_BASE_MS, frame.millis);
       return Stream.empty;
     case "Close":
       return Stream.fail(
@@ -175,7 +176,6 @@ export const make = Effect.gen(function* () {
       return yield* Effect.fail(ending(retryable ? "failure" : "end", `HTTP ${status}`));
     }
 
-    session.failures = 0;
     const decoder = makeGitLabStreamDecoder();
     return response.stream.pipe(
       Stream.catch((error) =>
@@ -221,8 +221,7 @@ export const make = Effect.gen(function* () {
     let delay = session.base;
     if (outcome.kind === "failure") {
       session.failures++;
-      const capped =
-        session.base === 0 ? 0 : Math.min(session.base * 2 ** session.failures, MAX_BACKOFF_MS);
+      const capped = Math.min(session.base * 2 ** session.failures, MAX_BACKOFF_MS);
       const jitter = yield* Random.next;
       delay = capped * (0.5 + jitter / 2);
     }
