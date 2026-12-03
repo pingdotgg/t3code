@@ -108,6 +108,7 @@ export function withWorktreeSetupRow(
             ThreadRow.Working({
               id: "working:worktree-setup",
               startedAt: snapshot.startedAt,
+              compacting: false,
               ...(preparing ? { preparing: true } : {}),
             }),
             setupRow,

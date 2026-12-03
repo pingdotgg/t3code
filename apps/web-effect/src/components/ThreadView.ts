@@ -1674,11 +1674,7 @@ const ThreadViewBase = Html.component({
             if (press.defaultPrevented || press.repeat || press.composing) return undefined;
             // apps/web useChatShortcuts: Escape closes find from anywhere in the thread, after
             // any open dialog or menu.
-            if (
-              model.findOpen &&
-              press.key === "Escape" &&
-              document.querySelector(FLOATING_LAYER) === null
-            ) {
+            if (model.findOpen && press.key === "Escape" && openFloatingLayer() === null) {
               return ThreadViewMessage.ToggledFind();
             }
             const command = resolveShortcutCommand(press, { keybindings });

@@ -145,7 +145,8 @@ describe("ThreadView", () => {
   it.effect("offers find only on servers that search threads, with its text selected", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("settings")
+      s.loaded("worktreeSetup", null)
+        .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("config", ServerConfigFixtures.serverConfig())
         .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.Find() }))
@@ -166,7 +167,8 @@ describe("ThreadView", () => {
   it.effect("Escape closes find into the composer; the close button leaves focus be", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
+      s.loaded("worktreeSetup", null)
+        .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
@@ -176,6 +178,7 @@ describe("ThreadView", () => {
 
       const closed = yield* Story.make(ThreadView, props);
       closed
+        .loaded("worktreeSetup", null)
         .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
         .keepPending("config")
         .keepPending("settings")
@@ -189,7 +192,8 @@ describe("ThreadView", () => {
   it.effect("announces each search's outcome once, not every count a stream changes", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.given((model) => ({ ...model, findOpen: true }))
+      s.loaded("worktreeSetup", null)
+        .given((model) => ({ ...model, findOpen: true }))
         .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "a needle"]]))
@@ -212,7 +216,8 @@ describe("ThreadView", () => {
   it.effect("refuses an empty title and leaves an unchanged one", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.PressedStartRename())
@@ -251,7 +256,8 @@ describe("ThreadView", () => {
   it.effect("cannot rename once the host says this session may not change threads", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
         .keepPending("settings")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .send(ThreadViewMessage.ReceivedOperateAccess({ granted: false }))
@@ -264,7 +270,8 @@ describe("ThreadView", () => {
   it.effect("asks before archiving only while the confirm-archive setting is on", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true })
         .send(ThreadViewMessage.PickedThreadAction({ value: "archive" }))
@@ -283,7 +290,8 @@ describe("ThreadView", () => {
   it.effect("deletes without asking while the confirm-delete setting is off", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
-      s.keepPending("config")
+      s.loaded("worktreeSetup", null)
+        .keepPending("config")
         .loaded("thread", snapshot([["m-1", "hello"]]))
         .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
         .send(ThreadViewMessage.PickedThreadAction({ value: "delete" }))

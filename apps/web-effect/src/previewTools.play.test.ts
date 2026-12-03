@@ -231,7 +231,7 @@ it.effect("an annotation's screenshot stays behind its chip and sends with it", 
       sendsDirectly: true,
       projectId: ProjectId.make("proj-1"),
     });
-    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
     const inbox = yield* PreviewComposerInbox;
     const record = previewAnnotationContextRecord(annotation);
     const screenshot = new File([new Uint8Array(8)], "preview-annotation-annotation-1.png", {

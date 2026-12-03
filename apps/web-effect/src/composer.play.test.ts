@@ -347,7 +347,7 @@ it.effect("files the provider can't take are refused before they are read", () =
 it.effect("Attach is hidden when the server takes no uploads", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
-    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    yield* play.expect(HtmlLocator.label("Message")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Attach files" })).toBeAbsent();
   }).pipe(
     Effect.provide(

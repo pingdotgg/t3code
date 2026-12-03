@@ -32,8 +32,13 @@ const user = ThreadRow.UserMessage({
   sender: null,
   intent: "turn_start",
   rewind: null,
+  unread: false,
 });
-const working = ThreadRow.Working({ id: "working:run-1", startedAt: "2026-12-01T10:00:00.000Z" });
+const working = ThreadRow.Working({
+  id: "working:run-1",
+  startedAt: "2026-12-01T10:00:00.000Z",
+  compacting: false,
+});
 
 it("setup holds the turn under its message, then rides the working row once the agent starts", () => {
   const preparing = withWorktreeSetupRow([user, working], {
