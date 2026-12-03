@@ -1,30 +1,16 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
-import { T, Var, useGT } from "gt-react";
+import { T, Var } from "gt-react";
 import { useLayoutEffect, useRef } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { Skeleton } from "../ui/skeleton";
 import type { TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
-
-export function OutputLoadingPlaceholder() {
-  const gt = useGT();
-  return (
-    <div role="status" aria-label={gt`Loading output…`}>
-      <div aria-hidden="true" className="flex h-[3lh] flex-col justify-around">
-        <Skeleton shape="pill" className="h-2 w-4/5" />
-        <Skeleton shape="pill" className="h-2 w-3/5" />
-        <Skeleton shape="pill" className="h-2 w-2/5" />
-      </div>
-    </div>
-  );
-}
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
   return (
@@ -71,7 +57,13 @@ export function CommandOutputPanel(props: {
         </div>
       );
     }
-    if (data === null) return <OutputLoadingPlaceholder />;
+    if (data === null) {
+      return (
+        <div className="text-muted-foreground italic">
+          <T>Loading output…</T>
+        </div>
+      );
+    }
     return data.running ? null : (
       <div className="text-muted-foreground italic">
         <T>No output.</T>

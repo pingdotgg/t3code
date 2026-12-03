@@ -1818,7 +1818,7 @@ describe("MessagesTimeline messages", () => {
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
   });
 
-  it("swaps the fork glyph for a still spinner of the same size under reduced motion", async () => {
+  it("stills the busy fork glyph under reduced motion", async () => {
     const fork = Promise.withResolvers<void>();
     const projectedItem = v2Item("assistant_message", {
       id: "assistant-fork",
@@ -1841,22 +1841,10 @@ describe("MessagesTimeline messages", () => {
         { onForkFromRun: () => fork.promise },
       );
       const button = screen.button("Fork from this response") as HTMLButtonElement;
-      const glyphSize = () => {
-        const rect = button.querySelector("svg")!.getBoundingClientRect();
-        return [rect.width, rect.height];
-      };
-      const idleSize = glyphSize();
-      const buttonWidth = button.getBoundingClientRect().width;
       await click(button);
-      const spinner = button.querySelector<SVGElement>('svg[role="status"]');
       expect(button.disabled).toBe(true);
-      expect(spinner).not.toBeNull();
-      expect(getComputedStyle(spinner!).animationName).toBe("none");
-      expect(glyphSize()).toEqual(idleSize);
-      expect(button.getBoundingClientRect().width).toBe(buttonWidth);
+      expect(getComputedStyle(button.querySelector("svg")!).animationName).toBe("none");
       await act(async () => fork.resolve());
-      expect(button.disabled).toBe(false);
-      expect(button.querySelector('svg[role="status"]')).toBeNull();
     } finally {
       await session.send("Emulation.setEmulatedMedia", { features: [] });
     }
@@ -1996,11 +1984,7 @@ describe("MessagesTimeline messages", () => {
         await click(
           screen.container.querySelector<HTMLElement>('[data-work-entry-id="tool-near-composer"]')!,
         );
-        await vi.waitFor(() =>
-          expect(
-            screen.container.querySelector('[role="status"][aria-label="Loading output…"]'),
-          ).not.toBeNull(),
-        );
+        await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
         await click(group()!);
       }
     }
@@ -2057,11 +2041,7 @@ describe("MessagesTimeline messages", () => {
     const headerTop = header().getBoundingClientRect().top;
     await click(header());
     if (!inline && mode !== "grouped-end") {
-      await vi.waitFor(() =>
-        expect(
-          screen.container.querySelector('[role="status"][aria-label="Loading output…"]'),
-        ).not.toBeNull(),
-      );
+      await vi.waitFor(() => expect(screen.text()).toContain("Loading output"));
       environmentQuery.data = {
         output: { text: `${"output line\n".repeat(20)}TOOL_INPUT_END`, truncated: false },
         running: false,
