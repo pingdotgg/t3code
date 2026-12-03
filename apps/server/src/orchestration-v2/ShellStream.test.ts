@@ -5,7 +5,12 @@ import type {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  OrchestrationV2ShellStreamItem as ShellStreamItemSchema,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -13,20 +18,24 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
   activeShellRowsForSubscriber,
+  applyShellStreamWireOptions,
   bufferShellLiveStream,
   coalesceShellApplicationEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
+  diffThreadShell,
   omitIdleSubagentShells,
   omitOlderSettledShells,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
+  shellStreamItemsFromResumeSnapshot,
   shouldPublishShellApplicationEvent,
   skipUnchangedThreadShells,
   toShellApplicationEvent,
@@ -376,6 +385,54 @@ describe("shellStreamItemsFromInitialSnapshot", () => {
       resolvedRepositoryIdentityRoots: ["/workspace/a"],
     });
     expect(JSON.stringify(items[1]).length).toBeLessThan(JSON.stringify(items[0]).length);
+  });
+
+  it("omits duplicate project frames when resolved projects already carry repositoryIdentity", () => {
+    const identity = {
+      canonicalKey: "github.com/test/repo",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/test/repo.git",
+      },
+    };
+    const snapshot = {
+      ...emptyShellSnapshot,
+      projects: [
+        { id: "project-a", workspaceRoot: "/workspace/a", repositoryIdentity: identity },
+        { id: "project-b", workspaceRoot: "/workspace/b", repositoryIdentity: null },
+      ],
+      threads: [shellFixture({})],
+    } as unknown as OrchestrationV2ShellSnapshot;
+
+    expect(
+      shellStreamItemsFromInitialSnapshot({
+        snapshot,
+        resolvedRepositoryIdentityRoots: ["/workspace/a"],
+      }),
+    ).toEqual([{ kind: "snapshot", snapshot }]);
+
+    const mixed = shellStreamItemsFromInitialSnapshot({
+      snapshot,
+      resolvedRepositoryIdentityRoots: ["/workspace/a", "/workspace/b"],
+    });
+    expect(mixed).toHaveLength(2);
+    expect(mixed[1]).toMatchObject({
+      kind: "snapshot",
+      snapshot: {
+        projects: [{ id: "project-b", workspaceRoot: "/workspace/b", repositoryIdentity: null }],
+        threads: [],
+        archivedThreads: [],
+      },
+      resolvedRepositoryIdentityRoots: ["/workspace/b"],
+    });
+
+    const resumed = shellStreamItemsFromResumeSnapshot({
+      snapshot,
+      resolvedRepositoryIdentityRoots: ["/workspace/a"],
+    });
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]?.resolvedRepositoryIdentityRoots).toEqual(["/workspace/a"]);
   });
 });
 
@@ -740,6 +797,263 @@ describe("skipUnchangedThreadShells", () => {
           ...projected([[4, "turn-item.updated"]]),
         ]);
         expect(sent).toEqual([1, 3]);
+      }),
+  );
+});
+
+describe("diffThreadShell and applyShellStreamWireOptions", () => {
+  const encodeStreamItem = Schema.encodeSync(Schema.toCodecJson(ShellStreamItemSchema));
+  const at = (ms: number) => DateTime.makeUnsafe(Date.parse("2026-10-01T00:00:00.000Z") + ms);
+  const fullShell = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ): OrchestrationV2ThreadShell => ({
+    createdBy: "user",
+    creationSource: "web",
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("project-a"),
+    title: "Thread",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    pullRequests: [],
+    lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    activeProviderThreadId: null,
+    latestRunId: null,
+    latestRunRequestedAt: null,
+    latestRunStartedAt: null,
+    latestRunCompletedAt: null,
+    latestRunStopRequested: false,
+    latestRunBackgroundWake: false,
+    activeRunId: null,
+    activityRunStartedAt: null,
+    activityRunStatus: null,
+    blockedOnThreadWait: false,
+    status: "running",
+    lastError: null,
+    lastErrorClass: null,
+    lastErrorCode: null,
+    usageLimitResetAt: null,
+    pendingRuntimeRequest: null,
+    pendingGuestMessageCount: 0,
+    latestVisibleMessage: null,
+    latestUserMessageAt: null,
+    latestUserAuthoredMessageAt: null,
+    hasActionableProposedPlan: false,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    goal: null,
+    itemCount: 1,
+    visibleItemCount: 1,
+    createdAt: at(0),
+    updatedAt: at(0),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    unsettledAt: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    limitRecovery: null,
+    pinnedAt: null,
+    autoSettleDisabledAt: null,
+    pinOrderKey: null,
+    lastVisitedAt: null,
+    opens: null,
+    titleRegeneration: null,
+    lastTitleRegeneration: null,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  it("computes sparse diffs and returns null when keys become undefined or exceed the patch cap", () => {
+    const base = fullShell("a");
+    expect(diffThreadShell(base, fullShell("a"))).toEqual({});
+    expect(
+      diffThreadShell(
+        base,
+        fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(100) }),
+      ),
+    ).toEqual({
+      itemCount: 2,
+      visibleItemCount: 2,
+      updatedAt: at(100),
+    });
+
+    const withOrderKey = fullShell("a", { activeOrderKey: "a0" });
+    expect(diffThreadShell(withOrderKey, base)).toBeNull();
+
+    const manyChanges = fullShell("a", {
+      title: "New",
+      runtimeMode: "approval-required",
+      interactionMode: "plan",
+      branch: "feat/x",
+      worktreePath: "/tmp/wt",
+      status: "completed",
+      latestRunStopRequested: true,
+      latestRunBackgroundWake: true,
+      blockedOnThreadWait: true,
+      hasActionableProposedPlan: true,
+      itemCount: 9,
+      visibleItemCount: 9,
+      updatedAt: at(500),
+    });
+    expect(diffThreadShell(base, manyChanges)).toBeNull();
+  });
+
+  type Step = { readonly advanceMs: number } | OrchestrationV2ShellStreamItem;
+
+  const runWithOptions = (
+    steps: ReadonlyArray<Step>,
+    options: {
+      readonly compactShell?: boolean;
+      readonly compactIds?: boolean;
+      readonly acceptShellDeltas?: boolean;
+    },
+  ) =>
+    applyShellStreamWireOptions(
+      Stream.fromIterable(steps).pipe(
+        Stream.mapEffect((step) =>
+          "advanceMs" in step
+            ? TestClock.adjust(Duration.millis(step.advanceMs)).pipe(Effect.as(null))
+            : Effect.succeed(step),
+        ),
+        Stream.filter((item): item is OrchestrationV2ShellStreamItem => item !== null),
+      ),
+      options,
+    ).pipe(
+      Stream.runCollect,
+      Effect.map((items) => Array.from(items)),
+    );
+
+  it.effect(
+    "emits thread.patched (>80% smaller) and cursor heartbeats after an authoritative snapshot",
+    () =>
+      Effect.gen(function* () {
+        const a0 = fullShell("a");
+        const a1 = fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(1_000) });
+        const aUnchanged = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          updatedAt: at(2_000),
+        });
+        const aFloor = fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(7_000) });
+        const aAck = fullShell("a", { itemCount: 2, visibleItemCount: 2, updatedAt: at(7_500) });
+        const aVisited = fullShell("a", {
+          itemCount: 2,
+          visibleItemCount: 2,
+          lastVisitedAt: at(8_000),
+          updatedAt: at(8_000),
+        });
+
+        const emitted = yield* runWithOptions(
+          [
+            {
+              kind: "snapshot",
+              snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [a0] },
+            },
+            { kind: "thread.updated", sequence: 2, location: "active", thread: a1 },
+            { advanceMs: 1_000 },
+            { kind: "thread.updated", sequence: 3, location: "active", thread: aUnchanged },
+            { advanceMs: 5_000 },
+            { kind: "thread.updated", sequence: 4, location: "active", thread: aFloor },
+            {
+              kind: "thread.updated",
+              sequence: 5,
+              location: "active",
+              thread: aAck,
+              acknowledgesCommand: true,
+            } as OrchestrationV2ShellStreamItem,
+            { kind: "thread.updated", sequence: 6, location: "active", thread: aVisited },
+          ],
+          { compactShell: true, compactIds: true, acceptShellDeltas: true },
+        );
+
+        expect(emitted).toEqual([
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [a0] },
+            compactShell: true,
+            idTable: true,
+          },
+          {
+            kind: "thread.patched",
+            sequence: 2,
+            location: "active",
+            threadId: a0.id,
+            patch: { itemCount: 2, visibleItemCount: 2, updatedAt: at(1_000) },
+          },
+          { kind: "cursor", sequence: 4 },
+          { kind: "cursor", sequence: 5 },
+          {
+            kind: "thread.patched",
+            sequence: 6,
+            location: "active",
+            threadId: a0.id,
+            patch: { lastVisitedAt: at(8_000), updatedAt: at(8_000) },
+          },
+        ]);
+
+        const fullLegacyBytes = JSON.stringify(
+          encodeStreamItem({ kind: "thread.updated", sequence: 2, location: "active", thread: a1 }),
+        ).length;
+        const patchBytes = JSON.stringify(encodeStreamItem(emitted[1]!)).length;
+        const cursorBytes = JSON.stringify(encodeStreamItem(emitted[2]!)).length;
+        expect(patchBytes).toBeLessThan(fullLegacyBytes * 0.2);
+        expect(cursorBytes).toBeLessThan(50);
+      }),
+  );
+
+  it.effect(
+    "falls back to compact thread.updated when untracked, removed, or archived, and preserves legacy streams",
+    () =>
+      Effect.gen(function* () {
+        const a0 = fullShell("a");
+        const a1 = fullShell("a", { title: "Updated" });
+        const a2 = fullShell("a", { title: "Recreated" });
+        const archived = fullShell("a", { title: "Recreated", archivedAt: at(1_000) });
+
+        const deltaItems = yield* runWithOptions(
+          [
+            { kind: "thread.updated", sequence: 1, location: "active", thread: a0 },
+            { kind: "thread.updated", sequence: 2, location: "active", thread: a1 },
+            { kind: "thread.removed", sequence: 3, location: "active", threadId: a0.id },
+            { kind: "thread.updated", sequence: 4, location: "active", thread: a2 },
+            { kind: "thread.updated", sequence: 5, location: "archive", thread: archived },
+            { kind: "thread.updated", sequence: 6, location: "active", thread: a2 },
+          ],
+          { compactShell: true, acceptShellDeltas: true },
+        );
+
+        expect(deltaItems.map((item) => item.kind)).toEqual([
+          "thread.updated",
+          "thread.patched",
+          "thread.removed",
+          "thread.updated",
+          "thread.updated",
+          "thread.updated",
+        ]);
+        expect(deltaItems[0]).toMatchObject({ compactShell: true });
+        expect(deltaItems[1]).toEqual({
+          kind: "thread.patched",
+          sequence: 2,
+          location: "active",
+          threadId: a0.id,
+          patch: { title: "Updated" },
+        });
+
+        const legacyInput: ReadonlyArray<OrchestrationV2ShellStreamItem> = [
+          {
+            kind: "snapshot",
+            snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [a0] },
+          },
+          { kind: "thread.updated", sequence: 2, location: "active", thread: a1 },
+        ];
+        const legacyItems = yield* runWithOptions(legacyInput, {});
+        expect(legacyItems).toEqual(legacyInput);
       }),
   );
 });
