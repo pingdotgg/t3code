@@ -419,9 +419,18 @@ async function loadImagePicker(unavailableMessage: string) {
 
 function isCameraUnavailableError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error ?? "");
-  return /simulator|camera (?:is )?not available|unavailable|resolve the camera activity|no camera/i.test(
+  return /simulator|is not available|unavailable|resolve (?:the )?(?:camera )?activity|no camera/i.test(
     message,
   );
+}
+
+async function isIosSimulator(): Promise<boolean> {
+  try {
+    const device = await import("expo-device");
+    return device.isDevice === false && (device.osName === "iOS" || device.osName === "iPadOS");
+  } catch {
+    return false;
+  }
 }
 
 async function deleteTemporaryComposerFile(uri: string): Promise<void> {
@@ -651,13 +660,22 @@ export async function takeComposerPhoto(input: {
     ReturnType<Awaited<ReturnType<typeof loadImagePicker>>["launchCameraAsync"]>
   > | null = null;
   try {
-    let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
-    try {
-      imagePicker = await loadImagePicker(m(msg("Camera is unavailable on this device.")));
-    } catch {
+    // expo-image-picker sets UIImagePickerController.sourceType = .camera without checking availability on iOS Simulator.
+    if (await isIosSimulator()) {
       return {
         attachments: [],
         error: m(msg("Camera is unavailable on this device.")),
+      };
+    }
+
+    const cameraUnavailableMessage = m(msg("Camera is unavailable on this device."));
+    let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
+    try {
+      imagePicker = await loadImagePicker(cameraUnavailableMessage);
+    } catch {
+      return {
+        attachments: [],
+        error: cameraUnavailableMessage,
       };
     }
 
@@ -739,7 +757,13 @@ export async function takeComposerPhoto(input: {
     }
 
     const sizeBytes = estimateBase64ByteSize(rendered.base64);
-    if (sizeBytes <= 0 || sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+    if (sizeBytes <= 0) {
+      return {
+        attachments: [],
+        error: m(msg`Could not read '${{ name }}'.`),
+      };
+    }
+    if (sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
       return {
         attachments: [],
         error: m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`),

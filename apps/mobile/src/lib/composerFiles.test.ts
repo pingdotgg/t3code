@@ -12,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   launchCamera: vi.fn(),
   getCameraPermissions: vi.fn(),
   requestCameraPermissions: vi.fn(),
+  isDevice: true,
+  osName: "iOS" as string | null,
   copy: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
@@ -94,6 +96,14 @@ vi.mock("expo-image-picker", () => ({
   getCameraPermissionsAsync: mocks.getCameraPermissions,
   requestCameraPermissionsAsync: mocks.requestCameraPermissions,
 }));
+vi.mock("expo-device", () => ({
+  get isDevice() {
+    return mocks.isDevice;
+  },
+  get osName() {
+    return mocks.osName;
+  },
+}));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
@@ -131,6 +141,8 @@ describe("composer file attachments", () => {
     mocks.launchCamera.mockReset();
     mocks.getCameraPermissions.mockReset();
     mocks.requestCameraPermissions.mockReset();
+    mocks.isDevice = true;
+    mocks.osName = "iOS";
     mocks.copy.mockReset();
     mocks.delete.mockReset();
     mocks.open.mockReset();
@@ -1274,14 +1286,36 @@ describe("composer file attachments", () => {
       expect(isForegroundHandoffActive()).toBe(false);
     });
 
+    it("returns camera unavailable on iOS Simulator without invoking UIImagePickerController, while allowing Android emulator", async () => {
+      mocks.isDevice = false;
+      mocks.osName = "iOS";
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: "Camera is unavailable on this device.",
+      });
+      expect(mocks.getCameraPermissions).not.toHaveBeenCalled();
+      expect(mocks.launchCamera).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
+
+      mocks.osName = "Android";
+      mocks.launchCamera.mockResolvedValueOnce({ canceled: true, assets: null });
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: null,
+      });
+      expect(mocks.launchCamera).toHaveBeenCalledOnce();
+    });
+
     it.each([
       {
         message:
-          "Calling the 'launchCameraAsync' function has failed -> Caused by: Camera not available on simulator",
+          "Failed to resolve activity to handle the intent of type android.media.action.IMAGE_CAPTURE",
         expected: "Camera is unavailable on this device.",
       },
       {
-        message: "Failed to resolve the Camera activity",
+        message:
+          "The method or property ImagePicker.launchCameraAsync is not available on ios, are you sure you've linked all the native dependencies properly?",
         expected: "Camera is unavailable on this device.",
       },
       {
@@ -1299,7 +1333,7 @@ describe("composer file attachments", () => {
       expect(isForegroundHandoffActive()).toBe(false);
     });
 
-    it("cleans up temporary files and reports localized errors when rendering fails or exceeds 10 MB", async () => {
+    it("cleans up temporary files and reports localized errors when rendering fails, is empty, or exceeds 10 MB", async () => {
       mocks.launchCamera.mockResolvedValue({ canceled: false, assets: [capturedAsset] });
       mocks.manipulate.mockImplementationOnce(() => ({
         resize: () => {
@@ -1313,6 +1347,26 @@ describe("composer file attachments", () => {
         error: "Could not read 'photo.jpg'.",
       });
       expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+
+      mocks.delete.mockReset();
+      mocks.manipulate.mockImplementationOnce(() => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            width: 100,
+            height: 100,
+            release: mocks.release,
+            saveAsync: async () => ({ uri: rendered.uri, base64: "==" }),
+          }),
+        };
+        return context;
+      });
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: "Could not read 'photo.jpg'.",
+      });
+      expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+      expect(mocks.delete).toHaveBeenCalledWith(rendered.uri);
 
       mocks.delete.mockReset();
       const huge = {
