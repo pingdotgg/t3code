@@ -29,6 +29,8 @@ const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
+const HASH_POSITION_PATTERN = /^#L\d+(?:C\d+|-L?\d+)?$/i;
+
 const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+|-L?\d+)?)$/i;
 
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
@@ -1063,14 +1065,23 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     )
       continue;
     // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-    const basename = path.slice(path.lastIndexOf("/") + 1);
+    let basename = path.slice(path.lastIndexOf("/") + 1);
+    let hasHashPosition = false;
     if (
       !POSITION_SUFFIX_PATTERN.test(path) &&
       !FILE_EXTENSION_PATTERN.test(basename) &&
       !EXTENSIONLESS_FILE_NAMES.has(basename)
-    )
-      continue;
-    if (!parseMarkdownFileLink(path)) continue;
+    ) {
+      const { path: rawPath, hash } = splitMarkdownLinkSearchAndHash(path);
+      basename = rawPath.slice(rawPath.lastIndexOf("/") + 1);
+      hasHashPosition =
+        rawPath.length + hash.length === path.length &&
+        HASH_POSITION_PATTERN.test(hash) &&
+        (FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename));
+      if (!hasHashPosition) continue;
+    }
+    const parsed = parseMarkdownFileLink(path);
+    if (!parsed || (hasHashPosition && parsed.line === undefined)) continue;
     paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;
