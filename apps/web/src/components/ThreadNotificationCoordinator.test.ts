@@ -853,6 +853,83 @@ it("ignores replaced and stale suppressed results from an earlier Windows Electr
   expect(dismissThreadNotification).not.toHaveBeenCalled();
 });
 
+it.each(["hidden", "removed"] as const)(
+  "keeps the newer Windows Electron alert when the previous thread is %s before display settles",
+  async (pruning) => {
+    const firstShow = createDeferred<DesktopThreadNotificationResult>();
+    const secondShow = createDeferred<DesktopThreadNotificationResult>();
+    let displayedThread: ThreadId | null = null;
+    const showThreadNotification = vi
+      .fn<NonNullable<DesktopBridge["showThreadNotification"]>>()
+      .mockImplementationOnce((target) => {
+        displayedThread = target.threadId;
+        return firstShow.promise;
+      })
+      .mockImplementationOnce((target) => {
+        displayedThread = target.threadId;
+        return secondShow.promise;
+      });
+    const dismissThreadNotification = vi.fn(async () => {
+      if (displayedThread === "thread-b") secondShow.resolve("suppressed");
+      displayedThread = null;
+    });
+
+    await using app = setup({
+      platform: "Win32",
+      desktopBridge: {
+        getClientPlatform: () => "win32",
+        setNotificationBadge: vi.fn(async () => undefined),
+        onNotificationBadgeClear: () => () => undefined,
+        showThreadNotification,
+        dismissThreadNotification,
+        onThreadNotificationActivate: () => () => undefined,
+      },
+    });
+    state.shells.set("one", shell({ id: "thread-a" }));
+    state.shells.set("two", shell({ id: "thread-b" }));
+    app.start();
+    dismissThreadNotification.mockClear();
+
+    state.shells.set("one", shell({ id: "thread-a", hasPendingApprovals: true }));
+    firstShow.resolve("shown");
+    await firstShow.promise;
+    expect(state.badge).toHaveBeenLastCalledWith(1);
+
+    state.shells.set("two", shell({ id: "thread-b", hasPendingUserInput: true }));
+    if (pruning === "hidden") {
+      app.setHiddenThreadKeys(
+        new Set([
+          threadKey({
+            environmentId: EnvironmentId.make("one"),
+            threadId: ThreadId.make("thread-a"),
+          }),
+        ]),
+      );
+    } else {
+      app.setEnvironmentIds(["two"]);
+    }
+    expect(displayedThread).toBe("thread-b");
+    expect(dismissThreadNotification).not.toHaveBeenCalled();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+
+    secondShow.resolve("shown");
+    await secondShow.promise;
+    expect(state.badge).toHaveBeenLastCalledWith(1);
+    expect(displayedThread).toBe("thread-b");
+
+    app.setHiddenThreadKeys(
+      new Set([
+        threadKey({
+          environmentId: EnvironmentId.make("two"),
+          threadId: ThreadId.make("thread-b"),
+        }),
+      ]),
+    );
+    expect(displayedThread).toBeNull();
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+  },
+);
+
 it("uses the Windows browser Service Worker with Open thread action, activation messages, focus/prune cleanup, and TypeError action retry", async () => {
   const { registration } = createFakeSwRegistration("activated");
   const mockBanner = { close: vi.fn() };

@@ -571,6 +571,8 @@ export function startThreadNotifications(
           body: thread.title,
           actionLabel: m(msg("Open thread")),
         });
+        // The main process replaces the banner before its display result reaches this renderer.
+        windowsTracker.clearBanner();
         void showDesktopNotification(payload)
           .then((result) => {
             if (result === "replaced") return;
