@@ -406,6 +406,8 @@ export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBa
 const OrchestratorMcpThreadBrief = Schema.Struct({
   goal: Schema.String,
   next: Schema.NullOr(Schema.String),
+  /** The agent's plain-language answer to "where are we". Absent when unset or from older peers. */
+  status: Schema.optional(Schema.NullOr(Schema.String)),
   updatedAt: IsoDateTime,
 });
 

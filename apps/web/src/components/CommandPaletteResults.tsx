@@ -244,7 +244,10 @@ function DisabledCommandPaletteResultRow(props: {
           ) : props.item.matchHint ? (
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
-            <span className="min-w-0 text-muted-foreground/70 text-xs">
+            <span
+              className="line-clamp-3 min-w-0 wrap-anywhere text-muted-foreground/70 text-xs"
+              data-command-palette-description="true"
+            >
               {props.item.description}
             </span>
           ) : null}
@@ -309,7 +312,10 @@ function CommandPaletteResultRow(props: {
           ) : props.item.matchHint ? (
             <SearchMatchHintLine hint={props.item.matchHint} />
           ) : props.item.description ? (
-            <span className="min-w-0 text-muted-foreground/70 text-xs">
+            <span
+              className="line-clamp-3 min-w-0 wrap-anywhere text-muted-foreground/70 text-xs"
+              data-command-palette-description="true"
+            >
               {props.item.description}
             </span>
           ) : null}

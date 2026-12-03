@@ -51,8 +51,13 @@ const shells = new Map([
       brief: {
         goal: "Importer runs on Postgres",
         next: "Rebase #41 onto main",
+        status: "We are moving the importer to Postgres.\nOne rebase is left.",
         updatedAt: "2026-12-02T11:50:00.000Z",
       },
+      // Its last turn began after the brief and ran to completion: the agent did not update it.
+      status: "completed",
+      latestRunStartedAt: DateTime.makeUnsafe(NOW - 5 * 60_000),
+      latestRunCompletedAt: DateTime.makeUnsafe(NOW - 2 * 60_000),
     }),
   ],
   [
@@ -66,7 +71,17 @@ const shells = new Map([
       },
     }),
   ],
-  [ownThreadId, shell(ownThreadId, "Own thread")],
+  [
+    ownThreadId,
+    shell(ownThreadId, "Own thread", {
+      brief: {
+        goal: "Finish the status work",
+        next: null,
+        status: "We are wiring the status through.\nNothing for you to do.",
+        updatedAt: "2026-12-02T11:55:00.000Z",
+      },
+    }),
+  ],
 ]);
 
 const compactMessageId = MessageId.make("message:compact");
@@ -138,6 +153,8 @@ describe("threadContextNotes", () => {
       assert.include(linked!.text, "Port the importer");
       assert.include(linked!.text, "Goal: Importer runs on Postgres");
       assert.include(linked!.text, "Next: Rebase #41 onto main");
+      assert.include(linked!.text, "We are moving the importer to Postgres.\nOne rebase is left.");
+      assert.include(linked!.text, "out of date: the agent finished a turn without updating it");
     }),
   );
 
@@ -147,6 +164,10 @@ describe("threadContextNotes", () => {
       assert.include(
         afterCompact.find((note) => note.key === "t3_thread_state")?.text ?? "",
         "compacted at turn 1",
+      );
+      assert.include(
+        afterCompact.find((note) => note.key === "t3_thread_state")?.text ?? "",
+        "We are wiring the status through.",
       );
       const afterPoll = yield* notesFor({
         ordinal: 3,

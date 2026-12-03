@@ -6724,6 +6724,7 @@
     ]
   ],
   "7d512c292d0ce812": "Chats activos",
+  "ab152e8eae9c5eb3": [["_gt_1"], " (desactualizado: el agente terminó un turno sin actualizarlo)"],
   "629174f94aa4bb83": "Enviar el prompt rápido de todos modos",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
@@ -10301,6 +10302,14 @@
   "f7a70ef48552c98f": "Abrir pregunta",
   "9ac6bebc42b426de": "Reanudar",
   "426354e32729bb5a": "Borrar",
+  "960c52b8d97eea57": [
+    "Actualizado ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "bfcd232c96847018": "Desactualizado: el agente terminó un turno sin actualizarlo",
   "0e3886b02fb92ae3": "El agente no responde a Detener",
   "a9586d74868273b7": "Deteniendo",
   "aae1e87a3919b642": "Puede que tenga poca memoria. Forzar la detención mata sus procesos.",

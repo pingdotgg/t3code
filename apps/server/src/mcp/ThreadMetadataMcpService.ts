@@ -6,6 +6,7 @@ import {
   type ThreadMetadataMcpAction,
   type ThreadMetadataMcpUpdateInput,
   type ThreadMetadataMcpUpdateResult,
+  THREAD_BRIEF_STATUS_MAX_CHARS,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -60,6 +61,15 @@ function commandId(input: {
   );
 }
 
+/** The status prose, cut at a character boundary to the stored limit. */
+function briefStatus(text: string): string {
+  if (text.length <= THREAD_BRIEF_STATUS_MAX_CHARS) return text;
+  let end = THREAD_BRIEF_STATUS_MAX_CHARS - 1;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return `${text.slice(0, end).trimEnd()}…`;
+}
+
 function metadataCommand(input: {
   readonly commandId: CommandId;
   readonly threadId: ThreadId;
@@ -85,7 +95,11 @@ function metadataCommand(input: {
         type: "thread.metadata.update",
         commandId: input.commandId,
         threadId: input.threadId,
-        brief: { goal: input.update.goal!, next: input.update.next ?? null },
+        brief: {
+          goal: input.update.goal!,
+          next: input.update.next ?? null,
+          ...(input.update.status == null ? {} : { status: briefStatus(input.update.status) }),
+        },
       };
   }
 }
@@ -118,7 +132,13 @@ export function resultFromThread(input: {
           brief:
             input.thread.brief == null
               ? null
-              : { goal: input.thread.brief.goal, next: input.thread.brief.next },
+              : {
+                  goal: input.thread.brief.goal,
+                  next: input.thread.brief.next,
+                  ...(input.thread.brief.status == null
+                    ? {}
+                    : { status: input.thread.brief.status }),
+                },
         }
       : {}),
     updatedAt: DateTime.formatIso(input.thread.updatedAt),
