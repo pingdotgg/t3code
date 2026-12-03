@@ -17,12 +17,14 @@ import {
   PinOff,
   Search,
   Settings,
+  Undo2,
 } from "lucide";
 
 import {
   Alert,
   Button,
   Dialog,
+  InlineButton,
   Input,
   ListRow,
   LucideIcon,
@@ -494,30 +496,45 @@ export function UndoNotice(
   undo: NonNullable<SidebarModel["undo"]>,
   shortcut: string | null,
 ) {
+  const label = shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo"));
   return h.div
     .attr("role", "status")
-    .class(
-      "flex min-w-0 flex-1 items-center justify-end gap-1 overflow-hidden whitespace-nowrap text-[11px] text-sidebar-muted-foreground",
-    )
+    .class("@container flex min-w-0 flex-1")
     .children(
       h.span
         .class("sr-only")
         .children(
           m(
-            msg`${{ summary: m(UNDO_ANNOUNCEMENT[undo.action]({ count: undo.count })) }}, ${{ label: shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")) }}`,
+            msg`${{ summary: m(UNDO_ANNOUNCEMENT[undo.action]({ count: undo.count })) }}, ${{ label }}`,
           ),
         ),
-      h.span
-        .attr("aria-hidden", "true")
-        .class("truncate")
-        .children(m(UNDO_SUMMARY[undo.action]({ count: undo.count }))),
-      Button(h, { variant: "link", size: "micro", onPress: SidebarMessage.PressedUndo() })
-        .attr("aria-label", m(msg("Undo")))
-        .attr("title", shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")))
-        .class("text-foreground")
+      // apps/web's reversed wrap: a summary that does not fit beside the button drops to a
+      // second line that overflow hides, instead of truncating mid-word.
+      h.div
+        .class(
+          "flex h-6 min-w-0 flex-1 flex-row-reverse flex-wrap gap-x-1 overflow-hidden text-2xs leading-6 whitespace-nowrap text-sidebar-muted-foreground transition-opacity duration-200 ease-out starting:opacity-0",
+        )
         .children(
-          SidebarIcons.undo(h, 11),
-          shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")),
+          InlineButton(h, { onPress: SidebarMessage.PressedUndo() })
+            .attr("aria-label", m(msg("Undo")))
+            .attr("title", label)
+            .class("min-w-0 shrink!")
+            .children(
+              // The icon's negative margin cancels its width, so beside the label it sits in
+              // clipped space; once the label wraps away, the icon shows.
+              h.span
+                .class("flex h-6 min-w-0 flex-wrap justify-end overflow-hidden")
+                .children(
+                  LucideIcon(h, Undo2, { size: 16 }).attr(
+                    "class",
+                    "-ml-4 h-6 w-4 @max-[1rem]:invisible",
+                  ),
+                  h.span.children(label),
+                ),
+            ),
+          h.span
+            .attr("aria-hidden", "true")
+            .children(m(UNDO_SUMMARY[undo.action]({ count: undo.count }))),
         ),
     );
 }
