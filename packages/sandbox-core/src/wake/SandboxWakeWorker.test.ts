@@ -8,6 +8,7 @@ import {
 import type * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -29,6 +30,19 @@ const SANDBOX_REF: SandboxProviderRef = {
 
 const FAKE_RUNTIME_CONTEXT = {} as Alchemy.BaseRuntimeContext;
 const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
+
+const layerStaticSandboxRegistry = (entries: Readonly<Record<string, SandboxProviderRef>>) =>
+  Layer.succeed(
+    SandboxWakeWorker.EnvironmentSandboxRegistry,
+    SandboxWakeWorker.EnvironmentSandboxRegistry.of({
+      findByEnvironment: (target) =>
+        Effect.succeed(
+          Object.hasOwn(entries, target.environmentId)
+            ? Option.some(entries[target.environmentId]!)
+            : Option.none(),
+        ),
+    }),
+  );
 
 describe("SandboxWakeWorker", () => {
   it.effect(
@@ -58,7 +72,7 @@ describe("SandboxWakeWorker", () => {
 
       const serverLayer = SandboxWakeWorker.layerEnvironmentWakeRpcHandlers.pipe(
         Layer.provide(
-          SandboxWakeWorker.layerStaticSandboxRegistry({
+          layerStaticSandboxRegistry({
             "env-sandbox": SANDBOX_REF,
             "env-missing": { ...SANDBOX_REF, externalId: "missing-sbx" },
           }),

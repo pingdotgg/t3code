@@ -9,7 +9,6 @@ import {
 } from "@t3tools/contracts/sandbox";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
@@ -41,20 +40,6 @@ export class EnvironmentSandboxRegistry extends Context.Service<
     ) => Effect.Effect<Option.Option<SandboxProviderRef>, EnvironmentSandboxRegistryError>;
   }
 >()("@t3tools/sandbox-core/wake/SandboxWakeWorker/EnvironmentSandboxRegistry") {}
-
-export const layerStaticSandboxRegistry = (entries: Readonly<Record<string, SandboxProviderRef>>) =>
-  Layer.succeed(
-    EnvironmentSandboxRegistry,
-    EnvironmentSandboxRegistry.of({
-      findByEnvironment: Effect.fn("EnvironmentSandboxRegistry.findByEnvironment")((target) =>
-        Effect.succeed(
-          Object.hasOwn(entries, target.environmentId)
-            ? Option.some(entries[target.environmentId]!)
-            : Option.none(),
-        ),
-      ),
-    }),
-  );
 
 /**
  * Modular Alchemy `Cloudflare.RpcWorker` declaration for `EnvironmentWakeRpcs`.
