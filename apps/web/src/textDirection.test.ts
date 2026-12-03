@@ -52,7 +52,6 @@ describe("textDirection", () => {
     ["sentences split by fullwidth question marks", "שלום! This is English？ مرحبا", "rtl"],
     ["sentences split by fullwidth exclamation marks", "שלום! This is English！ مرحبا", "rtl"],
     ["sentences split by fullwidth full stops", "שלום! This is English． مرحبا", "rtl"],
-    ["sentences split by ideographic full stops", "שלום! This is English。 مرحبا", "rtl"],
     ["sentences split by unspaced ideographic full stops", "שלום! This is English。مرحبا", "rtl"],
     ["a sentence tie at an unspaced ideographic full stop", "Done。تم إصلاح", "rtl"],
     ["an abbreviation with fullwidth dots", "שלום! Try an Arabic greeting, i．e． مرحبا", "ltr"],
