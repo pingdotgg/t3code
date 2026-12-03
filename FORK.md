@@ -140,8 +140,9 @@ a pull request: a clean one whose required checks pass lands by itself; a confli
 waits for a person. A sync branch carries upstream's workflows, new ones included, and its checks run them before anyone
 has read them: so the repository keeps no secret of its own (the sync App's key is a secret of the `upstream-sync`
 environment, which takes main alone), workflow tokens are read-only by default, and the release runner refuses every job
-that isn't a tag's release. To hold the syncs, disable the workflow (`gh workflow disable "Upstream sync"`) and turn off
-auto-merge on an open sync pull request (`gh pr merge --disable-auto <n>`): a sync pull request closed unmerged is opened
+that isn't a tag's release. To hold the syncs: disable the workflow (`gh workflow disable "Upstream sync"`), let a run already
+under way finish or cancel it (`gh run list --workflow upstream-sync.yml`, `gh run cancel <id>`), and then turn off
+auto-merge on an open sync pull request (`gh pr merge --disable-auto <n>`). A sync pull request closed unmerged is opened
 again by the next run.
 
 ## Building, testing, releasing
