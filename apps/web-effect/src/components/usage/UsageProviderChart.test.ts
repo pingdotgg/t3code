@@ -58,3 +58,26 @@ it.effect("hovers by the period count of the latest render, not the first", () =
     yield* Fiber.interrupt(fiber);
   }),
 );
+
+it.effect("keeps a resting pointer on the period under it when the period count changes", () =>
+  Effect.gen(function* () {
+    vi.stubGlobal("requestAnimationFrame", () => 1);
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    const listening = yield* Deferred.make<void>();
+    const hovered = yield* Queue.unbounded<number | null>();
+    const counts = yield* Queue.unbounded<{ readonly count: number }>();
+    const { node, moveTo } = plot(listening);
+    const fiber = yield* trackPlotPointer(node, { count: 90 }, Stream.fromQueue(counts)).pipe(
+      Stream.runForEach((index) => Queue.offer(hovered, index)),
+      Effect.forkChild,
+    );
+    yield* Deferred.await(listening);
+    moveTo(75);
+    expect(yield* Queue.take(hovered)).toBe(67);
+    yield* Queue.offer(counts, { count: 7 });
+    expect(yield* Queue.take(hovered)).toBe(5);
+    yield* Queue.offer(counts, { count: 90 });
+    expect(yield* Queue.take(hovered)).toBe(67);
+    yield* Fiber.interrupt(fiber);
+  }),
+);

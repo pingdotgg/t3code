@@ -208,12 +208,21 @@ export const trackPlotPointer = (
     Effect.gen(function* () {
       let count = initial.count;
       let index: number | null = null;
-      // A new period changes the column count under a resting pointer; the next move reports
-      // its index again against the new count.
+      // The pointer's x as a fraction of the plot, so a period change re-derives the hovered one.
+      let fraction: number | null = null;
+      const report = () => {
+        const next =
+          fraction === null || count === 0
+            ? null
+            : Math.min(count - 1, Math.max(0, Math.round(fraction * (count - 1))));
+        if (next === index) return;
+        index = next;
+        Queue.offerUnsafe(queue, next);
+      };
       yield* Stream.runForEach(changes, (next) =>
         Effect.sync(() => {
           count = next.count;
-          index = null;
+          report();
         }),
       ).pipe(Effect.forkScoped);
       yield* Effect.acquireRelease(
@@ -259,19 +268,14 @@ export const trackPlotPointer = (
             const x = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
             const y = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
             pointer = { x, y };
-            const next = Math.min(
-              count - 1,
-              Math.max(0, Math.round((x / bounds.width) * (count - 1))),
-            );
-            if (next !== index) {
-              index = next;
-              Queue.offerUnsafe(queue, next);
-            }
+            fraction = x / bounds.width;
+            report();
             // The tooltip's size is known only once the new period has rendered.
             if (frame === 0) frame = requestAnimationFrame(place);
           };
           const onLeave = () => {
             pointer = null;
+            fraction = null;
             index = null;
             Queue.offerUnsafe(queue, null);
           };
