@@ -136,6 +136,48 @@ describe("CDP relay", () => {
       { method: "Runtime.consoleAPICalled", params: {}, sessionId: "iframe-session" },
     ]);
   });
+
+  it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
+    let answerFrameTree = () => {};
+    let relay: CdpRelayConnection | undefined;
+    const send = vi.fn<CdpRelayTarget["send"]>((method, _params, _sessionId, _owner, received) => {
+      if (method !== "Page.getFrameTree") return Promise.resolve({ method });
+      return new Promise((resolve) => {
+        answerFrameTree = () => {
+          received?.();
+          relay!.event("Page.frameNavigated", { frame: { id: "F" } }, "");
+          resolve({ frameTree: { frame: { id: "F" } } });
+        };
+      });
+    });
+    const written: Array<Record<string, unknown>> = [];
+    relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    await settle();
+    const page = (id: number, method: string) =>
+      relay!.receive(JSON.stringify({ id, method, sessionId: "t3-preview-page" }));
+    page(2, "Page.getFrameTree");
+    page(3, "Runtime.enable");
+    page(4, "Inspector.enable");
+    await settle();
+    // Crash detection stays live; other page commands wait for the snapshot reply.
+    expect(send.mock.calls.map(([method]) => method)).toEqual([
+      "Page.getFrameTree",
+      "Inspector.enable",
+    ]);
+    written.length = 0;
+    answerFrameTree();
+    await settle();
+    expect(written.slice(0, 2)).toEqual([
+      { id: 2, result: { frameTree: { frame: { id: "F" } } }, sessionId: "t3-preview-page" },
+      {
+        method: "Page.frameNavigated",
+        params: { frame: { id: "F" } },
+        sessionId: "t3-preview-page",
+      },
+    ]);
+    expect(send.mock.calls.map(([method]) => method)).toContain("Runtime.enable");
+  });
 });
 
 describe("CDP relay extra sessions", () => {
