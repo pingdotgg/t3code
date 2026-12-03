@@ -8,9 +8,11 @@ import {
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
+import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
@@ -175,5 +177,47 @@ it.effect("counts as listed only once the thread list names it, so a new fork is
     // Leaving the list now reads as a delete; the flag stays to say so.
     s.loaded("shells", shell([]));
     assert.isTrue(s.model.listed);
+  }),
+);
+
+it.effect("finds in the side chat's own turns and reveals each match it steps to", () =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("client")
+      .keepPending("shells")
+      .loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+      .loaded("thread", snapshot("Side chat", ["a needle", "no match", "another needle"]))
+      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .send(SideChatPaneMessage.PressedFindShortcut())
+      .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
+      .resolve(HtmlCommand.Focus, { found: true })
+      .resolve(HtmlCommand.Select, { found: true })
+      .send(SideChatPaneMessage.UpdatedFindQuery({ value: "needle" }));
+    const rowOf = (index: number) =>
+      s.queries.thread._tag === "Success" ? s.queries.thread.value.rows[index]?.id : undefined;
+    assert.strictEqual(s.model.findAnnouncement, "1/2");
+    assert.strictEqual(s.model.scrollRequest.rowId, rowOf(0));
+
+    s.send(SideChatPaneMessage.PressedFindNext());
+    assert.strictEqual(s.model.findAnnouncement, "2/2");
+    assert.strictEqual(s.model.scrollRequest.rowId, rowOf(2));
+
+    s.send(SideChatPaneMessage.ClosedFind());
+    assert.isFalse(s.model.findOpen);
+    assert.strictEqual(s.model.findQuery, "");
+  }),
+);
+
+it.effect("leaves the find shortcut to the browser where the server does not search threads", () =>
+  Effect.gen(function* () {
+    const s = yield* Story.make(SideChatPane, props);
+    s.keepPending("client")
+      .keepPending("shells")
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("thread", snapshot("Side chat", ["a needle"]))
+      .emitted(SideChatPaneEvents.ChangedTab({ title: "Side chat", state: null, used: true }))
+      .send(SideChatPaneMessage.PressedFindShortcut())
+      .expectNone();
+    assert.isFalse(s.model.findOpen);
   }),
 );

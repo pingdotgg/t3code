@@ -10,7 +10,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -20,12 +20,17 @@ import { msg } from "gt-i18n";
 import { Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { keybindingsOf, shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import {
+  keybindingsOf,
+  resolveShortcutCommand,
+  shortcutLabelForCommand,
+} from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   QuestionAnswers,
   extractModelOptions,
   isThreadActiveStatus,
+  modelNamesOf,
   type ShellState,
   type ProviderModelOption,
 } from "../../model.ts";
@@ -43,7 +48,8 @@ import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
-import { CiteSelectionToolbar } from "../thread/mounts.ts";
+import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
+import { FindBar, findInRows, localFindBarState, stepFindIndex } from "../thread/threadFind.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
@@ -98,6 +104,15 @@ const SideChatPaneModel = Schema.Struct({
   requestSeq: Schema.Number,
   /** The environment's thread list has named this side chat, so leaving it means a delete. */
   listed: Schema.Boolean,
+  /**
+   * apps/web SideThreadPane's own find, over the side chat's loaded turns: the query, the
+   * selected match, a count bumped by each search or step, and what the bar last announced.
+   */
+  findOpen: Schema.Boolean,
+  findQuery: Schema.String,
+  findIndex: Schema.Number,
+  findNavigation: Schema.Number,
+  findAnnouncement: Schema.String,
 });
 
 export const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -140,6 +155,13 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   ComposerHandledRequest: { seq: Schema.Number },
   PressedAttachment: { attachment: AttachmentTarget },
+  /** The find shortcut pressed inside the side chat, which finds in it instead of the thread. */
+  PressedFindShortcut: {},
+  UpdatedFindQuery: { value: Schema.String },
+  PressedFindNext: {},
+  PressedFindPrevious: {},
+  /** Escape in the side chat or the bar's close button. */
+  ClosedFind: {},
 });
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
@@ -369,6 +391,11 @@ const SideChatPaneBase = Html.component({
     composerRequest: null,
     requestSeq: 0,
     listed: false,
+    findOpen: false,
+    findQuery: "",
+    findIndex: 0,
+    findNavigation: 0,
+    findAnnouncement: "",
   }),
   update: {
     EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
@@ -538,6 +565,24 @@ const SideChatPaneBase = Html.component({
     PressedAttachment: ($, { attachment }) =>
       $.emit(SideChatPaneEvents.RequestedOpenAttachment({ attachment })),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+    // apps/web: find again from the start while open, with the query selected for retyping.
+    PressedFindShortcut: ($) =>
+      !findEnabled($.queries.config)
+        ? $.model
+        : selectFind(
+            $.evolve({ findOpen: true }).run(
+              HtmlCommand.focus(SideChatFindInput, () => Component.noop),
+              HtmlCommand.select(SideChatFindInput, () => Component.noop),
+            ),
+            snapshotOf($.queries.thread),
+            $.model.findOpen ? 0 : $.model.findIndex,
+          ),
+    UpdatedFindQuery: ($, { value }) =>
+      selectFind($.evolve({ findQuery: value }), snapshotOf($.queries.thread), 0),
+    PressedFindNext: ($) => stepFind($, snapshotOf($.queries.thread), 1),
+    PressedFindPrevious: ($) => stepFind($, snapshotOf($.queries.thread), -1),
+    ClosedFind: ($) =>
+      $.evolve({ findOpen: false, findQuery: "", findIndex: 0, findAnnouncement: "" }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
@@ -571,6 +616,7 @@ const SideChatPaneBase = Html.component({
     const canAddToChat = hasMessages(snapshot);
     const isRunning = detail !== null && isThreadActiveStatus(detail.status);
     const isWorking = snapshot?.rows.some((row) => row._tag === "Working") === true;
+    const find = localFindBarState(snapshot?.rows ?? [], model.findQuery, model.findIndex);
     const icon = (node: Parameters<typeof LucideIcon>[1]) =>
       LucideIcon(h, node, { size: 14 }).attr("class", "pointer-events-none size-3.5");
 
@@ -648,9 +694,41 @@ const SideChatPaneBase = Html.component({
         .on("drop", ({ files }) => SideChatPaneMessage.DroppedFiles({ files: [...files] }))
         .on("dragenter", SideChatPaneMessage.EnteredFileDrop())
         .on("dragleave", SideChatPaneMessage.LeftFileDrop())
+        // apps/web useChatShortcuts: find and its Escape inside a side chat are the side chat's.
+        .on(
+          "keydown",
+          (press) => {
+            if (press.composing) return undefined;
+            if (model.findOpen && press.key === "Escape") return SideChatPaneMessage.ClosedFind();
+            return resolveShortcutCommand(press, {
+              keybindings: keybindingsOf(h.queries.config),
+            }) === "chat.find" && findEnabled(h.queries.config)
+              ? SideChatPaneMessage.PressedFindShortcut()
+              : undefined;
+          },
+          { preventDefault: true },
+        )
         .children(
           model.fileDragActive && FileDropOverlay(h, m),
           props.embedded === true ? null : header,
+          model.findOpen &&
+            FindBar(h, m, {
+              query: model.findQuery,
+              state: find,
+              announcement: model.findAnnouncement,
+              input: SideChatFindInput,
+              className: [
+                "absolute right-3 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]",
+                props.embedded === true ? "top-3" : "top-12",
+              ].join(" "),
+              on: {
+                changed: (value) => SideChatPaneMessage.UpdatedFindQuery({ value }),
+                next: SideChatPaneMessage.PressedFindNext(),
+                previous: SideChatPaneMessage.PressedFindPrevious(),
+                escape: SideChatPaneMessage.ClosedFind(),
+                close: SideChatPaneMessage.ClosedFind(),
+              },
+            }),
           ConfirmDialog.Root(h, {
             m,
             state: model.confirmingDelete,
@@ -671,73 +749,90 @@ const SideChatPaneBase = Html.component({
                 props: { environmentId: props.environmentId, threadId: props.threadId },
                 onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
               }),
-              h.div.class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4").children(
-                // A side chat starts from its parent's context; apps/web shows no empty-state copy.
-                snapshot.rows.length > 0 &&
-                  ThreadTimeline(h, {
-                    props: {
-                      rows: snapshot.rows,
-                      threadId: props.threadId,
-                      theme: props.theme,
-                      busy: isRunning || isWorking,
-                      findQuery: "",
-                      readOnly: false,
-                      guestShareId: null,
-                      hasEarlier: snapshot.meta.hasEarlier,
-                      loadingEarlier: snapshot.meta.loadingEarlier,
-                      earlierError: snapshot.meta.earlierError,
-                      scrollRequest: model.scrollRequest,
-                      cwd: snapshot.meta.worktreePath ?? props.cwd,
-                      environmentId: props.environmentId,
-                    },
-                    onEmit: (event) => {
-                      switch (event._tag) {
-                        case "DecidedApproval":
-                          return SideChatPaneMessage.PressedApprovalDecision({
-                            requestId: event.requestId,
-                            decision: event.decision,
-                          });
-                        case "RequestedLoadEarlier":
-                          return SideChatPaneMessage.PressedLoadEarlier();
-                        case "RequestedSendAppMessage":
-                          return SideChatPaneMessage.RequestedSendAppMessage({ text: event.text });
-                        case "RequestedOpenAttachment":
-                          return SideChatPaneMessage.PressedAttachment({
-                            attachment: event.attachment,
-                          });
-                        default:
-                          return undefined;
-                      }
-                    },
+              h.div
+                .class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4")
+                .onMount(
+                  HighlightFindMatches({
+                    active: model.findOpen,
+                    query: model.findOpen ? model.findQuery : "",
+                    activeRowId: find.match?.rowId ?? null,
+                    activeOccurrence: find.match?.occurrence ?? 0,
+                    navigation: String(model.findNavigation),
                   }),
-                snapshot.meta.queued.length > 0 &&
-                  QueuedMessages(h, m, {
-                    meta: snapshot.meta,
-                    workspaceMissing: false,
-                    showAll: model.showAllQueued,
-                    editingRunId: model.editingQueuedRunId,
-                    steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
-                      keybindings: keybindingsOf(h.queries.config),
-                      context: { terminalFocus: false },
+                )
+                .children(
+                  // A side chat starts from its parent's context; apps/web shows no empty-state copy.
+                  snapshot.rows.length > 0 &&
+                    ThreadTimeline(h, {
+                      props: {
+                        rows: snapshot.rows,
+                        threadId: props.threadId,
+                        theme: props.theme,
+                        busy: isRunning || isWorking,
+                        findQuery: model.findOpen ? model.findQuery : "",
+                        readOnly: false,
+                        guestShareId: null,
+                        hasEarlier: snapshot.meta.hasEarlier,
+                        loadingEarlier: snapshot.meta.loadingEarlier,
+                        earlierError: snapshot.meta.earlierError,
+                        scrollRequest: model.scrollRequest,
+                        modelNames: modelNamesOf(
+                          Option.getOrNull(AsyncResult.value(h.queries.config)),
+                        ),
+                        cwd: snapshot.meta.worktreePath ?? props.cwd,
+                        environmentId: props.environmentId,
+                      },
+                      onEmit: (event) => {
+                        switch (event._tag) {
+                          case "DecidedApproval":
+                            return SideChatPaneMessage.PressedApprovalDecision({
+                              requestId: event.requestId,
+                              decision: event.decision,
+                            });
+                          case "RequestedLoadEarlier":
+                            return SideChatPaneMessage.PressedLoadEarlier();
+                          case "RequestedSendAppMessage":
+                            return SideChatPaneMessage.RequestedSendAppMessage({
+                              text: event.text,
+                            });
+                          case "RequestedOpenAttachment":
+                            return SideChatPaneMessage.PressedAttachment({
+                              attachment: event.attachment,
+                            });
+                          default:
+                            return undefined;
+                        }
+                      },
                     }),
-                    editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
-                      keybindings: keybindingsOf(h.queries.config),
-                      context: { composerFocus: true },
+                  snapshot.meta.queued.length > 0 &&
+                    QueuedMessages(h, m, {
+                      meta: snapshot.meta,
+                      workspaceMissing: false,
+                      showAll: model.showAllQueued,
+                      editingRunId: model.editingQueuedRunId,
+                      steerShortcut: shortcutLabelForCommand("thread.steerQueuedMessage", {
+                        keybindings: keybindingsOf(h.queries.config),
+                        context: { terminalFocus: false },
+                      }),
+                      editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
+                        keybindings: keybindingsOf(h.queries.config),
+                        context: { composerFocus: true },
+                      }),
+                      editBlockedReason: queuedRunEditBlockedReason(
+                        { openQuestionCount: snapshot.meta.pendingQuestions.length },
+                        m,
+                      ),
+                      on: {
+                        cancel: (runId) => SideChatPaneMessage.PressedCancelQueued({ runId }),
+                        sendNow: (runId) => SideChatPaneMessage.PressedSendQueuedNow({ runId }),
+                        edit: (runId, text) =>
+                          SideChatPaneMessage.PressedEditQueued({ runId, text }),
+                        resume: () => SideChatPaneMessage.PressedResumeQueue(),
+                        toggleShowAll: () => SideChatPaneMessage.ToggledShowAllQueued(),
+                        cancelEdit: () => SideChatPaneMessage.CancelledQueuedEdit(),
+                      },
                     }),
-                    editBlockedReason: queuedRunEditBlockedReason(
-                      { openQuestionCount: snapshot.meta.pendingQuestions.length },
-                      m,
-                    ),
-                    on: {
-                      cancel: (runId) => SideChatPaneMessage.PressedCancelQueued({ runId }),
-                      sendNow: (runId) => SideChatPaneMessage.PressedSendQueuedNow({ runId }),
-                      edit: (runId, text) => SideChatPaneMessage.PressedEditQueued({ runId, text }),
-                      resume: () => SideChatPaneMessage.PressedResumeQueue(),
-                      toggleShowAll: () => SideChatPaneMessage.ToggledShowAllQueued(),
-                      cancelEdit: () => SideChatPaneMessage.CancelledQueuedEdit(),
-                    },
-                  }),
-              ),
+                ),
             ),
           h.div.class("sm:px-7").children(
             Composer(h, {
@@ -819,6 +914,48 @@ type SideChatPaneStep<R, L> = Component.Step<
   R,
   L
 >;
+
+const SideChatFindInput = Html.ref("SideChatFindInput", "input");
+
+/** apps/web: find is offered where the server searches threads. */
+const findEnabled = (result: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
+  Option.getOrNull(AsyncResult.value(result))?.threadFind === true;
+
+/** Selects the `index`th match of the loaded turns, revealing it, and records what the bar says. */
+function selectFind<R, L>(
+  step: SideChatPaneStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  index: number,
+) {
+  const rows = snapshot?.rows ?? [];
+  const state = localFindBarState(rows, step.model.findQuery, index);
+  const match = state.match;
+  return step.evolve({
+    findIndex: index,
+    findNavigation: step.model.findNavigation + 1,
+    findAnnouncement: state.label,
+    ...(match === null
+      ? {}
+      : {
+          scrollRequest: {
+            rowId: match.rowId,
+            nonce: step.model.scrollRequest.nonce + 1,
+            align: "center" as const,
+          },
+        }),
+  });
+}
+
+function stepFind<R, L>(
+  step: SideChatPaneStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  delta: number,
+) {
+  const total = findInRows(snapshot?.rows ?? [], step.model.findQuery).total;
+  return total === 0
+    ? step.model
+    : selectFind(step, snapshot, stepFindIndex(step.model.findIndex, total, delta));
+}
 
 /** Hands the composer an ask. */
 function askComposer<R, L>(step: SideChatPaneStep<R, L>, ask: ComposerAsk) {

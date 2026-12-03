@@ -244,11 +244,15 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedSendAppMessage: { text: Schema.String },
   /** A scheduled run's message: its automation's editor in Settings. */
   PressedOpenAutomation: { taskId: ScheduledTaskId },
-  /** The server's find over the whole thread: its count and selected match. */
+  /**
+   * The server's find over the whole thread: its count and selected match. A progressive find
+   * sends its first match before `complete`, while it still counts.
+   */
   ReceivedFindResult: {
     query: Schema.String,
     total: Schema.Number,
     match: Schema.NullOr(ServerFindMatch),
+    complete: Schema.Boolean,
   },
   FailedFindSearch: { query: Schema.String },
   /** A markdown link asked for its file in the editor, or selected in the file manager. */
@@ -274,5 +278,22 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedOperateAccess: { granted: Schema.Boolean },
   ConfirmedArchiveThread: {},
   CancelledArchiveThread: {},
+  /** The composer's "Restore branch", and the confirmation it asks over uncommitted changes. */
+  PressedRestoreBranch: {},
+  ConfirmedRestoreBranch: {},
+  CancelledRestoreBranch: {},
+  SucceededRestoreBranch: {},
+  /** `checkout`: the switch failed; `update`: it switched, but the thread kept its branch. */
+  FailedRestoreBranch: {
+    stage: Schema.Literals(["checkout", "update"]),
+    description: Schema.String,
+  },
+  DismissedBranchMismatch: { key: Schema.String },
+  PressedHandoffAction: { action: Schema.Literals(["cancel", "adopt", "open", "retry"]) },
+  FailedHandoffAction: {
+    action: Schema.Literals(["cancel", "adopt"]),
+    description: Schema.String,
+  },
+  DismissedHandoff: { handoffId: Schema.String },
 });
 export type ThreadViewMessage = typeof ThreadViewMessage.Type;

@@ -1,13 +1,17 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
+  EnvironmentId,
+  GitRefName,
+  ProjectId,
   ProviderInstanceId,
   RunId,
   ThreadId,
   TurnItemId,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
@@ -19,12 +23,17 @@ import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { RunThreadMenuOp } from "./thread/threadMenu.ts";
+import type { ThreadItem } from "../model.ts";
+import { AppRoute } from "../routes.ts";
 import {
   LoadEarlier,
   RenameThread,
+  RestoreThreadBranch,
   ResumeThread,
   RetryThreadStream,
+  RunHandoffAction,
   RunThreadAction,
+  SearchThreadFind,
   ThreadView,
   ThreadViewEvents,
   ThreadViewMessage,
@@ -80,6 +89,7 @@ describe("ThreadView", () => {
           query: "needle",
           total: 1,
           match: { entryId: "m-old", occurrence: 0, index: 0 },
+          complete: true,
         }),
       ).expectExact(LoadEarlier);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
@@ -611,6 +621,239 @@ describe("ThreadView timeline follow", () => {
       // Back at the end, it follows again.
       s.send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: true }));
       assert.strictEqual(s.model.followRelease, "following");
+    }),
+  );
+});
+
+const onBranch = (branch: string) => {
+  const built = snapshot([["m-1", "hello"]]);
+  return { ...built, detail: { ...built.detail, branch } };
+};
+
+const checkout = (refName: string, dirty: boolean): VcsStatusResult => ({
+  isRepo: true,
+  hasPrimaryRemote: true,
+  isDefaultRef: false,
+  refName: GitRefName.make(refName),
+  hasWorkingTreeChanges: dirty,
+  workingTree: { files: [], insertions: dirty ? 1 : 0, deletions: 0 },
+  hasUpstream: true,
+  aheadCount: 0,
+  behindCount: 0,
+  pr: null,
+});
+
+const writeAccess = { sourceControlWrite: true, orchestrationOperate: true };
+
+// apps/web's branch-change notice: the project folder is checked out on another branch than the
+// thread's, and Restore branch switches it back.
+describe("ThreadView branch change", () => {
+  it.effect("Restore branch checks out the thread's branch, then focuses the composer", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", onBranch("feature"))
+        .loaded("checkout", checkout("main", false))
+        .loaded("gitAccess", writeAccess)
+        .send(ThreadViewMessage.PressedRestoreBranch())
+        .expectExact(RestoreThreadBranch.make({ threadId, cwd: props.cwd, branch: "feature" }))
+        .resolve(RestoreThreadBranch, ThreadViewMessage.SucceededRestoreBranch());
+      assert.deepStrictEqual(s.model.composerRequest?.ask, ComposerAsk.Focus());
+    }),
+  );
+
+  it.effect("asks before switching a checkout with uncommitted changes", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", onBranch("feature"))
+        .loaded("checkout", checkout("main", true))
+        .loaded("gitAccess", writeAccess)
+        .send(ThreadViewMessage.PressedRestoreBranch())
+        .expectNone();
+      assert.strictEqual(s.model.confirmingBranchRestore?.question.title, "Switch to feature?");
+
+      s.send(ThreadViewMessage.ConfirmedRestoreBranch())
+        .expectExact(RestoreThreadBranch.make({ threadId, cwd: props.cwd, branch: "feature" }))
+        .resolve(
+          RestoreThreadBranch,
+          ThreadViewMessage.FailedRestoreBranch({ stage: "checkout", description: "conflict" }),
+        )
+        .sent(
+          Toast.Owner,
+          Toast.add({
+            id: "branch-restore",
+            variant: "error",
+            title: "Failed to switch checkout",
+            description: "conflict",
+          }),
+        );
+    }),
+  );
+
+  it.effect("a session without write access cannot restore the branch", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", onBranch("feature"))
+        .loaded("checkout", checkout("main", false))
+        .loaded("gitAccess", { ...writeAccess, sourceControlWrite: false })
+        .send(ThreadViewMessage.PressedRestoreBranch())
+        .expectNone();
+    }),
+  );
+});
+
+const thread = (overrides: Partial<ThreadItem>): ThreadItem => ({
+  id: threadId,
+  environmentId: memoryEnvironmentId,
+  projectId: ProjectId.make("proj-1"),
+  title: "Find things",
+  status: "idle",
+  provider: ProviderInstanceId.make("devReplay"),
+  model: "showcase",
+  interactionMode: "default",
+  runtimeMode: "full-access",
+  branch: null,
+  updatedAt: "2026-11-01T12:00:00.000Z",
+  latestMessagePreview: null,
+  hasPendingApproval: false,
+  lastError: null,
+  ...overrides,
+});
+
+describe("ThreadView handoff", () => {
+  it.effect("Keep it here and Make it a normal thread run the thread's handoff commands", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedHandoffAction({ action: "cancel" }))
+        .expectExact(RunHandoffAction.make({ threadId, action: "cancel" }))
+        .resolve(
+          RunHandoffAction,
+          ThreadViewMessage.FailedHandoffAction({ action: "cancel", description: "Too late" }),
+        )
+        .sent(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-handoff:cancel",
+            variant: "error",
+            title: "Could not cancel the move",
+            description: "Too late",
+          }),
+        );
+    }),
+  );
+
+  it.effect("Open on the machine goes to the moved thread through this one's link", () =>
+    Effect.gen(function* () {
+      const there = EnvironmentId.make("env-there");
+      const moved = ThreadId.make("thread-there");
+      const s = yield* Story.make(ThreadView, {
+        ...props,
+        fallbackThread: thread({
+          handoff: {
+            state: "departed",
+            handoffId: "handoff-1",
+            environmentId: there,
+            label: "Studio",
+            threadId: moved,
+          },
+        }),
+      });
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedHandoffAction({ action: "open" }))
+        .expectExact(
+          Router.Push.make({
+            route: AppRoute.LinkedThread({
+              params: {
+                viaEnvironmentId: memoryEnvironmentId,
+                linkedEnvironmentId: there,
+                linkedThreadId: moved,
+              },
+            }),
+          }),
+        )
+        .resolve(Router.Push, "navigated");
+    }),
+  );
+});
+
+describe("ThreadView progressive find", () => {
+  it.effect("shows the first match while the server counts, and steps once it is done", () =>
+    Effect.gen(function* () {
+      const loaded = snapshot([["m-1", "a needle"]]);
+      const s = yield* Story.make(ThreadView, props);
+      s.given((model) => ({ ...model, findOpen: true }))
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("settings")
+        .loaded("config", ServerConfigFixtures.serverConfig({ threadFindProgressive: true }))
+        .loaded("thread", { ...loaded, meta: { ...loaded.meta, hasEarlier: true } })
+        .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }))
+        .expectExact(
+          SearchThreadFind.make({
+            threadId,
+            query: "needle",
+            start: { entryId: "m-1", occurrence: 0 },
+            offset: 0,
+            debounce: true,
+            progressive: true,
+          }),
+        );
+
+      const first = { entryId: "m-1", occurrence: 0, index: 0 };
+      s.send(
+        ThreadViewMessage.ReceivedFindResult({
+          query: "needle",
+          total: 1,
+          match: first,
+          complete: false,
+        }),
+      );
+      assert.isTrue(s.model.findServer?.counting);
+      // Steps wait for the count: only the first search is still out.
+      s.send(ThreadViewMessage.PressedFindNext()).expectExact(SearchThreadFind);
+
+      s.send(
+        ThreadViewMessage.ReceivedFindResult({
+          query: "needle",
+          total: 3,
+          match: first,
+          complete: true,
+        }),
+      );
+      assert.isFalse(s.model.findServer?.counting);
+      assert.strictEqual(s.model.findAnnouncement, "1/3");
+      // The step replaces the search that was counting.
+      s.send(ThreadViewMessage.PressedFindNext()).expectExact(
+        SearchThreadFind.make({
+          threadId,
+          query: "needle",
+          start: { entryId: "m-1", occurrence: 0 },
+          offset: 1,
+          debounce: false,
+          progressive: true,
+        }),
+      );
+      s.resolve(SearchThreadFind, ThreadViewMessage.FailedFindSearch({ query: "stale" }));
     }),
   );
 });

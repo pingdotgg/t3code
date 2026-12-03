@@ -12,6 +12,7 @@ import {
   EnvironmentId,
   isListedThreadLineage,
   type MessageId,
+  OrchestrationV2ThreadHandoff,
   OrchestrationV2UserInputQuestion,
   ProjectId,
   ProjectScript,
@@ -27,7 +28,10 @@ import {
 } from "@t3tools/contracts";
 import { contextCompactionLabel } from "@t3tools/client-runtime/work-log/presentation";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadAwaitsAdoption,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { RepositoryIdentity } from "@t3tools/contracts";
@@ -143,6 +147,10 @@ export const ThreadItem = Schema.Struct({
   worktreePath: Schema.optional(Schema.NullOr(Schema.String)),
   /** A move to another machine is under way, so the thread stays where it is meanwhile. */
   handoffActive: Schema.optional(Schema.Boolean),
+  /** The thread's move to a linked machine, for its composer's notice; absent without one. */
+  handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** client-runtime threadAwaitsAdoption: moved here over a limited link, not yet taken over. */
+  awaitsAdoption: Schema.optional(Schema.Boolean),
   latestUserMessageAt: Schema.optional(Schema.NullOr(Schema.String)),
   /** What the user wrote, not agents posting as the user; absent from older servers. */
   latestUserAuthoredMessageAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -405,6 +413,25 @@ export function extractModelOptions(config: ServerConfig): ReadonlyArray<Provide
   return options;
 }
 
+const modelNamesByConfig = new WeakMap<ServerConfig, Readonly<Record<string, string>>>();
+const NO_MODEL_NAMES: Readonly<Record<string, string>> = {};
+
+/**
+ * Each model slug's display name across the environment's providers, enabled or not, so a thread
+ * timeline names models an older turn used. One record per config, so props keep their identity.
+ */
+export function modelNamesOf(config: ServerConfig | null): Readonly<Record<string, string>> {
+  if (config === null) return NO_MODEL_NAMES;
+  const cached = modelNamesByConfig.get(config);
+  if (cached !== undefined) return cached;
+  const names: Record<string, string> = {};
+  for (const provider of config.providers) {
+    for (const model of provider.models) names[model.slug] ??= model.name;
+  }
+  modelNamesByConfig.set(config, names);
+  return names;
+}
+
 export function extractServerSummary(config: ServerConfig): ServerSummary {
   return {
     cwd: config.cwd,
@@ -493,6 +520,8 @@ const projectShellThread = (environmentId: EnvironmentId, thread: ShellThread): 
   autoSettleDisabled: thread.autoSettleDisabledAt != null,
   worktreePath: thread.worktreePath,
   ...(threadCanStartHandoff(thread.handoff) ? {} : { handoffActive: true }),
+  ...(thread.handoff === undefined ? {} : { handoff: thread.handoff }),
+  ...(threadAwaitsAdoption(thread) ? { awaitsAdoption: true } : {}),
   latestUserMessageAt:
     thread.latestUserMessageAt != null ? formatIso(thread.latestUserMessageAt) : null,
   ...(thread.latestUserAuthoredMessageAt === undefined

@@ -876,7 +876,13 @@ export const composerBannerItems = (
   const handoff = props.handoff ?? null;
   if (handoff !== null) items.push(handoffItem(h, handoff, m));
   const mismatch = props.branchMismatch ?? null;
-  if (mismatch !== null) items.push(branchMismatchItem(h, mismatch, m));
+  // apps/web: composer autofocus makes focus unreliable, so a draft with content reveals it.
+  if (
+    mismatch !== null &&
+    (mismatch.revealed === true || model.draft.trim().length > 0 || model.attachments.length > 0)
+  ) {
+    items.push(branchMismatchItem(h, mismatch, m));
+  }
   // apps/web adds the reply after the thread's own notices.
   if (model.replyTo !== null) {
     const { subagents, citation } = model.replyTo;

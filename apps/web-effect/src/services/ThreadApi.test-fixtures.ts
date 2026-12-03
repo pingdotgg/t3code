@@ -11,7 +11,12 @@ import { type ThreadSnapshot } from "../domain/thread/timeline.ts";
 import { type ThreadRelations } from "../domain/thread/detailsData.ts";
 import { type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import * as Environments from "./Environments.ts";
-import { type ThreadApiCall, ThreadApi, type UserMessageSource } from "./ThreadApi.ts";
+import {
+  type ThreadApiCall,
+  ThreadApi,
+  ThreadApiRequestError,
+  type UserMessageSource,
+} from "./ThreadApi.ts";
 
 /** Records every call; `snapshots` seeds a fixed timeline per thread for play tests. */
 export const makeMemory = (options?: {
@@ -22,6 +27,10 @@ export const makeMemory = (options?: {
   readonly relations?: Readonly<Record<string, ThreadRelations>>;
   /** What the server's find answers; without it the search fails. */
   readonly search?: OrchestrationV2SearchThreadResult;
+  /** What the server's progressive find streams; without it the search fails. */
+  readonly searchStream?: ReadonlyArray<OrchestrationV2SearchThreadResult>;
+  /** Why checking out a branch fails; without it the checkout lands on the branch asked for. */
+  readonly switchRefFailure?: string;
   /** Each thread's worktree setup; without one a thread has none. */
   readonly worktreeSetup?: Readonly<Record<string, WorktreeSetupState>>;
   /** User messages the projection holds, found by message id or by the run they start. */
@@ -119,6 +128,25 @@ export const makeMemory = (options?: {
           options?.search
             ? Effect.succeed(options.search)
             : Effect.fail(new Environments.RpcUnavailableError()),
+        searchThreadStream: () =>
+          options?.searchStream
+            ? Stream.fromIterable(options.searchStream)
+            : Stream.fail(new Environments.RpcUnavailableError()),
+        switchRef: ({ cwd, refName }) =>
+          record({ _tag: "switchRef", cwd, refName }).pipe(
+            Effect.andThen(
+              options?.switchRefFailure === undefined
+                ? Effect.succeed(refName)
+                : Effect.fail(
+                    new ThreadApiRequestError({
+                      operation: "switchRef",
+                      cause: new Error(options.switchRefFailure),
+                    }),
+                  ),
+            ),
+          ),
+        cancelThreadHandoff: (threadId) => record({ _tag: "handoff", threadId, action: "cancel" }),
+        adoptThreadHandoff: (threadId) => record({ _tag: "handoff", threadId, action: "adopt" }),
         writeProjectFile: () => Effect.void,
         threadFacts: () => Stream.never,
         threadTaskList: () => Stream.never,

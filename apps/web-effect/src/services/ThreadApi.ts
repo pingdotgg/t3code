@@ -126,7 +126,13 @@ export type ThreadApiCall =
     }
   | { readonly _tag: "answerSecret"; readonly input: SecretRequestAnswerInput }
   | { readonly _tag: "answerFeedback"; readonly input: AgentFeedbackAnswerInput }
-  | { readonly _tag: "answerLink"; readonly input: PeerLinkRequestAnswerInput };
+  | { readonly _tag: "answerLink"; readonly input: PeerLinkRequestAnswerInput }
+  | { readonly _tag: "switchRef"; readonly cwd: string; readonly refName: string }
+  | {
+      readonly _tag: "handoff";
+      readonly threadId: ThreadId;
+      readonly action: "cancel" | "adopt";
+    };
 
 /**
  * Which older turns to load: the next page by default, the page around `throughEntryId` (a
@@ -186,6 +192,9 @@ const THREAD_API_FAILURES = {
   mcpSignIn: "Sign-in failed",
   searchThread: "Search failed",
   writeProjectFile: "Save failed",
+  switchRef: "Switch checkout failed",
+  cancelHandoff: "Cancel move failed",
+  adoptHandoff: "Adopt thread failed",
 } as const;
 
 export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
@@ -216,6 +225,9 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "mcpSignIn",
       "searchThread",
       "writeProjectFile",
+      "switchRef",
+      "cancelHandoff",
+      "adoptHandoff",
     ]),
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
@@ -439,6 +451,22 @@ export class ThreadApi extends Context.Service<
     readonly searchThread: (
       input: OrchestrationV2SearchThreadInput,
     ) => Effect.Effect<OrchestrationV2SearchThreadResult, RequestError>;
+    /**
+     * The server's progressive find (`threadFindProgressive`): the first match at once, then the
+     * count as it grows, ending with the result marked complete.
+     */
+    readonly searchThreadStream: (
+      input: OrchestrationV2SearchThreadInput,
+    ) => Stream.Stream<OrchestrationV2SearchThreadResult, RequestError>;
+    /** Checks out `refName` in `cwd`; the branch it landed on, when the server names it. */
+    readonly switchRef: (input: {
+      readonly cwd: string;
+      readonly refName: string;
+    }) => Effect.Effect<string | null, RequestError>;
+    /** "Keep it here": cancels a move waiting on the thread's turn. */
+    readonly cancelThreadHandoff: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /** Makes a thread moved here over a limited link an ordinary thread of this environment. */
+    readonly adoptThreadHandoff: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
     readonly writeProjectFile: (input: {
       readonly threadId: ThreadId;
       readonly cwd: string;
@@ -1061,6 +1089,31 @@ const make = Effect.gen(function* () {
         (client) => client[ORCHESTRATION_V2_WS_METHODS.searchThread](input),
         request("searchThread", input.threadId),
       ),
+    searchThreadStream: (input) =>
+      Stream.unwrap(
+        Effect.map(rpc.client, (client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.searchThreadStream](input),
+        ),
+      ).pipe(
+        // apps/web's threadFindProgressive ends once a result is complete.
+        Stream.takeUntil((result) => result.complete !== false),
+        Stream.mapError(request("searchThread", input.threadId)),
+      ),
+    switchRef: ({ cwd, refName }) =>
+      rpcCall(
+        (client) => client[WS_METHODS.vcsSwitchRef]({ cwd, refName }),
+        (cause) => new ThreadApiRequestError({ operation: "switchRef", cause }),
+      ).pipe(Effect.map((result) => result.refName)),
+    cancelThreadHandoff: (threadId) =>
+      rpcCall(
+        (client) => client[WS_METHODS.threadHandoffCancel]({ threadId }),
+        request("cancelHandoff", threadId),
+      ).pipe(Effect.asVoid),
+    adoptThreadHandoff: (threadId) =>
+      rpcCall(
+        (client) => client[WS_METHODS.threadHandoffAdopt]({ threadId }),
+        request("adoptHandoff", threadId),
+      ).pipe(Effect.asVoid),
     writeProjectFile: ({ threadId, cwd, relativePath, contents }) =>
       rpcCall(
         (client) => client[WS_METHODS.projectsWriteFile]({ cwd, relativePath, contents }),

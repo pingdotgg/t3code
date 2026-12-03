@@ -15,7 +15,16 @@ import {
   formatAssistantCitationHref,
   parseAssistantCitationHref,
 } from "@t3tools/shared/assistantCitations";
-import { Command, Component, Mount, Subscription, UiSchema, type View } from "effect/ui";
+import {
+  Command,
+  Component,
+  Mount,
+  Router,
+  Subscription,
+  UiAtom,
+  UiSchema,
+  type View,
+} from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -25,7 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -33,6 +42,7 @@ import {
   type ResolvedKeybindingsConfig,
   RuntimeRequestId,
   type ServerConfig,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
@@ -46,7 +56,6 @@ import {
   ArrowUpLeft,
   CircleAlert,
   ChevronDown,
-  ChevronUp,
   PanelBottom,
   PanelRight,
   SquareMenu,
@@ -68,6 +77,7 @@ import { messageContext } from "../services/ComposerApi.ts";
 import {
   QuestionAnswers,
   isThreadActiveStatus,
+  modelNamesOf,
   ProjectItem,
   ProjectScriptItem,
   ProviderModelOption,
@@ -129,7 +139,13 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
-import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
+import {
+  clampFindIndex,
+  FindBar,
+  findInRows,
+  findMatchAt,
+  stepFindIndex,
+} from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { QueuedMessages } from "./thread/queuedMessages.ts";
@@ -145,6 +161,10 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { ChildThreadInput, LiveChildThreadInputs } from "../queries/LiveChildThreadInputs.ts";
 import { LiveThreadSnapshot } from "../queries/LiveThreadSnapshot.ts";
 import { LiveWorktreeSetup } from "../queries/LiveWorktreeSetup.ts";
+import { LiveVcsStatus } from "../queries/LiveVcsStatus.ts";
+import { accessOf, GetGitAccess } from "./thread/gitAccess.ts";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
+import { AppRoute } from "../routes.ts";
 import { withWorktreeSetupRow, type WorktreeSetupState } from "../domain/thread/worktreeSetup.ts";
 import {
   Alert,
@@ -152,7 +172,6 @@ import {
   Button,
   ConfirmDialog,
   Input,
-  InputGroup,
   LucideIcon,
   Menu,
   PlainButton,
@@ -269,6 +288,7 @@ export const ThreadViewModel = Schema.Struct({
   /**
    * The server's find for the query; `failed` shows "Search failed". While it counts matches the
    * loaded turns lack, find steps through the server's `match`, loading just its turns.
+   * `counting`: a progressive find sent its first match and is still counting the rest.
    */
   findServer: Schema.NullOr(
     Schema.Struct({
@@ -276,6 +296,7 @@ export const ThreadViewModel = Schema.Struct({
       total: Schema.Number,
       failed: Schema.Boolean,
       match: Schema.NullOr(ServerFindMatch),
+      counting: Schema.Boolean,
     }),
   ),
   /**
@@ -359,6 +380,13 @@ export const ThreadViewModel = Schema.Struct({
   revealTerminalId: Schema.NullOr(Schema.String),
   /** The runtime error banner the user dismissed, by `runtimeErrorKey`. */
   dismissedRuntimeError: Schema.NullOr(Schema.String),
+  /**
+   * The branch-change notice already showed for this mismatch key, so it stays after the draft
+   * empties (apps/web's revealedBranchMismatchKey).
+   */
+  revealedBranchMismatch: Schema.NullOr(Schema.String),
+  /** apps/web's branch restore confirmation, asked when the checkout has uncommitted changes. */
+  confirmingBranchRestore: ConfirmDialog.State(Schema.String),
 });
 export type ThreadViewModel = typeof ThreadViewModel.Type;
 
@@ -1081,52 +1109,162 @@ class GuestShareAction extends Command.Service<GuestShareAction>()("t3/GuestShar
   );
 }
 
-class SearchThreadFind extends Command.Service<SearchThreadFind>()("t3/thread/SearchThreadFind", {
-  args: {
-    threadId: ThreadId,
-    query: Schema.String,
-    /** The match `offset` counts from; without one, the first (so -1 is the newest). */
-    start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
-    offset: Schema.Number,
-    /** Typing settles before the server searches; a step does not wait. */
-    debounce: Schema.Boolean,
+export class SearchThreadFind extends Command.Service<SearchThreadFind>()(
+  "t3/thread/SearchThreadFind",
+  {
+    args: {
+      threadId: ThreadId,
+      query: Schema.String,
+      /** The match `offset` counts from; without one, the first (so -1 is the newest). */
+      start: Schema.NullOr(Schema.Struct({ entryId: Schema.String, occurrence: Schema.Number })),
+      offset: Schema.Number,
+      /** Typing settles before the server searches; a step does not wait. */
+      debounce: Schema.Boolean,
+      /** The server's `threadFindProgressive`: its first match comes before the full count. */
+      progressive: Schema.Boolean,
+    },
+    success: ThreadViewMessage,
+    stream: true,
+    // A new search or step replaces the one still counting.
+    mode: "switch",
   },
-  success: ThreadViewMessage,
-}) {
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      // A stale answer is dropped by query.
-      return ({ threadId, query, start, offset, debounce }) =>
-        (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
-          Effect.andThen(
-            api.searchThread({
-              threadId,
+      return ({ threadId, query, start, offset, debounce, progressive }) => {
+        const input = {
+          threadId,
+          query,
+          ...(start === null ? {} : { start }),
+          ...(offset === 0 ? {} : { offset }),
+        };
+        return Stream.unwrap(
+          (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
+            Effect.as(
+              progressive
+                ? api.searchThreadStream(input)
+                : Stream.fromEffect(api.searchThread(input)),
+            ),
+          ),
+        ).pipe(
+          Stream.map((result) =>
+            ThreadViewMessage.ReceivedFindResult({
               query,
-              ...(start === null ? {} : { start }),
-              ...(offset === 0 ? {} : { offset }),
+              total: result.totalMatches,
+              match:
+                result.match === null
+                  ? null
+                  : {
+                      entryId: result.match.entryId,
+                      occurrence: result.match.occurrence,
+                      index: result.activeIndex,
+                    },
+              complete: result.complete !== false,
             }),
           ),
-          Effect.match({
-            onSuccess: (result) =>
-              ThreadViewMessage.ReceivedFindResult({
-                query,
-                total: result.totalMatches,
-                match:
-                  result.match === null
-                    ? null
-                    : {
-                        entryId: result.match.entryId,
-                        occurrence: result.match.occurrence,
-                        index: result.activeIndex,
-                      },
-              }),
-            onFailure: () => ThreadViewMessage.FailedFindSearch({ query }),
+          Stream.orElseSucceed(() => ThreadViewMessage.FailedFindSearch({ query })),
+        );
+      };
+    }),
+  );
+}
+
+/** The failure's own words, as apps/web's toasts describe a refused command. */
+const causeText = (error: { readonly cause?: unknown; readonly message: string }) =>
+  error.cause instanceof Error ? error.cause.message : error.message;
+
+/**
+ * apps/web handleSwitchCheckoutToThread: checks out the thread's branch in the project folder,
+ * points the thread at the branch the checkout landed on, then reads git status again.
+ */
+export class RestoreThreadBranch extends Command.Service<RestoreThreadBranch>()(
+  "t3/thread/RestoreThreadBranch",
+  {
+    args: { threadId: ThreadId, cwd: Schema.String, branch: Schema.String },
+    success: ThreadViewMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, cwd, branch }) =>
+        api.switchRef({ cwd, refName: branch }).pipe(
+          Effect.matchEffect({
+            onFailure: (error) =>
+              Effect.succeed(
+                ThreadViewMessage.FailedRestoreBranch({
+                  stage: "checkout",
+                  description: causeText(error),
+                }),
+              ),
+            onSuccess: (landed) => {
+              const next = landed ?? branch;
+              const update =
+                next === branch
+                  ? Effect.succeed(ThreadViewMessage.SucceededRestoreBranch())
+                  : api
+                      .moveThreadCheckout({
+                        threadId,
+                        branch: next,
+                        worktreePath: null,
+                        stopSession: false,
+                      })
+                      .pipe(
+                        Effect.match({
+                          onSuccess: () => ThreadViewMessage.SucceededRestoreBranch(),
+                          onFailure: (error) =>
+                            ThreadViewMessage.FailedRestoreBranch({
+                              stage: "update",
+                              description: causeText(error),
+                            }),
+                        }),
+                      );
+              return update.pipe(Effect.tap(() => api.refreshVcsStatus(cwd)));
+            },
           }),
         );
     }),
   );
 }
+
+/** apps/web useThreadHandoffBannerItem's Keep it here and Make it a normal thread. */
+export class RunHandoffAction extends Command.Service<RunHandoffAction>()(
+  "t3/thread/RunHandoffAction",
+  {
+    args: { threadId: ThreadId, action: Schema.Literals(["cancel", "adopt"]) },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, action }) =>
+        (action === "cancel"
+          ? api.cancelThreadHandoff(threadId)
+          : api.adoptThreadHandoff(threadId)
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedHandoffAction({ action, description: causeText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web dismissBranchMismatchForSession: branch-change notices closed this session. */
+export const DismissedBranchMismatches = UiAtom.share(
+  Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
+  { name: "DismissedBranchMismatches", schema: Schema.Array(Schema.String) },
+);
+
+/** apps/web dismissedThreadHandoffsAtom: failed moves whose notice the user closed. */
+export const DismissedThreadHandoffs = UiAtom.share(
+  Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
+  { name: "DismissedThreadHandoffs", schema: Schema.Array(Schema.String) },
+);
 
 export class LoadEarlier extends Command.Service<LoadEarlier>()("t3/thread/LoadEarlier", {
   args: {
@@ -1397,7 +1535,11 @@ const ThreadViewBase = Html.component({
   model: ThreadViewModel,
   message: ThreadViewMessage,
   events: ThreadViewEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    dismissedBranchMismatches: DismissedBranchMismatches,
+    dismissedThreadHandoffs: DismissedThreadHandoffs,
+  },
   queries: {
     // The snapshot is the whole timeline; Back reads it again from the open stream instead of
     // encoding megabytes into history on every switch.
@@ -1424,6 +1566,25 @@ const ThreadViewBase = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
       restore: false,
     },
+    // apps/web reads the project folder's git status for the branch-change notice; shared with
+    // every other reader of that checkout.
+    checkout: {
+      query: LiveVcsStatus,
+      args: ({ props, queries }) => {
+        const local = localCheckoutOf(props, snapshotOf(queries.thread));
+        return local === null ? undefined : { environmentId: props.environmentId, cwd: local.cwd };
+      },
+      restore: false,
+    },
+    // Read only for a branch-change notice, whose Restore branch needs write access.
+    gitAccess: {
+      query: GetGitAccess,
+      args: ({ props, queries }) =>
+        branchMismatchOf(props, snapshotOf(queries.thread), queries.checkout) === null
+          ? undefined
+          : { environmentId: props.environmentId },
+      restore: false,
+    },
   },
   // A pending ask belongs to the moment it was made; Back must not repeat it.
   restore: (model) => ({
@@ -1433,6 +1594,7 @@ const ThreadViewBase = Html.component({
     confirmingDelete: null,
     fileDragActive: false,
     confirmingArchive: null,
+    confirmingBranchRestore: null,
     pendingRewind: null,
   }),
 })
@@ -1484,12 +1646,124 @@ const ThreadViewBase = Html.component({
         workspaceAccess: null,
         revealTerminalId: null,
         dismissedRuntimeError: null,
+        revealedBranchMismatch: null,
+        confirmingBranchRestore: null,
         workspaceCheck: null,
         workspaceCheckNonce: 0,
       });
       return step;
     },
     update: {
+      // apps/web handleRestoreThreadBranch: uncommitted changes ask first.
+      PressedRestoreBranch: ($) => {
+        const mismatch = branchMismatchOf(
+          $.props,
+          snapshotOf($.queries.thread),
+          $.queries.checkout,
+        );
+        if (mismatch === null || !accessOf($.queries.gitAccess).sourceControlWrite) return $;
+        const status = Option.getOrNull(AsyncResult.value($.queries.checkout));
+        if (status?.hasWorkingTreeChanges !== true) {
+          return $.run(
+            RestoreThreadBranch.make({
+              threadId: $.props.threadId,
+              cwd: $.props.cwd,
+              branch: mismatch.threadBranch,
+            }),
+          );
+        }
+        const m = messagesFor($.reads.i18n.locale);
+        return $.evolve({
+          confirmingBranchRestore: ConfirmDialog.opened(
+            {
+              title: m(msg`Switch to ${{ branch: mismatch.threadBranch }}?`),
+              description: m(
+                msg(
+                  "You have uncommitted changes. They'll carry over to the other branch, or block the switch if they conflict.",
+                ),
+              ),
+              confirmLabel: m(msg("Switch branch")),
+            },
+            mismatch.threadBranch,
+          ),
+        });
+      },
+      ConfirmedRestoreBranch: ($) => {
+        const branch = $.model.confirmingBranchRestore?.subject;
+        const closed = $.evolve({
+          confirmingBranchRestore: ConfirmDialog.closed($.model.confirmingBranchRestore),
+        });
+        return branch === undefined || !accessOf($.queries.gitAccess).sourceControlWrite
+          ? closed
+          : closed.run(
+              RestoreThreadBranch.make({ threadId: $.props.threadId, cwd: $.props.cwd, branch }),
+            );
+      },
+      CancelledRestoreBranch: ($) =>
+        $.evolve({
+          confirmingBranchRestore: ConfirmDialog.closed($.model.confirmingBranchRestore),
+        }),
+      SucceededRestoreBranch: ($) =>
+        $.props.onScreen === false ? $ : askComposer($, ComposerAsk.Focus()),
+      FailedRestoreBranch: ($, { stage, description }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "branch-restore",
+            variant: "error",
+            title:
+              stage === "checkout"
+                ? m(msg("Failed to switch checkout"))
+                : m(msg("Checkout switched, but the thread could not be updated")),
+            description,
+          }),
+        );
+      },
+      DismissedBranchMismatch: ($, { key }) =>
+        $.reads.dismissedBranchMismatches.includes(key)
+          ? $
+          : $.run(DismissedBranchMismatches.set([...$.reads.dismissedBranchMismatches, key])),
+      PressedHandoffAction: ($, { action }) => {
+        if (action === "cancel" || action === "adopt") {
+          return $.run(RunHandoffAction.make({ threadId: $.props.threadId, action }));
+        }
+        const handoff = $.props.fallbackThread?.handoff;
+        // Without a connection to that machine, App reads the thread over this one's link.
+        return action === "open" && handoff?.state === "departed"
+          ? $.run(
+              Router.push(
+                AppRoute,
+                AppRoute.LinkedThread({
+                  params: {
+                    viaEnvironmentId: $.props.environmentId,
+                    linkedEnvironmentId: handoff.environmentId,
+                    linkedThreadId: handoff.threadId,
+                  },
+                }),
+              ).pipe(Command.asNoop),
+            )
+          : $;
+      },
+      FailedHandoffAction: ($, { action, description }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: `thread-handoff:${action}`,
+            variant: "error",
+            title:
+              action === "cancel"
+                ? m(msg("Could not cancel the move"))
+                : m(msg("Could not make it a normal thread")),
+            description,
+          }),
+        );
+      },
+      DismissedHandoff: ($, { handoffId }) =>
+        $.reads.dismissedThreadHandoffs.includes(handoffId)
+          ? $
+          : $.run(DismissedThreadHandoffs.set([...$.reads.dismissedThreadHandoffs, handoffId])),
       ReceivedSnapshot: ($) => {
         const snapshot = snapshotOf($.queries.thread);
         if (snapshot === null) return $;
@@ -1531,6 +1805,7 @@ const ThreadViewBase = Html.component({
               snapshotOf($.queries.thread),
               $.props.threadId,
               messagesFor($.reads.i18n.locale),
+              findProgressive($.queries.config),
             ),
           // apps/web's openThreadFindOnQuery, for a message search match.
           FindText: ({ query, entryId }) =>
@@ -1541,6 +1816,7 @@ const ThreadViewBase = Html.component({
                     snapshotOf($.queries.thread),
                     $.props.threadId,
                     query,
+                    findProgressive($.queries.config),
                     entryId,
                   ),
                   snapshotOf($.queries.thread),
@@ -1688,6 +1964,7 @@ const ThreadViewBase = Html.component({
               snapshot,
               threadId,
               messagesFor($.reads.i18n.locale),
+              findProgressive($.queries.config),
             );
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
@@ -1797,36 +2074,57 @@ const ThreadViewBase = Html.component({
       PressedCloseFind: ($) => closeFind($),
       UpdatedFindQuery: ($, { value }) =>
         announceFind(
-          searchFind($, snapshotOf($.queries.thread), $.props.threadId, value),
+          searchFind(
+            $,
+            snapshotOf($.queries.thread),
+            $.props.threadId,
+            value,
+            findProgressive($.queries.config),
+          ),
           snapshotOf($.queries.thread),
           messagesFor($.reads.i18n.locale),
         ),
       PressedRetryFind: ($) =>
         announceFind(
-          searchFind($, snapshotOf($.queries.thread), $.props.threadId, $.model.findQuery),
+          searchFind(
+            $,
+            snapshotOf($.queries.thread),
+            $.props.threadId,
+            $.model.findQuery,
+            findProgressive($.queries.config),
+          ),
           snapshotOf($.queries.thread),
           messagesFor($.reads.i18n.locale),
         ),
-      ReceivedFindResult: ($, { query, total, match }) => {
+      ReceivedFindResult: ($, { query, total, match, complete }) => {
         if (query !== $.model.findQuery.trim()) return $;
         const snapshot = snapshotOf($.queries.thread);
         const rows = snapshot?.rows ?? [];
         const m = messagesFor($.reads.i18n.locale);
+        const counting = !complete;
+        // apps/web announces a settled count; "1/…" while counting is not read out.
+        const settle = <R, L>(step: ThreadViewStep<R, L>) =>
+          counting ? step : announceFind(step, snapshot, m);
         // The loaded turns hold every match: find steps through them locally.
-        if (match === null || total <= findInRows(rows, query).total)
-          return announceFind(
+        if (match === null || (complete && total <= findInRows(rows, query).total))
+          return settle(
             $.evolve({
-              findServer: { query, total, failed: false, match: null },
+              findServer: { query, total, failed: false, match: null, counting },
               findRevealEntryId: null,
             }),
-            snapshot,
-            m,
           );
-        const step = announceFind(
-          $.evolve({ findServer: { query, total, failed: false, match } }),
-          snapshot,
-          m,
+        const previous = serverFindMatch($.model);
+        const step = settle(
+          $.evolve({ findServer: { query, total, failed: false, match, counting } }),
         );
+        // The count growing leaves the selected match where it is.
+        if (
+          previous !== null &&
+          previous.entryId === match.entryId &&
+          previous.occurrence === match.occurrence
+        ) {
+          return step;
+        }
         const rowId = rowOfEntry(rows, match.entryId);
         // apps/web jumps straight to an old match: only the turns around it load.
         return rowId === null
@@ -1839,7 +2137,9 @@ const ThreadViewBase = Html.component({
         query !== $.model.findQuery.trim()
           ? $
           : announceFind(
-              $.evolve({ findServer: { query, total: 0, failed: true, match: null } }),
+              $.evolve({
+                findServer: { query, total: 0, failed: true, match: null, counting: false },
+              }),
               snapshotOf($.queries.thread),
               messagesFor($.reads.i18n.locale),
             ),
@@ -1850,6 +2150,7 @@ const ThreadViewBase = Html.component({
           $.props.threadId,
           1,
           messagesFor($.reads.i18n.locale),
+          findProgressive($.queries.config),
         ),
       PressedFindPrevious: ($) =>
         stepFind(
@@ -1858,6 +2159,7 @@ const ThreadViewBase = Html.component({
           $.props.threadId,
           -1,
           messagesFor($.reads.i18n.locale),
+          findProgressive($.queries.config),
         ),
       ScrolledTimeline: ($, { firstRowId, atEnd }) => {
         const release = $.model.followRelease;
@@ -1885,8 +2187,19 @@ const ThreadViewBase = Html.component({
       DismissedRuntimeError: ($, { key }) => $.evolve({ dismissedRuntimeError: key }),
       // apps/web's anchorNewTurn: whatever the reader was doing, the message they just sent is
       // held in view once it lands.
-      SentComposerPrompt: ($) =>
-        $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" }),
+      SentComposerPrompt: ($) => {
+        const step =
+          $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" });
+        // apps/web: a notice the draft revealed stays once the draft is sent.
+        const mismatch = branchMismatchOf(
+          $.props,
+          snapshotOf($.queries.thread),
+          $.queries.checkout,
+        );
+        return mismatch === null || $.model.revealedBranchMismatch === mismatch.key
+          ? step
+          : step.evolve({ revealedBranchMismatch: mismatch.key });
+      },
       SubmittedComposerPrompt: ($, { text, attachments }) =>
         $.evolve({
           actionError: null,
@@ -2573,6 +2886,13 @@ const ThreadViewBase = Html.component({
             }),
             ConfirmDialog.Root(h, {
               m,
+              key: "confirm-branch-restore",
+              state: model.confirmingBranchRestore,
+              onConfirm: ThreadViewMessage.ConfirmedRestoreBranch(),
+              onCancel: ThreadViewMessage.CancelledRestoreBranch(),
+            }),
+            ConfirmDialog.Root(h, {
+              m,
               key: "confirm-archive",
               state: model.confirmingArchive,
               onConfirm: ThreadViewMessage.ConfirmedArchiveThread(),
@@ -2629,88 +2949,23 @@ const ThreadViewBase = Html.component({
               ),
 
             model.findOpen &&
-              h.div
-                .attr("data-thread-find-bar", "")
+              FindBar(h, m, {
+                query: model.findQuery,
+                state: { ...find, busy: find.searching || find.counting },
+                announcement: model.findAnnouncement,
+                input: FindInput,
                 // Under the 52px header, where apps/web's canvas puts it at top-3.
-                .class(
-                  "absolute top-[64px] right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
-                )
-                .children(
-                  InputGroup.Root(h, { size: "lg", variant: "find" })
-                    .attr("role", "search")
-                    .attr("aria-label", m(msg("Find in thread")))
-                    .attr("aria-busy", find.searching ? "true" : "false")
-                    .children(
-                      h.input
-                        .attr("type", "search")
-                        .attr("data-slot", "input-group-control")
-                        .attr("placeholder", m(msg("Find in thread")))
-                        .attr("aria-label", m(msg("Find in thread")))
-                        .attr("maxlength", "200")
-                        .attr("spellcheck", "false")
-                        .attr("autocomplete", "off")
-                        .ref(FindInput)
-                        .class(InputGroup.CONTROL, "text-sm")
-                        .value(model.findQuery)
-                        .on("input", ({ value }) => ThreadViewMessage.UpdatedFindQuery({ value }))
-                        .on(
-                          "keydown",
-                          ({ key, shift, composing }) => {
-                            if (composing) return undefined;
-                            if (key === "Enter")
-                              return shift
-                                ? ThreadViewMessage.PressedFindPrevious()
-                                : ThreadViewMessage.PressedFindNext();
-                            if (key === "Escape") return ThreadViewMessage.ToggledFind();
-                            return undefined;
-                          },
-                          { preventDefault: true },
-                        ),
-                      InputGroup.Addon(h, { align: "end" }).children(
-                        // Spoken once per search or step; the visible count can change as turns stream.
-                        h.span
-                          .attr("aria-live", "polite")
-                          .class("sr-only")
-                          .children(model.findAnnouncement),
-                        h.span
-                          .attr("aria-hidden", "true")
-                          .class(
-                            "min-w-10 text-center text-xs tabular-nums",
-                            find.noResults ? "text-destructive" : "text-muted-foreground",
-                          )
-                          .children(find.label),
-                        find.failed &&
-                          Button(h, {
-                            variant: "ghost",
-                            size: "xs",
-                            onPress: ThreadViewMessage.PressedRetryFind(),
-                          }).children(m(msg("Retry"))),
-                        Button(h, {
-                          variant: "ghost",
-                          size: "icon-xs",
-                          disabled: find.navigationDisabled,
-                          onPress: ThreadViewMessage.PressedFindPrevious(),
-                        })
-                          .attr("aria-label", m(msg("Previous match")))
-                          .children(LucideIcon(h, ChevronUp)),
-                        Button(h, {
-                          variant: "ghost",
-                          size: "icon-xs",
-                          disabled: find.navigationDisabled,
-                          onPress: ThreadViewMessage.PressedFindNext(),
-                        })
-                          .attr("aria-label", m(msg("Next match")))
-                          .children(LucideIcon(h, ChevronDown)),
-                        Button(h, {
-                          variant: "ghost",
-                          size: "icon-xs",
-                          onPress: ThreadViewMessage.PressedCloseFind(),
-                        })
-                          .attr("aria-label", m(msg("Close find")))
-                          .children(LucideIcon(h, X)),
-                      ),
-                    ),
-                ),
+                className:
+                  "absolute top-[64px] right-3 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))]",
+                on: {
+                  changed: (value) => ThreadViewMessage.UpdatedFindQuery({ value }),
+                  next: ThreadViewMessage.PressedFindNext(),
+                  previous: ThreadViewMessage.PressedFindPrevious(),
+                  escape: ThreadViewMessage.ToggledFind(),
+                  close: ThreadViewMessage.PressedCloseFind(),
+                  retry: ThreadViewMessage.PressedRetryFind(),
+                },
+              }),
 
             errorMessage !== null &&
               Alert(h, { variant: "error", size: "sm" })
@@ -2872,6 +3127,9 @@ const ThreadViewBase = Html.component({
                                             },
                                           }),
                                       timestampFormat,
+                                      modelNames: modelNamesOf(
+                                        Option.getOrNull(AsyncResult.value(h.queries.config)),
+                                      ),
                                       cwd: workspaceCwd,
                                       environmentId: h.props.environmentId,
                                       scrollContainer: "[data-thread-timeline]",
@@ -3008,6 +3266,25 @@ const ThreadViewBase = Html.component({
                               detail?.provider ?? h.props.fallbackThread?.provider,
                               m,
                             ),
+                            branchMismatch: branchMismatchBanner(
+                              h.props,
+                              snapshot,
+                              h.queries.checkout,
+                              {
+                                dismissed: h.reads.dismissedBranchMismatches,
+                                revealed: model.revealedBranchMismatch,
+                                canWrite: accessOf(h.queries.gitAccess).sourceControlWrite,
+                                restoring: h.isRunning(RestoreThreadBranch),
+                              },
+                            ),
+                            handoff: handoffBanner(h.props.fallbackThread ?? null, {
+                              dismissed: h.reads.dismissedThreadHandoffs,
+                              linksOffered: offersLinkedEnvironments(
+                                Option.getOrNull(AsyncResult.value(h.queries.config)),
+                              ),
+                              operate: model.operateGranted !== false,
+                              busy: h.isRunning(RunHandoffAction),
+                            }),
                           },
                           onEmit: (event) => {
                             switch (event._tag) {
@@ -3038,6 +3315,20 @@ const ThreadViewBase = Html.component({
                                 return ThreadViewMessage.RequestedStopComposer();
                               case "RequestedResume":
                                 return ThreadViewMessage.RequestedResumeComposer();
+                              case "RequestedRestoreBranch":
+                                return ThreadViewMessage.PressedRestoreBranch();
+                              case "DismissedBranchMismatch":
+                                return ThreadViewMessage.DismissedBranchMismatch({
+                                  key: event.key,
+                                });
+                              case "RequestedHandoff":
+                                return ThreadViewMessage.PressedHandoffAction({
+                                  action: event.action,
+                                });
+                              case "DismissedHandoff":
+                                return ThreadViewMessage.DismissedHandoff({
+                                  handoffId: event.handoffId,
+                                });
                               case "RequestedEarlierPrompts": {
                                 // apps/web: recall fills the newest gap before paging further back.
                                 const gap = meta?.historyGaps.at(-1);
@@ -3200,7 +3491,7 @@ const ThreadViewBase = Html.component({
     Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
     Component.provide(GuestShareAction.layer),
     Component.provide([LoadEarlier.layer, RetryThreadStream.layer]),
-    Component.provide(SearchThreadFind.layer),
+    Component.provide([SearchThreadFind.layer, RestoreThreadBranch.layer, RunHandoffAction.layer]),
     Component.provide(LoadFoldWork.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide([
@@ -3225,6 +3516,8 @@ export const ThreadView = Component.provide(ThreadViewBase, {
       LiveClientSettings.layer,
       LiveWorktreeSetup.layer,
       LiveChildThreadInputs.layer,
+      LiveVcsStatus.layer,
+      GetGitAccess.layer,
     ),
   ),
 );
@@ -3550,9 +3843,14 @@ function restartFind<R, L>(
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   m: M,
+  progressive: boolean,
 ) {
   if (!wasOpen || !step.model.findOpen || step.model.findQuery.trim().length === 0) return step;
-  return announceFind(searchFind(step, snapshot, threadId, step.model.findQuery), snapshot, m);
+  return announceFind(
+    searchFind(step, snapshot, threadId, step.model.findQuery, progressive),
+    snapshot,
+    m,
+  );
 }
 
 function closeFind<R, L>(step: ThreadViewStep<R, L>) {
@@ -3593,6 +3891,106 @@ function runtimeModeDenialOf(
   });
 }
 
+/**
+ * apps/web resolveLocalCheckoutBranchMismatch's inputs: a thread with a branch that works in the
+ * project folder itself (local mode), not a worktree or one being prepared.
+ */
+function localCheckoutOf(props: ThreadViewProps, snapshot: ThreadSnapshot | null) {
+  const branch = snapshot?.detail.branch ?? props.fallbackThread?.branch ?? null;
+  const worktreePath =
+    snapshot === null ? (props.fallbackThread?.worktreePath ?? null) : snapshot.meta.worktreePath;
+  return branch && worktreePath === null && snapshot?.meta.worktreePending !== true && props.cwd
+    ? { cwd: props.cwd, branch }
+    : null;
+}
+
+/** apps/web resolveLocalCheckoutBranchMismatch and branchMismatchKey. */
+function branchMismatchOf(
+  props: ThreadViewProps,
+  snapshot: ThreadSnapshot | null,
+  checkout: AsyncResult.AsyncResult<VcsStatusResult, unknown>,
+) {
+  const local = localCheckoutOf(props, snapshot);
+  const current = Option.getOrNull(AsyncResult.value(checkout))?.refName ?? null;
+  if (local === null || !current || current === local.branch) return null;
+  return {
+    key: `${props.threadId}:${local.branch}:${current}`,
+    threadBranch: local.branch,
+    currentBranch: current,
+  };
+}
+
+/** The composer's branch-change notice, unless dismissed this session. */
+function branchMismatchBanner(
+  props: ThreadViewProps,
+  snapshot: ThreadSnapshot | null,
+  checkout: AsyncResult.AsyncResult<VcsStatusResult, unknown>,
+  state: {
+    readonly dismissed: ReadonlyArray<string>;
+    readonly revealed: string | null;
+    readonly canWrite: boolean;
+    readonly restoring: boolean;
+  },
+) {
+  const mismatch = branchMismatchOf(props, snapshot, checkout);
+  return mismatch === null || state.dismissed.includes(mismatch.key)
+    ? null
+    : {
+        ...mismatch,
+        restoreDisabled: !state.canWrite || state.restoring,
+        restoring: state.restoring,
+        revealed: state.revealed === mismatch.key,
+      };
+}
+
+/**
+ * apps/web useThreadHandoffBannerItem's state: a thread awaiting adoption, else its move.
+ * web-effect has no "Continue on another machine" dialog yet, so a failed move offers no retry.
+ */
+function handoffBanner(
+  thread: ThreadItem | null,
+  access: {
+    readonly dismissed: ReadonlyArray<string>;
+    readonly linksOffered: boolean;
+    readonly operate: boolean;
+    readonly busy: boolean;
+  },
+) {
+  if (thread === null) return null;
+  const handoff = thread.handoff ?? null;
+  const canMove = access.linksOffered && access.operate;
+  if (handoff === null) {
+    return thread.awaitsAdoption === true
+      ? {
+          state: "adopt" as const,
+          handoffId: "",
+          machine: "",
+          origin: thread.linkOrigin ?? "",
+          error: null,
+          canMove,
+          canAdopt: access.operate,
+          busy: access.busy,
+        }
+      : null;
+  }
+  if (handoff.state === "failed" && access.dismissed.includes(handoff.handoffId)) return null;
+  return {
+    state: handoff.state,
+    handoffId: handoff.handoffId,
+    machine: handoff.label,
+    origin: thread.linkOrigin ?? "",
+    error: handoff.state === "failed" ? handoff.lastError : null,
+    canMove: canMove && handoff.state !== "failed",
+    canAdopt: access.operate,
+    busy: access.busy,
+  };
+}
+
+/** apps/web ChatView: the server streams find's first match before its count. */
+function findProgressive(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
+  return Option.getOrNull(AsyncResult.value(config))?.threadFindProgressive === true;
+}
+
 function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
   return Option.match(AsyncResult.value(config), {
     onNone: () => false,
@@ -3609,6 +4007,7 @@ function searchFind<R, L>(
   snapshot: ThreadSnapshot | null,
   threadId: ThreadId,
   value: string,
+  progressive: boolean,
   /** A message to start at instead of the first turn on screen. */
   startEntryId?: string,
 ) {
@@ -3642,6 +4041,7 @@ function searchFind<R, L>(
         start: { entryId: startEntryId, occurrence: 0 },
         offset: 0,
         debounce: false,
+        progressive,
       }),
     );
   }
@@ -3657,6 +4057,7 @@ function searchFind<R, L>(
           : { entryId: entryIdOf(row), occurrence: local.occurrence },
       offset: local === null ? -1 : 0,
       debounce: true,
+      progressive,
     }),
   );
 }
@@ -3668,11 +4069,14 @@ function stepFind<R, L>(
   threadId: ThreadId,
   delta: number,
   m: M,
+  progressive: boolean,
 ) {
   const match = serverFindMatch($.model);
+  // apps/web: steps wait for the count.
+  if ($.model.findServer?.counting === true && match !== null) return $;
   return match === null
     ? announceFind($.evolve(findStep($.model, snapshot?.rows ?? [], delta)), snapshot, m)
-    : $.run(serverFindStep(threadId, $.model.findQuery, match, delta));
+    : $.run(serverFindStep(threadId, $.model.findQuery, match, delta, progressive));
 }
 
 /** Records the bar's label for its live region, once per search or step (apps/web). */
@@ -3799,13 +4203,20 @@ function serverFindMatch(model: ThreadViewModel): ServerFindMatch | null {
     : null;
 }
 
-function serverFindStep(threadId: ThreadId, query: string, match: ServerFindMatch, delta: number) {
+function serverFindStep(
+  threadId: ThreadId,
+  query: string,
+  match: ServerFindMatch,
+  delta: number,
+  progressive: boolean,
+) {
   return SearchThreadFind.make({
     threadId,
     query: query.trim(),
     start: { entryId: match.entryId, occurrence: match.occurrence },
     offset: delta,
     debounce: false,
+    progressive,
   });
 }
 
@@ -4472,23 +4883,26 @@ function findAwaitsServer(model: ThreadViewModel, snapshot: ThreadSnapshot | nul
 function findBarState(model: ThreadViewModel, snapshot: ThreadSnapshot | null, m: M) {
   const find = findView(model, snapshot);
   const searching = find.active && findAwaitsServer(model, snapshot);
-  const failed =
-    find.active &&
-    model.findServer?.failed === true &&
-    model.findServer.query === model.findQuery.trim();
+  const current = model.findServer !== null && model.findServer.query === model.findQuery.trim();
+  const failed = find.active && current && model.findServer?.failed === true;
+  // apps/web's progressive find: the first match shows as "1/…" while the server counts.
+  const counting = find.active && current && model.findServer?.counting === true;
   const label = !find.active
     ? ""
     : failed
       ? m(msg("Search failed"))
       : searching
         ? m(msg("Searching…"))
-        : `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
+        : counting
+          ? "1/…"
+          : `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
   return {
     ...find,
     searching,
+    counting,
     failed,
     label,
-    noResults: find.active && !searching && !failed && find.total === 0,
-    navigationDisabled: find.total === 0 || searching,
+    noResults: find.active && !searching && !failed && !counting && find.total === 0,
+    navigationDisabled: find.total === 0 || searching || counting,
   };
 }
