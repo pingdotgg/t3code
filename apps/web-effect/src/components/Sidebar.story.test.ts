@@ -99,6 +99,36 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop);
   });
 
+  // Story.explore can't give a component its shared reads in effect 4.2.0, and the Sidebar reads
+  // SidebarClock, so these are the orders it would search, written out.
+  it("undo restores only the latest action, once, and an older notice's timer leaves it", () => {
+    const s = story()
+      .send(SidebarMessage.PressedSettleThread({ thread: first!.ref }))
+      .emitted(SidebarEvents.RequestedSettleThread({ thread: first!.ref, nextThread: second!.ref }))
+      .send(SidebarMessage.PressedSettleThread({ thread: second!.ref }))
+      .emitted(SidebarEvents.RequestedSettleThread({ thread: second!.ref, nextThread: undefined }));
+    const latest = s.model.undo;
+    assert.deepStrictEqual(
+      latest?.entries.map((entry) => entry.thread),
+      [second!.ref],
+    );
+    // The first notice's timer fires after the second replaced it.
+    s.send(SidebarMessage.ExpiredUndo({ token: latest!.token - 1 }));
+    assert.strictEqual(s.model.undo, latest);
+
+    s.send(SidebarMessage.PressedUndo()).expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [
+        SidebarOperation.RestoreUnsettled({ thread: second!.ref, restoreUnsettledAt: null }),
+      ],
+    });
+    // A second press, or the notice's own timer, has nothing left to undo.
+    s.send(SidebarMessage.PressedUndo()).send(SidebarMessage.ExpiredUndo({ token: latest!.token }));
+    assert.isNull(s.model.undo);
+    assert.strictEqual(s.current.pending.length, 1);
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
   it("moves through the project filter with the arrow keys and keeps the row in view", () => {
     const s = story()
       .send(SidebarMessage.ToggledProjectFilter())

@@ -316,10 +316,13 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
   );
 }
 
-class LoadComposerState extends Command.Service<LoadComposerState>()("t3/ComposerLoadState", {
-  args: { draftKey: Schema.NullOr(Schema.String) },
-  success: ComposerMessage,
-}) {
+export class LoadComposerState extends Command.Service<LoadComposerState>()(
+  "t3/ComposerLoadState",
+  {
+    args: { draftKey: Schema.NullOr(Schema.String) },
+    success: ComposerMessage,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
@@ -384,7 +387,7 @@ class RemoveStash extends Command.Service<RemoveStash>()("t3/ComposerRemoveStash
   );
 }
 
-class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPrompt", {
+export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPrompt", {
   args: { input: SendPromptInput },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",

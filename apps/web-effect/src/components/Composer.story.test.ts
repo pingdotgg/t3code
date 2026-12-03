@@ -1,12 +1,19 @@
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { ComposerEvents, ComposerMessage, ComposerNoDeps } from "./Composer.ts";
+import {
+  ComposerEvents,
+  ComposerMessage,
+  ComposerNoDeps,
+  LoadComposerState,
+  SendPrompt,
+} from "./Composer.ts";
 import { DismissedProviderStatuses } from "./composer/composerState.ts";
-import type { ProviderStatusNotice } from "../domain/composer/composerSchemas.ts";
+import type { ProviderStatusNotice, SendPromptInput } from "../domain/composer/composerSchemas.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -67,3 +74,63 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
     s.emitted(ComposerEvents.HandledRequest({ seq: 3 }));
   }),
 );
+
+describe("Composer send", () => {
+  // Drafts the user types, submits, and the send's two outcomes, in every order up to `depth`.
+  const moves = {
+    messages: [
+      ComposerMessage.UpdatedDraft({ value: "Ship it" }),
+      ComposerMessage.UpdatedDraft({ value: "And the tests" }),
+      ComposerMessage.PressedSend({ alternate: false }),
+    ],
+    commands: [
+      // The draft and stash load `init` starts finds nothing saved.
+      [
+        LoadComposerState,
+        {
+          success: () => [
+            ComposerMessage.CompletedLoadComposerState({
+              draft: null,
+              stash: [],
+              voiceAvailable: false,
+            }),
+          ],
+        },
+      ],
+      [
+        SendPrompt,
+        {
+          success: ({ input }: { readonly input: SendPromptInput }) => [
+            Component.noop,
+            ComposerMessage.FailedSend({
+              message: "offline",
+              text: input.text,
+              attachments: [...input.attachments],
+            }),
+          ],
+        },
+      ],
+    ],
+  } as const;
+
+  it("a failed send restores its text only into an empty draft, and never loses what was typed", () => {
+    let failedSends = 0;
+    const explored = Story.explore(ComposerNoDeps, props, {
+      ...moves,
+      transition: ({ before, after, message }) => {
+        if (message._tag === "FailedSend") {
+          failedSends++;
+          assert.strictEqual(after.draft, before.draft === "" ? message.text : before.draft);
+        }
+        if (message._tag === "PressedSend" && before.draft.trim() !== "") {
+          // The draft clears as its send starts; the text now rides in the pending send.
+          assert.strictEqual(after.draft, "");
+        }
+      },
+      depth: 5,
+    });
+    // The search reached failed sends; a send blocked before it starts would pass vacuously.
+    assert.isAbove(failedSends, 0);
+    assert.isAbove(explored.states, 100);
+  });
+});
