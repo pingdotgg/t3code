@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { useSplitViewStore } from "../splitViewStore";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -137,10 +138,15 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const splitPanes = useSplitViewStore.getState().panes;
+    const isInSplitView = splitPanes.some(
+      (pane) => scopedThreadKey(pane) === scopedThreadKey(threadRef),
+    );
     const items = buildThreadActionMenuItems({
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
+      splitView: isInSplitView ? "is-open" : null,
       canRename: onStartRename !== undefined,
       branch: thread.branch ?? null,
       projectFilter: null,
@@ -207,6 +213,12 @@ export function useThreadActionMenu(input: {
       switch (action) {
         case "find":
           onFind?.(threadRef);
+          return;
+        case "split-open":
+          useSplitViewStore.getState().openSplitPane(threadRef);
+          return;
+        case "split-close":
+          useSplitViewStore.getState().closeSplitPane(threadRef);
           return;
         case "project-settings": {
           const project = projects.find(
