@@ -834,10 +834,11 @@ it("hides the Turn submenu in the diff scope menu until a turn completes", async
     </RegistryContext.Provider>,
   );
 
-  const scopeButton = screen.getByRole("button", { name: "Diff scope: Changes" });
+  // The redesign names the branch scope "Branch changes".
+  const scopeButton = screen.getByRole("button", { name: "Diff scope: Branch changes" });
   await userEvent.click(scopeButton);
   await expect
-    .element(page.getByRole("menuitemradio", { name: "Changes", exact: true }))
+    .element(page.getByRole("menuitemradio", { name: "Branch changes", exact: true }))
     .toBeVisible();
   await expect
     .element(page.getByRole("menuitemradio", { name: "Latest turn", exact: true }))
