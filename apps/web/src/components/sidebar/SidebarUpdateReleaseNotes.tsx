@@ -3,6 +3,8 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
 
 import {
+  getDesktopUpdateCardTitle,
+  getDesktopUpdateDownloadedVersion,
   getDesktopUpdateReleaseHistoryUrl,
   getDesktopUpdateReleaseUrl,
 } from "../desktopUpdate.logic";
@@ -62,21 +64,17 @@ export function SidebarUpdateReleaseNotes({
   embedded = false,
   shell,
   state,
-  tooltip,
 }: {
   /** Inside a dialog that already scrolls, sets the width and says what its button does. */
   readonly embedded?: boolean;
   readonly shell: DesktopUpdateShell | undefined;
   readonly state: DesktopUpdateState;
-  readonly tooltip?: string;
 }) {
   const gt = useGT();
   const m = useMessages();
-  if (state.releaseNotes.length === 0) {
-    return <>{tooltip}</>;
-  }
+  const version = getDesktopUpdateDownloadedVersion(state);
   const releasedAt = state.releaseNotes.find(
-    (releaseNote) => releaseNote.version === state.availableVersion,
+    (releaseNote) => releaseNote.version === version,
   )?.releasedAt;
 
   return (
@@ -88,24 +86,14 @@ export function SidebarUpdateReleaseNotes({
       )}
     >
       <div className={cn("shrink-0", !embedded && "px-1")}>
-        {embedded || state.status === "available" ? (
-          <div>
-            {state.status === "available" ? (
-              <div className="whitespace-nowrap text-sm leading-5 font-medium">
-                <T>Update ready to download</T>
-              </div>
-            ) : null}
-            {state.availableVersion ? (
-              <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
-                {releasedAt
-                  ? `${state.availableVersion} · ${formatReleaseAge(releasedAt, m)}`
-                  : state.availableVersion}
-              </div>
-            ) : null}
-          </div>
-        ) : (
-          <div className="text-sm leading-5 font-medium">{tooltip}</div>
+        {embedded && state.status !== "available" ? null : (
+          <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
         )}
+        {version ? (
+          <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
+            {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
+          </div>
+        ) : null}
       </div>
       <div
         className={cn(
@@ -129,7 +117,7 @@ export function SidebarUpdateReleaseNotes({
           return (
             <section className={index > 0 ? "mt-4" : undefined} key={releaseNote.version}>
               {generated ? (
-                releaseNote.version !== state.availableVersion && (
+                releaseNote.version !== version && (
                   <h3 className="mb-1 text-xs leading-4 font-medium text-muted-foreground">
                     {releaseNote.releasedAt
                       ? `${releaseNote.version} · ${formatReleaseAge(releaseNote.releasedAt, m)}`

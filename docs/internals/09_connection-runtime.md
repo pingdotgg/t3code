@@ -4,7 +4,8 @@ Web, desktop, and mobile share one connection owner per environment in `packages
 Platform code supplies storage, credentials, network signals, and lifecycle events; React views
 consume the runtime. Keeping retry and session ownership here prevents competing reconnect loops.
 
-Client release checks start after 15 seconds and repeat every six hours. Platform adapters own
+Client release checks start after 15 seconds and repeat every six hours; the desktop main process
+also polls hourly and after a wake. Platform adapters own
 the polling loop's lifetime and active state, honor its cancellation signal, and bound requests.
 Reminder times are device-local and recorded only after a notification is presented; closing a
 notification does not disable the next six-hour reminder. Storage failures retain the current

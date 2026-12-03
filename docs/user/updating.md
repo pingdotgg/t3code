@@ -4,7 +4,7 @@ AgentVela checks and installs updates directly from [`redwolf2019/AgentVela`](ht
 
 ## Automatic checks & mirror priority
 
-Desktop and mobile release builds start checking 15 seconds after startup, then check every 6 hours. Newly connected, enabled servers are checked too; disconnected servers are not woken or reconnected. Mobile checks pause in the background and catch up once overdue on return. Desktop checks continue while its process runs, with overdue checks caught up on focus. Server processes also check every 6 hours independently.
+Desktop and mobile release builds start checking 15 seconds after startup, then check every 6 hours. Newly connected, enabled servers are checked too; disconnected servers are not woken or reconnected. Mobile checks pause in the background and catch up once overdue on return. The desktop app also checks every hour while its process runs and after the computer wakes, and repeats a failed check once after 2 minutes. Server processes also check every 6 hours independently.
 
 Available versions produce dismissible tips: one for the client and one combining servers. Tips open the existing client update page or environment list; iOS opens the release notes. As long as an update remains available, the same object can remind you again after 6 hours. Reminder times survive client restarts. Closing a tip does not disable later reminders. Read-only users can see server update information, while installing still requires maintenance permission.
 

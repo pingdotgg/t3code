@@ -10,6 +10,7 @@ import * as PlatformError from "effect/PlatformError";
 
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -163,6 +164,17 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         mechanism: input.mode === "dmg" ? "manual-installer" : "self-update",
       });
     },
+  });
+
+  const resumeListeners = new Set<() => void>();
+  const layerPowerMonitor = Layer.mock(ElectronPowerMonitor.ElectronPowerMonitor, {
+    onSimpleEvent: (eventName, listener) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (eventName === "resume") resumeListeners.add(listener);
+        }),
+        () => Effect.sync(() => resumeListeners.delete(listener)),
+      ),
   });
 
   const layerWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
@@ -324,6 +336,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(releaseClientLayer),
     Layer.provideMerge(releaseInstallerLayer),
+    Layer.provideMerge(layerPowerMonitor),
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
     Layer.provideMerge(layerSshEnvironment),
@@ -337,6 +350,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   return {
     layer,
     checkCount: () => checkCount,
+    resume: () => resumeListeners.forEach((listener) => listener()),
     downloadCount: () => downloadCount,
     installCount: () => installCount,
     fetchedBaseUrls: () => fetchedBaseUrls,

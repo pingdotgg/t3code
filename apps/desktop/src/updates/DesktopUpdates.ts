@@ -30,6 +30,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -45,6 +46,7 @@ import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
@@ -71,13 +73,15 @@ import {
 const MIRROR_CHANGE_RETRY_DELAY = Duration.seconds(1);
 const MIRROR_CHANGE_RETRIES = 30;
 const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
-const AUTO_UPDATE_POLL_INTERVAL = "6 hours";
+const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
+const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 const UPDATE_CHECK_WAIT = Duration.seconds(90);
 const INSTALL_CHECK_FRESH_MS = 60_000;
 // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
 // an old-version launch in that window is not a failed install.
 const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 
+type UpdatePoller = "startup" | "poll" | "resume";
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "mirror";
 
 export const DESKTOP_UPDATE_INSTALL_RECORD_FILE = "desktop-update-install.json";
@@ -300,6 +304,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
 
   const mockUpdates = config.mockUpdates && policy.message === null;
   const isDebPackage =
@@ -334,6 +339,7 @@ const make = Effect.gen(function* () {
     readonly checkedAt: number;
   } | null>(null);
   const configuredRef = yield* Ref.make(false);
+  const lastCheckFailedRef = yield* Ref.make(false);
   const finishedActions = yield* PubSub.unbounded<UpdateAction>();
   const stateChanges = yield* PubSub.sliding<DesktopUpdateState>(16);
   const stateMutex = yield* Semaphore.make(1);
@@ -545,6 +551,7 @@ const make = Effect.gen(function* () {
         yield* updateState((s) => reduceDesktopUpdateStateOnCheckStart(s, checkedAt));
       }
       const fetched = yield* releaseClient.fetchLatestManifest(baseUrl);
+      yield* Ref.set(lastCheckFailedRef, false);
       const checkedAt = yield* currentIsoTimestamp;
       const asset = fetched.manifest.desktop[assetKey];
       if (
@@ -595,11 +602,15 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.catch((error) =>
         Effect.gen(function* () {
+          yield* Ref.set(lastCheckFailedRef, true);
           const failedAt = yield* currentIsoTimestamp;
           const reasonMessage =
             error instanceof Error ? redactMessage(error.message) : "Update check failed.";
           yield* updateState((s) =>
-            reduceDesktopUpdateStateOnCheckFailure(s, reasonMessage, failedAt),
+            // A failed check does not withdraw the offer an earlier check found.
+            s.status === "available"
+              ? { ...s, checkedAt: failedAt }
+              : reduceDesktopUpdateStateOnCheckFailure(s, reasonMessage, failedAt),
           );
           yield* logUpdaterError(reasonMessage, { reason, cause: describeUpdateErrorCause(error) });
           return true;
@@ -886,6 +897,53 @@ const make = Effect.gen(function* () {
     return { ...result, state: yield* Ref.get(updateStateRef) };
   });
 
+  // A check can fire before the network is back, as right after a wake. It gets one retry.
+  const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
+    poller: UpdatePoller,
+  ) {
+    if (!(yield* checkForUpdates(poller))) return;
+    if (!(yield* Ref.get(lastCheckFailedRef))) return;
+    yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
+    if (yield* Ref.get(lastCheckFailedRef)) yield* checkForUpdates(`${poller}-retry`);
+  });
+
+  const forkPoller = (
+    poller: UpdatePoller,
+    schedule: (poll: Effect.Effect<void>) => Effect.Effect<unknown>,
+  ) =>
+    schedule(pollForUpdates(poller)).pipe(
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : logUpdaterError("Update poller stopped.", {
+              poller,
+              cause: describeUpdateErrorCause(cause),
+            }),
+      ),
+      Effect.forkScoped,
+    );
+
+  const startUpdatePollers = Effect.gen(function* () {
+    yield* forkPoller("startup", (poll) =>
+      Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(Effect.andThen(poll)),
+    );
+    yield* forkPoller("poll", (poll) =>
+      Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(Effect.andThen(poll), Effect.forever),
+    );
+    // A machine that slept through releases checks when it wakes, not at the next interval.
+    const resumes = yield* Queue.sliding<void>(1);
+    yield* powerMonitor.onSimpleEvent("resume", () => {
+      Queue.offerUnsafe(resumes, undefined);
+    });
+    yield* forkPoller("resume", (poll) =>
+      Queue.take(resumes).pipe(
+        Effect.andThen(Effect.sleep(AUTO_UPDATE_STARTUP_DELAY)),
+        Effect.andThen(poll),
+        Effect.forever,
+      ),
+    );
+  }).pipe(Effect.withSpan("desktop.updates.startPollers"));
+
   const isInstallActive = Ref.get(activeUpdateActionRef).pipe(
     Effect.map((a) => Option.isSome(a) && a.value === "install"),
   );
@@ -957,25 +1015,7 @@ const make = Effect.gen(function* () {
         return;
       }
 
-      yield* Effect.sleep(AUTO_UPDATE_STARTUP_DELAY).pipe(
-        Effect.andThen(checkForUpdates("startup")),
-        Effect.catchCause((c) =>
-          Cause.hasInterruptsOnly(c)
-            ? Effect.void
-            : logUpdaterError("Startup update check failed."),
-        ),
-        Effect.forkScoped,
-      );
-      yield* Effect.sleep(AUTO_UPDATE_POLL_INTERVAL).pipe(
-        Effect.andThen(checkForUpdates("poll")),
-        Effect.forever,
-        Effect.catchCause((c) =>
-          Cause.hasInterruptsOnly(c)
-            ? Effect.void
-            : logUpdaterError("Periodic update poll failed."),
-        ),
-        Effect.forkScoped,
-      );
+      yield* startUpdatePollers;
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setMirrorUrl: Effect.fn("desktop.updates.setMirrorUrl")(function* (mirrorUrl) {
       if (policy.mode === "off" || policy.feedUrl !== undefined) {

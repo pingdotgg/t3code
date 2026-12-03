@@ -61,7 +61,7 @@ describe("DesktopUpdates", () => {
     }),
   );
 
-  it.effect("checks after startup delay and then every six hours", () => {
+  it.effect("checks shortly after startup, every hour, and after a wake", () => {
     const harness = makeHarness({ env: { APPIMAGE: "/opt/AgentVela.AppImage" } });
     return Effect.scoped(
       Effect.gen(function* () {
@@ -76,12 +76,58 @@ describe("DesktopUpdates", () => {
         assert.equal((yield* updates.getState).status, "available");
         assert.equal((yield* updates.getState).availableVersion, "1.2.4");
 
-        yield* TestClock.adjust(Duration.hours(4));
+        yield* TestClock.adjust(Duration.minutes(59));
         yield* flushCallbacks;
         assert.equal(harness.checkCount(), 1);
-        yield* TestClock.adjust(Duration.hours(2));
+        yield* TestClock.adjust(Duration.minutes(1));
         yield* flushCallbacks;
         assert.equal(harness.checkCount(), 2);
+
+        harness.resume();
+        yield* TestClock.adjust(Duration.seconds(15));
+        yield* flushCallbacks;
+        assert.equal(harness.checkCount(), 3);
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
+
+  it.effect("keeps an offered update and retries once when a poll fails", () => {
+    let online = true;
+    const harness = makeHarness({
+      env: { APPIMAGE: "/opt/AgentVela.AppImage" },
+      fetchManifest: (baseUrl) =>
+        online
+          ? Effect.succeed({
+              manifest: makeSampleManifest(),
+              matchedManifestUrl: `${baseUrl}/latest/download/release-manifest.json`,
+            })
+          : Effect.fail(
+              new DesktopReleaseClient.DesktopReleaseClientError({
+                phase: "manifest",
+                reason: "net::ERR_INTERNET_DISCONNECTED",
+              }),
+            ),
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        assert.equal((yield* updates.check("manual")).state.status, "available");
+
+        online = false;
+        yield* TestClock.adjust(Duration.seconds(15));
+        assert.equal(harness.checkCount(), 2);
+        const state = yield* updates.getState;
+        assert.equal(state.status, "available");
+        assert.equal(state.availableVersion, "1.2.4");
+        assert.isNull(state.message);
+        assert.lengthOf(state.releaseNotes, 1);
+
+        online = true;
+        yield* TestClock.adjust(Duration.minutes(2));
+        assert.equal(harness.checkCount(), 3);
+        yield* TestClock.adjust(Duration.minutes(2));
+        assert.equal(harness.checkCount(), 3);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
