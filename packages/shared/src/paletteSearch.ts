@@ -468,7 +468,7 @@ function queryTokens(normalizedQuery: string) {
 }
 
 // Where `word` ends when it is at `at` in folded `text`, or -1. A separate accent
-// inside the word is skipped: "résumé" is at "résumé".
+// inside the word is skipped: "resume" is at "re\u0301sume\u0301".
 function wordEndAt(text: string, word: string, at: number): number {
   let end = at;
   for (let index = 0; index < word.length; index++) {
