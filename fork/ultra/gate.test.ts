@@ -145,6 +145,10 @@ function release(gateFor: string | null, env: Readonly<Record<string, string>> =
       "  set -- $command",
       '  exec bash -s -- "$MACHINE/$(basename "${@: -2:1}")" "${@: -1}"',
       "fi",
+      "# Is the zone set up with its guard and loopback rule? Yes, unless ZONE_SET_UP says otherwise.",
+      'if [[ $command == "test -x /usr/local/sbin/invz-nft-load && test -f /etc/invz-"*/loopback.nft ]]; then',
+      '  [ "${ZONE_SET_UP:-1}" = 1 ]; exit',
+      "fi",
       "exit 97",
       "",
     ].join("\n"),
@@ -193,12 +197,29 @@ NodeTest.test("with a whole gate of the commit, it goes on to build as invreleas
   // The stand-in stops at the first thing after the gate: the release build's folder.
   NodeAssert.notEqual(run.status, 0);
   NodeAssert.match(run.stdout, /^gate passed: /m);
+  NodeAssert.equal(
+    calls[1],
+    "test -x /usr/local/sbin/invz-nft-load && test -f /etc/invz-trial/loopback.nft",
+  );
   NodeAssert.match(
-    calls[1]!,
+    calls[2]!,
     /runuser -u invrelease .* test -e \/home\/invrelease\/src\/rel-[0-9a-f]{12}$/,
   );
-  for (const call of calls.slice(1)) NodeAssert.match(call, /runuser -u invrelease /);
+  for (const call of calls.slice(2)) NodeAssert.match(call, /runuser -u invrelease /);
 });
+
+NodeTest.test(
+  "a zone set up before its loopback rule is refused before anything is built or written",
+  () => {
+    const { run, calls } = release("self", { ZONE_SET_UP: "0" });
+    NodeAssert.equal(run.status, 1);
+    NodeAssert.match(
+      run.stderr,
+      /set up before its loopback rule; run fork\/ultra\/setup\.sh for it first/,
+    );
+    NodeAssert.equal(calls.length, 2, "the gate and the zone's set-up are asked, nothing more");
+  },
+);
 
 for (const [why, env] of [
   ["no zone is named", { INVAPP_ZONE: "" }],

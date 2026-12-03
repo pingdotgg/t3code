@@ -101,6 +101,24 @@ for (const [why, rule, said] of [
     "    ct mark 0 reject",
     /ct mark 0: every unmarked connection/,
   ],
+  ["root, written without spaces", "    meta skuid==0 drop", /id 0: root or a system account/],
+  [
+    "ct mark 0, written without spaces",
+    "    ct mark==0 reject",
+    /ct mark 0: every unmarked connection/,
+  ],
+  [
+    "a user with a mask after it (it can fold to 0)",
+    "    meta skuid 1010 & 0 drop",
+    /with an operator after it/,
+  ],
+  ["a mark with a mask after it", "    ct mark 1 & 0 reject", /a masked ct mark match/],
+  ["a range of users", "    meta skuid < 1000 drop", /skuid < 1000: a negated user or group match/],
+  [
+    "ct mark 0 across a continued line",
+    "    ct \\\n    mark 0 reject",
+    /ct mark 0: every unmarked connection/,
+  ],
   [
     "a negated ct mark",
     "    ct mark != 0x7a0003f2 reject",
@@ -208,5 +226,28 @@ NodeTest.test(
     });
     NodeAssert.equal(after.status, 1);
     NodeAssert.match(after.stderr, /it includes a file/);
+  },
+);
+
+NodeTest.test(
+  "a release refuses a zone set up before its loopback rule, before it writes the unit",
+  () => {
+    const release = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "..", "release-ultra.sh"),
+      "utf8",
+    );
+    const asked = release.indexOf(
+      "test -x /usr/local/sbin/invz-nft-load && test -f $ZONE_ETC/loopback.nft",
+    );
+    const written = release.indexOf("fork/ultra/invz.service |");
+    NodeAssert.ok(
+      asked >= 0 && written > asked,
+      "release-ultra.sh asks for the guard and the rule before writing the unit",
+    );
+    const root = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "release.sh"), "utf8");
+    NodeAssert.match(
+      root,
+      /\[ -x \/usr\/local\/sbin\/invz-nft-load \] && \[ -f "\$ZONE_ETC\/loopback\.nft" \]/,
+    );
   },
 );
