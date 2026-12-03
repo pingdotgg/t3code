@@ -18,6 +18,8 @@ import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import stylesheet from "~/index.css?inline";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { issueEnvironment } from "~/state/issues";
 
 import {
   answerRpc,
@@ -27,7 +29,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../../test/fakeEnvironment";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -73,16 +75,27 @@ it("batches GitLab badges and shares their state with on-demand details", async 
   const state: IssueDetail["state"] = { category: "open", name: "Open" };
   const closed: IssueDetail["state"] = { category: "closed", name: "Closed" };
   const batchUpdatedAt = "2026-01-02T00:00:00Z";
+  const confirmedAt = "2026-01-02T00:00:00.998Z";
+  const lateBatch = Promise.withResolvers<void>();
+  const otherIssue = links[1]!;
   using _states = answerRpc(WS_METHODS.issuesStates, ({ keys }: IssueStatesInput) => {
     stateBatches.push(keys);
-    return Effect.succeed({
-      states: keys.map((key) => ({ key, state, updatedAt: batchUpdatedAt, closedAt: null })),
-    });
+    const opened = (key: string) => ({ key, state, updatedAt: batchUpdatedAt, closedAt: null });
+    if (stateBatches.length <= 4) return Effect.succeed({ states: keys.map(opened) });
+    return Effect.promise(() => lateBatch.promise).pipe(
+      Effect.as({
+        states: keys.map((key) =>
+          key === otherIssue.key
+            ? { key, state: closed, updatedAt: batchUpdatedAt, closedAt: batchUpdatedAt }
+            : opened(key),
+        ),
+      }),
+    );
   });
   const detailReads: IssueDetailInput[] = [];
   using _detail = answerRpc(WS_METHODS.issuesDetail, (input: IssueDetailInput) => {
     detailReads.push(input);
-    const closedAt = input.refresh ? "2026-01-03T00:00:00.000Z" : issue.linkedAt;
+    const closedAt = input.refresh ? confirmedAt : issue.linkedAt;
     return Effect.succeed({
       ...issue,
       title: "On-demand issue title",
@@ -162,11 +175,28 @@ it("batches GitLab badges and shares their state with on-demand details", async 
   await expect.element(page.getByRole("heading", { name: "On-demand issue title" })).toBeVisible();
   expect(router.history.location.pathname).toBe(`/${ENVIRONMENT_ID}/${single.id}`);
 
+  const issueState = issueEnvironment.sidebarState({ environmentId: ENVIRONMENT_ID, input: issue });
+  const otherState = issueEnvironment.sidebarState({
+    environmentId: ENVIRONMENT_ID,
+    input: otherIssue,
+  });
+  await act(() => {
+    appAtomRegistry.refresh(issueState);
+    appAtomRegistry.refresh(otherState);
+  });
+  await vi.waitFor(() => expect(stateBatches[4]).toEqual([issue.key, otherIssue.key]));
+
   await userEvent.click(page.getByRole("button", { name: "Refresh issue" }));
+  const closedBadge = page.getByRole("button", { name: "Issue #1: Issue 1, Closed" });
   await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
-  await expect
-    .element(page.getByRole("button", { name: "Issue #1: Issue 1, Closed" }))
-    .toBeVisible();
+  await expect.element(closedBadge).toBeVisible();
   expect(detailReads.at(-1)).toMatchObject({ key: issue.key, refresh: true });
-  expect(stateBatches).toHaveLength(4);
+
+  // The other issue changing proves the delayed batch was applied.
+  await act(() => lateBatch.resolve());
+  await vi.waitFor(() => expect(appAtomRegistry.get(otherState)?.category).toBe("closed"));
+  expect(appAtomRegistry.get(issueState)?.category).toBe("closed");
+  await expect.element(closedBadge).toBeVisible();
+  await expect.element(page.getByText("Closed", { exact: true })).toBeVisible();
+  expect(stateBatches).toHaveLength(5);
 });
