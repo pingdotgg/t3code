@@ -1,5 +1,6 @@
 import type * as DateTime from "effect/DateTime";
 import { msg } from "gt-react";
+import { delegatedChildIsWorking } from "@t3tools/client-runtime/state/models";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -366,6 +367,19 @@ export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Pro
   });
 }
 
+/** Waits for removal from the live store; delete replies arrive before the shell stream. */
+export function waitForThreadShellRemoval(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+): Promise<boolean> {
+  return waitForAtomValue({
+    registry: appAtomRegistry,
+    atom: environmentThreadShells.threadShellAtom(ref),
+    predicate: (thread) => thread === null,
+    timeoutMs,
+  });
+}
+
 export function useEnvironmentSupportsServerBrowser(environmentId: EnvironmentId | null): boolean {
   const configs = useServerConfigs();
   return (
@@ -470,6 +484,35 @@ export function useThreadRelationshipShells(
   ref: ScopedThreadRef,
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
+}
+
+const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  return Atom.make((get) => {
+    const reopened = new Set<NodeId>();
+    const seen = new Set<string>();
+    const tasks = get(environmentThreadDetails.quietThreadAtom(ref))?.projection.subagents ?? [];
+    // Follow-ups share a child thread, so only its newest task shows the live work.
+    for (const task of tasks.toReversed()) {
+      const child = task.remoteChild;
+      if (child === undefined || seen.has(threadKey(child))) continue;
+      seen.add(threadKey(child));
+      const shell = get(environmentThreadShells.quietThreadShellAtom(child));
+      if (
+        task.completedAt !== null &&
+        shell?.connectionPhase === "connected" &&
+        delegatedChildIsWorking(shell.source)
+      ) {
+        reopened.add(task.id);
+      }
+    }
+    return reopened;
+  }).pipe(Atom.withLabel(`web-reopened-remote-tasks:${key}`));
+});
+
+/** Remote tasks that finished but whose thread on a connected environment is at work again. */
+export function useReopenedRemoteTasks(ref: ScopedThreadRef): ReadonlySet<NodeId> {
+  return useAtomValue(reopenedRemoteTasksAtomFamily(threadKey(ref)));
 }
 
 interface SubagentChild {

@@ -41,12 +41,14 @@ const netServiceLayer = Layer.succeed(NetService.NetService, {
 });
 
 function mockProcess(exit: number | PlatformError.PlatformError) {
+  const exitCode =
+    typeof exit === "number"
+      ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
+      : Effect.fail(exit);
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
-    exitCode:
-      typeof exit === "number"
-        ? Effect.succeed(ChildProcessSpawner.ExitCode(exit))
-        : Effect.fail(exit),
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -320,6 +322,38 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           assert.include(cause, code);
           assert.include(cause, "13773");
           assert.isBelow(listenCalls, 10);
+        }),
+    );
+
+    it.effect.each(["EPERM", "EACCES"])(
+      "skips a port the OS reserves with %s while other ports still bind",
+      (code) =>
+        Effect.gen(function* () {
+          const reservedPort = 13_773;
+          const spy = vi.spyOn(NodeNet.Server.prototype, "listen").mockImplementation(function (
+            this: NodeNet.Server,
+            ...args
+          ) {
+            const [options] = args;
+            const port = typeof options === "object" ? options?.port : undefined;
+            process.nextTick(() =>
+              port === reservedPort
+                ? this.emit("error", Object.assign(new Error(code), { code }))
+                : this.emit("listening"),
+            );
+            return this;
+          });
+          try {
+            const offset = yield* findFirstAvailableOffset({
+              startOffset: 0,
+              requireServerPort: true,
+              requireWebPort: true,
+            }).pipe(Effect.provide(NetService.layer));
+
+            assert.equal(offset, 1);
+          } finally {
+            spy.mockRestore();
+          }
         }),
     );
   });
@@ -651,6 +685,10 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
                 ChildProcessSpawner.makeHandle({
                   pid: ChildProcessSpawner.ProcessId(2),
                   exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(0),
+                  }),
                   isRunning: Effect.succeed(false),
                   kill: () => Effect.void,
                   unref: Effect.succeed(Effect.void),
