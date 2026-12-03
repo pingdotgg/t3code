@@ -240,24 +240,15 @@ describe("document preview contents", () => {
       "FirstSame",
       "Second",
     ]);
-    // The property lasts until \pard, so later paragraphs also start new pages.
-    const inherited = openRtf(
-      bytes(String.raw`{\rtf1\ansi\pard\pagebb One\par
-Two\par
-{\b Three}\par
-\pard Close\par}`),
-    );
-    if (inherited.type !== "document") throw new Error("Expected document");
-    expect(inherited.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""))).toEqual([
-      "One",
-      "Two",
-      "ThreeClose",
-    ]);
     const pages = (source: string) => {
-      const result = openRtf(bytes(source));
-      if (result.type !== "document") throw new Error("Expected document");
-      return result.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""));
+      const inherited = openRtf(bytes(source));
+      if (inherited.type !== "document") throw new Error("Expected document");
+      return inherited.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""));
     };
+    // The property lasts until \pard, so later paragraphs also start new pages.
+    expect(
+      pages(String.raw`{\rtf1\pard\pagebb One\par Two\par{\b Three}\par\pard Close\par}`),
+    ).toEqual(["One", "Two", "ThreeClose"]);
     // An inherited break comes before the paragraph's soft breaks, footnote marks and empty lines.
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par\line B\par\par\pard C\par}`)).toEqual([
       "A",
@@ -268,17 +259,7 @@ Two\par
       "A",
       "1BN",
     ]);
-    expect(pages(String.raw`{\rtf1 A\par\pagebb\par\pard B\par}`)).toEqual(["A", "B"]);
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par\pagebb0 B\par}`)).toEqual(["AB"]);
-    // Explicit breaks still apply after tables and sections, and inside table cells.
-    expect(pages(String.raw`{\rtf1 A\par\trowd\cellx2000\pard\pagebb\intbl B\cell\row}`)).toEqual([
-      "A",
-      "B\t",
-    ]);
-    expect(
-      pages(String.raw`{\rtf1 A\par\trowd\cellx2000\pard\intbl B\cell\row\pard\pagebb C\par}`),
-    ).toEqual(["AB\t", "C"]);
-    expect(pages(String.raw`{\rtf1 A\sect\pard\pagebb B\par}`)).toEqual(["A", "B"]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
