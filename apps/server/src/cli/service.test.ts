@@ -37,6 +37,10 @@ function makeTestService(
   const service = BootService.BootService.of({
     status: Effect.succeed(serviceStatus),
     withStopped: (operation) => operation,
+    startAfterExit: () => Effect.die("unexpected startAfterExit"),
+    setStartAtBoot: () => Effect.die("unexpected setStartAtBoot"),
+    lingerCommand: Effect.succeed(null),
+    runningInsideService: false,
     restart: Effect.sync(() => {
       restarts.push(true);
       return serviceStatus.installed ? restartOutcome : "skipped";

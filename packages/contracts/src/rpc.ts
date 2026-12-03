@@ -104,6 +104,11 @@ import {
 } from "./auth.ts";
 import { ClientActivityReportInput } from "./background.ts";
 import {
+  BootServiceControlError,
+  BootServiceSetEnabledInput,
+  BootServiceStatus,
+} from "./bootService.ts";
+import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
   FilesystemBrowseInput,
@@ -683,6 +688,8 @@ export const WS_METHODS = {
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
+  bootServiceGetStatus: "bootService.getStatus",
+  bootServiceSetEnabled: "bootService.setEnabled",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
   threadHandoffOptions: "threadHandoff.options",
@@ -1152,6 +1159,18 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
   payload: Schema.Struct({}),
   error: Schema.Union([DatabaseReclaimError, EnvironmentAuthorizationError]),
+});
+
+const WsBootServiceGetStatusRpc = Rpc.make(WS_METHODS.bootServiceGetStatus, {
+  payload: Schema.Struct({}),
+  success: BootServiceStatus,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsBootServiceSetEnabledRpc = Rpc.make(WS_METHODS.bootServiceSetEnabled, {
+  payload: BootServiceSetEnabledInput,
+  success: BootServiceStatus,
+  error: Schema.Union([BootServiceControlError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
@@ -2972,6 +2991,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
+  WsBootServiceGetStatusRpc,
+  WsBootServiceSetEnabledRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,

@@ -19,6 +19,7 @@ import { peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { BootServiceRow } from "./bootService/BootServiceRow";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
@@ -775,6 +776,7 @@ function NodeDetails({
         />
         {linkedFrom}
       </div>
+      <BootServiceRow environmentId={node.environmentId} machineLabel={node.label} />
     </>
   );
 }
