@@ -2,8 +2,8 @@
 // @effect-diagnostics globalDate:off - saves are spaced by wall-clock time.
 /**
  * Sizes copies on a platform that bills each copy's whole size. Agents rarely repeat a command, so
- * a command not seen yet gets the least memory, which nearly every measured run fit, and the CPU it
- * asked for. One that needed more before gets the most it needed in its last few runs.
+ * memory starts at the least, which nearly every measured run fit, or what the command needed
+ * lately; a copy killed for memory runs again at the most. A named size sets only the CPU.
  *
  * @module worktreeForkSizes
  */
@@ -101,16 +101,20 @@ export const makeCopySizes = (
     }
   };
   return {
-    /** The largest size the command needed lately, or the least memory with `asked`'s CPU. */
-    sizeFor: (command: string, asked: SandboxSize): SandboxSize => {
+    /**
+     * The most memory the command needed lately, or the least. CPU is `asked`'s when `named` or the
+     * command is unseen, else the most it needed lately.
+     */
+    sizeFor: (command: string, asked: SandboxSize, named = false): SandboxSize => {
       const fits = seen.get(commandKey(command)) ?? [];
       const fit = clamp(
-        fits.length === 0
-          ? { cpu: asked.cpu, memoryMiB: sizing.floor.memoryMiB }
-          : {
-              cpu: Math.max(...fits.map((each) => each.cpu)),
-              memoryMiB: Math.max(...fits.map((each) => each.memoryMiB)),
-            },
+        {
+          cpu: named || fits.length === 0 ? asked.cpu : Math.max(...fits.map((each) => each.cpu)),
+          memoryMiB:
+            fits.length === 0
+              ? sizing.floor.memoryMiB
+              : Math.max(...fits.map((each) => each.memoryMiB)),
+        },
         sizing.floor,
         sizing.ceiling,
       );

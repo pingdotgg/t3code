@@ -819,7 +819,7 @@ it.effect(
 );
 
 it.effect(
-  "on a resizable E2B a command measured before gets what it used, an unseen one the least memory, one naming a size what it asked, and each finished copy's usage is read",
+  "on a resizable E2B a command measured before gets what it used, an unseen one the least memory, one naming a size its CPU with the memory it needed, and each finished copy's usage is read",
   () => {
     const { root, stateDir, e2bFake, layer, start } = setup({
       e2b: true,
@@ -827,7 +827,10 @@ it.effect(
     });
     NodeFS.writeFileSync(
       NodePath.join(stateDir, "worktree-forks", "copy-sizes.e2b.json"),
-      JSON.stringify({ "bun test": [{ cpu: 2, memoryMiB: 8192 }] }),
+      JSON.stringify({
+        "bun test": [{ cpu: 2, memoryMiB: 8192 }],
+        "bun lint": [{ cpu: 2, memoryMiB: 12288 }],
+      }),
     );
     return Effect.gen(function* () {
       const forks = yield* start;
@@ -841,10 +844,12 @@ it.effect(
       );
       yield* run({ command: "bun run check" });
       yield* run({ size: "large" });
+      yield* run({ command: "bun lint", size: "large" });
       expect(creates().map((call) => [call.cpu, call.memoryMiB])).toEqual([
         [2, 8192],
         [8, 8192],
-        [16, 32768],
+        [8, 8192],
+        [8, 12288],
       ]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
@@ -908,7 +913,7 @@ it.effect(
 );
 
 it.effect(
-  "on a resizable E2B a copy killed for memory runs its command once more at the most, as the same job, and one already at the most does not",
+  "on a resizable E2B a copy killed for memory runs its command once more at the most, as the same job, even when it named a size, and one already at the most does not",
   () => {
     const { root, e2bFake, layer, start } = setup({
       e2b: true,
@@ -929,11 +934,14 @@ it.effect(
         "started true",
         "stderr [t3] The copy ran out of memory, so the command runs again in a larger one.\n",
       ]);
-      const huge = yield* forks.exec(
-        request(root, { platform: "e2b", command: "bun run huge", size: "large" }),
-        watcher().observer,
-      );
-      expect(huge).toMatchObject({ _tag: "Exited", exitCode: 137 });
+      const huge = () =>
+        forks.exec(
+          request(root, { platform: "e2b", command: "bun run huge", size: "large" }),
+          watcher().observer,
+        );
+      expect(yield* huge()).toMatchObject({ _tag: "Exited", exitCode: 137 });
+      // The kill was learned, so the next run starts at the most and is not run again.
+      expect(yield* huge()).toMatchObject({ _tag: "Exited", exitCode: 137 });
       expect(
         e2bFake.calls
           .filter((call) => call.op === "create")
@@ -941,7 +949,9 @@ it.effect(
       ).toEqual([
         [8, 8192],
         [8, 16384],
-        [16, 32768],
+        [8, 8192],
+        [8, 16384],
+        [8, 16384],
       ]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },

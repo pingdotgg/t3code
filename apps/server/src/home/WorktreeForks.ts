@@ -1069,9 +1069,9 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
       const asked = sizeOf(request.size);
       if (asked === undefined) return yield* new NotStarted({ reason: unknownSize(request.size) });
       const size =
-        request.size === undefined && lane.sizes !== null
-          ? lane.sizes.sizeFor(request.command, asked)
-          : asked;
+        lane.sizes === null
+          ? asked
+          : lane.sizes.sizeFor(request.command, asked, request.size !== undefined);
       const checkout = yield* inspect(request.cwd);
       const refused = [
         ...(request.inputs ?? []).map((path) =>

@@ -72,6 +72,15 @@ it("a command gets the most it needed in its last runs, an unseen one the least 
   sizes.observe("bun lint", used(1, 1000), 0);
   sizes.observe("bun lint", null, 124);
   expect(sizes.sizeFor("bun lint", asked)).toMatchObject(ceiling);
+  // A named size sets the CPU; memory is what the command needed, or the least.
+  expect(sizes.sizeFor("bun test", { ...asked, cpu: 2 }, true)).toMatchObject({
+    cpu: 2,
+    memoryMiB: 13312,
+  });
+  expect(sizes.sizeFor("bun fmt", { ...asked, cpu: 16 }, true)).toMatchObject({
+    cpu: 8,
+    memoryMiB: 8192,
+  });
 
   const restarted = makeCopySizes(path, { floor, ceiling });
   expect(restarted.sizeFor("bun test", asked).memoryMiB).toBe(13312);
