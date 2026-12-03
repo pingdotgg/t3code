@@ -381,6 +381,22 @@ it.effect("surfaces what the login command printed when it exits non-zero", () =
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("keeps the end of long terminal login output without splitting a surrogate pair", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(terminalMethod);
+    yield* h.controller.start("owner", Effect.void, "terminal");
+    yield* h.phase("waiting");
+    // 20 + 2 (surrogate pair) + 498 = 520 UTF-16 units; slicing -499 lands on the low surrogate.
+    h.data(`${"x".repeat(20)}🔑${"y".repeat(498)}\r\n`);
+    h.exit(1);
+    const failed = yield* h.phase("failed");
+    assert.strictEqual(
+      failed.message,
+      `The provider login command did not finish successfully. …${"y".repeat(498)}`,
+    );
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
 it.effect("surfaces the agent error message when authenticate fails with AcpRequestError", () =>
   Effect.gen(function* () {
     const error = new AcpRequestError({

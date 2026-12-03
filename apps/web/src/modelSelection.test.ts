@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "@t3tools/shared/model";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
@@ -494,16 +495,30 @@ describe("instance-scoped model selection", () => {
     });
   });
 
-  it("falls back from an explicit non-OpenCode draft with a missing model", () => {
-    const instanceId = ProviderInstanceId.make("codex");
-    const driver = ProviderDriverKind.make("codex");
-    const providers = [provider({ provider: driver, instanceId, models: ["gpt-5.6-sol"] })];
+  it("keeps an unavailable selection on an instance named constructor without model preferences", () => {
+    const providers = [
+      provider({
+        provider: ProviderDriverKind.make("opencode"),
+        instanceId: "constructor",
+        models: [],
+      }),
+    ];
+    const entry = deriveProviderInstanceEntries(providers)[0]!;
+    expect(
+      getAppModelOptionsForInstance(settingsWithProviderInstances(), entry, "opencode/kimi-k3"),
+    ).toEqual([expect.objectContaining({ slug: "opencode/kimi-k3", isUnavailable: true })]);
+  });
+
+  it("falls back from an explicit draft with a missing model on a static catalog", () => {
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const providers = [provider({ provider: driver, instanceId, models: ["claude-opus-5-5"] })];
     const state = deriveEffectiveComposerModelState({
       threadStarted: false,
       draft: {
         activeProvider: instanceId,
         modelSelectionByProvider: {
-          [instanceId]: createModelSelection(instanceId, "gpt-missing", [
+          [instanceId]: createModelSelection(instanceId, "claude-missing", [
             { id: "effort", value: "max" },
           ]),
         },
@@ -522,7 +537,7 @@ describe("instance-scoped model selection", () => {
       modelOptions: state.modelOptions?.[instanceId],
     });
 
-    expect(state.selectedModel).toBe("gpt-5.6-sol");
+    expect(state.selectedModel).toBe("claude-opus-5-5");
     expect(dispatch.modelOptionsForDispatch).toBeUndefined();
   });
 
@@ -553,6 +568,30 @@ describe("instance-scoped model selection", () => {
     expect(
       createModelSelection(instanceId, state.selectedModel, dispatch.modelOptionsForDispatch),
     ).toEqual(stored);
+  });
+
+  it("keeps a Codex thread's stored model when a catalog refresh omits it", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const stored = createModelSelection(instanceId, "gpt-6.2-sol", [
+      { id: "effort", value: "high" },
+    ]);
+    const codex = provider({ provider: driver, instanceId, models: ["gpt-6-astra"] });
+    const providers = [
+      { ...codex, models: codex.models.map((model) => ({ ...model, isDefault: true })) },
+    ];
+    const state = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: stored,
+      projectModelSelection: null,
+      settings: settingsWithProviderInstances(),
+    });
+
+    expect(state.selectedModel).toBe("gpt-6.2-sol");
   });
 
   it("preserves an explicit draft OpenCode selection while the catalog is empty", () => {
@@ -1081,6 +1120,50 @@ describe("instance-scoped model selection", () => {
         .get(pi.instanceId)
         ?.map((option) => option.slug),
     ).toEqual(["default", "demo/demo-model", "unknown/model"]);
+  });
+});
+
+describe("resolveAppModelSelectionState in a project scope", () => {
+  it("skips a provider the project turned off", () => {
+    const projectId = ProjectId.make("project");
+    const codex = ProviderInstanceId.make("codex");
+    const lab = ProviderInstanceId.make("lab");
+    // The registry's shape for a provider it could not start.
+    const unavailableClaude: ServerProvider = {
+      ...provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
+      enabled: false,
+      installed: false,
+      status: "error",
+      auth: { status: "unknown" },
+      availability: "unavailable",
+    };
+    const providers = [
+      provider({ instanceId: "codex", models: ["gpt-6-luna"] }),
+      unavailableClaude,
+      provider({ instanceId: "lab", models: ["gpt-6-sol"] }),
+    ];
+    const environmentSettings: UnifiedSettings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [lab]: { driver: ProviderDriverKind.make("codex"), enabled: true } },
+      projectSettingsOverrides: {
+        [projectId]: { providerInstances: { [codex]: { enabled: false } } },
+      },
+      textGenerationModelSelection: createModelSelection(codex, "gpt-6-luna"),
+    };
+    // What Settings → Threads receives for the project scope.
+    const settings = {
+      ...environmentSettings,
+      textGenerationModelSelection: resolveProjectSettings(environmentSettings, projectId).settings
+        .textGenerationModelSelection,
+    };
+
+    expect(
+      resolveAppModelSelectionState(
+        settings,
+        providers,
+        providerInstanceEntriesFor(providers, settings, projectId),
+      ),
+    ).toEqual(createModelSelection(lab, "gpt-6-sol"));
   });
 });
 
