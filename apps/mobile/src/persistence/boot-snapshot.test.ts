@@ -285,6 +285,10 @@ describe("client_boot_snapshot", () => {
       preferences: {
         workspaceSelections: {
           threads: { environmentId: "env-removed", threadId: "t-removed" },
+          threadsDraft: {
+            key: "draft-removed",
+            params: { draft: { environmentId: "env-removed", projectId: "p-removed" } },
+          },
           pullRequests: {
             environmentId: "env-kept",
             projectId: "p-kept",

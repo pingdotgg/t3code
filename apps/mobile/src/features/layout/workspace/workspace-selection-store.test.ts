@@ -476,4 +476,49 @@ describe("workspace-selection-store", () => {
       key: "thread-2",
     });
   });
+
+  it("clears and skips draft thread routes whose params.draft.environmentId matches a removed environment", () => {
+    mocks.catalogReady = true;
+    mocks.presentations = new Map([[ENVIRONMENT_ID, {}]]);
+
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "draft-1",
+          name: "Thread",
+          params: { draft: { environmentId: ENVIRONMENT_ID, projectId: "project-1" } },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-1");
+
+    mocks.presentations = new Map();
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+
+    mocks.updateBootSnapshot.mockClear();
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "draft-1",
+          name: "Thread",
+          params: { draft: { environmentId: ENVIRONMENT_ID, projectId: "project-1" } },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
+    expect(mocks.updateBootSnapshot).not.toHaveBeenCalled();
+  });
 });
