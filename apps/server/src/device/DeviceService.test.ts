@@ -1278,6 +1278,24 @@ it.effect("keeps shutdown successful when subsequent discovery fails", () =>
   }),
 );
 
+it.effect("shuts a device down when a close with shutdown follows a close without it", () =>
+  Effect.gen(function* () {
+    const { service, requests } = yield* fixture(Effect.void, undefined, true);
+    yield* service.configure({ enabled: true });
+    const threadId = ThreadId.make("close-then-shutdown");
+    const session = yield* service.open({
+      threadId,
+      deviceId: "Pixel_API_35",
+      platform: "android",
+    });
+    yield* service.close({ threadId, deviceId: session.deviceId, shutdown: false });
+    yield* service.close({ threadId, deviceId: session.deviceId, shutdown: true });
+    expect(requests.some((url) => url.endsWith("/shutdown"))).toBe(true);
+    const state = yield* service.state;
+    expect(state.devices.find((device) => device.id === session.deviceId)?.booted).toBe(false);
+  }),
+);
+
 it.effect.each(["shutdown", "close"] as const)(
   "%s releases iOS capture and the session's launcher so reopening uses a fresh session",
   (operation) =>
