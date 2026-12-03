@@ -66,21 +66,30 @@ const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   runningDistro: "Ubuntu",
 };
 
-const defaultWslInstance: DesktopBackendManager.DesktopBackendInstance = {
+const readySnapshot: DesktopBackendManager.DesktopBackendSnapshot = {
+  desiredRunning: true,
+  ready: true,
+  activePid: Option.some(123),
+  restartAttempt: 0,
+  restartScheduled: false,
+};
+
+// One config and one snapshot feed all three reads, so they cannot drift apart.
+const wslInstance = (
+  config: DesktopBackendManager.DesktopBackendStartConfig,
+  snapshot: DesktopBackendManager.DesktopBackendSnapshot,
+): DesktopBackendManager.DesktopBackendInstance => ({
   id: DesktopBackendManager.BackendInstanceId("wsl:default"),
   label: Effect.succeed("WSL (default distro)"),
   start: Effect.void,
   stop: () => Effect.void,
-  currentConfig: Effect.succeedSome(readyWslConfig),
-  snapshot: Effect.succeed({
-    desiredRunning: true,
-    ready: true,
-    activePid: Option.some(123),
-    restartAttempt: 0,
-    restartScheduled: false,
-  }),
+  currentConfig: Effect.succeedSome(config),
+  snapshot: Effect.succeed(snapshot),
+  configAndSnapshot: Effect.succeed({ config: Option.some(config), snapshot }),
   waitForReady: () => Effect.succeed(true),
-};
+});
+
+const defaultWslInstance = wslInstance(readyWslConfig, readySnapshot);
 
 const backendConfigurationLayer = Layer.succeed(
   DesktopBackendConfiguration.DesktopBackendConfiguration,
@@ -113,16 +122,16 @@ describe("getLocalEnvironmentBootstraps", () => {
     }).pipe(
       Effect.provide(
         bootstrapsLayer([
-          {
-            ...defaultWslInstance,
-            currentConfig: Effect.succeedSome({
+          wslInstance(
+            {
               ...readyWslConfig,
               bootstrap: {
                 ...readyWslConfig.bootstrap,
                 desktopBootstrapSecret: "desktop-secret",
               },
-            }),
-          },
+            },
+            readySnapshot,
+          ),
         ]),
       ),
     ),
@@ -143,18 +152,7 @@ describe("getLocalEnvironmentBootstraps", () => {
       ]);
     }).pipe(
       Effect.provide(
-        bootstrapsLayer([
-          {
-            ...defaultWslInstance,
-            snapshot: Effect.succeed({
-              desiredRunning: true,
-              ready: false,
-              activePid: Option.some(123),
-              restartAttempt: 0,
-              restartScheduled: false,
-            }),
-          },
-        ]),
+        bootstrapsLayer([wslInstance(readyWslConfig, { ...readySnapshot, ready: false })]),
       ),
     ),
   );
@@ -246,9 +244,8 @@ describe("toLocalBackendPath", () => {
         Layer.mergeAll(
           DesktopBackendPool.layerTest([
             {
-              ...defaultWslInstance,
+              ...wslInstance(windowsConfig, readySnapshot),
               id: DesktopBackendManager.BackendInstanceId("primary"),
-              currentConfig: Effect.succeedSome(windowsConfig),
             },
             defaultWslInstance,
           ]),
