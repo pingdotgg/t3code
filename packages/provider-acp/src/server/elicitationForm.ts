@@ -54,15 +54,25 @@ function choiceOptions(
   return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
 }
 
-/** A label can collide with another option's label; quote every value in that case. */
+function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
+  return new Set(options.map((option) => option.label)).size === options.length;
+}
+
+function quotedLabel(option: Option): Option {
+  const label = JSON.stringify(option.value);
+  const description = option.description === option.label ? label : option.description;
+  return { ...option, label, description };
+}
+
+/** Colliding labels show their quoted values; quote every value if those still collide. */
 function distinctLabels(options: Option[]): Option[] {
-  return new Set(options.map((option) => option.label)).size === options.length
-    ? options
-    : options.map((option) => {
-        const label = JSON.stringify(option.value);
-        const description = option.description === option.label ? label : option.description;
-        return { ...option, label, description };
-      });
+  if (hasDistinctLabels(options)) return options;
+  const counts = new Map<string, number>();
+  for (const { label } of options) counts.set(label, (counts.get(label) ?? 0) + 1);
+  const relabeled = options.map((option) =>
+    counts.get(option.label) === 1 ? option : quotedLabel(option),
+  );
+  return hasDistinctLabels(relabeled) ? relabeled : options.map(quotedLabel);
 }
 
 function enumOptions(entries: unknown): Option[] | undefined {
@@ -79,7 +89,13 @@ function enumOptions(entries: unknown): Option[] | undefined {
     const label = plain !== "" && counts.get(plain) === 1 ? plain : JSON.stringify(value);
     return { label, description: label, value };
   });
-  return distinctLabels(options);
+  // A quoted fallback can collide with a literal label; quote every value in that case.
+  return new Set(options.map((option) => option.label)).size === options.length
+    ? options
+    : options.map((option) => {
+        const label = JSON.stringify(option.value);
+        return { ...option, label, description: label };
+      });
 }
 
 /** Titled entries (`oneOf` on strings, `anyOf` on array items) carry a title for their `const`. */
