@@ -124,6 +124,7 @@ import {
 } from "./pullRequest/pullRequestList.ts";
 import {
   entryRef,
+  GetPullRequestFilterOptions,
   GetPullRequestStats,
   ListPullRequestPartitions,
   ListPullRequests,
@@ -214,6 +215,8 @@ export const PullRequestsModel = Schema.Struct({
   /** The search while no route is passed in, as in tests and embeddings without a Router. */
   localRoute: PullRequestsRoutes,
   menu: ListMenuState,
+  /** The author or label submenu's search: what was typed, and what the host was asked. */
+  optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String, sent: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked pull request for the toggle to reopen. */
   panelOpen: Schema.Boolean,
   panelMaximized: Schema.Boolean,
@@ -252,6 +255,8 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ClosedPanelTab: {},
   RequestedCloseMenu: {},
   OpenedFilterSubmenu: { id: Schema.String },
+  UpdatedOptionQuery: { group: Schema.String, query: Schema.String },
+  CompletedWaitBeforeOptionSearch: { group: Schema.String, query: Schema.String },
   ClosedFilterSubmenu: {},
   PressedClearFilters: {},
   UpdatedQuery: { query: Schema.String },
@@ -442,6 +447,57 @@ const WaitBeforeSearch = Command.make(
   () => Effect.sleep("250 millis"),
 );
 const isListSort = Schema.is(PullRequestListSort);
+
+/** The hosts' answers to the open submenu's search, across environments. */
+const hostedOptions = (
+  results: ReadonlyArray<{
+    readonly result: AsyncResult.AsyncResult<
+      {
+        readonly authors: ReadonlyArray<{
+          readonly login: string;
+          readonly avatarUrl: string | null;
+        }>;
+        readonly labels: ReadonlyArray<{ readonly name: string; readonly color: string | null }>;
+      },
+      unknown
+    >;
+  }>,
+) => {
+  const answers = results.flatMap(({ result }) =>
+    AsyncResult.isSuccess(result) ? [result.value] : [],
+  );
+  return {
+    authors: answers.flatMap((answer) => answer.authors),
+    labels: answers.flatMap((answer) => answer.labels),
+    busy: results.some(
+      ({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result),
+    ),
+    failed: results.length > 0 && results.every(({ result }) => AsyncResult.isFailure(result)),
+  };
+};
+const NO_OPTION_SEARCH = { group: "", typed: "", sent: "" };
+// apps/web's OPTION_SEARCH_DEBOUNCE_MS.
+const WaitBeforeOptionSearch = Command.make(
+  "WaitBeforeOptionSearch",
+  { args: { query: Schema.String }, mode: "switch" },
+  () => Effect.sleep("250 millis"),
+);
+
+/** apps/web's filterOptionScope: each environment the list reads, narrowed as the list is. */
+const optionScope = ($: Current) => {
+  const search = routeOf($).search;
+  const environments = $.props.environments ?? [];
+  const scoped =
+    search.environmentId === undefined
+      ? environments
+      : environments.filter((environment) => environment.environmentId === search.environmentId);
+  return scoped.map((environment) => ({
+    environmentId: environment.environmentId,
+    projectId: search.projectId ?? null,
+    projectIds: search.environmentId === undefined ? [] : environment.projectIds,
+    host: search.host ?? "",
+  }));
+};
 
 const GROUP_ICONS = { authored: PenLine, reviewRequested: Eye, others: Users } as const;
 
@@ -720,6 +776,21 @@ export const PullRequestsView = Html.component({
               ),
             },
     },
+    // The open author or label submenu asks each environment's hosts, by what was typed there.
+    options: {
+      queryMany: GetPullRequestFilterOptions,
+      args: ($) => {
+        const submenu = $.model.menu.open === "filters" ? $.model.menu.submenu : null;
+        if (submenu !== "author" && submenu !== "labels") return [];
+        const query = $.model.optionSearch.group === submenu ? $.model.optionSearch.sent : "";
+        return optionScope($).map((scope) => ({
+          ...scope,
+          kind: submenu === "author" ? ("authors" as const) : ("labels" as const),
+          query,
+        }));
+      },
+      restore: false,
+    },
     // apps/web's facet read: while Filters is open, every state's rows name the authors and labels.
     facets: {
       query: ListPullRequests,
@@ -785,6 +856,7 @@ export const PullRequestsView = Html.component({
       $.set({
         localRoute: PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search: {} }),
         menu: CLOSED_MENU,
+        optionSearch: NO_OPTION_SEARCH,
         panelOpen: true,
         panelMaximized: false,
         panelWidth: panelWidthStore.readOr(null),
@@ -816,9 +888,27 @@ export const PullRequestsView = Html.component({
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
-      OpenedFilterSubmenu: ($, { id }) => $.evolve({ menu: { open: "filters", submenu: id } }),
+      OpenedFilterSubmenu: ($, { id }) =>
+        $.evolve({ menu: { open: "filters", submenu: id }, optionSearch: NO_OPTION_SEARCH }),
       ClosedFilterSubmenu: ($) =>
-        $.evolve({ menu: (menu) => ({ open: menu.open, submenu: null }) }),
+        $.evolve({
+          menu: (menu) => ({ open: menu.open, submenu: null }),
+          optionSearch: NO_OPTION_SEARCH,
+        }),
+      UpdatedOptionQuery: ($, { group, query }) =>
+        $.evolve({ optionSearch: (current) => ({ ...current, group, typed: query }) }).run(
+          WaitBeforeOptionSearch.make({ query: `${group}:${query}` }).pipe(
+            Command.map(() =>
+              PullRequestsMessage.CompletedWaitBeforeOptionSearch({ group, query }),
+            ),
+          ),
+        ),
+      CompletedWaitBeforeOptionSearch: ($, { group, query }) =>
+        $.model.optionSearch.group === group && $.model.optionSearch.typed === query
+          ? $.evolve({
+              optionSearch: (current) => ({ ...current, sent: query.trim().slice(0, 100) }),
+            })
+          : $,
       PressedClearFilters: ($) => {
         const { localRoute, commands } = navigate($, CLEAR_FILTERS);
         return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
@@ -1237,9 +1327,32 @@ export const PullRequestsView = Html.component({
         search.state,
       );
       const shownMenu = shownMenuFilters(search);
+      // apps/web's pullRequestAuthorChoices / pullRequestLabelChoices: the loaded rows' values
+      // that match what was typed in the submenu, then the hosts' answers not among them.
+      const hosted = hostedOptions(h.queries.options);
+      const optionNeedle = (group: string) =>
+        model.optionSearch.group === group ? model.optionSearch.typed.trim().toLowerCase() : "";
+      const authorNeedle = optionNeedle("author");
+      const labelNeedle = optionNeedle("labels");
       const author = shownMenu.author;
       const authorKey = author?.toLowerCase();
       const pickedAuthor = facets.authors.find((facet) => facet.login.toLowerCase() === authorKey);
+      const matchedAuthors = [
+        ...facets.authors.filter(
+          (facet) =>
+            facet.login.toLowerCase() !== authorKey &&
+            facet.login.toLowerCase().includes(authorNeedle),
+        ),
+        ...hosted.authors
+          .filter(
+            (actor) =>
+              actor.login.toLowerCase() !== authorKey &&
+              !facets.authors.some(
+                (facet) => facet.login.toLowerCase() === actor.login.toLowerCase(),
+              ),
+          )
+          .map((actor) => ({ login: actor.login, avatarUrl: actor.avatarUrl, mergedCount: 0 })),
+      ];
       const authorOptions = [
         ...(author === undefined
           ? []
@@ -1250,18 +1363,49 @@ export const PullRequestsView = Html.component({
                 mergedCount: pickedAuthor?.mergedCount ?? 0,
               },
             ]),
-        ...facets.authors.filter((facet) => facet.login.toLowerCase() !== authorKey),
+        ...matchedAuthors,
       ].slice(0, 30);
       const pickedLabels = search.labels ?? [];
-      const labelOptions = [
-        ...pickedLabels
+      const isPicked = (name: string) =>
+        pickedLabels.some((picked) => picked.toLowerCase() === name.toLowerCase());
+      const matchedLabels = [
+        ...facets.labels.filter(
+          (facet) => !isPicked(facet.name) && facet.name.toLowerCase().includes(labelNeedle),
+        ),
+        ...hosted.labels
           .filter(
-            (name) =>
-              !facets.labels.some((facet) => facet.name.toLowerCase() === name.toLowerCase()),
+            (label) =>
+              !isPicked(label.name) &&
+              !facets.labels.some((facet) => facet.name.toLowerCase() === label.name.toLowerCase()),
           )
-          .map((name) => ({ name, color: null, count: 0 })),
-        ...facets.labels,
+          .map((label) => ({ name: label.name, color: label.color, count: 0 })),
       ];
+      const labelOptions = [
+        ...pickedLabels.map(
+          (name) =>
+            facets.labels.find((facet) => facet.name.toLowerCase() === name.toLowerCase()) ?? {
+              name,
+              color: null,
+              count: 0,
+            },
+        ),
+        ...matchedLabels,
+      ];
+      const optionSearchOf = (group: "author" | "labels", matched: number) => ({
+        query: model.optionSearch.group === group ? model.optionSearch.typed : "",
+        placeholder: group === "author" ? m(msg("Search authors")) : m(msg("Search labels")),
+        busy: hosted.busy,
+        empty:
+          matched > 0 || hosted.busy
+            ? null
+            : hosted.failed
+              ? group === "author"
+                ? m(msg("Couldn't search authors on the host"))
+                : m(msg("Couldn't search labels on the host"))
+              : group === "author"
+                ? m(msg("No authors found"))
+                : m(msg("No labels found")),
+      });
 
       const filterGroups: ReadonlyArray<FilterGroup> = [
         {
@@ -1312,6 +1456,7 @@ export const PullRequestsView = Html.component({
           separatorBefore: true,
           icon: UserRound,
           summary: author ?? m(msg("Anyone")),
+          search: optionSearchOf("author", matchedAuthors.length),
           options: [
             { value: "", label: m(msg("Anyone")), icon: Layers },
             ...authorOptions.map((option) => ({
@@ -1333,6 +1478,7 @@ export const PullRequestsView = Html.component({
           label: m(msg("Labels")),
           value: "",
           icon: Tag,
+          search: optionSearchOf("labels", matchedLabels.length),
           summary:
             pickedLabels.length === 0
               ? m(msg({ context: "no label filter" })`Any`)
@@ -1901,6 +2047,8 @@ export const PullRequestsView = Html.component({
                           onCloseSubmenu: PullRequestsMessage.ClosedFilterSubmenu(),
                           onPick: (group, value) =>
                             PullRequestsMessage.PickedFilter({ group, value }),
+                          onQuery: (group, query) =>
+                            PullRequestsMessage.UpdatedOptionQuery({ group, query }),
                           m,
                         }),
                         SavedViewsMenu(h, {
@@ -2053,6 +2201,7 @@ export const PullRequestsView = Html.component({
   })
   .pipe(
     Component.provide(GetPullRequestStats.layer),
+    Component.provide(GetPullRequestFilterOptions.layer),
     Component.provide(ShowNativeMenu.layer),
     Component.provide(RefreshPullRequests.layer),
     Component.provide(ReloadPullRequestList.layer),

@@ -284,6 +284,26 @@ it.effect("pull requests: the author and label filters offer the loaded rows' va
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: the label filter searches the host's labels by what is typed in it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), {
+      theme: "dark",
+      environments: [
+        { environmentId: memoryEnvironmentId, label: "Local", primary: true, projectIds: [] },
+      ],
+    });
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
+    // A label no loaded row carries comes from the host.
+    yield* play.expect(HtmlLocator.role("menuitemcheckbox", { name: "markdown" })).toExist();
+    yield* play.type(HtmlLocator.label("Search labels"), "mark");
+    yield* play.expect(HtmlLocator.role("menuitemcheckbox", { name: "bug" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "markdown" }));
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: a picked label applies alongside a typed one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

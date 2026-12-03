@@ -12,6 +12,7 @@ import {
   Check,
   ChevronDown,
   ListFilter,
+  Search,
   Maximize2,
   Minimize2,
   PanelRight,
@@ -115,6 +116,19 @@ export interface FilterGroup {
   readonly summary?: string | undefined;
   /** Options toggle on their own (checkbox items); `value` is ignored. */
   readonly checked?: ReadonlyArray<string> | undefined;
+  /**
+   * apps/web's MenuSearchInput atop the submenu: the menu's own field, so its typeahead never
+   * takes the keys. The page narrows `options` to what was typed.
+   */
+  readonly search?:
+    | {
+        readonly query: string;
+        readonly placeholder: string;
+        readonly busy: boolean;
+        /** Shown under the field once a settled search found nothing; null shows none. */
+        readonly empty: string | null;
+      }
+    | undefined;
 }
 
 const OptionIcon = <M>(h: Html.H<M>, icon: LucideIconNode | undefined) =>
@@ -156,6 +170,8 @@ export function FiltersMenu<M>(
     readonly onOpenSubmenu: (id: string) => M;
     readonly onCloseSubmenu: M;
     readonly onPick: (group: string, value: string) => M;
+    /** Typing in a group's `search` field. */
+    readonly onQuery?: ((group: string, query: string) => M) | undefined;
     readonly m: Messages;
   },
 ) {
@@ -201,12 +217,20 @@ export function FiltersMenu<M>(
                         : option.value === group.value,
                   })),
                   parentItem: group.id,
+                  ...(group.search === undefined
+                    ? {}
+                    : { query: group.search.query, filter: null }),
                 },
-                onEmit: Menu.events(h, {
-                  onOpen: () => input.onOpenSubmenu(group.id),
-                  onClose: () => input.onCloseSubmenu,
-                  onPick: (value) => input.onPick(group.id, value),
-                }),
+                onEmit: (event) =>
+                  event._tag === "RequestedQuery"
+                    ? event.reason === "none"
+                      ? undefined
+                      : input.onQuery?.(group.id, event.query)
+                    : Menu.events(h, {
+                        onOpen: () => input.onOpenSubmenu(group.id),
+                        onClose: () => input.onCloseSubmenu,
+                        onPick: (value) => input.onPick(group.id, value),
+                      })(event),
                 view: (submenu) =>
                   h.div.class("contents").children(
                     Menu.SubmenuTrigger(h, menu, submenu, {
@@ -225,6 +249,33 @@ export function FiltersMenu<M>(
                     Menu.Popup(h, submenu)
                       .attr("aria-label", group.label)
                       .children(
+                        group.search === undefined
+                          ? null
+                          : h.div
+                              .class(
+                                "flex items-center gap-2 border-b border-border px-2 pb-1 text-muted-foreground",
+                              )
+                              .children(
+                                LucideIcon(h, Search, { size: 14 }),
+                                submenu
+                                  .input(
+                                    h.input
+                                      .attr("aria-label", group.search.placeholder)
+                                      .attr("placeholder", group.search.placeholder)
+                                      .attr("aria-busy", group.search.busy ? "true" : undefined)
+                                      .class(
+                                        "h-8 min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground",
+                                      )
+                                      .onMount(Menu.KeepEscapeInMenu({})),
+                                  )
+                                  .value(group.search.query),
+                              ),
+                        group.search?.empty == null
+                          ? null
+                          : h.div
+                              .attr("role", "status")
+                              .class("px-2 py-1.5 text-sm text-muted-foreground")
+                              .children(group.search.empty),
                         group.checked !== undefined
                           ? group.options.map((option) =>
                               Menu.CheckboxItem(h, submenu, {

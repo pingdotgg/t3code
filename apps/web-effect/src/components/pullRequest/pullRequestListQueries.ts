@@ -7,6 +7,7 @@ import {
 import {
   ProjectId,
   PullRequestInvolvement,
+  PullRequestFilterOptions,
   PullRequestListFilters,
   PullRequestListState,
   PullRequestProviderSummary,
@@ -383,3 +384,40 @@ export const mentionQueryArgs = (project: ScopedProjectRef, typed: string) => {
   const query = typed.trim();
   return { ...project, query: /^\d*$/.test(query) ? "" : query };
 };
+
+/**
+ * apps/web's usePullRequestFilterOptions: one environment's authors or labels for the Filters
+ * submenus, searched on the host by what was typed in the submenu.
+ */
+export class GetPullRequestFilterOptions extends Query.Service<GetPullRequestFilterOptions>()(
+  "pullRequests/GetPullRequestFilterOptions",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      kind: Schema.Literals(["authors", "labels"]),
+      query: Schema.String,
+      projectId: Schema.NullOr(ProjectId),
+      projectIds: Schema.Array(ProjectId),
+      host: Schema.String,
+    },
+    success: PullRequestFilterOptions,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) =>
+        ({ environmentId, kind, query, projectId, projectIds, host }) =>
+          api.pullRequestFilterOptions({
+            environmentId,
+            kind,
+            ...(query.length === 0 ? {} : { query: query.slice(0, 100) }),
+            ...(projectId === null ? {} : { projectId }),
+            ...(projectIds.length === 0 ? {} : { projectIds: projectIds.slice(0, 100) }),
+            ...(host.length === 0 ? {} : { host }),
+          }),
+    ),
+  );
+}
