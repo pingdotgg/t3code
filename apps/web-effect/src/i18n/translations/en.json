@@ -13468,6 +13468,16 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Discarded,",
+        "other": ["Discarded ", ["count"], ","]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     "Settled ",
     [
@@ -13509,6 +13519,17 @@
       {
         "one": [["count"], " thread"],
         "other": [["count"], " threads"]
+      }
+    ]
+  ],
+  "2fa98c37d088d412": [
+    "Discarded ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " draft"],
+        "other": [["count"], " drafts"]
       }
     ]
   ],
@@ -14029,6 +14050,8 @@
     ", status pending"
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "Failed to restore draft",
+  "ecdd89d2fc0f7e4b": "The draft has new content.",
   "aed3c03f29d8a756": "This thread does not have a workspace path to copy.",
   "5a5871ff4f304d82": ["Toggle main sidebar (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "You:",

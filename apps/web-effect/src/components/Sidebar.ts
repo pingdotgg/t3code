@@ -150,6 +150,10 @@ import {
   ctxFor,
   ctxOf,
   discardDraft,
+  discardedDraft,
+  DiscardDraft,
+  RestoreDrafts,
+  restoredDrafts,
   droppedOnSection,
   droppedOnThread,
   LoadOlderSettled,
@@ -929,6 +933,8 @@ export const SidebarNoDeps = SidebarDef.make({
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
     ChangedSelectedThread: ($, { thread }) => $.combine(revealedSelectedThread(thread)),
     PressedDiscardDraft: ($, { key }) => $.combine(discardDraft(key)),
+    DiscardedDraft: ($, { discarded }) => $.combine(discardedDraft(discarded)),
+    RestoredDrafts: ($, { rows, refused }) => $.combine(restoredDrafts(rows, refused)),
     PressedOpenDraft: ($, { key }) => {
       const draftId = draftIdOfComposerKey(key);
       if (draftId !== null) {
@@ -1977,6 +1983,8 @@ export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(ShowNativeSidebarMenu.layer),
   Component.provide(ReturnToMainApp.layer),
   Component.provide(RunSidebarOperations.layer),
+  Component.provide(DiscardDraft.layer),
+  Component.provide(RestoreDrafts.layer),
   // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),
   Component.provide(LiveServerConfig.layer),

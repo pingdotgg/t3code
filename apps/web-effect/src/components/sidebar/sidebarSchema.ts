@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { StoredDraft } from "../../domain/composer/composerSchemas.ts";
 import { OlderSettledCut } from "../../model.ts";
 import { HostPressureEntry } from "./hostPressure.ts";
 import { SidebarProject, SidebarThread } from "./sidebarLogic.ts";
@@ -130,6 +131,15 @@ export const UnsentDraft = Schema.Struct({
 });
 export type UnsentDraft = typeof UnsentDraft.Type;
 
+/** A discarded draft as apps/web's discard keeps it for undo: its content and its draft session. */
+export const DiscardedDraft = Schema.Struct({
+  row: UnsentDraft,
+  draft: Schema.NullOr(StoredDraft),
+  /** The draft session's stored JSON, as NewThreadView wrote it. */
+  session: Schema.NullOr(Schema.String),
+});
+export type DiscardedDraft = typeof DiscardedDraft.Type;
+
 /** A thread whose messages matched the search, with the matching text. */
 export const ThreadMessageMatch = Schema.Struct({
   thread: ScopedThreadRef,
@@ -181,7 +191,7 @@ export const SidebarModel = Schema.Struct({
   undo: Schema.NullOr(
     Schema.Struct({
       token: Schema.Number,
-      action: Schema.Literals(["Settled", "Snoozed", "Unpinned", "Archived"]),
+      action: Schema.Literals(["Settled", "Snoozed", "Unpinned", "Archived", "Discarded"]),
       /**
        * apps/web's claimed undo shortcut: until another key or a text edit, Mod+Z undoes this
        * notice even from a text field.
@@ -191,6 +201,8 @@ export const SidebarModel = Schema.Struct({
       entries: Schema.Array(
         Schema.Struct({ thread: ScopedThreadRef, steps: Schema.Array(UndoStep) }),
       ),
+      /** A "Discarded" notice's drafts. */
+      drafts: Schema.optional(Schema.Array(DiscardedDraft)),
     }),
   ),
   dragging: Schema.NullOr(Schema.Struct({ thread: ScopedThreadRef, section: Schema.String })),
@@ -404,6 +416,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   /** A thread was opened (or listed once open) while no search replaces the list. */
   ChangedSelectedThread: { thread: ScopedThreadRef },
   PressedDiscardDraft: { key: Schema.String },
+  /** The draft is cleared and kept for undo. */
+  DiscardedDraft: { discarded: DiscardedDraft },
+  /** Undo put these drafts back; the others had new content. */
+  RestoredDrafts: { rows: Schema.Array(UnsentDraft), refused: Schema.Number },
   PressedOpenDraft: { key: Schema.String },
   /** A row's issue badge, or its badge for a stack or several pull requests: the linked items. */
   PressedLinkedItemsBadge: { thread: ScopedThreadRef },

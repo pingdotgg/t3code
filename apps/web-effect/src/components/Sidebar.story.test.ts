@@ -26,9 +26,12 @@ import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.t
 import {
   ctxOf,
   LoadOlderSettled,
+  DiscardDraft,
   menuItemsFor,
+  RestoreDrafts,
   RunSidebarOperations,
 } from "./sidebar/sidebarUpdate.ts";
+import { Toast } from "../ui/index.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
 const NOW = "2026-11-26T04:00:00.000Z";
@@ -342,10 +345,35 @@ describe("Sidebar", () => {
     s.resolve(RunSidebarOperations, Component.noop)
       .send(SidebarMessage.RightClickedDraft({ key, x: 10, y: 10 }))
       .send(SidebarMessage.PressedMenuItem({ menuItemId: "discard" }))
-      .expectExact(RunSidebarOperations);
+      .expectExact(DiscardDraft);
     assert.deepStrictEqual(s.model.drafts, []);
     assert.isNull(s.model.menu);
-    s.resolve(RunSidebarOperations, Component.noop);
+    // As apps/web, the notice follows the clear, and undo puts the kept draft back.
+    assert.strictEqual(s.model.undo, null);
+    const row = { key, preview: "hi", attachments: 0 };
+    const discarded = { row, draft: { text: "hi", attachments: [] }, session: null };
+    s.resolve(DiscardDraft, SidebarMessage.DiscardedDraft({ discarded }));
+    assert.strictEqual(s.model.undo?.action, "Discarded");
+    assert.strictEqual(s.model.undo?.count, 1);
+    s.send(SidebarMessage.PressedUndo()).expectExact(RestoreDrafts);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, { drafts: [discarded] });
+    assert.isNull(s.model.undo);
+    s.resolve(RestoreDrafts, SidebarMessage.RestoredDrafts({ rows: [row], refused: 0 }));
+    assert.deepStrictEqual(s.model.drafts, [row]);
+  });
+
+  it("keeps a draft written to since its discard, and says why", () => {
+    story()
+      .send(SidebarMessage.RestoredDrafts({ rows: [], refused: 1 }))
+      .sent(
+        Toast.Owner,
+        Toast.add({
+          id: "sidebar:restore-draft",
+          variant: "error",
+          title: "Failed to restore draft",
+          description: "The draft has new content.",
+        }),
+      );
   });
 
   it("offers Continue on another machine… where links are offered, and opens App's dialog", () => {

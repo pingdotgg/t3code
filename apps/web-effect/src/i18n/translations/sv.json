@@ -13648,6 +13648,16 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Kastad,",
+        "other": ["Kastade ", ["count"], ","]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     "Markerade ",
     [
@@ -13689,6 +13699,17 @@
       {
         "one": [["count"], " tråd"],
         "other": [["count"], " trådar"]
+      }
+    ]
+  ],
+  "2fa98c37d088d412": [
+    "Kastade ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " utkast"],
+        "other": [["count"], " utkast"]
       }
     ]
   ],
@@ -14231,6 +14252,8 @@
     ", status väntande"
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "Det gick inte att återställa utkastet",
+  "ecdd89d2fc0f7e4b": "Utkastet har nytt innehåll.",
   "aed3c03f29d8a756": "Den här tråden har ingen sökväg till arbetsytan att kopiera.",
   "5a5871ff4f304d82": ["Växla huvudsidofält (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "Du:",

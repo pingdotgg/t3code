@@ -14831,6 +14831,18 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Odrzucone,",
+        "few": ["Odrzucone ", ["count"], ","],
+        "many": ["Odrzucone ", ["count"], ","],
+        "other": ["Odrzucone ", ["count"], ","]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     "Dokończono ",
     [
@@ -14880,6 +14892,19 @@
         "many": [["count"], " wątków"],
         "one": [["count"], " wątek"],
         "other": [["count"], " wątków"]
+      }
+    ]
+  ],
+  "2fa98c37d088d412": [
+    "Odrzucono ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " szkice"],
+        "many": [["count"], " szkiców"],
+        "one": [["count"], " szkic"],
+        "other": [["count"], " szkiców"]
       }
     ]
   ],
@@ -15581,6 +15606,8 @@
     ", status oczekujący"
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "Nie udało się przywrócić szkicu",
+  "ecdd89d2fc0f7e4b": "Szkic ma nową treść.",
   "aed3c03f29d8a756": "Ten wątek nie ma ścieżki obszaru roboczego do skopiowania.",
   "5a5871ff4f304d82": ["Przełącz główny pasek boczny (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "Ty:",

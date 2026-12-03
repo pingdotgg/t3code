@@ -13739,6 +13739,16 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Descartada,",
+        "other": [["count"], " descartadas,"]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -13776,6 +13786,16 @@
       {
         "one": [["count"], " thread arquivada"],
         "other": [["count"], " threads arquivadas"]
+      }
+    ]
+  ],
+  "2fa98c37d088d412": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rascunho descartado"],
+        "other": [["count"], " rascunhos descartados"]
       }
     ]
   ],
@@ -14356,6 +14376,8 @@
     ", status pendente"
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "Falha ao restaurar o rascunho",
+  "ecdd89d2fc0f7e4b": "O rascunho tem conteúdo novo.",
   "aed3c03f29d8a756": "Esta thread não tem um caminho de workspace para copiar.",
   "5a5871ff4f304d82": ["Alternar barra lateral principal (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "Você:",

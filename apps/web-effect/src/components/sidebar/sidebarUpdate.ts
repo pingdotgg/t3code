@@ -22,13 +22,17 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
 import { threadJumpIndexFromCommand } from "../../lib/keybindings.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
+import type { StoredDraft } from "../../domain/composer/composerSchemas.ts";
+import { Toast } from "../../ui/index.ts";
 import {
   deriveSidebar,
   projectOf,
@@ -63,6 +67,12 @@ import {
   type SidebarMenuItem,
 } from "./sidebarMenus.ts";
 import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts";
+import {
+  draftIdOfComposerKey,
+  readDraftSession,
+  removeDraftSession,
+  restoreDraftSession,
+} from "./draftSessions.ts";
 import { RenameInput } from "./SidebarRows.ts";
 import {
   listedDrafts,
@@ -94,8 +104,9 @@ import {
   type SidebarModel,
   SidebarOperation,
   type SidebarProps,
+  DiscardedDraft,
   type UndoStep,
-  type UnsentDraft,
+  UnsentDraft,
 } from "./sidebarSchema.ts";
 
 // The sidebar's update, as update functions over its definition: each handler in `Sidebar.ts`
@@ -120,6 +131,64 @@ export class RunSidebarOperations extends Command.Service<RunSidebarOperations>(
               SidebarMessage.FailedSidebarOperation({ message: operationErrorText(error) }),
           }),
         );
+    }),
+  );
+}
+
+const hasContent = (draft: StoredDraft) =>
+  draft.text.trim().length > 0 || draft.attachments.length > 0;
+
+/** apps/web's discardComposerDraft: clears the draft and its session, keeping both for undo. */
+export class DiscardDraft extends Command.Service<DiscardDraft>()("sidebar/DiscardDraft", {
+  args: { row: UnsentDraft },
+  success: Schema.Union([SidebarMessage, Component.Noop]),
+  mode: "queue",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ row }) =>
+        Effect.gen(function* () {
+          const draftId = draftIdOfComposerKey(row.key);
+          const draft = Option.getOrNull(yield* composer.loadDraft(row.key));
+          const session = draftId === null ? null : yield* readDraftSession(draftId);
+          yield* composer.saveDraft(row.key, { text: "", attachments: [] });
+          if (draftId !== null) yield* removeDraftSession(draftId);
+          return draft === null && session === null
+            ? Component.noop
+            : SidebarMessage.DiscardedDraft({ discarded: { row, draft, session } });
+        });
+    }),
+  );
+}
+
+/** Undo of discarded drafts; a draft written to since keeps its new content, as in apps/web. */
+export class RestoreDrafts extends Command.Service<RestoreDrafts>()("sidebar/RestoreDrafts", {
+  args: { drafts: Schema.Array(DiscardedDraft) },
+  success: SidebarMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ drafts }) =>
+        Effect.gen(function* () {
+          const rows: Array<UnsentDraft> = [];
+          let refused = 0;
+          for (const { row, draft, session } of drafts) {
+            const current = Option.getOrNull(yield* composer.loadDraft(row.key));
+            if (current !== null && hasContent(current)) {
+              refused++;
+              continue;
+            }
+            if (draft !== null) yield* composer.saveDraft(row.key, draft);
+            const draftId = draftIdOfComposerKey(row.key);
+            if (draftId !== null && session !== null) {
+              yield* restoreDraftSession(draftId, session);
+            }
+            rows.push(row);
+          }
+          return SidebarMessage.RestoredDrafts({ rows, refused });
+        });
     }),
   );
 }
@@ -418,6 +487,7 @@ export function shownUndo(
   threads: ReadonlyArray<SidebarThread>,
 ): UndoNotice | null {
   if (undo === null) return null;
+  if (undo.action === "Discarded") return undo;
   const done = (ref: ScopedThreadRef) => {
     const thread = threads.find((candidate) => sameThreadRef(candidate.ref, ref));
     switch (undo.action) {
@@ -429,6 +499,8 @@ export function shownUndo(
         return thread !== undefined && thread.pinned !== true;
       case "Archived":
         return thread === undefined;
+      case "Discarded":
+        return false;
     }
   };
   const entries = undo.entries.filter((entry) => done(entry.thread));
@@ -576,6 +648,9 @@ const deleteThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
 export const runUndo = SidebarDef.update(($) => {
   const undo = shownUndo($.model.undo, $.props.threads);
   if (undo === null) return $.model;
+  if (undo.action === "Discarded") {
+    return $.evolve({ undo: null }).run(RestoreDrafts.make({ drafts: undo.drafts ?? [] }));
+  }
   const events: SidebarEvents[] = [];
   const operations: SidebarOperation[] = [];
   for (const entry of undo.entries) {
@@ -765,13 +840,55 @@ function draftOf(ctx: Ctx, key: string) {
   };
 }
 
-/** Clears an unsent draft and takes its row away at once. */
+/** Clears an unsent draft and takes its row away at once; the undo notice follows the clear. */
 export const discardDraft = (key: string) =>
-  SidebarDef.update(($) =>
-    $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
-      ...operationsRun([SidebarOperation.DiscardDraft({ key })]),
-    ),
-  );
+  SidebarDef.update(($) => {
+    const row = $.model.drafts.find((draft) => draft.key === key);
+    return $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
+      ...(row === undefined
+        ? operationsRun([SidebarOperation.DiscardDraft({ key })])
+        : [DiscardDraft.make({ row })]),
+    );
+  });
+
+/** apps/web groups discards like thread actions: a live "Discarded" notice grows by one. */
+export const discardedDraft = (discarded: DiscardedDraft) =>
+  SidebarDef.update(($) => {
+    const current = $.model.undo;
+    const merged = current?.action === "Discarded";
+    const drafts = [...(merged ? (current.drafts ?? []) : []), discarded];
+    return $.evolve({
+      undo: {
+        token: (current?.token ?? 0) + 1,
+        action: "Discarded",
+        claimsShortcut: true,
+        count: drafts.length,
+        entries: [],
+        drafts,
+      },
+    });
+  });
+
+export const restoredDrafts = (rows: ReadonlyArray<UnsentDraft>, refused: number) =>
+  SidebarDef.update(($) => {
+    const restored = $.evolve({
+      drafts: (drafts) => [
+        ...rows,
+        ...drafts.filter((draft) => !rows.some((row) => row.key === draft.key)),
+      ],
+    });
+    if (refused === 0) return restored;
+    const m = messagesFor($.reads.i18n.locale);
+    return restored.send(
+      Toast.Owner,
+      Toast.add({
+        id: "sidebar:restore-draft",
+        variant: "error",
+        title: m(msg("Failed to restore draft")),
+        description: m(msg("The draft has new content.")),
+      }),
+    );
+  });
 
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {
   const presets = currentSnoozePresets(new Date(ctx.derived.now), ctx.m);

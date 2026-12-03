@@ -13814,6 +13814,16 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Verworfen,",
+        "other": [["count"], " verworfen,"]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -13857,6 +13867,17 @@
       }
     ],
     " archiviert"
+  ],
+  "2fa98c37d088d412": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Entwurf"],
+        "other": [["count"], " Entwürfe"]
+      }
+    ],
+    " verworfen"
   ],
   "5516c7d05e9e9565": [
     [
@@ -14383,6 +14404,8 @@
     ]
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "Entwurf konnte nicht wiederhergestellt werden",
+  "ecdd89d2fc0f7e4b": "Der Entwurf hat neuen Inhalt.",
   "aed3c03f29d8a756": "Dieser Thread hat keinen Arbeitsbereichspfad zum Kopieren.",
   "5a5871ff4f304d82": ["Hauptseitenleiste umschalten (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "Du:",

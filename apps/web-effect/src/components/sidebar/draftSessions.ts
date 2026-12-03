@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { storedJson } from "../../lib/storage.ts";
+import { storedJson, storedString } from "../../lib/storage.ts";
 import { DraftId } from "../../routes.ts";
 
 // NewThreadView's DRAFT_SESSION_STORAGE_PREFIX and draftComposerKey; that module loads lazily,
@@ -66,3 +66,13 @@ export const draftIdOfComposerKey = (key: string): DraftId | null =>
 /** Forgets a discarded draft session, so it no longer opens with its pickers. */
 export const removeDraftSession = (draftId: DraftId) =>
   storedJson(`${DRAFT_SESSION_PREFIX}${draftId}`, DraftSessionHead).remove;
+
+const rawSession = (draftId: DraftId) =>
+  storedString(`${DRAFT_SESSION_PREFIX}${draftId}`, Schema.String);
+
+/** A draft session's stored JSON as is, so a discard's undo can put it back. */
+export const readDraftSession = (draftId: DraftId) =>
+  Effect.map(rawSession(draftId).get, Option.getOrNull);
+
+export const restoreDraftSession = (draftId: DraftId, session: string) =>
+  rawSession(draftId).set(session);

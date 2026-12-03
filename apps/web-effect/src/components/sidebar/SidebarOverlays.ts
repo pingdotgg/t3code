@@ -464,6 +464,8 @@ const UNDO_SUMMARY = {
     msg`${plural({ count }, { "=1": "Unpinned,", other: gtPart`Unpinned ${{ count }},` })}`,
   Archived: ({ count }: { readonly count: number }) =>
     msg`${plural({ count }, { "=1": "Archived,", other: gtPart`Archived ${{ count }},` })}`,
+  Discarded: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { "=1": "Discarded,", other: gtPart`Discarded ${{ count }},` })}`,
 } satisfies Record<
   NonNullable<SidebarModel["undo"]>["action"],
   (values: { readonly count: number }) => unknown
@@ -479,6 +481,8 @@ const UNDO_ANNOUNCEMENT = {
     msg`Unpinned ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
   Archived: ({ count }: { readonly count: number }) =>
     msg`Archived ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
+  Discarded: ({ count }: { readonly count: number }) =>
+    msg`Discarded ${plural({ count }, { one: gtPart`${{ count }} draft`, other: gtPart`${{ count }} drafts` })}`,
 } satisfies Record<
   NonNullable<SidebarModel["undo"]>["action"],
   (values: { readonly count: number }) => unknown

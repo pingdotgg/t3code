@@ -13752,6 +13752,16 @@
       }
     ]
   ],
+  "3b1a59d8d8eeee6f": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Descartado,",
+        "other": ["Descartados ", ["count"], ","]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -13789,6 +13799,16 @@
       {
         "one": ["Se archivó ", ["count"], " hilo"],
         "other": ["Se archivaron ", ["count"], " hilos"]
+      }
+    ]
+  ],
+  "2fa98c37d088d412": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se descartó ", ["count"], " borrador"],
+        "other": ["Se descartaron ", ["count"], " borradores"]
       }
     ]
   ],
@@ -14333,6 +14353,8 @@
     ", estado pendiente"
   ],
   "07c842b71b071d03": [["tooltipLead"], ": ", ["title"]],
+  "d74d5325a3450db5": "No se pudo restaurar el borrador",
+  "ecdd89d2fc0f7e4b": "El borrador tiene contenido nuevo.",
   "aed3c03f29d8a756": "Este hilo no tiene una ruta de espacio de trabajo para copiar.",
   "5a5871ff4f304d82": ["Mostrar u ocultar la barra lateral principal (", ["shortcut"], ")"],
   "7cce0e18c3b34eb8": "Tú:",
