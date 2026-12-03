@@ -50,6 +50,8 @@ export type ReviewAskStatus =
 interface ReviewAskForm {
   readonly picked: ReviewAskAsk["reviewer"] | null;
   readonly where: ReviewAskAsk["where"] | null;
+  /** The picked thread's Slack label, kept because its origin message can leave loaded history. */
+  readonly whereLabel: string | null;
   readonly message: string | null;
   readonly markReady: boolean;
   readonly status: ReviewAskStatus;
@@ -58,6 +60,7 @@ interface ReviewAskForm {
 const EMPTY_FORM: ReviewAskForm = {
   picked: null,
   where: null,
+  whereLabel: null,
   message: null,
   markReady: true,
   status: { kind: "idle" },

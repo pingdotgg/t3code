@@ -159,7 +159,7 @@ function ReviewAskEditor({
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
   const { form, updateForm } = state;
-  const { picked, where: pickedWhere, message: edited, markReady, status } = form;
+  const { picked, where: pickedWhere, whereLabel, message: edited, markReady, status } = form;
   const [pendingGitlabUsername, setPendingGitlabUsername] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState<boolean | null>(null);
@@ -219,35 +219,42 @@ function ReviewAskEditor({
           ...(origin.permalink === undefined ? {} : { permalink: origin.permalink }),
         };
   const prefillThread = state.prefill?.where.kind === "thread" ? state.prefill.where : null;
-  const whereOptions: ReadonlyArray<{ where: Where; name: string; detail: string }> = [
+  const originThread = (threadWhere: Where, label: string) => ({
+    where: threadWhere,
+    label,
+    name: gt("{label} thread", { label }),
+    detail: gt("where this work started"),
+  });
+  const lastAskedThread = (threadWhere: Where) => ({
+    where: threadWhere,
+    label: null,
+    name: gt("Slack thread"),
+    detail: gt("where you asked last time"),
+  });
+  const knownOptions: ReadonlyArray<{
+    where: Where;
+    label: string | null;
+    name: string;
+    detail: string;
+  }> = [
     {
       where: { kind: "dm" },
+      label: null,
       name: gt("Direct message"),
       detail: reviewer === null ? "" : gt("with {name}", { name: firstName(reviewer.name) }),
     },
-    ...(originWhere === null
-      ? []
-      : [
-          {
-            where: originWhere,
-            name: gt("{label} thread", { label: origin!.label }),
-            detail: gt("where this work started"),
-          },
-        ]),
+    ...(originWhere === null ? [] : [originThread(originWhere, origin!.label)]),
     ...(prefillThread === null ||
     (originWhere !== null && whereKey(originWhere) === whereKey(prefillThread))
       ? []
-      : [
-          {
-            where: prefillThread,
-            name: gt("Slack thread"),
-            detail: gt("where you asked last time"),
-          },
-        ]),
+      : [lastAskedThread(prefillThread)]),
   ];
   const where = pickedWhere ?? state.prefill?.where ?? { kind: "dm" as const };
+  const knownWhere = knownOptions.find((option) => whereKey(option.where) === whereKey(where));
+  // A picked thread can drop out of the known options; the field must still show what Send submits.
   const selectedWhere =
-    whereOptions.find((option) => whereKey(option.where) === whereKey(where)) ?? whereOptions[0]!;
+    knownWhere ?? (whereLabel === null ? lastAskedThread(where) : originThread(where, whereLabel));
+  const whereOptions = knownWhere === undefined ? [...knownOptions, selectedWhere] : knownOptions;
 
   const defaultMessage =
     reviewer === null
@@ -265,12 +272,15 @@ function ReviewAskEditor({
     mention === null ? message : message.replaceAll(mention, () => shownMention!);
 
   const busy = status.kind === "sending";
+  // The limit is on what Slack gets, where each mention is its id.
+  const tooLong = message.length > MESSAGE_MAX_LENGTH;
   const canSubmit =
     !busy &&
     !suggestionsLoading &&
     !slackSignInNeeded &&
     reviewer !== null &&
-    message.trim().length > 0;
+    message.trim().length > 0 &&
+    !tooLong;
 
   const matchesQuery = (name: string) =>
     query.trim().length === 0 || name.toLowerCase().includes(query.trim().toLowerCase());
@@ -459,6 +469,10 @@ function ReviewAskEditor({
     ) : status.kind === "error" ? (
       <span role="alert" className="min-w-0 flex-1 text-destructive-foreground">
         {errorText(status)}
+      </span>
+    ) : tooLong ? (
+      <span role="alert" className="min-w-0 flex-1 text-destructive-foreground">
+        {gt("This message is too long. Shorten it to send or save it.")}
       </span>
     ) : (
       <span role="status" className="min-w-0 flex-1 text-secondary-label">
@@ -687,7 +701,7 @@ function ReviewAskEditor({
                       (candidate) => whereKey(candidate.where) === key,
                     );
                     if (option === undefined) return;
-                    updateForm({ where: option.where, ...resetStatus() });
+                    updateForm({ where: option.where, whereLabel: option.label, ...resetStatus() });
                   }}
                 >
                   <SelectTrigger
@@ -727,8 +741,6 @@ function ReviewAskEditor({
                 <Textarea
                   id={messageId}
                   value={shownMessage}
-                  // The limit is on what Slack gets, where the mention is its id.
-                  maxLength={MESSAGE_MAX_LENGTH - (message.length - shownMessage.length)}
                   spellCheck={false}
                   disabled={busy}
                   onChange={(event) => {

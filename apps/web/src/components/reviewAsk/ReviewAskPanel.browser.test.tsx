@@ -17,7 +17,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "../../index.css";
 
-const state = vi.hoisted(() => ({ links: [] as ReadonlyArray<unknown> }));
+const state = vi.hoisted(() => ({
+  links: [] as ReadonlyArray<unknown>,
+  messages: [] as ReadonlyArray<unknown>,
+}));
 
 vi.mock(import("~/rpc/reviewAsk"), { spy: true });
 vi.mock(import("~/state/server"), async (original) => {
@@ -37,7 +40,7 @@ vi.mock(import("~/hooks/useHandleNewThread"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useQuietThreadShell: (() => ({ pullRequests: state.links })) as never,
-  useQuietThreadProjection: (() => null) as never,
+  useQuietThreadProjection: (() => ({ projection: { messages: state.messages } })) as never,
 }));
 
 import * as rpc from "~/rpc/reviewAsk";
@@ -138,6 +141,7 @@ function setup({
   vi.setSystemTime(new Date(now));
   stack.defer(() => vi.useRealTimers());
   state.links = links;
+  state.messages = [];
   const registry = stack.adopt(AtomRegistry.make(), (value) => value.dispose());
   registry.set(settingsAtom, { ...DEFAULT_SERVER_SETTINGS, reviewAskEnabled: enabled });
 
@@ -868,6 +872,75 @@ it("keeps Ask for review on a pull request row that has nothing else to show", a
   );
 
   await expect.element(screen.getByRole("button", { name: "Ask for review" })).toBeVisible();
+});
+
+const slackStarted = {
+  role: "user",
+  context: {
+    records: [
+      {
+        kind: "slack",
+        label: "#mobile",
+        channelId: SlackChannelId.make("C0MOBILE"),
+        threadTs: SlackTs.make("1700000000.123456"),
+      },
+    ],
+  },
+};
+const whereTrigger = (screen: HarnessScreen) => screen.getByLabelText(/^Where\b/);
+
+it.each([
+  ["Send", "send"],
+  ["Save as draft", "draft"],
+] as const)(
+  "keeps showing the picked thread that %s submits after its message leaves the history",
+  async (button, mode) => {
+    using env = setup();
+    state.messages = [slackStarted];
+    await using screen = await renderHarness(env);
+    await openPanel(screen);
+    await whereTrigger(screen).click();
+    await page.getByRole("option", { name: /#mobile thread/ }).click();
+    await hideButton(screen).click();
+
+    state.messages = [];
+    await reopen(screen);
+
+    await expect.element(whereTrigger(screen)).toMatchTextContent(/#mobile thread/);
+    await whereTrigger(screen).click();
+    await expect.element(page.getByRole("option", { name: /#mobile thread/ })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: button, exact: true }).click();
+    expect(sentInput(env)).toMatchObject({
+      mode,
+      where: { kind: "thread", channelId: "C0MOBILE", threadTs: "1700000000.123456" },
+    });
+  },
+);
+
+it("limits the length of the text Slack gets, where every mention is the reviewer's id", async () => {
+  const bo = { ...zhiqiu, name: "Bo", slackUserId: SlackUserId.make("U0123456789") };
+  using env = setup({ suggestions: { source: "reviewdesk", people: [bo] } });
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+  // Each "@Bo" goes out as the 14 characters of <@U0123456789>.
+  const typed = (wireLength: number) => `@Bo @Bo ${"x".repeat(wireLength - 30)}`;
+  const tooLong = screen.getByText("This message is too long. Shorten it to send or save it.");
+
+  await messageField(screen).fill("");
+  await messageField(screen).fill(typed(4_001));
+  await expect.element(messageField(screen)).toHaveValue(typed(4_001));
+  await expect.element(sendButton(screen)).toBeDisabled();
+  await expect.element(draftButton(screen)).toBeDisabled();
+  await expect.element(tooLong).toBeVisible();
+  await userEvent.keyboard("{Meta>}{Enter}{/Meta}");
+  expect(env.send).not.toHaveBeenCalled();
+
+  await messageField(screen).fill(typed(4_000));
+  await expect.element(tooLong).not.toBeInTheDocument();
+  await expect.element(draftButton(screen)).toBeEnabled();
+  await sendButton(screen).click();
+  expect(sentInput(env).message).toHaveLength(4_000);
 });
 
 it("renders no bar, panel, row item or palette entry while review asks are off", async () => {
