@@ -228,6 +228,18 @@ it("blocks opening and submitting when the target thread is archived", async () 
   await expect.element(dialogPopup).not.toBeInTheDocument();
 
   linking.archivedAt = null;
+  await act(() => openLinkPullRequestDialog(threadRef));
+  await expect.element(dialogPopup).toBeVisible();
+
+  linking.archivedAt = "2026-01-02T00:00:00.000Z";
+  await dialog.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <LinkPullRequestDialogHost />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(dialogPopup).not.toBeInTheDocument();
+
+  linking.archivedAt = null;
   await dialog.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>
       <LinkPullRequestDialogHost />
