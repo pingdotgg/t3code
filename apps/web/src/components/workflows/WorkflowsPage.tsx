@@ -50,7 +50,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../../state/environments";
 import { threadlessSurfacesRef } from "../../threadlessSurfaces";
-import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { useWorkflowEnvironmentIds, useWorkflowsStarting } from "./useWorkflowEnvironmentIds";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button, InlineButton } from "../ui/button";
@@ -92,10 +92,12 @@ export function WorkflowsPage() {
     workflowIds.includes(environment.environmentId),
   );
   const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+  const starting = useWorkflowsStarting(asked);
   const turnedOff =
-    asked === null
+    !starting &&
+    (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
-      : connectedIds.includes(asked) && !workflowIds.includes(asked);
+      : connectedIds.includes(asked) && !workflowIds.includes(asked));
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
   const environmentId =
@@ -114,7 +116,7 @@ export function WorkflowsPage() {
   const pinned = environmentId ?? search.env;
   const env = pinned === undefined ? {} : { env: pinned };
   const away =
-    asked !== null && environmentId === null && !turnedOff
+    asked !== null && environmentId === null && !turnedOff && !starting
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
@@ -140,7 +142,7 @@ export function WorkflowsPage() {
     const target = { environmentId: fileEnvironmentId, filePath: path, workspaceRoot: undefined };
     void api.contextMenu
       .show(
-        [{ id: COPY_PATH, label: gt("Copy path") }, ...fileMenu.buildItems(target)],
+        [{ id: COPY_PATH, label: gt`Copy path` }, ...fileMenu.buildItems(target)],
         {
           x: event.clientX,
           y: event.clientY,
@@ -297,7 +299,7 @@ export function WorkflowsPage() {
         >
           <SettingsPaneHeader transparent trailingEdge={!paneOpen}>
             <SettingsTabNotch
-              title={gt("Workflows")}
+              title={gt`Workflows`}
               icon={<WorkflowIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />}
             >
               {editing ? (
@@ -322,7 +324,8 @@ export function WorkflowsPage() {
                     >
                       <SelectTrigger
                         size="sm"
-                        aria-label={gt("Environment", { $context: "a T3 Code server to pick" })}
+                        className="w-auto max-w-72"
+                        aria-label={gt({ context: "a T3 Code server to pick" })`Environment`}
                       >
                         <SelectValue>
                           {away ??
@@ -372,7 +375,7 @@ export function WorkflowsPage() {
                         keybindings,
                         "rightPanel.toggle",
                       )}
-                      rightPanelUnavailableLabel={gt("Select a run first")}
+                      rightPanelUnavailableLabel={gt`Select a run first`}
                       onToggleTerminal={() => undefined}
                       onToggleRightPanel={toggleRunPanel}
                     />
@@ -390,7 +393,7 @@ export function WorkflowsPage() {
           >
             {editing ? (
               <div className="flex shrink-0 items-center gap-3 border-b border-divider px-4 py-2">
-                <WorkspaceBreadcrumb ariaLabel={gt("Workflows breadcrumb")} className="flex-1">
+                <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
                   <WorkspaceBreadcrumbItem>
                     <InlineButton
                       tone="muted"
@@ -459,16 +462,18 @@ export function WorkflowsPage() {
                   actions={fileActions}
                 />
               </Suspense>
+            ) : starting ? (
+              <p className="p-6 text-body text-muted-foreground" role="status">
+                {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
+              </p>
             ) : away !== null ? (
               <WorkflowsEmpty
-                title={gt("{name} is not connected", { name: away })}
-                description={gt(
-                  "Its workflows show again when it reconnects. Pick another environment to see its runs.",
-                )}
+                title={gt`${{ name: away }} is not connected`}
+                description={gt`Its workflows show again when it reconnects. Pick another environment to see its runs.`}
               />
             ) : turnedOff ? (
               <WorkflowsEmpty
-                title={gt("Workflows are off")}
+                title={gt`Workflows are off`}
                 description={
                   <T>
                     Turn them on for this server in{" "}
@@ -481,8 +486,8 @@ export function WorkflowsPage() {
               />
             ) : environmentId === null ? (
               <WorkflowsEmpty
-                title={gt("No environment connected")}
-                description={gt("Connect an environment to see its workflow runs.")}
+                title={gt`No environment connected`}
+                description={gt`Connect an environment to see its workflow runs.`}
               />
             ) : (
               <WorkflowRunsView
@@ -517,7 +522,7 @@ export function WorkflowsPage() {
               typeof window === "undefined" ? 640 : Math.min(672, Math.floor(window.innerWidth / 2))
             }
           >
-            <aside aria-label={gt("Beside the run")} className="flex min-h-0 flex-1 flex-col">
+            <aside aria-label={gt`Beside the run`} className="flex min-h-0 flex-1 flex-col">
               <WorkflowPane
                 electron={isElectron}
                 environmentId={environmentId}

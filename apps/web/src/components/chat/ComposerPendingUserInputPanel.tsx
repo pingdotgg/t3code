@@ -275,17 +275,17 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
   const writeOptionKey =
     activeQuestion.options.length < 9 ? activeQuestion.options.length + 1 : null;
   const hint = customAnswerActive
-    ? gt("Your answer is ready to submit.")
+    ? gt`Your answer is ready to submit.`
     : activeQuestion.multiSelect
-      ? gt("Select one or more options.")
-      : gt("Select one option.");
+      ? gt`Select one or more options.`
+      : gt`Select one option.`;
   const primaryLabel = primaryAction?.isResponding
-    ? gt("Submitting…")
+    ? gt`Submitting…`
     : primaryAction && !primaryAction.isLastQuestion
-      ? gt("Next", { $context: "button that goes to the next question" })
+      ? gt({ context: "button that goes to the next question" })`Next`
       : prompt.questions.length > 1
-        ? gt("Submit answers")
-        : gt("Answer", { $context: "verb, submits the answer to a question" });
+        ? gt`Submit answers`
+        : gt({ context: "verb, submits the answer to a question" })`Answer`;
 
   return (
     <Collapsible
@@ -302,14 +302,14 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             render={<button type="button" />}
             title={
               isCollapsed
-                ? gt("Show the question and its options")
-                : gt("Hide the question and its options")
+                ? gt`Show the question and its options`
+                : gt`Hide the question and its options`
             }
             data-pending-user-input-toggle={isCollapsed ? "collapsed" : "expanded"}
           />
         }
         icon={<MessageCircleQuestionMarkIcon className="text-ring" />}
-        title={gt("Question", { $context: "heading of a question the agent asks" })}
+        title={gt({ context: "heading of a question the agent asks" })`Question`}
         sub={
           isCollapsed ? (
             <span
@@ -319,9 +319,9 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               {activeQuestion.question}
             </span>
           ) : providerLabel ? (
-            gt("{provider} needs an answer", { provider: providerLabel })
+            gt`${{ provider: providerLabel }} needs an answer`
           ) : (
-            gt("The agent needs an answer")
+            gt`The agent needs an answer`
           )
         }
         trailing={
@@ -333,8 +333,8 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
             {prompt.dismissible ? (
               <ComposerBanner.Dismiss
                 render={<span role="button" tabIndex={0} />}
-                aria-label={gt("Dismiss question without answering")}
-                title={gt("Dismiss question without answering")}
+                aria-label={gt`Dismiss question without answering`}
+                title={gt`Dismiss question without answering`}
                 disabled={isResponding}
                 data-pending-user-input-dismiss
                 onClick={(event) => {
@@ -405,7 +405,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               {canWriteAnswer ? (
                 <QuestionOptionRow
                   textAlign={questionTextAlign}
-                  label={gt("Let me write an answer")}
+                  label={gt`Let me write an answer`}
                   description={customAnswerActive ? progress.customAnswer.trim() : null}
                   multiSelect={activeQuestion.multiSelect === true}
                   selected={customAnswerActive}
@@ -437,7 +437,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
               disabled={primaryAction?.isResponding ?? isResponding}
               onClick={onPrevious}
             >
-              {gt("Previous", { $context: "button that goes to the previous question" })}
+              {gt({ context: "button that goes to the previous question" })`Previous`}
             </Button>
           ) : null}
           {!actionsInComposer && onSubmit ? (

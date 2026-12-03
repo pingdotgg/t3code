@@ -5,6 +5,10 @@ import {
   THREAD_DETAILS_CARD_GAP,
   resolveThreadDetailsCardDensity,
   resolveThreadDetailsCardLayout,
+  resolveThreadDetailsCut,
+  type ThreadDetailsFoldSection,
+  type ThreadDetailsList,
+  type ThreadDetailsUnit,
 } from "./threadDetailsCardLayout";
 
 const preview: ChatCanvasPreview = {
@@ -422,5 +426,116 @@ describe("workspace card beside chat", () => {
     expect(place(1344, 1124)).toMatchObject({ x: 1344 - 272 - THREAD_DETAILS_CARD_GAP });
     // A window resize mid-animation leaves the sampled ends wider than the canvas.
     expect(place(900, 1344)).toBeNull();
+  });
+});
+
+describe("squeezed details card", () => {
+  // Rows of `height` 2px apart, then an optional paging row of `footer`.
+  const list = (
+    id: string,
+    section: string | null,
+    active: boolean,
+    rows: number,
+    height: number,
+    footer = 0,
+  ): ThreadDetailsList => ({
+    id,
+    unit: section ?? id,
+    section,
+    active,
+    rowBottoms: Array.from({ length: rows }, (_, index) => index * (height + 2) + height),
+    full: rows * (height + 2) - 2 + footer,
+  });
+  const lists = [
+    list("repositories", null, false, 4, 44, 28),
+    list("automations", "card:automations", false, 3, 36),
+    list("lineage:active", "card:lineage", true, 6, 40, 32),
+    list("side-chats", "card:side-chats", false, 4, 40),
+  ];
+  // A card is its 38px header line and a body of its list, 6px of padding and fixed rows.
+  const sections: ThreadDetailsFoldSection[] = [
+    ["card:automations", false, 0],
+    ["card:lineage", true, 34],
+    ["card:side-chats", false, 0],
+  ].map(([id, active, fixed]) => {
+    const body = lists.find((entry) => entry.section === id)!.full + 6 + Number(fixed);
+    return { id: String(id), unit: String(id), active: Boolean(active), body, full: body + 38 };
+  });
+  const units: ThreadDetailsUnit[] = [
+    { id: "repositories", slot: lists[0]!.full, active: false, group: null, gap: 0 },
+    { id: "usage", slot: 80, active: false, group: null, gap: 0 },
+    { id: "scripts", slot: 28, active: false, group: null, gap: 0 },
+    ...sections.map((section) => ({
+      id: section.id,
+      slot: section.full,
+      active: section.active,
+      group: section.id === "card:automations" ? null : "relationships",
+      gap: section.id === "card:automations" ? 0 : 4,
+    })),
+  ];
+  const content = {
+    full: 300 + units.reduce((sum, unit) => sum + unit.slot, 0) + 4,
+    units,
+    reveal: 30,
+    more: 28,
+    lists,
+    sections,
+  };
+  // What each list shows: its rows, half a row less when its card's header line opens it, 0 when
+  // folded to that line, -1 when dropped.
+  const shown = (height: number) => {
+    const { cut, budgets, peeks, headers } = resolveThreadDetailsCut(height, content);
+    return Object.fromEntries(
+      lists.map((entry) => [
+        entry.id,
+        cut.has(entry.unit!)
+          ? -1
+          : entry.section !== null && headers[entry.section] !== undefined
+            ? 0
+            : (budgets[entry.id]?.rows ?? entry.rowBottoms.length) -
+              (entry.section !== null && peeks.has(entry.section) ? 0.5 : 0),
+      ]),
+    );
+  };
+
+  it("shortens quiet lists before the one with running agents and keeps every section", () => {
+    expect(resolveThreadDetailsCut(content.full, content).cut.size).toBe(0);
+    const squeezed = resolveThreadDetailsCut(content.full - 120, content);
+    expect(squeezed.cut.size).toBe(0);
+    expect(squeezed.headers).toEqual({});
+    expect(shown(content.full - 120)["lineage:active"]).toBe(6);
+    expect(Object.keys(squeezed.budgets)).not.toContain("lineage:active");
+  });
+
+  it("folds every card to its header line before it drops one, then drops them one at a time", () => {
+    let firstCut: number | null = null;
+    for (let height = content.full; height >= 300; height--) {
+      const { cut, headers } = resolveThreadDetailsCut(height, content);
+      if (cut.size === 0) continue;
+      firstCut ??= height;
+      // Dropped or not, every card is down to its header line and repositories to one row.
+      for (const section of sections)
+        expect(cut.has(section.id) || headers[section.id] !== undefined).toBe(true);
+      expect(shown(height).repositories).toBeLessThanOrEqual(1);
+    }
+    // The first to go is the lowest quiet card, alone.
+    expect([...resolveThreadDetailsCut(firstCut!, content).cut]).toEqual(["card:side-chats"]);
+    expect([...resolveThreadDetailsCut(firstCut! + 1, content).cut]).toEqual([]);
+  });
+
+  it("never shows more rows in a shorter card", () => {
+    let previous = shown(1117);
+    for (let height = 1116; height >= 317; height--) {
+      const rows = shown(height);
+      for (const entry of lists) expect(rows[entry.id]).toBeLessThanOrEqual(previous[entry.id]!);
+      expect(shown(height)).toEqual(rows);
+      previous = rows;
+    }
+    expect(previous).toEqual({
+      repositories: -1,
+      automations: -1,
+      "lineage:active": -1,
+      "side-chats": -1,
+    });
   });
 });

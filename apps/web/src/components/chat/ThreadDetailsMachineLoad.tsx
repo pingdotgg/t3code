@@ -4,7 +4,7 @@ import {
   type HostPressureLevel,
   worstHostPressureLevel,
 } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { useGT, plural, part } from "gt-react";
 import { CpuIcon, HardDriveIcon, MemoryStickIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -54,29 +54,33 @@ export function ThreadDetailsMachineLoad({
       ? null
       : toneOf(worstHostPressureLevel({ ...pressure, memory: "none", disk: "none" }));
   return (
-    <ThreadDetailsSection title={gt("Machine load")} variant="usage">
+    <ThreadDetailsSection title={gt`Machine load`} variant="usage">
       {/* One grid, so the meters share a column and every value ends on the same edge. */}
       <div className="grid grid-cols-[calc(1rem+--spacing(2.5))_max-content_minmax(3rem,1fr)_minmax(0,max-content)] gap-x-2.5">
         <LoadRow
-          label={gt("CPU", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`CPU`}
           icon={<CpuIcon className="size-4 shrink-0" aria-hidden />}
           fill={snapshot.cpuUtilization === null ? null : percent(snapshot.cpuUtilization)}
           tone={cpuTone}
           value={
             snapshot.cpuUtilization === null
-              ? gt("Unavailable")
+              ? gt`Unavailable`
               : `${percent(snapshot.cpuUtilization)}%`
           }
           tooltip={
             cpuTone === null
-              ? gt("{count, plural, one {{count} CPU} other {{count} CPUs}}", {
-                  count: snapshot.cpuCount,
-                })
-              : gt("Work waits for a free CPU or for the disk, so agents run slowly.")
+              ? gt`${plural(
+                  { count: snapshot.cpuCount },
+                  {
+                    one: part`${{ count: snapshot.cpuCount }} CPU`,
+                    other: part`${{ count: snapshot.cpuCount }} CPUs`,
+                  },
+                )}`
+              : gt`Work waits for a free CPU or for the disk, so agents run slowly.`
           }
         />
         <LoadRow
-          label={gt("Memory", { $context: "machine load row label" })}
+          label={gt({ context: "machine load row label" })`Memory`}
           icon={<MemoryStickIcon className="size-4 shrink-0" aria-hidden />}
           fill={
             snapshot.totalMemoryBytes > 0 ? percent(usedMemory / snapshot.totalMemoryBytes) : null
@@ -85,23 +89,21 @@ export function ThreadDetailsMachineLoad({
           value={memoryForms(usedMemory, snapshot.totalMemoryBytes)}
           tooltip={
             pressure?.memory === undefined || pressure.memory === "none"
-              ? gt("{available} available", {
-                  available: formatBytes(snapshot.availableMemoryBytes),
-                })
-              : gt("Agents keep waiting while the system frees up memory.")
+              ? gt`${{ available: formatBytes(snapshot.availableMemoryBytes) }} available`
+              : gt`Agents keep waiting while the system frees up memory.`
           }
         />
         {diskFree !== null && diskTotal !== null && diskTotal > 0 ? (
           <LoadRow
-            label={gt("Disk", { $context: "machine load row label" })}
+            label={gt({ context: "machine load row label" })`Disk`}
             icon={<HardDriveIcon className="size-4 shrink-0" aria-hidden />}
             fill={percent((diskTotal - diskFree) / diskTotal)}
             tone={toneOf(pressure?.disk)}
             value={[
-              gt("{free} free", { free: formatBytes(diskFree) }),
+              gt`${{ free: formatBytes(diskFree) }} free`,
               `${percent((diskTotal - diskFree) / diskTotal)}%`,
             ]}
-            tooltip={gt("Where T3 Code keeps its data and worktrees")}
+            tooltip={gt`Where T3 Code keeps its data and worktrees`}
           />
         ) : null}
       </div>
@@ -162,7 +164,7 @@ function LoadRow(props: {
             render={
               <span
                 tabIndex={0}
-                aria-label={gt("{label}: {value}", { label: props.label, value: forms[0] })}
+                aria-label={gt`${{ label: props.label }}: ${{ value: forms[0] }}`}
               />
             }
           />

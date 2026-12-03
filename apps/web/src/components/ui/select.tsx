@@ -99,14 +99,11 @@ function SelectButton({
   size = "default",
   variant = "default",
   children,
-  icon,
   leadingIcon,
   render,
   ...props
 }: useRender.ComponentProps<"button"> &
   Pick<VariantProps<typeof selectTriggerVariants>, "size" | "variant"> & {
-    /** The trailing slot, as on `SelectTrigger`; a link to another page passes a chevron-right. */
-    icon?: React.ReactNode;
     leadingIcon?: React.ReactNode;
   }) {
   const defaultProps = {
@@ -122,12 +119,10 @@ function SelectButton({
         <>
           {leadingIcon ? <SelectLeadingIcon>{leadingIcon}</SelectLeadingIcon> : null}
           <span className="min-w-0 flex-1 truncate text-left">{children}</span>
-          {icon ?? (
-            <ChevronDownIcon
-              aria-hidden
-              className="size-3.5 shrink-0 text-muted-foreground in-data-popup-open:rotate-180"
-            />
-          )}
+          <ChevronDownIcon
+            aria-hidden
+            className="size-3.5 shrink-0 text-muted-foreground in-data-popup-open:rotate-180"
+          />
         </>
       ),
     },

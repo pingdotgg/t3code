@@ -7,12 +7,10 @@ import {
   type WorkflowRunsSnapshot,
   type WorkflowStep,
 } from "@t3tools/contracts";
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
@@ -63,6 +61,7 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
+  detailPending: false,
   linked: [] as ReadonlyArray<string>,
   sessionId: null as string | null,
 }));
@@ -80,6 +79,7 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
+  state.detailPending = false;
   state.linked = [];
   state.sessionId = null;
 }
@@ -112,7 +112,7 @@ vi.mock(import("../../state/query"), async (original) => ({
     data:
       request === state.live
         ? state.snapshot
-        : state.detailError !== null
+        : state.detailError !== null || state.detailPending
           ? null
           : {
               run: null,
@@ -301,6 +301,28 @@ describe("WorkflowRunsView", () => {
         ],
       ]),
     );
+  });
+
+  it("keeps a waiting question's focus when its steps arrive", async () => {
+    setup(
+      {
+        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        questions: [question],
+      },
+      { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+    );
+    state.detailPending = true;
+    await using _desktop = await desktop();
+    await using screen = await render(page("ship"));
+    await expect.element(screen.getByText("Loading steps…")).toBeVisible();
+    const hold = screen.getByRole("button", { name: "Hold", exact: true }).element();
+    if (!(hold instanceof HTMLElement)) throw new Error("Hold is not a button");
+    hold.focus();
+
+    state.detailPending = false;
+    await screen.rerender(page("ship"));
+    await expect.element(screen.getByRole("navigation", { name: "Steps so far" })).toBeVisible();
+    expect(document.activeElement).toBe(hold);
   });
 
   it("answers a question whose steps did not load, and says a linked run is not here", async () => {
@@ -1105,8 +1127,6 @@ describe("WorkflowRunsView", () => {
   });
 
   it("says how long a finished run and its steps took in the UI language", async () => {
-    // GTProvider leaves its locale in a cookie; this sets it back to English.
-    initializeI18n(() => {});
     setup(
       {
         runs: [run({ runId: "fix", title: "Fix", status: "completed", endedAt: at(2) })],
@@ -1114,15 +1134,9 @@ describe("WorkflowRunsView", () => {
       },
       { fix: [step({ name: "build", kind: "step", endedAt: at(2) })] },
     );
-    const translations = await getTranslationsSnapshot("ja");
-    await using screen = await render(
-      <GTProvider locale="ja" translations={translations}>
-        {page("fix")}
-      </GTProvider>,
-    );
+    await using screen = await render(page("fix"), { locale: "ja" });
 
     await expect.element(screen.getByText("所要時間 2分0秒")).toBeVisible();
     await expect.element(screen.getByText("2分0秒", { exact: true })).toBeVisible();
-    initializeI18n(() => {});
   });
 });

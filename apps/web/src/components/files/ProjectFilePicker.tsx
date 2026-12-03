@@ -85,10 +85,10 @@ function EmptyProjectFilePicker(props: { readonly escapeLabel: string }) {
   const gt = useGT();
   return (
     <CommandPaletteContent
-      aria-label={gt("File picker")}
+      aria-label={gt`File picker`}
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
-      inputProps={{ ...FILE_PICKER_INPUT_PROPS, disabled: true, placeholder: gt("Search files…") }}
+      footerActionLabel={gt`Open file`}
+      inputProps={{ ...FILE_PICKER_INPUT_PROPS, disabled: true, placeholder: gt`Search files…` }}
       mode="none"
       testId="project-file-picker"
       value=""
@@ -166,11 +166,11 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
 
   return (
     <CommandPaletteContent
-      aria-label={gt("File picker")}
+      aria-label={gt`File picker`}
       autoHighlight="always"
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
-      inputProps={{ ...FILE_PICKER_INPUT_PROPS, placeholder: gt("Search files…") }}
+      footerActionLabel={gt`Open file`}
+      inputProps={{ ...FILE_PICKER_INPUT_PROPS, placeholder: gt`Search files…` }}
       mode="none"
       items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {

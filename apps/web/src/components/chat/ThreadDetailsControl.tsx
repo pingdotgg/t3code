@@ -1,7 +1,7 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { T, Var } from "gt-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -99,17 +99,24 @@ export function ThreadDetailsControl({
 }
 
 export function ThreadDetailsMoreButton({
+  ref,
   expanded,
   remaining,
   onToggle,
+  squeeze = false,
 }: {
+  ref?: Ref<HTMLButtonElement>;
   expanded: boolean;
   remaining: number;
   onToggle: () => void;
+  /** Ends a list the squeezed card shortened; the card leaves it out of the full height. */
+  squeeze?: boolean;
 }) {
   const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
   return (
     <ThreadDetailsControl
+      ref={ref}
+      data-thread-details-squeeze-more={squeeze || undefined}
       variant="ghost"
       size="sm"
       aria-expanded={expanded}

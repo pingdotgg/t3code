@@ -87,7 +87,7 @@ function ThreadHandoffDialog({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Could not move the thread to {machine}", { machine: chosen.label }),
+          title: gt`Could not move the thread to ${{ machine: chosen.label }}`,
           ...(error instanceof Error ? { description: error.message } : {}),
         }),
       );
@@ -125,14 +125,14 @@ function ThreadHandoffDialog({
             </p>
           ) : options.length === 0 ? (
             <p className="text-body text-muted-foreground">
-              {gt("This machine has no linked machines.")}{" "}
+              {gt`This machine has no linked machines.`}{" "}
               <InlineButton render={<Link to="/settings/connections" />} onClick={onClose}>
-                {gt("Link one in Settings")}
+                {gt`Link one in Settings`}
               </InlineButton>
             </p>
           ) : (
             <RadioGroup
-              aria-label={gt("Machine to continue on")}
+              aria-label={gt`Machine to continue on`}
               value={chosen?.environmentId ?? ""}
               onValueChange={(value) => setPicked(value as EnvironmentId)}
             >
@@ -177,10 +177,10 @@ function ThreadHandoffDialog({
             }
           >
             {project.clone
-              ? gt("Add project and move")
+              ? gt`Add project and move`
               : chosen === undefined
-                ? gt("Move thread")
-                : gt("Move to {machine}", { machine: chosen.label })}
+                ? gt`Move thread`
+                : gt`Move to ${{ machine: chosen.label }}`}
           </Button>
         </DialogFooter>
       </DialogPopup>

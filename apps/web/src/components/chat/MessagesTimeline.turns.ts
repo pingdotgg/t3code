@@ -83,7 +83,7 @@ export function runlessTurnFoldRunId(promptEntryId: string): RunId {
 }
 
 /** The turn an entry folds into; prompts, steers, plans and notices belong to none. */
-function timelineEntryTurnId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
+export function timelineEntryTurnId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
   if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;

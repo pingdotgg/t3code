@@ -122,7 +122,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --command-content-inset: 1rem;
   /* App layer order: the bottom terminal drawer (45, above the timeline minimap),
      docked sheets, then the floating preview player (47–49, see
-     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
+     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
+     thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
   --desktop-window-right-resize-inset: 0px;
   /* The window chrome row holds the sidebar toggle, the macOS traffic lights
@@ -2219,6 +2220,10 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   ::before,
   ::after {
     outline-offset: -2px;
+  }
+  /* Base UI's modal backdrop takes no className; below popups (z-130) but above sticky headers. */
+  [data-base-ui-inert]:has(+ [data-slot$="-positioner"]) {
+    z-index: 129;
   }
   :where([data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"]):focus,
   :where(

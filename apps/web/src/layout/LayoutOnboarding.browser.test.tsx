@@ -9,6 +9,15 @@ import { useLayoutStore } from "./layoutStore";
 it("the tour's overview step does not count its own zoom-out as tried", async () => {
   localStorage.removeItem("t3code:layout-tour:v1");
   localStorage.removeItem("t3code:layout-learned:v1");
+  {
+    // The welcome in German: a plain message, one with values and a <T>, from the catalog.
+    await using _german = await render(<LayoutOnboarding />, { locale: "de" });
+    await expect.element(page.getByText("Alles ist ein Tab", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByText("Ctrl+J für ein Terminal, Ctrl+D für den Diff.", { exact: true }))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Zeig es mir" })).toBeVisible();
+  }
   await using _screen = await render(
     <>
       <div data-layout-strip="" />

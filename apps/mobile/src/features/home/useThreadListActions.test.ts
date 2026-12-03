@@ -585,6 +585,22 @@ describe("thread action undo", () => {
     },
   );
 
+  it("restores a pin saved without an order key instead of moving it to the top", async () => {
+    const thread = makeThread({ pinnedAt: "2026-09-02T00:00:00.000Z", pinOrderKey: null });
+    state.shells = [
+      thread,
+      makeThread({
+        id: ThreadId.make("arranged"),
+        pinnedAt: "2026-09-03T00:00:00.000Z",
+        pinOrderKey: "m",
+      }),
+    ];
+    await useThreadListActions().unpinThread(thread);
+    await readThreadUndoNotice()!.undo();
+    expect(state.requests[1]).toMatchObject({ action: "pin" });
+    expect(state.requests[1]?.input).toEqual({ threadId: thread.id });
+  });
+
   it.each(["settleThread", "unpinThread"] as const)(
     "%s plans its undo from the live row when the list holds an older one",
     async (handler) => {
