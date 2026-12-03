@@ -1433,7 +1433,9 @@ export const buildMessages = (sample: Sample) => {
       const replayed =
         toolName === "orchestrator_capabilities"
           ? capabilities(sample, result)
-          : result === "default" && (toolName === "quiz_card" || toolName === "question_card")
+          : result === "default" &&
+              isRecord(input) &&
+              (toolName === "quiz_card" || toolName === "question_card")
             ? t3Default(sample, toolName, input)
             : (sample.priorResults.get(prior) ?? result);
       const answer = toolResult(id, replayed);
