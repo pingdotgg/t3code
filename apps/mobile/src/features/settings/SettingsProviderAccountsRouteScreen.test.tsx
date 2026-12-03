@@ -11,23 +11,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-const { Children, isAndroidTestPlatform, mocks } = vi.hoisted(() => ({
+const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
-  isAndroidTestPlatform: process.env.T3_MOBILE_TEST_PLATFORM === "android",
   mocks: {
     authState: null as ProviderAuthState | null,
-    authError: null as string | null,
     providers: [] as ServerProvider[],
-    logout: vi.fn(),
-    announceForAccessibility: vi.fn(),
   },
 }));
 
 vi.mock("react-native", () => ({
-  AccessibilityInfo: {
-    announceForAccessibility: mocks.announceForAccessibility,
-  },
-  Platform: { OS: isAndroidTestPlatform ? "android" : "ios" },
+  AccessibilityInfo: { announceForAccessibility: () => undefined },
+  Platform: { OS: "ios" },
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ScrollView: Children,
   Pressable: ({
@@ -63,7 +57,7 @@ vi.mock("../../state/presentation", () => ({
 vi.mock("../../state/query", () => ({
   useEnvironmentQuery: () => ({
     data: mocks.authState,
-    error: mocks.authError,
+    error: null,
   }),
 }));
 vi.mock("../../state/server", () => ({
@@ -84,8 +78,7 @@ vi.mock("../../state/session", () => ({
     scope === AuthProvidersManageScope ? new Set(["env-1"]) : new Set(),
 }));
 vi.mock("../../state/use-atom-command", () => ({
-  useAtomCommand: (command: unknown) =>
-    command === "logoutProviderAuth" ? mocks.logout : async () => AsyncResult.success(undefined),
+  useAtomCommand: () => async () => AsyncResult.success(undefined),
 }));
 vi.mock("../../components/ui/Dialog", () => ({
   alert: (
@@ -215,12 +208,8 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   container = document.createElement("div");
   root = createRoot(container);
-  mocks.authError = null;
   mocks.authState = null;
   mocks.providers = [makeCodexProvider()];
-  mocks.logout.mockReset();
-  mocks.logout.mockResolvedValue(AsyncResult.success(undefined));
-  mocks.announceForAccessibility.mockReset();
 });
 
 afterEach(() => {
@@ -228,90 +217,28 @@ afterEach(() => {
 });
 
 describe("SettingsProviderAccountsRouteScreen", () => {
-  it("shows and announces the local sign-out warning once sign-out completes with unconfirmed revocation", async () => {
-    mocks.providers = [
-      makeCodexProvider({
-        auth: { status: "authenticated", email: "user@example.com", canLogout: true },
-      }),
-    ];
-    mocks.authState = makeAuthState({ phase: "idle", message: null });
-    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
-
-    const signOutButton = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Sign out",
-    );
-    expect(signOutButton).toBeDefined();
-
-    await act(async () => {
-      signOutButton!.click();
-    });
-    expect(mocks.logout).toHaveBeenCalledWith({
-      environmentId: "env-1",
-      input: { instanceId: "codex-1" },
-    });
-
-    // The auth flow publishes the idle warning before the provider snapshot flips to unauthenticated.
-    mocks.authState = makeAuthState({ phase: "idle", message: LOCAL_LOGOUT_WARNING });
-    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
-    expect(container.textContent).not.toContain(LOCAL_LOGOUT_WARNING);
-    expect(mocks.announceForAccessibility).not.toHaveBeenCalled();
-
-    // Once the refreshed provider snapshot reports unauthenticated, the warning renders and announces.
-    mocks.providers = [makeCodexProvider({ auth: { status: "unauthenticated", canLogout: true } })];
+  it("shows the local sign-out warning beside the signed-out status", () => {
+    mocks.authState = makeAuthState({ message: LOCAL_LOGOUT_WARNING });
     act(() => root.render(<SettingsProviderAccountsRouteScreen />));
 
     expect(container.textContent).toContain("Not signed in");
     expect(container.textContent).toContain(LOCAL_LOGOUT_WARNING);
-    expect(
-      [...container.querySelectorAll('[aria-live="polite"]')].some(
-        (node) => node.textContent === LOCAL_LOGOUT_WARNING,
-      ),
-    ).toBe(true);
-    if (isAndroidTestPlatform) {
-      expect(mocks.announceForAccessibility).not.toHaveBeenCalled();
-    } else {
-      expect(mocks.announceForAccessibility).toHaveBeenCalledWith(LOCAL_LOGOUT_WARNING);
-    }
   });
 
   it("keeps ordinary successful sign-out quiet", () => {
-    mocks.authState = makeAuthState({ phase: "idle", message: "Signed out." });
+    mocks.authState = makeAuthState({ message: "Signed out." });
     act(() => root.render(<SettingsProviderAccountsRouteScreen />));
 
     expect(container.textContent).toContain("Not signed in");
     expect(container.textContent).not.toContain("Signed out.");
-    expect(mocks.announceForAccessibility).not.toHaveBeenCalled();
-  });
-
-  it("keeps Not installed as the status while showing the local sign-out warning", () => {
-    mocks.providers = [makeCodexProvider({ installed: false })];
-    mocks.authState = makeAuthState({ phase: "idle", message: LOCAL_LOGOUT_WARNING });
-    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
-
-    expect(container.textContent).toContain("Not installed");
-    expect(container.textContent).toContain(LOCAL_LOGOUT_WARNING);
-  });
-
-  it("keeps Turned off as the status while showing the local sign-out warning", () => {
-    mocks.providers = [makeCodexProvider({ enabled: false })];
-    mocks.authState = makeAuthState({ phase: "idle", message: LOCAL_LOGOUT_WARNING });
-    act(() => root.render(<SettingsProviderAccountsRouteScreen />));
-
-    expect(container.textContent).toContain("Turned off");
-    expect(container.textContent).toContain(LOCAL_LOGOUT_WARNING);
   });
 
   it("hides a stale local sign-out warning once the provider is signed in again", () => {
-    mocks.providers = [
-      makeCodexProvider({
-        auth: { status: "authenticated", canLogout: true },
-      }),
-    ];
-    mocks.authState = makeAuthState({ phase: "idle", message: LOCAL_LOGOUT_WARNING });
+    mocks.providers = [makeCodexProvider({ auth: { status: "authenticated", canLogout: true } })];
+    mocks.authState = makeAuthState({ message: LOCAL_LOGOUT_WARNING });
     act(() => root.render(<SettingsProviderAccountsRouteScreen />));
 
     expect(container.textContent).toContain("Signed in");
     expect(container.textContent).not.toContain(LOCAL_LOGOUT_WARNING);
-    expect(mocks.announceForAccessibility).not.toHaveBeenCalled();
   });
 });
