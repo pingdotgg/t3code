@@ -1,3 +1,4 @@
+import "~/index.css";
 import { ThreadDetailsIssueRows } from "./ThreadDetailsIssueRows";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
@@ -16,6 +17,8 @@ import { expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
+  detailPending: false,
+  title: "Test PR",
   isDraft: false,
   headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
@@ -57,7 +60,7 @@ const queryData = () => ({
   workspaceRoot: "/workspace",
   url: "https://github.com/owner/repo/pull/1",
   number: 1,
-  title: "Test PR",
+  title: state.title,
   state: "open",
   isDraft: state.isDraft,
   headSha: state.headSha,
@@ -84,7 +87,9 @@ const queryData = () => ({
 vi.mock(import("~/state/query"), async (importOriginal) => ({
   ...(await importOriginal()),
   useEnvironmentQuerySelector: ((_atom: unknown, select: (result: unknown) => unknown) =>
-    select(AsyncResult.success(queryData()))) as never,
+    select(
+      state.detailPending ? AsyncResult.initial(true) : AsyncResult.success(queryData()),
+    )) as never,
   useEnvironmentQueryIsNewer: () => true,
   useEnvironmentQueryRefresh: () => ({ refresh: vi.fn(), isPending: () => false }),
   useEnvironmentQuery: (() => ({
@@ -259,6 +264,32 @@ it("requires a new merge click after passing checks become pending and pass agai
   expect(state.perform).not.toHaveBeenCalled();
 });
 
+it("keeps the row's height when an uncached title that wraps finishes loading", async () => {
+  await using screen = await setup();
+  state.detailPending = true;
+  state.title = "feat(web): a pull request title long enough to wrap ".repeat(8).trim();
+  const render = () => (
+    <ThreadDetailsPrRow
+      environmentId={EnvironmentId.make("environment")}
+      pr={null}
+      number={1}
+      status={null}
+      project={repositoryProject}
+      label="#1"
+      onOpen={vi.fn()}
+    />
+  );
+  await act(async () => await screen.rerender(render()));
+  const height = () => screen.container.getBoundingClientRect().height;
+  const loadingHeight = height();
+  await act(async () => {
+    state.detailPending = false;
+    await screen.rerender(render());
+  });
+  expect(screen.container.textContent).toContain(state.title);
+  expect(height()).toBe(loadingHeight);
+});
+
 async function setup() {
   state.perform.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   state.checkoutError = null;
@@ -271,6 +302,8 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
+  state.detailPending = false;
+  state.title = "Test PR";
   state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
