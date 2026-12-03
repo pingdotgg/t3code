@@ -516,6 +516,16 @@ describe("provider projection", () => {
         `${before}\n\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
       );
     }
+    // A fence-like last line indented four spaces is content, so the fence is still open.
+    for (const open of [`\`\`\`\n${link}\n    \`\`\``, `> \`\`\`\n> ${link}\n>     \`\`\``]) {
+      expect(projectComposerContextForProvider({ text: open, records: [] }), open).toContain(
+        "[File: example; ref=demo]",
+      );
+    }
+    const threeSpaceCloser = `\`\`\`\n${link}\n   \`\`\``;
+    expect(projectComposerContextForProvider({ text: threeSpaceCloser, records: [] })).toBe(
+      threeSpaceCloser,
+    );
   });
 
   it("keeps inline-code context link examples literal while projecting prose references", () => {

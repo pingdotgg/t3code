@@ -290,6 +290,21 @@ describe("UsageAggregator", () => {
     expect(result.buckets[0]?.unpricedRecords).toBe(0);
   });
 
+  it("preserves the bucket source when a model alias contains a NUL", () => {
+    const model = "team\u0000variant";
+    const sourcePath = "/fixtures/claude/projects";
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+      modelAliases: resolveModelAliases({ demo: model }),
+    });
+    aggregator.add(record({ model: "demo", dedupeKey: "req_1:msg_1" }), sourcePath);
+
+    expect(aggregator.finish().buckets).toMatchObject([{ model, sourcePath }]);
+  });
+
   it("skips records with out-of-range or non-finite timestamps instead of failing", () => {
     const valid = record({ dedupeKey: "grok:ok" });
     const result = aggregate([
