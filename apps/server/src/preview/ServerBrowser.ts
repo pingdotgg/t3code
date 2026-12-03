@@ -90,13 +90,13 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
-import * as InstalledChrome from "./InstalledChrome.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import * as ServerBrowserExecutable from "./ServerBrowserExecutable.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -771,14 +771,9 @@ const make = Effect.gen(function* () {
     // Read at each launch, since the OS can update an installed Chrome while the server runs.
     executable: () =>
       Effect.runPromiseWith(launchServices)(
-        Effect.gen(function* () {
-          const installed = yield* InstalledChrome.find(host.platform, PreviewBrowser.VERSION);
-          if (Option.isSome(installed)) {
-            return { ...installed.value, engine: "installed-chrome" as const };
-          }
-          const path = yield* previewBrowser.executable;
-          return { path, version: PreviewBrowser.VERSION, engine: "shell" as const };
-        }),
+        ServerBrowserExecutable.select(host.platform).pipe(
+          Effect.provideService(PreviewBrowser.PreviewBrowser, previewBrowser),
+        ),
       ),
     platform: host.platform,
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.

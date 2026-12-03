@@ -46,6 +46,7 @@ const layerHtmlRender = (
               ? Effect.die("This test has no preview browser.")
               : Effect.succeed(executable),
           installed,
+          chromeForTesting: Effect.die("HTML render does not use Chrome for Testing."),
         }),
       ),
     ),

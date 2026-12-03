@@ -251,6 +251,38 @@ describe("ServerBrowserContexts", () => {
       await pool.close();
     });
 
+    const forTesting = {
+      path: "/t3/tools/chrome-for-testing/Google Chrome for Testing",
+      version: "158.0.8127.88",
+      engine: "chrome-for-testing" as const,
+    };
+
+    it.each([
+      { from: "installed-chrome", to: forTesting },
+      { from: "chrome-for-testing", to: chrome },
+    ])("moves a profile $from used to $to.engine and records it", async ({ from, to }) => {
+      launches.readFile.mockResolvedValue(`${from}\n`);
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => to),
+      });
+      await pool.contextFor("work");
+      expect(launches.persistent).toHaveBeenCalledTimes(1);
+      expect(launches.writeFile).toHaveBeenCalledExactlyOnceWith(
+        "/test/profiles/work/.t3-browser-engine",
+        `${to.engine}\n`,
+      );
+      await pool.close();
+    });
+
+    it("refuses to open a profile Chrome for Testing used when only the shell is available", async () => {
+      launches.readFile.mockResolvedValue("chrome-for-testing\n");
+      const pool = new ServerBrowserContexts(options());
+      await expect(pool.contextFor("work")).rejects.toThrow(/used with T3's Chrome for Testing/);
+      expect(launches.persistent).not.toHaveBeenCalled();
+    });
+
     it("still lets installed Chrome open a profile it already used", async () => {
       launches.readFile.mockResolvedValue("installed-chrome\n");
       launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
@@ -422,7 +454,7 @@ describe("ServerBrowserContexts", () => {
   describe("the macOS keychain", () => {
     const launchedArgs = async (
       platform: NodeJS.Platform,
-      engine: "installed-chrome" | "shell",
+      engine: "installed-chrome" | "chrome-for-testing" | "shell",
     ) => {
       const browser = makeBrowser();
       launches.launch.mockResolvedValue(browser as unknown as Browser);
@@ -441,11 +473,14 @@ describe("ServerBrowserContexts", () => {
       return args;
     };
 
-    it("keeps installed Chrome on macOS off the login Keychain", async () => {
-      expect(await launchedArgs("darwin", "installed-chrome")).toEqual(
-        expect.arrayContaining(["--use-mock-keychain", "--password-store=basic"]),
-      );
-    });
+    it.each(["installed-chrome", "chrome-for-testing"] as const)(
+      "keeps %s on macOS off the login Keychain",
+      async (engine) => {
+        expect(await launchedArgs("darwin", engine)).toEqual(
+          expect.arrayContaining(["--use-mock-keychain", "--password-store=basic"]),
+        );
+      },
+    );
 
     it("adds nothing for the shell or for Linux", async () => {
       for (const [platform, engine] of [
