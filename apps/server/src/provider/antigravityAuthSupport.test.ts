@@ -614,6 +614,7 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         const cliLink = path.join(profileDirectory, "antigravity-cli", "skills");
         expect(yield* fs.readLink(configLink)).toBe(configSkills);
         expect(yield* isLink(cliLink)).toBe(false);
+        expect(yield* isLink(path.join(profileDirectory, "skills"))).toBe(false);
         expect(yield* fs.exists(path.join(configLink, "review"))).toBe(true);
         expect(yield* fs.exists(path.join(profileDirectory, "config", "mcp_config.json"))).toBe(
           false,
@@ -640,6 +641,30 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.remove(cliSkills, { recursive: true });
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* isLink(cliLink)).toBe(false);
+
+        // ~/.gemini wins a name clash, but agy ranks <gemini-dir>/skills above it.
+        const agentsSkills = path.join(userHome, ".agents", "skills");
+        const writeSkill = (directory: string, name: string) =>
+          fs
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fs.writeFileString(path.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`),
+              ),
+            );
+        yield* writeSkill(path.join(configSkills, "gemini-review"), "review");
+        yield* writeSkill(path.join(agentsSkills, "agents-review"), "review");
+        yield* writeSkill(path.join(agentsSkills, "shared"), "shared");
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        const profileSkills = path.join(profileDirectory, "skills");
+        expect(yield* fs.readLink(path.join(profileSkills, "shared"))).toBe(
+          path.join(agentsSkills, "shared"),
+        );
+        expect(yield* fs.exists(path.join(profileSkills, "agents-review"))).toBe(false);
+
+        yield* fs.remove(path.join(agentsSkills, "shared"), { recursive: true });
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readDirectory(profileSkills)).toEqual([]);
       }),
   );
 
