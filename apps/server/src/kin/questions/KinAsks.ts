@@ -54,7 +54,7 @@ import {
   sealPlans,
   CardPlan,
 } from "../widgets/cardPlans.ts";
-import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
+import { choiceCardState, choiceResumeText, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
 
 type Recipient = KinPersonId | { readonly level: "owner" };
@@ -1261,7 +1261,11 @@ const make = Effect.gen(function* () {
         clientActionId: input.via === "tap" ? input.clientActionId : null,
       },
     });
-    return { replayed: false as const };
+    const typed = input.words?.trim() || Object.values(values ?? {}).join(", ");
+    return {
+      replayed: false as const,
+      said: typed === "" ? choiceResumeText(option.label, row.question) : typed,
+    };
   }, transaction);
 
   const findOwn = Effect.fn("KinAsks.findOwn")(function* (input: {

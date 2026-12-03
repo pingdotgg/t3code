@@ -8,6 +8,7 @@ const decodeTap = Schema.decodeUnknownOption(
       text: Schema.optional(Schema.String),
       actionId: Schema.optional(Schema.String),
       widgetId: Schema.optional(Schema.String),
+      ask: Schema.optional(Schema.Boolean),
     }),
   ),
 );
@@ -28,6 +29,7 @@ export function kinTapText(body: string): string {
   const label = TAP_LABEL.exec(text)?.[1];
   if (label !== undefined) return label;
   if (text !== "") return text;
+  if (tap.ask === true) return "Answered";
   const action = tap.actionId?.replace(/_/g, " ").trim() ?? "";
   return action === "" ? KIN_TAP_FALLBACK_TEXT : action.charAt(0).toUpperCase() + action.slice(1);
 }
@@ -53,6 +55,8 @@ export function kinTapLine(body: string): string {
 export function kinTapAnswersChoice(body: string): boolean {
   const tap = Option.getOrNull(decodeTap(body));
   return (
-    tap?.actionId === KIN_CHOICE_CARD_ACTION || tap?.widgetId?.startsWith("kin-statement:") === true
+    tap?.actionId === KIN_CHOICE_CARD_ACTION ||
+    tap?.ask === true ||
+    tap?.widgetId?.startsWith("kin-statement:") === true
   );
 }
