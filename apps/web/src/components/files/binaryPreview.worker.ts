@@ -220,23 +220,27 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
   // A folder and a file replace each other when their names differ only in `./` or slashes,
   // like `./report/` and `report`; files keep raw paths, as the viewer lists them.
-  const names = entries.map(({ path }) =>
-    path
+  const named = entries.map((entry, index) => ({
+    entry,
+    index,
+    name: entry.path
       .split("/")
       .filter((segment) => segment && segment !== ".")
       .join("/"),
-  );
-  const lastName = new Map(names.map((name, index) => [name, index] as const));
+  }));
+  const lastName = new Map(named.map(({ name, index }) => [name, index] as const));
   const lastFolder = new Map(
-    entries.flatMap((entry, index) => (entry.directory ? [[names[index], index] as const] : [])),
+    named.filter(({ entry }) => entry.directory).map(({ name, index }) => [name, index] as const),
   );
-  const listed = entries.filter(
-    (entry, index) =>
-      last.get(entry.path) === index &&
-      (entry.directory
-        ? lastName.get(names[index]) === index
-        : files.has(entry.path) && (lastFolder.get(names[index]) ?? -1) < index),
-  );
+  const listed = named
+    .filter(
+      ({ entry, index, name }) =>
+        last.get(entry.path) === index &&
+        (entry.directory
+          ? lastName.get(name) === index
+          : files.has(entry.path) && (lastFolder.get(name) ?? -1) < index),
+    )
+    .map(({ entry }) => entry);
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
 }
