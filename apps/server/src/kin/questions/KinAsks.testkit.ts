@@ -25,21 +25,23 @@ import { KinBudget } from "../lead/KinBudget.ts";
 import { KinConnections } from "../connections/ConnectionsService.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { environment } from "../chat/TaskCard.testkit.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import { KinEventQueue } from "../lead/KinEventQueue.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
 import { run } from "../widgets/cardActions.ts";
 import { KinRecords } from "../work/KinRecords.ts";
 import { KinAsks } from "./KinAsks.ts";
 
+export const started = Date.parse("2026-11-27T12:00:00.000Z");
 export const layer = Chat.layerWithWork.pipe(
   Layer.provideMerge(KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
   Layer.provideMerge(environment),
+  withFixtureClock(started),
 );
 export const orgId = KinOrgId.make("tidewater");
 export const agentId = KinAgentId.make("finance");
 export const threadId = ThreadId.make("finance-thread");
 export const groupId = KinChatId.make("team-chat");
-export const started = Date.parse("2026-11-27T12:00:00.000Z");
 export const wakeupId = KinWakeupId.make("open-turn");
 export const at = DateTime.formatIso(DateTime.makeUnsafe(started));
 const person = (name: string) =>
@@ -50,7 +52,6 @@ export const zoya = person("Zoya");
 export const arjun = person("Arjun");
 
 export const seed = Effect.fn("test.seedAsks")(function* () {
-  yield* TestClock.setTime(started);
   const sql = yield* SqlClient.SqlClient;
   const repo = yield* KinChatRepository;
   const chat = yield* KinChatService;
