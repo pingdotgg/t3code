@@ -1,12 +1,107 @@
+// @effect-diagnostics nodeBuiltinImport:off - undici must be loaded with require; see requireUndici.
+import * as NodeModule from "node:module";
+
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
+import { FetchHttpClient, HttpBody, HttpClient, HttpClientRequest } from "effect/http";
+import type * as Undici from "undici";
 
 import { GH_PROCESS_CONCURRENCY } from "./GitHubCredentials.ts";
+
+// undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
+const requireUndici = NodeModule.createRequire(import.meta.url);
+
+/**
+ * git's `http.<url>.proxy` value as the URL undici dials, or null when undici cannot. git reads a
+ * bare `host:port` as HTTP; `socks5h` (DNS at the proxy) is what undici's SOCKS5 agent always does.
+ */
+export function proxyUrl(configured: string): URL | null {
+  try {
+    const url = new URL(configured.includes("://") ? configured : `http://${configured}`);
+    if (url.protocol === "socks5h:")
+      return new URL(`socks5:${configured.slice("socks5h:".length)}`);
+    return ["http:", "https:", "socks5:", "socks:"].includes(url.protocol) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Requests take the proxy git is configured to use for their origin. A GitHub Enterprise host that
+ * is only reachable through a proxy is otherwise unreachable here while `git` and `gh` reach it.
+ */
+const withGitProxy = Effect.fn("GitHubHttpClient.withGitProxy")(function* (
+  client: HttpClient.HttpClient,
+) {
+  const host = yield* SourceControlHost.SourceControlHost;
+  const cwd = yield* HostProcess.WorkingDirectory;
+  const agents = new Map<
+    string,
+    { readonly agent: Undici.Dispatcher; readonly fetch: typeof fetch }
+  >();
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() =>
+      Promise.allSettled([...agents.values()].map(({ agent }) => agent.close())),
+    ),
+  );
+
+  // A dispatcher only works with the fetch of the undici copy that made it, not Node's built-in one.
+  const fetchThrough = (url: URL) => {
+    const existing = agents.get(url.href);
+    if (existing !== undefined) return existing.fetch;
+    const undici = requireUndici("undici") as typeof Undici;
+    const agent =
+      url.protocol === "socks5:" || url.protocol === "socks:"
+        ? new undici.Socks5ProxyAgent(url)
+        : new undici.ProxyAgent(url.href);
+    const proxied = ((input: Undici.RequestInfo, init?: Undici.RequestInit) =>
+      undici.fetch(input, { ...init, dispatcher: agent })) as unknown as typeof fetch;
+    agents.set(url.href, { agent, fetch: proxied });
+    return proxied;
+  };
+
+  // `git config --get-urlmatch` falls back to plain `http.proxy` and exits 1 when nothing is set.
+  const proxies = yield* Cache.makeWith(
+    Effect.fn("GitHubHttpClient.proxy")(function* (origin: string) {
+      const configured = yield* host.process
+        .run({
+          operation: "GitHubHttpClient.proxy",
+          command: "git",
+          args: ["config", "--get-urlmatch", "http.proxy", origin],
+          cwd,
+          timeoutMs: 10_000,
+        })
+        .pipe(
+          Effect.map((output) => output.stdout.trim()),
+          Effect.orElseSucceed(() => ""),
+        );
+      if (configured === "") return null;
+      const url = proxyUrl(configured);
+      if (url === null) {
+        yield* Effect.logWarning("Ignoring a git http.proxy that GitHub requests cannot use.", {
+          origin,
+        });
+        return null;
+      }
+      return fetchThrough(url);
+    }),
+    { capacity: 64, timeToLive: () => Duration.minutes(5) },
+  );
+
+  return HttpClient.transform(client, (effect, request) =>
+    Cache.get(proxies, new URL(request.url).origin).pipe(
+      Effect.flatMap((proxied) =>
+        proxied === null ? effect : Effect.provideService(effect, FetchHttpClient.Fetch, proxied),
+      ),
+    ),
+  );
+});
 
 export const layer = Layer.effect(
   HttpClient.HttpClient,
@@ -28,7 +123,7 @@ export const layer = Layer.effect(
         Effect.map((output) => output.stdout.trim()),
         Effect.orElseSucceed(() => ""),
       );
-    if (socketPath === "") return fallback;
+    if (socketPath === "") return yield* withGitProxy(fallback);
 
     const agent = yield* NodeHttpClient.makeAgent({ socketPath, keepAlive: false });
     const client = yield* NodeHttpClient.makeNodeHttp.pipe(
