@@ -9,13 +9,25 @@ import { moveDraftToProject } from "./moveDraftToProject";
 
 const destinationWorkspace = vi.hoisted(() => ({
   read: null as Promise<{ envMode?: "local" | "worktree" }> | null,
+  calls: 0,
 }));
 const voiceInput = vi.hoisted(() => ({ ownerKey: null as string | null }));
 vi.mock("../speech/voiceInputSession", () => ({
   hasActiveVoiceInput: (ownerKey: string) => voiceInput.ownerKey === ownerKey,
 }));
+const shell = vi.hoisted(() => ({
+  synced: null as Promise<EnvironmentProject> | null,
+}));
 vi.mock("./retargetDraftWorkspace", () => ({
-  retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
+  retargetDraftWorkspace: () => {
+    destinationWorkspace.calls += 1;
+    return destinationWorkspace.read ?? Promise.resolve({});
+  },
+}));
+vi.mock("../state/entities", async (original) => ({
+  ...(await original<typeof import("../state/entities")>()),
+  readProject: () => null,
+  waitForProject: () => shell.synced ?? Promise.reject(new Error("The project did not appear.")),
 }));
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -35,6 +47,14 @@ function makeProject(name: string): EnvironmentProject {
   };
 }
 
+const repository = {
+  canonicalKey: "example.com/team/added",
+  locator: {
+    source: "git-remote",
+    remoteName: "origin",
+    remoteUrl: "https://example.com/team/added.git",
+  },
+} as const;
 const current = makeProject("current");
 const added = makeProject("added");
 const currentRef = scopeProjectRef(environmentId, current.id);
@@ -42,6 +62,8 @@ const addedRef = scopeProjectRef(environmentId, added.id);
 
 beforeEach(() => {
   destinationWorkspace.read = null;
+  destinationWorkspace.calls = 0;
+  shell.synced = null;
   voiceInput.ownerKey = null;
   useComposerDraftStore.setState({
     draftsByThreadKey: {},
@@ -93,6 +115,32 @@ describe("moveDraftToProject", () => {
 
     read.resolve({ envMode: "worktree" });
     await sendWaits;
+    expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
+  });
+
+  it("waits for a project the shell has not synced before resolving its workspace", async () => {
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(draftId, "Plan the next project");
+    store.setDraftThreadContext(draftId, { envMode: "local" });
+    const synced = Promise.withResolvers<EnvironmentProject>();
+    shell.synced = synced.promise;
+    const read = Promise.withResolvers<{ envMode?: "local" | "worktree" }>();
+    destinationWorkspace.read = read.promise;
+
+    moveDraftToProject(draftId, added);
+    const sendWaits = readPendingWorkspaceDefault(draftId);
+    expect(sendWaits).not.toBeNull();
+    await Promise.resolve();
+    expect(destinationWorkspace.calls).toBe(0);
+
+    synced.resolve({ ...added, repositoryIdentity: repository });
+    await synced.promise;
+    expect(store.getDraftSessionByLogicalProjectKey(repository.canonicalKey)?.draftId).toBe(
+      draftId,
+    );
+    read.resolve({ envMode: "worktree" });
+    await sendWaits;
+    expect(destinationWorkspace.calls).toBe(1);
     expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
   });
 });

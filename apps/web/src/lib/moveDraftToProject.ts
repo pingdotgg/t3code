@@ -13,6 +13,7 @@ import {
 } from "../composerDraftStore";
 import { getClientSettings } from "../hooks/useSettings";
 import { hasActiveVoiceInput } from "../speech/voiceInputSession";
+import { readProject, waitForProject } from "../state/entities";
 import { trackPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { retargetDraftWorkspace } from "./retargetDraftWorkspace";
 import { seedDraftModelSelection } from "./seedDraftModelSelection";
@@ -34,14 +35,35 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
     return false;
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
-  store.setLogicalProjectDraftThreadId(
-    deriveLogicalProjectKeyFromSettings(
-      project,
-      selectProjectGroupingSettings(getClientSettings()),
-    ),
-    projectRef,
-    draftId,
-  );
+  const fileUnder = (record: EnvironmentProject) =>
+    useComposerDraftStore
+      .getState()
+      .setLogicalProjectDraftThreadId(
+        deriveLogicalProjectKeyFromSettings(
+          record,
+          selectProjectGroupingSettings(getClientSettings()),
+        ),
+        projectRef,
+        draftId,
+      );
+  fileUnder(project);
+  // A record the shell has not synced yet lacks the repository identity and project settings.
+  const synced =
+    readProject(projectRef) !== null
+      ? Promise.resolve()
+      : waitForProject(projectRef).then(
+          (record) => {
+            const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+            if (
+              draft?.promotedTo == null &&
+              draft?.environmentId === projectRef.environmentId &&
+              draft.projectId === projectRef.projectId
+            ) {
+              fileUnder(record);
+            }
+          },
+          () => undefined,
+        );
   if (session.environmentId !== project.environmentId || session.projectId !== project.id) {
     const current = { envMode: session.envMode, startFromOrigin: session.startFromOrigin };
     // A send waits on this; a read stuck on a reconnecting machine falls back to no project file.
@@ -49,10 +71,9 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
       draftId,
       projectRef,
       current,
-      retargetDraftWorkspace(session, projectRef, AbortSignal.timeout(5_000)).then((workspace) => ({
-        ...current,
-        ...workspace,
-      })),
+      synced
+        .then(() => retargetDraftWorkspace(session, projectRef, AbortSignal.timeout(5_000)))
+        .then((workspace) => ({ ...current, ...workspace })),
     );
   }
   seedDraftModelSelection(draftId, projectRef);

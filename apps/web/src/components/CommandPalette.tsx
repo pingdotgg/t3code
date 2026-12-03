@@ -2564,7 +2564,7 @@ function OpenCommandPaletteDialog(props: {
       projectRef,
       addProjectDraftId === null ? 3_000 : 6_000,
     ).catch(() =>
-      // A lagging shell must not strand the draft; project defaults arrive with the synced record.
+      // A lagging shell must not strand the draft; the move refiles it once the record syncs.
       addProjectDraftId === null
         ? null
         : {
