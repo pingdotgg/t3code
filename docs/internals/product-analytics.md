@@ -134,13 +134,13 @@ repeating the call's outcome and duration, so event counts are not call counts.
 
 ## Delivery
 
-The server sends batches to the ingest endpoint at `ingest.t3.codes`, which archives
-every event and forwards some of them to PostHog. A send can fail after the endpoint
-has stored the batch, so every retry is a copy.
-[Delivery](../../apps/server/src/telemetry/AnalyticsService.ts) gives each event a
-uuid when it is recorded (the endpoint rejects events without one), backs off after
-a failed send, and drops a batch after a few tries. Without these limits, one stuck
-batch was sent every second for days.
+[The analytics service](../../apps/server/src/telemetry/AnalyticsService.ts) sends batches
+to `/batch/` at `T3CODE_POSTHOG_HOST` using `T3CODE_POSTHOG_KEY`. If either value is
+unset or contains only whitespace, delivery is disabled regardless of consent.
+A send can fail after the endpoint has stored the batch, so retries reuse the UUID
+assigned to each event when it was recorded. The server backs off after a failed send
+and drops a batch if the endpoint rejects it with a non-retryable status or failures
+continue through the retry window.
 
 ## Collection boundary
 
@@ -149,6 +149,6 @@ send prompts, authentication material, raw provider payloads, user-assigned devi
 names, or conversation identifiers. Client metadata is best effort; invalid values
 must not reject a connection. PostHog person profiles remain disabled.
 
-Dev-runner servers and the CI archive smoke test turn telemetry off, which also
-stops relay tracing, because each would count as a new install. Set
-`T3CODE_TELEMETRY_ENABLED=true` to test analytics or relay tracing from a dev server.
+Dev-runner servers default telemetry to off, and the CI archive smoke test turns it off.
+To test analytics from a dev server, configure both PostHog values and set
+`T3CODE_TELEMETRY_ENABLED=true`. Relay tracing has a separate exporter configuration.
