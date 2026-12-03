@@ -92,6 +92,14 @@ describe("embeddedScripts", () => {
   });
 
   it.each([
+    `fish -C 'echo init' -c 'echo hi'`,
+    `fish -d debug -D 3 -c 'echo hi'`,
+    `fish --profile-startup startup.log --debug-output=debug.log -ic 'echo hi'`,
+  ])("finds the fish inline script after value options: %s", (command) => {
+    expect(scriptsOf(command)).toEqual([["fish", "echo hi", "echo hi"]]);
+  });
+
+  it.each([
     [`bash -Ec 'echo hi'`, "shellscript", "echo hi"],
     [`bash -euo pipefail -c 'echo hi'`, "shellscript", "echo hi"],
     [`bash +x -c 'echo hi'`, "shellscript", "echo hi"],
