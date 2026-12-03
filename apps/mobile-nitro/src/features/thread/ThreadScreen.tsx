@@ -94,7 +94,7 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
-import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
@@ -278,7 +278,8 @@ export type ThreadInspectorPreviewProps = DetailRoutes["Thread"] & {
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
-  const insets = useSafeArea("bottom", "left", "right");
+  const insets = useSafeArea("bottom");
+  const contentSides = useThreadContentInsets();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["Thread"];
   const inspectorPreview = props?.inspectorPreview;
@@ -1154,15 +1155,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         estimatedItemSize={140}
         // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
         contentPadding={{
-          left: insets.left,
-          right: insets.right,
+          left: contentSides.left,
+          right: contentSides.right,
           top: 8,
           bottom: 12,
         }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, insets.left, insets.right],
+    [rows, contentSides.left, contentSides.right],
   );
 
   const providerSubagentProvider =
@@ -1258,41 +1259,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           pendingGuestMessages.length === 0 &&
           !historyLoading &&
           !hasMoreHistory ? (
-            <View
-              layout={{
-                position: "absolute",
-                top: 0,
-                left: insets.left + 24,
-                right: insets.right + 24,
-                bottom: insets.bottom + 84,
-                justifyContent: "center",
-                alignItems: "center",
-                gap: 6,
-              }}
-            >
-              <Text
-                fontSize={18}
-                fontWeight="bold"
-                color={theme.foreground}
-                textAlign="center"
-                numberOfLines={0}
-              >
-                {m(msg("No conversation yet"))}
-              </Text>
-              <Text
-                fontSize={14}
-                color={theme.secondary}
-                textAlign="center"
-                numberOfLines={0}
-                layout={{ maxWidth: 320 }}
-              >
-                {m(
-                  msg(
-                    "Ask the agent to inspect the repo, run a command, or continue the active thread.",
-                  ),
-                )}
-              </Text>
-            </View>
+            <EmptyThreadPlaceholder left={contentSides.left} right={contentSides.right} />
           ) : null}
           {inspectorPreview === undefined ? (
             <ThreadBrowserFloat
@@ -1306,8 +1273,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             <View
               layout={{
                 position: "absolute",
-                left: insets.left + 12,
-                right: insets.right + 12,
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
                 bottom: insets.bottom + 8,
                 gap: 6,
               }}
@@ -1346,8 +1313,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             <View
               layout={{
                 position: "absolute",
-                left: insets.left + 12,
-                right: insets.right + 12,
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
                 bottom: insets.bottom + 8,
                 gap: 6,
               }}
@@ -1421,5 +1388,45 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         </KeyboardInset>
       </TimelineContext.Provider>
     </ThreadInspectorPreviewContext.Provider>
+  );
+}
+
+/** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
+function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const vertical = useSafeArea("top", "bottom");
+  return (
+    <View
+      layout={{
+        position: "absolute",
+        top: vertical.top,
+        left: props.left + 24,
+        right: props.right + 24,
+        bottom: vertical.bottom + 84,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      <Text
+        fontSize={18}
+        fontWeight="bold"
+        color={theme.foreground}
+        textAlign="center"
+        numberOfLines={0}
+      >
+        {m(msg("No conversation yet"))}
+      </Text>
+      <Text
+        fontSize={14}
+        color={theme.secondary}
+        textAlign="center"
+        numberOfLines={0}
+        layout={{ maxWidth: 320 }}
+      >
+        {m(msg("Ask the agent to inspect the repo, run a command, or continue the active thread."))}
+      </Text>
+    </View>
   );
 }

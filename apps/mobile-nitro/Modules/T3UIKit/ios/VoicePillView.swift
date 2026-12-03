@@ -53,7 +53,7 @@ final class VoicePillView: UIVisualEffectView {
       NSLayoutConstraint.activate([
         width,
         pill.heightAnchor.constraint(equalToConstant: 36),
-        pill.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+        pill.trailingAnchor.constraint(equalTo: host.safeAreaLayoutGuide.trailingAnchor),
         pill.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -76),
       ])
       current = pill

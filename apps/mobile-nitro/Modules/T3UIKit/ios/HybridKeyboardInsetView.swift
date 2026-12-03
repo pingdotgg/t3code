@@ -68,19 +68,29 @@ final class KeyboardInsetHostView: UIView {
     fatalError("init(coder:) has not been implemented")
   }
 
+  private var lastSafeAreaLeft: CGFloat = -1
+  private var lastSafeAreaRight: CGFloat = -1
   private var lastBottomSafeArea: CGFloat = -1
 
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     // On iOS 27 (Duo), navigation bar minimization animates top safe area every scroll frame;
-    // only bottom safe-area changes affect the composer and bottom list inset.
-    guard safeAreaInsets.bottom != lastBottomSafeArea else { return }
+    // react only to bottom/left/right changes (composer, sidebar, and Duo rail).
+    guard
+      safeAreaInsets.bottom != lastBottomSafeArea
+        || safeAreaInsets.left != lastSafeAreaLeft
+        || safeAreaInsets.right != lastSafeAreaRight
+    else { return }
+    lastSafeAreaLeft = safeAreaInsets.left
+    lastSafeAreaRight = safeAreaInsets.right
     lastBottomSafeArea = safeAreaInsets.bottom
     setNeedsLayout()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
+    lastSafeAreaLeft = safeAreaInsets.left
+    lastSafeAreaRight = safeAreaInsets.right
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
@@ -98,8 +108,10 @@ final class KeyboardInsetHostView: UIView {
     }
     let side = KeyboardInsetHostView.scrollToEndSize
     let composerTop = composer?.frame.minY ?? bounds.maxY - safeAreaInsets.bottom
+    let safeLeft = safeAreaInsets.left
+    let safeWidth = max(0, bounds.width - safeLeft - safeAreaInsets.right)
     let scrollToEndFrame = CGRect(
-      x: (bounds.width - side) / 2, y: composerTop - side - 10, width: side, height: side)
+      x: safeLeft + (safeWidth - side) / 2, y: composerTop - side - 10, width: side, height: side)
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }

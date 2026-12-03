@@ -42,6 +42,7 @@ import {
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { alert, confirm } from "../../ui/uikit.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
@@ -635,9 +636,7 @@ function ThreadTerminal(props: {
     }
     if (!isEnvironmentReady) {
       return presentation === null ? (
-        <View layout={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <ActivityIndicator />
-        </View>
+        <TerminalSpinner />
       ) : (
         <EnvironmentConnectionNotice
           environmentLabel={environmentLabel}
@@ -798,10 +797,39 @@ function ThreadTerminal(props: {
   );
 }
 
+function TerminalSpinner() {
+  const insets = useSafeArea("left", "right");
+  return (
+    <View
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
+      <ActivityIndicator />
+    </View>
+  );
+}
+
 function TerminalMessage(props: { readonly title: string; readonly detail: string }) {
   const theme = useTheme();
+  const insets = useSafeArea("left", "right");
   return (
-    <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 6, padding: 24 }}>
+    <View
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingTop: 24,
+        paddingBottom: 24,
+        paddingLeft: insets.left + 24,
+        paddingRight: insets.right + 24,
+      }}
+    >
       <Text fontSize={16} fontWeight="semibold" color={theme.foreground} textAlign="center">
         {props.title}
       </Text>

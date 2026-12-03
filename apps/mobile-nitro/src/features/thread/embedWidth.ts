@@ -1,6 +1,10 @@
 import { useMemo, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { useRootContext } from "nitro-ui-renderer";
+
+import { useIsSplitExpanded } from "../../navigation/splitView.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { computeThreadContentInsets } from "./embedWidth.logic.ts";
 
 /** The timeline's side padding for full-width rows. */
 export const TIMELINE_GUTTER = 16;
@@ -26,11 +30,31 @@ export function useScreenSize(): { readonly width: number; readonly height: numb
 }
 
 /**
+ * Horizontal insets for the thread timeline and composer: clears asymmetric safe areas (sidebar
+ * and Duo vertical rail) and centers the reading column when wider than the max content width.
+ */
+export function useThreadContentInsets(): {
+  readonly left: number;
+  readonly right: number;
+  readonly contentWidth: number;
+} {
+  const { width } = useScreenSize();
+  const insets = useSafeArea("left", "right");
+  const splitExpanded = useIsSplitExpanded();
+  return computeThreadContentInsets({
+    width,
+    safeLeft: insets.left,
+    safeRight: insets.right,
+    splitExpanded,
+    isAndroid: Platform.OS === "android",
+  });
+}
+
+/**
  * The width a full-width timeline embed draws at. Web pages size themselves from it, so it is
  * known before layout rather than measured.
  */
 export function useTimelineEmbedWidth(): number {
-  const { width } = useScreenSize();
-  const insets = useSafeArea("left", "right");
-  return Math.max(0, Math.floor(width - insets.left - insets.right - 2 * TIMELINE_GUTTER));
+  const { contentWidth } = useThreadContentInsets();
+  return Math.max(0, Math.floor(contentWidth - 2 * TIMELINE_GUTTER));
 }

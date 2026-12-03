@@ -196,13 +196,15 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
           <>
             {view.thread.historyCursor !== null ? (
               <View key="earlier" layout={{ alignItems: "center", gap: 4 }}>
-                <Button
-                  label={view.history.loading ? m(msg("Loading…")) : m(msg("Load earlier"))}
-                  tone="text"
-                  compact
-                  disabled={view.history.loading}
-                  onPress={view.loadEarlier}
-                />
+                <View>
+                  <Button
+                    label={view.history.loading ? m(msg("Loading…")) : m(msg("Load earlier"))}
+                    tone="text"
+                    compact
+                    disabled={view.history.loading}
+                    onPress={view.loadEarlier}
+                  />
+                </View>
                 {showHistoryError ? (
                   <Text fontSize={12} color={theme.danger} textAlign="center">
                     {m(msg("Could not load earlier turns. Try again."))}

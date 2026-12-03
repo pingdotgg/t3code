@@ -26,6 +26,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -381,12 +382,14 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
       )}
       {!ended && canOperate ? (
         <View key="cancel" layout={{ alignItems: "center" }}>
-          <Button
-            tone="text"
-            label={m(msg("Cancel run"))}
-            disabled={busy}
-            onPress={() => void cancelRun()}
-          />
+          <View>
+            <Button
+              tone="text"
+              label={m(msg("Cancel run"))}
+              disabled={busy}
+              onPress={() => void cancelRun()}
+            />
+          </View>
         </View>
       ) : null}
     </ScrollPage>
@@ -395,8 +398,20 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
 
 function CenteredMessage(props: { readonly title: string; readonly detail: string }) {
   const theme = useTheme();
+  const insets = useSafeArea("left", "right");
   return (
-    <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 6, padding: 24 }}>
+    <View
+      layout={{
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 6,
+        paddingTop: 24,
+        paddingBottom: 24,
+        paddingLeft: insets.left + 24,
+        paddingRight: insets.right + 24,
+      }}
+    >
       <Text fontSize={16} fontWeight="semibold" color={theme.foreground} textAlign="center">
         {props.title}
       </Text>

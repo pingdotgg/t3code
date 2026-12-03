@@ -1423,14 +1423,16 @@ export function LoadEarlier(props: {
   return (
     <View layout={{ alignItems: "center", gap: 6, paddingTop: 8, paddingBottom: 12 }}>
       {props.hasMore ? (
-        <Button
-          label={
-            props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
-          }
-          icon="chevron.up"
-          disabled={props.loading}
-          onPress={loadEarlier}
-        />
+        <View>
+          <Button
+            label={
+              props.loading ? m(msg("Loading earlier activity…")) : m(msg("Load earlier activity"))
+            }
+            icon="chevron.up"
+            disabled={props.loading}
+            onPress={loadEarlier}
+          />
+        </View>
       ) : null}
       {props.error === null ? null : (
         <Text fontSize={12} color={theme.iconSubtle} textAlign="center">

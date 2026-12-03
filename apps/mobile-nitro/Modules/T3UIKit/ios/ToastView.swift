@@ -21,8 +21,10 @@ final class ToastView: UIVisualEffectView {
     host.addSubview(toast)
     let phone = host.traitCollection.userInterfaceIdiom == .phone
     NSLayoutConstraint.activate([
-      toast.leadingAnchor.constraint(equalTo: host.leadingAnchor, constant: phone ? 29 : 20),
-      toast.trailingAnchor.constraint(equalTo: host.trailingAnchor, constant: phone ? -23 : -20),
+      toast.leadingAnchor.constraint(
+        equalTo: host.safeAreaLayoutGuide.leadingAnchor, constant: phone ? 29 : 20),
+      toast.trailingAnchor.constraint(
+        equalTo: host.safeAreaLayoutGuide.trailingAnchor, constant: phone ? -23 : -20),
       toast.bottomAnchor.constraint(equalTo: host.safeAreaLayoutGuide.bottomAnchor, constant: -8),
     ])
     current = toast

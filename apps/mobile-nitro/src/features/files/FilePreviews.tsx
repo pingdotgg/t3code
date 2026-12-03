@@ -48,8 +48,18 @@ export function ExternalFilePreview(props: {
 }) {
   const { url } = props;
   const m = useMessages();
+  const insets = useSafeArea("left", "right");
   return (
-    <View layout={{ flex: 1, justifyContent: "center", gap: 16, alignItems: "center" }}>
+    <View
+      layout={{
+        flex: 1,
+        justifyContent: "center",
+        gap: 16,
+        alignItems: "center",
+        paddingLeft: insets.left,
+        paddingRight: insets.right,
+      }}
+    >
       <ListMessage icon={props.icon} title={props.title} detail={props.detail} />
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>

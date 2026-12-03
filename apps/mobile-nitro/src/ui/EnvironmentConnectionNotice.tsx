@@ -10,6 +10,7 @@ import { type MessageResolver, useMessages } from "../i18n/messages.ts";
 import { copyText } from "../platform/native.ts";
 import { Icon } from "./Icon.tsx";
 import { Pressable } from "./Pressable.tsx";
+import { useSafeArea } from "./safeArea.ts";
 import { useTheme } from "./theme.ts";
 
 export type ConnectionNoticeResource = "preview" | "review" | "terminal";
@@ -103,6 +104,7 @@ export function EnvironmentConnectionNotice(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const insets = useSafeArea("left", "right");
   const { connection } = props;
   const awaitingApproval = connection.awaitingApproval === true;
   const retrying = connection.phase === "connecting" || connection.phase === "reconnecting";
@@ -113,8 +115,8 @@ export function EnvironmentConnectionNotice(props: {
         flex: 1,
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 32,
-        paddingRight: 32,
+        paddingLeft: insets.left + 32,
+        paddingRight: insets.right + 32,
       }}
     >
       <View layout={{ maxWidth: 320, alignItems: "center", gap: 12 }}>

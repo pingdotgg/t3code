@@ -11,6 +11,7 @@ import { Button } from "../ui/Button.tsx";
 import { isDuoUnfoldedPosture, useIOSChromePosture } from "../ui/chromePosture.ts";
 import { Icon } from "../ui/Icon.tsx";
 import { NavigationBar } from "../ui/NavigationBar.tsx";
+import { useSafeArea } from "../ui/safeArea.ts";
 import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
@@ -116,14 +117,21 @@ function EmptyDetailFrame(props: {
   readonly onAction?: () => void;
 }) {
   const theme = useTheme();
+  const split = useOptionalSplitView();
+  const insets = useSafeArea("left", "right");
+  // An iOS overlay sidebar (350 pt on Duo portrait) leaves safeAreaInsets.left at 0; clear it so
+  // the empty placeholder centers in the visible detail strip instead of clipping behind the edge.
+  const overlaySidebar =
+    Platform.OS === "ios" && split?.displayMode === "sidebarOverDetail" && insets.left === 0;
+  const sidePad = overlaySidebar ? 24 : 40;
   return (
     <View
       layout={{
         flex: 1,
         alignItems: "center",
         justifyContent: "center",
-        paddingLeft: 40,
-        paddingRight: 40,
+        paddingLeft: (overlaySidebar ? 350 : insets.left) + sidePad,
+        paddingRight: insets.right + sidePad,
       }}
       style={{ background: theme.screen }}
     >

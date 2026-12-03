@@ -142,7 +142,7 @@ import {
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useMessages } from "../../i18n/messages.ts";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useThreadContentInsets } from "./embedWidth.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (52 pt / r26 on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -439,7 +439,7 @@ export function Composer(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const sides = useSafeArea("left", "right");
+  const sides = useThreadContentInsets();
   const splitExpanded = useIsSplitExpanded();
   const chromePosture = useIOSChromePosture();
   const usesLargeControls =

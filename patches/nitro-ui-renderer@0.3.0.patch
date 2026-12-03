@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index 017556a..9b7163e 100644
+index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a19ee0281 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -375,7 +375,7 @@ index 017556a..9b7163e 100644
      needsTextUpdate = false
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index 31757fd..a117407 100644
+index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a093fcda92f 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -426,7 +426,7 @@ index 31757fd..a117407 100644
      do {
        try delegate?.displayTraitsDidChange()
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
-index e3df4ec..892a0e8 100644
+index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7150d4599 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 @@ -6,9 +6,23 @@
@@ -625,7 +625,7 @@ index e3df4ec..892a0e8 100644
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
-index f4812f5..0a2f80f 100644
+index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a319258967ed29 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 @@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
@@ -699,7 +699,7 @@ index f4812f5..0a2f80f 100644
      }
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
-index ac64704..55d4c5f 100644
+index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10e16ec12c 100644
 --- a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 @@ -2,7 +2,7 @@ internal import ImageIO
@@ -712,7 +712,7 @@ index ac64704..55d4c5f 100644
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
-index 7a200d3..6d091ee 100644
+index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -760,10 +760,10 @@ index 7a200d3..6d091ee 100644
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index a48e0c6..27db2d4 100644
+index a48e0c60f771618bb1aa32484a32289e46fd1cab..31bdbf0121181ad6906ac4e1021b82b12c012d44 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-@@ -1,9 +1,56 @@
+@@ -1,9 +1,88 @@
  internal import Dispatch
  internal import NitroModules
 +internal import QuartzCore
@@ -780,6 +780,22 @@ index a48e0c6..27db2d4 100644
 +}
 +
 +private final class NativeListFlowLayout: UICollectionViewFlowLayout {
++  override func shouldInvalidateLayout(
++    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
++    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
++  ) -> Bool {
++    guard let cv = collectionView as? NativeListCollectionView else {
++      return super.shouldInvalidateLayout(
++        forPreferredLayoutAttributes: preferredAttributes,
++        withOriginalAttributes: originalAttributes
++      )
++    }
++    let delta = cv.isHorizontal
++      ? abs(preferredAttributes.size.width - originalAttributes.size.width)
++      : abs(preferredAttributes.size.height - originalAttributes.size.height)
++    return delta > 0.5
++  }
++
 +  override func invalidationContext(
 +    forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
 +    withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
@@ -795,23 +811,39 @@ index a48e0c6..27db2d4 100644
 +    guard abs(deltaH) > 0.5 else { return context }
 +
 +    let minOffset = -cv.adjustedContentInset.top
-+    guard cv.contentOffset.y > minOffset + 1, !cv.isPinnedToEnd else { return context }
++    guard cv.contentOffset.y > minOffset + 1, !cv.isPinnedToEnd else {
++      context.contentOffsetAdjustment = CGPoint(x: context.contentOffsetAdjustment.x, y: 0)
++      return context
++    }
 +
-+    // Adjust contentOffset inside UIKit's layout pass when a cell entering from or sitting above
-+    // the top edge self-sizes, so visible content stays anchored without fighting deceleration.
-+    let strictlyAbove = originalAttributes.frame.maxY <= cv.bounds.minY + 1
-+    let enteringFromTopWhileScrolling =
-+      (cv.isDragging || cv.isDecelerating)
-+      && originalAttributes.frame.minY < cv.bounds.minY + 1
-+      && originalAttributes.frame.midY < cv.bounds.midY
-+    if strictlyAbove || enteringFromTopWhileScrolling {
++    // Use the visible top below the navigation bar (not raw bounds.minY), and anchor against the
++    // item index the user was reading so fast upward flings compensate every newly-sized cell above
++    // it without flickering or fighting kinetic deceleration.
++    let visibleTop = cv.bounds.minY + cv.adjustedContentInset.top
++    let strictlyAbove = originalAttributes.frame.maxY <= visibleTop + 1
++    let isScrolling = cv.isDragging || cv.isDecelerating
++    let aboveVisibleAnchor: Bool
++    if cv.anchorsToEnd, let anchorIndex = cv.visibleAnchorItemIndex,
++      originalAttributes.indexPath.item < anchorIndex
++    {
++      aboveVisibleAnchor = isScrolling || originalAttributes.frame.minY < visibleTop - 1
++    } else if cv.visibleAnchorItemIndex == nil {
++      aboveVisibleAnchor =
++        isScrolling
++        && originalAttributes.frame.minY < visibleTop + 1
++        && originalAttributes.frame.midY < cv.bounds.midY
++    } else {
++      aboveVisibleAnchor = false
++    }
++
++    if strictlyAbove || aboveVisibleAnchor {
 +      let clampedDelta = max(minOffset - cv.contentOffset.y, deltaH)
-+      if abs(context.contentOffsetAdjustment.y - clampedDelta) > 0.5 {
-+        context.contentOffsetAdjustment = CGPoint(
-+          x: context.contentOffsetAdjustment.x,
-+          y: clampedDelta
-+        )
-+      }
++      context.contentOffsetAdjustment = CGPoint(
++        x: context.contentOffsetAdjustment.x,
++        y: clampedDelta
++      )
++    } else {
++      context.contentOffsetAdjustment = CGPoint(x: context.contentOffsetAdjustment.x, y: 0)
 +    }
 +    return context
 +  }
@@ -822,7 +854,7 @@ index a48e0c6..27db2d4 100644
    private var diffableDataSource: UICollectionViewDiffableDataSource<Int, String>!
    private var anchorId: String?
    private var anchorAlignment: CGFloat = 0
-@@ -11,6 +58,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -11,6 +90,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // UIKit can request outgoing identifiers until an animated snapshot finishes.
    private var itemsById: [String: ListItemDescriptor] = [:]
    private var indices: [String: Int] = [:]
@@ -830,7 +862,7 @@ index a48e0c6..27db2d4 100644
    private var renderableIds: Set<String> = []
    private var registeredTypes: Set<String> = []
    private var nextCellId = 0.0
-@@ -19,22 +67,36 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -19,22 +99,36 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    private var applyGeneration = 0
    private weak var bindingCell: NativeListCell?
    private var hasScheduledLayoutInvalidation = false
@@ -870,7 +902,7 @@ index a48e0c6..27db2d4 100644
    required init?(coder: NSCoder) {
      fatalError("init(coder:) has not been implemented")
    }
-@@ -65,8 +127,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -65,8 +159,7 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    // A cell can resize after its snapshot has finished applying. If it precedes the anchor,
    // the anchor's frame can move without another snapshot. Read the frame after UIKit lays out
    // the cells so the anchor stays aligned through those later size changes.
@@ -880,7 +912,7 @@ index a48e0c6..27db2d4 100644
      guard let anchorId, bounds.width > 0, bounds.height > 0,
            let indexPath = diffableDataSource.indexPath(for: anchorId),
            let attributes = flowLayout.layoutAttributesForItem(at: indexPath) else { return }
-@@ -134,6 +195,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -134,6 +227,12 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
    }
  
    func apply(_ update: NativeListUpdate, crossAxisChanged: Bool) {
@@ -893,7 +925,7 @@ index a48e0c6..27db2d4 100644
      applyGeneration += 1
      let generation = applyGeneration
      var nativeSnapshot = NSDiffableDataSourceSnapshot<Int, String>()
-@@ -173,15 +240,247 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -173,15 +272,276 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        cellRenderer = nil
        onApplied = nil
        renderableIds.removeAll()
@@ -985,6 +1017,14 @@ index a48e0c6..27db2d4 100644
 +        link.isEnabled = true
 +      }
 +    }
++    updatePinnedFromScroll()
++    if anchorsToEnd, !pinnedToEnd, !isHorizontal, visibleAnchorItemIndex == nil {
++      let visibleTop = bounds.minY + adjustedContentInset.top
++      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
++      visibleAnchorItemIndex =
++        middleRow()?.index
++        ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
++    }
 +    super.layoutSubviews()
 +    if anchorId != nil {
 +      alignAnchorItemIfNeeded()
@@ -1002,12 +1042,16 @@ index a48e0c6..27db2d4 100644
 +      super.layoutSubviews()
 +    }
 +    if anchorsToEnd, !pinnedToEnd, !isHorizontal {
-+      let midY = contentOffset.y + bounds.height / 2
++      let visibleTop = bounds.minY + adjustedContentInset.top
++      let visibleBottom = bounds.maxY - adjustedContentInset.bottom
++      let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
 +      if heightChanged || heldRow == nil || midY < heldRow!.minY || midY > heldRow!.maxY {
 +        heldRow = middleRow()
 +      }
-+    } else if heldRow != nil {
-+      heldRow = nil
++      visibleAnchorItemIndex = heldRow?.index ?? currentVisibleAnchorIndex(visibleTop: visibleTop, visibleBottom: visibleBottom)
++    } else {
++      if heldRow != nil { heldRow = nil }
++      if visibleAnchorItemIndex != nil { visibleAnchorItemIndex = nil }
 +    }
 +  }
 +
@@ -1015,15 +1059,32 @@ index a48e0c6..27db2d4 100644
 +  /// last layout pass. UIKit keeps the first visible row still while rows above self-size, but a
 +  /// chat's first row can be its own "load earlier" control, which stays put as history arrives
 +  /// above what is being read. Prepending also re-estimates every row, so the row is held by id.
-+  private var heldRow: (itemId: String, minY: CGFloat, maxY: CGFloat)?
++  private var heldRow: (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)?
++  private(set) var visibleAnchorItemIndex: Int?
 +
-+  private func middleRow() -> (itemId: String, minY: CGFloat, maxY: CGFloat)? {
++  private func middleRow() -> (itemId: String, index: Int, minY: CGFloat, maxY: CGFloat)? {
 +    guard anchorsToEnd, !pinnedToEnd, !isHorizontal else { return nil }
-+    let line = CGRect(x: 0, y: contentOffset.y + bounds.height / 2, width: max(bounds.width, 1), height: 1)
++    let visibleTop = bounds.minY + adjustedContentInset.top
++    let visibleBottom = bounds.maxY - adjustedContentInset.bottom
++    let midY = visibleBottom > visibleTop ? (visibleTop + visibleBottom) / 2 : contentOffset.y + bounds.height / 2
++    let line = CGRect(x: 0, y: midY, width: max(bounds.width, 1), height: 1)
 +    guard let attributes = collectionViewLayout.layoutAttributesForElements(in: line)?
 +      .first(where: { $0.representedElementCategory == .cell }),
 +      let itemId = diffableDataSource.itemIdentifier(for: attributes.indexPath) else { return nil }
-+    return (itemId, attributes.frame.minY, attributes.frame.maxY)
++    return (itemId, attributes.indexPath.item, attributes.frame.minY, attributes.frame.maxY)
++  }
++
++  private func currentVisibleAnchorIndex(visibleTop: CGFloat, visibleBottom: CGFloat) -> Int? {
++    let rect = CGRect(
++      x: 0,
++      y: visibleTop,
++      width: max(bounds.width, 1),
++      height: max(1, visibleBottom - visibleTop)
++    )
++    return (collectionViewLayout.layoutAttributesForElements(in: rect) ?? [])
++      .filter { $0.representedElementCategory == .cell && $0.frame.maxY > visibleTop }
++      .max(by: { $0.indexPath.item < $1.indexPath.item })?
++      .indexPath.item
 +  }
 +
 +  @discardableResult
@@ -1141,7 +1202,7 @@ index a48e0c6..27db2d4 100644
    }
  
    func updateContentLayout(crossAxisChanged: Bool) {
-@@ -199,13 +498,32 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -199,13 +559,41 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      guard bindingCell !== cell else { return }
      let mainAxisChanged = isHorizontal ? size.width != previousSize.width : size.height != previousSize.height
      guard mainAxisChanged else { return }
@@ -1160,10 +1221,12 @@ index a48e0c6..27db2d4 100644
 -      self.flowLayout.invalidateLayout()
 +      let cells = self.resizedCells
 +      self.resizedCells.removeAll()
-+      let anchor = self.captureAnchor()
-+      defer { self.restore(anchor) }
++      let scrolling = self.isTracking || self.isDragging || self.isDecelerating
++      let pinned = self.isPinnedToEnd
 +      // Flow layout keeps a self-sized cell's first measurement; a plain invalidateLayout() does not
-+      // ask the cell again. Feed the new size through the same path UIKit uses when it self-sizes.
++      // ask the cell again. Feed the new size through the same path UIKit uses when it self-sizes so
++      // invalidationContext adjusts contentOffset cleanly without fighting scroll deceleration.
++      var invalidated = false
 +      for cell in cells {
 +        guard let indexPath = self.indexPath(for: cell),
 +              let original = self.flowLayout.layoutAttributesForItem(at: indexPath) else { continue }
@@ -1171,11 +1234,18 @@ index a48e0c6..27db2d4 100644
 +        guard self.flowLayout.shouldInvalidateLayout(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original) else { continue }
 +        let context = self.flowLayout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
 +        self.flowLayout.invalidateLayout(with: context)
++        invalidated = true
++      }
++      if invalidated && !scrolling {
++        self.layoutIfNeeded()
++        if pinned {
++          self.followEnd()
++        }
 +      }
      }
    }
  
-@@ -215,9 +533,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -215,9 +603,13 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
        itemsById = snapshot.itemsById
        indices = snapshot.indices
        renderableIds = Set(snapshot.indices.keys)
@@ -1189,7 +1259,7 @@ index a48e0c6..27db2d4 100644
      }
      let completion = onApplied
      onApplied = nil
-@@ -255,14 +577,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
+@@ -255,14 +647,55 @@ final class NativeListCollectionView: UICollectionView, UICollectionViewDelegate
      } else {
        width = width ?? Double(crossAxisSize)
      }
@@ -1254,7 +1324,7 @@ index a48e0c6..27db2d4 100644
    }
  }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
-index a33af57..bd7020f 100644
+index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2cbead026 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
 +++ b/Sources/NitroUIRenderer/Components/View.swift
 @@ -247,9 +247,14 @@ public extension View {
@@ -1276,7 +1346,7 @@ index a33af57..bd7020f 100644
  
    func afterUpdate() {}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 8c3d367..c262b57 100644
+index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb12a875a69 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 @@ -22,9 +22,8 @@ private constructor(
@@ -1397,7 +1467,7 @@ index 8c3d367..c262b57 100644
      load = null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 0893ec1..720857d 100644
+index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73dd71eb57 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 @@ -11,6 +11,8 @@ class HybridImageView
@@ -1498,7 +1568,7 @@ index 0893ec1..720857d 100644
      imageView.onSizeChange = null
      imageView.onVisibility = null
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
-index 2181987..e87470c 100644
+index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41d54b7861 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 @@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
@@ -1722,7 +1792,7 @@ index 2181987..e87470c 100644
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc3..157ab26 100644
+index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc813005be0e52d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2164,7 +2234,7 @@ index e0e8bc3..157ab26 100644
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
-index d465380..db95a4d 100644
+index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 @@ -2,34 +2,192 @@ package com.margelo.nitro.renderer
@@ -2378,7 +2448,7 @@ index d465380..db95a4d 100644
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index ba7162b..fdfdb20 100644
+index ba7162b0091699dfc424f778fcc7e47239a2dd69..fdfdb20b5c6795e8941c1607717346862815f5ff 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 @@ -95,6 +95,7 @@ class ViewState(
@@ -2540,7 +2610,7 @@ index ba7162b..fdfdb20 100644
        view.isEnabled = value
      }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbcc..decde03 100644
+index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f4c2a3324 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 @@ -8,6 +8,7 @@ import android.view.View
@@ -2620,7 +2690,7 @@ index 4f2fbcc..decde03 100644
    }
  
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index 3fa6ee8..6a9e75c 100644
+index 3fa6ee82d9054463cb03980cc7e74a47b6dfcc37..512404c75bb21cd813f35a373d08755a8e9f92ce 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
@@ -2714,7 +2784,7 @@ index 3fa6ee8..6a9e75c 100644
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -323,26 +342,36 @@ export function createNitroRenderer(rootView: View) {
+@@ -323,18 +342,27 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -2747,8 +2817,7 @@ index 3fa6ee8..6a9e75c 100644
      });
    }
  
-   return {
-     reconciler: reconciler,
+@@ -343,6 +371,7 @@ export function createNitroRenderer(rootView: View) {
      requestLayout: requestLayout,
      createPortal: createPortal,
      flushSync: flushSync,
@@ -2764,7 +2833,7 @@ index 3fa6ee8..6a9e75c 100644
  
    // Check if a prop has been removed
    if (prevProps != null) {
-@@ -390,6 +415,7 @@ const updatePropsOnView = ((
+@@ -390,6 +420,7 @@ const updatePropsOnView = ((
        const propSetter = propSetters?.[key]
        if (propSetter != null) {
          propSetter(view, undefined, prevProps[key])
@@ -2772,7 +2841,7 @@ index 3fa6ee8..6a9e75c 100644
        }
      }
    }
-@@ -415,6 +441,9 @@ const updatePropsOnView = ((
+@@ -415,6 +446,9 @@ const updatePropsOnView = ((
        }
      }
      propSetter(view, propValue, previousPropValue)
@@ -2784,7 +2853,7 @@ index 3fa6ee8..6a9e75c 100644
 -  view.afterUpdate();
  });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 9bc7e81..14e56a8 100644
+index 9bc7e81f45086005f5f9b4debdb17df793918b17..43b97637dcf026fd66ec8d152fe85ca117365af9 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -2897,7 +2966,7 @@ index 9bc7e81..14e56a8 100644
          if (__DEV__ && warnedTypes !== undefined) {
            const elapsed = performance.now() - start
            const type = entry.item.type
-@@ -197,12 +224,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -197,12 +225,16 @@ function ListInstance<Types>(props: ListProps<Types>) {
              entries.delete(id)
            }
          }
@@ -2916,7 +2985,7 @@ index 9bc7e81..14e56a8 100644
          applying = false
          const next = pending
          pending = undefined
-@@ -227,14 +258,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -227,14 +259,7 @@ function ListInstance<Types>(props: ListProps<Types>) {
  
    const portals = []
    for (const slot of slots.values()) {
@@ -2933,7 +3002,7 @@ index 9bc7e81..14e56a8 100644
  
    return (
 diff --git a/src/index.ts b/src/index.ts
-index a1df5fb..ec09076 100644
+index a1df5fbf1dc6e8eb646bf99688fe3f9867627632..ec0907611f66cf77e29f5971c9b5270f321c47d9 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -29,6 +29,7 @@ export {
