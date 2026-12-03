@@ -5889,6 +5889,7 @@
     ["command"],
     " i en terminal på den datorn i stället."
   ],
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "a4c53bf5d0a7ed47": "Projektmappen uppdaterades",
   "89b07083f1587c13": "Trådens arbetsyta uppdaterades",
   "12e3af154119250d": "Ange projektsökväg (t.ex. ~/projects/my-app)",
@@ -6676,13 +6677,13 @@
   "b43641ed4dc3539a": "Arbetsflöden",
   "6dee991a67aeabcf": "Miljö",
   "aef880ea5764d8c4": "Välj en körning först",
+  "f959b1a40607ecd4": "Läser in arbetsflödeskörningar…",
   "eb70fb86f07d8766": [["name"], " är inte ansluten"],
   "afa988b92bfd930b": "Dess arbetsflöden visas igen när den ansluter igen. Välj en annan miljö för att se dess körningar.",
   "97c2f81dfd3f97c7": "Arbetsflöden är avstängda",
   "63639905a2da6f6f": ["Aktivera dem för den här servern i ", ["link"], "."],
   "1c90711ec5320e61": "Inställningar → Labs",
   "7d6347e616f3d1dd": "Kunde inte läsa in arbetsflödeskörningarna",
-  "f959b1a40607ecd4": "Läser in arbetsflödeskörningar…",
   "0100d21265d952a6": "En arbetsflödesfil har ett problem.",
   "e09308111100dff7": "Den senaste fungerande versionen fortsätter att köras.",
   "c534ff3ca7654ee9": "Öppna filen",
@@ -7503,10 +7504,9 @@
   "86878e5891ca4e79": [["progress"], " % nedladdat"],
   "34cee2928e7ad757": "Läser in transkriberingsmodeller…",
   "2d305326dda2e5da": "Systemstandard",
-  "f6d97f9b7f3d8ace": "Vald mikrofon (inte tillgänglig)",
+  "fa38abe377bfcea4": "Sparad mikrofon",
   "9b71ef8d48c55e91": "Mikrofon",
   "b526890a6850ee95": "Uppdatera mikrofoner",
-  "71a8ed974a16a0c3": "Den mikrofonen är urkopplad. Välj en annan.",
   "0dc5834118cf4447": "Konfigurera röstinmatning",
   "578735bb1c0efe74": "Röstinmatning är redo",
   "19aa6cc6b656c74d": "Ladda ned en talmodell en gång. Ditt ljud transkriberas i din transkriberingsmiljö.",
@@ -11446,6 +11446,8 @@
   "75824e151ce4baeb": "Promptens teckensnitt",
   "116978c1acb7c03c": "Kodens teckensnitt",
   "4cd47a014ad813a1": "Terminalens teckensnitt",
+  "5b0e2687bc15a535": "Sidofältets trådrader",
+  "3ed9c97f8d57c3ee": "Tråddetaljer",
   "7ab7e47220db2448": "Standardläge för filer i diffar",
   "705185649eb930eb": "Blankstegsändringar i diffar",
   "462923364881e9ec": "Öppna panelerna för pull requests och ändringar proaktivt",
@@ -11528,9 +11530,7 @@
   "621bd3cfb98d4ac9": "röd grön blå orange tillägg borttagningar ändringar antal palett färgblind",
   "a85e5014889a9732": "bred full bredd kolumn layout meddelanden inmatningsfält skärm",
   "43641551d79f7e37": "bred full bredd inbäddad sida rendera diagram instrumentpanel artefakt centrerad",
-  "3ed9c97f8d57c3ee": "Tråddetaljer",
   "817c75fd131771b6": "anpassa visa dölj panel kort miljö redigerare skript gren pull request git ändringar servrar automatiseringar härkomst användning gränser 5 timmar vecka kvot token kontextfönster",
-  "5b0e2687bc15a535": "Sidofältets trådrader",
   "b5c67211f1634ede": "anpassa layout sidofält tråd rad kort gren worktree miljö dator projekt pull request ärenden terminaler agenter dölj flytta",
   "a9c3ac6e1ee4a822": "resonemang ansträngning tänkande staplar diagram ord etikett nivå inmatningsfält",
   "d588ba32a73e7116": "latex tex katex ekvationer formler markdown",
@@ -13450,7 +13450,6 @@
   "71891fc6045ccfaf": "Växla",
   "b254d5efffcdb073": "Tryck för att starta, tryck för att stoppa",
   "cf6dd5eb5d624b4b": "Mikrofoner, föredragen först",
-  "fa38abe377bfcea4": "Sparad mikrofon",
   "52ef3fd63ce86c7e": ["Används av alla som dikterar i ", ["label"], "."],
   "7fe127faedc0decb": "Används av alla som dikterar i den här miljön.",
   "f7f02a74c7e47854": "projektordlistan",
@@ -13713,6 +13712,7 @@
       }
     ]
   ],
+  "5c08b15651d839e7": [["shortcut"], " för att ångra"],
   "5516c7d05e9e9565": [
     [
       "machines",
@@ -13733,7 +13733,6 @@
       }
     ]
   ],
-  "5c08b15651d839e7": [["shortcut"], " för att ångra"],
   "f923e3ed6cf7fd31": "Snooza tråd",
   "5b43574dce682f85": "Ett fel uppstod",
   "aba2fe3ecdb4e1ed": [
@@ -14808,7 +14807,6 @@
     ]
   ],
   "4764ea56fa675e1b": "Sök i tråden",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
   "a2b6a9bf7a33afb7": "Byt projektmapp",
   "16b4c53c12aac779": "Välj mapp",
   "73ec94623d406aa9": "Fortsätt utan projekt",
@@ -15238,6 +15236,7 @@
   "4d5b104acfa26dae": "Öppna som en hel tråd",
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
   "2d6ab186583e49a7": "i kö, näst på tur",
   "3b6b67cac10b6869": [
@@ -15710,6 +15709,8 @@
     ["track"],
     "-versioner. Granska uppdateringsspåret i Inställningar för att slutföra bytet."
   ],
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
   "3ac5c5f3a546423a": [
     "Installera uppdateringen ",
     ["version"],
@@ -16090,7 +16091,6 @@
   "f6e315143348a1ff": "Byter den här appen och varje ansluten dator vars databas målversionen stöder.",
   "3d08d6030b5c4a7f": "Intel-version på Apple Silicon",
   "6809d46f90948c8f": "Kontrollerar versioner…",
-  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
   "f2005ff2300b594c": "Vad har ändrats",
   "00f4c5ada2729c12": ["Ändringar i ", ["version"]],
   "e821adbeb7085e2f": "Senare",
@@ -16130,6 +16130,7 @@
       }
     ]
   ],
+  "6473d4e613e03703": ["Servrar till ", ["version"]],
   "f1eaa39a17043034": [
     [
       "count",
@@ -16197,9 +16198,9 @@
   "77221593aa145243": "Raden eller kolumnen kunde inte ändra storlek.",
   "7287d28a4bf28db4": "Markera färre än 200 000 celler för att kopiera.",
   "ba2789c7eafe61e9": "De markerade cellerna kunde inte kopieras.",
-  "8a87fc86137536a5": "Blad",
-  "e89641b1ab544173": "Bladet kunde inte öppnas.",
   "cc8f5047ecbc7757": "Arbetsboken har inga synliga blad.",
+  "e89641b1ab544173": "Bladet kunde inte öppnas.",
+  "8a87fc86137536a5": "Blad",
   "8884cc0b9558c120": [
     [
       "count",

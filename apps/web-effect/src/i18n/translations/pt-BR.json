@@ -5938,6 +5938,7 @@
     ["command"],
     " em um terminal naquela máquina."
   ],
+  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
   "a4c53bf5d0a7ed47": "Pasta do projeto atualizada",
   "89b07083f1587c13": "Espaço de trabalho da conversa atualizado",
   "12e3af154119250d": "Informe o caminho do projeto (ex.: ~/projects/my-app)",
@@ -6736,13 +6737,13 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Ambiente",
   "aef880ea5764d8c4": "Selecione uma execução primeiro",
+  "f959b1a40607ecd4": "Carregando execuções de workflow…",
   "eb70fb86f07d8766": [["name"], " não está conectado"],
   "afa988b92bfd930b": "Os fluxos de trabalho dele voltam a aparecer quando ele se reconectar. Escolha outro ambiente para ver as execuções dele.",
   "97c2f81dfd3f97c7": "Os workflows estão desativados",
   "63639905a2da6f6f": ["Ative-os para este servidor em ", ["link"], "."],
   "1c90711ec5320e61": "Configurações → Labs",
   "7d6347e616f3d1dd": "Não foi possível carregar as execuções de workflow",
-  "f959b1a40607ecd4": "Carregando execuções de workflow…",
   "0100d21265d952a6": "Um arquivo de workflow tem um problema.",
   "e09308111100dff7": "A última versão que funcionava continua em execução.",
   "c534ff3ca7654ee9": "Abrir o arquivo",
@@ -7567,10 +7568,9 @@
   "86878e5891ca4e79": [["progress"], "% baixado"],
   "34cee2928e7ad757": "Carregando modelos de transcrição…",
   "2d305326dda2e5da": "Padrão do sistema",
-  "f6d97f9b7f3d8ace": "Microfone selecionado (indisponível)",
+  "fa38abe377bfcea4": "Microfone salvo",
   "9b71ef8d48c55e91": "Microfone",
   "b526890a6850ee95": "Atualizar microfones",
-  "71a8ed974a16a0c3": "Esse microfone está desconectado. Escolha outro.",
   "0dc5834118cf4447": "Configurar entrada de voz",
   "578735bb1c0efe74": "A entrada de voz está pronta",
   "19aa6cc6b656c74d": "Baixe um modelo de fala uma vez. Seu áudio é transcrito no seu ambiente de transcrição.",
@@ -11509,6 +11509,8 @@
   "75824e151ce4baeb": "Fonte do prompt",
   "116978c1acb7c03c": "Fonte do código",
   "4cd47a014ad813a1": "Fonte do terminal",
+  "5b0e2687bc15a535": "Linhas de thread da barra lateral",
+  "3ed9c97f8d57c3ee": "Detalhes da thread",
   "7ab7e47220db2448": "Estado padrão dos arquivos no diff",
   "705185649eb930eb": "Alterações de espaço em branco no diff",
   "462923364881e9ec": "Abrir os painéis de pull requests e alterações proativamente",
@@ -11591,9 +11593,7 @@
   "621bd3cfb98d4ac9": "vermelho verde azul laranja adições exclusões alterações contagens paleta daltonismo",
   "a85e5014889a9732": "largo largura total coluna layout mensagens editor de mensagens monitor",
   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
-  "3ed9c97f8d57c3ee": "Detalhes da thread",
   "817c75fd131771b6": "personalizar mostrar ocultar painel cartão ambiente editor scripts branch pull request git alterações servidores automações linhagem uso limites 5 horas semanal cota tokens janela de contexto",
-  "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "d588ba32a73e7116": "latex tex katex equações fórmulas markdown",
@@ -13534,7 +13534,6 @@
   "71891fc6045ccfaf": "Alternar",
   "b254d5efffcdb073": "Toque para iniciar, toque para parar",
   "cf6dd5eb5d624b4b": "Microfones, preferido primeiro",
-  "fa38abe377bfcea4": "Microfone salvo",
   "52ef3fd63ce86c7e": ["Usado por todos que ditam em ", ["label"], "."],
   "7fe127faedc0decb": "Usado por todos que ditam neste ambiente.",
   "f7f02a74c7e47854": "dicionário do projeto",
@@ -13799,6 +13798,7 @@
       }
     ]
   ],
+  "5c08b15651d839e7": [["shortcut"], " para desfazer"],
   "5516c7d05e9e9565": [
     [
       "machines",
@@ -13819,7 +13819,6 @@
       }
     ]
   ],
-  "5c08b15651d839e7": [["shortcut"], " para desfazer"],
   "f923e3ed6cf7fd31": "Adiar thread",
   "5b43574dce682f85": "Ocorreu um erro",
   "aba2fe3ecdb4e1ed": [
@@ -14928,7 +14927,6 @@
     ]
   ],
   "4764ea56fa675e1b": "Localizar na thread",
-  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
   "a2b6a9bf7a33afb7": "Alterar pasta do projeto",
   "16b4c53c12aac779": "Escolher pasta",
   "73ec94623d406aa9": "Continuar sem projeto",
@@ -15378,6 +15376,7 @@
   "4d5b104acfa26dae": "Abrir como thread completa",
   "e9fa2a9e07bc739a": "Abrir na própria página",
   "8d190462c2dd9550": "Fechar o painel",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
   "c39d3d15fe08b066": "Esta execução não o lista mais.",
   "2d6ab186583e49a7": "na fila, o próximo",
   "3b6b67cac10b6869": [
@@ -15843,6 +15842,8 @@
     ["track"],
     ". Revise o canal de atualização em Configurações para concluir a troca."
   ],
+  "1d45e88138b4a837": "Atualização pronta para baixar",
+  "f44a122983fb1952": "Atualização pronta para instalar",
   "3ac5c5f3a546423a": [
     "Instalar a atualização ",
     ["version"],
@@ -16220,7 +16221,6 @@
   "f6e315143348a1ff": "Muda este app e todas as máquinas conectadas cujo banco de dados a versão de destino suporta.",
   "3d08d6030b5c4a7f": "Build Intel no Apple Silicon",
   "6809d46f90948c8f": "Verificando versões…",
-  "1d45e88138b4a837": "Atualização pronta para baixar",
   "f2005ff2300b594c": "O que mudou",
   "00f4c5ada2729c12": ["Alterações em ", ["version"]],
   "e821adbeb7085e2f": "Depois",
@@ -16266,6 +16266,7 @@
       }
     ]
   ],
+  "6473d4e613e03703": ["Servidores para ", ["version"]],
   "f1eaa39a17043034": [
     [
       "count",
@@ -16333,9 +16334,9 @@
   "77221593aa145243": "Não foi possível redimensionar esta linha ou coluna.",
   "7287d28a4bf28db4": "Selecione menos de 200.000 células para copiar.",
   "ba2789c7eafe61e9": "Não foi possível copiar as células selecionadas.",
-  "8a87fc86137536a5": "Planilhas",
-  "e89641b1ab544173": "Não foi possível abrir esta planilha.",
   "cc8f5047ecbc7757": "Esta pasta de trabalho não tem planilhas visíveis.",
+  "e89641b1ab544173": "Não foi possível abrir esta planilha.",
+  "8a87fc86137536a5": "Planilhas",
   "8884cc0b9558c120": [
     [
       "count",

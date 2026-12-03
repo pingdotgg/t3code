@@ -6000,6 +6000,7 @@
     ["command"],
     " in einem Terminal auf diesem Rechner aus."
   ],
+  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
   "a4c53bf5d0a7ed47": "Projektordner aktualisiert",
   "89b07083f1587c13": "Arbeitsordner des Threads aktualisiert",
   "12e3af154119250d": "Projektpfad eingeben (z. B. ~/projects/my-app)",
@@ -6793,13 +6794,13 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Umgebung",
   "aef880ea5764d8c4": "Wähle zuerst einen Lauf aus",
+  "f959b1a40607ecd4": "Workflow-Ausführungen werden geladen…",
   "eb70fb86f07d8766": [["name"], " ist nicht verbunden"],
   "afa988b92bfd930b": "Ihre Workflows erscheinen wieder, sobald sie sich neu verbindet. Wähle eine andere Umgebung, um deren Läufe zu sehen.",
   "97c2f81dfd3f97c7": "Workflows sind aus",
   "63639905a2da6f6f": ["Aktiviere sie für diesen Server unter ", ["link"], "."],
   "1c90711ec5320e61": "Einstellungen → Labs",
   "7d6347e616f3d1dd": "Workflow-Ausführungen konnten nicht geladen werden",
-  "f959b1a40607ecd4": "Workflow-Ausführungen werden geladen…",
   "0100d21265d952a6": "Eine Workflow-Datei hat ein Problem.",
   "e09308111100dff7": "Die letzte funktionierende Version läuft weiter.",
   "c534ff3ca7654ee9": "Datei öffnen",
@@ -7634,10 +7635,9 @@
   "86878e5891ca4e79": [["progress"], " % heruntergeladen"],
   "34cee2928e7ad757": "Transkriptionsmodelle werden geladen…",
   "2d305326dda2e5da": "Systemstandard",
-  "f6d97f9b7f3d8ace": "Ausgewähltes Mikrofon (nicht verfügbar)",
+  "fa38abe377bfcea4": "Gespeichertes Mikrofon",
   "9b71ef8d48c55e91": "Mikrofon",
   "b526890a6850ee95": "Mikrofone aktualisieren",
-  "71a8ed974a16a0c3": "Dieses Mikrofon ist nicht angeschlossen. Wähle ein anderes.",
   "0dc5834118cf4447": "Spracheingabe einrichten",
   "578735bb1c0efe74": "Spracheingabe ist bereit",
   "19aa6cc6b656c74d": "Lade einmalig ein Sprachmodell herunter. Dein Audio wird in deiner Transkriptionsumgebung transkribiert.",
@@ -11582,6 +11582,8 @@
   "75824e151ce4baeb": "Prompt-Schrift",
   "116978c1acb7c03c": "Code-Schrift",
   "4cd47a014ad813a1": "Terminal-Schrift",
+  "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
+  "3ed9c97f8d57c3ee": "Thread-Details",
   "7ab7e47220db2448": "Standardzustand von Diff-Dateien",
   "705185649eb930eb": "Leerzeichenänderungen im Diff",
   "462923364881e9ec": "Pull-Request- und Änderungs-Panels proaktiv öffnen",
@@ -11664,9 +11666,7 @@
   "621bd3cfb98d4ac9": "rot grün blau orange hinzufügungen löschungen änderungen anzahl palette farbenblind",
   "a85e5014889a9732": "breit volle breite spalte layout nachrichten eingabefeld monitor",
   "43641551d79f7e37": "breit volle breite inline seite rendern diagramm dashboard artefakt zentriert",
-  "3ed9c97f8d57c3ee": "Thread-Details",
   "817c75fd131771b6": "anpassen anzeigen ausblenden panel karte umgebung editor skripte branch pull request git änderungen server automatisierungen herkunft nutzung limits 5 stunden wöchentlich kontingent tokens kontextfenster",
-  "5b0e2687bc15a535": "Thread-Zeilen der Seitenleiste",
   "b5c67211f1634ede": "anpassen layout seitenleiste thread zeile karte branch worktree umgebung rechner projekt pull request issues terminals agenten ausblenden verschieben",
   "a9c3ac6e1ee4a822": "reasoning aufwand denken balken grafik wort bezeichnung stufe eingabefeld",
   "d588ba32a73e7116": "latex tex katex gleichungen formeln markdown",
@@ -13609,7 +13609,6 @@
   "71891fc6045ccfaf": "Umschalten",
   "b254d5efffcdb073": "Tippen zum Starten, tippen zum Stoppen",
   "cf6dd5eb5d624b4b": "Mikrofone, bevorzugte zuerst",
-  "fa38abe377bfcea4": "Gespeichertes Mikrofon",
   "52ef3fd63ce86c7e": ["Wird von allen verwendet, die in ", ["label"], " diktieren."],
   "7fe127faedc0decb": "Wird von allen verwendet, die in dieser Umgebung diktieren.",
   "f7f02a74c7e47854": "Projektwörterbuch",
@@ -13879,6 +13878,7 @@
     ],
     " verworfen"
   ],
+  "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "5516c7d05e9e9565": [
     [
       "machines",
@@ -13899,7 +13899,6 @@
       }
     ]
   ],
-  "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "5b43574dce682f85": "Fehler aufgetreten",
   "aba2fe3ecdb4e1ed": [
@@ -14992,7 +14991,6 @@
     ]
   ],
   "4764ea56fa675e1b": "Im Thread suchen",
-  "fcd156036dc2d6e9": "Der Arbeitsordner konnte nicht geändert werden.",
   "a2b6a9bf7a33afb7": "Projektordner ändern",
   "16b4c53c12aac779": "Ordner auswählen",
   "73ec94623d406aa9": "Ohne Projekt fortfahren",
@@ -15436,6 +15434,7 @@
   "4d5b104acfa26dae": "Als vollständigen Thread öffnen",
   "e9fa2a9e07bc739a": "Auf eigener Seite öffnen",
   "8d190462c2dd9550": "Bereich schließen",
+  "cfb5a6c51e948b3f": "Dieser Link nennt nicht die Ausführung, aus der das stammt.",
   "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
   "2d6ab186583e49a7": "wartet, als Nächstes dran",
   "3b6b67cac10b6869": [
@@ -15916,6 +15915,8 @@
     ["track"],
     "-Releases. Prüfe den Update-Kanal in den Einstellungen, um den Wechsel abzuschließen."
   ],
+  "1d45e88138b4a837": "Update bereit zum Herunterladen",
+  "f44a122983fb1952": "Update bereit zum Installieren",
   "3ac5c5f3a546423a": [
     "Update ",
     ["version"],
@@ -16300,7 +16301,6 @@
   "f6e315143348a1ff": "Stellt diese App und jeden verbundenen Rechner um, dessen Datenbank die Ziel-Version unterstützt.",
   "3d08d6030b5c4a7f": "Intel-Build auf Apple Silicon",
   "6809d46f90948c8f": "Versionen werden geprüft…",
-  "1d45e88138b4a837": "Update bereit zum Herunterladen",
   "f2005ff2300b594c": "Was ist neu",
   "00f4c5ada2729c12": ["Änderungen in ", ["version"]],
   "e821adbeb7085e2f": "Später",
@@ -16346,6 +16346,7 @@
       }
     ]
   ],
+  "6473d4e613e03703": ["Server auf ", ["version"]],
   "f1eaa39a17043034": [
     [
       "count",
@@ -16417,9 +16418,9 @@
   "77221593aa145243": "Diese Zeile oder Spalte konnte nicht skaliert werden.",
   "7287d28a4bf28db4": "Wähle weniger als 200.000 Zellen zum Kopieren aus.",
   "ba2789c7eafe61e9": "Die ausgewählten Zellen konnten nicht kopiert werden.",
-  "8a87fc86137536a5": "Tabellenblätter",
-  "e89641b1ab544173": "Dieses Tabellenblatt konnte nicht geöffnet werden.",
   "cc8f5047ecbc7757": "Diese Arbeitsmappe hat keine sichtbaren Tabellenblätter.",
+  "e89641b1ab544173": "Dieses Tabellenblatt konnte nicht geöffnet werden.",
+  "8a87fc86137536a5": "Tabellenblätter",
   "8884cc0b9558c120": [
     [
       "count",

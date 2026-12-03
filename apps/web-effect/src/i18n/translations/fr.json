@@ -5971,6 +5971,7 @@
     ["command"],
     " dans un terminal sur cette machine."
   ],
+  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
   "a4c53bf5d0a7ed47": "Dossier du projet mis à jour",
   "89b07083f1587c13": "Espace de travail de la conversation mis à jour",
   "12e3af154119250d": "Saisissez le chemin du projet (ex. ~/projects/my-app)",
@@ -6780,13 +6781,13 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Environnement",
   "aef880ea5764d8c4": "Sélectionnez d’abord une exécution",
+  "f959b1a40607ecd4": "Chargement des exécutions de workflow…",
   "eb70fb86f07d8766": [["name"], " n’est pas connecté"],
   "afa988b92bfd930b": "Ses workflows réapparaissent quand il se reconnecte. Choisis un autre environnement pour voir ses exécutions.",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "63639905a2da6f6f": ["Activez-les pour ce serveur dans ", ["link"], "."],
   "1c90711ec5320e61": "Paramètres → Labs",
   "7d6347e616f3d1dd": "Impossible de charger les exécutions de workflow",
-  "f959b1a40607ecd4": "Chargement des exécutions de workflow…",
   "0100d21265d952a6": "Un fichier de workflow présente un problème.",
   "e09308111100dff7": "La dernière version valide continue de s’exécuter.",
   "c534ff3ca7654ee9": "Ouvrir le fichier",
@@ -7619,10 +7620,9 @@
   "86878e5891ca4e79": [["progress"], " % téléchargé"],
   "34cee2928e7ad757": "Chargement des modèles de transcription…",
   "2d305326dda2e5da": "Par défaut du système",
-  "f6d97f9b7f3d8ace": "Micro sélectionné (indisponible)",
+  "fa38abe377bfcea4": "Microphone enregistré",
   "9b71ef8d48c55e91": "Micro",
   "b526890a6850ee95": "Actualiser les microphones",
-  "71a8ed974a16a0c3": "Ce micro est débranché. Choisissez-en un autre.",
   "0dc5834118cf4447": "Configurer la saisie vocale",
   "578735bb1c0efe74": "La saisie vocale est prête",
   "19aa6cc6b656c74d": "Téléchargez un modèle vocal une seule fois. Votre audio est transcrit sur votre environnement de transcription.",
@@ -11584,6 +11584,8 @@
   "75824e151ce4baeb": "Police du prompt",
   "116978c1acb7c03c": "Police du code",
   "4cd47a014ad813a1": "Police du terminal",
+  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
+  "3ed9c97f8d57c3ee": "Détails du fil",
   "7ab7e47220db2448": "État par défaut des fichiers du diff",
   "705185649eb930eb": "Modifications d’espaces dans le diff",
   "462923364881e9ec": "Ouvrir proactivement les panneaux des pull requests et des modifications",
@@ -11666,9 +11668,7 @@
   "621bd3cfb98d4ac9": "rouge vert bleu orange ajouts suppressions modifications compteurs palette daltonien",
   "a85e5014889a9732": "large pleine largeur colonne mise en page messages zone de saisie écran",
   "43641551d79f7e37": "large pleine largeur intégré page rendu graphique tableau de bord artefact centré",
-  "3ed9c97f8d57c3ee": "Détails du fil",
   "817c75fd131771b6": "personnaliser afficher masquer panneau carte environnement éditeur scripts branche pull request modifications git serveurs automatisations lignée utilisation limites 5 heures hebdomadaire quota jetons fenêtre de contexte",
-  "5b0e2687bc15a535": "Lignes de fil de la barre latérale",
   "b5c67211f1634ede": "personnaliser disposition barre latérale fil ligne carte branche worktree environnement machine projet pull request tickets terminaux agents masquer déplacer",
   "a9c3ac6e1ee4a822": "effort de raisonnement réflexion barres graphique mot libellé niveau zone de saisie",
   "d588ba32a73e7116": "latex tex katex équations formules markdown",
@@ -13633,7 +13633,6 @@
   "71891fc6045ccfaf": "Bascule",
   "b254d5efffcdb073": "Appuyer pour démarrer, appuyer pour arrêter",
   "cf6dd5eb5d624b4b": "Microphones, par ordre de préférence",
-  "fa38abe377bfcea4": "Microphone enregistré",
   "52ef3fd63ce86c7e": ["Utilisé par tous ceux qui dictent dans ", ["label"], "."],
   "7fe127faedc0decb": "Utilisé par tous ceux qui dictent dans cet environnement.",
   "f7f02a74c7e47854": "dictionnaire du projet",
@@ -13894,6 +13893,7 @@
       }
     ]
   ],
+  "5c08b15651d839e7": [["shortcut"], " pour annuler"],
   "5516c7d05e9e9565": [
     [
       "machines",
@@ -13914,7 +13914,6 @@
       }
     ]
   ],
-  "5c08b15651d839e7": [["shortcut"], " pour annuler"],
   "f923e3ed6cf7fd31": "Reporter le fil",
   "5b43574dce682f85": "Une erreur s’est produite",
   "aba2fe3ecdb4e1ed": [
@@ -14993,7 +14992,6 @@
     ]
   ],
   "4764ea56fa675e1b": "Rechercher dans le fil",
-  "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
   "a2b6a9bf7a33afb7": "Changer le dossier du projet",
   "16b4c53c12aac779": "Choisir un dossier",
   "73ec94623d406aa9": "Continuer sans projet",
@@ -15444,6 +15442,7 @@
   "4d5b104acfa26dae": "Ouvrir comme fil complet",
   "e9fa2a9e07bc739a": "Ouvrir sur sa propre page",
   "8d190462c2dd9550": "Fermer le panneau",
+  "cfb5a6c51e948b3f": "Ce lien n’indique pas de quelle exécution cela provient.",
   "c39d3d15fe08b066": "Cette exécution ne le mentionne plus.",
   "2d6ab186583e49a7": "en attente, le prochain",
   "3b6b67cac10b6869": [
@@ -15912,6 +15911,8 @@
     ["track"],
     ". Vérifiez le canal de mise à jour dans les Réglages pour terminer le changement."
   ],
+  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
+  "f44a122983fb1952": "Mise à jour prête à être installée",
   "3ac5c5f3a546423a": [
     "Installer la mise à jour ",
     ["version"],
@@ -16300,7 +16301,6 @@
   "f6e315143348a1ff": "Bascule cette app et chaque machine connectée dont la base de données est prise en charge par la version cible.",
   "3d08d6030b5c4a7f": "Build Intel sur Apple Silicon",
   "6809d46f90948c8f": "Vérification des versions…",
-  "1d45e88138b4a837": "Mise à jour prête à être téléchargée",
   "f2005ff2300b594c": "Nouveautés",
   "00f4c5ada2729c12": ["Modifications dans ", ["version"]],
   "e821adbeb7085e2f": "Plus tard",
@@ -16346,6 +16346,7 @@
       }
     ]
   ],
+  "6473d4e613e03703": ["Serveurs vers ", ["version"]],
   "f1eaa39a17043034": [
     [
       "count",
@@ -16413,9 +16414,9 @@
   "77221593aa145243": "Cette ligne ou colonne n’a pas pu être redimensionnée.",
   "7287d28a4bf28db4": "Sélectionnez moins de 200 000 cellules à copier.",
   "ba2789c7eafe61e9": "Les cellules sélectionnées n’ont pas pu être copiées.",
-  "8a87fc86137536a5": "Feuilles",
-  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
   "cc8f5047ecbc7757": "Ce classeur n’a aucune feuille visible.",
+  "e89641b1ab544173": "Cette feuille n’a pas pu être ouverte.",
+  "8a87fc86137536a5": "Feuilles",
   "8884cc0b9558c120": [
     [
       "count",

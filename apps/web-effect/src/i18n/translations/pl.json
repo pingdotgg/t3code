@@ -6615,6 +6615,7 @@
     ["command"],
     " w terminalu na tym komputerze."
   ],
+  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
   "a4c53bf5d0a7ed47": "Zaktualizowano folder projektu",
   "89b07083f1587c13": "Zaktualizowano obszar roboczy wątku",
   "12e3af154119250d": "Podaj ścieżkę projektu (np. ~/projects/my-app)",
@@ -7433,13 +7434,13 @@
   "b43641ed4dc3539a": "Przepływy pracy",
   "6dee991a67aeabcf": "Środowisko",
   "aef880ea5764d8c4": "Najpierw wybierz uruchomienie",
+  "f959b1a40607ecd4": "Wczytywanie uruchomień workflowów…",
   "eb70fb86f07d8766": [["name"], " nie jest połączony"],
   "afa988b92bfd930b": "Jego workflowy pokażą się ponownie po ponownym połączeniu. Wybierz inne środowisko, aby zobaczyć jego uruchomienia.",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "63639905a2da6f6f": ["Włącz je dla tego serwera w ", ["link"], "."],
   "1c90711ec5320e61": "Ustawienia → Laboratorium",
   "7d6347e616f3d1dd": "Nie udało się wczytać uruchomień workflowów",
-  "f959b1a40607ecd4": "Wczytywanie uruchomień workflowów…",
   "0100d21265d952a6": "Plik przepływu pracy zawiera błąd.",
   "e09308111100dff7": "Ostatnia poprawna wersja nadal działa.",
   "c534ff3ca7654ee9": "Otwórz plik",
@@ -8253,10 +8254,9 @@
   "86878e5891ca4e79": ["pobrano ", ["progress"], "%"],
   "34cee2928e7ad757": "Wczytywanie modeli transkrypcji…",
   "2d305326dda2e5da": "Domyślny systemowy",
-  "f6d97f9b7f3d8ace": "Wybrany mikrofon (niedostępny)",
+  "fa38abe377bfcea4": "Zapisany mikrofon",
   "9b71ef8d48c55e91": "Mikrofon",
   "b526890a6850ee95": "Odśwież mikrofony",
-  "71a8ed974a16a0c3": "Ten mikrofon jest odłączony. Wybierz inny.",
   "0dc5834118cf4447": "Skonfiguruj wprowadzanie głosowe",
   "578735bb1c0efe74": "Wprowadzanie głosowe jest gotowe",
   "19aa6cc6b656c74d": "Pobierz model mowy jednorazowo. Twoje audio jest transkrybowane na środowisku transkrypcji.",
@@ -12535,6 +12535,8 @@
   "75824e151ce4baeb": "Czcionka promptu",
   "116978c1acb7c03c": "Czcionka kodu",
   "4cd47a014ad813a1": "Czcionka terminala",
+  "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
+  "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "7ab7e47220db2448": "Domyślny stan pliku w diffach",
   "705185649eb930eb": "Zmiany białych znaków w diffach",
   "462923364881e9ec": "Proaktywnie otwieraj panele pull requestów i zmian",
@@ -12617,9 +12619,7 @@
   "621bd3cfb98d4ac9": "czerwony zielony niebieski pomarańczowy dodania usunięcia zmiany liczby paleta daltonizm",
   "a85e5014889a9732": "szeroki pełna szerokość kolumnowy układ wiadomości composer monitor",
   "43641551d79f7e37": "szeroko pełna szerokość w linii strona renderowanie wykres kokpit artefakt wyśrodkowany",
-  "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "817c75fd131771b6": "dostosuj pokaż ukryj panel karta środowisko edytor skrypty gałąź pull request zmiany gita serwery automatyzacje pochodzenie limity użycia 5 godzin tygodniowy limit tokeny okno kontekstowe",
-  "5b0e2687bc15a535": "Wiersze wątków na pasku bocznym",
   "b5c67211f1634ede": "dostosuj układ pasek boczny wątek wiersz karta linia gałąź worktree środowisko maszyna projekt pull request zgłoszenia terminale agenci ukryj przenieś",
   "a9c3ac6e1ee4a822": "wnioskowanie wysiłek myślenie słupki wykres słowo etykieta poziom composer",
   "d588ba32a73e7116": "latex tex katex równania wzory markdown",
@@ -14606,7 +14606,6 @@
   "71891fc6045ccfaf": "Przełącz",
   "b254d5efffcdb073": "Dotknij, aby zacząć; dotknij, aby zatrzymać",
   "cf6dd5eb5d624b4b": "Mikrofony, preferowane najpierw",
-  "fa38abe377bfcea4": "Zapisany mikrofon",
   "52ef3fd63ce86c7e": ["Używany przez wszystkich, którzy dyktują w ", ["label"], "."],
   "7fe127faedc0decb": "Używany przez wszystkich, którzy dyktują w tym środowisku.",
   "f7f02a74c7e47854": "słownik projektu",
@@ -14908,8 +14907,8 @@
       }
     ]
   ],
-  "5516c7d05e9e9565": [["date"], ", ", ["time"]],
   "5c08b15651d839e7": [["shortcut"], ", aby cofnąć"],
+  "5516c7d05e9e9565": [["date"], ", ", ["time"]],
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "5b43574dce682f85": "Wystąpił błąd",
   "aba2fe3ecdb4e1ed": [
@@ -16170,7 +16169,6 @@
     ]
   ],
   "4764ea56fa675e1b": "Znajdź w wątku",
-  "fcd156036dc2d6e9": "Nie udało się zmienić obszaru roboczego.",
   "a2b6a9bf7a33afb7": "Zmień folder projektu",
   "16b4c53c12aac779": "Wybierz folder",
   "73ec94623d406aa9": "Kontynuuj bez projektu",
@@ -16619,6 +16617,7 @@
   "4d5b104acfa26dae": "Otwórz jako pełny wątek",
   "e9fa2a9e07bc739a": "Otwórz na osobnej stronie",
   "8d190462c2dd9550": "Zamknij panel",
+  "cfb5a6c51e948b3f": "Ten link nie wskazuje, z którego uruchomienia to pochodzi.",
   "c39d3d15fe08b066": "To uruchomienie już go nie listuje.",
   "2d6ab186583e49a7": "w kolejce, jako następne",
   "3b6b67cac10b6869": [
@@ -17127,6 +17126,8 @@
     ["track"],
     ". Sprawdź tor aktualizacji w Ustawieniach, aby zakończyć przełączanie."
   ],
+  "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
+  "f44a122983fb1952": "Aktualizacja gotowa do instalacji",
   "3ac5c5f3a546423a": [
     "Zainstalować aktualizację ",
     ["version"],
@@ -17536,7 +17537,6 @@
   "f6e315143348a1ff": "Przełącza tę aplikację i każdy połączony komputer, którego bazę danych obsługuje docelowe wydanie.",
   "3d08d6030b5c4a7f": "Wersja Intel na Apple Silicon",
   "6809d46f90948c8f": "Sprawdzanie wydań…",
-  "1d45e88138b4a837": "Aktualizacja gotowa do pobrania",
   "f2005ff2300b594c": "Co się zmieniło",
   "00f4c5ada2729c12": ["Zmiany w ", ["version"]],
   "e821adbeb7085e2f": "Później",
@@ -17594,6 +17594,7 @@
       }
     ]
   ],
+  "6473d4e613e03703": ["Serwery do ", ["version"]],
   "f1eaa39a17043034": [
     [
       "count",
@@ -17667,9 +17668,9 @@
   "77221593aa145243": "Nie udało się zmienić rozmiaru tego wiersza lub kolumny.",
   "7287d28a4bf28db4": "Zaznacz mniej niż 200 000 komórek, aby skopiować.",
   "ba2789c7eafe61e9": "Nie udało się skopiować zaznaczonych komórek.",
-  "8a87fc86137536a5": "Arkusze",
-  "e89641b1ab544173": "Nie udało się otworzyć tego arkusza.",
   "cc8f5047ecbc7757": "Ten skoroszyt nie ma widocznych arkuszy.",
+  "e89641b1ab544173": "Nie udało się otworzyć tego arkusza.",
+  "8a87fc86137536a5": "Arkusze",
   "8884cc0b9558c120": [
     [
       "count",
