@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type AtomCommandSuccess, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
+import type * as Effect from "effect/Effect";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-react";
 import { m } from "../../i18n/messages";
@@ -33,8 +34,8 @@ export type CitedHistoryOutcome =
   | { readonly _tag: "failed"; readonly title: string; readonly description: string }
   | { readonly _tag: "aborted" };
 
-type HistoryPageResult = AtomCommandSuccess<
-  Awaited<ReturnType<typeof threadEnvironment.loadEarlierHistory.run>>
+type HistoryPageResult = Effect.Success<
+  ReturnType<typeof threadEnvironment.loadEarlierHistory.run>
 >;
 
 const MAX_CITATION_PAGES = 20;
@@ -100,7 +101,8 @@ export function resolveCitationPhase(input: {
   const source = input.entries.find(
     (entry) =>
       (entry.kind === "message" && entry.message.id === input.messageId) ||
-      (entry.kind === "sent-message" && entry.id === input.messageId),
+      ((entry.kind === "sent-message" || entry.kind === "proposed-plan") &&
+        entry.id === input.messageId),
   );
   // The history store can hold the message a render before the entries do.
   if (!source) return { _tag: "loading" };
@@ -108,7 +110,8 @@ export function resolveCitationPhase(input: {
   const row = input.rows.find(
     (candidate) =>
       (candidate.kind === "message" && candidate.message.id === input.messageId) ||
-      (candidate.kind === "sent-message" && candidate.id === input.messageId),
+      ((candidate.kind === "sent-message" || candidate.kind === "proposed-plan") &&
+        candidate.id === input.messageId),
   );
   if (row) return { _tag: "ready", rowId: row.id };
   return { _tag: "expanding" };
@@ -138,6 +141,7 @@ export function citedThreadSnapshot(input: {
   // Older pages merge into the visible turn items, not the message list.
   const item = input.thread.projection.visibleTurnItems.find(
     ({ item }) =>
+      (item.type === "proposed_plan" && item.id === input.messageId) ||
       ((item.type === "assistant_message" || item.type === "user_message") &&
         item.messageId === input.messageId) ||
       (item.type === "dynamic_tool" &&
@@ -147,7 +151,8 @@ export function citedThreadSnapshot(input: {
   )?.item;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
-    hasMoreHistory: input.history.hasMoreHistory,
+    // A message the thread lacks can also sit in a gap a jump left.
+    hasMoreHistory: input.history.hasMoreHistory || (input.history.gaps?.length ?? 0) > 0,
   };
 }
 
@@ -215,7 +220,7 @@ const citedHistoryAtom = Atom.family(
           const result = await runAtomCommand(
             get.registry,
             threadEnvironment.loadEarlierHistory,
-            { environmentId, input: { threadId, throughEntryId: messageId } },
+            { environmentId, input: { threadId, throughEntryId: messageId, detach: true } },
             { label: HISTORY_COMMAND_LABEL, reportFailure: false },
           );
           return result._tag === "Success"

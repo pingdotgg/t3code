@@ -6,6 +6,7 @@ import {
   StoredProjectIcon,
   ProjectId,
   ProjectScript,
+  ProjectTrackedFolders,
   ThreadEnvMode,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -40,6 +41,7 @@ export const ProjectRow = Schema.Struct({
   faviconPath: Schema.NullOr(Schema.String),
   projectIcon: Schema.NullOr(StoredProjectIcon),
   scripts: Schema.Array(ProjectScript),
+  trackedFolders: ProjectTrackedFolders,
   pinnedAt: Schema.NullOr(IsoDateTime),
   archivedAt: Schema.NullOr(IsoDateTime),
   createdAt: IsoDateTime,
@@ -55,6 +57,7 @@ const ProjectDbRow = Schema.Struct({
   autoPull: Schema.BooleanFromBit,
   projectIcon: Schema.NullOr(Schema.fromJsonString(StoredProjectIcon)),
   scripts: Schema.fromJsonString(Schema.Array(ProjectScript)),
+  trackedFolders: Schema.fromJsonString(ProjectTrackedFolders),
 });
 
 function toShell(row: ProjectRow): OrchestrationProjectShell {
@@ -70,6 +73,7 @@ function toShell(row: ProjectRow): OrchestrationProjectShell {
     faviconPath: row.faviconPath,
     projectIcon: row.projectIcon,
     scripts: row.scripts,
+    trackedFolders: row.trackedFolders,
     pinnedAt: row.pinnedAt,
     archivedAt: row.archivedAt,
     createdAt: row.createdAt,
@@ -88,6 +92,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<ProjectRow>, ProjectStoreV2Error>;
     readonly list: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
       readonly includeDeleted?: boolean;
     }) => Effect.Effect<ReadonlyArray<ProjectRow>, ProjectStoreV2Error>;
     /** Workspace roots match by exact string; callers normalize before asking. */
@@ -99,6 +104,7 @@ export class ProjectStoreV2 extends Context.Service<
     ) => Effect.Effect<Option.Option<OrchestrationProjectShell>, ProjectStoreV2Error>;
     readonly listShells: (options?: {
       readonly projectIds?: ReadonlyArray<ProjectId>;
+      readonly workspaceRoots?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyArray<OrchestrationProjectShell>, ProjectStoreV2Error>;
   }
 >()("t3/orchestration-v2/ProjectStore/ProjectStoreV2") {}
@@ -113,6 +119,7 @@ export const make = Effect.gen(function* () {
       projectId: Schema.optional(ProjectId),
       projectIds: Schema.optional(Schema.Array(ProjectId)),
       workspaceRoot: Schema.optional(Schema.String),
+      workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
       includeDeleted: Schema.Boolean,
     }),
     Result: ProjectDbRow,
@@ -128,6 +135,7 @@ export const make = Effect.gen(function* () {
         favicon_path AS "faviconPath",
         project_icon_json AS "projectIcon",
         scripts_json AS "scripts",
+        tracked_folders_json AS "trackedFolders",
         pinned_at AS "pinnedAt",
         archived_at AS "archivedAt",
         created_at AS "createdAt",
@@ -141,6 +149,9 @@ export const make = Effect.gen(function* () {
         ...(request.workspaceRoot === undefined
           ? []
           : [sql`workspace_root = ${request.workspaceRoot}`]),
+        ...(request.workspaceRoots === undefined
+          ? []
+          : [sql.in("workspace_root", request.workspaceRoots)]),
       ])}
       ORDER BY created_at ASC, project_id ASC
     `,
@@ -161,6 +172,7 @@ export const make = Effect.gen(function* () {
             favicon_path,
             project_icon_json,
             scripts_json,
+            tracked_folders_json,
             pinned_at,
             archived_at,
             created_at,
@@ -178,6 +190,7 @@ export const make = Effect.gen(function* () {
             ${encoded.faviconPath},
             ${encoded.projectIcon},
             ${encoded.scripts},
+            ${encoded.trackedFolders},
             ${encoded.pinnedAt},
             ${encoded.archivedAt},
             ${encoded.createdAt},
@@ -199,6 +212,7 @@ export const make = Effect.gen(function* () {
             favicon_path = excluded.favicon_path,
             project_icon_json = excluded.project_icon_json,
             scripts_json = excluded.scripts_json,
+            tracked_folders_json = excluded.tracked_folders_json,
             pinned_at = excluded.pinned_at,
             archived_at = excluded.archived_at,
             created_at = excluded.created_at,
@@ -223,6 +237,7 @@ export const make = Effect.gen(function* () {
   const list: ProjectStoreV2["Service"]["list"] = (options) =>
     selectRows({
       ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+      ...(options?.workspaceRoots === undefined ? {} : { workspaceRoots: options.workspaceRoots }),
       includeDeleted: options?.includeDeleted === true,
     }).pipe(NodeSqliteClient.readOnly, mapError("list"));
 
@@ -250,6 +265,7 @@ export const make = Effect.gen(function* () {
           faviconPath: payload.faviconPath ?? null,
           projectIcon: payload.projectIcon ?? null,
           scripts: payload.scripts,
+          trackedFolders: payload.trackedFolders ?? [],
           pinnedAt: null,
           archivedAt: null,
           createdAt: payload.createdAt,
@@ -282,6 +298,7 @@ export const make = Effect.gen(function* () {
         ...(payload.faviconPath === undefined ? {} : { faviconPath: payload.faviconPath }),
         ...(payload.projectIcon === undefined ? {} : { projectIcon: payload.projectIcon }),
         ...(payload.scripts === undefined ? {} : { scripts: payload.scripts }),
+        ...(payload.trackedFolders === undefined ? {} : { trackedFolders: payload.trackedFolders }),
         ...(payload.pinnedAt === undefined ? {} : { pinnedAt: payload.pinnedAt }),
         ...(payload.archivedAt === undefined ? {} : { archivedAt: payload.archivedAt }),
         updatedAt: payload.updatedAt,
@@ -298,9 +315,12 @@ export const make = Effect.gen(function* () {
       return get(projectId).pipe(Effect.map(Option.map(toShell)));
     }),
     listShells: Effect.fn("ProjectStoreV2.listShells")(function (options) {
-      return list(
-        options?.projectIds === undefined ? undefined : { projectIds: options.projectIds },
-      ).pipe(Effect.map((rows) => rows.map(toShell)));
+      return list({
+        ...(options?.projectIds === undefined ? {} : { projectIds: options.projectIds }),
+        ...(options?.workspaceRoots === undefined
+          ? {}
+          : { workspaceRoots: options.workspaceRoots }),
+      }).pipe(Effect.map((rows) => rows.map(toShell)));
     }),
   });
 });

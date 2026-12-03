@@ -49,8 +49,7 @@ export const discovery = {
   executable: "az",
   versionArgs: ["--version"],
   authArgs: ["account", "show", "--query", "user.name", "-o", "tsv"],
-  // `az --version` starts Python and takes ~6s on Windows, exceeding the default probe timeout.
-  probeTimeoutMs: 20_000,
+  probeTimeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
   parseAuth: parseAzureAuth,
   installHint:
     "Install the Azure command-line tools (`az`), then enable Azure DevOps support with `az extension add --name azure-devops`.",
@@ -178,6 +177,7 @@ export const make = Effect.gen(function* () {
           );
       },
     ),
+    createsDraftChangeRequests: true,
     createChangeRequest: Effect.fn("AzureDevOpsSourceControlProvider.createChangeRequest")(
       function (input) {
         const source = SourceControlProvider.sourceControlRefFromInput(input);
@@ -191,6 +191,7 @@ export const make = Effect.gen(function* () {
             ...(input.target !== undefined ? { target: input.target } : {}),
             title: input.title,
             bodyFile: input.bodyFile,
+            ...(input.draft === true ? { draft: true } : {}),
           })
           .pipe(
             Effect.mapError(

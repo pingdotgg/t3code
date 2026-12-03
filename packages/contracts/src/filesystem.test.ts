@@ -1,7 +1,17 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { FilesystemBrowseError } from "./filesystem.ts";
+import { FilesystemBrowseError, FilesystemGetMetadataInput } from "./filesystem.ts";
+
+describe("FilesystemGetMetadataInput", () => {
+  it("accepts nested paths up to 4096 characters and rejects longer paths", () => {
+    const decode = Schema.decodeUnknownSync(FilesystemGetMetadataInput);
+    const deep = `/${"segment/".repeat(75)}deep.txt`;
+    const maxLen = `/${"a".repeat(4095)}`;
+    expect(decode({ paths: [deep, maxLen] })).toEqual({ paths: [deep, maxLen] });
+    expect(() => decode({ paths: [`/${"a".repeat(4096)}`] })).toThrow();
+  });
+});
 
 describe("FilesystemBrowseError", () => {
   it("derives a stable message from browse context while retaining the cause", () => {

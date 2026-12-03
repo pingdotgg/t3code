@@ -27,6 +27,7 @@ import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdap
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ProviderReplayHarness from "../../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -46,6 +47,7 @@ const layerTest = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(NodeCrypto.layer),
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
   Layer.provideMerge(
     ThreadManagement.layer.pipe(
       Layer.provideMerge(
@@ -63,6 +65,7 @@ const layerTest = McpHttpServer.layerThreadToolkit.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
     ),
   ),
+  Layer.provide(NodeCrypto.layerDigest),
 );
 
 // An OAuth client outside any thread, like the dispatcher that drives threads

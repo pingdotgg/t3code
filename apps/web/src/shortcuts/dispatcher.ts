@@ -53,8 +53,19 @@ function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
   };
 }
 
-function isInsideConfirmation(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest('[role="alertdialog"]') !== null;
+export function blockConfirmationShortcut(event: KeyboardEvent): boolean {
+  const { target } = event;
+  if (!(target instanceof Element) || !target.closest('[role="alertdialog"]')) return false;
+  const activatesButton =
+    target instanceof HTMLButtonElement &&
+    !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
+    (event.key === "Enter" || event.key === " ");
+  if (!activatesButton) event.preventDefault();
+  return true;
+}
+
+export function isInsideKeybindingCapture(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("[data-keybinding-capture]") !== null;
 }
 
 function scopeCommandHandler(scope: CommandScope, event: KeyboardEvent) {
@@ -73,10 +84,7 @@ function runScope(scope: CommandScope, event: KeyboardEvent): boolean {
   if (options.onKeyDown && options.onKeyDown(event) !== false) return true;
   const handler = scopeCommandHandler(scope, event);
   if (handler === undefined) return false;
-  if (isInsideConfirmation(event.target)) {
-    event.preventDefault();
-    return true;
-  }
+  if (blockConfirmationShortcut(event)) return true;
   return handler(event) !== false;
 }
 
@@ -102,6 +110,7 @@ function runScopes(scopes: readonly CommandScope[], event: KeyboardEvent): boole
 }
 
 function dispatchCaptureKeyDown(event: KeyboardEvent): void {
+  if (isInsideKeybindingCapture(event.target)) return;
   runScopes(captureScopes, event);
 }
 

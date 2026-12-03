@@ -31,7 +31,6 @@ import {
 } from "../ui/empty";
 import { Skeleton } from "../ui/skeleton";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -55,6 +54,7 @@ import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-l
 import { isSourceControlProviderOffered } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const EMPTY_DISCOVERY_RESULT: SourceControlDiscoveryResult = {
   versionControlSystems: [],
@@ -102,9 +102,9 @@ function RedactedAccount(props: { readonly account: string | null }) {
   return (
     <RedactedSensitiveText
       value={props.account}
-      ariaLabel={gt("Toggle source control account visibility")}
-      revealTooltip={gt("Click to reveal account")}
-      hideTooltip={gt("Click to hide account")}
+      ariaLabel={gt`Toggle source control account visibility`}
+      revealTooltip={gt`Click to reveal account`}
+      hideTooltip={gt`Click to hide account`}
     />
   );
 }
@@ -265,7 +265,7 @@ function itemSummary({
   );
 }
 
-function DiscoveryItemRow({
+export function DiscoveryItemRow({
   item,
   offered,
   children,
@@ -331,7 +331,7 @@ function DiscoveryItemRow({
                 variant="ghost-muted"
                 onClick={() => setIsExpanded((open) => !open)}
                 aria-expanded={isExpanded}
-                aria-label={gt("Toggle {label} details", { label: item.label })}
+                aria-label={gt`Toggle ${{ label: item.label }} details`}
               >
                 <ChevronDownIcon
                   className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
@@ -339,28 +339,26 @@ function DiscoveryItemRow({
               </Button>
             ) : null}
             {offered ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Switch
-                      checked={offered.checked}
-                      disabled={offered.disabled}
-                      onCheckedChange={offered.onChange}
-                      aria-label={gt("Offer {label} when adding or publishing a project", {
-                        label: item.label,
-                      })}
-                    />
-                  }
-                />
-                <TooltipPopup side="top">
-                  <T>Offer when adding or publishing a project</T>
-                </TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <Switch
+                    checked={offered.checked}
+                    disabled={offered.disabled}
+                    onCheckedChange={offered.onChange}
+                    aria-label={gt`Offer ${{ label: item.label }} when adding or publishing a project`}
+                  />
+                }
+                label={
+                  <>
+                    <T>Offer when adding or publishing a project</T>
+                  </>
+                }
+              />
             ) : !isVcsNotReady(item) ? (
               <Switch
                 checked={item.status === "available"}
                 disabled
-                aria-label={`${item.label} availability`}
+                aria-label={gt`${{ label: item.label }} availability`}
               />
             ) : null}
           </div>
@@ -430,21 +428,19 @@ function EmptySourceControlDiscovery({
   const hasError = error !== null;
 
   return (
-    <SettingsSection id={searchableSetting("source-control").id} title={gt("Server environment")}>
+    <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
       <Empty>
         <EmptyMedia variant="icon">
           <PullRequestGlyph.pullRequest />
         </EmptyMedia>
         <EmptyHeader>
           <EmptyTitle>
-            {hasError ? gt("Could not scan the server environment") : gt("Nothing detected yet")}
+            {hasError ? gt`Could not scan the server environment` : gt`Nothing detected yet`}
           </EmptyTitle>
           <EmptyDescription>
             {hasError
               ? error
-              : gt(
-                  "Install Git on the server, add optional hosting integrations or credentials your workspace needs, then rescan.",
-                )}
+              : gt`Install Git on the server, add optional hosting integrations or credentials your workspace needs, then rescan.`}
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
@@ -560,34 +556,31 @@ export function SourceControlSettingsPanel() {
     );
   };
   const scanButton = (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            onClick={handleScan}
-            disabled={discovery.isPending}
-            aria-label={gt("Rescan server environment")}
-          >
-            <RefreshIcon refreshing={discovery.isPending} />
-          </Button>
-        }
-      />
-      <TooltipPopup side="top">
-        <T>Rescan Git and hosting integrations</T>
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          onClick={handleScan}
+          disabled={discovery.isPending}
+          aria-label={gt`Rescan server environment`}
+        >
+          <RefreshIcon refreshing={discovery.isPending} />
+        </Button>
+      }
+      label={
+        <>
+          <T>Rescan Git and hosting integrations</T>
+        </>
+      }
+    />
   );
 
   return (
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="source-control" />
       {environmentId === null ? (
-        <SettingsSection
-          id={searchableSetting("source-control").id}
-          title={gt("Server environment")}
-        >
+        <SettingsSection id={searchableSetting("source-control").id} title={gt`Server environment`}>
           <p className="px-4 py-3 text-sm text-muted-foreground">
             <T>
               Connect an environment to inspect its version control tools and hosting integrations.
@@ -597,17 +590,17 @@ export function SourceControlSettingsPanel() {
       ) : isInitialScanPending ? (
         <>
           <SourceControlSectionSkeleton
-            title={`${gt("Version Control")}${environmentSuffix}`}
+            title={`${gt`Version Control`}${environmentSuffix}`}
             headerAction={scanButton}
           />
-          <SourceControlSectionSkeleton title={gt("Source control providers")} />
+          <SourceControlSectionSkeleton title={gt`Source control providers`} />
         </>
       ) : hasDiscoveryItems ? (
         <>
           {hasVersionControlSystems ? (
             <SettingsSection
               id={searchableSetting("source-control").id}
-              title={`${gt("Version Control")}${environmentSuffix}`}
+              title={`${gt`Version Control`}${environmentSuffix}`}
               headerAction={scanButton}
             >
               {result.versionControlSystems.map((item) => (
@@ -621,8 +614,8 @@ export function SourceControlSettingsPanel() {
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
                 hasVersionControlSystems
-                  ? gt("Source control providers")
-                  : `${gt("Source control providers")}${environmentSuffix}`
+                  ? gt`Source control providers`
+                  : `${gt`Source control providers`}${environmentSuffix}`
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
