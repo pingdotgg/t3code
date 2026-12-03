@@ -92,14 +92,11 @@ export function useReviewAsk(
       : NO_RECORDS,
   );
   const [ui, setUi] = useAtom(
-    reviewAskUiAtom(JSON.stringify([threadRef?.environmentId, threadRef?.threadId])),
+    reviewAskUiAtom(JSON.stringify([threadRef?.environmentId, threadRef?.threadId, link?.url])),
   );
   const records = AsyncResult.getOrElse(recordResult, () => undefined);
   const subscribed = link === undefined ? undefined : records?.get(link.url);
-  const record =
-    ui.sent !== null && ui.sent.record.prUrl === link?.url && ui.sent.replaces === subscribed
-      ? ui.sent.record
-      : subscribed;
+  const record = ui.sent !== null && ui.sent.replaces === subscribed ? ui.sent.record : subscribed;
   const view: ReviewAskView = deriveReviewAskView({
     enabled: live,
     link,

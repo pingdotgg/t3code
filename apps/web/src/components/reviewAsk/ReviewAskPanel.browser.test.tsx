@@ -584,6 +584,55 @@ it("clears the ask on Stop watching and leaves Ask for review on both entry poin
   await expect.element(screen.getByLabelText(/^Where\b/)).toMatchTextContent(/Slack thread/);
 });
 
+const otherUrl = "https://gitlab.example/team/project/-/merge_requests/43";
+const otherLink: ThreadPullRequestLink = { ...link, number: 43, url: otherUrl };
+
+async function showLink(
+  env: ReturnType<typeof setup>,
+  screen: HarnessScreen,
+  next: ThreadPullRequestLink,
+) {
+  state.links = [next];
+  await screen.rerender(
+    <RegistryContext.Provider value={env.registry}>
+      <Harness links={[next]} />
+    </RegistryContext.Provider>,
+  );
+}
+
+it("reuses a stopped ask's reviewer and Slack thread only for its own merge request", async () => {
+  using env = setup({ record: { ...emptyRecord, ask: askedBefore } });
+  await using screen = await renderHarness(env);
+  await screen.getByRole("button", { name: "Stop watching" }).click();
+  await env.publish(emptyRecord);
+
+  await showLink(env, screen, otherLink);
+  await openPanel(screen);
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Zhiqiu Thomsen/);
+  await expect.element(screen.getByLabelText(/^Where\b/)).toMatchTextContent(/Direct message/);
+  await sendButton(screen).click();
+  expect(sentInput(env)).toMatchObject({
+    prUrl: otherUrl,
+    reviewer: { slackUserId: "U0ZT" },
+    where: { kind: "dm" },
+  });
+
+  await showLink(env, screen, link);
+  await screen.getByRole("button", { name: "Palette: Ask for review" }).click();
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Ada Fielding/);
+  await expect.element(screen.getByLabelText(/^Where\b/)).toMatchTextContent(/Slack thread/);
+});
+
+it("keeps an open editor with its own merge request", async () => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await showLink(env, screen, otherLink);
+  await expect.element(screen.getByText(/^!43 passed its pipeline$/)).toBeVisible();
+  await expect.element(panel(screen)).not.toBeInTheDocument();
+});
+
 it("shows another client's Stop watching after this client's send, also after a reconnect", async () => {
   using env = setup();
   await using screen = await renderHarness(env);
