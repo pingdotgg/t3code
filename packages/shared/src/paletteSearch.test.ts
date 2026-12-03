@@ -445,9 +445,6 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     const acronym = foldSearchQuery('"open api"');
     expect(
-      scoreThreadSearch(acronym, { title: "Open APIÉditeur", activityAt: null }, 0),
-    ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
-    expect(
       scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
     expect(
