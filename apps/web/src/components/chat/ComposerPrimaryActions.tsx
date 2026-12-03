@@ -14,6 +14,7 @@ import {
   PlayIcon,
   CornerUpRightIcon,
   ListPlusIcon,
+  ListChecksIcon,
 } from "lucide-react";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import type { MessageResolver } from "~/i18n/messages";
@@ -36,6 +37,9 @@ interface PendingActionState {
   canAdvance: boolean;
   isResponding: boolean;
   isComplete: boolean;
+  /** Review-all submits every answer from the composer's primary button. */
+  reviewAll?: boolean | undefined;
+  questionCount?: number | undefined;
 }
 
 interface ComposerPrimaryActionsProps {
@@ -65,6 +69,8 @@ interface ComposerPrimaryActionsProps {
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
+  onToggleReviewAll?: (() => void) | undefined;
+  onGoToQuestion?: ((index: number) => void) | undefined;
   onInterrupt: () => void;
   compactBeforeSendTokens?: number | null;
   hideCompactToggle?: boolean;
@@ -78,11 +84,15 @@ const formatPendingPrimaryActionLabel = (
     isLastQuestion: boolean;
     isResponding: boolean;
     questionIndex: number;
+    reviewAll: boolean;
   },
   resolve: MessageResolver,
 ) => {
   if (input.isResponding) {
     return resolve(msg("Submitting..."));
+  }
+  if (input.reviewAll) {
+    return resolve(msg("Submit answers"));
   }
   if (input.compact) {
     return input.isLastQuestion
@@ -256,6 +266,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   onSubmitMessage,
   onResume,
   onPreviousPendingQuestion,
+  onToggleReviewAll,
+  onGoToQuestion,
   onInterrupt,
   compactBeforeSendTokens = null,
   hideCompactToggle = false,
@@ -307,9 +319,42 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   );
 
   if (pendingAction) {
+    const reviewAll = pendingAction.reviewAll === true;
+    const isLastQuestion = reviewAll || pendingAction.isLastQuestion;
+    const questionCount = pendingAction.questionCount ?? 0;
     return (
       <div className={cn("flex items-center justify-end", compact ? "gap-1.5" : "gap-2")}>
-        {pendingAction.questionIndex > 0 ? (
+        {onToggleReviewAll && questionCount > 1 ? (
+          <Button
+            size={compact ? "icon-sm" : "sm"}
+            variant="outline"
+            {...pointerFocusProps}
+            aria-pressed={reviewAll}
+            aria-label={reviewAll ? gt`Show one question at a time` : gt`Review all questions`}
+            onClick={onToggleReviewAll}
+            disabled={pendingAction.isResponding}
+          >
+            <ListChecksIcon className="size-3.5" aria-hidden="true" />
+            {compact ? null : reviewAll ? gt`Wizard` : gt`Review all`}
+          </Button>
+        ) : null}
+        {reviewAll && onGoToQuestion && questionCount > 1
+          ? Array.from({ length: questionCount }, (_, index) => (
+              <Button
+                key={index}
+                size="icon-sm"
+                variant="outline"
+                {...pointerFocusProps}
+                aria-label={gt`Go to question ${{ number: index + 1 }}`}
+                aria-current={index === pendingAction.questionIndex ? "step" : undefined}
+                onClick={() => onGoToQuestion(index)}
+                disabled={pendingAction.isResponding}
+              >
+                <span className="tabular-nums text-2xs">{index + 1}</span>
+              </Button>
+            ))
+          : null}
+        {!reviewAll && pendingAction.questionIndex > 0 ? (
           compact ? (
             <Button
               size="icon-sm"
@@ -347,17 +392,16 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             isSendDisabled ||
             pendingAction.isResponding ||
             (!voiceInputActive &&
-              (pendingAction.isLastQuestion
-                ? !pendingAction.isComplete
-                : !pendingAction.canAdvance))
+              (isLastQuestion ? !pendingAction.isComplete : !pendingAction.canAdvance))
           }
         >
           {formatPendingPrimaryActionLabel(
             {
               compact,
-              isLastQuestion: pendingAction.isLastQuestion,
+              isLastQuestion,
               isResponding: pendingAction.isResponding,
               questionIndex: pendingAction.questionIndex,
+              reviewAll,
             },
             m,
           )}

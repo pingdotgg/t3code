@@ -1,5 +1,4 @@
 import {
-  buildTraitsTriggerDisplay,
   getDescriptorStringValue,
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
@@ -24,7 +23,7 @@ import {
 } from "@t3tools/shared/model";
 import { msg, T, useMessages, type Msg } from "gt-react";
 import { memo } from "react";
-import { GaugeIcon } from "lucide-react";
+import { GaugeIcon, MoreHorizontalIcon } from "lucide-react";
 import {
   Menu,
   MenuGroup,
@@ -42,6 +41,13 @@ import { Badge } from "../ui/badge";
 import { ComposerControl, ComposerControlIcon, type ComposerControlSize } from "./ComposerControl";
 import { useComposerMenuState } from "./useComposerMenuState";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import {
+  describeTraitControl,
+  planTraitControlLayout,
+  type BooleanTraitDescriptor,
+  type SelectTraitDescriptor,
+} from "./composerFooterLayout";
+import { presentDescriptorLabel, presentOptionLabel } from "./traitsPresentation";
 
 type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
 
@@ -388,24 +394,29 @@ export const ULTRATHINK_IN_BODY_NOTE = msg(
   'Your prompt contains "ultrathink" in the text. Remove it to change this option.',
 );
 
-const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
-  const traits = useTraitsSelection(props);
-  const resolve = useMessages();
-  const {
-    descriptors,
-    selectDescriptors,
-    booleanDescriptors,
-    primarySelectDescriptor,
-    ultrathinkInBodyText,
-    hasAnyControls,
-    modelIsUnavailable,
-  } = traits;
+type TraitTraits = ReturnType<typeof useTraitsSelection>;
 
-  if (!hasAnyControls) {
-    return null;
-  }
+function isSelectTrait(descriptor: ProviderOptionDescriptor): descriptor is SelectTraitDescriptor {
+  return descriptor.type === "select";
+}
 
-  if (modelIsUnavailable) {
+function isBooleanTrait(
+  descriptor: ProviderOptionDescriptor,
+): descriptor is BooleanTraitDescriptor {
+  return descriptor.type === "boolean";
+}
+
+/** One menu body, reused by an individual trait chip and by the overflow menu. */
+function TraitMenuGroups({
+  traits,
+  descriptors,
+  resolve,
+}: {
+  traits: TraitTraits;
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  resolve: MessageResolver;
+}) {
+  if (traits.modelIsUnavailable) {
     return (
       <>
         {descriptors.map((descriptor, index) => {
@@ -416,7 +427,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
               {index > 0 ? <MenuDivider /> : null}
               <MenuGroup>
                 <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-                  {descriptor.label}
+                  {presentDescriptorLabel(descriptor)}
                 </div>
                 <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">{value}</div>
               </MenuGroup>
@@ -427,6 +438,8 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
     );
   }
 
+  const selectDescriptors = descriptors.filter(isSelectTrait);
+  const booleanDescriptors = descriptors.filter(isBooleanTrait);
   return (
     <>
       {selectDescriptors.map((descriptor, index) => (
@@ -434,9 +447,9 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           {index > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {presentDescriptorLabel(descriptor)}
             </div>
-            {ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id ? (
+            {traits.ultrathinkInBodyText && descriptor.id === traits.primarySelectDescriptor?.id ? (
               <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
                 {resolve(ULTRATHINK_IN_BODY_NOTE)}
               </div>
@@ -451,11 +464,16 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
                   value={option.id}
                   hideIndicator
                   closeOnClick
-                  disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
+                  disabled={
+                    traits.ultrathinkInBodyText &&
+                    descriptor.id === traits.primarySelectDescriptor?.id
+                  }
                 >
                   <span className="flex w-full min-w-0 flex-col">
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="min-w-0 truncate">{option.label}</span>
+                      <span className="min-w-0 truncate">
+                        {presentOptionLabel(option, descriptor)}
+                      </span>
                       {option.isDefault ? <DefaultBadge /> : null}
                     </span>
                     {option.description ? (
@@ -475,7 +493,7 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
           {index > 0 || selectDescriptors.length > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-              {descriptor.label}
+              {presentDescriptorLabel(descriptor)}
             </div>
             <MenuRadioGroup
               value={descriptor.currentValue === true ? "on" : "off"}
@@ -500,8 +518,122 @@ const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelec
       ))}
     </>
   );
+}
+
+export const TraitsMenuContent = memo(function TraitsMenuContentImpl(props: TraitsSelectionInput) {
+  const traits = useTraitsSelection(props);
+  const resolve = useMessages();
+  if (!traits.hasAnyControls) return null;
+  return <TraitMenuGroups traits={traits} descriptors={traits.descriptors} resolve={resolve} />;
 });
 
+const MORE_TRAITS_LABEL = msg("More model options");
+
+const TraitControlMenu = memo(function TraitControlMenuImpl({
+  descriptor,
+  traits,
+  size,
+  hidden,
+  disabled,
+  compressed,
+  resolve,
+  triggerClassName,
+}: {
+  descriptor: SelectTraitDescriptor;
+  traits: TraitTraits;
+  size: ComposerControlSize;
+  hidden: boolean;
+  disabled: boolean;
+  compressed: boolean;
+  resolve: MessageResolver;
+  triggerClassName?: string | undefined;
+}) {
+  const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
+  const presentation = describeTraitControl(descriptor, traits.currentLabel(descriptor));
+  return (
+    <Menu open={isMenuOpen} onOpenChange={(open) => setIsMenuOpen(open && !disabled)}>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <ComposerControl
+                disabled={disabled}
+                aria-label={presentation.ariaLabel}
+                size={size}
+                className={cn(
+                  compressed
+                    ? "min-w-0 max-w-28 shrink justify-start overflow-hidden whitespace-nowrap sm:max-w-36"
+                    : "shrink-0 whitespace-nowrap",
+                  triggerClassName,
+                )}
+              />
+            }
+          />
+        }
+        label={presentation.ariaLabel}
+      >
+        <ComposerControlIcon icon={GaugeIcon} size={size} />
+        <span data-composer-control-label className="min-w-0 truncate">
+          {presentation.valueLabel}
+        </span>
+      </SharedTooltipTrigger>
+      <MenuPopup align="start">
+        <TraitMenuGroups traits={traits} descriptors={[descriptor]} resolve={resolve} />
+      </MenuPopup>
+    </Menu>
+  );
+});
+
+const TraitsOverflowMenu = memo(function TraitsOverflowMenuImpl({
+  descriptors,
+  traits,
+  size,
+  hidden,
+  disabled,
+  resolve,
+  triggerClassName,
+}: {
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>;
+  traits: TraitTraits;
+  size: ComposerControlSize;
+  hidden: boolean;
+  disabled: boolean;
+  resolve: MessageResolver;
+  triggerClassName?: string | undefined;
+}) {
+  const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
+  const label = resolve(MORE_TRAITS_LABEL);
+  return (
+    <Menu open={isMenuOpen} onOpenChange={(open) => setIsMenuOpen(open && !disabled)}>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <ComposerControl
+                disabled={disabled}
+                aria-label={label}
+                size={size}
+                className={cn("shrink-0 whitespace-nowrap", triggerClassName)}
+              />
+            }
+          />
+        }
+        label={label}
+      >
+        <ComposerControlIcon icon={MoreHorizontalIcon} size={size} />
+      </SharedTooltipTrigger>
+      <MenuPopup align="start">
+        <TraitMenuGroups traits={traits} descriptors={descriptors} resolve={resolve} />
+      </MenuPopup>
+    </Menu>
+  );
+});
+
+/**
+ * One control per select descriptor (reasoning, agent/mode, …), with a single overflow
+ * menu for the rest and for boolean traits. No label is joined into a compound chip:
+ * each chip owns one raw option value and writes only that descriptor's value.
+ */
 export const TraitsPicker = memo(function TraitsPicker({
   size = "sm",
   hidden = false,
@@ -512,73 +644,38 @@ export const TraitsPicker = memo(function TraitsPicker({
   hidden?: boolean;
   disabled?: boolean;
 }) {
-  const [isMenuOpen, setIsMenuOpen] = useComposerMenuState(hidden || disabled);
   const traits = useTraitsSelection(props);
   const resolve = useMessages();
   if (!traits.hasAnyControls) {
     return null;
   }
-  const { label: triggerLabel } = buildTraitsTriggerDisplay(
-    {
-      descriptors: traits.descriptors,
-      primarySelectDescriptorId: traits.primarySelectDescriptor?.id ?? null,
-      ultrathinkPromptControlled: traits.ultrathinkPromptControlled,
-      modelSelection:
-        props.instanceId && props.model
-          ? { instanceId: props.instanceId, model: props.model, options: props.modelOptions ?? [] }
-          : null,
-      reportedModelSelection: props.reportedModelSelection,
-    },
-    resolve,
-  );
-  const isCodexStyle = props.provider === "codex";
-
+  const layout = planTraitControlLayout(traits.selectDescriptors, traits.booleanDescriptors);
   return (
-    <Menu
-      open={isMenuOpen}
-      onOpenChange={(open) => {
-        setIsMenuOpen(open && !disabled);
-      }}
-    >
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <ComposerControl
-                disabled={disabled}
-                aria-label={triggerLabel}
-                size={size}
-                className={cn(
-                  isCodexStyle
-                    ? "min-w-0 max-w-40 shrink justify-start overflow-hidden whitespace-nowrap sm:max-w-48"
-                    : "shrink-0 whitespace-nowrap",
-                  props.triggerClassName,
-                )}
-              />
-            }
-          />
-        }
-        label={triggerLabel}
-      >
-        {isCodexStyle ? (
-          <span
-            className={cn("flex min-w-0 w-full items-center", size === "xs" ? "gap-1" : "gap-1.5")}
-          >
-            <ComposerControlIcon icon={GaugeIcon} size={size} />
-            <span data-composer-control-label className="min-w-0 truncate">
-              {triggerLabel}
-            </span>
-          </span>
-        ) : (
-          <>
-            <ComposerControlIcon icon={GaugeIcon} size={size} />
-            <span data-composer-control-label>{triggerLabel}</span>
-          </>
-        )}
-      </SharedTooltipTrigger>
-      <MenuPopup align="start">
-        <TraitsMenuContent {...props} />
-      </MenuPopup>
-    </Menu>
+    <>
+      {layout.primary.map((descriptor) => (
+        <TraitControlMenu
+          key={descriptor.id}
+          descriptor={descriptor}
+          traits={traits}
+          size={size}
+          hidden={hidden}
+          disabled={disabled}
+          compressed={props.provider === "codex"}
+          resolve={resolve}
+          triggerClassName={props.triggerClassName}
+        />
+      ))}
+      {layout.showOverflow ? (
+        <TraitsOverflowMenu
+          descriptors={[...layout.overflowSelects, ...layout.overflowToggles]}
+          traits={traits}
+          size={size}
+          hidden={hidden}
+          disabled={disabled}
+          resolve={resolve}
+          triggerClassName={props.triggerClassName}
+        />
+      ) : null}
+    </>
   );
 });

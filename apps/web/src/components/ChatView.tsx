@@ -430,6 +430,8 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { AgentPresenceStrip } from "./chat/presence/AgentPresenceStrip";
+import { derivePresenceState } from "./chat/presence/presenceState";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -3541,6 +3543,22 @@ export default function ChatView(props: ChatViewProps) {
             />
           </div>
         )}
+        <AgentPresenceStrip
+          state={derivePresenceState({
+            status:
+              pendingApprovals.length > 0 || pendingUserInputs.length > 0
+                ? "waiting"
+                : isWorking
+                  ? "working"
+                  : "idle",
+            editedFileCount: 0,
+            worktreeLabel: activeThread?.worktreePath ?? null,
+            turnNumber: null,
+            approvalCount: pendingApprovals.length,
+            userInputCount: pendingUserInputs.length,
+            interruptible: isWorking,
+          })}
+        />
         <ThreadNow key={routeThreadKey} attention={attentionNow} work={workNow} goal={goalNow} />
         {threadStatusLine}
         {pendingGuestMessageCount > 0 && isServerThread && activeThread ? (

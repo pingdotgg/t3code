@@ -92,6 +92,8 @@ import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./Dif
 import { DiffStatLabel } from "./chat/DiffStatLabel";
 import { AnnotatableCodeView, type AnnotatableCodeViewHandle } from "./diffs/AnnotatableCodeView";
 import { DiffFileTree } from "./diffs/DiffFileTree";
+import { RiskOverview } from "./diffs/risk/RiskOverview";
+import { assessFiles } from "./diffs/risk/riskSignals";
 import { FileExplorerPane } from "./files/FileExplorerPane";
 import { diffFileTreeEntries } from "./diffs/diffFileTree.logic";
 import { getDiffHeaderClickAction } from "./diffs/diffHeaderClick";
@@ -850,6 +852,12 @@ export default function DiffPanel({
   const allDiffFilesCollapsed = areAllDiffFilesCollapsed(shownFileKeys, collapsedDiffFileKeys);
   const diffLineStat = sourceLineStat ?? getDiffLineStat(renderableFiles);
   const fileTreeEntries = diffFileTreeEntries(renderableFiles.filter(isFileShown));
+  const [dismissedRiskSignals, setDismissedRiskSignals] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const riskAssessments = assessFiles(renderableFiles.filter(isFileShown), {
+    dismissed: dismissedRiskSignals,
+  });
   const codeViewReveal = useCodeViewFileReveal();
   // Lazy files that sat above the saved position load again only when asked for.
   const codeViewScroll = useCodeViewScrollRestore(
@@ -1892,6 +1900,13 @@ export default function DiffPanel({
                     defaultWidthFraction={0.4}
                     resizeLabel={gt`Resize Changes files`}
                   >
+                    <RiskOverview
+                      assessments={riskAssessments}
+                      onSelectFile={revealDiffFile}
+                      onDismissSignal={(key) =>
+                        setDismissedRiskSignals((previous) => new Set(previous).add(key))
+                      }
+                    />
                     <DiffFileTree
                       ariaLabel={gt`${{ section: reviewSectionTitle }} files`}
                       entries={fileTreeEntries}

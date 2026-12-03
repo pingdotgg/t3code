@@ -195,6 +195,66 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
   await expect.element(screen.getByRole("button", { name: "Send message" })).toBeVisible();
 });
 
+it("submits every answer in review-all mode without stepping through the wizard", async () => {
+  const props = setup();
+  const submit = vi.fn();
+  const onToggleReviewAll = vi.fn();
+  const onGoToQuestion = vi.fn();
+  await using screen = await render(
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <ComposerPrimaryActions
+        {...props}
+        pendingAction={{
+          questionIndex: 0,
+          isLastQuestion: false,
+          canAdvance: true,
+          isResponding: false,
+          isComplete: true,
+          reviewAll: true,
+          questionCount: 3,
+        }}
+        onToggleReviewAll={onToggleReviewAll}
+        onGoToQuestion={onGoToQuestion}
+      />
+    </form>,
+  );
+
+  const submitAnswers = screen.getByRole("button", { name: "Submit answers" });
+  await expect.element(submitAnswers).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Previous question" }).query()).toBeNull();
+  await submitAnswers.click();
+  expect(submit).toHaveBeenCalledTimes(1);
+
+  await screen.getByRole("button", { name: "Go to question 3" }).click();
+  expect(onGoToQuestion).toHaveBeenCalledWith(2);
+  await screen.getByRole("button", { name: "Show one question at a time" }).click();
+  expect(onToggleReviewAll).toHaveBeenCalledTimes(1);
+});
+
+it("holds review-all Submit until every question has an answer", async () => {
+  const props = setup();
+  await using screen = await render(
+    <ComposerPrimaryActions
+      {...props}
+      pendingAction={{
+        questionIndex: 0,
+        isLastQuestion: false,
+        canAdvance: true,
+        isResponding: false,
+        isComplete: false,
+        reviewAll: true,
+        questionCount: 2,
+      }}
+    />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Submit answers" })).toBeDisabled();
+});
+
 it("previews Steer only for the modifier that sends the alternate action on macOS", async () => {
   using _platform = (() => {
     const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");

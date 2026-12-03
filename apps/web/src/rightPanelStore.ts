@@ -17,6 +17,7 @@ import {
   linkedThreadSurface,
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
+import type { SplitCollapsedSide } from "./components/rightPanel/split/rightPanelSplit.logic";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
@@ -167,6 +168,17 @@ const isPullRequestsPanelKey = (threadKey: string) =>
   threadKey.endsWith(":issues-panel") ||
   threadKey.endsWith(":workflows-panel");
 
+export type RightPanelSplitPane = "primary" | "secondary";
+
+/**
+ * Selection for the second pane of an in-window split. The primary pane keeps
+ * using `activeSurfaceId`, so a state without `split` behaves exactly as before.
+ */
+export interface RightPanelSplitState {
+  readonly secondaryActiveSurfaceId: string | null;
+  readonly collapsed: SplitCollapsedSide;
+}
+
 export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
@@ -174,6 +186,7 @@ export interface ThreadRightPanelState {
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
+  split?: RightPanelSplitState;
 }
 
 export interface ThreadPanelVisibility {
@@ -265,6 +278,14 @@ interface RightPanelStoreState {
   activateTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
   closeTerminal: (ref: ScopedThreadRef, surfaceId: string, terminalId: string) => void;
   activateSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
+  /** Enables or removes the in-window split; the primary pane keeps `activeSurfaceId`. */
+  setRightPanelSplitEnabled: (ref: ScopedThreadRef, enabled: boolean) => void;
+  setRightPanelSplitCollapsed: (ref: ScopedThreadRef, collapsed: SplitCollapsedSide) => void;
+  activateSurfaceInPane: (
+    ref: ScopedThreadRef,
+    pane: RightPanelSplitPane,
+    surfaceId: string,
+  ) => void;
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
@@ -460,13 +481,30 @@ const upsertSurface = (
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
 
+/** Keeps the two pane selections distinct and drops a split with no surfaces left. */
+const normalizeSplit = (state: ThreadRightPanelState): ThreadRightPanelState => {
+  const { split } = state;
+  if (split === undefined) return state;
+  if (state.surfaces.length === 0) {
+    const { split: _split, ...rest } = state;
+    return rest;
+  }
+  const saved = split.secondaryActiveSurfaceId;
+  if (saved !== null && state.surfaces.some((surface) => surface.id === saved)) return state;
+  const fallback =
+    state.surfaces.find((surface) => surface.id !== state.activeSurfaceId)?.id ??
+    state.activeSurfaceId ??
+    null;
+  return { ...state, split: { ...split, secondaryActiveSurfaceId: fallback } };
+};
+
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
   threadKey: string,
   updater: (current: ThreadRightPanelState) => ThreadRightPanelState,
 ): Record<string, ThreadRightPanelState> => {
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-  const next = updater(current);
+  const next = normalizeSplit(updater(current));
   if (
     !next.isOpen &&
     next.activeSurfaceId === null &&
@@ -623,6 +661,24 @@ function normalizeRevealLine(line: number | undefined): number | null {
   return Math.max(1, Math.trunc(line));
 }
 
+const decodeSplitState = (
+  value: unknown,
+  surfaces: readonly RightPanelSurface[],
+  activeSurfaceId: string | null,
+): RightPanelSplitState | undefined => {
+  if (!value || typeof value !== "object") return undefined;
+  const saved = (value as { secondaryActiveSurfaceId?: unknown }).secondaryActiveSurfaceId;
+  const collapsed = (value as { collapsed?: unknown }).collapsed;
+  const secondaryActiveSurfaceId =
+    typeof saved === "string" && surfaces.some((surface) => surface.id === saved)
+      ? saved
+      : (surfaces.find((surface) => surface.id !== activeSurfaceId)?.id ?? activeSurfaceId ?? null);
+  return {
+    secondaryActiveSurfaceId,
+    collapsed: collapsed === "left" || collapsed === "right" ? collapsed : null,
+  };
+};
+
 export function migratePersistedRightPanelState(persistedState: unknown): {
   byThreadKey: Record<string, ThreadRightPanelState>;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
@@ -766,12 +822,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
                 (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+              const split = decodeSplitState(validThreadState?.split, surfaces, activeSurfaceId);
               return [
                 threadKey,
                 {
                   isOpen,
                   surfaces,
                   activeSurfaceId,
+                  ...(split !== undefined ? { split } : {}),
                   ...(typeof validThreadState?.proactiveDiffTurnId === "string"
                     ? { proactiveDiffTurnId: RunId.make(validThreadState.proactiveDiffTurnId) }
                     : {}),
@@ -1225,6 +1283,43 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       activateSurface: (ref, surfaceId) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
+        ),
+      setRightPanelSplitEnabled: (ref, enabled) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            if (enabled) {
+              if (current.split !== undefined || current.surfaces.length === 0) return current;
+              const secondaryActiveSurfaceId =
+                current.surfaces.find((surface) => surface.id !== current.activeSurfaceId)?.id ??
+                current.activeSurfaceId ??
+                null;
+              return { ...current, split: { secondaryActiveSurfaceId, collapsed: null } };
+            }
+            if (current.split === undefined) return current;
+            const { split: _split, ...rest } = current;
+            return rest;
+          }),
+        ),
+      setRightPanelSplitCollapsed: (ref, collapsed) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(ref), (current) => {
+            if (current.split === undefined || current.split.collapsed === collapsed) return current;
+            return { ...current, split: { ...current.split, collapsed } };
+          }),
+        ),
+      activateSurfaceInPane: (ref, pane, surfaceId) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            if (pane === "primary") return activated(current, surfaceId);
+            const split = current.split;
+            if (
+              split === undefined ||
+              split.secondaryActiveSurfaceId === surfaceId ||
+              !current.surfaces.some((surface) => surface.id === surfaceId)
+            )
+              return current;
+            return { ...current, split: { ...split, secondaryActiveSurfaceId: surfaceId } };
+          }),
         ),
       revealSurface: (ref, surfaceId) =>
         set((state) =>

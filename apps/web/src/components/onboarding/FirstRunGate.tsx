@@ -1,4 +1,5 @@
 import { RefreshIcon } from "~/components/ui/refresh-icon";
+import { MentalModelTour } from "./MentalModelTour";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -178,7 +179,12 @@ export function FirstRunGate({
   if (decision !== "app") {
     return stalled ? <FirstRunRecovery reason="connection" /> : null;
   }
-  return children;
+  return (
+    <>
+      <MentalModelTour isFirstThread={threadCount <= 1} />
+      {children}
+    </>
+  );
 }
 
 function FirstRunRecovery({
