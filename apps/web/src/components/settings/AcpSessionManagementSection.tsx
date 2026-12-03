@@ -146,9 +146,7 @@ function InstanceSessionManagement(
   const [providers, setProviders] = useState<ReadonlyArray<AcpRegistryConfigurableProvider>>([]);
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
-  const [providerDrafts, setProviderDrafts] = useState<
-    Readonly<Record<string, ProviderDraft>>
-  >({});
+  const [providerDrafts, setProviderDrafts] = useState<Readonly<Record<string, ProviderDraft>>>({});
   const [previousProjectId, setPreviousProjectId] = useState(projectId);
   if (previousProjectId !== projectId) {
     setPreviousProjectId(projectId);
