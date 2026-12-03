@@ -78,6 +78,7 @@ describe("workspaceMcpAppsHttp", () => {
       fetchedAt: 123,
       connected: true,
       host: "executor.example.test",
+      workspaceKey: "w1",
       discoveredSlugs: ["fastigheter", "mallar"],
       apps,
       sidebarItemsBySlug,
@@ -92,6 +93,7 @@ describe("workspaceMcpAppsHttp", () => {
         hasSidebarItems: true,
         uri: "ui://executor/fastigheter/index.html",
         mimeType: MCP_APP_MIME_TYPE,
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1",
       },
       {
         slug: "mallar",
@@ -100,6 +102,7 @@ describe("workspaceMcpAppsHttp", () => {
         icon: "app-window",
         uri: "ui://executor/mallar/index.html",
         mimeType: MCP_APP_MIME_TYPE,
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1",
       },
     ]);
   });
@@ -156,10 +159,10 @@ const settingsUnderPolicy = (document: ManagedPolicyDocument) =>
     Effect.map((policy) => policy.settings.applyLocks(DEFAULT_SERVER_SETTINGS)),
   );
 
-const requestPages = (
+const workspaceRoutes = (
   workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
   env: Record<string, string>,
-  calls: Array<McpCall>,
+  executor: HttpClient.HttpClient,
 ) =>
   Effect.gen(function* () {
     const routes = WorkspaceMcpAppsHttp.layer.pipe(
@@ -169,7 +172,7 @@ const requestPages = (
           authenticateHttpRequest: () => Effect.succeed({} as never),
         }),
       ),
-      Layer.provide(Layer.succeed(HttpClient.HttpClient, fakeExecutor(calls))),
+      Layer.provide(Layer.succeed(HttpClient.HttpClient, executor)),
       Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );
@@ -177,13 +180,102 @@ const requestPages = (
       Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
       (web) => Effect.promise(() => web.dispose()),
     );
-    const response = yield* Effect.promise(() =>
-      handler(new Request("http://localhost/api/workspace-mcp-apps/pages")),
-    );
-    return (yield* Effect.promise(() =>
-      response.json(),
-    )) as WorkspaceMcpAppsHttp.WorkspaceMcpAppsPayload;
+    return (path: string) => Effect.promise(() => handler(new Request(`http://localhost${path}`)));
+  });
+
+const readPages = (response: Response) =>
+  Effect.promise(() => response.json() as Promise<WorkspaceMcpAppsHttp.WorkspaceMcpAppsPayload>);
+
+const requestPages = (
+  workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
+  env: Record<string, string>,
+  calls: Array<McpCall>,
+) =>
+  Effect.gen(function* () {
+    const request = yield* workspaceRoutes(workspaceMcp, env, fakeExecutor(calls));
+    return yield* readPages(yield* request("/api/workspace-mcp-apps/pages"));
   }).pipe(Effect.scoped);
+
+/** An Executor whose app list and UI can change, and which pushes list-changed notifications. */
+const liveExecutor = () => {
+  const methods: Array<string> = [];
+  const apps = new Map<string, { html: string; version?: string }>([
+    ["plana-mallar", { html: "<!doctype html><p>v1</p>", version: "dpl_1" }],
+  ]);
+  let push: ((line: string) => void) | null = null;
+  let closeStream = () => undefined as void;
+  const { promise: streamOpened, resolve: openedStream } = Promise.withResolvers<void>();
+  const client = HttpClient.make((request) => {
+    if (request.method === "GET") {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          push = (line) => controller.enqueue(new TextEncoder().encode(`${line}\n\n`));
+          closeStream = () => controller.close();
+        },
+      });
+      openedStream();
+      return Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          new Response(stream, { headers: { "content-type": "text/event-stream" } }),
+        ),
+      );
+    }
+    const body =
+      request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "{}";
+    const rpc = JSON.parse(body) as { method: string; params: { uri?: string } };
+    methods.push(rpc.method);
+    const uiUri = (slug: string) => `ui://executor/${slug}/index.html`;
+    const meta = (version?: string) => (version === undefined ? {} : { _meta: { version } });
+    const result =
+      rpc.method === "resources/list"
+        ? {
+            resources: [...apps].map(([slug, app]) => ({
+              uri: uiUri(slug),
+              name: slug,
+              mimeType: MCP_APP_MIME_TYPE,
+              ...meta(app.version),
+            })),
+          }
+        : rpc.method === "resources/read"
+          ? {
+              contents: [...apps]
+                .filter(([slug]) => uiUri(slug) === rpc.params.uri)
+                .map(([slug, app]) => ({
+                  uri: uiUri(slug),
+                  mimeType: MCP_APP_MIME_TYPE,
+                  text: app.html,
+                  ...meta(app.version),
+                })),
+            }
+          : {};
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(
+        request,
+        Response.json({ jsonrpc: "2.0", id: 1, result }, { headers: { "mcp-session-id": "s1" } }),
+      ),
+    );
+  });
+  return {
+    client,
+    apps,
+    listCalls: () => methods.filter((method) => method === "resources/list").length,
+    streamOpened,
+    notifyListChanged: () =>
+      push?.(`data: {"jsonrpc":"2.0","method":"notifications/resources/list_changed"}`),
+    close: () => closeStream(),
+  };
+};
+
+const readUntil = (reader: ReadableStreamDefaultReader<Uint8Array>, needle: string) =>
+  Effect.promise(async () => {
+    let seen = "";
+    while (!seen.includes(needle)) {
+      const { value, done } = await reader.read();
+      if (done) throw new Error(`stream ended before ${needle}`);
+      seen += new TextDecoder().decode(value);
+    }
+  });
 
 effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (it) => {
   it.effect("discovers apps at the URL a policy locks, with the environment token", () =>
@@ -259,5 +351,96 @@ effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (i
         reference: "op://Plana/executor/token",
       });
     }),
+  );
+});
+
+effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching", (it) => {
+  const workspaceMcp = { url: "http://executor.test:4799", token: "" };
+
+  it.effect("refreshes discovery on a list-changed notification and never serves it stale", () =>
+    Effect.gen(function* () {
+      const executor = liveExecutor();
+      const request = yield* workspaceRoutes(workspaceMcp, {}, executor.client);
+      const pages = () => request("/api/workspace-mcp-apps/pages").pipe(Effect.flatMap(readPages));
+
+      yield* pages();
+      yield* pages();
+      assert.equal(executor.listCalls(), 2, "without a notification stream every request lists");
+
+      const events = yield* request("/api/workspace-mcp-apps/events");
+      const reader = events.body!.getReader();
+      yield* Effect.promise(() => executor.streamOpened);
+      executor.notifyListChanged();
+      yield* readUntil(reader, "resources_changed");
+      yield* pages();
+      yield* pages();
+      assert.equal(executor.listCalls(), 3, "while notifications flow, discovery is reused");
+
+      executor.apps.set("plana-lagstiftning", { html: "<p>new</p>", version: "dpl_9" });
+      executor.notifyListChanged();
+      yield* readUntil(reader, "resources_changed");
+      const refreshed = yield* pages();
+      assert.equal(executor.listCalls(), 4);
+      assert.deepEqual(
+        refreshed.pages.map((page) => page.slug),
+        ["plana-lagstiftning", "plana-mallar"],
+      );
+
+      executor.close();
+      yield* Effect.promise(() => reader.cancel());
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("serves a versioned UI as immutable HTML and a changed UI at a new URL", () =>
+    Effect.gen(function* () {
+      const executor = liveExecutor();
+      const request = yield* workspaceRoutes(workspaceMcp, {}, executor.client);
+      const uiUrlOf = (slug: string) =>
+        request("/api/workspace-mcp-apps/pages").pipe(
+          Effect.flatMap(readPages),
+          Effect.map((payload) => payload.pages.find((page) => page.slug === slug)!.uiUrl),
+        );
+      const fetchUi = (url: string) =>
+        request(url).pipe(
+          Effect.flatMap((response) =>
+            Effect.promise(async () => ({
+              status: response.status,
+              contentType: response.headers.get("content-type"),
+              cacheControl: response.headers.get("cache-control"),
+              sandbox: response.headers.get("content-security-policy"),
+              body: await response.text(),
+            })),
+          ),
+        );
+
+      const v1Url = yield* uiUrlOf("plana-mallar");
+      assert.include(v1Url, "v=dpl_1");
+      const v1 = yield* fetchUi(v1Url);
+      assert.equal(v1.status, 200);
+      assert.equal(v1.contentType, "text/html; charset=utf-8");
+      assert.equal(v1.cacheControl, "private, max-age=31536000, immutable");
+      assert.equal(v1.sandbox, "sandbox allow-scripts allow-forms allow-downloads");
+      assert.include(v1.body, "<p>v1</p>");
+      assert.equal(yield* uiUrlOf("plana-mallar"), v1Url, "an unchanged version keeps its URL");
+
+      executor.apps.set("plana-mallar", { html: "<!doctype html><p>v2</p>", version: "dpl_2" });
+      const v2Url = yield* uiUrlOf("plana-mallar");
+      assert.notEqual(v2Url, v1Url);
+      const v2 = yield* fetchUi(v2Url);
+      assert.equal(v2.cacheControl, "private, max-age=31536000, immutable");
+      assert.include(v2.body, "<p>v2</p>");
+      const staleUrl = yield* fetchUi(v1Url);
+      assert.equal(staleUrl.cacheControl, "no-store", "an old URL never caches the new UI");
+
+      const otherWorkspace = yield* fetchUi(v2Url.replace(/w=[^&]+/, "w=elsewhere"));
+      assert.equal(otherWorkspace.cacheControl, "no-store");
+
+      executor.apps.set("plana-mallar", { html: "<!doctype html><p>unversioned</p>" });
+      const unversionedUrl = yield* uiUrlOf("plana-mallar");
+      assert.notInclude(unversionedUrl, "v=");
+      assert.equal((yield* fetchUi(unversionedUrl)).cacheControl, "no-store");
+
+      assert.equal((yield* fetchUi("/api/workspace-mcp-apps/ui?slug=elsewhere&w=x")).status, 404);
+    }).pipe(Effect.scoped),
   );
 });

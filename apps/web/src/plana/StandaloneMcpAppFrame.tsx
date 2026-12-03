@@ -207,16 +207,15 @@ function StandaloneMcpAppFrameInstance({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the MCP App HTML document from the backend for this keyed frame instance
   useEffect(() => {
     let cancelled = false;
-    void fetch(`/api/workspace-mcp-apps/ui?slug=${encodeURIComponent(page.slug)}`, {
-      cache: "no-store",
-    })
+    void fetch(page.uiUrl)
       .then(async (res) => {
-        const data = (await res.json()) as { html?: string; error?: string };
-        if (!res.ok || typeof data.html !== "string") {
+        if (!res.ok) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
           throw new Error(data.error ?? `HTTP ${res.status}`);
         }
+        const text = await res.text();
         if (!cancelled) {
-          setHtml(data.html);
+          setHtml(text);
           setLoading(false);
         }
       })
@@ -230,7 +229,7 @@ function StandaloneMcpAppFrameInstance({
     return () => {
       cancelled = true;
     };
-  }, [page.slug]);
+  }, [page.uiUrl]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the SEP-1865 postMessage bridge to the mounted iframe window
   useEffect(() => {
@@ -387,7 +386,7 @@ export function StandaloneMcpAppFrame({
   const [reloadNonce, setReloadNonce] = useState(0);
   return (
     <StandaloneMcpAppFrameInstance
-      key={`${page.slug}:${reloadNonce}`}
+      key={`${page.uiUrl}:${reloadNonce}`}
       page={page}
       activeItem={activeItem}
       onReload={() => setReloadNonce((n) => n + 1)}

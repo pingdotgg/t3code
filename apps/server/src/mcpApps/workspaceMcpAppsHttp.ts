@@ -3,6 +3,9 @@
  * Configured by the `workspaceMcp` server setting; `T3CODE_WORKSPACE_MCP_TOKEN` supplies the
  * token when the setting has none, as a sandbox bootstrap injects it.
  */
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest for a URL cache key.
+import * as NodeCrypto from "node:crypto";
+
 import type { ServerSettings } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import {
@@ -43,10 +46,13 @@ import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
+const IMMUTABLE = "private, max-age=31536000, immutable";
+// Matches the iframe's sandbox, so the document gets an opaque origin even when opened directly.
+const UI_DOCUMENT_SANDBOX = "sandbox allow-scripts allow-forms allow-downloads";
+const UI_PATH = "/api/workspace-mcp-apps/ui";
 const TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const ROOT_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/index\.html$/i;
 const ITEM_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/items\/(.+)$/i;
-const DISCOVERY_TTL_MS = 5_000;
 const utf8Encoder = new TextEncoder();
 
 export interface WorkspaceMcpAppPage {
@@ -58,6 +64,10 @@ export interface WorkspaceMcpAppPage {
   readonly hasSidebarItems?: boolean;
   readonly uri: string;
   readonly mimeType: "text/html;profile=mcp-app";
+  /** The resource's `_meta.version`; absent when the server does not version its UI. */
+  readonly version?: string;
+  /** Where the UI document is served. Keyed by workspace and version, so a new UI gets a new URL. */
+  readonly uiUrl: string;
 }
 
 export interface WorkspaceMcpAppSidebarItem {
@@ -88,6 +98,7 @@ interface McpResourceRecord {
   readonly name?: unknown;
   readonly description?: unknown;
   readonly mimeType?: unknown;
+  readonly _meta?: unknown;
 }
 
 interface DiscoveredApp {
@@ -95,12 +106,14 @@ interface DiscoveredApp {
   readonly name: string;
   readonly description?: string;
   readonly uri: string;
+  readonly version?: string;
 }
 
 interface DiscoveryCache {
   readonly fetchedAt: number;
   readonly connected: boolean;
   readonly host: string;
+  readonly workspaceKey: string;
   readonly discoveredSlugs: ReadonlyArray<string>;
   readonly apps: ReadonlyArray<DiscoveredApp>;
   readonly sidebarItemsBySlug: Readonly<Record<string, ReadonlyArray<WorkspaceMcpAppSidebarItem>>>;
@@ -146,6 +159,22 @@ function splitSubtitleAndBadge(description?: string): { subtitle?: string; badge
   return { subtitle: description };
 }
 
+function readResourceVersion(meta: unknown): string | undefined {
+  if (!Predicate.isObject(meta) || typeof meta.version !== "string") return undefined;
+  return meta.version.trim() || undefined;
+}
+
+/** Identifies the configured endpoint inside UI URLs, so a new workspace never hits an old cache. */
+function workspaceMcpKey(mcpUrl: string): string {
+  return NodeCrypto.createHash("sha256").update(mcpUrl).digest("hex").slice(0, 16);
+}
+
+function workspaceMcpUiUrl(slug: string, workspaceKey: string, version?: string): string {
+  const params = new URLSearchParams({ slug, w: workspaceKey });
+  if (version !== undefined) params.set("v", version);
+  return `${UI_PATH}?${params.toString()}`;
+}
+
 export function parseWorkspaceMcpResources(resources: ReadonlyArray<unknown>): {
   readonly apps: ReadonlyArray<DiscoveredApp>;
   readonly sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
@@ -165,6 +194,7 @@ export function parseWorkspaceMcpResources(resources: ReadonlyArray<unknown>): {
     const rootMatch = ROOT_URI_RE.exec(resource.uri);
     if (rootMatch?.[1]) {
       const slug = decodeURIComponent(rootMatch[1]);
+      const version = readResourceVersion(resource._meta);
       appsBySlug.set(slug, {
         slug,
         name:
@@ -173,6 +203,7 @@ export function parseWorkspaceMcpResources(resources: ReadonlyArray<unknown>): {
             : slug,
         ...(typeof resource.description === "string" ? { description: resource.description } : {}),
         uri: resource.uri,
+        ...(version === undefined ? {} : { version }),
       });
       continue;
     }
@@ -274,6 +305,8 @@ export function buildWorkspaceAppsPayload(cache: DiscoveryCache): WorkspaceMcpAp
       ...(hasSidebarItems ? { badge: String(items.length), hasSidebarItems: true } : {}),
       uri: app.uri,
       mimeType: MCP_APP_MIME_TYPE,
+      ...(app.version === undefined ? {} : { version: app.version }),
+      uiUrl: workspaceMcpUiUrl(app.slug, cache.workspaceKey, app.version),
     };
   });
 
@@ -356,7 +389,15 @@ const routes = HttpRouter.use((router) =>
     );
 
     let cachedSession: { mcpUrl: string; token: string; sessionId: string | null } | null = null;
+    // Discovery stays cached only while the upstream notification stream is open, since only that
+    // stream says when the list changes. The generation drops a fetch that raced an invalidation.
     let discoveryCache: DiscoveryCache | null = null;
+    let discoveryGeneration = 0;
+    let upstreamListening = false;
+    const invalidateDiscovery = () => {
+      discoveryCache = null;
+      discoveryGeneration += 1;
+    };
     let rpcSeq = 1;
     const activeSubscribers = yield* Ref.make(0);
     let upstreamFiber: Fiber.Fiber<void, never> | null = null;
@@ -483,10 +524,10 @@ const routes = HttpRouter.use((router) =>
       cfg: McpEndpointConfig,
       forceRefresh: boolean,
     ) {
+      if (!forceRefresh && upstreamListening && discoveryCache !== null) return discoveryCache;
       const now = yield* Clock.currentTimeMillis;
-      if (!forceRefresh && discoveryCache && now - discoveryCache.fetchedAt < DISCOVERY_TTL_MS) {
-        return discoveryCache;
-      }
+      const generation = discoveryGeneration;
+      const workspaceKey = workspaceMcpKey(cfg.mcpUrl);
       const result = yield* mcpRequest(cfg, "resources/list", {}).pipe(
         Effect.map((res): DiscoveryCache => {
           const resources = Array.isArray(res.resources) ? res.resources : [];
@@ -496,6 +537,7 @@ const routes = HttpRouter.use((router) =>
             fetchedAt: now,
             connected: true,
             host: cfg.hostLabel,
+            workspaceKey,
             discoveredSlugs,
             apps,
             sidebarItemsBySlug,
@@ -506,6 +548,7 @@ const routes = HttpRouter.use((router) =>
             fetchedAt: now,
             connected: false,
             host: cfg.hostLabel,
+            workspaceKey,
             discoveredSlugs: [],
             apps: [],
             sidebarItemsBySlug: {},
@@ -513,7 +556,7 @@ const routes = HttpRouter.use((router) =>
           }),
         ),
       );
-      discoveryCache = result;
+      if (generation === discoveryGeneration) discoveryCache = result;
       return result;
     });
 
@@ -580,7 +623,7 @@ const routes = HttpRouter.use((router) =>
       }
 
       if (!name.endsWith(".list") && !name.endsWith(".search")) {
-        discoveryCache = null;
+        invalidateDiscovery();
       }
 
       const serializedValue = yield* encodeUnknownJson(entry.value).pipe(
@@ -613,6 +656,7 @@ const routes = HttpRouter.use((router) =>
             return false;
           }
           let buffer = "";
+          upstreamListening = true;
           yield* res.stream.pipe(
             Stream.decodeText(),
             Stream.runForEach((chunk) =>
@@ -624,7 +668,7 @@ const routes = HttpRouter.use((router) =>
                   const line = rawLine.trim();
                   if (!line.startsWith("data:")) continue;
                   if (line.slice(5).trim().includes("notifications/resources/list_changed")) {
-                    discoveryCache = null;
+                    invalidateDiscovery();
                     const ts = yield* Clock.currentTimeMillis;
                     const event: WorkspaceMcpEvent = { type: "resources_changed", ts };
                     yield* PubSub.publish(eventsPubSub, event);
@@ -639,6 +683,12 @@ const routes = HttpRouter.use((router) =>
             cachedSession = null;
             return false;
           }),
+          Effect.ensuring(
+            Effect.sync(() => {
+              upstreamListening = false;
+              invalidateDiscovery();
+            }),
+          ),
         );
         if (!ok && (yield* Ref.get(activeSubscribers)) > 0) {
           yield* Effect.sleep(Duration.seconds(2));
@@ -664,7 +714,7 @@ const routes = HttpRouter.use((router) =>
           if (Equal.equals(next, lastWorkspaceMcp)) return;
           lastWorkspaceMcp = next;
           cachedSession = null;
-          discoveryCache = null;
+          invalidateDiscovery();
           const previous = upstreamFiber;
           upstreamFiber = null;
           if (previous !== null) yield* Fiber.interrupt(previous);
@@ -715,7 +765,7 @@ const routes = HttpRouter.use((router) =>
 
     yield* router.add(
       "GET",
-      "/api/workspace-mcp-apps/ui",
+      UI_PATH,
       Effect.gen(function* () {
         const denied = yield* requireAuthenticatedSession;
         if (denied !== null) return denied;
@@ -736,7 +786,6 @@ const routes = HttpRouter.use((router) =>
         const request = yield* HttpServerRequest.HttpServerRequest;
         const params = new URLSearchParams(request.url.split("?", 2)[1] ?? "");
         const slug = params.get("slug")?.trim() ?? "";
-        const explicitUri = params.get("uri")?.trim() ?? "";
         if (!slug) {
           return HttpServerResponse.jsonUnsafe(
             { error: "Missing slug" },
@@ -752,14 +801,12 @@ const routes = HttpRouter.use((router) =>
           );
         }
 
-        const appPrefix = appEntry.uri.replace(/\/index\.html$/i, "/");
-        const uri = explicitUri.startsWith(appPrefix) ? explicitUri : appEntry.uri;
-
+        const uri = appEntry.uri;
         const result = yield* mcpRequest(cfg, "resources/read", { uri }).pipe(
           Effect.flatMap((res) => {
             const contents = Array.isArray(res.contents) ? res.contents : [];
             const first = contents[0] as
-              | { uri?: string; mimeType?: string; text?: string; _meta?: { ui?: unknown } }
+              | { text?: string; _meta?: { ui?: unknown; version?: unknown } }
               | undefined;
             if (!first || typeof first.text !== "string") {
               return Effect.fail(
@@ -776,11 +823,7 @@ const routes = HttpRouter.use((router) =>
                 }),
               );
             }
-            return Effect.succeed({
-              uri: first.uri ?? uri,
-              mimeType: first.mimeType ?? MCP_APP_MIME_TYPE,
-              html: hardened,
-            });
+            return Effect.succeed({ html: hardened, version: readResourceVersion(first._meta) });
           }),
           Effect.catch((err) => Effect.succeed({ error: err.message })),
         );
@@ -788,7 +831,20 @@ const routes = HttpRouter.use((router) =>
         if ("error" in result) {
           return HttpServerResponse.jsonUnsafe(result, { status: 502, headers: NO_STORE });
         }
-        return HttpServerResponse.jsonUnsafe(result, { headers: NO_STORE });
+        // Cache only what the URL names: the version just read, from the endpoint configured now.
+        const requestedVersion = params.get("v");
+        const immutable =
+          result.version !== undefined &&
+          requestedVersion === result.version &&
+          params.get("w") === workspaceMcpKey(cfg.mcpUrl);
+        return HttpServerResponse.text(result.html, {
+          contentType: "text/html; charset=utf-8",
+          headers: {
+            "cache-control": immutable ? IMMUTABLE : "no-store",
+            "content-security-policy": UI_DOCUMENT_SANDBOX,
+            "x-content-type-options": "nosniff",
+          },
+        });
       }),
     );
 
