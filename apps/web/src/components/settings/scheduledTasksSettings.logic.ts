@@ -1,3 +1,4 @@
+import type { QuickAddParseResult } from "@t3tools/client-runtime/scheduled-task-quick-add";
 import { isListedThreadLineage, isWebhookDedupeTemplate } from "@t3tools/contracts";
 import {
   type Bot,
@@ -522,4 +523,42 @@ export function defaultScheduledTaskProjectId<
       (scopedToProject ? scopedProjects[0] : undefined)
     )?.id ?? ""
   );
+}
+
+/**
+ * Fill the draft from a successfully parsed quick-add schedule. Purely additive: a non-empty
+ * title, prompt, destination, and run settings are never overwritten — the user still confirms
+ * with the existing Save button.
+ */
+export function applyQuickAddToDraft(
+  draft: DraftState,
+  parsed: Extract<QuickAddParseResult, { readonly ok: true }>,
+): DraftState {
+  const schedule = parsed.schedule;
+  const base: DraftState = {
+    ...draft,
+    title: draft.title.trim() ? draft.title : (parsed.suggestedTitle ?? draft.title),
+  };
+  if (schedule.type === "fixed_time") {
+    return {
+      ...base,
+      scheduleMode: "fixed",
+      timeOfDay: schedule.timeOfDay,
+      weekdays:
+        schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : new Set([0, 1, 2, 3, 4, 5, 6]),
+    };
+  }
+  if (schedule.type === "interval") {
+    return {
+      ...base,
+      scheduleMode: "interval",
+      intervalMinutes: String(schedule.everyMs / 60_000),
+    };
+  }
+  return {
+    ...base,
+    scheduleMode: "once",
+    runAt: schedule.runAtLocal,
+    savedRunAt: "",
+  };
 }

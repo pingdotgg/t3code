@@ -143,6 +143,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Beta: shared bot exceptions inbox on the Workflows tab. */
+  readonly botExceptionsInboxEnabled?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -169,6 +171,10 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly decisionCardsEnabled?: boolean;
+  readonly botMemoryMarkdownEditorEnabled?: boolean;
+  readonly scheduledTaskQuickAddEnabled?: boolean;
+  readonly inFlightPanelEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -227,7 +233,7 @@ export class MobilePreferencesStore extends Context.Service<
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
-function sanitizePreferences(parsed: Preferences): Preferences {
+export function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -236,6 +242,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    botExceptionsInboxEnabled?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -259,6 +266,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    decisionCardsEnabled?: boolean;
+    botMemoryMarkdownEditorEnabled?: boolean;
+    scheduledTaskQuickAddEnabled?: boolean;
+    inFlightPanelEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -302,6 +313,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.botExceptionsInboxEnabled === "boolean") {
+    preferences.botExceptionsInboxEnabled = parsed.botExceptionsInboxEnabled;
   }
   if (
     typeof parsed.themeId === "string" &&
@@ -393,6 +407,18 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.decisionCardsEnabled === "boolean") {
+    preferences.decisionCardsEnabled = parsed.decisionCardsEnabled;
+  }
+  if (typeof parsed.botMemoryMarkdownEditorEnabled === "boolean") {
+    preferences.botMemoryMarkdownEditorEnabled = parsed.botMemoryMarkdownEditorEnabled;
+  }
+  if (typeof parsed.scheduledTaskQuickAddEnabled === "boolean") {
+    preferences.scheduledTaskQuickAddEnabled = parsed.scheduledTaskQuickAddEnabled;
+  }
+  if (typeof parsed.inFlightPanelEnabled === "boolean") {
+    preferences.inFlightPanelEnabled = parsed.inFlightPanelEnabled;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

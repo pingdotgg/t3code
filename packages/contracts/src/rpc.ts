@@ -507,7 +507,53 @@ import {
   BotProcedureUndoResult,
   BotProcedureError,
 } from "./botProcedure.ts";
-
+import {
+  BotDeliverableError,
+  BotDeliverableIndexInput,
+  BotDeliverableIndexResult,
+  BotDeliverableListInput,
+  BotDeliverableListResult,
+  BotDeliverablePublishInput,
+  BotDeliverablePublishResult,
+  BotDeliverableRevokePublishInput,
+  BotDeliverableRevokePublishResult,
+} from "./botDeliverable.ts";
+import {
+  BotEventConnectorDeleteInput,
+  BotEventConnectorDeleteResult,
+  BotEventConnectorError,
+  BotEventConnectorListInput,
+  BotEventConnectorListResult,
+  BotEventConnectorTestInput,
+  BotEventConnectorTestResult,
+  BotEventConnectorUpsertInput,
+  BotEventConnectorUpsertResult,
+} from "./botEventConnector.ts";
+import {
+  BotMemoryProposalAcceptInput,
+  BotMemoryProposalAcceptResult,
+  BotMemoryProposalDeleteInput,
+  BotMemoryProposalDeleteResult,
+  BotMemoryProposalError,
+  BotMemoryProposalListInput,
+  BotMemoryProposalListResult,
+} from "./botMemoryProvenance.ts";
+import {
+  DowntimeRecoveryCancelInput,
+  DowntimeRecoveryCancelResult,
+  DowntimeRecoveryError,
+  DowntimeRecoveryListInput,
+  DowntimeRecoveryListResult,
+  DowntimeRecoveryResumeInput,
+  DowntimeRecoveryResumeResult,
+} from "./downtimeRecovery.ts";
+import {
+  BotRunReportError,
+  BotRunReportListInput,
+  BotRunReportListResult,
+  BotRunReportResumeInput,
+  BotRunReportResumeResult,
+} from "./botRunReport.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -714,6 +760,13 @@ export const WS_METHODS = {
   scheduledTasksGetWebhookDelivery: "scheduledTasks.getWebhookDelivery",
 
   botsSubscribe: "bots.subscribe",
+  botMemoryProposalsList: "botMemoryProposals.list",
+  botMemoryProposalsSubscribe: "botMemoryProposals.subscribe",
+  botMemoryProposalsAccept: "botMemoryProposals.accept",
+  botMemoryProposalsDelete: "botMemoryProposals.delete",
+  botRunReportsList: "botRunReports.list",
+  botRunReportsSubscribe: "botRunReports.subscribe",
+  botRunReportsResume: "botRunReports.resume",
   botsGet: "bots.get",
   botsUpsert: "bots.upsert",
   botsSetEnabled: "bots.setEnabled",
@@ -724,6 +777,16 @@ export const WS_METHODS = {
   botsImportScan: "bots.importScan",
   botsImportApply: "bots.importApply",
   botsExport: "bots.export",
+  botDeliverablesList: "botDeliverables.list",
+  botDeliverablesSubscribe: "botDeliverables.subscribe",
+  botDeliverablesIndex: "botDeliverables.index",
+  botDeliverablesPublish: "botDeliverables.publish",
+  botDeliverablesRevokePublish: "botDeliverables.revokePublish",
+  botEventConnectorsList: "botEventConnectors.list",
+  botEventConnectorsSubscribe: "botEventConnectors.subscribe",
+  botEventConnectorsUpsert: "botEventConnectors.upsert",
+  botEventConnectorsDelete: "botEventConnectors.delete",
+  botEventConnectorsTestEvent: "botEventConnectors.testEvent",
   teamsSubscribe: "teams.subscribe",
   teamsUpsert: "teams.upsert",
   teamsDelete: "teams.delete",
@@ -735,6 +798,11 @@ export const WS_METHODS = {
   botProceduresSubscribe: "botProcedures.subscribe",
   botProceduresSave: "botProcedures.save",
   botProceduresUndo: "botProcedures.undo",
+
+  downtimeRecoveryList: "downtimeRecovery.list",
+  downtimeRecoverySubscribe: "downtimeRecovery.subscribe",
+  downtimeRecoveryResume: "downtimeRecovery.resume",
+  downtimeRecoveryCancel: "downtimeRecovery.cancel",
 
   cloudGetRelayClientStatus: "cloud.getRelayClientStatus",
   cloudInstallRelayClient: "cloud.installRelayClient",
@@ -2554,6 +2622,50 @@ const WsBotsSubscribeRpc = Rpc.make(WS_METHODS.botsSubscribe, {
   stream: true,
 });
 
+const WsBotMemoryProposalsListRpc = Rpc.make(WS_METHODS.botMemoryProposalsList, {
+  payload: BotMemoryProposalListInput,
+  success: BotMemoryProposalListResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryProposalsSubscribeRpc = Rpc.make(WS_METHODS.botMemoryProposalsSubscribe, {
+  payload: BotMemoryProposalListInput,
+  success: BotMemoryProposalListResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotMemoryProposalsAcceptRpc = Rpc.make(WS_METHODS.botMemoryProposalsAccept, {
+  payload: BotMemoryProposalAcceptInput,
+  success: BotMemoryProposalAcceptResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
+const WsBotMemoryProposalsDeleteRpc = Rpc.make(WS_METHODS.botMemoryProposalsDelete, {
+  payload: BotMemoryProposalDeleteInput,
+  success: BotMemoryProposalDeleteResult,
+  error: Schema.Union([BotMemoryProposalError, EnvironmentAuthorizationError]),
+});
+
+const WsBotRunReportsListRpc = Rpc.make(WS_METHODS.botRunReportsList, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
+const WsBotRunReportsSubscribeRpc = Rpc.make(WS_METHODS.botRunReportsSubscribe, {
+  payload: BotRunReportListInput,
+  success: BotRunReportListResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotRunReportsResumeRpc = Rpc.make(WS_METHODS.botRunReportsResume, {
+  payload: BotRunReportResumeInput,
+  success: BotRunReportResumeResult,
+  error: Schema.Union([BotRunReportError, EnvironmentAuthorizationError]),
+});
+
 const WsBotsGetRpc = Rpc.make(WS_METHODS.botsGet, {
   payload: BotGetInput,
   success: BotGetResult,
@@ -2639,6 +2751,68 @@ const WsBotProceduresUndoRpc = Rpc.make(WS_METHODS.botProceduresUndo, {
   error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
 });
 
+const WsBotDeliverablesListRpc = Rpc.make(WS_METHODS.botDeliverablesList, {
+  payload: BotDeliverableListInput,
+  success: BotDeliverableListResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesSubscribeRpc = Rpc.make(WS_METHODS.botDeliverablesSubscribe, {
+  payload: BotDeliverableListInput,
+  success: BotDeliverableListResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotDeliverablesIndexRpc = Rpc.make(WS_METHODS.botDeliverablesIndex, {
+  payload: BotDeliverableIndexInput,
+  success: BotDeliverableIndexResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesPublishRpc = Rpc.make(WS_METHODS.botDeliverablesPublish, {
+  payload: BotDeliverablePublishInput,
+  success: BotDeliverablePublishResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesRevokePublishRpc = Rpc.make(WS_METHODS.botDeliverablesRevokePublish, {
+  payload: BotDeliverableRevokePublishInput,
+  success: BotDeliverableRevokePublishResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsListRpc = Rpc.make(WS_METHODS.botEventConnectorsList, {
+  payload: BotEventConnectorListInput,
+  success: BotEventConnectorListResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsSubscribeRpc = Rpc.make(WS_METHODS.botEventConnectorsSubscribe, {
+  payload: BotEventConnectorListInput,
+  success: BotEventConnectorListResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotEventConnectorsUpsertRpc = Rpc.make(WS_METHODS.botEventConnectorsUpsert, {
+  payload: BotEventConnectorUpsertInput,
+  success: BotEventConnectorUpsertResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsDeleteRpc = Rpc.make(WS_METHODS.botEventConnectorsDelete, {
+  payload: BotEventConnectorDeleteInput,
+  success: BotEventConnectorDeleteResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsTestEventRpc = Rpc.make(WS_METHODS.botEventConnectorsTestEvent, {
+  payload: BotEventConnectorTestInput,
+  success: BotEventConnectorTestResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamsSubscribeRpc = Rpc.make(WS_METHODS.teamsSubscribe, {
   payload: TeamListInput,
   success: TeamListResult,
@@ -2681,6 +2855,31 @@ const WsPipelinesRunRpc = Rpc.make(WS_METHODS.pipelinesRun, {
   payload: PipelineRunInput,
   success: PipelineRunResult,
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoveryListRpc = Rpc.make(WS_METHODS.downtimeRecoveryList, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoverySubscribeRpc = Rpc.make(WS_METHODS.downtimeRecoverySubscribe, {
+  payload: DowntimeRecoveryListInput,
+  success: DowntimeRecoveryListResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsDowntimeRecoveryResumeRpc = Rpc.make(WS_METHODS.downtimeRecoveryResume, {
+  payload: DowntimeRecoveryResumeInput,
+  success: DowntimeRecoveryResumeResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
+});
+
+const WsDowntimeRecoveryCancelRpc = Rpc.make(WS_METHODS.downtimeRecoveryCancel, {
+  payload: DowntimeRecoveryCancelInput,
+  success: DowntimeRecoveryCancelResult,
+  error: Schema.Union([DowntimeRecoveryError, EnvironmentAuthorizationError]),
 });
 
 const WsSubscribeAuthAccessRpc = Rpc.make(WS_METHODS.subscribeAuthAccess, {
@@ -2807,6 +3006,23 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotDeliverablesListRpc,
+  WsBotDeliverablesSubscribeRpc,
+  WsBotDeliverablesIndexRpc,
+  WsBotDeliverablesPublishRpc,
+  WsBotDeliverablesRevokePublishRpc,
+  WsBotEventConnectorsListRpc,
+  WsBotEventConnectorsSubscribeRpc,
+  WsBotEventConnectorsUpsertRpc,
+  WsBotEventConnectorsDeleteRpc,
+  WsBotEventConnectorsTestEventRpc,
+  WsBotMemoryProposalsListRpc,
+  WsBotMemoryProposalsSubscribeRpc,
+  WsBotMemoryProposalsAcceptRpc,
+  WsBotMemoryProposalsDeleteRpc,
+  WsBotRunReportsListRpc,
+  WsBotRunReportsSubscribeRpc,
+  WsBotRunReportsResumeRpc,
   WsBotsGetRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
@@ -2825,6 +3041,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsTeamsUpsertRpc,
   WsTeamsDeleteRpc,
   WsPipelinesSubscribeRpc,
+  WsDowntimeRecoveryListRpc,
+  WsDowntimeRecoverySubscribeRpc,
+  WsDowntimeRecoveryResumeRpc,
+  WsDowntimeRecoveryCancelRpc,
   WsPipelinesUpsertRpc,
   WsPipelinesDeleteRpc,
   WsPipelinesRunRpc,

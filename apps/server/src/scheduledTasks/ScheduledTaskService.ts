@@ -28,6 +28,8 @@ import {
   managedPolicyDeniedMessage,
   scheduledTaskThreadMode,
   managedRuntimeModeDenial,
+  classifyRunOutcomeFromOutput,
+  type BotRunReportEvidence,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -326,6 +328,8 @@ export interface ScheduledTaskBotHookShape {
   ) => Effect.Effect<string>;
   /** Runs after a run launched a new thread, such as tagging it `bot:<id>`. */
   readonly afterLaunch: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
+  /** Runs once a launched run reaches a terminal status, releasing anything afterLaunch reserved. */
+  readonly onRunFinished?: (task: ScheduledTask, threadId: ThreadId) => Effect.Effect<void>;
   /** Whether the bot's new thread is confined to its project's files; false for tasks with no bot. */
   readonly workspaceConfined: (task: ScheduledTask) => Effect.Effect<boolean>;
   /** The reason the task cannot run because of its bot, or undefined when it can. */
@@ -342,6 +346,58 @@ export class ScheduledTaskBotHook extends Context.Reference<ScheduledTaskBotHook
       workspaceConfined: () => Effect.succeed(false),
       blocked: () => Effect.undefined,
       botExists: () => Effect.succeed(true),
+    }),
+  },
+) {}
+
+/**
+ * Downtime recovery plugs into missed and interrupted runs through this reference.
+ * The default is a no-op so upstream code paths and tests are unchanged; the
+ * recovery service provides the live one where this service's layer is built.
+ */
+export interface ScheduledTaskRecoveryHookShape {
+  /** A due run was missed while the server was offline; fired alongside the reschedule. */
+  readonly onMissedOccurrence: (input: {
+    readonly task: ScheduledTask;
+    readonly dueAtMs: number;
+    readonly nowMs: number;
+  }) => Effect.Effect<void>;
+  /** A crash-left `running` row was found at startup; the run may have acted already. */
+  readonly onInterruptedOnRestart: (input: {
+    readonly task: ScheduledTask;
+    readonly startedAtIso: string;
+    readonly nowMs: number;
+  }) => Effect.Effect<void>;
+}
+
+export class ScheduledTaskRecoveryHook extends Context.Reference<ScheduledTaskRecoveryHookShape>(
+  "simplycode/scheduledTasks/ScheduledTaskRecoveryHook",
+  {
+    defaultValue: (): ScheduledTaskRecoveryHookShape => ({
+      onMissedOccurrence: () => Effect.void,
+      onInterruptedOnRestart: () => Effect.void,
+    }),
+  },
+) {}
+
+export interface ScheduledTaskRunReportHookShape {
+  readonly onTaskRunFinished: (input: {
+    readonly task: ScheduledTask;
+    readonly threadId: ThreadId | null;
+    readonly startedAtIso: string;
+    readonly outcome: "delivered" | "nothing_new" | "needs_you" | "failed";
+    readonly dedupeKey: string;
+    readonly summary: string;
+    readonly error?: string | undefined;
+    readonly evidence: ReadonlyArray<BotRunReportEvidence>;
+  }) => Effect.Effect<void>;
+}
+
+export class ScheduledTaskRunReportHook extends Context.Reference<ScheduledTaskRunReportHookShape>(
+  "simplycode/scheduledTasks/ScheduledTaskRunReportHook",
+  {
+    defaultValue: (): ScheduledTaskRunReportHookShape => ({
+      onTaskRunFinished: () => Effect.void,
     }),
   },
 ) {}
@@ -536,6 +592,19 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const botHook = yield* ScheduledTaskBotHook;
+    const recoveryHook = yield* ScheduledTaskRecoveryHook;
+    const runReportHook = yield* ScheduledTaskRunReportHook;
+    const fireRunReport = (
+      input: Parameters<ScheduledTaskRunReportHookShape["onTaskRunFinished"]>[0],
+    ) =>
+      runReportHook.onTaskRunFinished(input).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not publish scheduled task run report", {
+            taskId: input.task.id,
+            cause: Cause.pretty(cause),
+          }),
+        ),
+      );
     const webhookPolicyOrganization = ManagedPolicy.deniedBy(managedPolicy, "webhookTasks");
     // Existing webhook tasks stay stored but report why they do not run.
     const webhookPolicyBlock =
@@ -960,11 +1029,12 @@ export const layer = Layer.effect(
     // task whose turn completed at or after its runAt is spent, so it is removed; its
     // thread stays. A paused task always has a NULL next_run_at, so that alone proves nothing.
     const recordRunOutcome = Effect.fn("ScheduledTaskService.recordRunOutcome")(function* (
-      taskId: ScheduledTaskId,
+      active: ScheduledTask,
       startedAtIso: string,
       threadId: ThreadId,
       messageId: MessageId,
     ) {
+      const taskId = active.id;
       const shell = yield* threadManagement.getThreadShell(threadId);
       if (shell === null) return;
       const thread = { projectId: shell.projectId, threadId };
@@ -977,7 +1047,37 @@ export const layer = Layer.effect(
         timeoutMs: RUN_OUTCOME_WAIT_MS,
       });
       if (run === null || !ThreadManagementService.isTerminalRunStatus(run.status)) return;
+      if (botHook.onRunFinished !== undefined) {
+        yield* botHook.onRunFinished(active, threadId).pipe(Effect.ignore);
+      }
       if (run.status === "completed") {
+        const finishedTask = yield* findTask(taskId).pipe(Effect.orElseSucceed(() => null));
+        if (finishedTask !== null) {
+          const { turnItems: assistantItems = [] } = yield* threadManagement
+            .getProjectThreadRecords(thread, ["turnItems"], {
+              turnItemRunId: run.id,
+              turnItemTypes: ["assistant_message"],
+            })
+            .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
+          const finalText =
+            [...assistantItems]
+              .reverse()
+              .map((item) => ("text" in item ? (item.text ?? "") : ""))
+              .find((text) => text.trim() !== "") ?? "";
+          const outcome = classifyRunOutcomeFromOutput({ text: finalText });
+          yield* fireRunReport({
+            task: finishedTask,
+            threadId,
+            startedAtIso,
+            outcome,
+            dedupeKey: `scheduled_task:${finishedTask.id}:${startedAtIso}:${outcome}`,
+            summary:
+              finalText.trim().slice(0, 300) !== ""
+                ? finalText.trim().slice(0, 300)
+                : finishedTask.title,
+            evidence: [{ label: finishedTask.title, kind: "thread", reference: threadId }],
+          });
+        }
         const removed = yield* sql`
           DELETE FROM scheduled_tasks
           WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1017,7 +1117,22 @@ export const layer = Layer.effect(
             OR (last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}))
         RETURNING task_id
       `;
-      if (updated.length > 0) yield* notifyChanged;
+      if (updated.length > 0) {
+        yield* notifyChanged;
+        const finishedTask = yield* findTask(taskId).pipe(Effect.orElseSucceed(() => null));
+        if (finishedTask !== null) {
+          yield* fireRunReport({
+            task: finishedTask,
+            threadId,
+            startedAtIso,
+            outcome: "failed",
+            dedupeKey: `scheduled_task:${finishedTask.id}:${startedAtIso}:failed`,
+            summary: error,
+            error,
+            evidence: [{ label: finishedTask.title, kind: "thread", reference: threadId }],
+          });
+        }
+      }
     });
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
@@ -1292,7 +1407,7 @@ export const layer = Layer.effect(
           );
         if (written) yield* notifyChanged;
         if (written && threadId !== null) {
-          yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
+          yield* recordRunOutcome(active, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
                 taskId: active.id,
@@ -1302,11 +1417,40 @@ export const layer = Layer.effect(
             Effect.forkIn(serviceScope),
           );
         }
+        if (!runSucceeded) {
+          const failureMessage = lastRunError ?? "The dispatch failed.";
+          yield* fireRunReport({
+            task: recorded,
+            threadId,
+            startedAtIso,
+            outcome: "failed",
+            dedupeKey: `scheduled_task:${recorded.id}:${startedAtIso}:failed`,
+            summary: failureMessage,
+            error: failureMessage,
+            evidence:
+              threadId === null
+                ? []
+                : [{ label: recorded.title, kind: "thread", reference: threadId }],
+          });
+        }
         // The stored row can belong to a replacement, so report this dispatch separately.
         return { task: recorded, threadId, dispatchFailed: !runSucceeded };
       }).pipe(
         Effect.onError((cause) =>
-          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId),
+          releaseStuckRun(task, startedAtIso, errorMessage(cause), webhook?.deliveryId).pipe(
+            Effect.andThen(
+              fireRunReport({
+                task,
+                threadId: null,
+                startedAtIso,
+                outcome: "failed",
+                dedupeKey: `scheduled_task:${task.id}:${startedAtIso}:failed`,
+                summary: errorMessage(cause),
+                error: errorMessage(cause),
+                evidence: [],
+              }),
+            ),
+          ),
         ),
       );
 
@@ -1410,11 +1554,20 @@ export const layer = Layer.effect(
         ({ task, dueAt }) =>
           Effect.suspend(() =>
             isMissedFixedTimeRun(task.schedule, dueAt, now)
-              ? rescheduleMissedRun(
-                  task,
-                  now,
-                  "missed",
-                  "Missed a scheduled run because the server was not running at that time.",
+              ? Effect.andThen(
+                  recoveryHook
+                    .onMissedOccurrence({
+                      task,
+                      dueAtMs: DateTime.toEpochMillis(dueAt),
+                      nowMs: DateTime.toEpochMillis(now),
+                    })
+                    .pipe(Effect.ignore),
+                  rescheduleMissedRun(
+                    task,
+                    now,
+                    "missed",
+                    "Missed a scheduled run because the server was not running at that time.",
+                  ),
                 )
               : runTask(task, "scheduled"),
           ).pipe(
@@ -1451,6 +1604,13 @@ export const layer = Layer.effect(
                     ) THEN 0 ELSE 1 END
                 WHERE task_id IS ${row.task_id} AND last_run_status = 'running'
               `;
+              yield* recoveryHook
+                .onInterruptedOnRestart({
+                  task: decoded.success,
+                  startedAtIso: row.last_run_at ?? iso(now),
+                  nowMs: DateTime.toEpochMillis(now),
+                })
+                .pipe(Effect.ignore);
               return;
             }
             yield* Effect.logWarning(

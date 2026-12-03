@@ -601,3 +601,89 @@ it.effect(
       expect(morning?.nextRunAt).toBe(DateTime.formatIso(DateTime.toUtc(at(8, 0, 2))));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("missed and interrupted runs invoke the recovery hook with stable inputs", () =>
+  Effect.gen(function* () {
+    const at = (hour: number, minute = 0, day = 1) =>
+      DateTime.makeZonedUnsafe(
+        { year: 2026, month: 7, day, hour, minute, second: 0, millisecond: 0 },
+        { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+      );
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(8)));
+    const missedCalls = yield* Ref.make<
+      ReadonlyArray<{ readonly taskId: string; readonly dueAtMs: number; readonly nowMs: number }>
+    >([]);
+    const interruptedCalls = yield* Ref.make<
+      ReadonlyArray<{ readonly taskId: string; readonly startedAtIso: string }>
+    >([]);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      Scheduler.layer,
+      ManagedPolicy.layerTest(),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        launch: () => Effect.succeed({ threadId: "thread-recovery", resumed: false } as never),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.succeed(ScheduledTaskService.ScheduledTaskRecoveryHook, {
+        onMissedOccurrence: (input) =>
+          Ref.update(missedCalls, (calls) => [
+            ...calls,
+            { taskId: input.task.id, dueAtMs: input.dueAtMs, nowMs: input.nowMs },
+          ]),
+        onInterruptedOnRestart: (input) =>
+          Ref.update(interruptedCalls, (calls) => [
+            ...calls,
+            { taskId: input.task.id, startedAtIso: input.startedAtIso },
+          ]),
+      }),
+    );
+    const withServer = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+      effect.pipe(
+        Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))),
+      );
+
+    const taskId = yield* withServer(
+      Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        const { task } = yield* service.upsert(
+          yield* decodeUpsertInput({
+            title: "Morning bookkeeping",
+            prompt: "Update yesterday's notes.",
+            enabled: true,
+            schedule: { type: "fixed_time", timeOfDay: "09:00" },
+            projectId: "project-recovery-hook",
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          }),
+        );
+        return task.id;
+      }),
+    );
+
+    // The server is off across the 09:00 slot and comes back at 09:30; the restart
+    // finds the missed slot and reports it to the hook.
+    yield* TestClock.setTime(DateTime.toEpochMillis(at(9, 30)));
+    yield* withServer(TestClock.adjust("6 seconds"));
+    const missed = yield* Ref.get(missedCalls);
+    expect(missed.length).toBe(1);
+    expect(missed[0]?.taskId).toBe(taskId);
+    expect(missed[0]?.dueAtMs).toBe(DateTime.toEpochMillis(at(9)));
+    expect(missed[0]?.nowMs).toBe(DateTime.toEpochMillis(at(9, 30)));
+
+    // A crash-left running row reports the interruption on the next startup.
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE scheduled_tasks SET last_run_status = 'running' WHERE task_id IS ${taskId}`;
+    yield* withServer(Effect.void);
+    const interrupted = yield* Ref.get(interruptedCalls);
+    expect(interrupted.length).toBe(1);
+    expect(interrupted[0]?.taskId).toBe(taskId);
+    expect(typeof interrupted[0]?.startedAtIso).toBe("string");
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

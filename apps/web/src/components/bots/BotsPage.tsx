@@ -41,8 +41,9 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { m } from "../../i18n/messages";
 import { readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
-import { useQuietThreadShell } from "../../state/entities";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { BotRunReportsGate } from "./BotRunReportsPanel";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
 import { environmentThreadShells } from "../../state/threads";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -59,6 +60,9 @@ import {
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { BotProceduresGate } from "./BotProceduresPanel";
+import { BotDeliverablesGate } from "./BotDeliverablesPanel";
+import { BotEventConnectorGate } from "./BotEventConnectorPanel";
+import { BotMemoryProposalsGate } from "./BotMemoryProposalsPanel";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -68,12 +72,14 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { InFlightPanel } from "../in-flight/InFlightPanel";
 import ChatView from "../ChatView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { BotAvatar } from "./BotAvatar";
 import { BotEditorDialog } from "./BotEditorDialog";
 import { exportBotsToFile } from "./BotImportDialog";
 import { BotProfileForm } from "./BotProfileForm";
+import { BotExceptionsInboxGate } from "./BotExceptionsInboxPanel";
 import {
   APPROVAL_MODE_RUNTIME_LABELS,
   botActivity,
@@ -675,6 +681,8 @@ export function BotsPage() {
       ? DENIED_PERMISSION_ATOM
       : serverEnvironment.upsertBot.permissionAtom(environmentId),
   );
+  const inFlightPanelEnabled = useClientSettings((settings) => settings.inFlightPanelEnabled);
+  const projects = useProjects();
   const [editProfile, setEditProfile] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const tasks = tasksQuery.data?.tasks ?? [];
@@ -761,6 +769,9 @@ export function BotsPage() {
               </Button>
             ) : null}
           </WorkspacePageHeader>
+          {selected === null && environmentId !== null ? (
+            <BotRunReportsGate environmentId={environmentId} />
+          ) : null}
           <div
             className={cn(
               "w-full flex-1 px-4 pb-4",
@@ -768,6 +779,27 @@ export function BotsPage() {
               selected !== null && "flex min-h-0 flex-col",
             )}
           >
+            {inFlightPanelEnabled && environmentId !== null ? (
+              <div className="mb-3 shrink-0">
+                <InFlightPanel
+                  environments={[
+                    {
+                      environmentId,
+                      label:
+                        connected.find((environment) => environment.environmentId === environmentId)
+                          ?.label ?? environmentId,
+                      projects: projects
+                        .filter((project) => project.environmentId === environmentId)
+                        .map((project) => ({ id: project.id, title: project.title })),
+                      bots,
+                      threads: shells,
+                      workflowSnapshot: null,
+                      scheduledTasks: tasks,
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
             <div className="mb-4 flex items-center justify-between gap-3">
               {connected.length > 1 && environmentId !== null ? (
                 <Select
@@ -804,7 +836,12 @@ export function BotsPage() {
             </div>
 
             {selected === null && environmentId !== null ? (
-              <BotProceduresGate environmentId={environmentId} />
+              <>
+                <BotProceduresGate environmentId={environmentId} />
+                <BotDeliverablesGate environmentId={environmentId} />
+                <BotEventConnectorGate environmentId={environmentId} bots={bots} />
+                <BotMemoryProposalsGate environmentId={environmentId} />
+              </>
             ) : null}
 
             {botsQuery.error !== null ? (
@@ -826,6 +863,16 @@ export function BotsPage() {
                   ))}
                 </ul>
               </div>
+            ) : null}
+
+            {selected === null && environmentId !== null ? (
+              <BotExceptionsInboxGate
+                environmentId={environmentId}
+                bots={bots}
+                tasks={tasks}
+                shells={shells}
+                canOperate={canOperate}
+              />
             ) : null}
 
             {selected !== null && environmentId !== null ? (

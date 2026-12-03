@@ -20,17 +20,75 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
+        <InFlightPanelRow />
         <BoringSidebarRow />
+        <ScheduledTaskQuickAddRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <BotSaveProcedureRow />
+        <BotDeliverablesRow />
+        <BotEventConnectorRow />
+        <BotMemoryProvenanceRow />
+        <BotUnattendedProfileRow />
+        <BotDowntimeRecoveryRow />
+        <BotVerificationEvidenceRow />
+        <BotRunReportsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <BotExceptionsInboxRow />
+        <DecisionCardsRow />
+        <BotMemoryMarkdownEditorRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ScheduledTaskQuickAddRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("scheduled-task-quick-add")}
+      description={gt(
+        'Show a quick-add field in the scheduled task editor that fills the draft from plain English or Romanian, such as "every Monday at 9" or "în fiecare luni la 9". It never saves by itself.',
+      )}
+      control={
+        <Switch
+          checked={settings.scheduledTaskQuickAddEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ scheduledTaskQuickAddEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Scheduled task quick add")}
+        />
+      }
+    />
+  );
+}
+
+function InFlightPanelRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("in-flight-panel")}
+      description={gt(
+        "Show a read-only panel of running, waiting, and needs-you bot runs and threads already loaded in this client, on the Bots and Workflows pages. It makes no extra requests, and clearing rows is local and reversible.",
+      )}
+      control={
+        <Switch
+          checked={settings.inFlightPanelEnabled}
+          onCheckedChange={(checked) => updateSettings({ inFlightPanelEnabled: Boolean(checked) })}
+          aria-label={gt("In-flight panel")}
+        />
+      }
+    />
   );
 }
 
@@ -81,6 +139,52 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function DecisionCardsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("decision-cards")}
+      description={gt(
+        "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+      )}
+      control={
+        <Switch
+          checked={settings.decisionCardsEnabled}
+          onCheckedChange={(checked) => updateSettings({ decisionCardsEnabled: Boolean(checked) })}
+          aria-label={gt("Decision cards")}
+        />
+      }
+    />
+  );
+}
+
+function BotMemoryMarkdownEditorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("bot-memory-markdown-editor")}
+      description={gt(
+        "Edit bot MEMORY.md as structured Markdown with block and preview modes. Off uses the plain text field.",
+      )}
+      control={
+        <Switch
+          checked={settings.botMemoryMarkdownEditorEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botMemoryMarkdownEditorEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Markdown memory editor")}
         />
       }
     />
@@ -154,6 +258,31 @@ function GuestLinksRow() {
   );
 }
 
+function BotRunReportsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-run-reports")}
+      settingKeys={["botRunReportsEnabled"]}
+      description={gt(
+        "Keep a structured report of every bot, scheduled task and workflow run on this server, with quiet nothing-new runs and a way to resume the exact run that needs you. Reports show on the Bots page.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botRunReportsEnabled"]}
+          checked={settings.botRunReportsEnabled}
+          onCheckedChange={(checked) => updateSettings({ botRunReportsEnabled: Boolean(checked) })}
+          aria-label={gt("Bot run reports")}
+        />
+      }
+    />
+  );
+}
+
 function LinkedEnvironmentsRow() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
@@ -182,6 +311,66 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label={gt("Linked environments")}
+        />
+      }
+    />
+  );
+}
+
+function BotUnattendedProfileRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-unattended-profile")}
+      settingKeys={["botUnattendedProfileEnabled"]}
+      description={
+        <T>
+          Adds unattended-work guardrails to bot profiles: read-only integration access,
+          least-privilege identity, and measurable run, duration, and concurrency limits.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["botUnattendedProfileEnabled"]}
+          checked={settings.botUnattendedProfileEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botUnattendedProfileEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Unattended work profile")}
+        />
+      }
+    />
+  );
+}
+
+function BotDowntimeRecoveryRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-downtime-recovery")}
+      settingKeys={["botDowntimeRecoveryEnabled"]}
+      description={
+        <T>
+          After downtime, missed scheduled tasks are listed once in Scheduled tasks so you can
+          resume the last occurrence by hand. Nothing ever replays a backlog on its own.
+        </T>
+      }
+      control={
+        <ScopedSwitch
+          settingKeys={["botDowntimeRecoveryEnabled"]}
+          checked={settings.botDowntimeRecoveryEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botDowntimeRecoveryEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Downtime recovery")}
         />
       }
     />
@@ -234,6 +423,114 @@ function BotSaveProcedureRow() {
             updateSettings({ botSaveProcedureEnabled: Boolean(checked) })
           }
           aria-label={gt("Save run as procedure")}
+        />
+      }
+    />
+  );
+}
+
+function BotDeliverablesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-deliverables")}
+      settingKeys={["botDeliverablesEnabled"]}
+      description={gt(
+        "Index what bots produce as versioned deliverables with provenance. They stay visible to the project; a signed link is a separate, revocable step.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botDeliverablesEnabled"]}
+          checked={settings.botDeliverablesEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botDeliverablesEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot deliverables")}
+        />
+      }
+    />
+  );
+}
+
+function BotEventConnectorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-event-connector")}
+      settingKeys={["botEventConnectorEnabled"]}
+      description={gt(
+        "Connect a GitHub repository's webhook events to a bot for read-only triage. The bot reviews issues, comments and pull requests; every external write needs approval.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botEventConnectorEnabled"]}
+          checked={settings.botEventConnectorEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botEventConnectorEnabled: Boolean(checked) })
+          }
+          aria-label={gt("GitHub event connector")}
+        />
+      }
+    />
+  );
+}
+
+function BotMemoryProvenanceRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-memory-provenance")}
+      settingKeys={["botMemoryProvenanceEnabled"]}
+      description={gt(
+        "Bots propose memory notes citing the run they came from instead of rewriting MEMORY.md themselves. A person reviews and accepts each note on the Bots page. SOUL.md is never modified automatically.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botMemoryProvenanceEnabled"]}
+          checked={settings.botMemoryProvenanceEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botMemoryProvenanceEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot memory provenance")}
+        />
+      }
+    />
+  );
+}
+
+function BotVerificationEvidenceRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-verification-evidence")}
+      settingKeys={["botVerificationEvidenceEnabled"]}
+      description={gt(
+        "Verify pipeline work with evidence: deterministic checks run first, then an independent checker on a separate thread inspects the original request, cited sources and the exact artifact before a run can report verified. While off, verified pipelines stop instead of running.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botVerificationEvidenceEnabled"]}
+          checked={settings.botVerificationEvidenceEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botVerificationEvidenceEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Verification with evidence")}
         />
       }
     />
@@ -340,6 +637,30 @@ function FastWorktreeCheckoutRow() {
           checked={settings.fastWorktreeCheckout}
           onCheckedChange={(checked) => updateSettings({ fastWorktreeCheckout: Boolean(checked) })}
           aria-label={gt("Fast worktree checkout")}
+        />
+      }
+    />
+  );
+}
+
+function BotExceptionsInboxRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("bot-exceptions-inbox")}
+      description={gt(
+        "One inbox on the Bots page for everything your bots need: questions, failures, and important deliveries, with reply, resume, and stop in place.",
+      )}
+      control={
+        <Switch
+          checked={settings.botExceptionsInboxEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botExceptionsInboxEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot exceptions inbox")}
         />
       }
     />
