@@ -1,5 +1,6 @@
 import {
-  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
+  type OrchestrationV2ShellSnapshot,
   type ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -47,6 +48,7 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
   rawLinks: ReadonlyArray<unknown>,
 ): S & Required<Pick<DeferredShellSnapshot, "loadPullRequests">> {
   const threadIds = snapshot.threads.map((thread) => thread.id);
+  const retainedLinks = snapshot.threads.map((thread) => thread.pullRequests);
   // Schema decoding runs when called, so each thread's decode is built after a yield.
   const loadPullRequests = Effect.gen(function* () {
     const linksByThreadId = new Map<ThreadId, ReadonlyArray<ThreadPullRequestLink>>();
@@ -54,7 +56,11 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
     let deadline = 0n;
     for (const [index, threadId] of threadIds.entries()) {
       const raw = rawLinks[index];
-      if (raw === undefined) continue;
+      if (raw === undefined) {
+        const retained = retainedLinks[index];
+        if (retained !== undefined) linksByThreadId.set(threadId, retained);
+        continue;
+      }
       const size = Array.isArray(raw) ? raw.length : 1;
       if (batchSize + size > LINKS_PER_BATCH || (yield* Clock.monotonicTimeNanos) >= deadline) {
         yield* yieldToHost;
@@ -78,17 +84,24 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
 }
 
 const decodeShellSnapshotJson = Schema.decodeUnknownEffect(
-  Schema.toCodecJson(OrchestrationV2ShellSnapshot),
+  Schema.toCodecJson(OrchestrationV2ShellHttpSnapshot),
 );
 
 export const decodeShellSnapshotDeferringPullRequests = Effect.fnUntraced(function* (
   json: unknown,
 ) {
   const rawLinks = detachPullRequests(json);
-  const snapshot = yield* decodeShellSnapshotJson(json);
-  return rawLinks.some((links) => links !== undefined)
-    ? deferPullRequests(snapshot, rawLinks)
-    : snapshot;
+  const { projectIdentities: _projectIdentities, ...snapshot } =
+    yield* decodeShellSnapshotJson(json);
+  if (!rawLinks.some((links) => links !== undefined)) return snapshot;
+  // Compact wire decoding restores omitted `pullRequests` to `[]`; clear it only on rows
+  // whose links were detached above so `reuseUnchangedThreadShells` keeps prior links.
+  const deferredThreads = snapshot.threads.map((thread, index) => {
+    if (rawLinks[index] === undefined || thread.pullRequests === undefined) return thread;
+    const { pullRequests: _stripped, ...rest } = thread;
+    return rest;
+  });
+  return deferPullRequests({ ...snapshot, threads: deferredThreads }, rawLinks);
 });
 
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
