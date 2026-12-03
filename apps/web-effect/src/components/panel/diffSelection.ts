@@ -10,5 +10,10 @@ import { storedJson } from "../../lib/storage.ts";
 export const storedDiffSelection = (threadKey: string) =>
   storedJson(
     `t3code.effect.diffPanel.selection.${threadKey}`,
-    Schema.Struct({ scope: Schema.String, baseRef: Schema.String }),
+    Schema.Struct({
+      scope: Schema.String,
+      baseRef: Schema.String,
+      /** A turn's repository section, as apps/web keeps it on the turn's selection. */
+      repository: Schema.optional(Schema.String),
+    }),
   );

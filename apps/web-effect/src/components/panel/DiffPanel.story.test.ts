@@ -4,7 +4,8 @@ import { assert, it } from "@effect/vitest";
 
 import type { PatchFile } from "../../domain/patch.ts";
 import { FilePatchMissingError } from "../../services/FilesApi.ts";
-import { DiffPanelMessage, DiffPanelNoDeps } from "./DiffPanel.ts";
+import { DiffPanelMessage, DiffPanelNoDeps, type DiffPanelProps } from "./DiffPanel.ts";
+import { DiffWhitespaceOverride } from "./diffSession.ts";
 import type { GitDiffPreview } from "./diffQueries.ts";
 
 const props = {
@@ -16,6 +17,10 @@ const props = {
   theme: "dark",
 } as const;
 
+// The session's whitespace toggle starts unset, following the client's setting.
+const start = (p: DiffPanelProps) =>
+  Story.start(DiffPanelNoDeps, p).shared(DiffWhitespaceOverride, null);
+
 const argsOf = (
   s: {
     readonly current: {
@@ -26,11 +31,11 @@ const argsOf = (
 ) => s.current.queryInfo().find((info) => info.name === name)?.args;
 
 it("the commit list and base refs load for the panel's environment while their menus are open", () => {
-  const s = Story.start(DiffPanelNoDeps, props);
+  const s = start(props);
   // The first diff read is not what this covers.
   s.keepPending("gitDiff");
   assert.isUndefined(argsOf(s, "commits"));
-  assert.isUndefined(argsOf(s, "refs"));
+  assert.isUndefined(argsOf(s, "localRefs"));
 
   s.send(DiffPanelMessage.OpenedScopeMenu());
   assert.deepStrictEqual(argsOf(s, "commits"), {
@@ -38,15 +43,18 @@ it("the commit list and base refs load for the panel's environment while their m
     cwd: props.cwd,
     baseRef: "",
   });
-  s.loaded("commits", [])
+  s.loaded("commits", { commits: [], truncated: false })
     .send(DiffPanelMessage.DismissedScopeMenu())
     .send(DiffPanelMessage.OpenedBasePicker());
   assert.isUndefined(argsOf(s, "commits"));
-  assert.deepStrictEqual(argsOf(s, "refs"), {
-    environmentId: props.environmentId,
-    cwd: props.cwd,
-  });
-  s.loaded("refs", []);
+  // apps/web searches the server's local and remote refs apart, by what was typed.
+  const refs = { environmentId: props.environmentId, cwd: props.cwd, query: "" };
+  assert.deepStrictEqual(argsOf(s, "localRefs"), { ...refs, refKind: "local" });
+  assert.deepStrictEqual(argsOf(s, "remoteRefs"), { ...refs, refKind: "remote" });
+  s.loaded("localRefs", []).loaded("remoteRefs", []);
+  s.send(DiffPanelMessage.UpdatedRefQuery({ value: " rel " }));
+  assert.deepStrictEqual(argsOf(s, "localRefs"), { ...refs, refKind: "local", query: "rel" });
+  s.loaded("localRefs", []).loaded("remoteRefs", []);
 });
 
 const file = (path: string, diffStr = `@@ ${path}`): PatchFile => ({
@@ -82,7 +90,7 @@ const branch = {
 } as const;
 
 it("the branch diff shows its tracked changes, then the untracked files that join them", () => {
-  const s = Story.start(DiffPanelNoDeps, props);
+  const s = start(props);
   assert.deepStrictEqual(argsOf(s, "gitDiff"), branch);
   assert.isUndefined(argsOf(s, "turnDiff"));
 
@@ -94,7 +102,7 @@ it("the branch diff shows its tracked changes, then the untracked files that joi
 });
 
 it("a picked scope reads its own diff, and the refresh button reads it past the cache", () => {
-  const s = Story.start(DiffPanelNoDeps, props);
+  const s = start(props);
   s.loaded("gitDiff", preview());
 
   s.send(DiffPanelMessage.PickedScope({ scope: "unstaged" }));
@@ -105,14 +113,25 @@ it("a picked scope reads its own diff, and the refresh button reads it past the 
 
   s.send(DiffPanelMessage.PressedRefresh());
   const refresh = s.pending.find(({ command }) => command.name === "t3/panel/RefreshDiff");
-  assert.deepStrictEqual(refresh?.command.args, {
-    git: { ...branch, source: "working-tree" },
-    turn: null,
-  });
+  assert.deepStrictEqual(refresh?.command.args, { ...branch, source: "working-tree" });
+});
+
+it("whitespace and layout follow the session toggle and the client setting", () => {
+  // Another thread's panel turned whitespace back on for this session.
+  const s = Story.start(DiffPanelNoDeps, props).shared(DiffWhitespaceOverride, false);
+  assert.deepStrictEqual(argsOf(s, "gitDiff"), { ...branch, ignoreWhitespace: false });
+  s.loaded("gitDiff", preview());
+
+  s.send(DiffPanelMessage.ToggledWhitespace());
+  assert.deepStrictEqual(s.pending[0]?.command.name, "DiffWhitespaceOverride.set");
+  s.keepPending(s.pending[0]!.command);
+  s.send(DiffPanelMessage.PickedLayout({ layout: "split" }));
+  const save = s.pending.find(({ command }) => command.name === "t3/panel/SaveDiffLayout");
+  assert.deepStrictEqual(save?.command.args, { layout: "split" });
 });
 
 it("a turn's diff is its checkpoint range", () => {
-  const s = Story.start(DiffPanelNoDeps, { ...props, turnCount: 3 });
+  const s = start({ ...props, turnCount: 3 });
   s.loaded("gitDiff", preview()).send(DiffPanelMessage.PickedScope({ scope: "turn:2" }));
   assert.isUndefined(argsOf(s, "gitDiff"));
   assert.deepStrictEqual(argsOf(s, "turnDiff"), {
@@ -127,7 +146,7 @@ it("a turn's diff is its checkpoint range", () => {
 });
 
 it("a lazy diff reads the first patches, then the next ones as the list nears its end", () => {
-  const s = Story.start(DiffPanelNoDeps, props);
+  const s = start(props);
   const files = ["a", "b", "c", "d", "e", "f"].map((name) => file(`src/${name}.ts`, ""));
   s.loaded("gitDiff", preview({ files, patchesDeferred: true }));
   const patchArgs = (path: string) => ({
@@ -163,4 +182,27 @@ it("a lazy diff reads the first patches, then the next ones as the list nears it
     .send(DiffPanelMessage.PressedRetryFilePatch({ path: "src/e.ts" }));
   assert.strictEqual(s.pending[0]?.command.name, "t3/panel/RetryFilePatch");
   assert.deepStrictEqual(s.pending[0]?.command.args, patchArgs("src/e.ts"));
+});
+
+it("a tool call's diff shows the timeline's edit, opened, without a read", () => {
+  const edit = {
+    id: "item-1",
+    fileName: "src/a.ts",
+    additions: 1,
+    deletions: 0,
+    diffStr: "@@ -1 +1,2 @@\n a\n+b\n",
+    oldStr: "",
+    newStr: "",
+    status: "completed",
+  };
+  const s = start({ ...props, timelineFiles: [edit] });
+  s.loaded("gitDiff", preview()).send(
+    DiffPanelMessage.RequestedRevealFile({ path: "src/a.ts", scope: "tool-call:item-1" }),
+  );
+  assert.strictEqual(s.model.scope, "tool-call:item-1");
+  assert.isUndefined(argsOf(s, "gitDiff"));
+  assert.isUndefined(argsOf(s, "turnDiff"));
+  // The edit is local, so its file is found and scrolled to at once.
+  assert.strictEqual(s.model.revealPending, false);
+  assert.strictEqual(s.model.jump?.key, "tool-call:item-1:src/a.ts");
 });

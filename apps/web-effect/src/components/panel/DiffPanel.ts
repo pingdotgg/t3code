@@ -1,6 +1,8 @@
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -14,13 +16,16 @@ import { RenderExpandableReviewDiff, type PierreLineRange } from "../../lib/pier
 import { BranchCommit, FilesRequestError, filesErrorText } from "../../services/FilesApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import {
+  CHECKPOINT_DIFF_TRUNCATED_MARKER,
   DEFAULT_CLIENT_SETTINGS,
   EDITORS,
   EditorId,
   EnvironmentId,
   FileManagerRevealKind,
+  RepositoryIdentity,
   ThreadId,
 } from "@t3tools/contracts";
+import { projectCommitUrl } from "@t3tools/client-runtime/change-request-links";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { OpenFileInEditor } from "../files/fileActions.ts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
@@ -36,27 +41,28 @@ import {
   FlaskConicalOff,
   FolderTree,
   Info,
+  MessageCircle,
   Pencil,
   Pilcrow,
   RefreshCw,
   RotateCw,
   Rows3,
   TextWrap,
+  Trash2,
 } from "lucide";
 
 import {
   Button,
-  Empty,
+  InlineButton,
   Input,
   LucideIcon,
   type LucideIconNode,
   Menu,
   PlainButton,
   Popover,
-  Skeleton,
-  Spinner,
   Switch,
   Textarea,
+  Toast,
   Toggle,
   Tooltip,
   VirtualList,
@@ -73,9 +79,11 @@ import { FileTypeIcon } from "./panelIcons.ts";
 import * as DiffQueries from "./diffQueries.ts";
 import { PatchFile } from "../../domain/patch.ts";
 import { ResizeHandle } from "./resize.ts";
+import { DiffFileHeaderSkeleton, DiffPanelLoadingState } from "./diffSkeletons.ts";
 import { failureReason } from "../../lib/failureReason.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { storedDiffSelection } from "./diffSelection.ts";
+import { DiffWhitespaceOverride } from "./diffSession.ts";
 import {
   closedTooltip,
   IconButton,
@@ -84,8 +92,8 @@ import {
   type Tips,
   WithTooltip,
 } from "./chrome.ts";
-import { CopyText } from "./clipboard.ts";
 import { CheckpointTurn, checkpointTurns } from "./checkpointTurns.ts";
+import { toolCallDiff } from "./toolCallDiff.ts";
 import { formatRelativeTimeLabel, formatShortTimestamp } from "../../lib/time.ts";
 
 /** A file edit recorded in the thread timeline (a tool call), as ThreadView passes it. */
@@ -122,28 +130,30 @@ export const DiffPanelProps = Schema.Struct({
   timelineFiles: Schema.Array(TimelineDiffFile),
   theme: Schema.Literals(["dark", "light"]),
   revealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
+  /** The project's remote, which links a commit's SHA to its code host. */
+  repositoryIdentity: Schema.optional(Schema.NullOr(RepositoryIdentity)),
 });
 export type DiffPanelProps = typeof DiffPanelProps.Type;
 
-const DiffLayout = Schema.Literals(["unified", "split"]);
+const DiffLayout = Schema.Literals(["stacked", "split"]);
+type DiffLayout = typeof DiffLayout.Type;
 
 const DiffPreferences = Schema.Struct({
-  diffStyle: DiffLayout,
   hideTestFiles: Schema.Boolean,
   fileTreeOpen: Schema.Boolean,
-  treeWidth: Schema.Number,
+  /** Null until dragged: 40% of the row, at most 256px, as apps/web's FileExplorerPane. */
+  treeWidth: Schema.NullOr(Schema.Number),
 });
 type DiffPreferences = typeof DiffPreferences.Type;
 
-// apps/web's defaults: files collapsed, no tree. Line wrapping and whitespace follow the client's
-// settings, as apps/web's, with toggles that are not saved.
-const PREFERENCES_KEY = "t3code.effect.diffPanel.preferences.v2";
-const DEFAULT_PREFERENCES: DiffPreferences = {
-  diffStyle: "unified",
-  hideTestFiles: false,
-  fileTreeOpen: false,
-  treeWidth: 200,
-};
+// apps/web's keys, so both apps (and the PR Code tab) share these choices.
+const hideTestFilesStore = storedJson("t3code.diffHideTestFiles", Schema.Boolean);
+const fileTreeOpenStore = storedJson("t3code.diffFileTreeOpen", Schema.Boolean);
+const treeWidthStore = storedJson("t3code:diff-file-tree-width", Schema.Number);
+
+const TREE_MIN_WIDTH = 160;
+const TREE_MAX_WIDTH = 560;
+const TREE_DEFAULT_WIDTH = 256;
 
 const CommentDraft = Schema.Struct({
   fileId: Schema.String,
@@ -156,7 +166,7 @@ const CommentDraft = Schema.Struct({
 type FilePatchStatus = "loading" | "loaded" | "partial" | "failed";
 
 export const DiffPanelModel = Schema.Struct({
-  /** "branch", "unstaged", "tool-calls", "turn:<count>" or "commit:<sha>". */
+  /** "branch", "unstaged", "turn:<count>", "commit:<sha>" or "tool-call:<timeline item id>". */
   scope: Schema.String,
   scopeMenuOpen: Schema.Boolean,
   turnMenuOpen: Schema.Boolean,
@@ -165,11 +175,14 @@ export const DiffPanelModel = Schema.Struct({
   turns: Schema.Array(CheckpointTurn),
   timestampFormat: Schema.String,
   preferences: DiffPreferences,
-  /** Files start collapsed, as apps/web's; `false` marks one the user expanded. */
+  /** The client's stacked/split setting, which the layout toggle writes. */
+  diffLayout: DiffLayout,
+  /** The client's default file state; a file the user toggled keeps its own. */
+  filesCollapsed: Schema.Boolean,
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
   collapsedFolders: Schema.Record(Schema.String, Schema.Boolean),
   copiedPath: Schema.NullOr(Schema.String),
-  /** An action's failure, such as opening a file; it replaces the diff until a refresh. */
+  /** An action's failure, such as opening a file; shown above the diff until a refresh. */
   error: Schema.NullOr(Schema.String),
   commentDraft: Schema.NullOr(CommentDraft),
   /** The file header's context menu, at the pointer. */
@@ -190,17 +203,22 @@ export const DiffPanelModel = Schema.Struct({
   /** The client's word-wrap setting, and this panel's unsaved toggle of it. */
   wordWrap: Schema.Boolean,
   wrapOverride: Schema.NullOr(Schema.Boolean),
+  /** The client's setting; the session's toggle (`DiffWhitespaceOverride`) wins over it. */
   whitespaceSetting: Schema.Boolean,
-  whitespaceOverride: Schema.NullOr(Schema.Boolean),
   /** The comparison base the user picked for Changes; empty uses the server's default. */
   baseOverride: Schema.String,
   basePickerOpen: Schema.Boolean,
   refQuery: Schema.String,
-  /** A repository name, or empty for all of a multi-repository thread's changes. */
+  /**
+   * A turn's repository section to narrow to: a repository name, `ROOT_SECTION` for the thread's
+   * own folder, or empty for every section.
+   */
   repository: Schema.String,
   repositoryMenuOpen: Schema.Boolean,
   /** The file each scope was last scrolled to, kept for this tab like apps/web's. */
   anchors: Schema.Record(Schema.String, Schema.String),
+  /** The tree's selected file: the one last picked there, or asked for by a reveal. */
+  treeSelected: Schema.NullOr(Schema.String),
   /** The file the tree last jumped to; a new `id` scrolls the list to it again. */
   jump: Schema.NullOr(Schema.Struct({ key: Schema.String, id: Schema.Number })),
   tooltip: OpenTooltip,
@@ -229,6 +247,8 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
     wordWrap: Schema.Boolean,
     ignoreWhitespace: Schema.Boolean,
     timestampFormat: Schema.String,
+    diffLayout: DiffLayout,
+    filesCollapsed: Schema.Boolean,
   },
   OpenedBasePicker: {},
   DismissedBasePicker: {},
@@ -238,7 +258,7 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   DismissedRepositoryMenu: {},
   PickedRepository: { repository: Schema.String },
   ScrolledFiles: { first: Schema.Number, last: Schema.Number, scrolling: Schema.Boolean },
-  PickedLayout: { diffStyle: DiffLayout },
+  PickedLayout: { layout: DiffLayout },
   ToggledWrap: {},
   ToggledWhitespace: {},
   ToggledHideTests: {},
@@ -248,8 +268,10 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
   ToggledFile: { id: Schema.String },
   ToggledFolder: { path: Schema.String },
   ToggledAllFolders: { folded: Schema.Boolean },
-  PressedTreeFile: { id: Schema.String },
+  PressedTreeFile: { id: Schema.String, path: Schema.String },
   PressedCopyPath: { path: Schema.String },
+  CopiedPath: { path: Schema.String },
+  FailedCopyPath: { message: Schema.String },
   PressedOpenFile: { path: Schema.String },
   PressedCommentGutter: {
     fileId: Schema.String,
@@ -287,21 +309,44 @@ export const DiffPanelEvents = UiSchema.TaggedEnum({
 });
 export type DiffPanelEvents = typeof DiffPanelEvents.Type;
 
-/** Reads the shown diff again, past its cached reads; the files shown stay until it answers. */
+/** Reads the shown git diff again, past its cached reads; the files shown stay until it answers. */
 class RefreshDiff extends Command.Service<RefreshDiff>()("t3/panel/RefreshDiff", {
-  args: {
-    git: Schema.NullOr(DiffQueries.GitComparison),
-    turn: Schema.NullOr(DiffQueries.TurnDiffQuery.args),
-  },
+  args: DiffQueries.GitComparison,
   success: Component.Noop,
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ git, turn }) =>
-      Effect.gen(function* () {
-        if (git !== null) yield* DiffQueries.refreshGitDiff(git);
-        if (turn !== null) yield* DiffQueries.TurnDiffQuery.invalidate(turn);
-        return Component.noop;
-      }),
+    Effect.succeed((git) => DiffQueries.refreshGitDiff(git).pipe(Effect.as(Component.noop))),
+  );
+}
+
+/** apps/web's DiffFilePathCopyButton write; a refused write is a toast. */
+class CopyPath extends Command.Service<CopyPath>()("t3/panel/CopyPath", {
+  args: { path: Schema.String, text: Schema.String },
+  success: DiffPanelMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ path, text }) =>
+      Effect.tryPromise({
+        try: () => navigator.clipboard.writeText(text),
+        catch: failureReason,
+      }).pipe(
+        Effect.match({
+          onSuccess: () => DiffPanelMessage.CopiedPath({ path }),
+          onFailure: (message) => DiffPanelMessage.FailedCopyPath({ message }),
+        }),
+      ),
+    ),
+  );
+}
+
+/** Reads the commit list again as its submenu opens, as apps/web's. */
+class RefreshCommits extends Command.Service<RefreshCommits>()("t3/panel/RefreshCommits", {
+  args: DiffQueries.BranchCommitsQuery.args,
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      DiffQueries.BranchCommitsQuery.invalidate(args).pipe(Effect.as(Component.noop)),
     ),
   );
 }
@@ -332,7 +377,23 @@ interface ShownDiff {
   readonly untrackedFailed: boolean;
   /** A git diff too big to send whole: each file's patch is read when it is needed. */
   readonly lazy: boolean;
+  /** Which read this is, so an image preview reads its file again on a refresh. */
+  readonly revision: string;
 }
+
+/** A diff read from no git comparison: a turn's or a tool call's. */
+const NO_GIT: Omit<ShownDiff, "files"> = {
+  truncated: false,
+  patchesDeferred: false,
+  fileStats: false,
+  baseRef: null,
+  headRef: null,
+  mergeBase: null,
+  incomplete: false,
+  untrackedFailed: false,
+  lazy: false,
+  revision: "",
+};
 
 interface DiffResults {
   readonly gitDiff: AsyncResult.AsyncResult<DiffQueries.GitDiffPreview, FilesRequestError>;
@@ -343,6 +404,7 @@ interface DiffResults {
 const gitComparisonOf = (
   props: DiffPanelProps,
   model: DiffPanelModel,
+  ignoreWhitespace: boolean,
 ): DiffQueries.GitComparison | null => {
   const source = gitSourceOf(model.scope);
   if (props.cwd.length === 0 || source === null) return null;
@@ -350,28 +412,35 @@ const gitComparisonOf = (
     environmentId: props.environmentId,
     cwd: props.cwd,
     source,
-    ignoreWhitespace: ignoreWhitespaceOf(model),
+    ignoreWhitespace,
     baseRef: model.scope === "branch" ? model.baseOverride : "",
     commitSha: source === "commit" ? model.scope.slice(7) : "",
   };
 };
 
-// Tool-call items reach the client without their patches, so the thread's own edits are its
-// checkpoint diff from the start, as React's full-thread diff.
-const turnRangeOf = (props: DiffPanelProps, model: DiffPanelModel) => {
-  if (props.cwd.length === 0 || gitSourceOf(model.scope) !== null) return null;
-  const turnCount = latestTurnOf(props, model);
-  const range = model.scope.startsWith("turn:")
-    ? { from: Math.max(0, Number(model.scope.slice(5)) - 1), to: Number(model.scope.slice(5)) }
-    : { from: 0, to: turnCount };
+const turnRangeOf = (props: DiffPanelProps, model: DiffPanelModel, ignoreWhitespace: boolean) => {
+  if (props.cwd.length === 0 || !model.scope.startsWith("turn:")) return null;
+  const turn = Number(model.scope.slice(5));
+  // "Latest turn" before any turn completed reads nothing.
+  if (turn < 1) return null;
   return {
     environmentId: props.environmentId,
     threadId: props.threadId,
-    fromTurnCount: range.from,
-    toTurnCount: range.to,
-    ignoreWhitespace: ignoreWhitespaceOf(model),
+    fromTurnCount: turn - 1,
+    toTurnCount: turn,
+    ignoreWhitespace,
   };
 };
+
+const isToolCallScope = (scope: string) => scope.startsWith("tool-call:");
+
+/** The timeline edit a tool-call scope shows, as apps/web's per-tool-call diff. */
+const toolCallOf = (props: Pick<DiffPanelProps, "timelineFiles">, scope: string) =>
+  isToolCallScope(scope)
+    ? (props.timelineFiles.find((entry) => `tool-call:${entry.id}` === scope) ?? null)
+    : null;
+
+const NO_READ = AsyncResult.success(null);
 
 /** Which selection a diff belongs to; a kept diff of another one is not shown while it loads. */
 const selectionOf = (props: DiffPanelProps, model: DiffPanelModel) =>
@@ -382,7 +451,11 @@ const mainRead = (
   model: DiffPanelModel,
   queries: DiffResults,
 ): AsyncResult.AsyncResult<unknown, FilesRequestError> =>
-  gitSourceOf(model.scope) === null ? queries.turnDiff : queries.gitDiff;
+  isToolCallScope(model.scope)
+    ? NO_READ
+    : gitSourceOf(model.scope) === null
+      ? queries.turnDiff
+      : queries.gitDiff;
 
 /** A read settled for the panel's current args. */
 const settled = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
@@ -398,6 +471,12 @@ const shownDiff = (
   queries: DiffResults,
 ): ShownDiff | null => {
   if (props.cwd.length === 0) return null;
+  if (isToolCallScope(model.scope)) {
+    const edit = toolCallOf(props, model.scope);
+    if (edit === null) return null;
+    const { files, truncated } = toolCallDiff(edit);
+    return { ...NO_GIT, files, truncated };
+  }
   const git = gitSourceOf(model.scope) !== null;
   const result = mainRead(model, queries);
   if (AsyncResult.isFailure(result) && !result.waiting) return null;
@@ -409,23 +488,11 @@ const shownDiff = (
       ...value,
       incomplete: value.completionToken !== null,
       lazy: (value.truncated || value.patchesDeferred) && value.files.length > 0,
+      revision: value.revision,
     };
   }
   const files = Option.getOrNull(AsyncResult.value(queries.turnDiff));
-  return files === null
-    ? null
-    : {
-        files,
-        truncated: false,
-        patchesDeferred: false,
-        fileStats: false,
-        baseRef: null,
-        headRef: null,
-        mergeBase: null,
-        incomplete: false,
-        untrackedFailed: false,
-        lazy: false,
-      };
+  return files === null ? null : { ...NO_GIT, files };
 };
 
 /** The main read's failure, as the panel shows it. */
@@ -526,9 +593,11 @@ const revealKindForOs = (os: string): FileManagerRevealKind =>
 
 const INITIAL_PATCH_COUNT = 4;
 
+/** The session's whitespace toggle, else the client's setting, as apps/web's. */
 const ignoreWhitespaceOf = (
-  model: Pick<DiffPanelModel, "whitespaceOverride" | "whitespaceSetting">,
-) => model.whitespaceOverride ?? model.whitespaceSetting;
+  model: Pick<DiffPanelModel, "whitespaceSetting">,
+  reads: { readonly whitespace: boolean | null },
+) => reads.whitespace ?? model.whitespaceSetting;
 
 type FilePatches = Component.KeyedResults<typeof DiffQueries.FilePatchQuery>;
 
@@ -559,7 +628,12 @@ const lazyPaths = (model: DiffPanelModel, diff: ShownDiff) =>
  * The lazy diff's patch reads: the first files down to the loading boundary, and every file
  * the user opened, as apps/web's lazy review patches.
  */
-const patchArgs = (props: DiffPanelProps, model: DiffPanelModel, diff: ShownDiff | null) => {
+const patchArgs = (
+  props: DiffPanelProps,
+  model: DiffPanelModel,
+  diff: ShownDiff | null,
+  ignoreWhitespace: boolean,
+) => {
   const source = gitSourceOf(model.scope);
   if (diff === null || !diff.lazy || source === null) return [];
   const asked = new Set(lazyPaths(model, diff).slice(0, model.patchLimit));
@@ -570,7 +644,7 @@ const patchArgs = (props: DiffPanelProps, model: DiffPanelModel, diff: ShownDiff
             environmentId: props.environmentId,
             cwd: props.cwd,
             source,
-            ignoreWhitespace: ignoreWhitespaceOf(model),
+            ignoreWhitespace,
             baseRef:
               source === "commit" ? model.baseOverride : (diff.baseRef ?? model.baseOverride),
             commitSha: source === "commit" ? model.scope.slice(7) : "",
@@ -612,7 +686,7 @@ const scopeLabel = (
 ) => {
   if (scope === "branch") return m(msg("Changes"));
   if (scope === "unstaged") return m(msg("Uncommitted"));
-  if (scope === "tool-calls") return m(msg("Tool calls"));
+  if (scope.startsWith("tool-call:")) return m(msg("Tool call"));
   if (scope.startsWith("commit:")) {
     const sha = scope.slice(7);
     return (
@@ -734,8 +808,11 @@ const compactCount = (value: number): string => {
 const lucideIcon = <M>(h: Html.H<M>, node: LucideIconNode, className: string) =>
   LucideIcon(h, node).attr("class", `pointer-events-none ${className}`);
 
-const isCollapsed = (model: Pick<DiffPanelModel, "collapsed">, id: string) =>
-  model.collapsed[id] !== false;
+/** A file the user toggled keeps its state; the rest follow the client's default file state. */
+const isCollapsed = (
+  model: Pick<DiffPanelModel, "collapsed" | "filesCollapsed" | "scope">,
+  id: string,
+) => model.collapsed[id] ?? (model.filesCollapsed && !isToolCallScope(model.scope));
 
 // Pierre's file change glyphs (the diffs header's sprite), drawn in the change's color.
 const CHANGE_ICONS: Readonly<Record<string, readonly [ReadonlyArray<string>, string]>> = {
@@ -775,15 +852,47 @@ const changeIcon = <M>(h: Html.H<M>, changeType: string) => {
     .children(paths.map((d, index) => h.el("path").key(String(index)).attrs({ d })));
 };
 
-const storedPreferences = storedJson(PREFERENCES_KEY, DiffPreferences);
-const persistPreferences = (preferences: DiffPreferences) => storedPreferences.save(preferences);
+const readPreferences = (): DiffPreferences => ({
+  hideTestFiles: hideTestFilesStore.readOr(false),
+  fileTreeOpen: fileTreeOpenStore.readOr(false),
+  treeWidth: Option.getOrNull(treeWidthStore.read()),
+});
+
+/** apps/web writes the stacked/split choice to the client settings, so every diff follows it. */
+class SaveDiffLayout extends Command.Service<SaveDiffLayout>()("t3/panel/SaveDiffLayout", {
+  args: { layout: DiffLayout },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ layout }) =>
+        settings.updateClientSettings({ diffLayout: layout }).pipe(Effect.as(Component.noop));
+    }),
+  );
+}
 
 const threadKey = (props: DiffPanelProps) => props.threadId || props.cwd;
 
+const refsArgs = (
+  props: DiffPanelProps,
+  model: Pick<DiffPanelModel, "basePickerOpen" | "refQuery">,
+  refKind: "local" | "remote",
+) =>
+  props.cwd.length > 0 && model.basePickerOpen
+    ? { environmentId: props.environmentId, cwd: props.cwd, refKind, query: model.refQuery.trim() }
+    : undefined;
+
+const commitsArgs = (props: DiffPanelProps, model: Pick<DiffPanelModel, "baseOverride">) => ({
+  environmentId: props.environmentId,
+  cwd: props.cwd,
+  baseRef: model.baseOverride,
+});
+
 // apps/web keeps a thread's diff selection across sessions, and its folds and scroll per tab.
 const storedSelection = (props: DiffPanelProps) => storedDiffSelection(threadKey(props));
-const persistSelection = (props: DiffPanelProps, scope: string, baseRef: string) =>
-  storedSelection(props).save({ scope, baseRef });
+const persistSelection = (props: DiffPanelProps, scope: string, baseRef: string, repository = "") =>
+  storedSelection(props).save({ scope, baseRef, repository });
 
 const DiffViewState = Schema.Struct({
   collapsed: Schema.Record(Schema.String, Schema.Boolean),
@@ -813,9 +922,29 @@ const persistView = (props: DiffPanelProps, model: Pick<DiffPanelModel, "collaps
 const restorableScope = (props: DiffPanelProps, scope: string) => {
   // The checkpointed turns arrive after the panel opens, so any saved turn is kept.
   if (scope.startsWith("turn:")) return Number(scope.slice(5)) >= 1;
-  if (scope === "tool-calls") return props.timelineFiles.length > 0;
+  if (scope.startsWith("tool-call:")) return toolCallOf(props, scope) !== null;
   return scope === "branch" || scope === "unstaged" || scope.startsWith("commit:");
 };
+
+/**
+ * The working-tree image a file's change shows instead of its patch, as apps/web's: a binary
+ * image change, not a deletion, in a scope that ends at the working tree.
+ */
+const imagePreviewPath = (
+  model: Pick<DiffPanelModel, "scope">,
+  patch: PatchFile,
+  diffStr: string,
+): string | null =>
+  (model.scope === "branch" || model.scope === "unstaged") &&
+  patch.changeType !== "deleted" &&
+  !patch.repository &&
+  isWorkspaceImagePreviewPath(patch.path) &&
+  !/^@@ /m.test(diffStr)
+    ? patch.path
+    : null;
+
+/** apps/web's key for the thread folder's own section of a turn diff. */
+const ROOT_SECTION = ".";
 
 /** The files the list shows: the picked repository's, without hidden test files. */
 const shownFiles = (model: DiffPanelModel, diff: ShownDiff | null) => {
@@ -823,7 +952,7 @@ const shownFiles = (model: DiffPanelModel, diff: ShownDiff | null) => {
   const inRepository =
     model.repository.length === 0
       ? all
-      : all.filter((file) => file.patch.repository === model.repository);
+      : all.filter((file) => (file.patch.repository ?? ROOT_SECTION) === model.repository);
   const visible = model.preferences.hideTestFiles
     ? inRepository.filter(
         (file) => file.patch.path === model.requestedPath || !isTestChangedFile(file.patch.path),
@@ -861,40 +990,70 @@ export const DiffPanelNoDeps = Html.component({
   model: DiffPanelModel,
   message: DiffPanelMessage,
   events: DiffPanelEvents,
-  reads: { i18n: I18n },
+  reads: {
+    i18n: I18n,
+    whitespace: DiffWhitespaceOverride,
+  },
   queries: {
     // The scope menu's commit list, and the label of a picked commit.
     commits: {
       query: DiffQueries.BranchCommitsQuery,
       args: ({ model, props }) =>
         props.cwd.length > 0 && (model.scopeMenuOpen || model.scope.startsWith("commit:"))
-          ? { environmentId: props.environmentId, cwd: props.cwd, baseRef: model.baseOverride }
+          ? commitsArgs(props, model)
           : undefined,
       dropPrevious: true,
     },
-    refs: {
+    // apps/web's base-ref search: the server's 100 best local and remote matches.
+    localRefs: {
       query: DiffQueries.VcsRefsQuery,
-      args: ({ model, props }) =>
-        props.cwd.length > 0 && model.basePickerOpen
-          ? { environmentId: props.environmentId, cwd: props.cwd }
-          : undefined,
-      dropPrevious: true,
+      args: ({ model, props }) => refsArgs(props, model, "local"),
+    },
+    remoteRefs: {
+      query: DiffQueries.VcsRefsQuery,
+      args: ({ model, props }) => refsArgs(props, model, "remote"),
     },
     // The selection's diff. A changed whitespace setting keeps the files shown while it reads.
     gitDiff: {
       query: DiffQueries.GitDiffStream,
-      args: ({ model, props }) => gitComparisonOf(props, model) ?? undefined,
+      args: ({ model, props, reads }) =>
+        gitComparisonOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined,
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
     },
     turnDiff: {
       query: DiffQueries.TurnDiffQuery,
-      args: ({ model, props }) => turnRangeOf(props, model) ?? undefined,
+      args: ({ model, props, reads }) =>
+        turnRangeOf(props, model, ignoreWhitespaceOf(model, reads)) ?? undefined,
       onChange: (result) => (settled(result) ? DiffPanelMessage.LoadedDiff() : undefined),
+    },
+    images: {
+      queryMany: DiffQueries.DiffImageUrlQuery,
+      args: ({ model, props, queries }) => {
+        const diff = shownDiff(props, model, queries);
+        if (diff === null || props.cwd.length === 0) return [];
+        const reads = patchesByPath(queries.patches);
+        return shownFiles(model, diff).visible.flatMap(({ id, patch }) => {
+          const read = diff.lazy ? reads.get(patch.path) : undefined;
+          if (isCollapsed(model, id) || (diff.lazy && !hasPatch(read?.status))) return [];
+          const path = imagePreviewPath(model, patch, read?.diffStr ?? patch.diffStr);
+          return path === null
+            ? []
+            : [
+                {
+                  environmentId: props.environmentId,
+                  threadId: props.threadId.length > 0 ? props.threadId : null,
+                  cwd: props.cwd,
+                  relativePath: path,
+                  revision: diff.revision,
+                },
+              ];
+        });
+      },
     },
     patches: {
       queryMany: DiffQueries.FilePatchQuery,
-      args: ({ model, props, queries }) =>
-        patchArgs(props, model, shownDiff(props, model, queries)),
+      args: ({ model, props, queries, reads }) =>
+        patchArgs(props, model, shownDiff(props, model, queries), ignoreWhitespaceOf(model, reads)),
       onChange: (_, changes) =>
         changes.some(({ result }) => settled(result))
           ? DiffPanelMessage.SettledFilePatch()
@@ -916,7 +1075,9 @@ export const DiffPanelNoDeps = Html.component({
       commitMenuOpen: false,
       turns: [],
       timestampFormat: DEFAULT_CLIENT_SETTINGS.timestampFormat,
-      preferences: storedPreferences.readOr(DEFAULT_PREFERENCES),
+      preferences: readPreferences(),
+      diffLayout: DEFAULT_CLIENT_SETTINGS.diffLayout,
+      filesCollapsed: DEFAULT_CLIENT_SETTINGS.diffFilesCollapsed,
       collapsed: view?.collapsed ?? {},
       collapsedFolders: {},
       copiedPath: null,
@@ -933,13 +1094,13 @@ export const DiffPanelNoDeps = Html.component({
       wordWrap: DEFAULT_CLIENT_SETTINGS.wordWrap,
       wrapOverride: null,
       whitespaceSetting: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
-      whitespaceOverride: null,
       baseOverride: selection?.baseRef ?? "",
       basePickerOpen: false,
       refQuery: "",
-      repository: "",
+      repository: scope.startsWith("turn:") ? (selection?.repository ?? "") : "",
       repositoryMenuOpen: false,
       anchors,
+      treeSelected: null,
       jump: anchorJump({ anchors, jump: null }, scope),
       tooltip: null,
       requestedPath: null,
@@ -954,33 +1115,48 @@ export const DiffPanelNoDeps = Html.component({
       $.evolve({ scopeMenuOpen: false, turnMenuOpen: false, commitMenuOpen: false }),
     OpenedTurnMenu: ($) => $.evolve({ turnMenuOpen: true, commitMenuOpen: false }),
     DismissedTurnMenu: ($) => $.evolve({ turnMenuOpen: false }),
-    // As apps/web's, the open list stays; a stale one refetches behind it.
-    OpenedCommitMenu: ($) => $.evolve({ commitMenuOpen: true, turnMenuOpen: false }),
+    // As apps/web's, the list shown stays while it is read again behind it.
+    OpenedCommitMenu: ($) => {
+      const step = $.evolve({ commitMenuOpen: true, turnMenuOpen: false });
+      const read = $.queries.commits;
+      return $.model.commitMenuOpen || !AsyncResult.isSuccess(read)
+        ? step
+        : step.run(RefreshCommits.make(commitsArgs($.props, $.model)));
+    },
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => $.evolve({ turns }),
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
-      const requested = { ...$.model, requestedPath: path, revealPending: true };
-      if (scope === $.model.scope) {
-        const { model, commands } = revealRequested($.props, requested, diffOf($));
-        return $.evolve(model).run(...commands);
-      }
-      return $.evolve({
-        ...requested,
-        scope,
-        scopeMenuOpen: false,
-        turnMenuOpen: false,
-        commitMenuOpen: false,
-        error: null,
-        commentDraft: null,
-        repository: "",
-        patchLimit: INITIAL_PATCH_COUNT,
-      });
+      const requested = {
+        ...$.model,
+        requestedPath: path,
+        revealPending: true,
+        treeSelected: path,
+      };
+      const next =
+        scope === $.model.scope
+          ? requested
+          : {
+              ...requested,
+              scope,
+              scopeMenuOpen: false,
+              turnMenuOpen: false,
+              commitMenuOpen: false,
+              error: null,
+              commentDraft: null,
+              repository: "",
+              patchLimit: INITIAL_PATCH_COUNT,
+            };
+      // Another read's diff reveals the file once it loads; a tool call's is held, so it does now.
+      if (scope !== $.model.scope && !isToolCallScope(scope)) return $.evolve(next);
+      const { model, commands } = revealRequested($.props, next, diffOf({ ...$, model: next }));
+      return $.evolve(model).run(...commands);
     },
     PickedScope: ($, { scope }) =>
       $.evolve({
         requestedPath: null,
         revealPending: false,
+        treeSelected: null,
         scope,
         scopeMenuOpen: false,
         turnMenuOpen: false,
@@ -991,15 +1167,10 @@ export const DiffPanelNoDeps = Html.component({
         patchLimit: INITIAL_PATCH_COUNT,
         jump: anchorJump($.model, scope),
       }).run(persistSelection($.props, scope, $.model.baseOverride)),
-    PressedRefresh: ($) =>
-      $.props.cwd.length > 0
-        ? $.evolve({ error: null }).run(
-            RefreshDiff.make({
-              git: gitComparisonOf($.props, $.model),
-              turn: turnRangeOf($.props, $.model),
-            }),
-          )
-        : $,
+    PressedRefresh: ($) => {
+      const git = gitComparisonOf($.props, $.model, ignoreWhitespaceOf($.model, $.reads));
+      return git === null ? $ : $.evolve({ error: null }).run(RefreshDiff.make(git));
+    },
     LoadedDiff: ($) => {
       const shown = { ...$.model, shownSelection: selectionOf($.props, $.model) };
       const revealed = revealRequested($.props, shown, diffOf({ ...$, model: shown }));
@@ -1020,17 +1191,16 @@ export const DiffPanelNoDeps = Html.component({
             patchLimit: nextPatchLimit($.model, diffOf($), $.queries.patches),
           })
         : $.evolve({ boundaryNear: false }),
-    ChangedDiffSettings: ($, { wordWrap, ignoreWhitespace, timestampFormat }) => {
+    ChangedDiffSettings: ($, { ignoreWhitespace, ...settings }) => {
       const next = { ...$.model, whitespaceSetting: ignoreWhitespace };
       // The first settings can differ from the defaults the first read used.
-      if (ignoreWhitespaceOf(next) === ignoreWhitespaceOf($.model) || $.props.cwd.length === 0) {
-        return $.evolve({ wordWrap, whitespaceSetting: ignoreWhitespace, timestampFormat });
-      }
+      const reread =
+        ignoreWhitespaceOf(next, $.reads) !== ignoreWhitespaceOf($.model, $.reads) &&
+        $.props.cwd.length > 0;
       return $.evolve({
-        wordWrap,
+        ...settings,
         whitespaceSetting: ignoreWhitespace,
-        timestampFormat,
-        patchLimit: INITIAL_PATCH_COUNT,
+        ...(reread ? { patchLimit: INITIAL_PATCH_COUNT } : {}),
       });
     },
     OpenedBasePicker: ($) => $.evolve({ basePickerOpen: true, refQuery: "" }),
@@ -1045,7 +1215,10 @@ export const DiffPanelNoDeps = Html.component({
       }).run(persistSelection($.props, "branch", ref)),
     OpenedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: true }),
     DismissedRepositoryMenu: ($) => $.evolve({ repositoryMenuOpen: false }),
-    PickedRepository: ($, { repository }) => $.evolve({ repository, repositoryMenuOpen: false }),
+    PickedRepository: ($, { repository }) =>
+      $.evolve({ repository, repositoryMenuOpen: false }).run(
+        persistSelection($.props, $.model.scope, $.model.baseOverride, repository),
+      ),
     ScrolledFiles: ($, { first, scrolling }) => {
       const { visible } = shownFiles($.model, diffOf($));
       const anchor = visible[first]?.id;
@@ -1055,35 +1228,30 @@ export const DiffPanelNoDeps = Html.component({
         persistView($.props, { collapsed: $.model.collapsed, anchors }),
       );
     },
-    PickedLayout: ($, { diffStyle }) => {
-      const preferences = { ...$.model.preferences, diffStyle };
-      return $.evolve({ preferences }).run(persistPreferences(preferences));
-    },
+    PickedLayout: ($, { layout }) =>
+      $.evolve({ diffLayout: layout }).run(SaveDiffLayout.make({ layout })),
     ToggledWrap: ($) => $.evolve({ wrapOverride: !($.model.wrapOverride ?? $.model.wordWrap) }),
-    ToggledWhitespace: ($) => {
-      const next = { ...$.model, whitespaceOverride: !ignoreWhitespaceOf($.model) };
-      return $.evolve({
-        whitespaceOverride: next.whitespaceOverride,
-        patchLimit: INITIAL_PATCH_COUNT,
-      });
-    },
+    ToggledWhitespace: ($) =>
+      $.evolve({ patchLimit: INITIAL_PATCH_COUNT }).run(
+        DiffWhitespaceOverride.set(!ignoreWhitespaceOf($.model, $.reads)),
+      ),
     ToggledHideTests: ($) => {
       const preferences = {
         ...$.model.preferences,
         hideTestFiles: !$.model.preferences.hideTestFiles,
       };
-      return $.evolve({ preferences }).run(persistPreferences(preferences));
+      return $.evolve({ preferences }).run(hideTestFilesStore.save(preferences.hideTestFiles));
     },
     ToggledFileTree: ($) => {
       const preferences = {
         ...$.model.preferences,
         fileTreeOpen: !$.model.preferences.fileTreeOpen,
       };
-      return $.evolve({ preferences }).run(persistPreferences(preferences));
+      return $.evolve({ preferences }).run(fileTreeOpenStore.save(preferences.fileTreeOpen));
     },
     ResizedFileTree: ($, { width }) => {
       const preferences = { ...$.model.preferences, treeWidth: width };
-      return $.evolve({ preferences }).run(persistPreferences(preferences));
+      return $.evolve({ preferences }).run(treeWidthStore.save(width));
     },
     ToggledCollapseAll: ($) => {
       const ids = activeFiles($.model, diffOf($)).map((file) => file.id);
@@ -1117,15 +1285,27 @@ export const DiffPanelNoDeps = Html.component({
       }),
     ToggledFolder: ($, { path }) =>
       $.evolve({ collapsedFolders: (prev) => ({ ...prev, [path]: !prev[path] }) }),
-    PressedTreeFile: ($, { id }) => {
+    PressedTreeFile: ($, { id, path }) => {
       const collapsed = { ...$.model.collapsed, [id]: false };
       return $.evolve({
         collapsed,
+        treeSelected: path,
         jump: { key: id, id: ($.model.jump?.id ?? 0) + 1 },
       }).run(persistView($.props, { ...$.model, collapsed }));
     },
     PressedCopyPath: ($, { path }) =>
-      $.evolve({ copiedPath: path }).run(CopyText.make({ text: path })),
+      $.run(CopyPath.make({ path, text: formatFilePathForClipboard(path, $.props.cwd) })),
+    CopiedPath: ($, { path }) => $.evolve({ copiedPath: path }),
+    FailedCopyPath: ($, { message }) =>
+      $.evolve({ copiedPath: null }).send(
+        Toast.Owner,
+        Toast.add({
+          id: "diff-copy-path",
+          variant: "error",
+          title: messagesFor($.reads.i18n.locale)(msg("Failed to copy")),
+          description: message,
+        }),
+      ),
     PressedOpenFile: ($, { path }) => $.emit(DiffPanelEvents.RequestedOpenFile({ path })),
     PressedCommentGutter: ($, { fileId, path, start, end }) =>
       $.evolve({ commentDraft: { fileId, path, start, end, text: "" } }),
@@ -1247,12 +1427,16 @@ export const DiffPanelNoDeps = Html.component({
               wordWrap: settings.wordWrap,
               ignoreWhitespace: settings.diffIgnoreWhitespace,
               timestampFormat: settings.timestampFormat,
+              diffLayout: settings.diffLayout,
+              filesCollapsed: settings.diffFilesCollapsed,
             })),
             Stream.changesWith(
               (a, b) =>
                 a.wordWrap === b.wordWrap &&
                 a.ignoreWhitespace === b.ignoreWhitespace &&
-                a.timestampFormat === b.timestampFormat,
+                a.timestampFormat === b.timestampFormat &&
+                a.diffLayout === b.diffLayout &&
+                a.filesCollapsed === b.filesCollapsed,
             ),
             Stream.map((settings) => DiffPanelMessage.ChangedDiffSettings(settings)),
           ),
@@ -1263,45 +1447,80 @@ export const DiffPanelNoDeps = Html.component({
   view: (h, model) => {
     const props = h.props;
     const wrap = model.wrapOverride ?? model.wordWrap;
+    const ignoreWhitespace = ignoreWhitespaceOf(model, h.reads);
     const m = messagesFor(h.reads.i18n.locale);
     const diff = shownDiff(props, model, h.queries);
     const lazy = diff?.lazy === true;
     const patchReads = patchesByPath(h.queries.patches);
     const error = model.error ?? diffError(props, model, h.queries);
     const loading = diffLoading(props, model, h.queries, diff);
+    const refreshing = loading || h.queries.patches.some(({ result }) => !settled(result));
     // The compared refs stay labelled while another git selection loads.
     const compared = Option.getOrNull(AsyncResult.value(h.queries.gitDiff));
     const headRef = compared?.headRef ?? null;
     const { all, inRepository, visible } = shownFiles(model, diff);
-    const repositories = [
-      ...new Set(all.flatMap((file) => (file.patch.repository ? [file.patch.repository] : []))),
-    ];
+    // apps/web's turn diff sections: the thread folder's own, then each tracked repository's.
+    const repositories = all.some((file) => file.patch.repository !== undefined)
+      ? [...new Set(all.map((file) => file.patch.repository ?? ROOT_SECTION))].toSorted(
+          (left, right) => Number(right === ROOT_SECTION) - Number(left === ROOT_SECTION),
+        )
+      : [];
+    const sectionName = (key: string) => (key === ROOT_SECTION ? m(msg("Project folder")) : key);
+    // Two pickers leave no room for these in a phone-width panel.
+    const narrowHidden = repositories.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
     const testCount = inRepository.filter((file) => isTestChangedFile(file.patch.path)).length;
-    const additions = visible.reduce((sum, file) => sum + file.patch.additions, 0);
-    const deletions = visible.reduce((sum, file) => sum + file.patch.deletions, 0);
+    // apps/web's totals count hidden test files too; a git scope's count its whole source.
+    const counted = gitSourceOf(model.scope) !== null ? all : inRepository;
+    const additions = counted.reduce((sum, file) => sum + file.patch.additions, 0);
+    const deletions = counted.reduce((sum, file) => sum + file.patch.deletions, 0);
     const allCollapsed = visible.length > 0 && visible.every((file) => isCollapsed(model, file.id));
     const latestTurn = latestTurnOf(props, model);
-    const loadedCommits = Option.getOrNull(AsyncResult.value(h.queries.commits));
+    const commitList = Option.getOrNull(AsyncResult.value(h.queries.commits));
+    const loadedCommits = commitList?.commits ?? null;
     const label = scopeLabel(model.scope, latestTurn, loadedCommits, m);
+    const commitsRead = h.queries.commits;
+    const commitsError =
+      AsyncResult.isFailure(commitsRead) && !commitsRead.waiting
+        ? Option.match(AsyncResult.error(commitsRead), {
+            onNone: () => failureReason(Cause.squash(commitsRead.cause)),
+            onSome: filesErrorText,
+          })
+        : null;
+    const commitsStatus =
+      commitsError ??
+      (commitList === null
+        ? m(msg("Loading commits..."))
+        : commitList.commits.length === 0
+          ? m(msg("No commits on this branch."))
+          : commitList.truncated
+            ? m(
+                msg`${plural({ count: commitList.commits.length }, { one: gtPart`Showing latest ${{ count: commitList.commits.length }} commits`, other: gtPart`Showing latest ${{ count: commitList.commits.length }} commits` })}`,
+              )
+            : null);
+    const commitUrl = (sha: string) => projectCommitUrl(props.repositoryIdentity, sha);
+    const headerSha = model.scope.startsWith("commit:") ? model.scope.slice(7) : null;
+    const headerShaUrl = headerSha === null ? null : commitUrl(headerSha);
+    const shaLink = (sha: string, url: string, className: string) =>
+      h.a
+        .attr("href", url)
+        .attr("target", "_blank")
+        .attr("rel", "noopener noreferrer")
+        // The code host's page, not this pane's commit selection.
+        .on("click", () => undefined)
+        .class(className)
+        .children(sha.slice(0, 7));
     const gitSource = gitSourceOf(model.scope);
     const turns = turnEntries(props, model);
     const commits = loadedCommits ?? [];
     const timestampFormat = model.timestampFormat as TimestampFormat;
-    const latestValue = latestTurn > 0 ? `turn:${latestTurn}` : null;
     const topItems = [
       { value: "branch", label: m(msg("Changes")) },
       { value: "unstaged", label: m(msg("Uncommitted")) },
-      ...(latestValue === null ? [] : [{ value: latestValue, label: m(msg("Latest turn")) }]),
-      // apps/web reaches one tool call's diff from the timeline; here the thread's edits list.
-      ...(props.timelineFiles.length > 0
-        ? [{ value: "tool-calls", label: m(msg("Tool calls")) }]
-        : []),
+      { value: `turn:${latestTurn}`, label: m(msg("Latest turn")) },
     ];
     const scopeItems = [
       ...topItems.map((item) => ({ ...item, checked: item.value === model.scope })),
-      ...(turns.length > 0
-        ? [{ value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) }]
-        : []),
+      { value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) },
       { value: "submenu:commits", label: m(msg("Commits")) },
     ];
     const turnItems = turns.map((turn) => ({
@@ -1339,10 +1558,29 @@ export const DiffPanelNoDeps = Html.component({
             .attr("aria-label", m(msg`Diff scope: ${{ scope: label }}`))
             .attr("data-workspace-focus-default", "")
             .class("max-w-full")
+            .class(headerSha !== null ? "min-w-0 shrink" : undefined)
             .children(
               h.span.class("truncate").children(label),
               lucideIcon(h, ChevronDown, "size-3.5 shrink-0 opacity-70"),
             ),
+          headerSha === null
+            ? null
+            : headerShaUrl === null
+              ? h.span
+                  .class("shrink-0 font-mono text-xs text-muted-foreground")
+                  .children(headerSha.slice(0, 7))
+              : WithTooltip(h, tips, {
+                  id: "commit-sha",
+                  label: headerShaUrl,
+                  trigger: (tooltip) =>
+                    tooltip.trigger(
+                      shaLink(
+                        headerSha,
+                        headerShaUrl,
+                        "shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4",
+                      ),
+                    ),
+                }),
           Menu.Popup(h, menu)
             .attr("aria-label", m(msg("Diff scope")))
             .children(
@@ -1355,58 +1593,48 @@ export const DiffPanelNoDeps = Html.component({
                       .children(h.span.class("truncate").children(item.label)),
                   ),
                 ),
-              turns.length > 0
-                ? Menu.Root(h, {
-                    key: "turns-submenu",
-                    props: {
-                      open: model.turnMenuOpen,
-                      items: turnItems,
-                      parentItem: "submenu:turns",
-                    },
-                    onEmit: Menu.events(h, {
-                      onOpen: () => DiffPanelMessage.OpenedTurnMenu(),
-                      onClose: () => DiffPanelMessage.DismissedTurnMenu(),
-                      onPick: pickScope,
-                    }),
-                    view: (submenu) =>
-                      h.div.class("contents").children(
-                        Menu.SubmenuTrigger(h, menu, submenu, {
-                          value: "submenu:turns",
-                          onOpen: DiffPanelMessage.OpenedTurnMenu(),
-                        }).children(
-                          m(msg({ context: "agent turn" })`Turn`),
-                          Menu.SubmenuChevron(h),
-                        ),
-                        Menu.Popup(h, submenu, { maxHeight: "80" }).children(
-                          submenu.radioGroup(h.div).children(
-                            turns.map((turn) =>
-                              Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
-                                .key(String(turn.count))
+              Menu.Root(h, {
+                key: "turns-submenu",
+                props: {
+                  open: model.turnMenuOpen,
+                  items: turnItems,
+                  parentItem: "submenu:turns",
+                },
+                onEmit: Menu.events(h, {
+                  onOpen: () => DiffPanelMessage.OpenedTurnMenu(),
+                  onClose: () => DiffPanelMessage.DismissedTurnMenu(),
+                  onPick: pickScope,
+                }),
+                view: (submenu) =>
+                  h.div.class("contents").children(
+                    Menu.SubmenuTrigger(h, menu, submenu, {
+                      value: "submenu:turns",
+                      onOpen: DiffPanelMessage.OpenedTurnMenu(),
+                    }).children(m(msg({ context: "agent turn" })`Turn`), Menu.SubmenuChevron(h)),
+                    Menu.Popup(h, submenu, { maxHeight: "80" }).children(
+                      submenu.radioGroup(h.div).children(
+                        turns.map((turn) =>
+                          Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
+                            .key(String(turn.count))
+                            .children(
+                              h.span
+                                .class("flex w-full items-center gap-2")
                                 .children(
-                                  h.span
-                                    .class("flex w-full items-center gap-2")
-                                    .children(
-                                      h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
-                                      turn.completedAt.length > 0
-                                        ? h.span
-                                            .class(
-                                              "ml-auto text-xs tabular-nums text-muted-foreground",
-                                            )
-                                            .children(
-                                              formatShortTimestamp(
-                                                turn.completedAt,
-                                                timestampFormat,
-                                              ),
-                                            )
-                                        : null,
-                                    ),
+                                  h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
+                                  turn.completedAt.length > 0
+                                    ? h.span
+                                        .class("ml-auto text-xs tabular-nums text-muted-foreground")
+                                        .children(
+                                          formatShortTimestamp(turn.completedAt, timestampFormat),
+                                        )
+                                    : null,
                                 ),
                             ),
-                          ),
                         ),
                       ),
-                  })
-                : null,
+                    ),
+                  ),
+              }),
               Menu.Root(h, {
                 key: "commits-submenu",
                 props: {
@@ -1426,40 +1654,58 @@ export const DiffPanelNoDeps = Html.component({
                       onOpen: DiffPanelMessage.OpenedCommitMenu(),
                     }).children(m(msg("Commits")), Menu.SubmenuChevron(h)),
                     Menu.Popup(h, submenu, { maxHeight: "80", maxWidth: "96" }).children(
-                      commits.length === 0
-                        ? h.div
-                            .class("px-2 py-1.5 text-muted-foreground text-xs")
-                            .children(
-                              AsyncResult.isWaiting(h.queries.commits) && loadedCommits === null
-                                ? m(msg("Loading commits..."))
-                                : m(msg("No commits on this branch.")),
+                      submenu.radioGroup(h.div).children(
+                        commits.map((commit) => {
+                          const url = commitUrl(commit.sha);
+                          return h.div
+                            .key(commit.sha)
+                            .class(
+                              "flex items-center rounded-sm hover:bg-accent has-data-highlighted:bg-accent has-focus-visible:bg-accent [&_[data-checked]]:bg-transparent [&_[data-highlighted]]:bg-transparent",
+                              model.scope === `commit:${commit.sha}`
+                                ? "bg-foreground/[0.08]"
+                                : undefined,
                             )
-                        : submenu.radioGroup(h.div).children(
-                            commits.map((commit) =>
+                            .children(
                               Menu.RadioItem(h, submenu, { value: `commit:${commit.sha}` })
-                                .key(commit.sha)
                                 .attr("title", commit.subject)
+                                .class("min-w-0 flex-1")
                                 .children(
-                                  h.span.class("flex w-full min-w-0 items-center gap-3").children(
-                                    h.span
-                                      .class("min-w-0 flex-1 truncate")
-                                      .children(commit.subject),
-                                    h.span
-                                      .class("shrink-0 text-xs tabular-nums text-muted-foreground")
-                                      .children(
-                                        formatRelativeTimeLabel(commit.committedAt, undefined, m),
-                                      ),
-                                    // apps/web's short SHA column; the subject names the item.
-                                    h.span
-                                      .attr("aria-hidden", "true")
-                                      .class(
-                                        "shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4",
-                                      )
-                                      .children(commit.sha.slice(0, 7)),
-                                  ),
+                                  h.span
+                                    .class("flex w-full min-w-0 items-center gap-3")
+                                    .children(
+                                      h.span
+                                        .class("min-w-0 flex-1 truncate")
+                                        .children(commit.subject),
+                                      h.span
+                                        .class(
+                                          "shrink-0 text-xs tabular-nums text-muted-foreground",
+                                        )
+                                        .children(
+                                          formatRelativeTimeLabel(commit.committedAt, undefined, m),
+                                        ),
+                                    ),
                                 ),
-                            ),
-                          ),
+                              url === null
+                                ? h.span
+                                    .class("shrink-0 px-2 font-mono text-xs text-muted-foreground")
+                                    .children(commit.sha.slice(0, 7))
+                                : shaLink(
+                                    commit.sha,
+                                    url,
+                                    "shrink-0 rounded-sm px-2 py-1 font-mono text-xs text-muted-foreground underline underline-offset-4 outline-none hover:bg-accent focus-visible:bg-accent",
+                                  ).attr(
+                                    "aria-label",
+                                    m(msg`Open commit ${{ sha: commit.sha.slice(0, 7) }}`),
+                                  ),
+                            );
+                        }),
+                      ),
+                      commitsStatus === null
+                        ? null
+                        : h.div
+                            .attr("aria-disabled", "true")
+                            .class("px-2 py-1.5 text-muted-foreground text-xs opacity-64")
+                            .children(commitsStatus),
                     ),
                   ),
               }),
@@ -1468,14 +1714,18 @@ export const DiffPanelNoDeps = Html.component({
     });
 
     const refQuery = model.refQuery.trim().toLocaleLowerCase();
+    const refRows = (result: typeof h.queries.localRefs) =>
+      Option.getOrElse(AsyncResult.value(result), () => []);
     // apps/web leaves the compared head out of its own targets.
-    const refs = Option.getOrElse(AsyncResult.value(h.queries.refs), () => []).filter(
+    const refs = DiffQueries.buildBaseRefChoices(
+      refRows(h.queries.localRefs).filter((ref) => ref.name !== headRef),
+      refRows(h.queries.remoteRefs),
+    ).filter(
       (choice) =>
-        choice.local !== headRef &&
-        (refQuery.length === 0 ||
-          [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
-            name.toLocaleLowerCase().includes(refQuery),
-          )),
+        refQuery.length === 0 ||
+        [choice.label, choice.local ?? "", choice.remote ?? ""].some((name) =>
+          name.toLocaleLowerCase().includes(refQuery),
+        ),
     );
     /** The ref a choice compares against: the remote one when it is the picked target. */
     const choiceRef = (choice: DiffQueries.BaseRefChoice) =>
@@ -1611,29 +1861,17 @@ export const DiffPanelNoDeps = Html.component({
                               .class("text-right")
                               .children(m(msg({ context: "git remote" })`Remote`)),
                           ),
-                        h.div
-                          .class("max-h-64 overflow-y-auto p-1")
-                          .children(
-                            automatic.toLowerCase().includes(model.refQuery.trim().toLowerCase())
-                              ? refItem("", automatic)
-                              : null,
-                            AsyncResult.isWaiting(h.queries.refs) &&
-                              Option.isNone(AsyncResult.value(h.queries.refs))
-                              ? h.div
-                                  .class(
-                                    "flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground",
-                                  )
-                                  .children(Spinner(h, { size: 11 }), m(msg("Loading refs...")))
-                              : refs.length === 0
-                                ? h.div
-                                    .class("px-2 py-1.5 text-xs text-muted-foreground")
-                                    .children(m(msg("No matching refs.")))
-                                : refs
-                                    .slice(0, 200)
-                                    .map((choice) =>
-                                      refItem(choiceRef(choice), choice.label, choice),
-                                    ),
-                          ),
+                        h.div.class("max-h-64 overflow-y-auto p-1").children(
+                          // apps/web hides Automatic while a search is typed.
+                          refQuery.length === 0 ? refItem("", automatic) : null,
+                          refQuery.length > 0 && refs.length === 0
+                            ? h.div
+                                .class("px-2 py-1.5 text-xs text-muted-foreground")
+                                .children(m(msg("No matching refs.")))
+                            : refs.map((choice) =>
+                                refItem(choiceRef(choice), choice.label, choice),
+                              ),
+                        ),
                       ],
                     }),
                   ),
@@ -1641,14 +1879,15 @@ export const DiffPanelNoDeps = Html.component({
             )
         : null;
 
-    const repositoryLabel = model.repository || m(msg("All repositories"));
+    const repositoryLabel =
+      model.repository.length > 0 ? sectionName(model.repository) : m(msg("All repositories"));
     const repositoryItems = [
       { value: "", label: m(msg("All repositories")) },
-      ...repositories.map((name) => ({ value: name, label: name })),
+      ...repositories.map((key) => ({ value: key, label: sectionName(key) })),
     ].map((item) => ({ ...item, checked: item.value === model.repository }));
     // apps/web's repository dropdown: a radio menu on a ghost trigger, like the scope menu.
     const repositoryMenu =
-      repositories.length > 1
+      repositories.length > 0
         ? Menu.Root(h, {
             key: "repository",
             props: {
@@ -1717,10 +1956,10 @@ export const DiffPanelNoDeps = Html.component({
         onToggle: options.onToggle,
         children: lucideIcon(h, options.icon, "size-3.5"),
       });
-    const layoutItem = (diffStyle: "unified" | "split", label: string, icon: LucideIconNode) =>
+    const layoutItem = (layout: DiffLayout, label: string, icon: LucideIconNode) =>
       Toggle(h, {
-        pressed: model.preferences.diffStyle === diffStyle,
-        onPressedChange: () => DiffPanelMessage.PickedLayout({ diffStyle }),
+        pressed: model.diffLayout === layout,
+        onPressedChange: () => DiffPanelMessage.PickedLayout({ layout }),
         variant: "segmented",
         size: "xs-wide",
       })
@@ -1742,8 +1981,9 @@ export const DiffPanelNoDeps = Html.component({
               .class("@container/diff-refs flex min-w-0 flex-1 items-center gap-3")
               .children(scopeMenu, repositoryMenu, basePicker),
             h.div.class("flex shrink-0 items-center gap-1").children(
-              visible.length > 0
+              visible.length > 0 || (gitSourceOf(model.scope) !== null && all.length > 0)
                 ? h.span
+                    .class(narrowHidden)
                     .attr("role", "group")
                     .attr(
                       "aria-label",
@@ -1763,20 +2003,20 @@ export const DiffPanelNoDeps = Html.component({
                         .children(`-${compactCount(deletions)}`),
                     )
                 : null,
-              loading
+              // apps/web's RefreshIcon: the same glyph, spinning while the diff reads.
+              gitSource !== null && props.cwd.length > 0
                 ? IconButton(h, tips, {
                     id: "refresh",
-                    label: m(msg("Refreshing diff")),
-                    tooltip: m(msg("Refreshing diff…")),
+                    label: refreshing ? m(msg("Refreshing diff")) : m(msg("Refresh diff")),
+                    tooltip: refreshing ? m(msg("Refreshing diff…")) : m(msg("Refresh diff")),
                     onPress: DiffPanelMessage.PressedRefresh(),
-                    children: Spinner(h, { size: 14 }),
+                    children: lucideIcon(
+                      h,
+                      RefreshCw,
+                      refreshing ? "size-3.5 motion-safe:animate-spin" : "size-3.5",
+                    ),
                   })
-                : iconButton({
-                    id: "refresh",
-                    label: m(msg("Refresh diff")),
-                    onPress: DiffPanelMessage.PressedRefresh(),
-                    icon: RefreshCw,
-                  }),
+                : null,
               visible.length > 0
                 ? iconButton({
                     id: "collapse-all",
@@ -1788,9 +2028,12 @@ export const DiffPanelNoDeps = Html.component({
               h.div
                 .attr("role", "group")
                 .attr("aria-label", m(msg("Diff layout")))
-                .class("flex w-fit shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5")
+                .class(
+                  "flex w-fit shrink-0 items-center gap-0.5 rounded-lg bg-input/40 p-0.5",
+                  narrowHidden,
+                )
                 .children(
-                  layoutItem("unified", m(msg("Stacked diff view")), Rows3),
+                  layoutItem("stacked", m(msg("Stacked diff view")), Rows3),
                   layoutItem("split", m(msg("Split diff view")), Columns2),
                 ),
               toggle({
@@ -1805,10 +2048,10 @@ export const DiffPanelNoDeps = Html.component({
               }),
               toggle({
                 id: "whitespace",
-                label: ignoreWhitespaceOf(model)
+                label: ignoreWhitespace
                   ? m(msg("Show whitespace changes"))
                   : m(msg("Hide whitespace changes")),
-                pressed: ignoreWhitespaceOf(model),
+                pressed: ignoreWhitespace,
                 onToggle: DiffPanelMessage.ToggledWhitespace(),
                 icon: Pilcrow,
               }),
@@ -1841,13 +2084,6 @@ export const DiffPanelNoDeps = Html.component({
           ),
     });
 
-    const emptyState = (text: string) =>
-      h.div
-        .class(
-          "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
-        )
-        .children(text);
-
     const fileSection = (file: { readonly id: string; readonly patch: PatchFile }) => {
       const path = file.patch.path;
       const patchRead = lazy ? patchReads.get(path) : undefined;
@@ -1857,6 +2093,13 @@ export const DiffPanelNoDeps = Html.component({
       // A lazy file without its patch yet shows collapsed, as apps/web's pending placeholder.
       const pending = lazy && !hasPatch(patchStatus);
       const collapsed = pending || isCollapsed(model, file.id);
+      const imagePath = imagePreviewPath(model, file.patch, diffStr);
+      const imageUrl = Option.flatMap(
+        Option.fromNullishOr(
+          h.queries.images.find(({ args }) => args.relativePath === imagePath)?.result,
+        ),
+        AsyncResult.value,
+      );
       const draft = model.commentDraft?.fileId === file.id ? model.commentDraft : null;
       const kept = model.comments.filter((comment) => comment.path === path);
       // Repository files carry the repository name as a path prefix the server doesn't know.
@@ -1995,132 +2238,160 @@ export const DiffPanelNoDeps = Html.component({
           ? null
           : h.div.children(
               draft
-                ? h.form
-                    .class("flex flex-col gap-2 border-b border-border bg-surface-raised p-2")
-                    .on("submit", () => DiffPanelMessage.SubmittedComment())
-                    .children(
-                      h.span.class("font-mono text-[10px] text-muted-foreground").children(
-                        m(
-                          msg`Comment on lines ${{
-                            rangeLabel:
-                              draft.start === draft.end
-                                ? `L${draft.start}`
-                                : m(
-                                    msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
-                                  ),
-                          }}`,
+                ? (() => {
+                    const rangeLabel =
+                      draft.start === draft.end
+                        ? `L${draft.start}`
+                        : m(
+                            msg`L${{ start: String(draft.start) }} to L${{ end: String(draft.end) }}`,
+                          );
+                    // apps/web's DiffCommentAnnotation draft.
+                    return h.form
+                      .attr("data-diff-comment-annotation", "")
+                      .class(
+                        "border-b border-border/60 px-3 py-2 font-sans text-foreground caret-foreground",
+                      )
+                      .on("submit", () => DiffPanelMessage.SubmittedComment(), {
+                        preventDefault: true,
+                      })
+                      .children(
+                        Textarea(h, { size: "sm" })
+                          .attr("aria-label", m(msg`Comment on lines ${{ rangeLabel }}`))
+                          .attr("placeholder", m(msg("Add a comment…")))
+                          .attr("rows", "3")
+                          .value(draft.text)
+                          .on("input", ({ value }) =>
+                            DiffPanelMessage.UpdatedComment({ text: value }),
+                          )
+                          .on(
+                            "keydown",
+                            ({ key, meta, ctrl }) =>
+                              key === "Enter" && (meta || ctrl)
+                                ? DiffPanelMessage.SubmittedComment()
+                                : key === "Escape"
+                                  ? DiffPanelMessage.PressedCancelComment()
+                                  : undefined,
+                            { preventDefault: true },
+                          ),
+                        h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(
+                          h.span
+                            .class("mr-auto text-3xs text-muted-foreground/70")
+                            .children(m(msg("⌘/Ctrl Enter to send"))),
+                          Button(h, {
+                            variant: "ghost-muted",
+                            size: "xs",
+                            onPress: DiffPanelMessage.PressedCancelComment(),
+                          }).children(m(msg("Cancel"))),
+                          Button(h, {
+                            size: "xs",
+                            onPress: DiffPanelMessage.SubmittedComment(),
+                            disabled: draft.text.trim().length === 0,
+                          }).children(m(msg({ context: "verb, submit button" })`Comment`)),
                         ),
-                      ),
-                      Textarea(h, { size: "sm" })
-                        .attr("aria-label", m(msg("Review comment")))
-                        .attr("placeholder", m(msg("Add a comment…")))
-                        .attr("rows", "3")
-                        .value(draft.text)
-                        .on("input", ({ value }) =>
-                          DiffPanelMessage.UpdatedComment({ text: value }),
-                        )
-                        .on(
-                          "keydown",
-                          ({ key, meta, ctrl }) =>
-                            key === "Enter" && (meta || ctrl)
-                              ? DiffPanelMessage.SubmittedComment()
-                              : key === "Escape"
-                                ? DiffPanelMessage.PressedCancelComment()
-                                : undefined,
-                          { preventDefault: true },
-                        ),
-                      h.div.class("flex items-center justify-end gap-1.5").children(
-                        h.span
-                          .class("me-auto text-[10px] text-muted-foreground")
-                          .children(m(msg("⌘/Ctrl Enter to send"))),
-                        Button(h, {
-                          variant: "ghost",
-                          size: "xs",
-                          onPress: DiffPanelMessage.PressedCancelComment(),
-                        }).children(m(msg("Cancel"))),
-                        Button(h, {
-                          size: "xs",
-                          onPress: DiffPanelMessage.SubmittedComment(),
-                          disabled: draft.text.trim().length === 0,
-                        }).children(m(msg({ context: "verb, submit button" })`Comment`)),
-                      ),
-                    )
+                      );
+                  })()
                 : null,
               kept.length === 0
                 ? null
                 : h.ul
                     .attr("aria-label", m(msg`Comments on ${{ path }}`))
-                    .class("flex flex-col border-b border-border")
+                    .class("flex flex-col border-b border-border/60")
                     .children(
                       kept.map((comment) =>
+                        // apps/web's DiffCommentAnnotation comment, with its lines named since it
+                        // sits above the diff rather than under them.
                         h.li
                           .key(String(comment.id))
+                          .attr("data-diff-comment-annotation", "")
                           .class(
-                            "group/comment flex items-start gap-2 border-l-2 border-primary bg-surface-raised px-2 py-1.5 text-xs",
+                            "group/comment flex min-w-0 items-start gap-2.5 border-s-2 border-primary/55 bg-primary/[0.045] px-3 py-2.5 font-sans text-foreground",
                           )
                           .children(
+                            lucideIcon(h, MessageCircle, "size-3.5 h-5 shrink-0 text-primary/70"),
                             h.span
-                              .class("shrink-0 font-mono text-[10px] text-muted-foreground")
+                              .class(
+                                "h-5 shrink-0 font-mono text-2xs leading-5 text-muted-foreground",
+                              )
                               .children(
                                 comment.start === comment.end
                                   ? `L${comment.start}`
                                   : `L${comment.start}-L${comment.end}`,
                               ),
-                            h.span
-                              .class("min-w-0 flex-1 whitespace-pre-wrap break-words")
+                            h.p
+                              .class("min-w-0 flex-1 whitespace-pre-wrap text-sm leading-5")
                               .children(comment.text),
-                            Button(h, {
-                              variant: "ghost",
-                              size: "xs",
-                              onPress: DiffPanelMessage.PressedRemoveComment({ id: comment.id }),
-                            })
+                            h.span
                               .class(
-                                "opacity-0 group-hover/comment:opacity-100 focus-visible:opacity-100",
+                                "-my-1 -mr-1 flex shrink-0 opacity-0 transition-opacity group-hover/comment:opacity-100 focus-within:opacity-100 max-sm:opacity-100",
                               )
-                              .children(m(msg("Dismiss"))),
+                              .children(
+                                Button(h, {
+                                  variant: "ghost-muted",
+                                  size: "icon-xs",
+                                  onPress: DiffPanelMessage.PressedRemoveComment({
+                                    id: comment.id,
+                                  }),
+                                })
+                                  .attr("aria-label", m(msg("Delete comment")))
+                                  .children(lucideIcon(h, Trash2, "size-3")),
+                              ),
                           ),
                       ),
                     ),
+              imagePath !== null
+                ? h.div.class("flex justify-center p-3").children(
+                    Option.match(imageUrl, {
+                      onNone: () => null,
+                      onSome: (url) =>
+                        h.img
+                          .attr("src", url)
+                          .attr("alt", imagePath)
+                          .class("max-h-[60vh] max-w-full rounded-md object-contain"),
+                    }),
+                  )
+                : null,
               // Keyed by file: a new layout, wrap, theme or patch reaches the mount as a change.
-              h.div
-                .key(file.id)
-                .class("t3-pierre-diff bg-background")
-                .children(
-                  // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
-                  h.pre.class("sr-only").children(diffStr.slice(0, 4000)),
-                  h.div.onMount(
-                    RenderExpandableReviewDiff({
-                      fileName: path,
-                      diffStr,
-                      theme: props.theme,
-                      diffStyle: model.preferences.diffStyle,
-                      wrap: wrap,
-                      commentable: props.threadId.length > 0,
-                      emptyLabel: m(msg("No patch available for this file.")),
-                      expand:
-                        gitSource !== null && file.patch.reviewChangeType
-                          ? {
-                              cwd: props.cwd,
-                              source: gitSource,
-                              changeType: file.patch.reviewChangeType,
-                              baseRef: diff?.baseRef ?? null,
-                              headRef: diff?.headRef ?? null,
-                              oldPath: file.patch.previousPath ?? contentsPath,
-                              newPath: contentsPath,
-                            }
-                          : null,
-                    }).pipe(
-                      Mount.map((range: PierreLineRange) =>
-                        DiffPanelMessage.PressedCommentGutter({
-                          fileId: file.id,
-                          path,
-                          start: range.start,
-                          end: range.end,
-                        }),
+              imagePath !== null
+                ? null
+                : h.div
+                    .key(file.id)
+                    .class("t3-pierre-diff bg-background")
+                    .children(
+                      // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
+                      h.pre.class("sr-only").children(diffStr.slice(0, 4000)),
+                      h.div.onMount(
+                        RenderExpandableReviewDiff({
+                          fileName: path,
+                          diffStr,
+                          theme: props.theme,
+                          diffStyle: model.diffLayout === "split" ? "split" : "unified",
+                          wrap: wrap,
+                          commentable: props.threadId.length > 0,
+                          emptyLabel: m(msg("No patch available for this file.")),
+                          expand:
+                            gitSource !== null && file.patch.reviewChangeType
+                              ? {
+                                  cwd: props.cwd,
+                                  source: gitSource,
+                                  changeType: file.patch.reviewChangeType,
+                                  baseRef: diff?.baseRef ?? null,
+                                  headRef: diff?.headRef ?? null,
+                                  oldPath: file.patch.previousPath ?? contentsPath,
+                                  newPath: contentsPath,
+                                }
+                              : null,
+                        }).pipe(
+                          Mount.map((range: PierreLineRange) =>
+                            DiffPanelMessage.PressedCommentGutter({
+                              fileId: file.id,
+                              path,
+                              start: range.start,
+                              end: range.end,
+                            }),
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                ),
             ),
       );
     };
@@ -2146,23 +2417,7 @@ export const DiffPanelNoDeps = Html.component({
                   .key(String(index))
                   .attr("aria-hidden", "true")
                   .class("border-b border-border/40")
-                  .children(
-                    h.div
-                      .class("flex h-8 items-center gap-2 px-2 pr-3")
-                      .children(
-                        h.div
-                          .class("flex size-5 shrink-0 items-center justify-center")
-                          .children(Skeleton(h).class("size-2.5")),
-                        Skeleton(h).class("size-5 shrink-0"),
-                        Skeleton(h, { shape: "pill" }).class("h-3 w-1/2 max-w-64"),
-                        h.div
-                          .class("ml-auto flex shrink-0 items-center gap-2")
-                          .children(
-                            Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
-                            Skeleton(h, { shape: "pill" }).class("h-3 w-5"),
-                          ),
-                      ),
-                  ),
+                  .children(DiffFileHeaderSkeleton(h, "medium")),
               ),
             )
         : null;
@@ -2197,10 +2452,14 @@ export const DiffPanelNoDeps = Html.component({
       }
       const [badge, badgeColor] =
         STATUS_BADGE[row.file!.patch.changeType] ?? STATUS_BADGE.modified!;
-      return PlainButton(h, { onPress: DiffPanelMessage.PressedTreeFile({ id: row.file!.id }) })
+      const selected = model.treeSelected === row.path;
+      return PlainButton(h, {
+        onPress: DiffPanelMessage.PressedTreeFile({ id: row.file!.id, path: row.path }),
+      })
         .attr("role", "treeitem")
+        .attr("aria-selected", selected ? "true" : "false")
         .attr("title", row.path)
-        .class(rowClass, "text-foreground")
+        .class(rowClass, "text-foreground", selected ? "bg-sidebar-row-selected" : undefined)
         .style(indent)
         .children(
           FileTypeIcon(h, row.path, 16),
@@ -2230,17 +2489,28 @@ export const DiffPanelNoDeps = Html.component({
             })
           : null,
       );
+    // apps/web's FileExplorerPane: 40% of the row, at most 256px, until dragged; 160 to 560px,
+    // leaving the diff 256px.
+    const treeWidth = model.preferences.treeWidth;
     const fileTree = h.aside
-      .attr("aria-label", m(msg`${{ section: label }} files`))
-      .class("relative flex min-h-0 shrink-0 flex-col border-l border-border")
-      .style({ width: `${model.preferences.treeWidth}px` })
+      .attr("aria-label", m(msg("File explorer")))
+      .class(
+        "relative flex min-h-0 min-w-0 shrink-0 flex-col border-l border-border/60 bg-background",
+      )
+      .style({
+        width:
+          treeWidth === null
+            ? `max(${TREE_MIN_WIDTH}px, min(${TREE_DEFAULT_WIDTH}px, 40%))`
+            : `${treeWidth}px`,
+      })
       .children(
         ResizeHandle(h, {
           edge: "left",
           label: m(msg("Resize Changes files")),
-          value: model.preferences.treeWidth,
-          min: 140,
-          max: 480,
+          value: treeWidth ?? TREE_DEFAULT_WIDTH,
+          min: TREE_MIN_WIDTH,
+          max: TREE_MAX_WIDTH,
+          siblingMin: TREE_DEFAULT_WIDTH,
           onResize: (width) => DiffPanelMessage.ResizedFileTree({ width }),
         }),
         treeHeader,
@@ -2256,6 +2526,7 @@ export const DiffPanelNoDeps = Html.component({
           view: (virtualList) =>
             VirtualList.Viewport(h, virtualList)
               .attr("role", "tree")
+              .attr("aria-label", m(msg`${{ section: label }} files`))
               .class("flex-1 px-1 py-1")
               .children(
                 VirtualList.List(h, virtualList)
@@ -2275,120 +2546,165 @@ export const DiffPanelNoDeps = Html.component({
         }),
       );
 
-    const body =
-      error !== null
-        ? h.button
-            .attr("type", "button")
-            .class("p-4 text-left text-xs leading-relaxed text-destructive")
-            .on("click", () => DiffPanelMessage.PressedRefresh())
-            .children(m(msg`${{ error }} Click to retry.`))
-        : props.cwd.length === 0
-          ? Empty(h, {
-              size: "compact",
-              title: m(msg("Diff unavailable")),
-              description: m(msg("Diff is only available for server threads in Git repositories.")),
-            })
-          : loading && all.length === 0
-            ? h.div
-                .attr("role", "status")
-                .class(
-                  "flex flex-1 items-center justify-center gap-2 px-5 text-center text-xs text-muted-foreground",
-                )
-                .children(
-                  Spinner(h, { size: 12 }),
-                  model.scope === "unstaged"
-                    ? m(msg("Loading uncommitted changes..."))
-                    : model.scope.startsWith("turn:") || model.scope === "tool-calls"
-                      ? m(msg("Loading checkpoint diff..."))
-                      : model.scope.startsWith("commit:")
-                        ? m(msg("Loading commit..."))
-                        : m(msg("Loading changes...")),
-                )
-            : all.length === 0
-              ? emptyState(
-                  model.scope === "tool-calls"
-                    ? m(msg("No file edits in this thread yet."))
-                    : m(msg("No net changes in this selection.")),
-                )
-              : h.div.class("flex min-h-0 flex-1").children(
-                  h.div.class("flex min-h-0 min-w-0 flex-1 flex-col").children(
-                    diff?.incomplete === true
-                      ? h.p
-                          .class(
-                            "shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground",
-                          )
-                          .children(
-                            diff.untrackedFailed
-                              ? m(
-                                  msg(
-                                    "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
-                                  ),
-                                )
-                              : m(msg("Showing tracked changes. Checking untracked files...")),
-                          )
-                      : null,
-                    // A lazy diff reads every file's patch itself, so nothing is left out.
-                    diff?.truncated === true && !lazy && !diff.incomplete
-                      ? h.div
-                          .class(
-                            "shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground",
-                          )
-                          .children(
-                            gitSource !== null && diff.fileStats
-                              ? m(
-                                  msg(
-                                    "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.",
-                                  ),
-                                )
-                              : m(
-                                  msg(
-                                    "This preview exceeds the size limit. Changes shown are incomplete.",
-                                  ),
-                                ),
-                          )
-                      : null,
-                    visible.length === 0
-                      ? emptyState(m(msg("Only test files changed.")))
-                      : VirtualList.Root(h, {
-                          key: "files",
-                          props: {
-                            keys: visible.map((file) => file.id),
-                            itemSize: 32,
-                            initialCount: 24,
-                            overscan: 4,
-                            dataset: model.scope,
-                            ...(model.jump === null
-                              ? {}
-                              : {
-                                  scrollTo: {
-                                    target: VirtualList.ScrollTarget.Key({ key: model.jump.key }),
-                                    align: "start" as const,
-                                    id: model.jump.id,
-                                  },
-                                }),
-                          },
-                          onEmit: ({ first, last, scrolling }) =>
-                            DiffPanelMessage.ScrolledFiles({ first, last, scrolling }),
-                          view: (virtualList) =>
-                            VirtualList.Viewport(h, virtualList)
-                              .attr("data-diff-scroll", "")
-                              .class("flex-1")
-                              .children(
-                                VirtualList.List(h, virtualList).children(
-                                  virtualList.items.map((index) => {
-                                    const file = visible[index]!;
-                                    return VirtualList.Item(h, virtualList, {
-                                      index,
-                                      key: file.id,
-                                    }).children(fileSection(file));
-                                  }),
-                                ),
-                                loadingBoundary,
-                              ),
-                        }),
+    const notice = (text: string) =>
+      h.p
+        .class(
+          "shrink-0 border-b border-border/70 bg-muted/40 px-3 py-1.5 text-2xs text-muted-foreground",
+        )
+        .children(text);
+    const loadingLabel =
+      model.scope === "unstaged"
+        ? m(msg("Loading uncommitted changes..."))
+        : model.scope.startsWith("turn:")
+          ? m(msg("Loading checkpoint diff..."))
+          : model.scope.startsWith("commit:")
+            ? m(msg("Loading commit..."))
+            : m(msg("Loading changes..."));
+    const toolCall = toolCallOf(props, model.scope);
+    const recordedContent = toolCall === null ? null : toolCallDiff(toolCall).content;
+    const turnTruncated =
+      gitSource === null && all.at(-1)?.patch.diffStr.endsWith(CHECKPOINT_DIFF_TRUNCATED_MARKER);
+    const truncated = diff !== null && (diff.truncated || turnTruncated === true);
+    // apps/web's selection column: notices and the read's failure above whatever it can show.
+    const content = h.div
+      .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
+      .children(
+        diff?.incomplete === true
+          ? notice(
+              diff.untrackedFailed
+                ? m(
+                    msg(
+                      "Showing tracked changes. Untracked changes could not be loaded. Refresh to retry.",
+                    ),
+                  )
+                : m(msg("Showing tracked changes. Checking untracked files...")),
+            )
+          : null,
+        // A lazy diff reads every file's patch itself, so nothing is left out.
+        truncated && !lazy
+          ? notice(
+              gitSource !== null && diff.fileStats && !diff.incomplete
+                ? m(
+                    msg(
+                      "This preview exceeds the size limit. Changes shown are incomplete. Totals include all changes.",
+                    ),
+                  )
+                : m(msg("This preview exceeds the size limit. Changes shown are incomplete.")),
+            )
+          : null,
+        error !== null && (model.error !== null || all.length === 0)
+          ? h.div.class("px-3").children(h.p.class("mb-2 text-2xs text-error/80").children(error))
+          : null,
+        all.length === 0 && recordedContent !== null
+          ? h.div.class("min-h-0 flex-1 space-y-3 overflow-auto p-3 text-xs").children(
+              h.p
+                .class("text-muted-foreground")
+                .children(m(msg("The provider recorded file content without a diff."))),
+              [
+                { label: m(msg("Recorded content before")), text: recordedContent.before },
+                { label: m(msg("Recorded content after")), text: recordedContent.after },
+              ].map(({ label: contentLabel, text }) =>
+                h.div
+                  .key(contentLabel)
+                  .class("space-y-1")
+                  .children(
+                    h.p.class("text-muted-foreground").children(contentLabel),
+                    h.pre
+                      .class(
+                        "overflow-auto font-mono text-2xs",
+                        wrap ? "whitespace-pre-wrap wrap-break-word" : undefined,
+                      )
+                      .children(text === "" ? m(msg("Empty content.")) : text),
                   ),
+              ),
+            )
+          : all.length === 0
+            ? loading
+              ? DiffPanelLoadingState(h, loadingLabel)
+              : h.div
+                  .class(
+                    "flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70",
+                  )
+                  .children(
+                    h.p.children(
+                      diff !== null && !isToolCallScope(model.scope)
+                        ? m(msg("No net changes in this selection."))
+                        : m(msg("No patch available for this selection.")),
+                    ),
+                  )
+            : visible.length === 0 && testCount > 0
+              ? h.div
+                  .class(
+                    "flex h-full flex-wrap items-center justify-center gap-2 px-3 py-2 text-xs text-muted-foreground/70",
+                  )
+                  .children(
+                    h.p.children(
+                      m(
+                        msg`${plural({ count: testCount }, { one: gtPart`${{ count: testCount }} test file hidden`, other: gtPart`${{ count: testCount }} test files hidden` })}`,
+                      ),
+                    ),
+                    InlineButton(h, { onPress: DiffPanelMessage.ToggledHideTests() }).children(
+                      m(msg("Show test files")),
+                    ),
+                  )
+              : h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
+                  VirtualList.Root(h, {
+                    key: "files",
+                    props: {
+                      keys: visible.map((file) => file.id),
+                      itemSize: 32,
+                      initialCount: 24,
+                      overscan: 4,
+                      dataset: model.scope,
+                      ...(model.jump === null
+                        ? {}
+                        : {
+                            scrollTo: {
+                              target: VirtualList.ScrollTarget.Key({ key: model.jump.key }),
+                              align: "start" as const,
+                              id: model.jump.id,
+                            },
+                          }),
+                    },
+                    onEmit: ({ first, last, scrolling }) =>
+                      DiffPanelMessage.ScrolledFiles({ first, last, scrolling }),
+                    view: (virtualList) =>
+                      VirtualList.Viewport(h, virtualList)
+                        .attr("data-diff-scroll", "")
+                        .class("min-w-0 flex-1")
+                        .children(
+                          VirtualList.List(h, virtualList).children(
+                            virtualList.items.map((index) => {
+                              const file = visible[index]!;
+                              return VirtualList.Item(h, virtualList, {
+                                index,
+                                key: file.id,
+                              }).children(fileSection(file));
+                            }),
+                          ),
+                          loadingBoundary,
+                        ),
+                  }),
                   model.preferences.fileTreeOpen ? fileTree : null,
-                );
+                ),
+      );
+
+    const body =
+      props.cwd.length === 0
+        ? h.div
+            .class(
+              "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
+            )
+            .children(
+              m(msg("Turn diffs are unavailable because this project is not a git repository.")),
+            )
+        : model.scope.startsWith("turn:") && turnEntries(props, model).length === 0
+          ? h.div
+              .class(
+                "flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70",
+              )
+              .children(m(msg("No completed turns yet.")))
+          : content;
 
     const headerMenu = model.headerMenu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
@@ -2475,9 +2791,14 @@ function activeFiles(
 }
 
 export const DiffPanel = DiffPanelNoDeps.pipe(
-  Component.provide([OpenFileInEditor.layer, ShowNativeMenu.layer]),
+  Component.provide([
+    OpenFileInEditor.layer,
+    ShowNativeMenu.layer,
+    SaveDiffLayout.layer,
+    CopyPath.layer,
+  ]),
   Component.provide(
-    Layer.mergeAll(RefreshDiff.layer, RetryFilePatch.layer).pipe(
+    Layer.mergeAll(RefreshDiff.layer, RetryFilePatch.layer, RefreshCommits.layer).pipe(
       Layer.provideMerge(DiffQueries.layer),
     ),
   ),

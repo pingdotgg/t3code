@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { Query } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -9,7 +9,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as FilesApi from "../../services/FilesApi.ts";
-import * as T3Server from "../../services/T3Server.ts";
+import * as T3Rpc from "../../services/T3Rpc.ts";
+import { failureReason } from "../../lib/failureReason.ts";
 import { PatchFile } from "../../domain/patch.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 
@@ -307,7 +308,11 @@ export class BranchCommitsQuery extends Query.Service<BranchCommitsQuery>()(
   "t3/panel/BranchCommits",
   {
     args: { environmentId: EnvironmentId, cwd: Schema.String, baseRef: Schema.String },
-    success: Schema.Array(FilesApi.BranchCommit),
+    success: Schema.Struct({
+      commits: Schema.Array(FilesApi.BranchCommit),
+      /** The server listed only the latest commits. */
+      truncated: Schema.Boolean,
+    }),
     error: FilesApi.FilesRequestError,
     staleTime: "5 seconds",
   },
@@ -318,7 +323,7 @@ export class BranchCommitsQuery extends Query.Service<BranchCommitsQuery>()(
       return ({ environmentId, cwd, baseRef }) =>
         inEnvironment(environmentId, (files) =>
           files.listBranchCommits({ cwd, ...(baseRef.length > 0 ? { baseRef } : {}) }),
-        ).pipe(Effect.map(({ commits }) => commits));
+        );
     }),
   );
 }
@@ -332,44 +337,106 @@ export const BaseRefChoice = Schema.Struct({
 });
 export type BaseRefChoice = typeof BaseRefChoice.Type;
 
+const VcsRefRow = Schema.Struct({ name: Schema.String, remoteName: Schema.NullOr(Schema.String) });
+type VcsRefRow = typeof VcsRefRow.Type;
+
+const remoteBranchName = (ref: VcsRefRow) =>
+  ref.remoteName !== null && ref.name.startsWith(`${ref.remoteName}/`)
+    ? ref.name.slice(ref.remoteName.length + 1)
+    : ref.name;
+
 /** apps/web lib/baseRefChoices `buildBaseRefChoices`: origin's copy pairs first. */
 export function buildBaseRefChoices(
-  refs: ReadonlyArray<{ readonly name: string; readonly isRemote: boolean }>,
+  locals: ReadonlyArray<VcsRefRow>,
+  remotes: ReadonlyArray<VcsRefRow>,
 ): ReadonlyArray<BaseRefChoice> {
-  const remotes = refs.filter((ref) => ref.isRemote).map((ref) => ref.name);
   const unused = new Set(remotes);
-  const branchOf = (remote: string) => remote.slice(remote.indexOf("/") + 1);
-  const paired = refs
-    .filter((ref) => !ref.isRemote)
-    .map(({ name }) => {
-      const matches = remotes.filter((remote) => unused.has(remote) && branchOf(remote) === name);
-      const remote =
-        matches.find((candidate) => candidate.startsWith("origin/")) ?? matches[0] ?? null;
-      if (remote !== null) unused.delete(remote);
-      return { id: `local:${name}`, label: name, local: name, remote };
-    });
+  const paired = locals.map((local) => {
+    const matches = remotes.filter(
+      (remote) => unused.has(remote) && remoteBranchName(remote) === local.name,
+    );
+    const remote = matches.find((candidate) => candidate.remoteName === "origin") ?? matches[0];
+    if (remote !== undefined) unused.delete(remote);
+    return {
+      id: `local:${local.name}`,
+      label: local.name,
+      local: local.name,
+      remote: remote?.name ?? null,
+    };
+  });
   const remoteOnly = remotes
     .filter((remote) => unused.has(remote))
-    .map((remote) => ({ id: `remote:${remote}`, label: remote, local: null, remote }));
+    .map((remote) => ({
+      id: `remote:${remote.name}`,
+      label: remote.name,
+      local: null,
+      remote: remote.name,
+    }));
   return [...paired, ...remoteOnly];
 }
 
+/** apps/web's base-ref search: the server matches `query` among one kind of ref, 100 at most. */
 export class VcsRefsQuery extends Query.Service<VcsRefsQuery>()("t3/panel/VcsRefs", {
-  args: { environmentId: EnvironmentId, cwd: Schema.String },
-  success: Schema.Array(BaseRefChoice),
+  args: {
+    environmentId: EnvironmentId,
+    cwd: Schema.String,
+    refKind: Schema.Literals(["local", "remote"]),
+    query: Schema.String,
+  },
+  success: Schema.Array(VcsRefRow),
   error: Schema.String,
   staleTime: "30 seconds",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const route = yield* environmentRouter<T3Server.T3Server>();
-      return ({ environmentId, cwd }) =>
+      const route = yield* environmentRouter<T3Rpc.T3Rpc>();
+      return ({ environmentId, cwd, refKind, query }) =>
         route
           .effect(
             environmentId,
-            Effect.flatMap(T3Server.T3Server, (server) => server.listVcsRefs(cwd)),
+            Effect.flatMap(T3Rpc.T3Rpc, (rpc) => rpc.client).pipe(
+              Effect.flatMap((client) =>
+                client[WS_METHODS.vcsListRefs]({
+                  cwd,
+                  includeMatchingRemoteRefs: true,
+                  refKind,
+                  ...(query.length > 0 ? { query } : {}),
+                  limit: 100,
+                }),
+              ),
+            ),
           )
-          .pipe(Effect.map(buildBaseRefChoices), Effect.mapError(T3Server.t3ServerErrorText));
+          .pipe(
+            Effect.map(({ refs }) =>
+              refs.map((ref) => ({ name: ref.name, remoteName: ref.remoteName ?? null })),
+            ),
+            Effect.mapError(failureReason),
+          );
+    }),
+  );
+}
+
+/**
+ * A changed image's working-tree copy, as apps/web previews a binary image change. `revision`
+ * follows the diff read, so a refreshed diff reads the image again.
+ */
+export class DiffImageUrlQuery extends Query.Service<DiffImageUrlQuery>()("t3/panel/DiffImageUrl", {
+  args: {
+    environmentId: EnvironmentId,
+    threadId: Schema.NullOr(ThreadId),
+    cwd: Schema.String,
+    relativePath: Schema.String,
+    revision: Schema.String,
+  },
+  success: Schema.String,
+  error: FilesApi.FilesRequestError,
+  staleTime: "Infinity",
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, revision: _revision, ...input }) =>
+        inEnvironment(environmentId, (files) => files.createFileUrl(input));
     }),
   );
 }
@@ -383,6 +450,7 @@ export const layer = GitDiffStream.layer.pipe(
       FilePatchQuery.layer,
       BranchCommitsQuery.layer,
       VcsRefsQuery.layer,
+      DiffImageUrlQuery.layer,
     ),
   ),
 );
@@ -394,4 +462,5 @@ export type DiffQueries =
   | TurnDiffQuery
   | FilePatchQuery
   | BranchCommitsQuery
-  | VcsRefsQuery;
+  | VcsRefsQuery
+  | DiffImageUrlQuery;

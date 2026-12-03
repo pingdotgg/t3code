@@ -196,6 +196,7 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   CancelledRewind: {},
   ConfirmedRewind: { restoreFiles: Schema.Boolean },
   PressedFork: { runId: RunId },
+  PressedOpenToolDiff: { itemId: Schema.String, path: Schema.String },
   PressedReply: { text: Schema.String },
   OpenedPlanMenu: {},
   DismissedPlanMenu: {},
@@ -261,6 +262,8 @@ export const timelineRowEventFields = {
   RequestedFileDrag: { path: Schema.String },
   /** A pull request or issue link: it opens in the right panel, or in the browser. */
   RequestedOpenChangeRequest: { url: Schema.String },
+  /** apps/web's "Open diff" on a file edit: the Diff tab on that one tool call. */
+  RequestedToolCallDiff: { itemId: Schema.String, path: Schema.String },
 } as const;
 
 export const TimelineRowEvents = UiSchema.TaggedEnum({
@@ -1398,9 +1401,18 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
       );
   }
   if (entry.itemType === "file_change") {
-    return h.div
-      .class("max-h-80 overflow-auto rounded-lg border border-border bg-background")
-      .onMount(
+    return h.div.class("space-y-1").children(
+      h.div.class("flex items-center gap-2").children(
+        Button(h, {
+          variant: "outline",
+          size: "xs",
+          onPress: TimelineRowMessage.PressedOpenToolDiff({
+            itemId: entry.id,
+            path: entry.fileName,
+          }),
+        }).children(m(msg("Open diff"))),
+      ),
+      h.div.class("max-h-80 overflow-auto rounded-lg border border-border bg-background").onMount(
         MountPierreDiff({
           fileName: entry.fileName,
           diffStr: entry.diffStr,
@@ -1409,7 +1421,8 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
           theme,
           diffStyle: "unified",
         }),
-      );
+      ),
+    );
   }
   if (entry.steps.length > 0) {
     return h.ul.class("flex flex-col gap-1 py-1 pl-1 text-xs").children(
@@ -2657,6 +2670,8 @@ export const TimelineRow = Html.component({
         );
       },
       PressedFork: ($, { runId }) => $.emit(TimelineRowEvents.RequestedFork({ runId })),
+      PressedOpenToolDiff: ($, { itemId, path }) =>
+        $.emit(TimelineRowEvents.RequestedToolCallDiff({ itemId, path })),
       PressedReply: ($, { text }) =>
         $.emit(TimelineRowEvents.RequestedReply({ text: replyQuote(text) })),
       OpenedPlanMenu: ($) => $.evolve({ planMenuOpen: true }),
