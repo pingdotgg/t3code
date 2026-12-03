@@ -217,12 +217,25 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     offset += 512 + Math.ceil(size / 512) * 512;
   }
   // Appended members (`tar -r`/`-u`) replace earlier ones with the same path, as extraction does.
-  // Folders are stored as `name/`, so a member named `name` replaces them too.
-  const key = (path: string) => path.replace(/\/+$/, "");
-  const last = new Map(entries.map((entry, index) => [key(entry.path), index] as const));
+  const last = new Map(entries.map((entry, index) => [entry.path, index] as const));
+  // A folder and a file replace each other when their names differ only in `./` or slashes,
+  // like `./report/` and `report`; files keep raw paths, as the viewer lists them.
+  const names = entries.map(({ path }) =>
+    path
+      .split("/")
+      .filter((segment) => segment && segment !== ".")
+      .join("/"),
+  );
+  const lastName = new Map(names.map((name, index) => [name, index] as const));
+  const lastFolder = new Map(
+    entries.flatMap((entry, index) => (entry.directory ? [[names[index], index] as const] : [])),
+  );
   const listed = entries.filter(
     (entry, index) =>
-      last.get(key(entry.path)) === index && (entry.directory || files.has(entry.path)),
+      last.get(entry.path) === index &&
+      (entry.directory
+        ? lastName.get(names[index]) === index
+        : files.has(entry.path) && (lastFolder.get(names[index]) ?? -1) < index),
   );
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
