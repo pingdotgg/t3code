@@ -31,9 +31,18 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes.
+  const following = useRef<{ request: number; laidOut: boolean; pending?: string | undefined }>({
+    request: 0,
+    laidOut: false,
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
+    const bookmarks = following.current;
+    bookmarks.request++;
+    bookmarks.laidOut = false;
+    bookmarks.pending = undefined;
     const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
     const engine = createWorkerClient<WordMethods>(worker);
     const fail = (error: unknown) => {
@@ -96,6 +105,7 @@ export default function WordDocument(props: {
                 )}`,
               ),
         );
+        bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         while (!controller.signal.aborted) {
@@ -114,6 +124,12 @@ export default function WordDocument(props: {
               )}`,
             ),
           );
+          bookmarks.laidOut = true;
+          const { pending, request } = bookmarks;
+          bookmarks.pending = undefined;
+          if (pending === undefined) break;
+          const target = await engine.call("bookmark", { name: pending });
+          if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
           break;
         }
       })
@@ -129,10 +145,21 @@ export default function WordDocument(props: {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
-    void opened.engine
-      .call("bookmark", { name: link.bookmark })
-      .then((target) => {
-        if (target) scroll.current?.(target.index, target.y);
+    const bookmarks = following.current;
+    const request = ++bookmarks.request;
+    bookmarks.pending = undefined;
+    const find = () => opened.engine.call("bookmark", { name: link.bookmark });
+    const laidOut = bookmarks.laidOut;
+    void find()
+      .then(async (found) => {
+        if (request !== bookmarks.request) return;
+        if (!found && !bookmarks.laidOut) {
+          bookmarks.pending = link.bookmark;
+          return;
+        }
+        // Layout finished while this lookup waited, so the destination may be laid out now.
+        const target = found ?? (laidOut ? undefined : await find());
+        if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
