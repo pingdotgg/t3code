@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { Fragment, useState, type ReactNode } from "react";
+import { Fragment, useRef, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m as resolveNow, type MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
@@ -17,7 +17,9 @@ import {
   type SimlockDeviceHostConfig,
   type SshDeviceHostConfig,
 } from "@t3tools/contracts";
-import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, CopyIcon, MoreVertical, PlusIcon } from "lucide-react";
+
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
@@ -26,6 +28,10 @@ import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
+import {
+  ANCHORED_COPY_TOAST_TIMEOUT_MS,
+  showAnchoredCopyErrorToast,
+} from "../ui/anchoredCopyToast";
 import { Button, InlineButton } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -804,76 +810,145 @@ function PlatformIcon(props: {
   );
 }
 
+type SourceIssue = SourceEnvironment & { readonly status: SourceStatus };
+
+function StatusDetails(props: { environment: SourceIssue; several: boolean }) {
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+  const { copyToClipboard, isCopied } = useCopyToClipboard<void>({
+    onError: (error: Error) => showAnchoredCopyErrorToast(copyButtonRef, error),
+    timeout: ANCHORED_COPY_TOAST_TIMEOUT_MS,
+  });
+  const { environment } = props;
+  const detail = environment.status.detail ?? "";
+  return (
+    <Popover>
+      <PopoverTrigger render={<InlineButton />}>
+        <T>Details</T>
+      </PopoverTrigger>
+      <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
+        <div className="flex items-center justify-between gap-2">
+          <p className="min-w-0 truncate text-xs font-medium">
+            {props.several
+              ? `${environment.label} · ${environment.status.label}`
+              : environment.status.label}
+          </p>
+          <Button
+            ref={copyButtonRef}
+            size="xs"
+            variant="ghost-muted"
+            disabled={isCopied}
+            onClick={() => copyToClipboard(detail)}
+          >
+            {isCopied ? <CheckIcon /> : <CopyIcon />}
+            {isCopied ? <T>Copied</T> : <T>Copy</T>}
+          </Button>
+        </div>
+        <p className="mt-1.5 max-h-60 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
+          {detail}
+        </p>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
+function IssueStatus(props: { environment: SourceIssue; text: string }) {
+  return (
+    <span
+      className={cn(
+        "min-w-0 break-words",
+        props.environment.status.tone === "error" ? "text-destructive" : "text-warning",
+      )}
+    >
+      {props.text}
+    </span>
+  );
+}
+
+function IssueActions(props: { environment: SourceIssue; several: boolean }) {
+  const { environment } = props;
+  const action = environment.status.action;
+  const showDetails =
+    Boolean(environment.status.detail) && (props.several || environment.status.tone === "warning");
+  if (!showDetails && !action) return null;
+  return (
+    <span className="flex shrink-0 items-center justify-end gap-2.5">
+      {showDetails ? <StatusDetails environment={environment} several={props.several} /> : null}
+      {action ? <InlineButton onClick={action.run}>{action.label}</InlineButton> : null}
+    </span>
+  );
+}
+
 function DeviceSourceRow(props: { row: SourceRow }) {
   const { row } = props;
   const several = row.environments.length > 1;
   const issues = row.environments.filter(
-    (environment): environment is SourceEnvironment & { status: SourceStatus } =>
-      environment.status !== undefined,
+    (environment): environment is SourceIssue => environment.status !== undefined,
   );
   const problems = issues.filter((environment) => environment.status.tone !== "pending");
   const pending = issues.find((environment) => environment.status.tone === "pending");
   return (
-    <div className="flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
-      <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <p className="truncate text-sm font-medium">{row.title}</p>
-          {row.kind ? (
-            <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
-              {row.kind}
-            </span>
-          ) : null}
+    <div className="border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4">
+      <div className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <p className="truncate text-sm font-medium">{row.title}</p>
+            {row.kind ? (
+              <span className="shrink-0 rounded border border-border px-1 text-3xs uppercase tracking-wide text-muted-foreground">
+                {row.kind}
+              </span>
+            ) : null}
+          </div>
+          <p className="truncate text-xs text-muted-foreground">{row.description}</p>
         </div>
-        <p className="truncate text-xs text-muted-foreground">{row.description}</p>
-        {problems.map((environment) => (
+        {pending ? (
+          <span
+            role="status"
+            className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
+          >
+            <Spinner size="xs" />
+            {pending.status.label}
+          </span>
+        ) : (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <SourcePlatforms row={row} />
+          </div>
+        )}
+        {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
+      </div>
+      {problems.length === 0 ? null : several ? (
+        <div role="status">
+          <ul className="mt-2 grid grid-cols-[fit-content(40%)_minmax(min-content,1fr)_auto] gap-x-4 gap-y-1.5 text-xs">
+            {problems.map((environment) => (
+              <li
+                key={environment.environmentId}
+                className="col-span-3 grid grid-cols-subgrid items-center"
+              >
+                <span className="truncate text-foreground">{environment.label}</span>
+                <IssueStatus environment={environment} text={environment.status.label} />
+                <IssueActions environment={environment} several />
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        problems.map((environment) => (
           <p
             key={environment.environmentId}
             role="status"
-            className={cn(
-              "mt-1 flex flex-wrap items-center gap-1.5 text-xs",
-              environment.status.tone === "error" ? "text-destructive" : "text-warning",
-            )}
+            className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-xs"
           >
-            <span className="min-w-0 break-words">
-              {several ? `${environment.label}: ` : ""}
-              {environment.status.tone === "error" && !several && environment.status.detail
-                ? environment.status.detail
-                : environment.status.label}
-            </span>
-            {environment.status.tone === "warning" && environment.status.detail ? (
-              <Popover>
-                <PopoverTrigger render={<InlineButton />}>
-                  <T>Details</T>
-                </PopoverTrigger>
-                <PopoverPopup side="bottom" align="start" width="lg" padding="compact">
-                  <p className="whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                    {environment.status.detail}
-                  </p>
-                </PopoverPopup>
-              </Popover>
-            ) : null}
-            {environment.status.action ? (
-              <InlineButton onClick={environment.status.action.run}>
-                {environment.status.action.label}
-              </InlineButton>
-            ) : null}
+            <IssueStatus
+              environment={environment}
+              text={
+                environment.status.tone === "error" && environment.status.detail
+                  ? environment.status.detail
+                  : environment.status.label
+              }
+            />
+            <IssueActions environment={environment} several={false} />
           </p>
-        ))}
-      </div>
-      {pending ? (
-        <span
-          role="status"
-          className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground"
-        >
-          <Spinner size="xs" />
-          {pending.status.label}
-        </span>
-      ) : (
-        <div className="flex shrink-0 items-center gap-0.5">
-          <SourcePlatforms row={row} />
-        </div>
+        ))
       )}
-      {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}
     </div>
   );
 }
