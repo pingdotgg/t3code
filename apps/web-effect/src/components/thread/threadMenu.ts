@@ -73,12 +73,62 @@ const ICONS: Partial<Record<SidebarMenuIcon, LucideNode>> = {
   plus: MessageSquarePlus,
 };
 
+/** What the title menu offers beyond the thread itself: the server's support and this session's scope. */
+export interface ThreadMenuAccess {
+  /** The server searches threads (`threadFind`). */
+  readonly canFind: boolean;
+  /** The server config has loaded; apps/web offers pin, settle, snooze and regenerate only then. */
+  readonly configLoaded: boolean;
+  readonly supportsAutoSettleOptOut: boolean;
+  /** False once the host says this session may not change threads. */
+  readonly canOperate: boolean;
+  readonly canMoveWorkspace: boolean;
+}
+
+/** apps/web's rows that need the server's config before it offers them. */
+const NEEDS_CONFIG = new Set([
+  "pin",
+  "unpin",
+  "settle",
+  "unsettle",
+  "snooze",
+  "unsnooze",
+  "regenerate-title",
+]);
+
+/** apps/web threadActionRequiresOperate: local navigation, read markers and copying stay. */
+const WITHOUT_OPERATE = new Set([
+  "find",
+  "new-thread-on-branch",
+  "project-settings",
+  "mark-unread",
+  "share-guest",
+  "copy",
+  "copy-path",
+  "copy-branch",
+  "copy-thread",
+  "copy-thread-id",
+]);
+
+export const threadActionRequiresOperate = (id: string) => !WITHOUT_OPERATE.has(id);
+
+const disabledForReadOnly = (item: SidebarMenuItem): SidebarMenuItem =>
+  threadActionRequiresOperate(item.id)
+    ? {
+        ...item,
+        disabled: true,
+        ...(item.children
+          ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
+          : {}),
+      }
+    : item;
+
 /** The breadcrumb title menu: Find, then the sidebar's thread menu minus its sidebar-only rows. */
 export function threadMenuEntries(
   thread: Omit<ThreadItem, "id" | "environmentId" | "projectId" | "provider">,
   now: Date,
   m: Messages,
-  canMoveWorkspace: boolean,
+  access: ThreadMenuAccess,
 ): ReadonlyArray<SidebarMenuItem> {
   const nowIso = now.toISOString();
   const items = buildThreadMenuItems(
@@ -95,11 +145,17 @@ export function threadMenuEntries(
       hasCompletedRun: thread.latestRunCompletedAt != null,
       canRename: true,
       snoozePresets: currentSnoozePresets(now, m),
-      canMoveWorkspace,
+      canMoveWorkspace: access.canMoveWorkspace,
+      supportsAutoSettleOptOut: access.supportsAutoSettleOptOut,
     },
     m,
-  ).filter((item) => !SIDEBAR_ONLY.has(item.id));
-  return [{ id: "find", label: m(msg("Find in thread")) }, ...items];
+  ).filter(
+    (item) => !SIDEBAR_ONLY.has(item.id) && (access.configLoaded || !NEEDS_CONFIG.has(item.id)),
+  );
+  const entries = access.canFind
+    ? [{ id: "find", label: m(msg("Find in thread")) }, ...items]
+    : items;
+  return access.canOperate ? entries : entries.map(disabledForReadOnly);
 }
 
 export function findMenuEntry(
@@ -115,7 +171,15 @@ export function findMenuEntry(
 }
 
 function entryIcon<M>(h: Html.H<M>, item: SidebarMenuItem) {
-  const node = item.id === "find" ? TextSearch : item.icon ? ICONS[item.icon] : undefined;
+  const node =
+    item.id === "find"
+      ? TextSearch
+      : // apps/web's message-square, which the sidebar's icon names lack.
+        item.id === "copy-thread"
+        ? MessageSquare
+        : item.icon
+          ? ICONS[item.icon]
+          : undefined;
   return node === undefined
     ? null
     : LucideIcon(h, node, { size: 16 }).attr("class", "size-4 shrink-0 opacity-80");

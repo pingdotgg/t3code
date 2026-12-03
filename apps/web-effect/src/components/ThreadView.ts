@@ -24,24 +24,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import {
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   type ResolvedKeybindingsConfig,
   RuntimeRequestId,
+  type ServerConfig,
 } from "@t3tools/contracts";
-import type { TimestampFormat } from "@t3tools/contracts/settings";
+import type { ClientSettings, TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
-  isAttachmentOnlyBootstrapPrompt,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import {
-  ArrowUp,
   ArrowUpLeft,
-  CalendarClock,
-  MessagesSquare,
   ChevronDown,
   ChevronUp,
   PanelBottom,
@@ -66,6 +60,7 @@ import {
   UploadedAttachment,
 } from "../model.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
+import * as Environments from "../services/Environments.ts";
 import { ProjectAvatar } from "./sidebar/sidebarVisuals.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import * as T3Server from "../services/T3Server.ts";
@@ -94,12 +89,13 @@ import {
   citationPath,
   OpenCitationSource,
 } from "../lib/markdown/citations.ts";
-import { ThreadIcons } from "./thread/threadIcons.ts";
 import {
   kitItems,
   RunThreadMenuOp,
+  threadActionRequiresOperate,
   threadMenuEntries,
   threadMenuRows,
+  type ThreadMenuAccess,
   type ThreadMenuOp,
 } from "./thread/threadMenu.ts";
 import type { SidebarMenuItem } from "./sidebar/sidebarMenus.ts";
@@ -116,7 +112,7 @@ import {
 } from "./thread/ThreadTimeline.ts";
 import { clampFindIndex, findInRows, findMatchAt, stepFindIndex } from "./thread/threadFind.ts";
 import { minimapTurnAt, renderMinimap } from "./thread/TimelineRows.ts";
-import { AttachmentImage } from "./thread/AttachmentImage.ts";
+import { QueuedMessages } from "./thread/queuedMessages.ts";
 import { ThreadRow, ThreadSnapshot, type ThreadMeta } from "../domain/thread/timeline.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
@@ -128,7 +124,6 @@ import {
   Button,
   ConfirmDialog,
   Dialog,
-  InlineButton,
   Input,
   InputGroup,
   LucideIcon,
@@ -136,6 +131,7 @@ import {
   NativeSelect,
   PlainButton,
   Skeleton,
+  Toast,
   Toggle,
   Tooltip,
 } from "../ui/index.ts";
@@ -217,7 +213,15 @@ export const ThreadViewModel = Schema.Struct({
     Schema.Struct({ amount: Schema.String, unit: Schema.Literals(["minutes", "hours", "days"]) }),
   ),
   confirmingDelete: ConfirmDialog.State(Schema.Null),
+  confirmingArchive: ConfirmDialog.State(Schema.Null),
+  /** Whether this session may change threads; null until the host answers. */
+  operateGranted: Schema.NullOr(Schema.Boolean),
   findOpen: Schema.Boolean,
+  /**
+   * What the find bar's live region last said: each search's or step's outcome, once. Streaming
+   * leaves it, so a growing count is not read out again.
+   */
+  findAnnouncement: Schema.String,
   findQuery: Schema.String,
   findIndex: Schema.Number,
   /** Bumped by each find search or step, so the same match can be revealed again. */
@@ -379,7 +383,7 @@ export class RenameThread extends Command.Service<RenameThread>()("t3/RenameThre
           Effect.match({
             onSuccess: () => Component.noop,
             onFailure: (error) =>
-              ThreadViewMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+              ThreadViewMessage.FailedRename({ message: T3Server.t3ServerErrorText(error) }),
           }),
         );
     }),
@@ -722,7 +726,7 @@ class SearchThreadFind extends Command.Service<SearchThreadFind>()("t3/thread/Se
       const api = yield* ThreadApi.ThreadApi;
       // A stale answer is dropped by query.
       return ({ threadId, query, start, offset, debounce }) =>
-        (debounce ? Effect.sleep("250 millis") : Effect.void).pipe(
+        (debounce ? Effect.sleep("100 millis") : Effect.void).pipe(
           Effect.andThen(
             api.searchThread({
               threadId,
@@ -832,8 +836,6 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
       return ThreadViewMessage.RequestedRewind(event);
     case "RequestedReply":
       return ThreadViewMessage.RequestedComposerInsert({ text: event.text });
-    case "RequestedImplementPlan":
-      return ThreadViewMessage.PressedImplementPlan({ markdown: event.markdown });
     case "DecidedApproval":
       return ThreadViewMessage.PressedApprovalDecision({
         requestId: event.requestId,
@@ -901,10 +903,13 @@ const ThreadAction = Schema.Literals([
   "archive",
 ]);
 
-class RunThreadAction extends Command.Service<RunThreadAction>()("t3/thread/RunThreadAction", {
-  args: { threadId: ThreadId, action: ThreadAction },
-  success: Schema.Union([ThreadViewMessage, Component.Noop]),
-}) {
+export class RunThreadAction extends Command.Service<RunThreadAction>()(
+  "t3/thread/RunThreadAction",
+  {
+    args: { threadId: ThreadId, action: ThreadAction },
+    success: Schema.Union([ThreadViewMessage, Component.Noop]),
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
@@ -928,8 +933,6 @@ class RunThreadAction extends Command.Service<RunThreadAction>()("t3/thread/RunT
     }),
   );
 }
-
-const PLAN_IMPLEMENTATION_PROMPT_PREFIX = "PLEASE IMPLEMENT THIS PLAN:\n";
 
 const ThreadViewBase = Html.component({
   name: "ThreadView",
@@ -967,6 +970,7 @@ const ThreadViewBase = Html.component({
     panelRequest: null,
     confirmingDelete: null,
     fileDragActive: false,
+    confirmingArchive: null,
   }),
 })
   .make({
@@ -982,7 +986,10 @@ const ThreadViewBase = Html.component({
         titleSubmenu: null,
         customSnooze: null,
         confirmingDelete: null,
+        confirmingArchive: null,
+        operateGranted: null,
         findOpen: false,
+        findAnnouncement: "",
         findQuery: "",
         findIndex: 0,
         findNavigation: 0,
@@ -1042,7 +1049,7 @@ const ThreadViewBase = Html.component({
         $.emit(ThreadViewEvents.RequestedCheckoutThread({ project, branch, worktreePath, prompt })),
       ReceivedRequest: ($, { seq, ask }) =>
         ThreadAsk.match(ask, {
-          Find: () => openFind($),
+          Find: () => openFind($, threadFindEnabled($.queries.config)),
           Panel: ({ ask: panel }) => askPanel($, panel, $.props.diffPanelOpen),
         }).emit(ThreadViewEvents.HandledRequest({ seq })),
       // Once shown, the quote is not revealed again when the timeline remounts.
@@ -1095,7 +1102,7 @@ const ThreadViewBase = Html.component({
           $.props.fallbackThread ?? placeholderThread(title),
           new Date($.model.nowMs ?? Date.now()),
           messagesFor($.reads.i18n.locale),
-          canMoveWorkspace($.model, snapshot, $.props),
+          menuAccess($.model, snapshot, $.props, $.queries.config),
         );
         return $.run(
           ...nativeMenu(items.map(nativeItem), { x, y }, (value) =>
@@ -1112,6 +1119,19 @@ const ThreadViewBase = Html.component({
         const threadId = $.props.threadId;
         const op = (op: ThreadMenuOp) => closed.run(RunThreadMenuOp.make({ threadId, op }));
         const thread = $.props.fallbackThread;
+        // apps/web useThreadActionMenu: a session that may not change threads is told so.
+        if ($.model.operateGranted === false && threadActionRequiresOperate(value)) {
+          const m = messagesFor($.reads.i18n.locale);
+          return closed.send(
+            Toast.Owner,
+            Toast.add({
+              id: "thread-action-unavailable",
+              variant: "error",
+              title: m(msg("Thread action unavailable")),
+              description: m(msg("This connection cannot change threads.")),
+            }),
+          );
+        }
         if (value.startsWith("snooze:")) {
           return value === "snooze:custom"
             ? closed.evolve({ customSnooze: { amount: "2", unit: "hours" } })
@@ -1119,7 +1139,7 @@ const ThreadViewBase = Html.component({
         }
         switch (value) {
           case "find":
-            return openFind(closed);
+            return openFind(closed, threadFindEnabled($.queries.config));
           case "rename":
             return startRename(closed, snapshot?.detail.title ?? thread?.title ?? "");
           case "pin":
@@ -1127,8 +1147,23 @@ const ThreadViewBase = Html.component({
           case "settle":
           case "unsettle":
           case "mark-unread":
-          case "archive":
             return closed.run(RunThreadAction.make({ threadId, action: value }));
+          case "archive": {
+            if (!clientSetting($.queries.settings, "confirmThreadArchive", false)) {
+              return closed.run(RunThreadAction.make({ threadId, action: "archive" }));
+            }
+            const title = snapshot?.detail.title ?? thread?.title ?? "";
+            const m = messagesFor($.reads.i18n.locale);
+            return closed.evolve({
+              confirmingArchive: ConfirmDialog.opened(
+                {
+                  title: m(msg`Archive thread "${{ title }}"?`),
+                  confirmLabel: m(msg("Archive")),
+                },
+                null,
+              ),
+            });
+          }
           case "unsnooze":
             return op({ _tag: "Unsnooze" });
           case "regenerate-title":
@@ -1155,6 +1190,9 @@ const ThreadViewBase = Html.component({
               ThreadViewEvents.RequestedNewThreadOnBranch({ branch: thread?.branch ?? "" }),
             );
           case "delete": {
+            if (!clientSetting($.queries.settings, "confirmThreadDelete", true)) {
+              return closed.emit(ThreadViewEvents.RequestedDeleteThread());
+            }
             const title = snapshot?.detail.title ?? thread?.title ?? "";
             const m = messagesFor($.reads.i18n.locale);
             return closed.evolve({
@@ -1180,6 +1218,11 @@ const ThreadViewBase = Html.component({
           ThreadViewEvents.RequestedDeleteThread(),
         ),
       CancelledDeleteThread: ($) => $.evolve({ confirmingDelete: ConfirmDialog.closed }),
+      ConfirmedArchiveThread: ($) =>
+        $.evolve({ confirmingArchive: ConfirmDialog.closed }).run(
+          RunThreadAction.make({ threadId: $.props.threadId, action: "archive" }),
+        ),
+      CancelledArchiveThread: ($) => $.evolve({ confirmingArchive: ConfirmDialog.closed }),
       UpdatedCustomSnoozeAmount: ($, { value }) =>
         $.model.customSnooze === null
           ? $
@@ -1201,66 +1244,44 @@ const ThreadViewBase = Html.component({
             ),
       PressedNewThreadInProject: ($) => $.emit(ThreadViewEvents.RequestedNewThreadInProject()),
       PressedOpenProjectSettings: ($) => $.emit(ThreadViewEvents.RequestedOpenProjectSettings()),
+      // Escape anywhere in the thread: find closes and the composer takes focus, as apps/web.
       ToggledFind: ($) =>
         $.model.findOpen
-          ? askComposer(
-              $.evolve({
-                findOpen: false,
-                findQuery: "",
-                findIndex: 0,
-                findServer: null,
-                findRevealEntryId: null,
-              }),
-              ComposerAsk.Focus(),
-            )
-          : openFind($),
-      UpdatedFindQuery: ($, { value }) => {
-        const snapshot = snapshotOf($.queries.thread);
-        const rows = snapshot?.rows ?? [];
-        const result = findInRows(rows, value);
-        // As apps/web, a new search starts at the first match on screen or after it.
-        const firstVisible = rows.findIndex((row) => row.id === $.model.firstVisibleRowId);
-        const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
-        let index = 0;
-        for (const hit of result.hits) {
-          if ((rowIndex.get(hit.rowId) ?? 0) >= firstVisible) break;
-          index += hit.count;
-        }
-        const query = value.trim();
-        const step = $.evolve({
-          findQuery: value,
-          findServer: null,
-          findRevealEntryId: null,
-          ...findSelection($.model, rows, value, index >= result.total ? 0 : index),
-        });
-        if (query.length === 0 || !hasUnloadedHistory(snapshot)) return step;
-        // Only history the client has not loaded needs the server: it counts from the local
-        // selection, or, with none loaded, picks the newest match.
-        const local = findMatchAt(result, index >= result.total ? 0 : index);
-        const row = local === null ? undefined : rows.find((r) => r.id === local.rowId);
-        return step.run(
-          SearchThreadFind.make({
-            threadId: $.props.threadId,
-            query,
-            start:
-              local === null || row === undefined
-                ? null
-                : { entryId: entryIdOf(row), occurrence: local.occurrence },
-            offset: local === null ? -1 : 0,
-            debounce: true,
-          }),
-        );
-      },
+          ? askComposer(closeFind($), ComposerAsk.Focus())
+          : openFind($, threadFindEnabled($.queries.config)),
+      PressedCloseFind: ($) => closeFind($),
+      UpdatedFindQuery: ($, { value }) =>
+        announceFind(
+          searchFind($, snapshotOf($.queries.thread), $.props.threadId, value),
+          snapshotOf($.queries.thread),
+          messagesFor($.reads.i18n.locale),
+        ),
+      PressedRetryFind: ($) =>
+        announceFind(
+          searchFind($, snapshotOf($.queries.thread), $.props.threadId, $.model.findQuery),
+          snapshotOf($.queries.thread),
+          messagesFor($.reads.i18n.locale),
+        ),
       ReceivedFindResult: ($, { query, total, match }) => {
         if (query !== $.model.findQuery.trim()) return $;
-        const rows = snapshotOf($.queries.thread)?.rows ?? [];
+        const snapshot = snapshotOf($.queries.thread);
+        const rows = snapshot?.rows ?? [];
+        const m = messagesFor($.reads.i18n.locale);
         // The loaded turns hold every match: find steps through them locally.
         if (match === null || total <= findInRows(rows, query).total)
-          return $.evolve({
-            findServer: { query, total, failed: false, match: null },
-            findRevealEntryId: null,
-          });
-        const step = $.evolve({ findServer: { query, total, failed: false, match } });
+          return announceFind(
+            $.evolve({
+              findServer: { query, total, failed: false, match: null },
+              findRevealEntryId: null,
+            }),
+            snapshot,
+            m,
+          );
+        const step = announceFind(
+          $.evolve({ findServer: { query, total, failed: false, match } }),
+          snapshot,
+          m,
+        );
         const rowId = rowOfEntry(rows, match.entryId);
         // apps/web jumps straight to an old match: only the turns around it load.
         return rowId === null
@@ -1272,19 +1293,27 @@ const ThreadViewBase = Html.component({
       FailedFindSearch: ($, { query }) =>
         query !== $.model.findQuery.trim()
           ? $
-          : $.evolve({ findServer: { query, total: 0, failed: true, match: null } }),
-      PressedFindNext: ($) => {
-        const match = serverFindMatch($.model);
-        return match === null
-          ? $.evolve(findStep($.model, snapshotOf($.queries.thread)?.rows ?? [], 1))
-          : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, 1));
-      },
-      PressedFindPrevious: ($) => {
-        const match = serverFindMatch($.model);
-        return match === null
-          ? $.evolve(findStep($.model, snapshotOf($.queries.thread)?.rows ?? [], -1))
-          : $.run(serverFindStep($.props.threadId, $.model.findQuery, match, -1));
-      },
+          : announceFind(
+              $.evolve({ findServer: { query, total: 0, failed: true, match: null } }),
+              snapshotOf($.queries.thread),
+              messagesFor($.reads.i18n.locale),
+            ),
+      PressedFindNext: ($) =>
+        stepFind(
+          $,
+          snapshotOf($.queries.thread),
+          $.props.threadId,
+          1,
+          messagesFor($.reads.i18n.locale),
+        ),
+      PressedFindPrevious: ($) =>
+        stepFind(
+          $,
+          snapshotOf($.queries.thread),
+          $.props.threadId,
+          -1,
+          messagesFor($.reads.i18n.locale),
+        ),
       ScrolledTimeline: ($, { firstRowId, atEnd }) =>
         firstRowId === $.model.firstVisibleRowId &&
         atEnd === $.model.atBottom &&
@@ -1305,21 +1334,6 @@ const ThreadViewBase = Html.component({
             ...(attachments && attachments.length > 0 ? { attachments: [...attachments] } : {}),
           }),
         ),
-      PressedImplementPlan: ($, { markdown }) =>
-        $.evolve({ actionError: null, scrollRequest: scrollToEnd })
-          .run(
-            SetThreadInteractionMode.make({
-              threadId: $.props.threadId,
-              interactionMode: "default",
-            }),
-          )
-          .run(
-            SendMessage.make({
-              threadId: $.props.threadId,
-              text: `${PLAN_IMPLEMENTATION_PROMPT_PREFIX}${markdown}`,
-              ...sendTarget(snapshotOf($.queries.thread)),
-            }),
-          ),
       RequestedStopComposer: ($) =>
         $.evolve({ actionError: null }).run(StopThread.make({ threadId: $.props.threadId })),
       SelectedComposerModel: ($, { provider, model }) =>
@@ -1567,13 +1581,44 @@ const ThreadViewBase = Html.component({
       ReceivedWorkspaceAccess: ($, { canMove, scratchRoot }) =>
         $.evolve({ workspaceAccess: { canMove, scratchRoot } }),
       PressedScrollToBottom: ($) => $.evolve({ scrollRequest: scrollToEnd }),
+      ReceivedOperateAccess: ($, { granted }) => {
+        const step = $.evolve({ operateGranted: granted });
+        // apps/web ChatHeader: losing the scope ends a rename.
+        return granted ? step : step.evolve({ isRenamingTitle: false });
+      },
       PressedStartRename: ($) => startRename($, snapshotOf($.queries.thread)?.detail.title ?? ""),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ titleDraft: value }),
+      // apps/web ChatHeader commitRename: an empty title is refused, an unchanged one is left.
       SubmittedRename: ($) => {
+        if (!$.model.isRenamingTitle) return $;
         const nextTitle = $.model.titleDraft.trim();
-        if (nextTitle.length === 0) return $.evolve({ isRenamingTitle: false });
-        return $.evolve({ isRenamingTitle: false }).run(
-          RenameThread.make({ threadId: $.props.threadId, title: nextTitle }),
+        const closed = $.evolve({ isRenamingTitle: false });
+        if (nextTitle.length === 0) {
+          const m = messagesFor($.reads.i18n.locale);
+          return closed.send(
+            Toast.Owner,
+            Toast.add({
+              id: "thread-rename",
+              variant: "warning",
+              title: m(msg("Thread title cannot be empty")),
+            }),
+          );
+        }
+        const current =
+          snapshotOf($.queries.thread)?.detail.title ?? $.props.fallbackThread?.title ?? null;
+        if (nextTitle === current) return closed;
+        return closed.run(RenameThread.make({ threadId: $.props.threadId, title: nextTitle }));
+      },
+      FailedRename: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-rename",
+            variant: "error",
+            title: m(msg("Failed to rename thread")),
+            description: message,
+          }),
         );
       },
       CancelledRename: ($) =>
@@ -1604,6 +1649,20 @@ const ThreadViewBase = Html.component({
           ),
         ),
         workspaceCheckSubscription(model, snapshot, props),
+        Subscription.make("operate-access", props.environmentId, (environmentId) =>
+          Stream.fromEffect(
+            Effect.flatMap(Environments.Environments, (environments) =>
+              environments.sessionGrants(environmentId),
+            ).pipe(
+              Effect.map((grants) =>
+                ThreadViewMessage.ReceivedOperateAccess({
+                  granted:
+                    grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
+                }),
+              ),
+            ),
+          ).pipe(Stream.catchCause(() => Stream.empty)),
+        ),
         Subscription.make("citation-location", props.threadId, () =>
           citationLocations.pipe(
             Stream.map((location) => ThreadViewMessage.ReceivedCitationLocation(location)),
@@ -1613,6 +1672,15 @@ const ThreadViewBase = Html.component({
         props.onScreen !== false &&
           HtmlSubscription.onDocument("keydown", (press) => {
             if (press.defaultPrevented || press.repeat || press.composing) return undefined;
+            // apps/web useChatShortcuts: Escape closes find from anywhere in the thread, after
+            // any open dialog or menu.
+            if (
+              model.findOpen &&
+              press.key === "Escape" &&
+              document.querySelector(FLOATING_LAYER) === null
+            ) {
+              return ThreadViewMessage.ToggledFind();
+            }
             const command = resolveShortcutCommand(press, { keybindings });
             switch (command) {
               case "threadPanel.toggle":
@@ -1684,6 +1752,7 @@ const ThreadViewBase = Html.component({
         (): TimestampFormat => "locale",
       );
       const detail = snapshot?.detail ?? null;
+      const composerTitle = detail?.title ?? h.props.fallbackThread?.title ?? "";
       const meta = snapshot?.meta ?? null;
       const isRunning = detail !== null && isThreadActiveStatus(detail.status);
       const derived = snapshot === null ? EMPTY_DERIVED : derivedOf(snapshot);
@@ -1715,7 +1784,7 @@ const ThreadViewBase = Html.component({
         })
           ? context.usedTokens
           : null;
-      const find = findView(model, snapshot);
+      const find = findBarState(model, snapshot, m);
       const findActive = find.active;
       const findMatch = find.match;
       const citedRowId =
@@ -1723,7 +1792,6 @@ const ThreadViewBase = Html.component({
         snapshot !== null
           ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
           : null;
-      const findSearching = findActive && find.total === 0 && findAwaitsServer(model, snapshot);
       const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
       const workspaceCwd =
@@ -1735,7 +1803,19 @@ const ThreadViewBase = Html.component({
       const footer = [
         meta !== null &&
           meta.queued.length > 0 &&
-          renderQueuedMessages(h, m, model, meta, missingWorkspace !== null),
+          QueuedMessages(h, m, {
+            meta,
+            workspaceMissing: missingWorkspace !== null,
+            showAll: model.showAllQueued,
+            editingRunId: model.editingQueuedRunId,
+            on: {
+              cancel: (runId) => ThreadViewMessage.PressedCancelQueued({ runId }),
+              sendNow: (runId) => ThreadViewMessage.PressedSendQueuedNow({ runId }),
+              edit: (runId, text) => ThreadViewMessage.PressedEditQueued({ runId, text }),
+              resume: () => ThreadViewMessage.PressedResumeQueue(),
+              toggleShowAll: () => ThreadViewMessage.ToggledShowAllQueued(),
+            },
+          }),
         missingWorkspace !== null &&
           MissingWorkspaceWarning(h, m, {
             ...missingWorkspace,
@@ -1757,7 +1837,13 @@ const ThreadViewBase = Html.component({
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
           .children(
             renderHeader(h, m, model, {
-              projectTitle: h.props.projectTitle,
+              // apps/web ChatHeader: a scratch project reads as "No project".
+              projectTitle: isScratchProject(
+                { workspaceRoot: h.props.cwd },
+                model.workspaceAccess?.scratchRoot,
+              )
+                ? m(msg("No project"))
+                : h.props.projectTitle,
               projectIcon: h.props.projectIcon ?? null,
               projectFaviconUrl: model.faviconUrl,
               cwd: h.props.cwd,
@@ -1768,7 +1854,7 @@ const ThreadViewBase = Html.component({
                     h.props.fallbackThread ?? placeholderThread(detail?.title ?? ""),
                     new Date(model.nowMs ?? Date.now()),
                     m,
-                    canMoveWorkspace(model, snapshot, h.props),
+                    menuAccess(model, snapshot, h.props, h.queries.config),
                   )
                 : [],
               parentThreadId: meta?.parentThreadId ?? null,
@@ -1786,6 +1872,13 @@ const ThreadViewBase = Html.component({
               state: model.confirmingDelete,
               onConfirm: ThreadViewMessage.ConfirmedDeleteThread(),
               onCancel: ThreadViewMessage.CancelledDeleteThread(),
+            }),
+            ConfirmDialog.Root(h, {
+              m,
+              key: "confirm-archive",
+              state: model.confirmingArchive,
+              onConfirm: ThreadViewMessage.ConfirmedArchiveThread(),
+              onCancel: ThreadViewMessage.CancelledArchiveThread(),
             }),
             snapshot !== null &&
               renderMinimap(h, snapshot.rows, m, {
@@ -1837,11 +1930,15 @@ const ThreadViewBase = Html.component({
             model.findOpen &&
               h.div
                 .attr("data-thread-find-bar", "")
-                .class("absolute top-[64px] right-3 z-40 w-[min(280px,calc(100%-1.5rem))]")
+                // Under the 52px header, where apps/web's canvas puts it at top-3.
+                .class(
+                  "absolute top-[64px] right-3 z-40 w-[min(var(--thread-details-panel-width),calc(100%-1.5rem))] transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none",
+                )
                 .children(
                   InputGroup.Root(h, { size: "lg", variant: "find" })
                     .attr("role", "search")
                     .attr("aria-label", m(msg("Find in thread")))
+                    .attr("aria-busy", find.searching ? "true" : "false")
                     .children(
                       h.input
                         .attr("type", "search")
@@ -1857,7 +1954,8 @@ const ThreadViewBase = Html.component({
                         .on("input", ({ value }) => ThreadViewMessage.UpdatedFindQuery({ value }))
                         .on(
                           "keydown",
-                          ({ key, shift }) => {
+                          ({ key, shift, composing }) => {
+                            if (composing) return undefined;
                             if (key === "Enter")
                               return shift
                                 ? ThreadViewMessage.PressedFindPrevious()
@@ -1868,19 +1966,28 @@ const ThreadViewBase = Html.component({
                           { preventDefault: true },
                         ),
                       InputGroup.Addon(h, { align: "end" }).children(
+                        // Spoken once per search or step; the visible count can change as turns stream.
                         h.span
                           .attr("aria-live", "polite")
+                          .class("sr-only")
+                          .children(model.findAnnouncement),
+                        h.span
+                          .attr("aria-hidden", "true")
                           .class(
                             "min-w-10 text-center text-xs tabular-nums",
-                            findActive && find.total === 0 && !findSearching
-                              ? "text-destructive"
-                              : "text-muted-foreground",
+                            find.noResults ? "text-destructive" : "text-muted-foreground",
                           )
-                          .children(findCountLabel(m, find, findSearching, model)),
+                          .children(find.label),
+                        find.failed &&
+                          Button(h, {
+                            variant: "ghost",
+                            size: "xs",
+                            onPress: ThreadViewMessage.PressedRetryFind(),
+                          }).children(m(msg("Retry"))),
                         Button(h, {
                           variant: "ghost",
                           size: "icon-xs",
-                          disabled: find.total === 0,
+                          disabled: find.navigationDisabled,
                           onPress: ThreadViewMessage.PressedFindPrevious(),
                         })
                           .attr("aria-label", m(msg("Previous match")))
@@ -1888,7 +1995,7 @@ const ThreadViewBase = Html.component({
                         Button(h, {
                           variant: "ghost",
                           size: "icon-xs",
-                          disabled: find.total === 0,
+                          disabled: find.navigationDisabled,
                           onPress: ThreadViewMessage.PressedFindNext(),
                         })
                           .attr("aria-label", m(msg("Next match")))
@@ -1896,7 +2003,7 @@ const ThreadViewBase = Html.component({
                         Button(h, {
                           variant: "ghost",
                           size: "icon-xs",
-                          onPress: ThreadViewMessage.ToggledFind(),
+                          onPress: ThreadViewMessage.PressedCloseFind(),
                         })
                           .attr("aria-label", m(msg("Close find")))
                           .children(LucideIcon(h, X)),
@@ -2119,6 +2226,7 @@ const ThreadViewBase = Html.component({
                         threadId: h.props.threadId,
                         environmentId: h.props.environmentId,
                         cwd: h.props.cwd,
+                        ...(composerTitle === "" ? {} : { threadTitle: composerTitle }),
                         isRunning,
                         isSending: h.isRunning(SendMessage),
                         runtimeMode: detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
@@ -2493,16 +2601,111 @@ function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: bo
   return panelOpen ? asked : asked.emit(ThreadViewEvents.RequestedToggleDiffPanel());
 }
 
-/** Opens the find bar with its field focused. */
-function openFind<R, L>(step: ThreadViewStep<R, L>) {
-  return step.evolve({ findOpen: true }).run(HtmlCommand.focus(FindInput, () => Component.noop));
+/**
+ * Opens the find bar with its field focused and its text selected; an open bar takes focus again.
+ * As apps/web, only servers that search threads offer find.
+ */
+function openFind<R, L>(step: ThreadViewStep<R, L>, enabled: boolean) {
+  return enabled
+    ? step.evolve({ findOpen: true }).run(
+        HtmlCommand.focus(FindInput, () => Component.noop),
+        HtmlCommand.select(FindInput, () => Component.noop),
+      )
+    : step;
 }
 
-/** Turns the title into a field holding `title`, focused. */
+function closeFind<R, L>(step: ThreadViewStep<R, L>) {
+  return step.evolve({
+    findOpen: false,
+    findQuery: "",
+    findIndex: 0,
+    findServer: null,
+    findRevealEntryId: null,
+    findAnnouncement: "",
+  });
+}
+
+/** apps/web ChatView's threadFindEnabled: the server advertises `threadFind`. */
+function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
+  return Option.match(AsyncResult.value(config), {
+    onNone: () => false,
+    onSome: (value) => value.threadFind === true,
+  });
+}
+
+/**
+ * A new find query: matches in the loaded turns at once, starting at the first one on screen as
+ * apps/web does, and the server for turns not loaded.
+ */
+function searchFind<R, L>(
+  $: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  value: string,
+) {
+  const rows = snapshot?.rows ?? [];
+  const result = findInRows(rows, value);
+  const firstVisible = rows.findIndex((row) => row.id === $.model.firstVisibleRowId);
+  const rowIndex = new Map(rows.map((row, index) => [row.id, index]));
+  let index = 0;
+  for (const hit of result.hits) {
+    if ((rowIndex.get(hit.rowId) ?? 0) >= firstVisible) break;
+    index += hit.count;
+  }
+  const query = value.trim();
+  const step = $.evolve({
+    findQuery: value,
+    findServer: null,
+    findRevealEntryId: null,
+    ...findSelection($.model, rows, value, index >= result.total ? 0 : index),
+  });
+  if (query.length === 0 || !hasUnloadedHistory(snapshot)) return step;
+  // Only history the client has not loaded needs the server: it counts from the local
+  // selection, or, with none loaded, picks the newest match.
+  const local = findMatchAt(result, index >= result.total ? 0 : index);
+  const row = local === null ? undefined : rows.find((r) => r.id === local.rowId);
+  return step.run(
+    SearchThreadFind.make({
+      threadId,
+      query,
+      start:
+        local === null || row === undefined
+          ? null
+          : { entryId: entryIdOf(row), occurrence: local.occurrence },
+      offset: local === null ? -1 : 0,
+      debounce: true,
+    }),
+  );
+}
+
+/** Next or previous match: locally, or through the server while it holds the selection. */
+function stepFind<R, L>(
+  $: ThreadViewStep<R, L>,
+  snapshot: ThreadSnapshot | null,
+  threadId: ThreadId,
+  delta: number,
+  m: M,
+) {
+  const match = serverFindMatch($.model);
+  return match === null
+    ? announceFind($.evolve(findStep($.model, snapshot?.rows ?? [], delta)), snapshot, m)
+    : $.run(serverFindStep(threadId, $.model.findQuery, match, delta));
+}
+
+/** Records the bar's label for its live region, once per search or step (apps/web). */
+function announceFind<R, L>(step: ThreadViewStep<R, L>, snapshot: ThreadSnapshot | null, m: M) {
+  const label = findBarState(step.model, snapshot, m).label;
+  return label === step.model.findAnnouncement ? step : step.evolve({ findAnnouncement: label });
+}
+
+/** Turns the title into a field holding `title`, focused with its text selected. */
 function startRename<R, L>(step: ThreadViewStep<R, L>, title: string) {
-  return step
-    .evolve({ isRenamingTitle: true, titleDraft: title })
-    .run(HtmlCommand.focus(TitleInput, () => Component.noop));
+  // apps/web: a session that may not change threads cannot rename one.
+  if (step.model.operateGranted === false) return step;
+  return step.evolve({ isRenamingTitle: true, titleDraft: title }).run(
+    HtmlCommand.focus(TitleInput, () => Component.noop),
+    HtmlCommand.select(TitleInput, () => Component.noop),
+  );
 }
 
 /**
@@ -2766,231 +2969,26 @@ function renderGuestPendingMessages(h: H, m: M, share: NonNullable<ThreadMeta["g
     );
 }
 
-const QUEUE_VISIBLE_ROWS = 3;
-
-/** apps/web QueuedRunsControl: references read as their labels, and file links as plain paths. */
-const queuedPreviewText = (text: string) =>
-  isAttachmentOnlyBootstrapPrompt(text)
-    ? ""
-    : composerFileLinksToPlainText(
-        replaceComposerContextReferences(text, (reference) => reference.label),
-      ).trim();
-
-/** apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now. */
-function queuedSendLabel(m: M, send: ThreadMeta["queued"][number]["send"]) {
-  switch (send) {
-    case "start":
-      return m(msg("Start a turn with this message"));
-    case "skip-compaction":
-      return m(msg("Skip compaction and send this message"));
-    case "move-command":
-      return m(msg("Move this command to the front of the queue"));
-    case "steer":
-    case null:
-      return m(msg("Send into the current turn"));
-  }
-}
-
-/**
- * apps/web QueuedRunsControl: the queue at the end of the timeline, each message in a dashed
- * bubble where it will land, with Send now, edit and remove under it. Past three, the rest fold.
- */
-function renderQueuedMessages(
-  h: H,
-  m: M,
-  model: ThreadViewModel,
-  meta: ThreadMeta,
-  workspaceMissing: boolean,
-) {
-  const total = meta.queued.length;
-  const collapsible = total > QUEUE_VISIBLE_ROWS;
-  const visible =
-    collapsible && !model.showAllQueued
-      ? meta.queued.slice(0, QUEUE_VISIBLE_ROWS - 1)
-      : meta.queued;
-  return h.section
-    .key("queued")
-    .attr(
-      "aria-label",
-      m(
-        msg`${plural({ count: total }, { one: part`${{ count: total }} queued message`, other: part`${{ count: total }} queued messages` })}`,
-      ),
-    )
-    .attr("data-thread-queue", "true")
-    .class("relative flex w-full flex-col gap-2 pb-4")
-    .children(
-      h.span
-        .class("sr-only")
-        .attr("aria-live", "polite")
-        .children(
-          m(
-            msg`${plural({ count: total }, { one: part`${{ count: total }} queued`, other: part`${{ count: total }} queued` })}`,
-          ),
-        ),
-      meta.queueHeld &&
-        !workspaceMissing &&
-        h.div.class("flex justify-end pe-1").children(
-          Button(h, {
-            variant: "ghost-muted",
-            size: "micro",
-            onPress: ThreadViewMessage.PressedResumeQueue(),
-          }).children(m(msg("Resume queue"))),
-        ),
-      h.ol
-        .attr("id", "thread-queued-list")
-        .class("flex flex-col items-end gap-3")
-        .children(
-          visible.map((queued, index) => {
-            const editing = model.editingQueuedRunId === queued.runId;
-            const fold =
-              queued.attribution === "automation"
-                ? { icon: CalendarClock, label: m(msg("Automation")) }
-                : queued.attribution === "agent"
-                  ? {
-                      icon: MessagesSquare,
-                      label:
-                        queued.sender ||
-                        m(
-                          msg({ context: "fallback name of the agent that sent a message" })`Agent`,
-                        ),
-                    }
-                  : null;
-            return h.li
-              .key(queued.runId)
-              .attr(
-                "aria-label",
-                m(msg`Queued message ${{ position: index + 1 }} of ${{ total }}, not sent`),
-              )
-              .attr("aria-current", editing ? "true" : undefined)
-              .class("group/queued flex w-full flex-col items-end gap-1")
-              .children(
-                queued.attribution === "guest" &&
-                  queued.sender &&
-                  h.p
-                    .class("me-1 text-[11px] text-muted-foreground")
-                    .children(m(msg`${{ name: queued.sender }} (guest)`)),
-                // Dashed and unfilled: a turn that has not been sent yet.
-                h.div
-                  .class(
-                    "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm",
-                    editing
-                      ? "border-primary/60 text-foreground"
-                      : queued.attribution === "guest"
-                        ? "border-guest/50 text-muted-foreground"
-                        : "border-muted-foreground/40 text-muted-foreground",
-                  )
-                  .children(
-                    fold !== null &&
-                      h.span
-                        .class("flex min-w-0 items-center gap-1.5 text-muted-foreground")
-                        .children(
-                          LucideIcon(h, fold.icon, { size: 14 }),
-                          h.span.class("min-w-0 truncate").children(fold.label),
-                        ),
-                    // apps/web QueuedRunsControl: small thumbnails that open the lightbox.
-                    queued.images.length > 0 &&
-                      h.span.class("flex flex-wrap items-center gap-1").children(
-                        queued.images.map((image) =>
-                          h.span
-                            .key(image.attachmentId)
-                            .class(
-                              "size-8 overflow-hidden rounded-md border border-border/70 bg-background",
-                            )
-                            .children(
-                              AttachmentImage(h, {
-                                key: image.attachmentId,
-                                props: {
-                                  ...image,
-                                  guestShareId: null,
-                                  fit: "cover",
-                                  gallery: queued.images,
-                                },
-                              }),
-                            ),
-                        ),
-                      ),
-                    queued.files.length > 0 &&
-                      h.span
-                        .class("flex flex-wrap gap-1 text-xs")
-                        .children(
-                          queued.files.map((name, fileIndex) =>
-                            h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
-                          ),
-                        ),
-                    queuedPreviewText(queued.text) &&
-                      h.p
-                        .class("whitespace-pre-wrap break-words")
-                        .children(queuedPreviewText(queued.text)),
-                  ),
-                h.div
-                  .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")
-                  .children(
-                    editing
-                      ? h.span
-                          .key("editing")
-                          .class("px-1 text-foreground")
-                          .children(m(msg("Editing in the composer")))
-                      : [
-                          queued.send !== null &&
-                            !workspaceMissing &&
-                            Button(h, {
-                              variant: "ghost-muted",
-                              size: "micro",
-                              onPress: ThreadViewMessage.PressedSendQueuedNow({
-                                runId: queued.runId,
-                              }),
-                            })
-                              .key("send")
-                              .attr("title", queuedSendLabel(m, queued.send))
-                              .children(LucideIcon(h, ArrowUp, { size: 12 }), m(msg("Send now"))),
-                          Button(h, {
-                            variant: "ghost-muted",
-                            size: "icon-micro",
-                            disabled: !queued.editable,
-                            onPress: ThreadViewMessage.PressedEditQueued({
-                              runId: queued.runId,
-                              text: queued.text,
-                            }),
-                          })
-                            .key("edit")
-                            .attr("aria-label", m(msg("Edit queued message")))
-                            .attr("title", m(msg("Edit queued message")))
-                            .children(ThreadIcons.pencil(h, 11)),
-                          Button(h, {
-                            variant: "ghost-muted",
-                            size: "icon-micro",
-                            onPress: ThreadViewMessage.PressedCancelQueued({ runId: queued.runId }),
-                          })
-                            .key("remove")
-                            .attr("aria-label", m(msg("Remove queued message")))
-                            .attr("title", m(msg("Remove from queue")))
-                            .children(Icons.x(h, 11)),
-                        ],
-                  ),
-              );
-          }),
-        ),
-      collapsible &&
-        h.div.class("self-end pe-1 text-xs").children(
-          InlineButton(h, { tone: "muted", onPress: ThreadViewMessage.ToggledShowAllQueued() })
-            .attr("aria-expanded", model.showAllQueued ? "true" : "false")
-            .attr("aria-controls", "thread-queued-list")
-            .children(
-              model.showAllQueued
-                ? m(msg("Show fewer"))
-                : m(
-                    msg`${plural({ count: total }, { one: part`Show all ${{ count: total }} queued`, other: part`Show all ${{ count: total }} queued` })}`,
-                  ),
-            ),
-        ),
-    );
-}
-
 const THREAD_ACTIONS_MENU = "thread-actions";
 /** The header's thread title; cancelling a rename returns focus to it, as apps/web. */
 const TitleButton = Html.ref("ThreadTitleButton", "button");
 const TitleInput = Html.ref("ThreadTitleInput", "input");
 const FindInput = Html.ref("ThreadFindInput", "input");
+
+/**
+ * The title inside its menu button. As apps/web, a plain double-click on it renames; one with a
+ * modifier key, or on the chevron beside it, does not.
+ */
+function titleHeading(h: H, model: ThreadViewModel, title: string) {
+  return h.h2
+    .class("min-w-0 truncate")
+    .on("dblclick", ({ shift, ctrl, alt, meta }) =>
+      shift || ctrl || alt || meta || model.operateGranted === false
+        ? undefined
+        : ThreadViewMessage.PressedStartRename(),
+    )
+    .children(title);
+}
 
 /** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
 function renderHeader(
@@ -3054,6 +3052,17 @@ function renderHeader(
       h.nav
         .attr("aria-label", m(msg("Thread breadcrumb")))
         .class("min-w-0 flex-1 overflow-clip")
+        // apps/web ChatHeader: a right-click anywhere on the breadcrumb opens the thread's menu.
+        .on(
+          "contextmenu",
+          ({ x, y }) =>
+            model.isRenamingTitle
+              ? undefined
+              : isElectron
+                ? ThreadViewMessage.PressedTitleMenuAt({ x, y })
+                : ThreadViewMessage.RequestedTitleMenu({ open: true }),
+          { preventDefault: true },
+        )
         .children(
           h.ol.class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3").children(
             h.li
@@ -3146,14 +3155,8 @@ function renderHeader(
                           "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                         )
                         .on("click", ({ x, y }) => ThreadViewMessage.PressedTitleMenuAt({ x, y }))
-                        .on(
-                          "contextmenu",
-                          ({ x, y }) => ThreadViewMessage.PressedTitleMenuAt({ x, y }),
-                          { preventDefault: true },
-                        )
-                        .on("dblclick", () => ThreadViewMessage.PressedStartRename())
                         .children(
-                          h.h2.class("min-w-0 truncate").children(options.title),
+                          titleHeading(h, model, options.title),
                           LucideIcon(h, ChevronDown, { size: 14 }).attr(
                             "class",
                             "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
@@ -3164,6 +3167,8 @@ function renderHeader(
                         props: {
                           open: model.titleMenuOpen,
                           items: kitItems(options.menuItems),
+                          // apps/web: the menu's left edge under the title button's.
+                          align: "start",
                         },
                         onEmit: Menu.events(h, {
                           onOpen: () => ThreadViewMessage.RequestedTitleMenu({ open: true }),
@@ -3186,9 +3191,8 @@ function renderHeader(
                               .class(
                                 "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                               )
-                              .on("dblclick", () => ThreadViewMessage.PressedStartRename())
                               .children(
-                                h.h2.class("min-w-0 truncate").children(options.title),
+                                titleHeading(h, model, options.title),
                                 LucideIcon(h, ChevronDown, { size: 14 }).attr(
                                   "class",
                                   "size-3.5 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/thread-title:opacity-100 group-focus-visible/thread-title:opacity-100",
@@ -3252,6 +3256,35 @@ function renderHeader(
             ),
       }),
     );
+}
+
+/** What the title menu offers: the server's support and this session's scope, as apps/web reads them. */
+function menuAccess(
+  model: ThreadViewModel,
+  snapshot: ThreadSnapshot | null,
+  props: ThreadViewProps,
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+): ThreadMenuAccess {
+  const loaded = Option.getOrNull(AsyncResult.value(config));
+  return {
+    canFind: loaded?.threadFind === true,
+    configLoaded: loaded !== null,
+    supportsAutoSettleOptOut: loaded?.environment.capabilities.threadAutoSettleOptOut === true,
+    canOperate: model.operateGranted !== false,
+    canMoveWorkspace: canMoveWorkspace(model, snapshot, props),
+  };
+}
+
+/** A client setting once loaded, else its default. */
+function clientSetting<K extends "confirmThreadArchive" | "confirmThreadDelete">(
+  settings: AsyncResult.AsyncResult<ClientSettings, unknown>,
+  key: K,
+  fallback: boolean,
+): boolean {
+  return Option.match(AsyncResult.value(settings), {
+    onNone: () => fallback,
+    onSome: (value) => value[key],
+  });
 }
 
 /** A thread the app's list has not delivered yet: enough for the title menu's rows. */
@@ -3460,15 +3493,30 @@ function findAwaitsServer(model: ThreadViewModel, snapshot: ThreadSnapshot | nul
   );
 }
 
-/** The find bar's count; while the server searches unloaded turns it reads "Searching…". */
-function findCountLabel(
-  m: M,
-  find: ReturnType<typeof findView>,
-  searching: boolean,
-  model: ThreadViewModel,
-): string {
-  if (!find.active) return "";
-  if (model.findServer?.failed === true && find.total === 0) return m(msg("Search failed"));
-  if (searching) return m(msg("Searching…"));
-  return `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
+/**
+ * apps/web ThreadFindBar's label and controls: "Searching…" while the server searches turns not
+ * loaded, "Search failed" with a retry, else the selected match of all.
+ */
+function findBarState(model: ThreadViewModel, snapshot: ThreadSnapshot | null, m: M) {
+  const find = findView(model, snapshot);
+  const searching = find.active && findAwaitsServer(model, snapshot);
+  const failed =
+    find.active &&
+    model.findServer?.failed === true &&
+    model.findServer.query === model.findQuery.trim();
+  const label = !find.active
+    ? ""
+    : failed
+      ? m(msg("Search failed"))
+      : searching
+        ? m(msg("Searching…"))
+        : `${find.total === 0 ? 0 : find.index + 1}/${find.total}`;
+  return {
+    ...find,
+    searching,
+    failed,
+    label,
+    noResults: find.active && !searching && !failed && find.total === 0,
+    navigationDisabled: find.total === 0 || searching,
+  };
 }

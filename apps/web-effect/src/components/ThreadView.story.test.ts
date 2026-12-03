@@ -1,13 +1,31 @@
-import { ProviderInstanceId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
+import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { T3ServerRequestError } from "../services/T3Server.ts";
-import { LoadEarlier, RetryThreadStream, ThreadView, ThreadViewMessage } from "./ThreadView.ts";
+import { Toast } from "../ui/index.ts";
+import { ComposerAsk } from "./composer/composerState.ts";
+import { ThreadAsk } from "./thread/messages.ts";
+import {
+  LoadEarlier,
+  RenameThread,
+  RetryThreadStream,
+  RunThreadAction,
+  ThreadView,
+  ThreadViewEvents,
+  ThreadViewMessage,
+} from "./ThreadView.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -122,6 +140,155 @@ describe("ThreadView", () => {
         threadId,
       });
       s.resolve(RetryThreadStream, Component.noop);
+    }),
+  );
+  it.effect("offers find only on servers that search threads, with its text selected", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("config", ServerConfigFixtures.serverConfig())
+        .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.Find() }))
+        .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
+        .expectNone();
+      assert.isFalse(s.model.findOpen);
+
+      s.loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
+        .send(ThreadViewMessage.ReceivedRequest({ seq: 2, ask: ThreadAsk.Find() }))
+        .emitted(ThreadViewEvents.HandledRequest({ seq: 2 }))
+        .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true });
+      assert.isTrue(s.model.findOpen);
+    }),
+  );
+
+  it.effect("Escape closes find into the composer; the close button leaves focus be", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.ToggledFind());
+      assert.isFalse(s.model.findOpen);
+      assert.deepStrictEqual(s.model.composerRequest?.ask, ComposerAsk.Focus());
+
+      const closed = yield* Story.make(ThreadView, props);
+      closed
+        .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedCloseFind());
+      assert.isFalse(closed.model.findOpen);
+      assert.isNull(closed.model.composerRequest);
+    }),
+  );
+
+  it.effect("announces each search's outcome once, not every count a stream changes", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.given((model) => ({ ...model, findOpen: true }))
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "a needle"]]))
+        .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
+      assert.strictEqual(s.model.findAnnouncement, "1/1");
+
+      s.loaded(
+        "thread",
+        snapshot([
+          ["m-1", "a needle"],
+          ["m-2", "another needle"],
+        ]),
+      );
+      assert.strictEqual(s.model.findAnnouncement, "1/1");
+      s.send(ThreadViewMessage.PressedFindNext());
+      assert.strictEqual(s.model.findAnnouncement, "2/2");
+    }),
+  );
+
+  it.effect("refuses an empty title and leaves an unchanged one", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.PressedStartRename())
+        .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .send(ThreadViewMessage.UpdatedTitleDraft({ value: "  " }))
+        .send(ThreadViewMessage.SubmittedRename())
+        .sent(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-rename",
+            variant: "warning",
+            title: "Thread title cannot be empty",
+          }),
+        )
+        .expectNone();
+
+      s.send(ThreadViewMessage.PressedStartRename())
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .send(ThreadViewMessage.SubmittedRename())
+        .expectNone();
+      assert.isFalse(s.model.isRenamingTitle);
+
+      s.send(ThreadViewMessage.PressedStartRename())
+        .resolve(HtmlCommand.Focus, { found: true })
+        .resolve(HtmlCommand.Select, { found: true })
+        .send(ThreadViewMessage.UpdatedTitleDraft({ value: "Found things" }))
+        .send(ThreadViewMessage.SubmittedRename())
+        .expectExact(RenameThread)
+        .resolve(RenameThread, Component.noop);
+    }),
+  );
+
+  it.effect("cannot rename once the host says this session may not change threads", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.ReceivedOperateAccess({ granted: false }))
+        .send(ThreadViewMessage.PressedStartRename())
+        .expectNone();
+      assert.isFalse(s.model.isRenamingTitle);
+    }),
+  );
+
+  it.effect("asks before archiving only while the confirm-archive setting is on", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadArchive: true })
+        .send(ThreadViewMessage.PickedThreadAction({ value: "archive" }))
+        .expectNone();
+      assert.strictEqual(
+        s.model.confirmingArchive?.question.title,
+        'Archive thread "Find things"?',
+      );
+
+      s.send(ThreadViewMessage.ConfirmedArchiveThread())
+        .expectExact(RunThreadAction)
+        .resolve(RunThreadAction, Component.noop);
+    }),
+  );
+
+  it.effect("deletes without asking while the confirm-delete setting is off", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, confirmThreadDelete: false })
+        .send(ThreadViewMessage.PickedThreadAction({ value: "delete" }))
+        .emitted(ThreadViewEvents.RequestedDeleteThread());
+      assert.isNull(s.model.confirmingDelete);
     }),
   );
 });

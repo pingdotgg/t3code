@@ -1,17 +1,20 @@
 import {
   AssistantCitation,
+  AuthOrchestrationOperateScope,
   EnvironmentId,
   type ServerConfig,
   ProviderInstanceId,
+  RunId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Trash2, X } from "lucide";
 
@@ -25,15 +28,17 @@ import {
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
 import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
+import * as Environments from "../../services/Environments.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Button, ConfirmDialog, LucideIcon } from "../../ui/index.ts";
+import { Button, ConfirmDialog, LucideIcon, Toast } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
 import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar } from "../thread/mounts.ts";
+import { QueuedMessages } from "../thread/queuedMessages.ts";
 import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 
@@ -72,12 +77,21 @@ const SideChatPaneModel = Schema.Struct({
   scrollRequest: ScrollRequest,
   tooltip: OpenTooltip,
   confirmingDelete: ConfirmDialog.State(Schema.Null),
-  /** Files dropped on the side chat, handed to its composer, as apps/web's chat drop. */
-  composerRequest: Schema.NullOr(ComposerRequest),
   fileDragActive: Schema.Boolean,
+  /** Whether this session may change threads; null until the host answers. */
+  operateGranted: Schema.NullOr(Schema.Boolean),
+  /** As ThreadView's queue: the message loaded into the composer, and whether all are listed. */
+  editingQueuedRunId: Schema.NullOr(RunId),
+  showAllQueued: Schema.Boolean,
+  /**
+   * An ask of the composer it has not reported handled: files dropped on the side chat (as
+   * apps/web's chat drop) or a queued message loaded for editing.
+   */
+  composerRequest: Schema.NullOr(ComposerRequest),
+  requestSeq: Schema.Number,
 });
 
-const SideChatPaneMessage = UiSchema.TaggedEnum({
+export const SideChatPaneMessage = UiSchema.TaggedEnum({
   ReceivedSnapshot: {},
   CitedSelection: { citation: AssistantCitation },
   PressedApprovalDecision: {
@@ -97,6 +111,17 @@ const SideChatPaneMessage = UiSchema.TaggedEnum({
   ConfirmedDelete: {},
   CancelledDelete: {},
   SucceededDelete: {},
+  FailedDelete: { message: Schema.String },
+  ReceivedOperateAccess: { granted: Schema.Boolean },
+  PressedCancelQueued: { runId: RunId },
+  PressedSendQueuedNow: { runId: RunId },
+  PressedEditQueued: { runId: RunId, text: Schema.String },
+  PressedResumeQueue: {},
+  ToggledShowAllQueued: {},
+  PressedEditNewestQueued: {},
+  PressedSendFirstQueued: {},
+  SubmittedQueuedEdit: { id: Schema.String, text: Schema.String },
+  CancelledQueuedEdit: {},
   PressedClose: {},
   FailedAction: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
@@ -198,7 +223,7 @@ class LoadEarlier extends Command.Service<LoadEarlier>()("t3/sideChat/LoadEarlie
   );
 }
 
-class DeleteSideChat extends Command.Service<DeleteSideChat>()("t3/sideChat/Delete", {
+export class DeleteSideChat extends Command.Service<DeleteSideChat>()("t3/sideChat/Delete", {
   args: { threadId: ThreadId },
   success: SideChatPaneMessage,
 }) {
@@ -210,7 +235,41 @@ class DeleteSideChat extends Command.Service<DeleteSideChat>()("t3/sideChat/Dele
           Effect.match({
             onSuccess: () => SideChatPaneMessage.SucceededDelete(),
             onFailure: (error) =>
-              SideChatPaneMessage.FailedAction({ message: T3Server.t3ServerErrorText(error) }),
+              SideChatPaneMessage.FailedDelete({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** ThreadView's queue actions, for the side chat's own queue. */
+class UpdateQueuedRun extends Command.Service<UpdateQueuedRun>()("t3/sideChat/UpdateQueuedRun", {
+  args: {
+    threadId: ThreadId,
+    /** Null for "resume", which acts on the whole queue. */
+    runId: Schema.NullOr(RunId),
+    action: Schema.Literals(["cancel", "start", "edit", "resume"]),
+    text: Schema.String,
+    targetRunId: Schema.optional(RunId),
+  },
+  success: Schema.Union([SideChatPaneMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ threadId, runId, action, text, targetRunId }) =>
+        (runId === null || action === "resume"
+          ? api.resumeQueue(threadId)
+          : action === "cancel"
+            ? api.cancelQueuedRun({ threadId, runId })
+            : action === "start"
+              ? api.startQueuedRun({ threadId, runId, targetRunId })
+              : api.editQueuedRun({ threadId, runId, text })
+        ).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              SideChatPaneMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
           }),
         );
     }),
@@ -281,20 +340,18 @@ const SideChatPaneBase = Html.component({
     scrollRequest: { rowId: null, nonce: 0 },
     tooltip: null,
     confirmingDelete: null,
-    composerRequest: null,
     fileDragActive: false,
+    operateGranted: null,
+    editingQueuedRunId: null,
+    showAllQueued: false,
+    composerRequest: null,
+    requestSeq: 0,
   }),
   update: {
     EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
     LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
     DroppedFiles: ($, { files }) =>
-      $.evolve({
-        fileDragActive: false,
-        composerRequest: {
-          seq: ($.model.composerRequest?.seq ?? 0) + 1,
-          ask: ComposerAsk.Attach({ files }),
-        },
-      }),
+      askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
     ComposerHandledRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
     ReceivedSnapshot: ($) => {
@@ -359,6 +416,8 @@ const SideChatPaneBase = Html.component({
         : $;
     },
     PressedDelete: ($) => {
+      // apps/web SideThreadPane: only a session that may change threads deletes a side chat.
+      if ($.model.operateGranted === false) return $.model;
       const confirm = Option.match(AsyncResult.value($.queries.client), {
         onNone: () => true,
         onSome: (client) => client.confirmThreadDelete,
@@ -388,11 +447,86 @@ const SideChatPaneBase = Html.component({
       ),
     CancelledDelete: ($) => $.evolve({ confirmingDelete: ConfirmDialog.closed }),
     SucceededDelete: ($) => $.emit(SideChatPaneEvents.Deleted()),
+    FailedDelete: ($, { message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: `side-chat-delete:${$.props.threadId}`,
+          variant: "error",
+          title: m(msg("Could not delete the side chat")),
+          description: message,
+        }),
+      );
+    },
+    ReceivedOperateAccess: ($, { granted }) => $.evolve({ operateGranted: granted }),
+    PressedCancelQueued: ($, { runId }) =>
+      $.run(
+        UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "cancel", text: "" }),
+      ),
+    PressedSendQueuedNow: ($, { runId }) =>
+      startQueued(
+        $,
+        $.props.threadId,
+        snapshotOf($.queries.thread)?.meta.queued.find((entry) => entry.runId === runId),
+      ),
+    PressedSendFirstQueued: ($) =>
+      startQueued($, $.props.threadId, snapshotOf($.queries.thread)?.meta.queued[0]),
+    PressedResumeQueue: ($) =>
+      $.run(
+        UpdateQueuedRun.make({
+          threadId: $.props.threadId,
+          runId: null,
+          action: "resume",
+          text: "",
+        }),
+      ),
+    ToggledShowAllQueued: ($) => $.evolve({ showAllQueued: (value) => !value }),
+    PressedEditQueued: ($, { runId, text }) =>
+      askComposer(
+        $.evolve({ editingQueuedRunId: runId }),
+        ComposerAsk.Replace({ id: runId, text }),
+      ),
+    PressedEditNewestQueued: ($) => {
+      const newest = snapshotOf($.queries.thread)?.meta.queued.findLast((entry) => entry.editable);
+      return newest === undefined
+        ? $.model
+        : askComposer(
+            $.evolve({ editingQueuedRunId: newest.runId, showAllQueued: true }),
+            ComposerAsk.Replace({ id: newest.runId, text: newest.text }),
+          );
+    },
+    SubmittedQueuedEdit: ($, { id, text }) => {
+      const runId = $.model.editingQueuedRunId;
+      const trimmed = text.trim();
+      const done = $.evolve({ editingQueuedRunId: null });
+      if (runId === null || runId !== id || trimmed.length === 0) return done;
+      return done.run(
+        UpdateQueuedRun.make({ threadId: $.props.threadId, runId, action: "edit", text: trimmed }),
+      );
+    },
+    CancelledQueuedEdit: ($) => $.evolve({ editingQueuedRunId: null }),
     PressedClose: ($) => $.emit(SideChatPaneEvents.RequestedClose()),
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
+  subscriptions: ({ props }) => [
+    Subscription.make("operate-access", props.environmentId, (environmentId) =>
+      Stream.fromEffect(
+        Effect.flatMap(Environments.Environments, (environments) =>
+          environments.sessionGrants(environmentId),
+        ).pipe(
+          Effect.map((grants) =>
+            SideChatPaneMessage.ReceivedOperateAccess({
+              granted:
+                grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
+            }),
+          ),
+        ),
+      ).pipe(Stream.catchCause(() => Stream.empty)),
+    ),
+  ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const props = h.props;
@@ -436,7 +570,8 @@ const SideChatPaneBase = Html.component({
           id: "delete",
           label: m(msg("Delete side chat")),
           size: "icon-xs",
-          disabled: snapshot === null,
+          disabled:
+            snapshot === null || model.operateGranted === false || h.isRunning(DeleteSideChat),
           onPress: SideChatPaneMessage.PressedDelete(),
           children: icon(Trash2),
         }),
@@ -545,6 +680,20 @@ const SideChatPaneBase = Html.component({
                       }
                     },
                   }),
+                snapshot.meta.queued.length > 0 &&
+                  QueuedMessages(h, m, {
+                    meta: snapshot.meta,
+                    workspaceMissing: false,
+                    showAll: model.showAllQueued,
+                    editingRunId: model.editingQueuedRunId,
+                    on: {
+                      cancel: (runId) => SideChatPaneMessage.PressedCancelQueued({ runId }),
+                      sendNow: (runId) => SideChatPaneMessage.PressedSendQueuedNow({ runId }),
+                      edit: (runId, text) => SideChatPaneMessage.PressedEditQueued({ runId, text }),
+                      resume: () => SideChatPaneMessage.PressedResumeQueue(),
+                      toggleShowAll: () => SideChatPaneMessage.ToggledShowAllQueued(),
+                    },
+                  }),
               ),
             ),
           h.div.class("sm:px-7").children(
@@ -571,11 +720,25 @@ const SideChatPaneBase = Html.component({
                   item._tag === "UserMessage" ? [item.text] : [],
                 ),
                 request: model.composerRequest,
+                hasQueuedMessages: snapshot.meta.queued.length > 0,
               },
               onEmit: (event) => {
                 switch (event._tag) {
+                  case "SubmittedReplacement":
+                    return SideChatPaneMessage.SubmittedQueuedEdit({
+                      id: event.id,
+                      text: event.text,
+                    });
+                  case "CancelledReplacement":
+                    return SideChatPaneMessage.CancelledQueuedEdit();
                   case "HandledRequest":
                     return SideChatPaneMessage.ComposerHandledRequest({ seq: event.seq });
+                  case "PressedCommand":
+                    return event.command === "thread.editQueuedMessage"
+                      ? SideChatPaneMessage.PressedEditNewestQueued()
+                      : event.command === "thread.steerQueuedMessage"
+                        ? SideChatPaneMessage.PressedSendFirstQueued()
+                        : undefined;
                   case "SelectedModel":
                     return SideChatPaneMessage.SelectedModel({
                       provider: event.provider,
@@ -596,10 +759,44 @@ const SideChatPaneBase = Html.component({
   },
 });
 
+type SideChatPaneStep<R, L> = Component.Step<
+  typeof SideChatPaneModel.Type,
+  SideChatPaneMessage,
+  SideChatPaneEvents,
+  R,
+  L
+>;
+
+/** Hands the composer an ask. */
+function askComposer<R, L>(step: SideChatPaneStep<R, L>, ask: ComposerAsk) {
+  const seq = step.model.requestSeq + 1;
+  return step.evolve({ requestSeq: seq, composerRequest: { seq, ask } });
+}
+
+/** Sends a queued message now: into the running turn, or as its own. */
+function startQueued<R, L>(
+  step: SideChatPaneStep<R, L>,
+  threadId: ThreadId,
+  queued: ThreadSnapshot["meta"]["queued"][number] | undefined,
+) {
+  return queued === undefined || queued.send === null
+    ? step
+    : step.run(
+        UpdateQueuedRun.make({
+          threadId,
+          runId: queued.runId,
+          action: "start",
+          text: "",
+          ...(queued.targetRunId === null ? {} : { targetRunId: queued.targetRunId }),
+        }),
+      );
+}
+
 export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Respond.layer),
   Component.provide(LoadEarlier.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
+  Component.provide(UpdateQueuedRun.layer),
   Component.provide([LiveThreadSnapshot.layer, LiveServerConfig.layer, LiveClientSettings.layer]),
 );

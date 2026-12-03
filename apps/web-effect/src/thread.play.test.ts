@@ -39,6 +39,7 @@ import { ThreadAsk } from "./components/thread/messages.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as Projection from "./services/ThreadProjection.test-fixtures.ts";
 import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -80,7 +81,7 @@ const HostedTimeline = Html.component({
     }),
 });
 
-// App puts the guest page under its toasts too.
+// App renders every page, the guest's included, under its language and toast owners.
 const HostedGuestView = Html.component({
   name: "HostedGuestView",
   props: GuestView.props,
@@ -151,7 +152,7 @@ it.effect("folds a finished turn, forks a response, rewinds, and removes a queue
 
     yield* play.click(HtmlLocator.role("button", { name: "Fork from this response" }));
     yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Rewind and restore files" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
 
     yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Remove queued message" }));
@@ -277,7 +278,7 @@ it.effect("cancelling a title rename returns focus to the thread title", () => {
       terminalOpen: false,
       theme: "dark",
     });
-    const title = HtmlLocator.role("button", { name: /^Thread actions for/ });
+    const title = HtmlLocator.role("heading", { name: "Timeline thread" });
     yield* play.fire(title, "dblclick", {});
     // The field takes focus as it opens; Escape hands it back to the title.
     assert.strictEqual(host.activeElement()?.attrs["aria-label"], "Thread title");
@@ -405,7 +406,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       earlierError: null,
       gaps: [{ seamItemId: "user-1", ordinal: 0 }],
     });
-    const play = yield* HtmlPlay.make(HostedThreadView, {
+    const props = {
       threadId,
       environmentId: memoryEnvironmentId,
       projectTitle: "codething-mvp",
@@ -414,23 +415,28 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
       diffPanelOpen: false,
       terminalOpen: false,
       theme: "dark",
-      request: { seq: 1, ask: ThreadAsk.Find() },
-    }).pipe(
+    } as const;
+    const play = yield* HtmlPlay.make(HostedThreadView, props).pipe(
       Effect.provide(
-        ThreadApiFixtures.makeMemory({
-          snapshots: { [threadId]: snapshot },
-          calls,
-          search: {
-            snapshotSequence: 1,
-            totalMatches: 2,
-            activeIndex: 1,
-            match: { entryId: "msg-ancient", runId: null, occurrence: 0 },
-          },
-        }),
+        Layer.mergeAll(
+          // As apps/web, only a server that searches threads offers find.
+          ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig({ threadFind: true })),
+          ThreadApiFixtures.makeMemory({
+            snapshots: { [threadId]: snapshot },
+            calls,
+            search: {
+              snapshotSequence: 1,
+              totalMatches: 2,
+              activeIndex: 1,
+              match: { entryId: "msg-ancient", runId: null, occurrence: 0 },
+            },
+          }),
+        ),
       ),
     );
 
     yield* play.click(HtmlLocator.role("button", { name: "Load skipped turns" }));
+    play.root.setProps({ ...props, request: { seq: 1, ask: ThreadAsk.Find() } });
     yield* play.type(HtmlLocator.role("searchbox", { name: "Find in thread" }), "ancient");
     yield* TestClock.adjust("300 millis");
     yield* play.expect(Locator.text("2/2")).toExist();
@@ -545,7 +551,7 @@ it.effect(
       yield* play.type(comment, "Why here?");
       yield* play.keydown(comment, "Enter", { meta: true });
 
-      yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+      yield* play.expect(HtmlLocator.label("Message Timeline thread")).toExist();
       assert.strictEqual(
         sent[0]?.text,
         serializeAssistantCitation({ ...citation, comment: "Why here?" }),
@@ -624,7 +630,7 @@ const recallDraft = <E>(
   text: string,
 ) =>
   Effect.gen(function* () {
-    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    yield* play.expect(HtmlLocator.label("Message Timeline thread")).toExist();
     const api = yield* ComposerApi.ComposerApi;
     const draft = yield* api.loadDraft(threadKey({ environmentId: memoryEnvironmentId, threadId }));
     assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
@@ -653,7 +659,7 @@ it.effect("ArrowUp past the loaded page loads older history and recalls its prom
         ]),
       ),
     );
-    const prompt = HtmlLocator.label("Prompt");
+    const prompt = HtmlLocator.label("Message Timeline thread");
 
     yield* play.keydown(prompt, "ArrowUp");
     yield* recallDraft(play, "Ship it");
@@ -690,7 +696,7 @@ it.effect("prompt recall stops at the start of the thread once no older history 
         ]),
       ),
     );
-    const prompt = HtmlLocator.label("Prompt");
+    const prompt = HtmlLocator.label("Message Timeline thread");
 
     yield* play.keydown(prompt, "ArrowUp");
     yield* play.keydown(prompt, "ArrowUp");

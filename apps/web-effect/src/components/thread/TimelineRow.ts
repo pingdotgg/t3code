@@ -52,7 +52,6 @@ import {
   ChevronRight,
   Ellipsis,
   ExternalLink,
-  Eye,
   MessageCircle,
   MessagesSquare,
   Minimize2,
@@ -121,7 +120,6 @@ import {
   formatBytes,
   MEDIA_EDGE,
 } from "./userMessageParts.ts";
-import * as Toast from "../../ui/Toast.ts";
 import { Icons } from "../Icons.ts";
 import { QuestionCard } from "../QuestionCard.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";

@@ -72,7 +72,6 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
   },
-  PressedImplementPlan: { markdown: Schema.String },
   RequestedStopComposer: {},
   SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
   SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
@@ -207,5 +206,14 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   /** apps/web's paste-to-focus: a paste made with focus in the conversation goes to the composer. */
   PastedOutsideComposer: { text: Schema.String },
+  /** The find bar's close button: find closes and focus stays where it is. */
+  PressedCloseFind: {},
+  /** The find bar's Retry after "Search failed". */
+  PressedRetryFind: {},
+  FailedRename: { message: Schema.String },
+  /** Whether this session may change threads on the thread's environment (the operate scope). */
+  ReceivedOperateAccess: { granted: Schema.Boolean },
+  ConfirmedArchiveThread: {},
+  CancelledArchiveThread: {},
 });
 export type ThreadViewMessage = typeof ThreadViewMessage.Type;

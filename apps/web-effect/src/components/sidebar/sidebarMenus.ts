@@ -228,7 +228,7 @@ function threadMenuItems(state: ThreadMenuState, resolve: M): ReadonlyArray<Side
         {
           id: "copy-path",
           label: resolve(msg({ context: "copy the file path" })`Path`),
-          icon: "folder",
+          icon: "move-folder",
         },
         ...(state.branch
           ? [
