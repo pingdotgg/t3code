@@ -1,21 +1,13 @@
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
-import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
-import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
+import { T, useGT, useMessages, select } from "gt-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { selectEnvironmentQueryData } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, PullRequestRef } from "@t3tools/contracts";
-import {
-  ArrowUpRightIcon,
-  EyeIcon,
-  EyeOffIcon,
-  FileDiffIcon,
-  GitBranchIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { ArrowUpRightIcon, EyeIcon, EyeOffIcon } from "lucide-react";
 import { AsyncResult } from "effect/reactivity";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
@@ -27,6 +19,7 @@ import { useServerConfigs } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
+  useEnvironmentQuery,
   useEnvironmentQueryIsNewer,
   useEnvironmentQueryRefresh,
   useEnvironmentQuerySelector,
@@ -35,18 +28,15 @@ import {
 import {
   buildFixFindingsHandoff,
   buildResolveConflictsPrompt,
-  classifyPullRequestChecks,
-  describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
   allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
+import { PullRequestHoverCardContent } from "../pullRequest/PullRequestHoverCardContent";
 import {
   pullRequestChecksState,
-  PullRequestCheckStatusIcon,
-  PullRequestDiffStat,
   resolvePullRequestState,
 } from "../pullRequest/pullRequestPresentation";
 import {
@@ -166,6 +156,16 @@ export function ThreadDetailsPrRow({
     checks: detail?.checks ?? [],
   });
 
+  const [requestedBreakdownKey, setRequestedBreakdownKey] = useState<string | null>(null);
+  const breakdownQuery = useEnvironmentQuery(
+    requestedBreakdownKey === refreshKey &&
+      reference !== null &&
+      detail !== null &&
+      (detail.additions > 0 || detail.deletions > 0)
+      ? pullRequestEnvironment.changeBreakdown({ environmentId, input: reference })
+      : null,
+  );
+
   const [armedMergeHead, setArmedMergeHead] = useState<string>();
   const { actionPending, pendingAction, perform } = usePullRequestActionRunner({
     environmentId,
@@ -196,7 +196,6 @@ export function ThreadDetailsPrRow({
     setConfirmingMerge(false);
   }
   const conflicting = isPullRequestConflicting(detail);
-  const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
     allowedPullRequestMergeMethods(detail),
@@ -338,82 +337,24 @@ export function ThreadDetailsPrRow({
           align: "start",
           sideOffset: 4,
           variant: "glass",
-          className: "max-w-80 text-left whitespace-normal",
+          className: "w-80 max-w-[calc(100vw-2rem)] text-left whitespace-normal",
           label: (
-            <div className="flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2">
-              <div className="flex min-w-0 items-baseline gap-1.5 text-xs leading-none">
-                <span className="min-w-0 truncate font-medium text-foreground">{detail.title}</span>
-                <span className="shrink-0 text-muted-foreground">#{detail.number}</span>
-              </div>
-              <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
-                <div className="flex min-w-0 items-center gap-2">
-                  <statePresentation.Icon
-                    aria-hidden
-                    className={cn("size-3 shrink-0", statePresentation.toneClassName)}
-                  />
-                  <div className="min-w-0 truncate text-foreground/75">
-                    {statePresentation.label}
-                  </div>
-                </div>
-                <div className="flex min-w-0 items-center gap-2">
-                  <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 truncate text-foreground/75">
-                    {detail.baseBranch} ← {detail.headBranch}
-                  </div>
-                </div>
-                {detail.state === "open" && checksState !== "none" ? (
-                  <div className="flex min-w-0 items-center gap-2">
-                    <PullRequestCheckStatusIcon
-                      status={
-                        checksState === "failing"
-                          ? "failure"
-                          : checksState === "pending"
-                            ? "pending"
-                            : "success"
-                      }
-                    />
-                    <div className="min-w-0 truncate text-foreground/75">
-                      {describePullRequestChecks(detail.checks, m)}
-                    </div>
-                  </div>
-                ) : null}
-                {detail.isDraft && conflicting ? (
-                  <div className="flex min-w-0 items-start gap-2 text-destructive">
-                    <TriangleAlertIcon
-                      aria-hidden
-                      className="mt-0.5 size-3 shrink-0 stroke-current"
-                    />
-                    <div className="min-w-0 flex-1 wrap-break-word">
-                      <T>
-                        Merge conflicts with <Var>{detail.baseBranch}</Var>
-                      </T>
-                    </div>
-                  </div>
-                ) : null}
-                <div className="flex min-w-0 items-center gap-2">
-                  <FileDiffIcon className="size-3 shrink-0 stroke-muted-foreground" />
-                  <div className="min-w-0 flex items-baseline gap-1 truncate text-foreground/75">
-                    {gt`${plural(
-                      { count: detail.changedFiles },
-                      {
-                        one: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} file`,
-                        other: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} files`,
-                      },
-                    )}`}
-                    <PullRequestDiffStat
-                      additions={detail.additions}
-                      deletions={detail.deletions}
-                    />
-                  </div>
-                </div>
-                {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
-                  <PullRequestChangeBreakdownRows
-                    environmentId={environmentId}
-                    reference={reference}
-                    className="pl-5 text-foreground/75"
-                  />
-                ) : null}
-              </div>
+            <div className="px-1 py-2">
+              <PullRequestHoverCardContent
+                repository={detail.repository}
+                number={detail.number}
+                title={detail.title}
+                state={detail.state}
+                isDraft={detail.isDraft}
+                author={detail.author}
+                createdAt={detail.createdAt}
+                checks={detail.checks}
+                conflictingBaseBranch={conflicting ? detail.baseBranch : null}
+                changedFiles={detail.changedFiles}
+                additions={detail.additions}
+                deletions={detail.deletions}
+                breakdown={breakdownQuery.data ?? undefined}
+              />
             </div>
           ),
         } as const);
@@ -551,6 +492,8 @@ export function ThreadDetailsPrRow({
           aria-label={openAriaLabel}
           onClick={onOpen}
           onAuxClick={onOpen}
+          onPointerEnter={() => setRequestedBreakdownKey(refreshKey)}
+          onFocus={() => setRequestedBreakdownKey(refreshKey)}
         />
       }
     >

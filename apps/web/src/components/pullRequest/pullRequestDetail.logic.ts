@@ -324,7 +324,7 @@ export function isPullRequestConflicting(
 
 export type PullRequestChecksState = "none" | "pending" | "failing" | "passing";
 
-export function classifyPullRequestChecks(
+function classifyPullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
 ): PullRequestChecksState {
   if (checks.length === 0) return "none";

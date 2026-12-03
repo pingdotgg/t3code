@@ -1,6 +1,6 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
-import { T, useMessages, Var } from "gt-react";
+import { T, Var } from "gt-react";
 import { parsePullRequestAnchor, pullRequestLinkCommit } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, PullRequestRef } from "@t3tools/contracts";
 import {
@@ -21,11 +21,8 @@ import { useEnvironmentQuery } from "~/state/query";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { pullRequestLinkSubject, pullRequestReviewOutcome } from "./pullRequestDetail.logic";
-import {
-  PullRequestActorAvatar,
-  PullRequestReviewOutcomeBadge,
-  resolvePullRequestState,
-} from "./pullRequestPresentation";
+import { PullRequestHoverCardContent } from "./PullRequestHoverCardContent";
+import { PullRequestActorAvatar, PullRequestReviewOutcomeBadge } from "./pullRequestPresentation";
 
 interface PullRequestLinkPreviewTarget {
   readonly environmentId: EnvironmentId;
@@ -56,7 +53,6 @@ export function PullRequestLinkPreview({
   onOpenFallback?: (url: string) => Promise<void>;
   fallback?: ReactNode;
 }) {
-  const messages = useMessages();
   const [open, setOpen] = useState(false);
   const previewActionsRef = useRef<PreviewCardPrimitive.Root.Actions | null>(null);
   const [resolvingClick, setResolvingClick] = useState(false);
@@ -118,18 +114,6 @@ export function PullRequestLinkPreview({
   const card = preview ?? summary;
   const showCard = card !== null || (previewQuery.error !== null && fallback !== undefined);
   const showUrlTooltip = open && previewQuery.error !== null && !showCard;
-  const state =
-    card === null
-      ? null
-      : resolvePullRequestState({ state: card.state, isDraft: card.isDraft ?? false }, messages);
-  const authorLabel =
-    card?.author === null
-      ? "ghost"
-      : card?.author?.name && card.author.name !== card.author.login
-        ? `${card.author.name} (@${card.author.login})`
-        : (card?.author?.login ?? null);
-  const createdAt = preview === null ? null : <RelativeTime timestamp={preview.createdAt} />;
-
   return (
     <PreviewCard open={open} onOpenChange={setOpen} actionsRef={previewActionsRef}>
       <Tooltip
@@ -151,44 +135,30 @@ export function PullRequestLinkPreview({
             {card === null ? (
               fallback
             ) : (
-              <div className="min-w-0">
-                <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-                  <span className="min-w-0 truncate">{card.repository}</span>
-                  <span className="shrink-0">#{card.number}</span>
-                  <span aria-hidden>·</span>
-                  {state === null ? null : (
-                    <span className="inline-flex shrink-0 items-center gap-1">
-                      <state.Icon aria-hidden className={`size-3 ${state.toneClassName}`} />
-                      {state.label}
-                    </span>
-                  )}
-                </div>
-                {subject?.kind === "comment" ? (
-                  <LinkedComment subject={subject} />
-                ) : subject?.kind === "commit" ? (
-                  <LinkedCommit commit={subject.commit} />
-                ) : (
-                  <p className="mt-1 text-sm font-medium leading-snug text-foreground text-pretty">
-                    {card.title}
-                  </p>
-                )}
-                {card.author === undefined || subject !== null ? null : (
-                  <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                    <PullRequestActorAvatar actor={card.author} className="size-4" />
-                    <span className="min-w-0 truncate">{authorLabel}</span>
-                    {createdAt === null ? null : (
-                      <>
-                        <span aria-hidden>·</span>
-                        <span className="shrink-0">
-                          <T>
-                            opened <Var>{createdAt}</Var>
-                          </T>
-                        </span>
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
+              <PullRequestHoverCardContent
+                repository={card.repository}
+                number={card.number}
+                title={card.title}
+                state={card.state}
+                isDraft={card.isDraft ?? false}
+                author={card.author}
+                createdAt={preview?.createdAt}
+                conflictingBaseBranch={
+                  card.state === "open" && summary?.mergeability === "conflicting"
+                    ? summary.baseBranch
+                    : null
+                }
+                changedFiles={summary?.changedFiles}
+                additions={summary?.additions}
+                deletions={summary?.deletions}
+                subject={
+                  subject?.kind === "comment" ? (
+                    <LinkedComment subject={subject} />
+                  ) : subject?.kind === "commit" ? (
+                    <LinkedCommit commit={subject.commit} />
+                  ) : null
+                }
+              />
             )}
           </div>
         </PreviewCardPopup>

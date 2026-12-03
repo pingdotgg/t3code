@@ -150,13 +150,17 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
+      const latest =
+        current.current?.anchor === anchor
+          ? { ...next, ...current.current, open: true, instant: next.instant }
+          : next;
       const open = current.current?.open === true;
       const reopen = performance.now() - lastClosedAt.current < REOPEN_WINDOW_MS;
       if (immediate || open || reopen) {
-        commit(next);
+        commit(latest);
         return;
       }
-      pending.current = next;
+      pending.current = latest;
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
