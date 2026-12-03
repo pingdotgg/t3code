@@ -2765,6 +2765,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\nBlue\n\nWhich sizes?\nNone selected");
+      assert.deepEqual(answered.messages[0]?.context?.userInputAnswer, {
+        requestId,
+        text: "Blue\n\nNone selected",
+      });
       assert.equal(answered.messages[0]?.role, "user");
       assert.equal(answered.runs.length, 1);
       assert.deepEqual(
@@ -2834,6 +2838,65 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           runtimeRequests.find((request) => request.id === requestId)?.status,
           "pending",
         );
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
+  it.effect.each([false, true])(
+    "keeps a queued async answer's display in sync with edits (replacement context: %s)",
+    (replaceContext) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("async-answer-edit");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("async-answer-edit-create"),
+          threadId,
+          projectId: ProjectId.make("async-answer-edit-project"),
+          title: "Async edit",
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("async-answer-edit-working"),
+          threadId,
+          messageId: MessageId.make("working"),
+          text: "Work",
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+        yield* orchestrator.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("async-answer-edit-answer"),
+          threadId,
+          requestId,
+          answers: { color: "Blue", sizes: [], note: "" },
+        });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const queued = before.runs.find((run) => run.status === "queued");
+        assert.isDefined(queued);
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("async-answer-edit-change"),
+          threadId,
+          runId: queued!.id,
+          text: "Actually red",
+          ...(replaceContext ? { context: { version: 1 as const, records: [] } } : {}),
+        });
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const message = after.messages.find(
+          (message) => message.id === `async-answer:${requestId}`,
+        );
+        assert.equal(message?.text, "Actually red");
+        assert.equal(message?.context?.userInputAnswer?.text, "Actually red");
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

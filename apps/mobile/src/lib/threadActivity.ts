@@ -3,6 +3,8 @@ import type {
   ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
+import { userInputAnswerMessageContext } from "@t3tools/client-runtime/work-log/user-input";
+import { userInputAnswerDisplayText } from "@t3tools/shared/userInputAnswers";
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
@@ -2510,7 +2512,10 @@ interface ThreadFeedBuild {
   readonly locale: string | undefined;
   readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt> | undefined;
   readonly nodes: ReadonlyArray<OrchestrationV2ExecutionNode> | undefined;
-  readonly foldedAnswerRunIdByMessageId: ReadonlyMap<string, RunId | null>;
+  readonly answeredQuestionsByMessageId: ReadonlyMap<
+    string,
+    Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+  >;
   readonly delegatedChildrenByRun: ReadonlyMap<RunId, ReadonlySet<string>>;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
   /** Grouping is empty before `row`: the rows before it produced `feed.slice(0, feedLength)`. */
@@ -2601,12 +2606,14 @@ export function buildThreadFeed(
   };
   // Thread-wide facts that change rows anywhere in the feed. A cached prefix
   // is reused only while these match the build that produced it.
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, RunId | null>();
+  const answeredQuestionsByMessageId = new Map<
+    string,
+    Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+  >();
   const delegatedChildrenByRun = new Map<RunId, Set<string>>();
   for (const { item } of visibleTurnItems) {
     if (item.type === "user_input_request" && item.questionAnswer) {
-      foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+      answeredQuestionsByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item);
     } else if (item.type === "subagent" && item.origin === "app_owned" && item.runId !== null) {
       const children = delegatedChildrenByRun.get(item.runId) ?? new Set<string>();
       children.add(item.subagentId);
@@ -2623,7 +2630,7 @@ export function buildThreadFeed(
     previous.locale === locale &&
     previous.attempts === options?.attempts &&
     previous.nodes === options?.nodes &&
-    mapsEqual(previous.foldedAnswerRunIdByMessageId, foldedAnswerRunIdByMessageId) &&
+    mapsEqual(previous.answeredQuestionsByMessageId, answeredQuestionsByMessageId) &&
     setMapsEqual(previous.delegatedChildrenByRun, delegatedChildrenByRun)
   ) {
     const firstChanged = firstChangedIndex(previous.rows, visibleTurnItems);
@@ -2665,11 +2672,6 @@ export function buildThreadFeed(
     )
       continue;
     if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
-    )
-      continue;
-    if (
       item.type === "run_interrupt_request" ||
       (item.type === "run_interrupt_result" &&
         item.runId !== null &&
@@ -2679,7 +2681,10 @@ export function buildThreadFeed(
       continue;
     }
     const attemptId = resolveAttemptId(item);
-    const cached = projectedEntriesCache.get(row);
+    const cached =
+      item.type === "user_message" && item.messageId.startsWith("async-answer:")
+        ? undefined
+        : projectedEntriesCache.get(row);
     if (cached?.attemptId === attemptId && cached.locale === locale) {
       for (const entry of cached.entries) {
         entries.push(entry);
@@ -2726,6 +2731,10 @@ export function buildThreadFeed(
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
       const updatedAt = DateTime.formatIso(item.updatedAt);
+      const context =
+        item.type === "user_message"
+          ? userInputAnswerMessageContext(item, answeredQuestionsByMessageId.get(item.messageId))
+          : undefined;
       const entry: RawThreadFeedEntry = {
         type: "message",
         id: item.messageId,
@@ -2733,8 +2742,11 @@ export function buildThreadFeed(
         message: {
           id: item.messageId,
           role: item.type === "user_message" ? "user" : "assistant",
-          text: item.text,
-          ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
+          text:
+            item.type === "user_message"
+              ? userInputAnswerDisplayText({ id: item.messageId, text: item.text, context })
+              : item.text,
+          ...(context ? { context } : {}),
           attachments: item.attachments ?? [],
           runId: item.runId,
           streaming: item.type === "assistant_message" && item.streaming,
@@ -2756,7 +2768,8 @@ export function buildThreadFeed(
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      if (item.type !== "user_message" || !item.messageId.startsWith("async-answer:"))
+        projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -2786,10 +2799,9 @@ export function buildThreadFeed(
       entryRows.push(index);
     }
   }
-  const retainedMessageIds = new Set([
-    ...foldedAnswerRunIdByMessageId.keys(),
-    ...entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),
-  ]);
+  const retainedMessageIds = new Set(
+    entries.flatMap((entry) => (entry.type === "message" ? [entry.id] : [])),
+  );
   const appendLocalMessage = (message: LocalThreadMessage): RawThreadFeedEntry => {
     const cached = localMessageEntriesCache.get(message);
     if (cached) return cached;
@@ -2846,7 +2858,7 @@ export function buildThreadFeed(
             locale,
             attempts: options?.attempts,
             nodes: options?.nodes,
-            foldedAnswerRunIdByMessageId,
+            answeredQuestionsByMessageId,
             delegatedChildrenByRun,
             feed,
             restarts,

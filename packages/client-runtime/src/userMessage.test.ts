@@ -154,6 +154,25 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  it("shows the answer without attributing the provider's question context to the user", () => {
+    const message = {
+      id: "async-answer:question",
+      role: "user",
+      text: "Which package manager?\npnpm",
+      context: { userInputAnswer: { requestId: "question", text: "pnpm" } },
+    };
+    expect(resolveUserMessagePresentation(message).text).toBe("pnpm");
+    expect(resolveUserMessagePresentation({ ...message, id: "ordinary-message" }).text).toBe(
+      message.text,
+    );
+    expect(
+      resolveUserMessagePresentation({
+        ...message,
+        context: { userInputAnswer: { requestId: "question", text: "" } },
+      }).text,
+    ).toBe("");
+  });
+
   const legacyText = "[Triggered by schedule task: Daily audit]\n\nCheck for crashes.\n";
 
   it("preserves user-written and assistant-quoted schedule headers", () => {

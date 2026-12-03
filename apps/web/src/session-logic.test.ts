@@ -1231,13 +1231,13 @@ describe("native provider presentation in the v2 timeline", () => {
     item,
   });
 
-  it("keeps async answers in the question row, including incrementally appended replies", () => {
+  it("keeps async answers at their own position, including incrementally appended replies", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {
       ...base,
       type: "user_input_request",
       requestId,
-      questions: [],
+      questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
       questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
     };
     const reply: OrchestrationV2TurnItem = {
@@ -1256,7 +1256,11 @@ describe("native provider presentation in the v2 timeline", () => {
     const nextInput = { ...input, visibleTurnItems: [...input.visibleTurnItems, visible(reply)] };
     const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
     expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
-    expect(next.entries).toHaveLength(1);
+    expect(next.entries).toHaveLength(2);
+    expect(next.entries[1]).toMatchObject({
+      kind: "message",
+      message: { text: "Blue", context: { userInputAnswer: { requestId, text: "Blue" } } },
+    });
     const replyFirst = { ...input, visibleTurnItems: [visible(reply)] };
     const replyProjection = deriveTimelineEntriesFromVisibleTurnItemsWithState(replyFirst);
     const questionAfterReply = {
@@ -1267,6 +1271,33 @@ describe("native provider presentation in the v2 timeline", () => {
       deriveTimelineEntriesFromVisibleTurnItemsWithState(questionAfterReply, replyProjection)
         .entries,
     ).toEqual(deriveTimelineEntriesFromVisibleTurnItems(questionAfterReply));
+
+    const evicted = deriveTimelineEntriesFromVisibleTurnItemsWithState(replyFirst, next);
+    expect(evicted.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(replyFirst));
+    expect(evicted.entries[0]).toMatchObject({
+      kind: "message",
+      message: { text: "Which color?\nBlue" },
+    });
+    const relabeledInput = {
+      ...input,
+      visibleTurnItems: [
+        visible({
+          ...question,
+          questions: [
+            {
+              id: "color",
+              header: "Color",
+              question: "Which color?",
+              options: [{ label: "Sky", value: "Blue", description: "" }],
+            },
+          ],
+        }),
+        nextInput.visibleTurnItems[1]!,
+      ],
+    };
+    const relabeled = deriveTimelineEntriesFromVisibleTurnItemsWithState(relabeledInput, next);
+    expect(relabeled.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(relabeledInput));
+    expect(relabeled.entries[1]).toMatchObject({ kind: "message", message: { text: "Sky" } });
 
     expect(next.entries[0]).toMatchObject({
       kind: "work",

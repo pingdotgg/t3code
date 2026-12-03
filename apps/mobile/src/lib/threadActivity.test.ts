@@ -537,27 +537,59 @@ describe("buildThreadFeed", () => {
     expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
   });
 
-  it("keeps async answers in question history instead of user bubbles", () => {
+  it("keeps async answers at their own position as user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {
       ...base("question", "2026-06-20T00:00:01.000Z", 0),
       type: "user_input_request",
       requestId,
-      questions: [],
+      questions: [{ id: "color", header: "Color", question: "Which color?", options: [] }],
       questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
     };
     const reply: OrchestrationV2TurnItem = {
       ...userMessage(),
       id: TurnItemId.make("answer"),
       messageId: MessageId.make(`async-answer:${requestId}`),
+      text: "Which color?\nBlue",
     };
-    const feed = buildThreadFeed([projected(question, 0), projected(reply, 1)]);
-    expect(feed).toHaveLength(1);
+    const questionRow = projected(question, 0);
+    const replyRow = projected(reply, 1);
+    const cache = createThreadFeedCache();
+    const feed = buildThreadFeed([questionRow, replyRow], { cache });
+    expect(feed).toHaveLength(2);
+    expect(feed[1]).toMatchObject({
+      type: "message",
+      message: { text: "Blue", context: { userInputAnswer: { requestId, text: "Blue" } } },
+    });
     expect(feed[0]).toMatchObject({
       type: "activity-group",
       activities: [{ workEntry: { questionAnswer: question.questionAnswer } }],
     });
-    expect(buildThreadFeed([projected(reply, 0)])[0]?.type).toBe("message");
+    const withoutQuestion = buildThreadFeed([replyRow], { cache });
+    expect(withoutQuestion).toEqual(buildThreadFeed([projected(reply, 1)]));
+    expect(withoutQuestion[0]).toMatchObject({
+      type: "message",
+      message: { text: "Which color?\nBlue" },
+    });
+    const reloaded = buildThreadFeed([questionRow, replyRow], { cache });
+    expect(reloaded).toEqual(feed);
+    const relabeledQuestion = {
+      ...question,
+      questions: [
+        {
+          id: "color",
+          header: "Color",
+          question: "Which color?",
+          options: [{ label: "Sky", value: "Blue", description: "" }],
+        },
+      ],
+    };
+    expect(
+      buildThreadFeed([projected(relabeledQuestion, 0), replyRow], { cache })[1],
+    ).toMatchObject({
+      type: "message",
+      message: { text: "Sky" },
+    });
   });
 
   it.each([false, true])(

@@ -176,7 +176,7 @@ it.effect("rejects guest messages until the link is redeemed and after archive",
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("drops guest attribution that a client sends on its own message", () =>
+it.effect("drops server attribution that a client sends on its own message", () =>
   Effect.gen(function* () {
     const orchestrator = yield* setup;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -186,7 +186,12 @@ it.effect("drops guest attribution that a client sends on its own message", () =
       threadId,
       messageId: MessageId.make("owner-message"),
       text: "Mine",
-      context: { version: 1, records: [], guest: { guestMessageId, name: "Sam", text: "Mine" } },
+      context: {
+        version: 1,
+        records: [],
+        guest: { guestMessageId, name: "Sam", text: "Mine" },
+        userInputAnswer: { requestId: "owner-message", text: "Hidden override" },
+      },
       attachments: [],
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
@@ -197,6 +202,7 @@ it.effect("drops guest attribution that a client sends on its own message", () =
       (message) => message.id === MessageId.make("owner-message"),
     );
     assert.isUndefined(sent?.context?.guest);
+    assert.isUndefined(sent?.context?.userInputAnswer);
   }).pipe(Effect.provide(layerTest)),
 );
 

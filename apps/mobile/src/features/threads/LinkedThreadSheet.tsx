@@ -166,11 +166,17 @@ function LinkedThreadEntry(props: {
   if (entry.type === "sent-message") {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
-  if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  if (entry.type !== "message") return null;
+  const text =
+    entry.message.text ||
+    (entry.message.id.startsWith("async-answer:")
+      ? entry.message.attachments.map((attachment) => attachment.name).join(", ")
+      : "");
+  if (text.trim() === "") return null;
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
       <Text selectable className="text-sm text-user-bubble-foreground">
-        {entry.message.text}
+        {text}
       </Text>
     </View>
   ) : (

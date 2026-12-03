@@ -9,6 +9,10 @@ import {
 } from "@t3tools/contracts";
 import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
+import {
+  userInputAnswerDisplayText,
+  userInputAnswerMessageContext,
+} from "@t3tools/shared/userInputAnswers";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
@@ -81,14 +85,21 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  question?: Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>,
 ) {
   return new TextKey({
     text:
       item.type === "proposed_plan"
         ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+        : item.type === "user_message"
+          ? userInputAnswerDisplayText({
+              id: item.messageId,
+              text: item.text,
+              context: userInputAnswerMessageContext(item, question),
+            })
+          : item.type === "assistant_message"
+            ? item.text
+            : "",
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -422,13 +433,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
             ),
           );
-        // Answers rendered inside question cards must not appear as separate matches.
-        const foldedAnswerRunIds = new Map<string, OrchestrationV2TurnItem["runId"]>();
+        const answeredQuestions = new Map<
+          string,
+          Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+        >();
         for (const payload of payloads) {
           if (payload.type !== "user_input_request") continue;
           const { item } = yield* decode(payload);
           if (item.type === "user_input_request" && item.questionAnswer)
-            foldedAnswerRunIds.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+            answeredQuestions.set(`async-answer:${item.questionAnswer.requestId}`, item);
         }
         // The timeline hides an empty reply's fallback when its run shows an HTML render or MCP app.
         const embeddedResultRunIds = new Set<OrchestrationV2TurnItem["runId"]>();
@@ -441,13 +454,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        const rows =
-          data.rendered ??
-          payloads.filter(
-            (row) =>
-              row.type !== "user_input_request" &&
-              !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
-          );
+        const rows = data.rendered ?? payloads.filter((row) => row.type !== "user_input_request");
         const documents = new Map<number, FindDocument & RenderedDocument>();
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
@@ -457,7 +464,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const key = textKey(
+              decoded.item,
+              cwd,
+              input.skills ?? [],
+              input.theme,
+              decoded.item.type === "user_message"
+                ? answeredQuestions.get(decoded.item.messageId)
+                : undefined,
+            );
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&

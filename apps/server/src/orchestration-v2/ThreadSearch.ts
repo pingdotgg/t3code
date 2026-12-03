@@ -350,9 +350,9 @@ export const messageHitsQuery = (
             AND ${nonPlaceholderMessageCondition(sql)}
         `
     }
-      -- Answers to an agent's question show inside its question card, where
-      -- neither find nor a jump can reach them.
-      AND messages.message_id NOT LIKE 'async-answer:%'
+      -- Legacy answers lack self-contained display text; their old index holds question context.
+      AND (messages.message_id NOT LIKE 'async-answer:%'
+        OR json_extract(messages.payload_json, '$.context.userInputAnswer.text') IS NOT NULL)
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
       -- that no shown item carries, such as a queued prompt that never ran.
       AND NOT EXISTS (

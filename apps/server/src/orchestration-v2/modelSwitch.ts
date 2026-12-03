@@ -8,13 +8,12 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
 /**
- * Clients hide pending queued messages, fold async answers into their question, and replace
+ * Clients hide pending queued messages and replace
  * `/compact` with a compaction row.
  */
 export const isShownUserMessageItem = (item: OrchestrationV2TurnItem): boolean =>
   item.type === "user_message" &&
   !(item.inputIntent === "queued_turn" && item.status === "pending") &&
-  !item.messageId.startsWith("async-answer:") &&
   !isCompactionCommandMessage({ role: "user", ...item });
 
 type ModelSwitchRun = OrchestrationV2ThreadProjection["runs"][number];

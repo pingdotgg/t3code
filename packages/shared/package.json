@@ -706,6 +706,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./userInputAnswers": {
+      "types": "./src/userInputAnswers.ts",
+      "import": "./src/userInputAnswers.ts"
     }
   },
   "scripts": {

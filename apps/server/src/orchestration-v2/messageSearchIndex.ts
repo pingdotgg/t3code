@@ -63,8 +63,8 @@ export const MARKDOWN_LINK =
  * percent-encoded link replaced by its words and comment. NULL when that is
  * the stored text, so most messages store nothing extra.
  */
-export const readableSearchText = (text: string) => {
-  const readable = assistantCitationsToPlainText(text).replace(
+export const readableSearchText = (text: string, displayText = text) => {
+  const readable = assistantCitationsToPlainText(displayText).replace(
     MARKDOWN_LINK,
     (link, _open: string, label: string) => {
       const decoded = label.replace(

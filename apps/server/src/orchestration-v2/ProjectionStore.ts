@@ -112,6 +112,7 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { userInputAnswerDisplayText } from "@t3tools/shared/userInputAnswers";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -3206,7 +3207,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${createdAt},
                 ${updatedAt},
                 ${payloadJson},
-                ${readableSearchText(event.payload.text)}
+                ${readableSearchText(event.payload.text, userInputAnswerDisplayText(event.payload))}
               )
               ON CONFLICT(message_id)
               DO UPDATE SET

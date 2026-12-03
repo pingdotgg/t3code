@@ -1,3 +1,4 @@
+import { getQuestionAnswerText } from "@t3tools/shared/userInputAnswers";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -174,7 +175,7 @@ import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
-  withoutGuestAttribution,
+  withoutServerAttribution,
   decideGuestShareCommand,
   type GuestShareCommand,
 } from "./GuestShareDecider.ts";
@@ -12351,6 +12352,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? ("cancelled" as const)
           : ("completed" as const);
       const replies: string[] = [];
+      const answerTexts: string[] = [];
       if (
         runtimeRequest.responseCapability.type === "message" &&
         resolvedNodeStatus !== "cancelled"
@@ -12402,6 +12404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             answer.length === 0
           ) {
             replies.push(`${question.question}\nNone selected`);
+            answerTexts.push("None selected");
             continue;
           }
           const answered = isMessageQuestionAnswer(answer);
@@ -12420,6 +12423,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
           const text = typeof answer === "string" ? answer : answer.join(", ");
           replies.push(`${question.question}\n${text.trim()}`);
+          answerTexts.push(getQuestionAnswerText(answer, question).trim());
         }
         if (replies.length === 0) {
           return yield* new OrchestratorDispatchError({
@@ -12615,6 +12619,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
+          context: {
+            version: 1 as const,
+            records: [],
+            userInputAnswer: { requestId: command.requestId, text: answerTexts.join("\n\n") },
+          },
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
           createdBy: "user" as const,
           creationSource: "server" as const,
@@ -13350,6 +13359,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const editedContext = withoutServerAttribution({
+      context: command.context ?? queuedMessage.context,
+    }).context;
+    const context = queuedMessage.id.startsWith("async-answer:")
+      ? {
+          ...(editedContext ?? { version: 1 as const, records: [] }),
+          userInputAnswer: {
+            requestId: queuedMessage.id.slice("async-answer:".length),
+            text: command.text,
+          },
+        }
+      : editedContext;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -13357,13 +13378,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
-      payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+      payload: {
+        ...withoutServerAttribution(
+          command.modelSelection === undefined ? queuedMessage : pinnedMessage,
+        ),
         text: command.text,
         ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
+        ...(context ? { context } : {}),
         updatedAt: now,
-      }),
+      },
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
       yield* emitEvent({
@@ -13373,13 +13396,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: withoutGuestAttribution({
-          ...queuedTurnItem,
+        payload: {
+          ...withoutServerAttribution(queuedTurnItem),
           text: command.text,
           ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
+          ...(context ? { context } : {}),
           updatedAt: now,
-        }),
+        },
       });
     }
     // Thread deletion only cleans files the thread still references.
@@ -16805,7 +16828,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(
-            withoutGuestAttribution(initialMessage),
+            withoutServerAttribution(initialMessage),
             events,
             effects,
           );
@@ -17029,7 +17052,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : yield* emitGuestMessageSent(command, command.guestMessageId, thread, events);
         const dispatched =
           guestSend === undefined
-            ? withoutGuestAttribution(command)
+            ? withoutServerAttribution(command)
             : {
                 ...command,
                 text: guestSend.text,

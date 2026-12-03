@@ -650,7 +650,7 @@ describe("V2 thread find", () => {
   );
 
   it.effect(
-    "does not search undispatched inputs, cancelled queue rows, or folded question answers",
+    "searches async answers while excluding undispatched inputs and cancelled queue rows",
     () =>
       Effect.gen(function* () {
         const projection = yield* setup;
@@ -694,9 +694,9 @@ describe("V2 thread find", () => {
         };
         yield* commit([event]);
         const result = yield* projection.searchThread({ threadId, query: "needle" });
-        assert.equal(result.totalMatches, 0);
-        assert.isNull(result.match);
-        assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 0);
+        assert.equal(result.totalMatches, 1);
+        assert.equal(result.match?.entryId, "async-answer:question");
+        assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 1);
         yield* putItems([{ ...question, questionAnswer: undefined }], "unfolded");
         assert.equal((yield* projection.searchThread({ threadId, query: "need" })).totalMatches, 1);
       }).pipe(Effect.provide(layerTest)),
@@ -722,10 +722,25 @@ describe("V2 thread find", () => {
         questions: [],
         questionAnswer: { requestId, answers: {}, attachmentsByQuestionId: {} },
       };
+      const answer = item(
+        `async-answer:${requestId}`,
+        3,
+        "Invisible question?\nneedle",
+        "user_message",
+      );
+      if (answer.type !== "user_message") return;
       const items = [
         question,
         { ...item("queued", 2, "queued follow-up", "user_message"), runId: queuedRun },
-        { ...item(`async-answer:${requestId}`, 3, "needle", "user_message"), runId: answerRun },
+        {
+          ...answer,
+          runId: answerRun,
+          context: {
+            version: 1 as const,
+            records: [],
+            userInputAnswer: { requestId, text: "needle" },
+          },
+        },
       ];
       yield* commit(
         items.map((payload) => ({
@@ -743,6 +758,10 @@ describe("V2 thread find", () => {
         runId: answerRun,
         occurrence: 0,
       });
+      assert.equal(
+        (yield* projection.searchThread({ threadId, query: "Invisible question" })).totalMatches,
+        0,
+      );
     }).pipe(Effect.provide(layerTest)),
   );
 

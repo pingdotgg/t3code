@@ -134,7 +134,7 @@ describe("thread workflows", () => {
           activeAttemptId: "attempt-active",
           ordinal: 1,
         },
-        { id: "later", status: "queued", userMessageId: "message-later", ordinal: 3 },
+        { id: "later", status: "queued", userMessageId: "async-answer:later", ordinal: 3 },
         {
           id: "first",
           status: "queued",
@@ -157,7 +157,15 @@ describe("thread workflows", () => {
             },
           ],
         },
-        { id: "message-later", text: "Later" },
+        {
+          id: "async-answer:later",
+          text: "Which next?\nLater",
+          context: {
+            version: 1,
+            records: [],
+            userInputAnswer: { requestId: "later", text: "Later" },
+          },
+        },
       ],
       providerTurns: [
         {

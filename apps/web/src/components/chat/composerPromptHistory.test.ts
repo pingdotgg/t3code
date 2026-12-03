@@ -93,6 +93,18 @@ describe("recallableComposerPrompt", () => {
 });
 
 describe("buildComposerPromptHistoryEntries", () => {
+  it("recalls the user's async answer without its provider question", () => {
+    const result = buildComposerPromptHistoryEntries([
+      {
+        id: "async-answer:form",
+        role: "user",
+        text: "Which package manager?\npnpm",
+        context: { version: 1, records: [], userInputAnswer: { requestId: "form", text: "pnpm" } },
+      },
+    ]);
+    expect(result.map((entry) => entry.prompt)).toEqual(["pnpm"]);
+  });
+
   it("collapses consecutive duplicates onto the newest message id", () => {
     const collapsed = buildComposerPromptHistoryEntries([
       { id: "m1", role: "user", text: "same" },

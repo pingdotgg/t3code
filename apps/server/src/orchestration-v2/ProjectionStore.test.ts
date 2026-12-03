@@ -1438,9 +1438,8 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       both,
     );
 
-    // A prompt that clients do not show cannot anchor a model switch. With the recent ones, and
-    // run 4's, folded into async answers, the switch is measured from run 10, so its prompt is
-    // read, with run 9's from the same batch.
+    // Async answers remain visible prompts, so the latest one anchors the model switch
+    // without loading older prompt batches.
     const storedRuns = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
     for (const ordinal of [4, 11, 12, 14, 15]) {
       yield* store.apply({
@@ -1474,10 +1473,7 @@ it.effect("command reads narrow records and prompts without compaction", () =>
         },
       });
     }
-    assert.deepEqual(
-      (yield* read()).turnItems,
-      expected([2, 15], [2, 3, 4, 9, 10, 11, 12, 14, 15]).turnItems,
-    );
+    assert.deepEqual((yield* read()).turnItems, expected([2, 15], [2, 3, 15]).turnItems);
   }).pipe(Effect.provide(layerTest)),
 );
 

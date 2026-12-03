@@ -53,7 +53,7 @@ describe("modelSwitchSince", () => {
     ).toEqual({ modelSwitch: { from: selection("b"), to: selection("a") } });
   });
 
-  it("skips messages clients hide", () => {
+  it("counts visible async answers while skipping hidden queued and compaction prompts", () => {
     const [first, pending, compact, answer] = shown(
       "first",
       "pending",
@@ -78,7 +78,7 @@ describe("modelSwitchSince", () => {
         },
         selection("c"),
       ),
-    ).toEqual({ modelSwitch: { from: selection("a"), to: selection("c") } });
+    ).toEqual({ modelSwitch: { from: selection("d"), to: selection("c") } });
   });
 
   it("counts a wake whose handoff row shows the swap", () => {

@@ -132,6 +132,7 @@ const message = (
   role: "user" | "assistant" | "system",
   text: string,
   options: {
+    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
     readonly minute?: number;
     readonly streaming?: boolean;
     readonly createdBy?: "user" | "agent";
@@ -152,6 +153,7 @@ const message = (
     nodeId: null,
     role,
     text,
+    ...(options.context ? { context: options.context } : {}),
     attachments: [],
     streaming: options.streaming ?? false,
     createdAt: at(options.minute ?? 1),
@@ -970,6 +972,34 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           MessageId.make("recovered-reply"),
           MessageId.make("stopped-prompt"),
         ],
+      );
+    }),
+  );
+
+  it.effect("searches an async answer's displayed text without its hidden question", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:async-display");
+      const target = ThreadId.make("thread:async-display");
+      yield* createProject(project);
+      yield* projections.apply(thread(target, project));
+      yield* projections.apply(
+        message(target, "async-answer:display", "user", "Invisible question?\nneedle", {
+          context: {
+            version: 1,
+            records: [],
+            userInputAnswer: { requestId: "display", text: "needle" },
+          },
+        }),
+      );
+      assert.lengthOf(
+        (yield* search.search({ query: "needle", projectIds: [project] })).matches,
+        1,
+      );
+      assert.lengthOf(
+        (yield* search.search({ query: "Invisible", projectIds: [project] })).matches,
+        0,
       );
     }),
   );

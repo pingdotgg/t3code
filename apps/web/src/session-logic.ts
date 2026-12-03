@@ -1,6 +1,8 @@
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import { userInputAnswerMessageContext } from "@t3tools/client-runtime/work-log/user-input";
+import { userInputAnswerDisplayText } from "@t3tools/shared/userInputAnswers";
 import {
   type AssetResource,
   type OrchestrationV2Checkpoint,
@@ -621,11 +623,13 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     return undefined;
   };
 
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
+  const answeredQuestionsByMessageId = new Map<
+    string,
+    Extract<OrchestrationV2TurnItem, { type: "user_input_request" }>
+  >(
     input.visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
+        ? [[`async-answer:${item.questionAnswer.requestId}`, item] as const]
         : [],
     ),
   );
@@ -638,11 +642,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
-    )
-      continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
     )
       continue;
     const createdAt = projectedItemCreatedAt(row);
@@ -668,11 +667,18 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
+      const context =
+        item.type === "user_message"
+          ? userInputAnswerMessageContext(item, answeredQuestionsByMessageId.get(item.messageId))
+          : undefined;
       const message: ChatMessage = {
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
-        text: item.text,
-        ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
+        text:
+          item.type === "user_message"
+            ? userInputAnswerDisplayText({ id: item.messageId, text: item.text, context })
+            : item.text,
+        ...(context ? { context } : {}),
         ...((item.attachments?.length ?? 0) > 0
           ? {
               attachments: (item.attachments ?? []).map((attachment) => {
@@ -802,10 +808,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  const retainedMessageIds = new Set([
-    ...committedMessageIds,
-    ...foldedAnswerRunIdByMessageId.keys(),
-  ]);
+  const retainedMessageIds = new Set(committedMessageIds);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);
@@ -1136,7 +1139,11 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
     entries: entries.map((entry) => {
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
       const before = previousMessages.get(entry.id);
-      if (before?.projectedItem !== entry.projectedItem) return entry;
+      if (
+        before?.projectedItem !== entry.projectedItem ||
+        before.message.context !== entry.message.context
+      )
+        return entry;
       return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
     }),
   };

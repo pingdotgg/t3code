@@ -10,6 +10,7 @@ import {
 
 const decodeRecord = Schema.decodeUnknownOption(ComposerContextRecord);
 const decodeContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
+const encodeContext = Schema.encodeUnknownSync(Schema.toCodecJson(OrchestrationMessageContext));
 
 const base = { version: 1, contextId: "ctx_1" } as const;
 
@@ -202,6 +203,17 @@ describe("ComposerContextRecord", () => {
 });
 
 describe("OrchestrationMessageContext", () => {
+  it("retains the user's async answer separately from the provider message text", () => {
+    const input = {
+      version: 1,
+      records: [],
+      userInputAnswer: { requestId: "question", text: "pnpm\nkeep this second line" },
+    };
+    const wire = encodeContext(decodeContext(input));
+    expect(decodeContext(wire).userInputAnswer).toEqual(input.userInputAnswer);
+    expect(decodeContext({ version: 1, records: [] }).userInputAnswer).toBeUndefined();
+  });
+
   it("rejects aggregate context size even when each record is valid", () => {
     const record = {
       ...knownRecords["preview-annotation"],

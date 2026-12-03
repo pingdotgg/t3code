@@ -1,4 +1,5 @@
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
+import { userInputAnswerDisplayText } from "@t3tools/shared/userInputAnswers";
 import {
   EnvironmentContextRecord,
   type OrchestrationMessageContext,
@@ -157,7 +158,9 @@ export function recallableComposerPrompt(
  * `attachmentChips` maps the context ids of attachments put back in the draft to their new chips.
  */
 export function recallComposerMessage(
-  message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+  message: Pick<ComposerPromptHistoryMessage, "text" | "context"> & {
+    readonly id?: string | undefined;
+  },
   attachmentChips: ReadonlyMap<string, string> = new Map(),
 ): Pick<ComposerPromptHistoryEntry, "prompt" | "mentions"> {
   const records = message.context?.records ?? [];
@@ -166,7 +169,7 @@ export function recallComposerMessage(
   const prompt = restoreTrailingTokenSpace(
     replaceComposerContextReferences(
       recallableComposerPrompt(
-        message.text,
+        userInputAnswerDisplayText(message),
         new Set([
           ...[...threadRecords, ...environmentRecords].map((record) => record.contextId),
           ...attachmentChips.keys(),
