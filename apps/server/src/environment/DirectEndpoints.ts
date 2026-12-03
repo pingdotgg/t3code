@@ -75,7 +75,7 @@ export function resolveBoundEndpoints(input: {
   /** A cloud VM's private network is its provider's, which no client shares. */
   readonly onCloudVm?: boolean;
   readonly isolatedBridges?: ReadonlySet<string>;
-  /** Listed over http when the server listens on the tailnet. */
+  /** Listed over http when it ends in `.ts.net` and the server listens on the tailnet. */
   readonly magicDnsName?: string | null;
 }): ReadonlyArray<ServerDirectEndpoint> {
   if (isLoopbackHost(input.host)) return [];
@@ -109,9 +109,11 @@ export function resolveBoundEndpoints(input: {
       kind: tailscaleAddresses.has(address) ? "tailnet" : "lan",
       httpBaseUrl: `http://${formatHostForUrl(address)}:${input.port}/`,
     }));
-  // Peers send link credentials over plain http only to a name Tailscale owns, never to a
-  // 100.64.0.0/10 address, which other networks share.
-  return input.magicDnsName && endpoints.some((endpoint) => endpoint.kind === "tailnet")
+  // Peers send link credentials over plain http only to a Tailscale `.ts.net` name, never to a
+  // 100.64.0.0/10 address, which other networks share, or a custom (Headscale) domain.
+  return input.magicDnsName &&
+    isTailnetHost(input.magicDnsName) &&
+    endpoints.some((endpoint) => endpoint.kind === "tailnet")
     ? [
         ...endpoints,
         { kind: "tailnet", httpBaseUrl: `http://${input.magicDnsName}:${input.port}/` },
@@ -229,9 +231,10 @@ export const make = Effect.gen(function* () {
   const resolveAvailable = Effect.fn("DirectEndpoints.resolveAvailable")(function* () {
     const { magicDnsName, servedUrl } = yield* Ref.get(tailnet);
     const bound = yield* boundEndpoints(magicDnsName);
+    // First, so a peer link signs in over https rather than the http MagicDNS name.
     return servedUrl === null
       ? bound
-      : [...bound, { kind: "tailnet" as const, httpBaseUrl: servedUrl }];
+      : [{ kind: "tailnet" as const, httpBaseUrl: servedUrl }, ...bound];
   });
 
   /** Rereads Tailscale: its MagicDNS name, and whether Serve answers as this server. */

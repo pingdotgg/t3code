@@ -144,6 +144,18 @@ describe("resolveBoundEndpoints", () => {
         magicDnsName,
       }),
     ).toEqual([{ kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" }]);
+    expect(
+      resolveBoundEndpoints({
+        platform: "darwin",
+        host: "0.0.0.0",
+        port: 3773,
+        interfaces: INTERFACES,
+        magicDnsName: "bb-1.vpn.example.com",
+      }),
+    ).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+    ]);
   });
 
   it("skips container and VM networks, which only this machine reaches", () => {
@@ -466,8 +478,8 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishProbe, undefined);
         const validated = yield* Fiber.join(resolving);
         expect(validated).toEqual([
-          bound,
           { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
+          bound,
         ]);
         expect(yield* service.resolveAvailable()).toEqual(validated);
         yield* Ref.set(status, 502);
