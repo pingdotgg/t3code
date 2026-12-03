@@ -517,6 +517,24 @@ describe("readTranscriptRecords resume", () => {
     );
   });
 
+  it("re-parses a grown replacement file even when its guard bytes match", async () => {
+    const path = NodePath.join(dir, "claude.jsonl");
+    await NodeFSP.writeFile(path, claudeLine(1, 5) + claudeLine(2, 7));
+    const first = await readTranscriptRecords(path, TEST_FORMATS.claude);
+    assert.isNotNull(first);
+
+    const replacement = NodePath.join(dir, "claude.jsonl.tmp");
+    await NodeFSP.writeFile(replacement, claudeLine(1, 9) + claudeLine(2, 7) + claudeLine(3, 13));
+    await NodeFSP.rename(replacement, path);
+    const second = await readTranscriptRecords(path, TEST_FORMATS.claude, first.position);
+    assert.isNotNull(second);
+    assert.isFalse(second.resumed);
+    assert.deepStrictEqual(
+      second.records.map((record) => record.totals.outputTokens),
+      [9, 7, 13],
+    );
+  });
+
   it("re-parses from the start when the file shrank below the resume point", async () => {
     const path = NodePath.join(dir, "claude.jsonl");
     await NodeFSP.writeFile(path, claudeLine(1, 5) + claudeLine(2, 7));

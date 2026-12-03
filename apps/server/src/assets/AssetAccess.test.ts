@@ -771,39 +771,47 @@ describe("AssetAccess", () => {
   );
 
   // Windows' native realpath fails with ENOENT on some removable drives (an exFAT USB
-  // drive) whose files Node can still stat, open and resolve with the JS realpath.
-  it.effect("previews a readable media file when the native realpath cannot resolve it", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-no-native-realpath-" }),
-      );
-      const filePath = path.join(directory, "preview-test.jpg");
-      yield* fs.writeFileString(filePath, "media");
-      const nativeRealPathFails = FileSystem.FileSystem.of({
-        ...fs,
-        realPath: (requestedPath) =>
-          Effect.fail(
-            PlatformError.systemError({
-              _tag: "NotFound",
-              module: "FileSystem",
-              method: "realPath",
-              pathOrDescriptor: requestedPath,
-            }),
-          ),
-      });
-      const result = yield* issueAssetUrl({
-        resource: { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
-      }).pipe(Effect.provideService(FileSystem.FileSystem, nativeRealPathFails));
-      const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
-      const separator = suffix.indexOf("/");
-      expect(
-        yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)).pipe(
-          Effect.provideService(FileSystem.FileSystem, nativeRealPathFails),
-        ),
-      ).toMatchObject({ kind: "file", path: filePath });
-    }).pipe(Effect.provide(layerTest)),
+  // drive) and UNKNOWN on some FUSE drives (rclone over WinFsp) whose files Node can
+  // still stat, open and resolve with the JS realpath.
+  it.effect.each(["NotFound", "Unknown"] as const)(
+    "previews a readable media file when the native realpath fails with %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-no-native-realpath-" }),
+        );
+        const filePath = path.join(directory, "preview-test.jpg");
+        yield* fs.writeFileString(filePath, "media");
+        const nativeRealPathFails = FileSystem.FileSystem.of({
+          ...fs,
+          realPath: (requestedPath) =>
+            Effect.fail(
+              PlatformError.systemError({
+                _tag: reason,
+                module: "FileSystem",
+                method: "realPath",
+                pathOrDescriptor: requestedPath,
+              }),
+            ),
+        });
+        for (const resource of [
+          { _tag: "media-file", threadId: ThreadId.make("thread-1"), path: filePath },
+          { _tag: "draft-workspace-file", cwd: directory, path: "preview-test.jpg" },
+        ] as const) {
+          const result = yield* issueAssetUrl({ resource, workspaceRoot: directory }).pipe(
+            Effect.provideService(FileSystem.FileSystem, nativeRealPathFails),
+          );
+          const suffix = result.relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length);
+          const separator = suffix.indexOf("/");
+          expect(
+            yield* resolveAsset(suffix.slice(0, separator), suffix.slice(separator + 1)).pipe(
+              Effect.provideService(FileSystem.FileSystem, nativeRealPathFails),
+            ),
+          ).toMatchObject({ kind: "file", path: filePath });
+        }
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect.skipIf(!symlinksSupported)(

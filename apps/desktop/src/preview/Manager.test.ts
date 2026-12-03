@@ -6,6 +6,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
+  PreviewForwardedShortcut,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -679,13 +680,9 @@ describe("PreviewManager", () => {
         yield* fs.writeFileString(sources[0]!, "first download");
         yield* fs.writeFileString(sources[1]!, "second download");
         const checked = yield* Deferred.make<void>();
-        const finished = makeChangeSignal();
+        const copies: Effect.Effect<void>[] = [];
         let probes = 0;
-        let completions = 0;
-        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {
-          completions += 1;
-          finished.notify();
-        });
+        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {});
         const raceTarget = `${downloads}/${existing ? "report (1).txt" : "report.txt"}`;
         const exists = (target: string) =>
           Effect.gen(function* () {
@@ -710,7 +707,10 @@ describe("PreviewManager", () => {
                 loadFailed: () => {},
                 humanStartedDownload: () => true,
                 agentLedPage: () => false,
-                placeDownload: () => true,
+                placeDownload: (_source, item, copy) => {
+                  if (copy) copies.push(copy(item.getSavePath(), item.getFilename()));
+                  return true;
+                },
               }),
               Layer.mock(PreviewPasskeys.PreviewPasskeys)({
                 bridgeEnabled: false,
@@ -726,7 +726,6 @@ describe("PreviewManager", () => {
         const listener = previewSession.on.mock.calls[0]![1] as (
           event: unknown,
           item: {
-            once: (event: string, done: (event: unknown, state: string) => void) => void;
             getFilename: () => string;
             getSavePath: () => string;
           },
@@ -736,14 +735,14 @@ describe("PreviewManager", () => {
           listener(
             {},
             {
-              once: (_event, done) => done({}, "completed"),
               getFilename: () => "report.txt",
               getSavePath: () => source,
             },
             {},
           );
         }
-        yield* finished.until(() => completions === 2);
+        expect(copies).toHaveLength(sources.length);
+        yield* Effect.all(copies, { concurrency: "unbounded", discard: true });
         const names = yield* fs.readDirectory(downloads);
         expect(names.toSorted()).toEqual(
           existing
@@ -964,6 +963,52 @@ describe("PreviewManager", () => {
           ["preview:thumb-press", "up", 5, 5, 4],
         ]);
       }),
+    ),
+  );
+
+  effectIt.effect.each([
+    [null, "sidebar.toggle"],
+    ["shift+İ", "rightPanel.toggle"],
+    ["shift+'", "rightPanel.toggle"],
+  ] as const)("forwards Turkish Q Shift+i with competing shortcut %s", ([competing, expected]) =>
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const send = vi.fn();
+          Object.assign(preview.webContents, {
+            hostWebContents: { isDestroyed: () => false, send },
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_dotted_i");
+          yield* manager.registerWebview("tab_dotted_i", 42);
+          const shortcuts: PreviewForwardedShortcut[] = [
+            { shortcut: parseKeybindingShortcut("shift+i")!, command: "sidebar.toggle" },
+          ];
+          if (competing) {
+            shortcuts.push({
+              shortcut: parseKeybindingShortcut(competing)!,
+              command: "rightPanel.toggle",
+            });
+          }
+          yield* manager.setForwardedShortcuts(shortcuts);
+          const preventDefault = vi.fn();
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            {
+              type: "keyDown",
+              key: "İ",
+              code: "Quote",
+              shift: true,
+              alt: false,
+              control: false,
+              meta: false,
+            } as never,
+          );
+          expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", expected);
+          expect(preventDefault).toHaveBeenCalledOnce();
+        }),
+      "linux",
     ),
   );
 
@@ -2583,7 +2628,7 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
-    "asks the client to paint a navigated server tab while the agent captures it",
+    "asks the client to paint a navigated server tab while the agent captures it, and to size it for a viewer",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -2618,9 +2663,16 @@ describe("PreviewManager", () => {
           webContents: mainWebContents,
         } as never);
         const capturing = yield* Queue.unbounded<boolean>();
+        const sizes = yield* Queue.unbounded<PreviewManager.PreviewTabState["viewerSize"]>();
+        let size: PreviewManager.PreviewTabState["viewerSize"] = null;
         yield* manager.subscribeStateChanges((_tabId, state) =>
-          Queue.offer(capturing, state.capturing).pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            yield* Queue.offer(capturing, state.capturing);
+            if (state.viewerSize !== size) yield* Queue.offer(sizes, (size = state.viewerSize));
+          }),
         );
+        const viewerSize = (next: PreviewManager.PreviewTabState["viewerSize"]) =>
+          host.handleCommandLine(JSON.stringify({ type: "viewerSize", ...serverTab, size: next }));
         const attached = yield* Deferred.make<void>();
         yield* host.events.pipe(
           Stream.runForEach((line) =>
@@ -2633,6 +2685,8 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
+        yield* viewerSize({ width: 1200, height: 900 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1200, height: 900 });
         // Navigating rebuilds the tab's state, which must keep the server tab it answers for.
         yield* manager.navigate("tab_1", "https://example.com/next");
         yield* Queue.clear(capturing);
@@ -2657,6 +2711,11 @@ describe("PreviewManager", () => {
         expect(yield* Queue.take(capturing)).toBe(false);
         expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
         expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        // Navigating kept the size, so the next change is the next size.
+        yield* viewerSize({ width: 1000, height: 700 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1000, height: 700 });
+        yield* host.handleCommandLine(JSON.stringify({ type: "release", ...serverTab }));
+        expect(yield* Queue.take(sizes)).toBeNull();
       }).pipe(Effect.provide(managerLayer())),
   );
 
