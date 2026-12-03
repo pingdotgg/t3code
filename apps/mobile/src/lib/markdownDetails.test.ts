@@ -140,6 +140,7 @@ describe("splitMarkdownDetails", () => {
       ["data-label=hello\u00a0open", false],
       ['title=foo"open"', false],
       ['"open"', false],
+      ["=open", false],
       ["open", true],
       ['title=preview\tOPEN="false"', true],
     ] as const) {
