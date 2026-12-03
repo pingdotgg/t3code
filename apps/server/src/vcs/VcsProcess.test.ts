@@ -468,7 +468,6 @@ describe("VcsProcess.run", () => {
         command: "node",
         args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", secretStderr],
         cwd: process.cwd(),
-        acceptNonZeroOutput: () => false,
       }).pipe(Effect.flip);
 
       expect(error).toBeInstanceOf(VcsProcessExitError);
