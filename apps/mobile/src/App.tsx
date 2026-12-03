@@ -56,7 +56,7 @@ import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
 import { OverlayPortalHost } from "./components/ui/OverlayPortal";
-import { shouldHandleAppLink, restoreDraftLinkState } from "./lib/appLinking";
+import { normalizeAppLinkUrl, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -148,7 +148,14 @@ const appLinking = {
   ],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  getInitialURL: async () => (await Linking.getInitialURL()) ?? (await launchWorkspaceURL()),
+  getInitialURL: async () => {
+    const url = (await Linking.getInitialURL()) ?? (await launchWorkspaceURL());
+    return url ? normalizeAppLinkUrl(url) : url;
+  },
+  subscribe: (listener: (url: string) => void) => {
+    const sub = Linking.addEventListener("url", ({ url }) => listener(normalizeAppLinkUrl(url)));
+    return () => sub.remove();
+  },
   getActionFromState: (
     state: Parameters<typeof getActionFromState>[0],
     options: Parameters<typeof getActionFromState>[1],

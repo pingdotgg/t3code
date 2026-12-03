@@ -6,10 +6,58 @@ import {
   FILE_PATH_LINK_PARAM,
   findLinkedRoute,
   findStackRoute,
+  normalizeAppLinkUrl,
   restoreDraftLinkState,
   shouldHandleAppLink,
   updateLinkedRoute,
 } from "./appLinking";
+
+describe("normalizeAppLinkUrl", () => {
+  const { getStateFromPath } = NodeModule.createRequire(
+    NodeModule.createRequire(import.meta.url).resolve("@react-navigation/native/package.json"),
+  )("@react-navigation/core") as {
+    readonly getStateFromPath: typeof import("@react-navigation/native").getStateFromPath;
+  };
+  const screens = {
+    NewTaskProject: "new",
+    Thread: "threads/:environmentId?/:threadId?",
+    NotFound: "*",
+  };
+  const prefixes = ["t3code://", "t3code-dev://", "t3code-preview://"];
+
+  it("normalizes uppercase custom schemes and new/threads hosts while preserving IDs and query text", () => {
+    const newLink = normalizeAppLinkUrl("t3code://NEW?prompt=Hi+There");
+    expect(newLink).toBe("t3code://new?prompt=Hi+There");
+    expect(getStateFromPath(newLink.slice("t3code://".length), { screens })?.routes).toEqual([
+      expect.objectContaining({ name: "NewTaskProject", params: { prompt: "Hi There" } }),
+    ]);
+
+    const threadLink = normalizeAppLinkUrl("T3CODE-DEV://ThReAdS/Env-A/Thread-B?prompt=Keep+Case");
+    expect(threadLink).toBe("t3code-dev://threads/Env-A/Thread-B?prompt=Keep+Case");
+    expect(prefixes.some((prefix) => threadLink.startsWith(prefix))).toBe(true);
+    expect(getStateFromPath(threadLink.slice("t3code-dev://".length), { screens })?.routes).toEqual(
+      [
+        expect.objectContaining({
+          name: "Thread",
+          params: { environmentId: "Env-A", threadId: "Thread-B", prompt: "Keep Case" },
+        }),
+      ],
+    );
+
+    expect(normalizeAppLinkUrl("T3CODE-PREVIEW://NEW/?prompt=hi")).toBe(
+      "t3code-preview://new/?prompt=hi",
+    );
+  });
+
+  it.each([
+    "t3code://OTHER/Env-A/Thread-B",
+    "t3code://NEW:8080?prompt=hi",
+    "t3code-other://NEW?prompt=hi",
+    "https://app.t3.codes/NEW?prompt=hi",
+  ])("leaves unsupported URL %s unchanged", (url) => {
+    expect(normalizeAppLinkUrl(url)).toBe(url);
+  });
+});
 
 describe("shouldHandleAppLink", () => {
   it.each(["t3code://", "t3code:///", "t3code-dev://", "t3code-preview://"])(

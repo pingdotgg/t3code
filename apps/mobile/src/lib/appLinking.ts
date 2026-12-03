@@ -1,5 +1,13 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 
+const PROMPT_OR_THREAD_DEEP_LINK = /^(t3code(?:-dev|-preview)?):\/\/(new|threads)(?=$|[/?#])/i;
+
+export const normalizeAppLinkUrl = (url: string): string =>
+  url.replace(
+    PROMPT_OR_THREAD_DEEP_LINK,
+    (_, scheme: string, host: string) => `${scheme.toLowerCase()}://${host.toLowerCase()}`,
+  );
+
 /**
  * The Expo dev client launches the app via
  * <scheme>://expo-development-client/?url=<packager> — that URL addresses
