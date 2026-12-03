@@ -707,7 +707,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
       return {
         failure: "read_directory_failed",
         parentPath: error.parentPath,
-        ...(error.pathMissing ? { pathMissing: true } : {}),
+        pathMissing: error.pathMissing,
       };
     default:
       return unexpectedCompatibilityError(error);

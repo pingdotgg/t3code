@@ -909,13 +909,14 @@ function OpenCommandPaletteDialog(props: {
       ? (browseAccess.error ?? gt`This connection cannot browse host folders.`)
       : null;
   const browseFailure = browseQuery.failure;
-  // A missing parent can still be created; any other browse failure (such as a file in the path) cannot.
+  // Only an explicit `pathMissing: false` rules out creating the path; hosts that predate the
+  // field omit it, so their read failures could still be a creatable missing parent.
   const browseFailureError =
     browseQuery.error !== null &&
     !(
       isFilesystemBrowseError(browseFailure) &&
       browseFailure.failure === "read_directory_failed" &&
-      browseFailure.pathMissing === true
+      browseFailure.pathMissing !== false
     )
       ? browseQuery.error
       : null;
@@ -2824,13 +2825,13 @@ function OpenCommandPaletteDialog(props: {
     canCreateProject &&
     (workspaceFolder === null || (!workspaceFolderPending && query.trim().length > 0)) &&
     (!isCloneDestinationStep || canCloneProject) &&
+    browseFailureError === null &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase);
   const willCreateProjectPath =
     workspaceFolder === null &&
     canSubmitBrowsePath &&
     !isBrowsePending &&
     browseAccessError === null &&
-    browseFailureError === null &&
     query.trim().length > 0 &&
     !hasHighlightedBrowseItem &&
     (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
@@ -3314,6 +3315,7 @@ function OpenCommandPaletteDialog(props: {
           !canCreateProject ||
           !canCreateProjectInEnvironment(browseEnvironment?.connection.phase) ||
           relativePathNeedsActiveProject ||
+          browseFailureError !== null ||
           (isCloneDestinationStep && (!canCloneProject || isRemoteProjectPending)) ||
           (workspaceFolder !== null && !canSubmitBrowsePath)
         }
