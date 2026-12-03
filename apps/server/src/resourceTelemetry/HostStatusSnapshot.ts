@@ -1,7 +1,6 @@
 import { ThreadId, UsageDay } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -85,13 +84,6 @@ export const layer = Layer.effectDiscard(
         })),
       };
     });
-    // The full Factory report runs once per minute. Keep this projection off the host probe cadence.
-    const shellCache = yield* Cache.make({
-      capacity: 1,
-      lookup: (_key: "factory") => readShell(),
-      timeToLive: REPORT_INTERVAL,
-    });
-
     const readUsage = Effect.fn("HostStatusSnapshot.readUsage")(function* () {
       const day = UsageDay.make(dayFormat.format(yield* Clock.currentTimeMillis));
       const summary = yield* usage.readSummary({
@@ -117,23 +109,8 @@ export const layer = Layer.effectDiscard(
         },
       };
     });
-    const usageSnapshot = yield* Ref.make<Effect.Success<ReturnType<typeof readUsage>> | null>(
-      null,
-    );
-    yield* readUsage().pipe(
-      Effect.flatMap((summary) => Ref.set(usageSnapshot, summary)),
-      Effect.ignore,
-      Effect.repeat(Schedule.spaced(REPORT_INTERVAL)),
-      Effect.forkScoped,
-    );
-
-    const publish = Effect.fn("HostStatusSnapshot.publish")(function* () {
+    const readPressure = Effect.gen(function* () {
       const observation = yield* host.observe;
-      const shell = yield* Cache.get(shellCache, "factory").pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
-      const threadIds = new Set(shell?.threads.map(({ id }) => String(id)));
-      const latestUsage = yield* Ref.get(usageSnapshot);
       const refreshedProviders = (yield* providers.getProviders)
         .filter(({ driver }) => ["claudeAgent", "codex", "antigravity"].includes(driver))
         .map(({ instanceId, driver, enabled, status, auth, models, usageLimits }) => ({
@@ -157,10 +134,45 @@ export const layer = Layer.effectDiscard(
             },
           },
         }));
-      const snapshot = {
-        version: 1,
-        ...observation,
-        config: { providers: refreshedProviders },
+      return { version: 1, ...observation, config: { providers: refreshedProviders } };
+    });
+    const latestPressure = yield* Ref.make<Effect.Success<typeof readPressure> | null>(null);
+
+    const writeSnapshot = Effect.fnUntraced(function* (name: string, snapshot: unknown) {
+      // The rename lets a reader see a whole snapshot while the next one is being written.
+      const bytes = yield* encodeSnapshot(snapshot);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const directory = yield* fs.makeTempDirectoryScoped({
+            directory: config.stateDir,
+            prefix: "host-status-",
+          });
+          const staged = path.join(directory, "snapshot");
+          yield* fs.writeFileString(staged, bytes, { mode: 0o600 });
+          yield* fs.rename(staged, path.join(config.stateDir, name));
+        }),
+      );
+    });
+
+    const publishPressure = Effect.fn("HostStatusSnapshot.publishPressure")(function* () {
+      const snapshot = yield* readPressure;
+      yield* Ref.set(latestPressure, snapshot);
+      yield* writeSnapshot("host-pressure-v1.json", snapshot);
+    });
+
+    const publish = Effect.fn("HostStatusSnapshot.publish")(function* () {
+      const pressure = (yield* Ref.get(latestPressure)) ?? (yield* readPressure);
+      const { shell, latestUsage } = yield* Effect.all(
+        {
+          shell: readShell().pipe(Effect.orElseSucceed(() => undefined)),
+          latestUsage: readUsage().pipe(Effect.orElseSucceed(() => null)),
+        },
+        { concurrency: 2 },
+      );
+      const threadIds = new Set(shell?.threads.map(({ id }) => String(id)));
+      yield* writeSnapshot("host-status-v1.json", {
+        ...pressure,
+        reportedAt: yield* Clock.currentTimeMillis,
         shell,
         usage: latestUsage && {
           day: latestUsage.day,
@@ -174,25 +186,17 @@ export const layer = Layer.effectDiscard(
             ),
           },
         },
-      };
-      // The file is a disposable cache. A same-directory rename makes readers see a whole sample.
-      const bytes = yield* encodeSnapshot(snapshot);
-      yield* Effect.scoped(
-        Effect.gen(function* () {
-          const directory = yield* fs.makeTempDirectoryScoped({
-            directory: config.stateDir,
-            prefix: "host-status-",
-          });
-          const staged = path.join(directory, "snapshot");
-          yield* fs.writeFileString(staged, bytes, { mode: 0o600 });
-          yield* fs.rename(staged, path.join(config.stateDir, "host-status-v1.json"));
-        }),
-      );
+      });
     });
 
-    yield* publish().pipe(
+    yield* publishPressure().pipe(
       Effect.ignore,
       Effect.repeat(Schedule.spaced(HostResources.HOST_SAMPLE_INTERVAL)),
+      Effect.forkScoped,
+    );
+    yield* publish().pipe(
+      Effect.ignore,
+      Effect.repeat(Schedule.spaced(REPORT_INTERVAL)),
       Effect.forkScoped,
     );
   }),
