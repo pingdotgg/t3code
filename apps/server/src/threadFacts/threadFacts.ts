@@ -14,7 +14,12 @@ const MAX_LINKS_PER_LIST = 10;
 export function threadFactsCard(
   thread: Pick<
     OrchestrationV2AppThread,
-    "worktreePath" | "branch" | "pullRequests" | "linkedPullRequest" | "branchPullRequest" | "issues"
+    | "worktreePath"
+    | "branch"
+    | "pullRequests"
+    | "linkedPullRequest"
+    | "branchPullRequest"
+    | "issues"
   >,
 ): string | undefined {
   const lines: string[] = [];
