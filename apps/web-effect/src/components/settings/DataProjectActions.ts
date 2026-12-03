@@ -1,6 +1,7 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  ClientServerSettingsPatch,
   ProjectScriptIcon,
   ServerSettings,
   type ProjectScript,
@@ -59,7 +60,10 @@ export const DataProjectActionsProps = Schema.Struct({
   members: Schema.Array(SettingsDataApi.DataProject),
   /** The Projects page's props, which name the scope its inheritance icon explains. */
   section: SettingsSectionProps,
+  /** "All projects": edits the environment's `defaultProjectScripts`, which projects inherit. */
+  allProjects: Schema.optional(Schema.Boolean),
 });
+type DataProjectActionsProps = typeof DataProjectActionsProps.Type;
 
 const ScriptSettings = ServerSettings.mapFields(
   Struct.pick([
@@ -70,6 +74,12 @@ const ScriptSettings = ServerSettings.mapFields(
   ]),
 );
 type ScriptSettings = typeof ScriptSettings.Type;
+
+/** The two keys an action write touches: the environment's list, or projects' overrides. */
+const ScriptsPatch = ClientServerSettingsPatch.mapFields(
+  Struct.pick(["defaultProjectScripts", "projectSettingsOverrides"]),
+);
+type ScriptsPatch = typeof ScriptsPatch.Type;
 
 const Overlay = Schema.Literals(["none", "import", "icon", "delete"]);
 
@@ -165,7 +175,7 @@ class ReadProjectFileScripts extends Command.Service<ReadProjectFileScripts>()(
 class SaveProjectScripts extends Command.Service<SaveProjectScripts>()(
   "settingsData/SaveProjectScripts",
   {
-    args: { patch: SettingsDataApi.DataSettingsPatch },
+    args: { patch: ScriptsPatch },
     success: DataProjectActionsMessage,
     mode: "queue",
   },
@@ -245,8 +255,12 @@ const scriptsOf = (settings: ScriptSettings, member: SettingsDataApi.DataProject
 /** The shown checkout's actions, and whether the other checkouts' differ. */
 function currentScripts(
   settings: ScriptSettings | null,
-  members: ReadonlyArray<SettingsDataApi.DataProject>,
+  props: DataProjectActionsProps,
 ): { readonly scripts: ReadonlyArray<ProjectScript>; readonly mixed: boolean } {
+  if (settings !== null && props.allProjects === true) {
+    return { scripts: settings.defaultProjectScripts, mixed: false };
+  }
+  const members = props.members;
   const first = members[0];
   if (settings === null || first === undefined) return { scripts: [], mixed: false };
   const scripts = scriptsOf(settings, first);
@@ -259,12 +273,13 @@ function currentScripts(
 
 function scriptsPatch(
   settings: ScriptSettings,
-  members: ReadonlyArray<SettingsDataApi.DataProject>,
+  props: DataProjectActionsProps,
   scripts: ReadonlyArray<ProjectScript>,
-): SettingsDataApi.DataSettingsPatch {
+): ScriptsPatch {
+  if (props.allProjects === true) return { defaultProjectScripts: scripts };
   return {
     projectSettingsOverrides: Object.fromEntries(
-      members.map((member) => [
+      props.members.map((member) => [
         rawId(member),
         { ...settings.projectSettingsOverrides[rawId(member)], defaultProjectScripts: scripts },
       ]),
@@ -276,7 +291,7 @@ function scriptsPatch(
 function resetScriptsPatch(
   settings: ScriptSettings,
   members: ReadonlyArray<SettingsDataApi.DataProject>,
-): SettingsDataApi.DataSettingsPatch {
+): ScriptsPatch {
   return {
     projectSettingsOverrides: Object.fromEntries(
       members.map((member) => {
@@ -288,10 +303,10 @@ function resetScriptsPatch(
   };
 }
 
-const withPatch = (
-  settings: ScriptSettings,
-  patch: SettingsDataApi.DataSettingsPatch,
-): ScriptSettings => {
+const withPatch = (settings: ScriptSettings, patch: ScriptsPatch): ScriptSettings => {
+  if (patch.defaultProjectScripts !== undefined) {
+    return { ...settings, defaultProjectScripts: patch.defaultProjectScripts };
+  }
   const overrides = { ...settings.projectSettingsOverrides };
   for (const [projectId, entry] of Record.toEntries(patch.projectSettingsOverrides ?? {})) {
     if (entry === null) delete overrides[projectId];
@@ -319,7 +334,7 @@ export const DataProjectActions = Html.component({
         saving: false,
         error: null,
       });
-      return first === undefined
+      return first === undefined || $.props.allProjects === true
         ? base
         : base.run(
             ReadProjectFileScripts.make({
@@ -342,7 +357,7 @@ export const DataProjectActions = Html.component({
       PressedAddScript: ($) =>
         $.evolve({ draft: EMPTY_SCRIPT_DRAFT, overlay: "none", error: null }),
       PressedEditScript: ($, { scriptId }) => {
-        const script = currentScripts($.model.settings, $.props.members).scripts.find(
+        const script = currentScripts($.model.settings, $.props).scripts.find(
           (entry) => entry.id === scriptId,
         );
         return script
@@ -357,10 +372,10 @@ export const DataProjectActions = Html.component({
         const scriptId = $.model.draft?.editingId;
         const settings = $.model.settings;
         if (!scriptId || settings === null || $.model.saving) return $.model;
-        const { scripts } = currentScripts(settings, $.props.members);
+        const { scripts } = currentScripts(settings, $.props);
         const patch = scriptsPatch(
           settings,
-          $.props.members,
+          $.props,
           scripts.filter((script) => script.id !== scriptId),
         );
         const previousKey = shortcutFor($.model.keybindings, scriptId);
@@ -400,9 +415,9 @@ export const DataProjectActions = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         if (!draft.name.trim()) return $.evolve({ error: m(msg("Name is required.")) });
         if (!draft.command.trim()) return $.evolve({ error: m(msg("Command is required.")) });
-        const saved = saveScriptDraft(currentScripts(settings, $.props.members).scripts, draft);
+        const saved = saveScriptDraft(currentScripts(settings, $.props).scripts, draft);
         if (saved === null) return $.model;
-        const patch = scriptsPatch(settings, $.props.members, saved.scripts);
+        const patch = scriptsPatch(settings, $.props, saved.scripts);
         const previousKey = shortcutFor($.model.keybindings, saved.id);
         const key = draft.shortcut.trim().toLowerCase() || null;
         const step = $.set({
@@ -433,7 +448,7 @@ export const DataProjectActions = Html.component({
         if (!fileScript || settings === null || $.model.saving) {
           return $.evolve({ overlay: "none" });
         }
-        const saved = saveScriptDraft(currentScripts(settings, $.props.members).scripts, {
+        const saved = saveScriptDraft(currentScripts(settings, $.props).scripts, {
           ...EMPTY_SCRIPT_DRAFT,
           name: fileScript.name,
           command: fileScript.command,
@@ -446,7 +461,7 @@ export const DataProjectActions = Html.component({
           autoOpenPreview: fileScript.autoOpenPreview,
         });
         if (saved === null) return $.evolve({ overlay: "none" });
-        const patch = scriptsPatch(settings, $.props.members, saved.scripts);
+        const patch = scriptsPatch(settings, $.props, saved.scripts);
         return $.set({
           ...$.model,
           settings: withPatch(settings, patch),
@@ -493,7 +508,7 @@ export const DataProjectActions = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const { scripts, mixed } = currentScripts(model.settings, h.props.members);
+      const { scripts, mixed } = currentScripts(model.settings, h.props);
       const draft = model.draft;
       const disabled = model.saving || model.settings === null;
       const importable = (model.fileScripts?.scripts ?? [])
@@ -665,7 +680,8 @@ export const DataProjectActions = Html.component({
               Button(h, {
                 variant: "outline",
                 size: "xs",
-                disabled: disabled || h.props.members.length === 0,
+                disabled:
+                  disabled || (h.props.allProjects !== true && h.props.members.length === 0),
                 onPress: DataProjectActionsMessage.PressedAddScript(),
               }).children(LucideIcon(h, Plus, { size: 14 }), m(msg("Add action"))),
             ),

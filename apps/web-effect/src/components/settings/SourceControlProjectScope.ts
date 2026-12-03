@@ -1,0 +1,160 @@
+import type { ClientServerSettingsPatch, ProjectId } from "@t3tools/contracts";
+import * as Struct from "effect/Struct";
+
+import type {
+  AgentsModelChoice,
+  AgentsSourceControlPatch,
+  AgentsSourceControlSettings,
+} from "../../domain/settings/AgentsSourceControlModel.ts";
+
+// apps/web's project scope on Source control & issues: with a project picked, the Repositories
+// and writing rows read that project's overrides over the environment value and write into
+// `projectSettingsOverrides`. Review guides on/off and host credentials stay environment-wide.
+
+type ServerPatch = typeof ClientServerSettingsPatch.Type;
+type Overrides = NonNullable<
+  AgentsSourceControlSettings["inheritance"]["projectSettingsOverrides"][ProjectId]
+>;
+
+/** The override keys each row of the page writes, for its reset. */
+export const PROJECT_OVERRIDE_KEYS = {
+  defaultAutoPull: ["defaultAutoPull"],
+  removeAgentCreditsOnMerge: ["removeAgentCreditsOnMerge"],
+  pullRequestMergeMethod: ["pullRequestMergeMethod"],
+  sourceControlWritingStyle: ["sourceControlWritingStyle"],
+  reviewGuideInstructions: ["reviewGuideInstructions"],
+} as const;
+export type ProjectOverrideRow = keyof typeof PROJECT_OVERRIDE_KEYS;
+
+const choice = (
+  selection: {
+    readonly instanceId: AgentsModelChoice["instanceId"];
+    readonly model: string;
+  } | null,
+): AgentsModelChoice | null =>
+  selection === null ? null : { instanceId: selection.instanceId, model: selection.model };
+
+const overridesOf = (
+  settings: AgentsSourceControlSettings,
+  members: ReadonlyArray<ProjectId>,
+): Overrides | undefined => {
+  const first = members[0];
+  return first === undefined ? undefined : settings.inheritance.projectSettingsOverrides[first];
+};
+
+/** Whether the picked project overrides a row's setting (apps/web shows its reset then). */
+export const hasProjectOverride = (
+  settings: AgentsSourceControlSettings,
+  members: ReadonlyArray<ProjectId>,
+  row: ProjectOverrideRow,
+): boolean => {
+  const overrides = overridesOf(settings, members);
+  return (
+    overrides !== undefined &&
+    PROJECT_OVERRIDE_KEYS[row].some((key) => Object.hasOwn(overrides, key))
+  );
+};
+
+/** The page's values as the picked project sees them; the environment's without a project. */
+export function scopedSourceControl(
+  settings: AgentsSourceControlSettings,
+  members: ReadonlyArray<ProjectId>,
+): AgentsSourceControlSettings {
+  const overrides = overridesOf(settings, members);
+  if (overrides === undefined) return settings;
+  const style = overrides.sourceControlWritingStyle;
+  return {
+    ...settings,
+    writingMode: style?.mode ?? settings.writingMode,
+    customInstructions: style?.customInstructions ?? settings.customInstructions,
+    followChangeRequestTemplates:
+      style?.followChangeRequestTemplates ?? settings.followChangeRequestTemplates,
+    reviewGuideInstructions: overrides.reviewGuideInstructions ?? settings.reviewGuideInstructions,
+    writerModel:
+      overrides.sourceControlWriterModelSelection === undefined
+        ? settings.writerModel
+        : choice(overrides.sourceControlWriterModelSelection),
+    reviewGuideModel:
+      overrides.reviewGuideModelSelection === undefined
+        ? settings.reviewGuideModel
+        : choice(overrides.reviewGuideModelSelection),
+    defaultAutoPull: overrides.defaultAutoPull ?? settings.defaultAutoPull,
+    removeAgentCreditsOnMerge:
+      overrides.removeAgentCreditsOnMerge ?? settings.removeAgentCreditsOnMerge,
+    pullRequestMergeMethod:
+      overrides.pullRequestMergeMethod === undefined
+        ? settings.pullRequestMergeMethod
+        : overrides.pullRequestMergeMethod,
+  };
+}
+
+/**
+ * A page patch as the picked project stores it: each member's override entry, or null when it
+ * touches an environment-wide setting. A writing style override replaces the whole style.
+ */
+export function projectSourceControlPatch(
+  settings: AgentsSourceControlSettings,
+  members: ReadonlyArray<ProjectId>,
+  patch: AgentsSourceControlPatch,
+): ServerPatch | null {
+  if (patch.reviewGuidesEnabled !== undefined || patch.sourceControlHosts !== undefined) {
+    return null;
+  }
+  const scoped = scopedSourceControl(settings, members);
+  const fields: Overrides = {
+    ...(patch.writingStyle === undefined
+      ? {}
+      : {
+          sourceControlWritingStyle: {
+            mode: patch.writingStyle.mode ?? scoped.writingMode,
+            customInstructions: patch.writingStyle.customInstructions ?? scoped.customInstructions,
+            followChangeRequestTemplates:
+              patch.writingStyle.followChangeRequestTemplates ??
+              scoped.followChangeRequestTemplates,
+          },
+        }),
+    ...(patch.reviewGuideInstructions === undefined
+      ? {}
+      : { reviewGuideInstructions: patch.reviewGuideInstructions }),
+    ...(patch.writerModel === undefined
+      ? {}
+      : { sourceControlWriterModelSelection: choice(patch.writerModel) }),
+    ...(patch.reviewGuideModel === undefined
+      ? {}
+      : { reviewGuideModelSelection: choice(patch.reviewGuideModel) }),
+    ...(patch.defaultAutoPull === undefined ? {} : { defaultAutoPull: patch.defaultAutoPull }),
+    ...(patch.removeAgentCreditsOnMerge === undefined
+      ? {}
+      : { removeAgentCreditsOnMerge: patch.removeAgentCreditsOnMerge }),
+    ...(patch.pullRequestMergeMethod === undefined
+      ? {}
+      : { pullRequestMergeMethod: patch.pullRequestMergeMethod }),
+  };
+  return {
+    projectSettingsOverrides: Object.fromEntries(
+      members.map((projectId) => [
+        projectId,
+        { ...settings.inheritance.projectSettingsOverrides[projectId], ...fields },
+      ]),
+    ),
+  };
+}
+
+/** Drops a row's overrides from every member, so the project inherits again. */
+export function clearProjectOverridesPatch(
+  settings: AgentsSourceControlSettings,
+  members: ReadonlyArray<ProjectId>,
+  row: ProjectOverrideRow,
+): ServerPatch {
+  const drop = Struct.omit<Overrides, (typeof PROJECT_OVERRIDE_KEYS)[typeof row]>(
+    PROJECT_OVERRIDE_KEYS[row],
+  );
+  return {
+    projectSettingsOverrides: Object.fromEntries(
+      members.map((projectId) => [
+        projectId,
+        drop(settings.inheritance.projectSettingsOverrides[projectId] ?? {}),
+      ]),
+    ),
+  };
+}

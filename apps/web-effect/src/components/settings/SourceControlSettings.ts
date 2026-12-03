@@ -6,10 +6,12 @@ import {
   issueTrackerBindInput,
   issueTrackerBindingFor,
   issueTrackerBindings,
+  issueTrackerConnectFailure,
   issueTrackerScopeOptions,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import {
+  ClientServerSettingsPatch,
   IssueTrackerBindProjectInput,
   IssueTrackerConnectInput,
   ProjectId,
@@ -18,7 +20,9 @@ import {
   type IssueTrackerConnectionList,
 } from "@t3tools/contracts";
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
@@ -30,19 +34,21 @@ import type { ProjectItem } from "../../model.ts";
 import {
   Badge,
   Button,
-  Checkbox,
   Collapsible,
+  Empty,
   Input,
   LinkButton,
   inlineButtonClass,
   LucideIcon,
+  Menu,
   Settings,
   Skeleton,
+  Spinner,
   Switch,
   Textarea,
   Tooltip,
 } from "../../ui/index.ts";
-import { Check, Copy, ExternalLink, Eye, EyeOff } from "lucide";
+import { Check, Copy, ExternalLink, Eye, EyeOff, GitPullRequestArrow } from "lucide";
 
 import appIconUrl from "../../../../../assets/prod/t3-black-web-apple-touch-180.png";
 import { Icons } from "../Icons.ts";
@@ -81,6 +87,15 @@ import {
   type AgentsSourceControlSettings,
 } from "../../domain/settings/AgentsSourceControlModel.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { EnvironmentRow, projectScopeMembers } from "./DataProjectScope.ts";
+import {
+  clearProjectOverridesPatch,
+  hasProjectOverride,
+  type ProjectOverrideRow,
+  projectSourceControlPatch,
+  scopedSourceControl,
+} from "./SourceControlProjectScope.ts";
+import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 
@@ -115,6 +130,31 @@ class SaveSourceControlSettings extends Command.Service<SaveSourceControlSetting
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       return ({ patch }) => api.saveSourceControlSettings(patch).pipe(Effect.asVoid);
+    }),
+  );
+}
+
+/** A project-scoped write: the picked project's overrides, as apps/web stores them. */
+class SaveProjectSourceControl extends Command.Service<SaveProjectSourceControl>()(
+  "settings/SourceControlSettings/SaveProjectSourceControl",
+  {
+    args: { patch: ClientServerSettingsPatch },
+    /** The failure's text, or null once saved. */
+    success: Schema.NullOr(Schema.String),
+    mode: "queue",
+    invalidates: () => [AgentsSourceControlSettingsTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ patch }) =>
+        core.updateServerSettings(patch).pipe(
+          Effect.match({
+            onSuccess: () => null,
+            onFailure: (error) => SettingsCoreApi.coreErrorText(error),
+          }),
+        );
     }),
   );
 }
@@ -194,6 +234,13 @@ class ConnectIssueTracker extends Command.Service<ConnectIssueTracker>()(
   );
 }
 
+class RefetchIssueTrackers extends Command.Service<RefetchIssueTrackers>()(
+  "settings/SourceControlSettings/RefetchIssueTrackers",
+  { args: {}, success: Component.Noop, invalidates: () => [AgentsIssueTrackersTag] },
+) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+}
+
 class BindIssueTrackerProject extends Command.Service<BindIssueTrackerProject>()(
   "settings/SourceControlSettings/BindIssueTrackerProject",
   {
@@ -238,6 +285,7 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   ChangedToken: { kind: Schema.String, token: Schema.String },
   PressedSaveToken: { kind: Schema.String },
   PressedRemoveToken: { kind: Schema.String },
+  CompletedSaveToken: { kind: Schema.String, error: Schema.NullOr(Schema.String) },
   ToggledHostEnabled: { kind: Schema.String, host: Schema.String, enabled: Schema.Boolean },
   PickedHostAccount: { kind: Schema.String, host: Schema.String, account: Schema.String },
   ToggledRevealAccounts: { kind: Schema.String },
@@ -254,7 +302,8 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   PressedSignOut: { kind: Schema.String, host: Schema.String },
   PressedCopySignInCode: { code: Schema.String },
   ChangedTrackerCredential: { key: Schema.String, value: Schema.String },
-  PressedConnectTracker: { key: Schema.String },
+  ChangedTrackerField: { key: Schema.String, field: Schema.String, value: Schema.String },
+  CommittedTrackerCredential: { key: Schema.String, token: Schema.String },
   PressedDisconnectTracker: { key: Schema.String },
   PressedAddTrackerAccount: { key: Schema.String },
   ToggledTrackerScope: {
@@ -264,6 +313,10 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
     checked: Schema.Boolean,
   },
   CompletedTrackerAction: { error: Schema.NullOr(Schema.String) },
+  CompletedConnectTracker: { key: Schema.String, error: Schema.NullOr(Schema.String) },
+  OpenedTrackerScopes: { menu: Schema.String },
+  ClosedTrackerScopes: {},
+  PressedRetryTrackers: {},
   ChangedWritingMode: { mode: Schema.String },
   ChangedCustomInstructions: { value: Schema.String },
   ToggledReviewGuides: { enabled: Schema.Boolean },
@@ -279,6 +332,15 @@ const SourceControlSettingsMessage = UiSchema.TaggedEnum({
   ToggledRemoveAgentCredits: { enabled: Schema.Boolean },
   PickedMergeMethod: { value: Schema.String },
   CompletedSaveSettings: { error: Schema.NullOr(Schema.String) },
+  PressedClearProjectOverride: {
+    row: Schema.Literals([
+      "defaultAutoPull",
+      "removeAgentCreditsOnMerge",
+      "pullRequestMergeMethod",
+      "sourceControlWritingStyle",
+      "reviewGuideInstructions",
+    ]),
+  },
   DismissedError: {},
 });
 type Msg = typeof SourceControlSettingsMessage.Type;
@@ -287,15 +349,51 @@ type H = Html.H<Msg>;
 const SourceControlSettingsModel = Schema.Struct({
   expanded: Schema.Array(Schema.String),
   tokenDrafts: Schema.Record(Schema.String, TokenDraft),
+  /** Hosting kinds whose token write is in flight. */
+  tokenSaving: Schema.Array(Schema.String),
   signIns: Schema.Record(Schema.String, SignIn),
   revealed: Schema.Array(Schema.String),
   /** Credential drafts per tracker account key; `add:<tracker>` drafts a new account. */
   trackerDrafts: Schema.Record(Schema.String, Schema.String),
+  /** Drafts of a tracker's extra credential fields (a Jira site and email), per account key. */
+  trackerFields: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
+  /** Account keys with a connect or binding write in flight. */
+  trackerBusy: Schema.Array(Schema.String),
+  /** The form a connect failed in (an account key or `add:<tracker>`), and why. */
+  trackerFailure: Schema.NullOr(Schema.Struct({ key: Schema.String, text: Schema.String })),
+  trackerMenu: Schema.NullOr(Schema.String),
   addingTrackerAccount: Schema.NullOr(Schema.String),
   advancedOpen: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
 type SourceControlSettingsModel = typeof SourceControlSettingsModel.Type;
+
+const saveProjectPatch = (patch: typeof ClientServerSettingsPatch.Type) =>
+  SaveProjectSourceControl.make({ patch }).pipe(
+    Command.map((error) => SourceControlSettingsMessage.CompletedSaveSettings({ error })),
+  );
+
+const saveToken = (kind: string, patch: AgentsSourceControlPatch) =>
+  SaveSourceControlSettings.make({ patch }).pipe(
+    agentsResult((error) => SourceControlSettingsMessage.CompletedSaveToken({ kind, error })),
+  );
+
+/** apps/web's tracker connect: the failure shows under its own form, in the tracker's words. */
+const connectTracker = (key: string, input: IssueTrackerConnectInput) =>
+  ConnectIssueTracker.make({ input }).pipe(
+    Command.match({
+      onSuccess: () => SourceControlSettingsMessage.CompletedConnectTracker({ key, error: null }),
+      onFailure: (error) =>
+        SourceControlSettingsMessage.CompletedConnectTracker({
+          key,
+          // "" asks the page for apps/web's generic "The request failed." in the reader's language.
+          error:
+            (error._tag === "AgentsSourceControlRequestError"
+              ? issueTrackerConnectFailure(error.cause)
+              : null) ?? "",
+        }),
+    }),
+  );
 
 const saveSettings = (patch: AgentsSourceControlPatch) =>
   SaveSourceControlSettings.make({ patch }).pipe(
@@ -336,6 +434,13 @@ const statusDot = (item: AgentsSourceControlItem) => {
   return item.status === "available" ? "bg-success" : "bg-warning";
 };
 
+/** apps/web's RefreshIcon: spins while a scan runs. */
+const RefreshGlyph = (h: H, refreshing: boolean, size: number) =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class("inline-flex", refreshing && "motion-safe:animate-spin")
+    .children(Icons.refreshCw(h, size));
+
 /** Resolved copy with inline code where apps/web wraps a `<Var>` in `<code>`. */
 const InlineCode = (h: H, text: string) =>
   h.code.class("rounded bg-muted px-1 py-px text-2xs").children(text);
@@ -359,11 +464,23 @@ const SENTINEL_1 = String.fromCharCode(1);
 const SENTINEL_2 = String.fromCharCode(2);
 
 /** apps/web's RedactedSensitiveText: the account blurred until clicked. */
-const RedactedAccount = (h: H, m: M, kind: string, account: string, revealed: boolean) =>
+const RedactedAccount = (
+  h: H,
+  m: M,
+  kind: string,
+  account: string,
+  revealed: boolean,
+  // apps/web's signed-in app account names its toggle differently from a provider row's.
+  labels: { readonly aria: string; readonly reveal: string; readonly hide: string } = {
+    aria: m(msg("Toggle source control account visibility")),
+    reveal: m(msg("Click to reveal account")),
+    hide: m(msg("Click to hide account")),
+  },
+) =>
   h.button
     .attr("type", "button")
-    .attr("aria-label", m(msg("Toggle source control account visibility")))
-    .attr("title", revealed ? m(msg("Click to hide account")) : m(msg("Click to reveal account")))
+    .attr("aria-label", labels.aria)
+    .attr("title", revealed ? labels.hide : labels.reveal)
     .class(
       "min-w-0 cursor-pointer rounded-sm font-mono text-2xs leading-normal transition hover:text-foreground",
       revealed ? "text-muted-foreground" : "select-none text-muted-foreground blur-xs",
@@ -580,15 +697,21 @@ const ItemRow = (
                             .children(Icons.chevronDown(h, 14)),
                         ),
                   offered !== null
-                    ? Switch(h, {
-                        checked: isOffered(offered, item.kind),
-                        label: m(
-                          msg`Offer ${{ label: item.label }} when adding or publishing a project`,
-                        ),
-                        onToggle: SourceControlSettingsMessage.ToggledOffered({
-                          kind: item.kind,
-                          offered: !isOffered(offered, item.kind),
-                        }),
+                    ? Tooltip.Trigger(h, {
+                        key: `offer:${item.kind}`,
+                        label: m(msg("Offer when adding or publishing a project")),
+                        render: (trigger) =>
+                          Switch(h, {
+                            checked: isOffered(offered, item.kind),
+                            label: m(
+                              msg`Offer ${{ label: item.label }} when adding or publishing a project`,
+                            ),
+                            onToggle: SourceControlSettingsMessage.ToggledOffered({
+                              kind: item.kind,
+                              offered: !isOffered(offered, item.kind),
+                            }),
+                            element: trigger(h.button),
+                          }),
                       })
                     : comingSoon
                       ? null
@@ -625,12 +748,14 @@ const AppSignInCard = (
     ? tokenOverrides
       ? m(msg("Signed in, but the token saved below is used while it can be read."))
       : item.account
-        ? h.span
-            .class("flex min-w-0 items-center gap-1")
-            .children(
-              m(msg("Signed in as")),
-              RedactedAccount(h, m, `app:${item.kind}`, item.account, revealedApp),
-            )
+        ? h.span.class("flex min-w-0 items-center gap-1").children(
+            m(msg("Signed in as")),
+            RedactedAccount(h, m, `app:${item.kind}`, item.account, revealedApp, {
+              aria: m(msg("Signed-in GitHub account")),
+              reveal: m(msg("Show account")),
+              hide: m(msg("Hide account")),
+            }),
+          )
         : m(msg("Signed in"))
     : waiting
       ? m(msg("Approve the app on GitHub to finish signing in."))
@@ -651,7 +776,10 @@ const AppSignInCard = (
           size: "xs",
           disabled: signIn?.status === "starting",
           onPress: SourceControlSettingsMessage.PressedAppSignIn({ kind: item.kind, host }),
-        }).children(failed ? m(msg("Try again")) : m(msg("Sign in with GitHub")));
+        }).children(
+          signIn?.status === "starting" ? Spinner(h) : null,
+          failed ? m(msg("Try again")) : m(msg("Sign in with GitHub")),
+        );
   return h.div
     .attr("aria-label", appSignIn.appName)
     .class(
@@ -685,7 +813,7 @@ const AppSignInCard = (
       waiting
         ? h.div
             .class(
-              "grid gap-3 border-t border-border bg-muted/40 px-3 py-4 sm:grid-cols-[auto_1fr] sm:items-center sm:gap-6",
+              "grid gap-4 border-t border-border bg-muted/40 px-3 py-4 sm:grid-cols-[auto_1fr] sm:items-center sm:gap-6",
             )
             .children(
               h.div.class("flex items-center gap-2").children(
@@ -797,81 +925,96 @@ const TokenForm = (
     .filter(([, value]) => hasToken(value))
     .map(([entry]) => entry);
   const linkHost = host || definition.publicHost || "";
-  return h.div
-    .attr("aria-label", m(msg`${{ host: definition.label }} token`))
-    .class("grid gap-3")
-    .children(
-      h.p.class("max-w-2xl text-xs leading-relaxed text-muted-foreground").children(
-        ...withNodes(
-          m(
-            msg`A token saved here is used before ${{ envVar: SENTINEL_1 }} and the ${{ cliName: SENTINEL_2 }} login, so ${{ host: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: credentials.tokenAccess }}.`,
-          ),
-          [InlineCode(h, credentials.tokenEnvVar), InlineCode(h, credentials.cliName)],
+  // Locked while saving: a successful save clears the draft, which would drop edits made mid-request.
+  const saving = model.tokenSaving.includes(item.kind);
+  // Translates the GitHub definition's English `tokenAccess`.
+  const tokenAccess =
+    definition.kind === "github"
+      ? m(msg("read and write access to pull requests and contents"))
+      : credentials.tokenAccess;
+  // apps/web submits its token form on Enter.
+  const submitOnEnter = (press: { readonly key: string }) =>
+    press.key === "Enter"
+      ? SourceControlSettingsMessage.PressedSaveToken({ kind: item.kind })
+      : undefined;
+  return h.div.class("grid gap-3").children(
+    h.p.class("max-w-2xl text-xs leading-relaxed text-muted-foreground").children(
+      ...withNodes(
+        m(
+          msg`A token saved here is used before ${{ envVar: SENTINEL_1 }} and the ${{ cliName: SENTINEL_2 }} login, so ${{ host: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
         ),
-        " ",
-        linkHost
-          ? h.a
-              .attr("href", credentials.newTokenUrl(linkHost))
-              .attr("target", "_blank")
-              .attr("rel", "noreferrer noopener")
-              .class(inlineButtonClass())
-              .children(m(msg("Create a token")), LucideIcon(h, ExternalLink, { size: 12 }))
+        [InlineCode(h, credentials.tokenEnvVar), InlineCode(h, credentials.cliName)],
+      ),
+      " ",
+      linkHost
+        ? h.a
+            .attr("href", credentials.newTokenUrl(linkHost))
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer noopener")
+            .class(inlineButtonClass())
+            .children(m(msg("Create a token")), LucideIcon(h, ExternalLink, { size: 12 }))
+        : null,
+    ),
+    h.div.class("grid gap-3 sm:grid-cols-[12rem_1fr]").children(
+      h.label.class("grid gap-1.5 text-xs font-medium text-foreground").children(
+        m(msg("Host")),
+        Input(h, {
+          size: "sm",
+          value: draft.host,
+          disabled: saving,
+          onUpdate: (value) =>
+            SourceControlSettingsMessage.ChangedTokenHost({ kind: item.kind, host: value }),
+        })
+          .attr("placeholder", definition.publicHost ?? "")
+          .attr("autocomplete", "off")
+          .on("keydown", submitOnEnter),
+      ),
+      h.label.class("grid gap-1.5 text-xs font-medium text-foreground").children(
+        m(msg("Token")),
+        Input(h, {
+          size: "sm",
+          value: draft.token,
+          disabled: saving,
+          onUpdate: (value) =>
+            SourceControlSettingsMessage.ChangedToken({ kind: item.kind, token: value }),
+        })
+          .attr("type", "password")
+          .attr("autocomplete", "off")
+          .attr("aria-label", m(msg`${{ host: definition.label }} token`))
+          .on("keydown", submitOnEnter)
+          .attr(
+            "placeholder",
+            saved ? m(msg("Stored secret, enter a new value to replace")) : m(msg("Not set")),
+          ),
+      ),
+    ),
+    h.div.class("flex items-center justify-between gap-3").children(
+      h.p
+        .class("text-xs text-muted-foreground")
+        .children(
+          savedHosts.length === 0
+            ? m(
+                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
+              )
+            : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`),
+        ),
+      h.div.class("flex shrink-0 gap-2").children(
+        saved
+          ? Button(h, {
+              variant: "outline",
+              size: "xs",
+              disabled: saving,
+              onPress: SourceControlSettingsMessage.PressedRemoveToken({ kind: item.kind }),
+            }).children(m(msg("Remove")))
           : null,
+        Button(h, {
+          size: "xs",
+          disabled: saving || host.length === 0 || draft.token.trim().length === 0,
+          onPress: SourceControlSettingsMessage.PressedSaveToken({ kind: item.kind }),
+        }).children(m(msg({ context: "verb" })`Save`)),
       ),
-      h.div.class("grid gap-3 sm:grid-cols-[12rem_1fr]").children(
-        h.label.class("grid gap-1.5 text-xs font-medium text-foreground").children(
-          m(msg("Host")),
-          Input(h, {
-            size: "sm",
-            value: draft.host,
-            onUpdate: (value) =>
-              SourceControlSettingsMessage.ChangedTokenHost({ kind: item.kind, host: value }),
-          })
-            .attr("placeholder", definition.publicHost ?? "")
-            .attr("autocomplete", "off"),
-        ),
-        h.label.class("grid gap-1.5 text-xs font-medium text-foreground").children(
-          m(msg("Token")),
-          Input(h, {
-            size: "sm",
-            value: draft.token,
-            onUpdate: (value) =>
-              SourceControlSettingsMessage.ChangedToken({ kind: item.kind, token: value }),
-          })
-            .attr("type", "password")
-            .attr("autocomplete", "off")
-            .attr(
-              "placeholder",
-              saved ? m(msg("Stored secret, enter a new value to replace")) : m(msg("Not set")),
-            ),
-        ),
-      ),
-      h.div.class("flex items-center justify-between gap-3").children(
-        h.p
-          .class("text-xs text-muted-foreground")
-          .children(
-            savedHosts.length === 0
-              ? m(
-                  msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
-                )
-              : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`),
-          ),
-        h.div.class("flex shrink-0 gap-2").children(
-          saved
-            ? Button(h, {
-                variant: "outline",
-                size: "xs",
-                onPress: SourceControlSettingsMessage.PressedRemoveToken({ kind: item.kind }),
-              }).children(m(msg("Remove")))
-            : null,
-          Button(h, {
-            size: "xs",
-            disabled: host.length === 0 || draft.token.trim().length === 0,
-            onPress: SourceControlSettingsMessage.PressedSaveToken({ kind: item.kind }),
-          }).children(m(msg({ context: "verb" })`Save`)),
-        ),
-      ),
-    );
+    ),
+  );
 };
 
 /** apps/web's RedactedLogin: blurred until the accounts are revealed. */
@@ -1146,6 +1289,71 @@ const HostDetails = (
     );
 };
 
+/** What a tracker needs beside its secret, such as a Jira site and email. */
+const CredentialFieldRows = (
+  h: H,
+  tracker: IssueTrackerConnection,
+  key: string,
+  values: Readonly<Record<string, string>>,
+  disabled: boolean,
+) =>
+  (tracker.credential.fields ?? []).map((field) =>
+    h.div.key(`field:${field.key}`).children(
+      Settings.Row(h, {
+        title: field.label,
+        control: Input(h, {
+          size: "sm",
+          value: values[field.key] ?? "",
+          disabled,
+          onUpdate: (value) =>
+            SourceControlSettingsMessage.ChangedTrackerField({ key, field: field.key, value }),
+        })
+          .attr("aria-label", field.label)
+          .attr("autocomplete", "off")
+          .attr("spellcheck", "false")
+          .attr("placeholder", field.placeholder ?? undefined)
+          .class("w-full min-w-0 @min-[32rem]/settings-row:w-56"),
+      }),
+    ),
+  );
+
+/** apps/web's SecretInput: commits on Enter or blur, then clears; a blank commit keeps the secret. */
+const TrackerSecretInput = (
+  h: H,
+  m: M,
+  options: {
+    readonly key: string;
+    readonly label: string;
+    readonly draft: string;
+    readonly configured: boolean;
+    readonly disabled: boolean;
+  },
+) =>
+  Input(h, {
+    size: "sm",
+    value: options.draft,
+    disabled: options.disabled,
+    onUpdate: (value) =>
+      SourceControlSettingsMessage.ChangedTrackerCredential({ key: options.key, value }),
+  })
+    .attr("type", "password")
+    .attr("autocomplete", "off")
+    .attr("spellcheck", "false")
+    .attr("aria-label", options.label)
+    .attr(
+      "placeholder",
+      options.configured
+        ? m(msg("Stored secret, enter a new value to replace"))
+        : m(msg("Not set")),
+    )
+    .on("change", ({ value }) =>
+      SourceControlSettingsMessage.CommittedTrackerCredential({ key: options.key, token: value }),
+    )
+    .class("min-w-0 flex-1");
+
+const failureText = (h: H, text: string | null) =>
+  text === null ? null : h.span.class("block text-destructive").children(text);
+
 const TrackerRow = (
   h: H,
   m: M,
@@ -1165,6 +1373,9 @@ const TrackerRow = (
   const draft = model.trackerDrafts[key] ?? "";
   const addKey = `add:${tracker.tracker}`;
   const addDraft = model.trackerDrafts[addKey] ?? "";
+  // Locked while saving, so an edit made mid-request is not overwritten by the saved value.
+  const busy = model.trackerBusy.includes(key) || model.trackerBusy.includes(addKey);
+  const failure = model.trackerFailure;
   return Collapsible.Root(h, {
     key,
     props: { open: expanded },
@@ -1200,7 +1411,7 @@ const TrackerRow = (
                         .children(tracker.workspace)
                     : null,
                   tracker.connected && tracker.account === null
-                    ? Badge(h, { variant: "error", size: "sm" }).children(
+                    ? Badge(h, { variant: "destructive", size: "sm" }).children(
                         m(msg("Credential rejected")),
                       )
                     : null,
@@ -1228,50 +1439,49 @@ const TrackerRow = (
               .class("px-3 pb-4 pt-1 sm:px-4"),
           )
           ?.children(
+            CredentialFieldRows(
+              h,
+              tracker,
+              key,
+              { ...tracker.fields, ...model.trackerFields[key] },
+              busy,
+            ),
             Settings.Row(h, {
               title: tracker.credential.label,
               description: [
                 m(msg("Stored on the server.")),
                 " ",
                 tracker.credential.helpUrl
-                  ? LinkButton(h, {
-                      href: tracker.credential.helpUrl,
-                      variant: "link",
-                      size: "micro",
-                    }).children(m(msg("Create one")), Icons.externalLink(h, 11))
+                  ? h.a
+                      .attr("href", tracker.credential.helpUrl)
+                      .attr("target", "_blank")
+                      .attr("rel", "noreferrer noopener")
+                      .class(inlineButtonClass())
+                      .children(m(msg("Create one")), LucideIcon(h, ExternalLink, { size: 12 }))
                   : null,
+                failureText(h, failure?.key === key ? failure.text : null),
               ],
-              control: [
-                Input(h, {
-                  size: "sm",
-                  value: draft,
-                  onUpdate: (value) =>
-                    SourceControlSettingsMessage.ChangedTrackerCredential({ key, value }),
-                })
-                  .attr("type", "password")
-                  .attr("aria-label", tracker.credential.label)
-                  .attr(
-                    "placeholder",
-                    tracker.connected
-                      ? m(msg("Stored secret, enter a new value to replace"))
-                      : m(msg("Not set")),
-                  )
-                  .class("sm:w-48"),
-                Button(h, {
-                  size: "xs",
-                  disabled: draft.trim().length === 0,
-                  onPress: SourceControlSettingsMessage.PressedConnectTracker({ key }),
-                }).children(m(msg({ context: "verb" })`Save`)),
-                tracker.connected
-                  ? Button(h, {
-                      variant: "ghost-destructive",
-                      size: "icon-sm",
-                      onPress: SourceControlSettingsMessage.PressedDisconnectTracker({ key }),
-                    })
-                      .attr("aria-label", m(msg`Disconnect ${{ tracker: tracker.displayName }}`))
-                      .children(Icons.x(h, 13))
-                  : null,
-              ],
+              control: h.div
+                .class("flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56")
+                .children(
+                  TrackerSecretInput(h, m, {
+                    key,
+                    label: tracker.credential.label,
+                    draft,
+                    configured: tracker.connected,
+                    disabled: busy,
+                  }),
+                  tracker.connected
+                    ? Button(h, {
+                        variant: "ghost-destructive",
+                        size: "icon-sm",
+                        disabled: busy,
+                        onPress: SourceControlSettingsMessage.PressedDisconnectTracker({ key }),
+                      })
+                        .attr("aria-label", m(msg`Disconnect ${{ tracker: tracker.displayName }}`))
+                        .children(Icons.x(h, 14))
+                    : null,
+                ),
             }),
             usable && options.projects.length > 0 && hasIssueTrackerTeams(tracker, bindings)
               ? [
@@ -1281,76 +1491,52 @@ const TrackerRow = (
                       msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
                     ),
                   }),
-                  ...options.projects.map((project) => {
-                    const bound = boundIssueTrackerScopes(tracker, bindings[project.id]);
-                    return h.div.key(project.id).children(
+                  ...options.projects.map((project) =>
+                    h.div.key(project.id).children(
                       Settings.Row(h, {
                         title: project.title,
-                        description: bound.length === 0 ? m(msg("Not bound")) : bound.join(", "),
-                        control: h.div
-                          .attr("role", "group")
-                          .attr(
-                            "aria-label",
-                            m(
-                              msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
-                            ),
-                          )
-                          .class("flex flex-wrap justify-end gap-3")
-                          .children(
-                            issueTrackerScopeOptions(tracker, bound).map((scope) =>
-                              h.label
-                                .key(scope.key)
-                                .class("flex items-center gap-1.5 text-xs text-foreground")
-                                .children(
-                                  Checkbox(h, {
-                                    key: `${project.id}:${scope.key}`,
-                                    checked: bound.includes(scope.key),
-                                    label: `${scope.name} (${scope.key})`,
-                                    disabled: !scope.addable,
-                                    onCheckedChange: (checked) =>
-                                      SourceControlSettingsMessage.ToggledTrackerScope({
-                                        key,
-                                        projectId: project.id,
-                                        scope: scope.key,
-                                        checked,
-                                      }),
-                                  }),
-                                  `${scope.name} (${scope.key})`,
-                                ),
-                            ),
-                          ),
+                        control: ScopePicker(h, m, {
+                          tracker,
+                          trackerKey: key,
+                          project,
+                          bound: boundIssueTrackerScopes(tracker, bindings[project.id]),
+                          open: model.trackerMenu === `${key}\u0000${project.id}`,
+                          disabled: model.trackerBusy.length > 0,
+                        }),
                       }),
-                    );
-                  }),
+                    ),
+                  ),
                 ]
               : null,
             options.canAddAccount
               ? model.addingTrackerAccount === tracker.tracker
-                ? Settings.Row(h, {
-                    title: tracker.credential.label,
-                    description: m(msg`For the new ${{ tracker: tracker.displayName }} account.`),
-                    control: [
-                      Input(h, {
-                        size: "sm",
-                        value: addDraft,
-                        onUpdate: (value) =>
-                          SourceControlSettingsMessage.ChangedTrackerCredential({
+                ? [
+                    ...CredentialFieldRows(
+                      h,
+                      tracker,
+                      addKey,
+                      model.trackerFields[addKey] ?? {},
+                      busy,
+                    ),
+                    Settings.Row(h, {
+                      title: tracker.credential.label,
+                      description: [
+                        m(msg`For the new ${{ tracker: tracker.displayName }} account.`),
+                        failureText(h, failure?.key === addKey ? failure.text : null),
+                      ],
+                      control: h.div
+                        .class("flex w-full min-w-0 @min-[32rem]/settings-row:w-56")
+                        .children(
+                          TrackerSecretInput(h, m, {
                             key: addKey,
-                            value,
+                            label: tracker.credential.label,
+                            draft: addDraft,
+                            configured: false,
+                            disabled: busy,
                           }),
-                      })
-                        .attr("type", "password")
-                        .attr("aria-label", tracker.credential.label)
-                        .class("sm:w-48"),
-                      Button(h, {
-                        size: "xs",
-                        disabled: addDraft.trim().length === 0,
-                        onPress: SourceControlSettingsMessage.PressedConnectTracker({
-                          key: addKey,
-                        }),
-                      }).children(m(msg("Add"))),
-                    ],
-                  })
+                        ),
+                    }),
+                  ]
                 : Settings.Row(h, {
                     title: m(msg("Another account")),
                     description: m(
@@ -1362,10 +1548,90 @@ const TrackerRow = (
                       onPress: SourceControlSettingsMessage.PressedAddTrackerAccount({
                         key: tracker.tracker,
                       }),
-                    }).children(Icons.plus(h, 12), m(msg("Add account"))),
+                    }).children(Icons.plus(h, 14), m(msg("Add account"))),
                   })
               : null,
           ) ?? null,
+      ),
+  });
+};
+
+/** apps/web's multiple Select per project: which of the tracker's scopes the project reads. */
+const ScopePicker = (
+  h: H,
+  m: M,
+  options: {
+    readonly tracker: IssueTrackerConnection;
+    readonly trackerKey: string;
+    readonly project: ProjectItem;
+    readonly bound: ReadonlyArray<string>;
+    readonly open: boolean;
+    readonly disabled: boolean;
+  },
+) => {
+  const { tracker, project, bound } = options;
+  const menu = `${options.trackerKey}\u0000${project.id}`;
+  const scopes = issueTrackerScopeOptions(tracker, bound);
+  const label = m(
+    msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
+  );
+  return Menu.Root(h, {
+    key: `scopes:${menu}`,
+    props: {
+      open: options.open,
+      items: scopes.map((scope) => ({
+        value: scope.key,
+        label: `${scope.name} (${scope.key})`,
+        checked: bound.includes(scope.key),
+        disabled: !scope.addable,
+      })),
+      side: "bottom",
+      align: "end",
+    },
+    onEmit: Menu.events(h, {
+      onOpen: () => SourceControlSettingsMessage.OpenedTrackerScopes({ menu }),
+      onClose: () => SourceControlSettingsMessage.ClosedTrackerScopes(),
+      onPick: (scope, checked) =>
+        SourceControlSettingsMessage.ToggledTrackerScope({
+          key: options.trackerKey,
+          projectId: project.id,
+          scope,
+          checked: checked ?? !bound.includes(scope),
+        }),
+    }),
+    view: (parts) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "outline",
+          size: "sm",
+          align: "between",
+          disabled: options.disabled,
+          element: parts.trigger({ element: h.button }),
+        })
+          .attr("aria-label", label)
+          .class("w-full @min-[32rem]/settings-row:w-56")
+          .children(
+            h.span
+              .class("truncate")
+              .children(
+                bound.length === 0
+                  ? m(msg("Not bound"))
+                  : bound
+                      .map(
+                        (scopeKey) =>
+                          tracker.scopes.find((scope) => scope.key === scopeKey)?.name ?? scopeKey,
+                      )
+                      .join(", "),
+              ),
+            Icons.chevronDown(h, 14),
+          ),
+        Menu.Popup(h, parts).children(
+          scopes.map((scope) =>
+            Menu.CheckboxItem(h, parts, { value: scope.key, closeOnClick: false })
+              .key(scope.key)
+              .children(h.span.class("col-start-2").children(`${scope.name} (${scope.key})`)),
+          ),
+        ),
       ),
   });
 };
@@ -1421,12 +1687,25 @@ type Layers = (
   row?: string,
 ) => ReturnType<typeof InheritanceBadge<Msg, "defaultAutoPull">>;
 
+/**
+ * A row's reset: in project scope apps/web shows it while the project overrides the setting and
+ * clears that override; otherwise it resets the environment value.
+ */
+type ResetFor = (
+  row: ProjectOverrideRow,
+  environmentChanged: boolean,
+  label: string,
+  onEnvironmentReset: Msg,
+) => ReturnType<typeof Settings.ResetButton<Msg>> | null;
+
 const WritingSection = (
   h: H,
   m: M,
   settings: AgentsSourceControlSettings,
   model: SourceControlSettingsModel,
   layers: Layers,
+  resetFor: ResetFor,
+  projectScoped: boolean,
 ) => {
   const mode =
     WRITING_MODES.find((entry) => entry.value === settings.writingMode) ?? WRITING_MODES[0]!;
@@ -1441,12 +1720,12 @@ const WritingSection = (
         title: m(msg("Commit and pull request writing")),
         badge: layers("sourceControlWritingStyle"),
         description: m(mode.description),
-        reset: styleDirty
-          ? Settings.ResetButton(h, {
-              label: m(msg("Reset commit and pull request writing to default")),
-              onPress: SourceControlSettingsMessage.ChangedWritingMode({ mode: "reset" }),
-            })
-          : null,
+        reset: resetFor(
+          "sourceControlWritingStyle",
+          styleDirty,
+          m(msg("Reset commit and pull request writing to default")),
+          SourceControlSettingsMessage.ChangedWritingMode({ mode: "reset" }),
+        ),
         control: SettingsSelect(h, {
           key: "writing-mode",
           width: "w-full sm:w-56",
@@ -1479,7 +1758,7 @@ const WritingSection = (
             }
           : {}),
       }),
-      Settings.Row(h, {
+      EnvironmentRow(h, m, projectScoped, {
         id: "review-guides",
         title: m(msg("Review guides (beta)")),
         badge: layers("reviewGuidesEnabled"),
@@ -1516,20 +1795,25 @@ const WritingSection = (
                 "Your preferences for review guides: what to show first, dwell on, or skip. The guide's format and coverage stay the same.",
               ),
             ),
-            reset:
-              settings.reviewGuideInstructions !== ""
-                ? Settings.ResetButton(h, {
-                    label: m(msg("Reset review guide instructions to default")),
-                    onPress: SourceControlSettingsMessage.ChangedReviewGuideInstructions({
-                      value: "",
-                    }),
-                  })
-                : null,
+            reset: resetFor(
+              "reviewGuideInstructions",
+              settings.reviewGuideInstructions !== "",
+              m(msg("Reset review guide instructions to default")),
+              SourceControlSettingsMessage.ChangedReviewGuideInstructions({ value: "" }),
+            ),
             children: [
               h.div.class("mt-3 max-w-2xl pb-3.5").children(
                 Textarea(h, { size: "sm" })
-                  .attr("rows", "3")
+                  .attr("rows", "4")
                   .attr("aria-label", m(msg("Review guide instructions")))
+                  .attr(
+                    "placeholder",
+                    m(
+                      msg(
+                        "Show service interfaces before implementations. Skip test files unless they change behavior. Keep summaries to two sentences.",
+                      ),
+                    ),
+                  )
                   .value(settings.reviewGuideInstructions)
                   .on("change", ({ value }) =>
                     SourceControlSettingsMessage.ChangedReviewGuideInstructions({ value }),
@@ -1544,15 +1828,16 @@ const WritingSection = (
         label: m(msg("Advanced")),
         children: [
           Settings.Row(h, {
+            id: "follow-change-request-templates",
             title: m(msg("Follow pull request templates")),
             badge: layers("sourceControlWritingStyle", "-templates"),
             description: m(msg("Use the repository's pull request template when it has one.")),
-            reset: !settings.followChangeRequestTemplates
-              ? Settings.ResetButton(h, {
-                  label: m(msg("Reset pull request templates to default")),
-                  onPress: SourceControlSettingsMessage.ToggledFollowTemplates({ enabled: true }),
-                })
-              : null,
+            reset: resetFor(
+              "sourceControlWritingStyle",
+              !settings.followChangeRequestTemplates,
+              m(msg("Reset pull request templates to default")),
+              SourceControlSettingsMessage.ToggledFollowTemplates({ enabled: true }),
+            ),
             control: Switch(h, {
               checked: settings.followChangeRequestTemplates,
               label: m(msg("Follow pull request templates")),
@@ -1561,6 +1846,7 @@ const WritingSection = (
             }),
           }),
           Settings.Row(h, {
+            id: "source-control-writer-model",
             title: m(msg("Source control writer model")),
             badge: layers("sourceControlWriterModelSelection"),
             description: m(
@@ -1576,7 +1862,14 @@ const WritingSection = (
   });
 };
 
-const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, layers: Layers) =>
+const RepositoriesSection = (
+  h: H,
+  m: M,
+  settings: AgentsSourceControlSettings,
+  layers: Layers,
+  resetFor: ResetFor,
+  projectScoped: boolean,
+) =>
   Settings.Section(h, {
     title: m(msg("Repositories")),
     id: "source-control-defaults",
@@ -1585,17 +1878,23 @@ const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, 
         id: "automatic-pull",
         title: m(msg("Automatically pull")),
         badge: layers("defaultAutoPull"),
-        description: m(
-          msg(
-            "Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.",
-          ),
+        description: projectScoped
+          ? m(
+              msg(
+                "Keeps this project's default branch current when the checkout has no local changes or commits.",
+              ),
+            )
+          : m(
+              msg(
+                "Keeps the default branch current when the checkout has no local changes or commits. Projects can override it.",
+              ),
+            ),
+        reset: resetFor(
+          "defaultAutoPull",
+          settings.defaultAutoPull,
+          m(msg("Reset default automatic pull to default")),
+          SourceControlSettingsMessage.ToggledAutoPull({ enabled: false }),
         ),
-        reset: settings.defaultAutoPull
-          ? Settings.ResetButton(h, {
-              label: m(msg("Reset default automatic pull to default")),
-              onPress: SourceControlSettingsMessage.ToggledAutoPull({ enabled: false }),
-            })
-          : null,
         control: Switch(h, {
           checked: settings.defaultAutoPull,
           label: m(msg("Default automatic pull")),
@@ -1611,12 +1910,12 @@ const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, 
             "Remove recognized agent credit lines from merge and squash messages on hosts that support it, keeping human co-authors. Includes auto-merge. Excludes merge queues, stack merges, and existing commits.",
           ),
         ),
-        reset: settings.removeAgentCreditsOnMerge
-          ? Settings.ResetButton(h, {
-              label: m(msg("Reset agent credit removal to default")),
-              onPress: SourceControlSettingsMessage.ToggledRemoveAgentCredits({ enabled: false }),
-            })
-          : null,
+        reset: resetFor(
+          "removeAgentCreditsOnMerge",
+          settings.removeAgentCreditsOnMerge,
+          m(msg("Reset agent credit removal to default")),
+          SourceControlSettingsMessage.ToggledRemoveAgentCredits({ enabled: false }),
+        ),
         control: Switch(h, {
           checked: settings.removeAgentCreditsOnMerge,
           label: m(msg("Remove agent credits when merging")),
@@ -1628,18 +1927,19 @@ const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, 
         id: "pull-request-merge-method",
         title: m(msg("Default merge method")),
         badge: layers("pullRequestMergeMethod"),
-        description: m(
-          msg(
-            "Pull requests start with this method. Last selected reuses whatever you chose most recently on this device.",
-          ),
+        description: projectScoped
+          ? m(msg("Pull requests in this project start with this method."))
+          : m(
+              msg(
+                "Pull requests start with this method. Last selected reuses whatever you chose most recently on this device.",
+              ),
+            ),
+        reset: resetFor(
+          "pullRequestMergeMethod",
+          settings.pullRequestMergeMethod !== null,
+          m(msg("Reset default merge method to default")),
+          SourceControlSettingsMessage.PickedMergeMethod({ value: "last" }),
         ),
-        reset:
-          settings.pullRequestMergeMethod !== null
-            ? Settings.ResetButton(h, {
-                label: m(msg("Reset default merge method to default")),
-                onPress: SourceControlSettingsMessage.PickedMergeMethod({ value: "last" }),
-              })
-            : null,
         control: SettingsSelect(h, {
           key: "merge-method",
           label: m(msg("Default pull request merge method")),
@@ -1680,11 +1980,24 @@ const IssueTrackersSection = (
             .children(Skeleton(h).class("h-4 w-40"), Skeleton(h).class("h-8 w-full")),
         ],
       }),
-    onFailure: () =>
+    onFailure: ({ cause }) =>
       Settings.Section(h, {
         id: "issue-trackers",
         title: m(msg("Issue trackers")),
-        children: [Settings.Note(h).children(m(msg("Could not load issue trackers")))],
+        children: [
+          Settings.Row(h, {
+            title: m(msg("Could not load issue trackers")),
+            description: Option.match(Cause.findErrorOption(cause), {
+              onNone: () => null,
+              onSome: SettingsAgentsApi.settingsAgentsErrorText,
+            }),
+            control: Button(h, {
+              variant: "outline",
+              size: "xs",
+              onPress: SourceControlSettingsMessage.PressedRetryTrackers(),
+            }).children(m(msg("Retry"))),
+          }),
+        ],
       }),
     onSuccess: ({ value: list }) =>
       list.trackers.length === 0
@@ -1718,6 +2031,31 @@ const hostsPatch = (
   sourceControlHosts: { [kind]: fields },
 });
 
+type SaveCommand = ReturnType<typeof saveSettings> | ReturnType<typeof saveProjectPatch>;
+
+/**
+ * apps/web's scoped write: with a project picked, a setting goes into its overrides. Review
+ * guides on/off is environment-wide, so its row is inert there and never reaches this.
+ */
+const saveCommands = (
+  $: {
+    readonly props: SettingsSectionProps;
+    readonly queries: {
+      readonly settings: AsyncResult.AsyncResult<
+        AgentsSourceControlSettings,
+        SettingsAgentsApi.SettingsAgentsError
+      >;
+    };
+  },
+  patch: AgentsSourceControlPatch,
+): ReadonlyArray<SaveCommand> => {
+  const members = projectScopeMembers($.props);
+  if (members.length === 0) return [saveSettings(patch)];
+  const settings = settingsOf($.queries.settings);
+  const scoped = settings === null ? null : projectSourceControlPatch(settings, members, patch);
+  return scoped === null ? [] : [saveProjectPatch(scoped)];
+};
+
 export const SourceControlSettings = Html.component({
   name: "SourceControlSettings",
   props: SettingsSectionProps,
@@ -1742,17 +2080,34 @@ export const SourceControlSettings = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
   },
-  restore: (model) => ({ ...model, signIns: {}, tokenDrafts: {}, trackerDrafts: {} }),
+  restore: (model) => ({
+    ...model,
+    signIns: {},
+    tokenDrafts: {},
+    tokenSaving: [],
+    trackerDrafts: {},
+    trackerFields: {},
+    trackerBusy: [],
+    trackerMenu: null,
+  }),
 })
   .make({
-    init: () => ({
+    init: ($) => ({
       expanded: [],
       tokenDrafts: {},
+      tokenSaving: [],
       signIns: {},
       revealed: [],
       trackerDrafts: {},
+      trackerFields: {},
+      trackerBusy: [],
+      trackerFailure: null,
+      trackerMenu: null,
       addingTrackerAccount: null,
-      advancedOpen: false,
+      // apps/web opens Advanced when a settings search lands on a row inside it.
+      advancedOpen:
+        $.props.searchTarget === "follow-change-request-templates" ||
+        $.props.searchTarget === "source-control-writer-model",
       error: null,
     }),
     update: {
@@ -1787,14 +2142,25 @@ export const SourceControlSettings = Html.component({
         const draft = $.model.tokenDrafts[kind];
         const host = draft?.host.trim().toLowerCase() ?? "";
         if (settings === null || !draft || host === "" || draft.token.trim() === "") return $.model;
+        if ($.model.tokenSaving.includes(kind)) return $.model;
         const tokens = settings.credentials[kind]?.tokens ?? {};
-        return $.evolve({
-          tokenDrafts: (drafts) => ({ ...drafts, [kind]: { host: draft.host, token: "" } }),
-        }).run(
+        return $.evolve({ tokenSaving: (saving) => [...saving, kind] }).run(
           // The whole map goes back; other hosts' redaction markers keep their tokens.
-          saveSettings(hostsPatch(kind, { tokens: { ...tokens, [host]: draft.token.trim() } })),
+          saveToken(kind, hostsPatch(kind, { tokens: { ...tokens, [host]: draft.token.trim() } })),
         );
       },
+      CompletedSaveToken: ($, { kind, error }) =>
+        $.evolve({
+          tokenSaving: (saving) => saving.filter((entry) => entry !== kind),
+          error,
+          // apps/web keeps the draft when the save fails, so it can be retried.
+          tokenDrafts: (drafts) => {
+            const draft = drafts[kind];
+            return error === null && draft !== undefined
+              ? { ...drafts, [kind]: { host: draft.host, token: "" } }
+              : drafts;
+          },
+        }),
       PressedRemoveToken: ($, { kind }) => {
         const settings = settingsOf($.queries.settings);
         if (settings === null) return $.model;
@@ -1805,8 +2171,11 @@ export const SourceControlSettings = Html.component({
         )
           .trim()
           .toLowerCase();
+        if ($.model.tokenSaving.includes(kind)) return $.model;
         const tokens = settings.credentials[kind]?.tokens ?? {};
-        return $.run(saveSettings(hostsPatch(kind, { tokens: { ...tokens, [host]: "" } })));
+        return $.evolve({ tokenSaving: (saving) => [...saving, kind] }).run(
+          saveToken(kind, hostsPatch(kind, { tokens: { ...tokens, [host]: "" } })),
+        );
       },
       ToggledHostEnabled: ($, { kind, host, enabled }) => {
         const settings = settingsOf($.queries.settings);
@@ -1937,45 +2306,97 @@ export const SourceControlSettings = Html.component({
       PressedCopySignInCode: ($, { code }) => $.run(CopySourceControlText.make({ text: code })),
       ChangedTrackerCredential: ($, { key, value }) =>
         $.evolve({ trackerDrafts: (drafts) => ({ ...drafts, [key]: value }) }),
-      PressedConnectTracker: ($, { key }) => {
+      ChangedTrackerField: ($, { key, field, value }) =>
+        $.evolve({
+          trackerFields: (fields) => ({ ...fields, [key]: { ...fields[key], [field]: value } }),
+        }),
+      CommittedTrackerCredential: ($, { key, token: value }) => {
         if (!AsyncResult.isSuccess($.queries.trackers)) return $.model;
-        const token = ($.model.trackerDrafts[key] ?? "").trim();
-        if (token === "") return $.model;
+        // A blank commit keeps the stored secret, as apps/web's SecretInput does.
+        const token = value.trim();
+        if (token === "" || $.model.trackerBusy.includes(key)) return $.model;
         const adding = key.startsWith("add:");
         const tracker = adding
           ? $.queries.trackers.value.trackers.find((entry) => `add:${entry.tracker}` === key)
           : allTrackers($.queries.trackers.value).find((entry) => trackerKey(entry) === key);
         if (!tracker) return $.model;
+        const fields = tracker.credential.fields ?? [];
+        const values = adding
+          ? ($.model.trackerFields[key] ?? {})
+          : { ...tracker.fields, ...$.model.trackerFields[key] };
+        const missing = fields.find((field) => !values[field.key]?.trim());
+        if (missing !== undefined) {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.evolve({
+            trackerFailure: {
+              key,
+              text: m(msg`Enter the ${{ field: missing.label.toLowerCase() }} first.`),
+            },
+          });
+        }
         return $.evolve({
           trackerDrafts: (drafts) => ({ ...drafts, [key]: "" }),
-          addingTrackerAccount: (current) => (adding ? null : current),
+          trackerBusy: (busy) => [...busy, key],
+          trackerFailure: null,
         }).run(
-          ConnectIssueTracker.make({
-            input: adding
-              ? { tracker: tracker.tracker, token, addAccount: true }
-              : { tracker: tracker.tracker, accountId: tracker.accountId, token },
-          }).pipe(
-            agentsResult((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
-          ),
+          connectTracker(key, {
+            tracker: tracker.tracker,
+            token,
+            ...(adding ? { addAccount: true } : { accountId: tracker.accountId }),
+            ...(fields.length === 0
+              ? {}
+              : {
+                  fields: Object.fromEntries(
+                    fields.map((field) => [field.key, (values[field.key] ?? "").trim()]),
+                  ),
+                }),
+          }),
         );
       },
       PressedDisconnectTracker: ($, { key }) => {
-        if (!AsyncResult.isSuccess($.queries.trackers)) return $.model;
+        if (!AsyncResult.isSuccess($.queries.trackers) || $.model.trackerBusy.includes(key)) {
+          return $.model;
+        }
         const tracker = allTrackers($.queries.trackers.value).find(
           (entry) => trackerKey(entry) === key,
         );
         if (!tracker) return $.model;
-        return $.run(
-          ConnectIssueTracker.make({
-            input: { tracker: tracker.tracker, accountId: tracker.accountId, token: null },
-          }).pipe(
-            agentsResult((error) => SourceControlSettingsMessage.CompletedTrackerAction({ error })),
-          ),
+        return $.evolve({ trackerBusy: (busy) => [...busy, key], trackerFailure: null }).run(
+          connectTracker(key, {
+            tracker: tracker.tracker,
+            accountId: tracker.accountId,
+            token: null,
+          }),
         );
       },
+      CompletedConnectTracker: ($, { key, error }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        const busy = $.model.trackerBusy.filter((entry) => entry !== key);
+        if (error !== null) {
+          return $.evolve({
+            trackerBusy: busy,
+            trackerFailure: { key, text: error === "" ? m(msg("The request failed.")) : error },
+          });
+        }
+        // A new account's form closes once it is added; its drafts go with it.
+        const added = key.startsWith("add:");
+        return $.evolve({
+          trackerBusy: busy,
+          addingTrackerAccount: (current) => (added ? null : current),
+          trackerFields: (fields) => {
+            if (!added) return fields;
+            const { [key]: _dropped, ...rest } = fields;
+            return rest;
+          },
+        });
+      },
       PressedAddTrackerAccount: ($, { key }) => $.evolve({ addingTrackerAccount: key }),
+      OpenedTrackerScopes: ($, { menu }) => $.evolve({ trackerMenu: menu }),
+      ClosedTrackerScopes: ($) => $.evolve({ trackerMenu: null }),
+      PressedRetryTrackers: ($) => $.run(RefetchIssueTrackers.make({})),
       ToggledTrackerScope: ($, { key, projectId, scope, checked }) => {
         if (!AsyncResult.isSuccess($.queries.trackers)) return $.model;
+        if ($.model.trackerBusy.some((entry) => entry.startsWith("bind:"))) return $.model;
         const list = $.queries.trackers.value;
         const tracker = allTrackers(list).find((entry) => trackerKey(entry) === key);
         if (!tracker) return $.model;
@@ -1984,7 +2405,7 @@ export const SourceControlSettings = Html.component({
           ? [...current.filter((entry) => entry !== scope), scope]
           : current.filter((entry) => entry !== scope);
         const binding = issueTrackerBindingFor(tracker, current, next);
-        return $.run(
+        return $.evolve({ trackerBusy: (busy) => [...busy, `bind:${key}`] }).run(
           BindIssueTrackerProject.make({
             input: issueTrackerBindInput(projectId, tracker, binding),
           }).pipe(
@@ -1992,22 +2413,30 @@ export const SourceControlSettings = Html.component({
           ),
         );
       },
-      CompletedTrackerAction: ($, { error }) => $.evolve({ error }),
+      CompletedTrackerAction: ($, { error }) =>
+        $.evolve({
+          error,
+          trackerBusy: (busy) => busy.filter((entry) => !entry.startsWith("bind:")),
+        }),
       ChangedWritingMode: ($, { mode }) => {
         if (mode === "reset") {
           return $.run(
-            saveSettings({ writingStyle: { mode: "repo_conventions", customInstructions: "" } }),
+            ...saveCommands($, {
+              writingStyle: { mode: "repo_conventions", customInstructions: "" },
+            }),
           );
         }
         const picked = WRITING_MODES.find((entry) => entry.value === mode);
-        return picked ? $.run(saveSettings({ writingStyle: { mode: picked.value } })) : $.model;
+        return picked
+          ? $.run(...saveCommands($, { writingStyle: { mode: picked.value } }))
+          : $.model;
       },
       ChangedCustomInstructions: ($, { value }) =>
-        $.run(saveSettings({ writingStyle: { customInstructions: value.trim() } })),
+        $.run(...saveCommands($, { writingStyle: { customInstructions: value.trim() } })),
       ToggledReviewGuides: ($, { enabled }) =>
-        $.run(saveSettings({ reviewGuidesEnabled: enabled })),
+        $.run(...saveCommands($, { reviewGuidesEnabled: enabled })),
       ChangedReviewGuideInstructions: ($, { value }) =>
-        $.run(saveSettings({ reviewGuideInstructions: value.trim() })),
+        $.run(...saveCommands($, { reviewGuideInstructions: value.trim() })),
       ToggledSeparateModel: ($, { field, enabled }) => {
         const settings = settingsOf($.queries.settings);
         if (settings === null) return $.model;
@@ -2015,36 +2444,63 @@ export const SourceControlSettings = Html.component({
         const value =
           enabled && fallback ? { instanceId: fallback.instanceId, model: fallback.model } : null;
         return $.run(
-          saveSettings(field === "writer" ? { writerModel: value } : { reviewGuideModel: value }),
+          ...saveCommands(
+            $,
+            field === "writer" ? { writerModel: value } : { reviewGuideModel: value },
+          ),
         );
       },
       PickedModel: ($, { field, value }) => {
         const picked = parseModel(value);
         if (picked === null) return $.model;
         return $.run(
-          saveSettings(field === "writer" ? { writerModel: picked } : { reviewGuideModel: picked }),
+          ...saveCommands(
+            $,
+            field === "writer" ? { writerModel: picked } : { reviewGuideModel: picked },
+          ),
         );
       },
       ToggledFollowTemplates: ($, { enabled }) =>
-        $.run(saveSettings({ writingStyle: { followChangeRequestTemplates: enabled } })),
+        $.run(...saveCommands($, { writingStyle: { followChangeRequestTemplates: enabled } })),
       ToggledAdvanced: ($) => $.evolve({ advancedOpen: (open) => !open }),
-      ToggledAutoPull: ($, { enabled }) => $.run(saveSettings({ defaultAutoPull: enabled })),
+      ToggledAutoPull: ($, { enabled }) => $.run(...saveCommands($, { defaultAutoPull: enabled })),
       ToggledRemoveAgentCredits: ($, { enabled }) =>
-        $.run(saveSettings({ removeAgentCreditsOnMerge: enabled })),
+        $.run(...saveCommands($, { removeAgentCreditsOnMerge: enabled })),
       PickedMergeMethod: ($, { value }) => {
         const method =
           value === "merge" || value === "squash" || value === "rebase" || value === "fast-forward"
             ? value
             : null;
-        return $.run(saveSettings({ pullRequestMergeMethod: method }));
+        return $.run(...saveCommands($, { pullRequestMergeMethod: method }));
       },
       CompletedSaveSettings: ($, { error }) => $.evolve({ error }),
+      PressedClearProjectOverride: ($, { row }) => {
+        const settings = settingsOf($.queries.settings);
+        const members = projectScopeMembers($.props);
+        if (settings === null || members.length === 0) return $.model;
+        return $.run(saveProjectPatch(clearProjectOverridesPatch(settings, members, row)));
+      },
       DismissedError: ($) => $.evolve({ error: null }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const discovery = h.queries.discovery;
       const settings = settingsOf(h.queries.settings);
+      const members = projectScopeMembers(h.props);
+      const projectScoped = members.length > 0;
+      const scoped = settings === null ? null : scopedSourceControl(settings, members);
+      const resetFor: ResetFor = (row, environmentChanged, label, onEnvironmentReset) =>
+        projectScoped
+          ? settings !== null && hasProjectOverride(settings, members, row)
+            ? Settings.ResetButton(h, {
+                label,
+                resolve: m,
+                onPress: SourceControlSettingsMessage.PressedClearProjectOverride({ row }),
+              })
+            : null
+          : environmentChanged
+            ? Settings.ResetButton(h, { label, resolve: m, onPress: onEnvironmentReset })
+            : null;
       const layers: Layers = (key, row) =>
         InheritanceBadge(h, m, h.props, settings?.inheritance, key, row);
       const offered = AsyncResult.isSuccess(h.queries.environment)
@@ -2062,25 +2518,31 @@ export const SourceControlSettings = Html.component({
             size: "icon-xs",
           })
             .attr("aria-label", m(msg("Rescan server environment")))
-            .children(Icons.refreshCw(h, 12)),
+            .children(RefreshGlyph(h, discovery.waiting, 14)),
       });
+      // apps/web's EmptySourceControlDiscovery.
       const emptyState = (title: string, description: string | null) =>
         Settings.Section(h, {
+          id: "source-control",
           title: m(msg("Server environment")),
           children: [
-            h.div.class("space-y-3 px-3 py-6 text-center sm:px-4").children(
-              h.p.class("text-sm font-medium text-foreground").children(title),
-              description ? h.p.class("text-xs text-muted-foreground").children(description) : null,
-              Button(h, {
-                onPress: SourceControlSettingsMessage.PressedRescan(),
-                variant: "outline",
-                size: "sm",
-              }).children(Icons.refreshCw(h, 12), m(msg("Scan"))),
-            ),
+            Empty(h, {
+              title,
+              description: description ?? undefined,
+              icon: LucideIcon(h, GitPullRequestArrow, { size: 18 }),
+              children: [
+                Button(h, {
+                  onPress: SourceControlSettingsMessage.PressedRescan(),
+                  variant: "outline",
+                  size: "sm",
+                  disabled: discovery.waiting,
+                }).children(RefreshGlyph(h, discovery.waiting, 14), m(msg("Scan"))),
+              ],
+            }),
           ],
         });
       return Settings.Page(h).children(
-        settings === null ? null : RepositoriesSection(h, m, settings, layers),
+        scoped === null ? null : RepositoriesSection(h, m, scoped, layers, resetFor, projectScoped),
         AsyncResult.match(discovery, {
           onInitial: () => [
             Settings.Section(h, {
@@ -2093,7 +2555,14 @@ export const SourceControlSettings = Html.component({
               children: [ItemRowsSkeleton(h, null)],
             }),
           ],
-          onFailure: () => emptyState(m(msg("Could not scan the server environment")), null),
+          onFailure: ({ cause }) =>
+            emptyState(
+              m(msg("Could not scan the server environment")),
+              Option.match(Cause.findErrorOption(cause), {
+                onNone: () => null,
+                onSome: SettingsAgentsApi.settingsAgentsErrorText,
+              }),
+            ),
           onSuccess: ({ value: result }) =>
             result.versionControlSystems.length === 0 && result.sourceControlProviders.length === 0
               ? emptyState(
@@ -2107,6 +2576,7 @@ export const SourceControlSettings = Html.component({
               : [
                   result.versionControlSystems.length > 0
                     ? Settings.Section(h, {
+                        id: "source-control",
                         title: m(msg("Version Control")),
                         headerAction: scanButton,
                         children: result.versionControlSystems.map((item) =>
@@ -2122,6 +2592,7 @@ export const SourceControlSettings = Html.component({
                     : null,
                   result.sourceControlProviders.length > 0
                     ? Settings.Section(h, {
+                        id: result.versionControlSystems.length > 0 ? undefined : "source-control",
                         title: m(msg("Source control providers")),
                         headerAction:
                           result.versionControlSystems.length > 0 ? undefined : scanButton,
@@ -2138,8 +2609,22 @@ export const SourceControlSettings = Html.component({
                     : null,
                 ],
         }),
-        IssueTrackersSection(h, m, h.queries.trackers, settings, h.props.projects, model),
-        settings === null ? null : WritingSection(h, m, settings, model, layers),
+        IssueTrackersSection(
+          h,
+          m,
+          h.queries.trackers,
+          settings,
+          // apps/web binds only the environment's own projects.
+          h.props.projects.filter(
+            (project) =>
+              project.environmentId ===
+              (h.props.environmentId ?? h.props.serverSummary?.environmentId),
+          ),
+          model,
+        ),
+        scoped === null
+          ? null
+          : WritingSection(h, m, scoped, model, layers, resetFor, projectScoped),
         model.error === null
           ? null
           : AgentsBanner(h, {
@@ -2158,12 +2643,14 @@ export const SourceControlSettings = Html.component({
       GetIssueTrackers.layer,
       SaveAgentsSettings.layer,
       SaveSourceControlSettings.layer,
+      SaveProjectSourceControl.layer,
       StartSourceControlSignIn.layer,
       WaitSourceControlSignIn.layer,
       CancelSourceControlSignIn.layer,
       CopySourceControlText.layer,
       ConnectIssueTracker.layer,
       BindIssueTrackerProject.layer,
+      RefetchIssueTrackers.layer,
       RescanSourceControl.layer,
     ]),
   );

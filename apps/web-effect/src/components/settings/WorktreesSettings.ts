@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Struct from "effect/Struct";
+import { resolvePastedPath } from "@t3tools/shared/path";
 
 import {
   applyDataSettingsPatch,
@@ -48,6 +50,15 @@ const DraftKey = Schema.Literals([
 ]);
 type DraftKey = typeof DraftKey.Type;
 
+const OverrideKey = Schema.Literals([
+  "newWorktreesStartFromOrigin",
+  "worktreeSubmodules",
+  "branchNamingMode",
+  "branchNamePrefix",
+  "branchNameInstructions",
+]);
+type OverrideKey = typeof OverrideKey.Type;
+
 const RetentionKey = Schema.Literals(["worktreeAfterDays", "worktreeSettledAfterDays"]);
 type RetentionKey = typeof RetentionKey.Type;
 
@@ -59,6 +70,8 @@ export const WorktreesSettingsModel = Schema.Struct({
   openFolds: Schema.Array(Schema.String),
   /** Every environment in scope can store a project's own cleanup rules. */
   projectCleanupSupported: Schema.Boolean,
+  /** The server can create worktrees in a chosen folder (apps/web hides the row otherwise). */
+  worktreesDirectorySupported: Schema.Boolean,
 });
 export type WorktreesSettingsModel = typeof WorktreesSettingsModel.Type;
 
@@ -94,14 +107,16 @@ export const WorktreesSettingsMessage = UiSchema.TaggedEnum({
   LeftRetention: { key: RetentionKey },
   ToggledAdvanced: { fold: Schema.String },
   ReceivedProjectCleanupSupport: { supported: Schema.Boolean },
+  ReceivedWorktreesDirectorySupport: { supported: Schema.Boolean },
+  PressedClearOverride: { key: OverrideKey },
 });
 export type WorktreesSettingsMessage = typeof WorktreesSettingsMessage.Type;
 
+// apps/web's WorktreeSubmodulesRow: no inherit choice; an unset value shows as Recursive.
 const SUBMODULE_CHOICES: ReadonlyArray<{
-  readonly value: WorktreeSubmodules | "inherit";
+  readonly value: WorktreeSubmodules;
   readonly label: string;
 }> = [
-  { value: "inherit", label: msg("Default (t3.json, then recursive)") },
   { value: "recursive", label: msg("Recursive") },
   { value: "top-level", label: msg("Top level only") },
   { value: "none", label: msg("Skip") },
@@ -165,6 +180,20 @@ function cleanupRulePatch(
   return { worktreeCleanup: { mode: "custom", rules: { ...current, ...rules } } };
 }
 
+/** Drops one setting from the picked project's overrides, so it inherits again. */
+const clearOverridePatch = (
+  settings: DataServerSettings,
+  members: ReadonlyArray<ProjectId>,
+  key: OverrideKey,
+): DataSettingsPatch => ({
+  projectSettingsOverrides: Object.fromEntries(
+    members.map((projectId) => [
+      projectId,
+      Struct.omit(settings.projectSettingsOverrides[projectId] ?? {}, [key]),
+    ]),
+  ),
+});
+
 const RETENTION_MINIMUM: Record<RetentionKey, number> = {
   worktreeAfterDays: 1,
   worktreeSettledAfterDays: 0,
@@ -206,18 +235,34 @@ export const WorktreesSettings = Html.component({
   reads: { i18n: I18n },
 })
   .make({
-    init: () => ({
+    init: ($) => ({
       settings: null,
       error: null,
       drafts: {},
       retentionDrafts: {},
-      openFolds: [],
+      // apps/web opens an Advanced fold when a settings search lands on a row inside it.
+      openFolds: [
+        ...($.props.searchTarget === "worktree-submodules" ? ["creation"] : []),
+        ...($.props.searchTarget === "storage-worktrees" ||
+        $.props.searchTarget === "storage-worktree-keep-when"
+          ? ["cleanup"]
+          : []),
+      ],
       projectCleanupSupported: true,
+      worktreesDirectorySupported: true,
     }),
     update: {
       ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
       ReceivedProjectCleanupSupport: ($, { supported }) =>
         $.evolve({ projectCleanupSupported: supported }),
+      ReceivedWorktreesDirectorySupport: ($, { supported }) =>
+        $.evolve({ worktreesDirectorySupported: supported }),
+      PressedClearOverride: ($, { key }) => {
+        const members = projectScopeMembers($.props);
+        if ($.model.settings === null || members.length === 0) return $.model;
+        const patch = clearOverridePatch($.model.settings, members, key);
+        return $.set(withPatch($.model, patch)).run(saveSettings(patch));
+      },
       FailedSettings: ($, { message }) =>
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ChangedSetting: ($, { patch }) =>
@@ -236,7 +281,17 @@ export const WorktreesSettings = Html.component({
           openFolds: (open) =>
             open.includes(fold) ? open.filter((entry) => entry !== fold) : [...open, fold],
         }),
-      UpdatedDraft: ($, { key, value }) => $.evolve({ drafts: (d) => ({ ...d, [key]: value }) }),
+      UpdatedDraft: ($, { key, value }) =>
+        $.evolve({
+          drafts: (d) => ({
+            ...d,
+            // apps/web's folder box: a full path pasted after the text there replaces it.
+            [key]:
+              key === "worktreesDirectory"
+                ? resolvePastedPath(d[key] ?? $.model.settings?.worktreesDirectory ?? "", value)
+                : value,
+          }),
+        }),
       ToggledRetention: ($, { key, enabled }) => {
         const { [key]: _dropped, ...retentionDrafts } = $.model.retentionDrafts;
         if (enabled) {
@@ -280,7 +335,12 @@ export const WorktreesSettings = Html.component({
       CommittedDraft: ($, { key, value }) => {
         const { [key]: _committed, ...drafts } = $.model.drafts;
         const patch = draftPatch(key, value);
-        if (patch === null) return $.evolve({ drafts });
+        const current =
+          $.model.settings === null
+            ? null
+            : scopedDataSettings($.model.settings, projectScopeMembers($.props))[key];
+        // apps/web saves only an edit that changed the value.
+        if (patch === null || current === value.trim()) return $.evolve({ drafts });
         return scopedWrite(
           $.model.settings,
           patch,
@@ -312,10 +372,29 @@ export const WorktreesSettings = Html.component({
           ),
         ),
       ),
+      Subscription.make(
+        "worktrees-directory-support",
+        Stream.unwrap(
+          Effect.map(Effect.serviceOption(ServerConfig.ServerConfig), (config) =>
+            Option.isNone(config)
+              ? Stream.empty
+              : config.value.config.pipe(
+                  ServerConfig.selectConfig(["environment"], (value) =>
+                    WorktreesSettingsMessage.ReceivedWorktreesDirectorySupport({
+                      supported: value.environment.capabilities.worktreesDirectory === true,
+                    }),
+                  ),
+                  Stream.catch(() => Stream.empty),
+                ),
+          ),
+        ),
+      ),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const environmentWide = projectScopeMembers(h.props).length > 0;
+      // apps/web hides environment-only rows for any picked project, even one not on this machine.
+      const environmentWide =
+        projectScopeMembers(h.props).length > 0 || (h.props.projectScope ?? null) !== null;
       const settings =
         model.settings && scopedDataSettings(model.settings, projectScopeMembers(h.props));
       const layers = (key: Exclude<keyof DataServerSettings, "projectSettingsOverrides">) =>
@@ -336,6 +415,28 @@ export const WorktreesSettings = Html.component({
       }
       const change = (patch: DataSettingsPatch) =>
         WorktreesSettingsMessage.ChangedSetting({ patch });
+      const scopeMembers = projectScopeMembers(h.props);
+      // apps/web's project-scope reset: shown while the project overrides the setting, and it
+      // clears that override; otherwise the row's own reset to the environment default.
+      const resetFor = (
+        key: OverrideKey,
+        environmentChanged: boolean,
+        label: string,
+        onEnvironmentReset: WorktreesSettingsMessage,
+      ) =>
+        environmentWide
+          ? scopeMembers.some((member) =>
+              Object.hasOwn(model.settings?.projectSettingsOverrides[member] ?? {}, key),
+            )
+            ? Settings.ResetButton(h, {
+                label,
+                resolve: m,
+                onPress: WorktreesSettingsMessage.PressedClearOverride({ key }),
+              })
+            : null
+          : environmentChanged
+            ? Settings.ResetButton(h, { label, resolve: m, onPress: onEnvironmentReset })
+            : null;
       const draft = (key: DraftKey) => model.drafts[key];
       const retention = (key: RetentionKey, label: string) =>
         DataRetentionControl(h, {
@@ -382,7 +483,7 @@ export const WorktreesSettings = Html.component({
           title: m(msg({ context: "settings section about creating worktrees" })`Creation`),
           id: "worktree-creation",
           children: [
-            environmentWide
+            environmentWide || !model.worktreesDirectorySupported
               ? null
               : Settings.Row(h, {
                   id: "storage-worktrees-location",
@@ -420,15 +521,12 @@ export const WorktreesSettings = Html.component({
                   "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
                 ),
               ),
-              reset:
-                settings.newWorktreesStartFromOrigin !== defaults.newWorktreesStartFromOrigin
-                  ? Settings.ResetButton(h, {
-                      label: m(msg("Reset new worktrees start from remote to default")),
-                      onPress: change({
-                        newWorktreesStartFromOrigin: defaults.newWorktreesStartFromOrigin,
-                      }),
-                    })
-                  : null,
+              reset: resetFor(
+                "newWorktreesStartFromOrigin",
+                settings.newWorktreesStartFromOrigin !== defaults.newWorktreesStartFromOrigin,
+                m(msg("Reset new worktrees start from remote to default")),
+                change({ newWorktreesStartFromOrigin: defaults.newWorktreesStartFromOrigin }),
+              ),
               control: Switch(h, {
                 checked: settings.newWorktreesStartFromOrigin,
                 label: m(msg("Start new worktrees from remote by default")),
@@ -443,31 +541,32 @@ export const WorktreesSettings = Html.component({
               onToggle: WorktreesSettingsMessage.ToggledAdvanced({ fold: "creation" }),
               children: [
                 Settings.Row(h, {
+                  id: "worktree-submodules",
                   title: m(msg("Submodules")),
                   badge: layers("worktreeSubmodules"),
-                  description: m(
-                    msg(
-                      "How new worktrees populate git submodules. Projects and their t3.json can override it.",
-                    ),
+                  description: environmentWide
+                    ? m(msg("How new worktrees in this project populate git submodules."))
+                    : m(
+                        msg(
+                          "How new worktrees populate git submodules. Projects and their t3.json can override it.",
+                        ),
+                      ),
+                  reset: resetFor(
+                    "worktreeSubmodules",
+                    settings.worktreeSubmodules !== null,
+                    m(msg("Reset worktree submodules to default")),
+                    change({ worktreeSubmodules: null }),
                   ),
-                  reset:
-                    settings.worktreeSubmodules !== null
-                      ? Settings.ResetButton(h, {
-                          label: m(msg("Reset worktree submodules to default")),
-                          onPress: change({ worktreeSubmodules: null }),
-                        })
-                      : null,
                   control: SettingsSelect(h, {
                     key: "select-1",
                     width: "w-full sm:w-auto sm:min-w-40",
                     label: m(msg("Worktree submodules")),
-                    value: settings.worktreeSubmodules ?? "inherit",
+                    value: settings.worktreeSubmodules ?? "recursive",
                     options: SUBMODULE_CHOICES.map((choice) => ({
                       ...choice,
                       label: m(choice.label),
                     })),
-                    onChange: (value) =>
-                      change({ worktreeSubmodules: value === "inherit" ? null : value }),
+                    onChange: (value) => change({ worktreeSubmodules: value }),
                   }),
                 }),
               ],
@@ -493,13 +592,12 @@ export const WorktreesSettings = Html.component({
                       ),
                     )
                   : null,
-              reset:
-                settings.branchNamingMode !== defaults.branchNamingMode
-                  ? Settings.ResetButton(h, {
-                      label: m(msg("Reset branch naming to default")),
-                      onPress: change({ branchNamingMode: defaults.branchNamingMode }),
-                    })
-                  : null,
+              reset: resetFor(
+                "branchNamingMode",
+                settings.branchNamingMode !== defaults.branchNamingMode,
+                m(msg("Reset branch naming to default")),
+                change({ branchNamingMode: defaults.branchNamingMode }),
+              ),
               control: SettingsSelect(h, {
                 key: "select-2",
                 width: "w-full sm:w-auto sm:min-w-40",
@@ -521,13 +619,12 @@ export const WorktreesSettings = Html.component({
                       "For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.",
                     ),
                   ),
-                  reset:
-                    settings.branchNamePrefix !== defaults.branchNamePrefix
-                      ? Settings.ResetButton(h, {
-                          label: m(msg("Reset branch prefix to default")),
-                          onPress: change({ branchNamePrefix: defaults.branchNamePrefix }),
-                        })
-                      : null,
+                  reset: resetFor(
+                    "branchNamePrefix",
+                    settings.branchNamePrefix !== defaults.branchNamePrefix,
+                    m(msg("Reset branch prefix to default")),
+                    change({ branchNamePrefix: defaults.branchNamePrefix }),
+                  ),
                   control: Input(h, {
                     value: prefix.value,
                     onUpdate: (value) => prefix.onInput({ value }),
@@ -549,13 +646,12 @@ export const WorktreesSettings = Html.component({
                       "Appended to the naming prompt. The model returns the complete branch name; no prefix or suffix is added.",
                     ),
                   ),
-                  reset:
-                    settings.branchNameInstructions !== ""
-                      ? Settings.ResetButton(h, {
-                          label: m(msg("Reset branch naming instructions to default")),
-                          onPress: change({ branchNameInstructions: "" }),
-                        })
-                      : null,
+                  reset: resetFor(
+                    "branchNameInstructions",
+                    settings.branchNameInstructions !== "",
+                    m(msg("Reset branch naming instructions to default")),
+                    change({ branchNameInstructions: "" }),
+                  ),
                   children: [
                     Textarea(h, { size: "sm" })
                       .attr("aria-label", m(msg("Branch naming instructions")))
@@ -701,6 +797,7 @@ export const WorktreesSettings = Html.component({
                             }),
                           }),
                           Settings.Row(h, {
+                            id: "storage-worktree-keep-when",
                             title: m(msg("Keep worktrees with local changes")),
                             description: m(KEEP_WHEN_DESCRIPTIONS[cleanup.worktreeKeepWhen]),
                             control: SettingsSelect(h, {

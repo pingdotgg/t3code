@@ -15,6 +15,7 @@ import { AppRoute } from "../../routes.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { Alert, ConfirmDialog, LucideIcon, PlainButton, Settings } from "../../ui/index.ts";
+import { DataProjectActions } from "./DataProjectActions.ts";
 import { ProjectDetail } from "./DataProjectDetail.ts";
 import * as ProjectFavicons from "../../services/ProjectFavicons.ts";
 import { projectFavicon } from "./DataProjectFavicon.ts";
@@ -561,8 +562,13 @@ export const ProjectsSettings = Html.component({
               entry.members.some((member) => member.environmentId === machine),
             );
       const archivedLabel = m(msg({ context: "project state" })`Archived`);
-      return Settings.Page(h).children(
+      return Settings.Page(h, { gap: "tight" }).children(
         errorAlert,
+        // apps/web's ProjectActionsSettings at "All projects": the environment's default actions.
+        DataProjectActions(h, {
+          key: "actions-all-projects",
+          props: { members: [], section: h.props, allProjects: true },
+        }),
         h.div.class("space-y-3").children(
           h.p
             .attr("role", "status")
