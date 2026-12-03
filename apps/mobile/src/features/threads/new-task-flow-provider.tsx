@@ -6,7 +6,14 @@ import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import type {
   EnvironmentId,
@@ -239,16 +246,146 @@ type NewTaskFlowContextValue = {
   readonly setExpandedProvider: (value: string | null) => void;
 };
 
-const NewTaskFlowContext = React.createContext<NewTaskFlowContextValue | null>(null);
+type ActiveNewTaskValue = { readonly pendingKey: string | null } | null;
 
-export function NewTaskFlowProvider(
-  props: React.PropsWithChildren<{
-    active?: boolean;
-    /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
-    flowKey?: string;
-    routeDraftId?: string;
-  }>,
-) {
+type NewTaskFlowStore = {
+  readonly getValue: () => NewTaskFlowContextValue | null;
+  readonly getActiveNewTask: () => ActiveNewTaskValue;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly subscribeActive: (listener: () => void) => () => void;
+  readonly seed: (value: NewTaskFlowContextValue) => void;
+  readonly commit: (value: NewTaskFlowContextValue) => void;
+  readonly clear: () => void;
+};
+
+function sameActiveNewTask(a: ActiveNewTaskValue, b: ActiveNewTaskValue): boolean {
+  return a === b || (a !== null && b !== null && a.pendingKey === b.pendingKey);
+}
+
+function createNewTaskFlowStore(): NewTaskFlowStore {
+  let current: NewTaskFlowContextValue | null = null;
+  let active: ActiveNewTaskValue = null;
+  const listeners = new Set<() => void>();
+  const activeListeners = new Set<() => void>();
+
+  return {
+    getValue: () => current,
+    getActiveNewTask: () => active,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    subscribeActive: (listener) => {
+      activeListeners.add(listener);
+      return () => {
+        activeListeners.delete(listener);
+      };
+    },
+    // Seed during render only on null->active mount so newly pushed NewTask routes in the same
+    // commit read the live flow on render #1 without unmounting sibling navigator children.
+    seed: (value) => {
+      if (current === null) {
+        current = value;
+        active = value.activeNewTask;
+      }
+    },
+    commit: (value) => {
+      const prevActive = active;
+      current = value;
+      const nextActive = value.activeNewTask;
+      const activeChanged = !sameActiveNewTask(prevActive, nextActive);
+      if (activeChanged) {
+        active = nextActive;
+      }
+      for (const listener of listeners) listener();
+      if (activeChanged) {
+        for (const listener of activeListeners) listener();
+      }
+    },
+    clear: () => {
+      const valueChanged = current !== null;
+      const activeChanged = active !== null;
+      current = null;
+      active = null;
+      if (valueChanged) {
+        for (const listener of listeners) listener();
+      }
+      if (activeChanged) {
+        for (const listener of activeListeners) listener();
+      }
+    },
+  };
+}
+
+const NewTaskFlowStoreContext = React.createContext<NewTaskFlowStore | null>(null);
+const NOOP_SUBSCRIBE = () => () => {};
+const RETURN_NULL = () => null;
+
+function ActiveNewTaskBridge(props: React.PropsWithChildren<{ readonly store: NewTaskFlowStore }>) {
+  const activeNewTask = useSyncExternalStore(
+    props.store.subscribeActive,
+    props.store.getActiveNewTask,
+  );
+  return <ActiveNewTaskContext value={activeNewTask}>{props.children}</ActiveNewTaskContext>;
+}
+
+function NewTaskFlowStorePublisher(props: {
+  readonly store: NewTaskFlowStore;
+  readonly value: NewTaskFlowContextValue;
+}) {
+  props.store.seed(props.value);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed NewTaskFlowController snapshots to external store subscribers without remounting navigator children
+  useLayoutEffect(() => {
+    props.store.commit(props.value);
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the external flow store when the last NewTask route unmounts so ActiveNewTaskContext resets to null
+  useLayoutEffect(
+    () => () => {
+      props.store.clear();
+    },
+    [props.store],
+  );
+
+  return null;
+}
+
+type NewTaskFlowProviderProps = React.PropsWithChildren<{
+  enabled?: boolean;
+  active?: boolean;
+  /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
+  flowKey?: string;
+  routeDraftId?: string;
+}>;
+
+export function NewTaskFlowProvider(props: NewTaskFlowProviderProps) {
+  const [store] = useState(createNewTaskFlowStore);
+  const enabled = props.enabled !== false;
+
+  return (
+    <NewTaskFlowStoreContext value={store}>
+      {enabled ? (
+        <NewTaskFlowProviderInner
+          store={store}
+          active={props.active}
+          flowKey={props.flowKey}
+          routeDraftId={props.routeDraftId}
+        />
+      ) : null}
+      <ActiveNewTaskBridge store={store}>{props.children}</ActiveNewTaskBridge>
+    </NewTaskFlowStoreContext>
+  );
+}
+
+function NewTaskFlowProviderInner(props: {
+  readonly store: NewTaskFlowStore;
+  readonly active?: boolean;
+  readonly flowKey?: string;
+  readonly routeDraftId?: string;
+}) {
   const projects = useProjects();
   const messages = useMessages();
   const threads = useThreadShells();
@@ -1009,15 +1146,19 @@ export function NewTaskFlowProvider(
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;
 
-  return (
-    <ActiveNewTaskContext value={activeNewTask}>
-      <NewTaskFlowContext.Provider value={value}>{props.children}</NewTaskFlowContext.Provider>
-    </ActiveNewTaskContext>
+  return <NewTaskFlowStorePublisher store={props.store} value={value} />;
+}
+
+export function useOptionalNewTaskFlow(): NewTaskFlowContextValue | null {
+  const store = React.use(NewTaskFlowStoreContext);
+  return useSyncExternalStore(
+    store ? store.subscribe : NOOP_SUBSCRIBE,
+    store ? store.getValue : RETURN_NULL,
   );
 }
 
 export function useNewTaskFlow() {
-  const value = React.use(NewTaskFlowContext);
+  const value = useOptionalNewTaskFlow();
   if (value === null) {
     throw new Error("useNewTaskFlow must be used within NewTaskFlowProvider.");
   }

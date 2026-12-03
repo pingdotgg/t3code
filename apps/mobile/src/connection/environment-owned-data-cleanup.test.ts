@@ -9,9 +9,13 @@ import { vi } from "vite-plus/test";
 const harness = vi.hoisted(() => ({
   clearOutbox: vi.fn<(environmentId: string) => Promise<void>>(),
   clearDrafts: vi.fn<(environmentId: string) => Promise<void>>(),
+  clearWorkspaceSelections: vi.fn<(environmentId: string) => Promise<void>>(async () => undefined),
   clearComposerErrors: vi.fn(),
 }));
 
+vi.mock("../persistence/imperative", () => ({
+  clearWorkspaceSelectionsPreferencesForEnvironment: harness.clearWorkspaceSelections,
+}));
 vi.mock("../state/thread-outbox-removal", () => ({
   clearThreadOutboxEnvironment: harness.clearOutbox,
 }));
@@ -50,6 +54,7 @@ describe("EnvironmentOwnedDataCleanup", () => {
       yield* cleanup.clear(ENVIRONMENT_ID);
 
       expect(draftsCleared).toBe(true);
+      expect(harness.clearWorkspaceSelections).toHaveBeenCalledWith(ENVIRONMENT_ID);
       expect(warnings).toEqual([
         [
           "Could not clear mobile environment-owned data.",

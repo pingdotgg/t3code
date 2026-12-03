@@ -165,6 +165,58 @@ export function deriveLayout(input: {
   };
 }
 
+/**
+ * Synchronous first-frame viewport estimate for a split detail column before native `onLayout`
+ * reports its exact width. Expanded layouts reserve the primary sidebar; compact/medium layouts
+ * span the full window.
+ */
+export function estimateSplitDetailViewport(input: {
+  readonly windowWidth: number;
+  readonly windowHeight: number;
+  readonly layoutVariant: LayoutVariant;
+  readonly sidebarVisible?: boolean;
+}): { readonly width: number; readonly height: number } {
+  const width = Math.max(0, Math.round(input.windowWidth));
+  const height = Math.max(0, Math.round(input.windowHeight));
+  if (input.layoutVariant !== "expanded" || input.sidebarVisible === false) {
+    return { width, height };
+  }
+  const derived = deriveLayout({ width, height, nativeWorkspace: true });
+  if (!derived.usesSplitView || derived.variant !== "expanded") {
+    return { width, height };
+  }
+  return {
+    width: Math.max(
+      INSPECTOR_MIN_MAIN_WIDTH,
+      Math.round(width - nativeSidebarColumnWidth(derived)),
+    ),
+    height,
+  };
+}
+
+/**
+ * Whether a window has columns before its native metrics arrive, or undefined when only the
+ * metrics can say. A window narrower than every column layout has none, hinge or not. A
+ * full-screen iPad window has them: UIKit gives it a regular width, and an iPad has no hinge.
+ */
+export function windowHasColumnsBeforeMetrics(input: {
+  readonly isPad: boolean;
+  readonly window: { readonly width: number; readonly height: number };
+  readonly screen: { readonly width: number; readonly height: number };
+}): boolean | undefined {
+  const { window, screen } = input;
+  if (window.width < Math.min(MEDIUM_LAYOUT_MIN_WIDTH, SPLIT_SIDEBAR_MIN_WIDTH + 320)) {
+    return false;
+  }
+  // The screen's size can be the one of another orientation.
+  const fullScreen =
+    Math.min(window.width, window.height) === Math.min(screen.width, screen.height) &&
+    Math.max(window.width, window.height) === Math.max(screen.width, screen.height);
+  return input.isPad && fullScreen && deriveLayout(window).variant === "expanded"
+    ? true
+    : undefined;
+}
+
 export interface VerticalHinge {
   readonly x: number;
   readonly width: number;

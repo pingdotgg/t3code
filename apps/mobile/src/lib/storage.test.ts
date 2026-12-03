@@ -98,11 +98,17 @@ vi.mock("react-native", () => ({
   },
 }));
 
-import { loadPreferences, savePreferencesPatch } from "../persistence/imperative";
+import {
+  loadPreferences,
+  reconcilePreferencesFallback,
+  savePreferencesPatch,
+} from "../persistence/imperative";
+import { resetMobilePreferencesCacheForTests } from "../persistence/mobile-preferences";
 
 describe("mobile connection storage", () => {
   beforeEach(() => {
     mocks.clear();
+    resetMobilePreferencesCacheForTests();
     vi.clearAllMocks();
   });
 
@@ -203,6 +209,12 @@ describe("mobile connection storage", () => {
       }),
     );
 
+    // Boot load reads SQLite fast without touching Keychain.
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 15 });
+    expect(mocks.getItemAsync).not.toHaveBeenCalled();
+
+    // Post-splash reconciliation recovers the newer Keychain fallback into SQLite and clears it.
+    await reconcilePreferencesFallback();
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 19 });
     expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 19 });
     expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
@@ -218,6 +230,8 @@ describe("mobile connection storage", () => {
       }),
     );
 
+    await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
+    await reconcilePreferencesFallback();
     await expect(loadPreferences()).resolves.toEqual({ baseFontSize: 21 });
     expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual({ baseFontSize: 21 });
     expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();

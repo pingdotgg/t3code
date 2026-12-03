@@ -1,192 +1,273 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
-import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SQLite from "expo-sqlite";
 import type { SQLiteDatabase } from "expo-sqlite";
 
+import { setProjectFaviconDatabaseProvider } from "../lib/projectFaviconDatabaseCache";
+import { setBootSnapshotDatabaseProvider } from "./boot-snapshot";
+import {
+  ClientCacheSummaryRows,
+  MobileDatabase,
+  MobileDatabaseError,
+  MobileDatabaseOperation,
+  type ClientCacheSummaryRow,
+  type StoredPreferencesJson,
+} from "./mobile-database-service";
+
+export {
+  ClientCacheKind,
+  MobileDatabase,
+  MobileDatabaseError,
+  type ClientCacheSummaryRow,
+  type StoredPreferencesJson,
+} from "./mobile-database-service";
+
 const DATABASE_NAME = "t3code-client.db";
-const DATABASE_SCHEMA_VERSION = 1;
-
-export const ClientCacheKind = Schema.Literals([
-  "shell",
-  "thread",
-  "server-config",
-  "vcs-refs",
-  "project-favicon",
-  "pull-request",
-]);
-export type ClientCacheKind = typeof ClientCacheKind.Type;
-
-export interface ClientCacheSummaryRow {
-  readonly environmentId: EnvironmentId;
-  readonly kind: ClientCacheKind;
-  readonly recordCount: number;
-  readonly payloadBytes: number;
-}
-
-export interface StoredPreferencesJson {
-  readonly payload: string;
-  readonly updatedAt: number;
-}
-
-const ClientCacheSummaryRows = Schema.Array(
-  Schema.Struct({
-    environmentId: Schema.String,
-    kind: ClientCacheKind,
-    recordCount: Schema.Number,
-    payloadBytes: Schema.Number,
-  }),
-);
-
-const MobileDatabaseOperation = Schema.Literals([
-  "open",
-  "close",
-  "migrate",
-  "load-cache",
-  "list-cache",
-  "save-cache",
-  "remove-cache",
-  "clear-cache-kind",
-  "clear-environment-cache",
-  "clear-all-caches",
-  "inspect-caches",
-  "load-preferences",
-  "save-preferences",
-]);
-
-export class MobileDatabaseError extends Schema.TaggedError<MobileDatabaseError>()(
-  "MobileDatabaseError",
-  {
-    operation: MobileDatabaseOperation,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message(): string {
-    return `Mobile database operation failed: ${this.operation}.`;
-  }
-}
+export const MOBILE_DATABASE_SCHEMA_VERSION = 2;
 
 function databaseError(operation: typeof MobileDatabaseOperation.Type) {
   return (cause: unknown) => new MobileDatabaseError({ operation, cause });
 }
 
-export class MobileDatabase extends Context.Service<
-  MobileDatabase,
-  {
-    readonly loadCache: (
-      environmentId: EnvironmentId,
-      kind: ClientCacheKind,
-      cacheKey: string,
-    ) => Effect.Effect<Option.Option<string>, MobileDatabaseError>;
-    readonly listCache: (
-      kind: ClientCacheKind,
-    ) => Effect.Effect<ReadonlyArray<string>, MobileDatabaseError>;
-    readonly saveCache: (
-      environmentId: EnvironmentId,
-      kind: ClientCacheKind,
-      cacheKey: string,
-      schemaVersion: number,
-      payload: string,
-    ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly removeCache: (
-      environmentId: EnvironmentId,
-      kind: ClientCacheKind,
-      cacheKey: string,
-    ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly clearCacheKind: (
-      environmentId: EnvironmentId,
-      kind: ClientCacheKind,
-    ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly clearEnvironmentCache: (
-      environmentId: EnvironmentId,
-    ) => Effect.Effect<void, MobileDatabaseError>;
-    readonly clearAllCaches: Effect.Effect<void, MobileDatabaseError>;
-    readonly inspectCaches: Effect.Effect<
-      ReadonlyArray<ClientCacheSummaryRow>,
-      MobileDatabaseError
-    >;
-    readonly loadPreferencesJson: Effect.Effect<
-      Option.Option<StoredPreferencesJson>,
-      MobileDatabaseError
-    >;
-    readonly savePreferencesJson: (
-      payload: string,
-      updatedAt: number,
-    ) => Effect.Effect<void, MobileDatabaseError>;
+const SCHEMA_SQL = `
+  CREATE TABLE IF NOT EXISTS client_cache (
+    environment_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    cache_key TEXT NOT NULL,
+    schema_version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (environment_id, kind, cache_key)
+  ) WITHOUT ROWID;
+
+  CREATE INDEX IF NOT EXISTS client_cache_environment_updated
+    ON client_cache (environment_id, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS client_preferences (
+    singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS client_boot_snapshot (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    schema_version INTEGER NOT NULL,
+    payload TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`;
+
+function resolveOpenDatabaseSync(): ((name: string) => SQLiteDatabase) | null {
+  try {
+    const fn = SQLite.openDatabaseSync;
+    return typeof fn === "function" ? fn : null;
+  } catch {
+    return null;
   }
->()("@t3tools/mobile/persistence/mobile-database/MobileDatabase") {}
+}
+
+let cachedIsIosRuntime: boolean | undefined;
+
+function isIosRuntime(): boolean {
+  if (cachedIsIosRuntime !== undefined) return cachedIsIosRuntime;
+  if (typeof process !== "undefined" && Boolean(process.env?.VITEST)) {
+    cachedIsIosRuntime = false;
+    return false;
+  }
+  try {
+    const rn = require("react-native") as { readonly Platform?: { readonly OS?: string } };
+    cachedIsIosRuntime = rn.Platform?.OS === "ios";
+  } catch {
+    cachedIsIosRuntime = false;
+  }
+  return cachedIsIosRuntime;
+}
+
+function migrateDatabaseSync(database: SQLiteDatabase): void {
+  database.execSync(
+    "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+  );
+  const schema = database.getFirstSync<{ readonly user_version: number }>("PRAGMA user_version");
+  if ((schema?.user_version ?? 0) < MOBILE_DATABASE_SCHEMA_VERSION) {
+    database.withTransactionSync(() => {
+      database.execSync(SCHEMA_SQL);
+      database.execSync(`PRAGMA user_version = ${MOBILE_DATABASE_SCHEMA_VERSION};`);
+    });
+  }
+}
+
+async function migrateDatabaseAsync(database: SQLiteDatabase): Promise<void> {
+  await database.execAsync(
+    "PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+  );
+  const schema = await database.getFirstAsync<{ readonly user_version: number }>(
+    "PRAGMA user_version",
+  );
+  if ((schema?.user_version ?? 0) < MOBILE_DATABASE_SCHEMA_VERSION) {
+    await database.withExclusiveTransactionAsync(async (transaction) => {
+      await transaction.execAsync(SCHEMA_SQL);
+      await transaction.execAsync(`PRAGMA user_version = ${MOBILE_DATABASE_SCHEMA_VERSION};`);
+    });
+  }
+}
+
+/**
+ * Opens and migrates synchronously: the launch reads the boot snapshot and caches in the task
+ * that starts the connections, before UI modules evaluate.
+ */
+function openMigratedDatabaseSync(): SQLiteDatabase {
+  const openSync = resolveOpenDatabaseSync();
+  if (!openSync) {
+    throw new Error("expo-sqlite openDatabaseSync is unavailable.");
+  }
+  const database = openSync(DATABASE_NAME);
+  try {
+    migrateDatabaseSync(database);
+    return database;
+  } catch (cause) {
+    database.closeSync?.();
+    throw cause;
+  }
+}
+
+// Single shared handle when boot-snapshot opens before the Effect layer builds, so launch opens
+// SQLite once instead of holding two WAL connections to the same file.
+let earlyBootDatabase: SQLiteDatabase | null = null;
+let managedDatabase: SQLiteDatabase | null = null;
+let closingDatabase: SQLiteDatabase | null = null;
+
+/** Returns the open SQLite database synchronously for boot-snapshot reads and flushes, or null. */
+export function getSharedMobileDatabaseSync(): SQLiteDatabase | null {
+  if (managedDatabase !== null) {
+    return managedDatabase === closingDatabase ? null : managedDatabase;
+  }
+  if (earlyBootDatabase !== null) return earlyBootDatabase;
+  try {
+    earlyBootDatabase = openMigratedDatabaseSync();
+    return earlyBootDatabase;
+  } catch {
+    return null;
+  }
+}
+
+setBootSnapshotDatabaseProvider(getSharedMobileDatabaseSync);
+setProjectFaviconDatabaseProvider(getSharedMobileDatabaseSync);
+
+/** Releases an early boot handle if tests swap the underlying SQLite mock. */
+export function resetSharedMobileDatabaseForTests(): void {
+  if (earlyBootDatabase !== null) {
+    try {
+      earlyBootDatabase.closeSync?.();
+    } catch {
+      // Ignore close failures in test teardown.
+    }
+    earlyBootDatabase = null;
+  }
+  managedDatabase = null;
+  closingDatabase = null;
+}
+
+const acquireDatabase = Effect.gen(function* () {
+  if (earlyBootDatabase !== null) {
+    const adopted = earlyBootDatabase;
+    earlyBootDatabase = null;
+    return adopted;
+  }
+  const openSync = resolveOpenDatabaseSync();
+  if (openSync !== null) {
+    return yield* Effect.try({
+      try: openMigratedDatabaseSync,
+      catch: databaseError("open"),
+    });
+  }
+  const asyncDatabase = yield* Effect.tryPromise({
+    try: () => SQLite.openDatabaseAsync(DATABASE_NAME),
+    catch: databaseError("open"),
+  });
+  yield* Effect.tryPromise({
+    try: () => migrateDatabaseAsync(asyncDatabase),
+    catch: databaseError("migrate"),
+  });
+  return asyncDatabase;
+});
 
 const makeAvailable = Effect.gen(function* () {
   const database = yield* Effect.acquireRelease(
-    Effect.tryPromise({
-      try: async () => {
-        const SQLite = await import("expo-sqlite");
-        return SQLite.openDatabaseAsync(DATABASE_NAME);
-      },
-      catch: databaseError("open"),
-    }),
+    acquireDatabase.pipe(
+      Effect.tap((opened) =>
+        Effect.sync(() => {
+          managedDatabase = opened;
+        }),
+      ),
+    ),
     (openDatabase) =>
-      Effect.tryPromise({
-        try: () => openDatabase.closeAsync(),
-        catch: databaseError("close"),
-      }).pipe(Effect.ignore),
+      Effect.sync(() => {
+        closingDatabase = openDatabase;
+      }).pipe(
+        Effect.andThen(
+          Effect.tryPromise({
+            try: () => openDatabase.closeAsync(),
+            catch: databaseError("close"),
+          }),
+        ),
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (closingDatabase === openDatabase) {
+              closingDatabase = null;
+            }
+            if (managedDatabase === openDatabase) {
+              managedDatabase = null;
+            }
+          }),
+        ),
+      ),
   );
 
-  yield* Effect.tryPromise({
-    try: async () => {
-      await database.execAsync("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
-      const schema = await database.getFirstAsync<{ readonly user_version: number }>(
-        "PRAGMA user_version",
-      );
-      await database.withExclusiveTransactionAsync(async (transaction) => {
-        await transaction.execAsync(`
-              CREATE TABLE IF NOT EXISTS client_cache (
-                environment_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                cache_key TEXT NOT NULL,
-                schema_version INTEGER NOT NULL,
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL,
-                PRIMARY KEY (environment_id, kind, cache_key)
-              ) WITHOUT ROWID;
-
-              CREATE INDEX IF NOT EXISTS client_cache_environment_updated
-                ON client_cache (environment_id, updated_at DESC);
-
-              CREATE TABLE IF NOT EXISTS client_preferences (
-                singleton INTEGER PRIMARY KEY NOT NULL CHECK (singleton = 1),
-                payload TEXT NOT NULL,
-                updated_at INTEGER NOT NULL
-              );
-            `);
-      });
-      if ((schema?.user_version ?? 0) < DATABASE_SCHEMA_VERSION) {
-        await database.execAsync(`PRAGMA user_version = ${DATABASE_SCHEMA_VERSION};`);
-      }
-    },
-    catch: databaseError("migrate"),
-  });
+  const loadPreferencesSql = `SELECT payload, updated_at AS updatedAt
+                 FROM client_preferences
+                 WHERE singleton = 1`;
 
   return MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
       const now = yield* Clock.currentTimeMillis;
-      const row = yield* Effect.tryPromise({
-        try: () =>
-          database.getFirstAsync<{ readonly payload: string }>(
-            `SELECT payload
+      const sql = `SELECT payload
                      FROM client_cache
                      WHERE environment_id = ? AND kind = ? AND cache_key = ?
-                       AND (kind != 'pull-request' OR updated_at >= ?)`,
-            environmentId,
-            kind,
-            cacheKey,
-            now - 30 * 24 * 60 * 60_000,
-          ),
-        catch: databaseError("load-cache"),
-      });
+                       AND (kind != 'pull-request' OR updated_at >= ?)`;
+      const minUpdatedAt = now - 30 * 24 * 60 * 60_000;
+      // Read small boot-critical caches synchronously when safe so live deltas from iOS
+      // T3EarlySocket never wait behind UI module evaluation on an async SQLite bridge hop.
+      const readSync =
+        typeof database.getFirstSync === "function" &&
+        (kind === "server-config" || (isIosRuntime() && (kind === "shell" || kind === "thread")));
+      const row = readSync
+        ? yield* Effect.try({
+            try: () =>
+              database.getFirstSync<{ readonly payload: string }>(
+                sql,
+                environmentId,
+                kind,
+                cacheKey,
+                minUpdatedAt,
+              ),
+            catch: databaseError("load-cache"),
+          })
+        : yield* Effect.tryPromise({
+            try: () =>
+              database.getFirstAsync<{ readonly payload: string }>(
+                sql,
+                environmentId,
+                kind,
+                cacheKey,
+                minUpdatedAt,
+              ),
+            catch: databaseError("load-cache"),
+          });
       return Option.fromNullishOr(row?.payload);
     }),
     listCache: Effect.fn("MobileDatabase.listCache")((kind) =>
@@ -309,15 +390,17 @@ const makeAvailable = Effect.gen(function* () {
         })),
       ),
     ),
-    loadPreferencesJson: Effect.tryPromise({
-      try: () =>
-        database.getFirstAsync<StoredPreferencesJson>(
-          `SELECT payload, updated_at AS updatedAt
-                 FROM client_preferences
-                 WHERE singleton = 1`,
-        ),
-      catch: databaseError("load-preferences"),
-    }).pipe(Effect.map(Option.fromNullishOr)),
+    loadPreferencesJson: Effect.suspend(() =>
+      typeof database.getFirstSync === "function"
+        ? Effect.try({
+            try: () => database.getFirstSync<StoredPreferencesJson>(loadPreferencesSql),
+            catch: databaseError("load-preferences"),
+          })
+        : Effect.tryPromise({
+            try: () => database.getFirstAsync<StoredPreferencesJson>(loadPreferencesSql),
+            catch: databaseError("load-preferences"),
+          }),
+    ).pipe(Effect.map(Option.fromNullishOr)),
     savePreferencesJson: Effect.fn("MobileDatabase.savePreferencesJson")((payload, updatedAt) =>
       Effect.tryPromise({
         try: () =>
