@@ -117,6 +117,11 @@ export const DiffViewProps = Schema.Struct({
    * browser streams stop until it shows again.
    */
   onScreen: Schema.optional(Schema.Boolean),
+  /**
+   * False while closed but kept mounted, as apps/web's collapsible panel: it shrinks to no width
+   * (animated with panel animations), takes no input, and its streams stop as when off screen.
+   */
+  open: Schema.optional(Schema.Boolean),
   cwd: Schema.String,
   files: Schema.Array(DiffFileEntry),
   theme: Schema.Literals(["dark", "light"]),
@@ -2254,8 +2259,10 @@ export const DiffViewNoDeps = Html.component({
       ? ""
       : "max-w-[70vw] max-[980px]:fixed max-[980px]:inset-y-0 max-[980px]:right-0 max-[980px]:z-50 max-[980px]:w-[min(42vw,28rem)]! max-[980px]:min-w-80 max-[980px]:max-w-[28rem] max-[980px]:shadow-lg/5 max-[760px]:w-[min(88vw,24rem)]! max-[760px]:min-w-0";
     // `contents`: the wrapper takes no box, so the aside stays a flex item of the thread row.
+    const open = props.open !== false;
     return h.div.class("contents").children(
-      !model.maximized &&
+      open &&
+        !model.maximized &&
         h.div
           .key("sheet-backdrop")
           .attr("aria-hidden", "true")
@@ -2267,12 +2274,20 @@ export const DiffViewNoDeps = Html.component({
         .attrs(workspaceAreaAttrs("panel", 4))
         .attr("aria-label", m(msg("Workspace panel")))
         .attr("data-maximized", model.maximized ? "" : undefined)
+        .attr("inert", open ? undefined : "")
+        .attr("aria-hidden", open ? undefined : "true")
         .class(
           "relative flex h-full min-h-0 min-w-0 shrink-0 flex-col self-stretch border-l border-border bg-background text-foreground",
           sheet,
+          // apps/web PreviewPanelShell: the width eases open and shut while panel animations are
+          // on; a drag follows the pointer without it.
+          "[[data-panel-animations=true]_&]:motion-safe:transition-[width] [[data-panel-animations=true]_&]:motion-safe:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:motion-safe:ease-out data-resizing:transition-none!",
+          open
+            ? "[[data-panel-animations=true]_&]:motion-safe:starting:w-0!"
+            : "pointer-events-none overflow-hidden border-l-0 max-[980px]:hidden",
         )
         // Maximized, the panel takes the whole row and the chat column shrinks to nothing.
-        .style({ width: model.maximized ? "100%" : `${model.width}px` })
+        .style({ width: !open ? "0px" : model.maximized ? "100%" : `${model.width}px` })
         .children(
           model.maximized
             ? null

@@ -62,6 +62,9 @@ export const TrackResizeDrag = Mount.makeStream(
               let size = startSize;
               handle.setPointerCapture(event.pointerId);
               document.body.style.userSelect = "none";
+              // A target whose size animates (the right panel's open/close) follows the pointer
+              // without its transition while dragged.
+              target.setAttribute("data-resizing", "");
               const onMove = (move: PointerEvent) => {
                 const pos = args.axis === "x" ? move.clientX : move.clientY;
                 size = Math.round(
@@ -74,6 +77,7 @@ export const TrackResizeDrag = Mount.makeStream(
                 handle.removeEventListener("pointerup", onUp);
                 handle.removeEventListener("pointercancel", onUp);
                 document.body.style.userSelect = "";
+                target.removeAttribute("data-resizing");
                 if (size !== startSize) Queue.offerUnsafe(queue, size);
               };
               handle.addEventListener("pointermove", onMove);

@@ -203,6 +203,8 @@ export const ThreadViewProps = Schema.Struct({
   scripts: Schema.optional(Schema.Array(ProjectScriptItem)),
   modelOptions: Schema.Array(ProviderModelOption),
   diffPanelOpen: Schema.Boolean,
+  /** The panel was opened before: it stays mounted, collapsed, while closed. */
+  diffPanelMounted: Schema.optional(Schema.Boolean),
   terminalOpen: Schema.Boolean,
   /** The drawer was opened before: it stays mounted, hidden, while closed. */
   terminalMounted: Schema.optional(Schema.Boolean),
@@ -2882,11 +2884,12 @@ const ThreadViewBase = Html.component({
               }),
           ),
 
-        h.props.diffPanelOpen &&
+        (h.props.diffPanelOpen || h.props.diffPanelMounted === true) &&
           DiffView(h, {
             key: `diff:${h.props.threadId}:${workspaceCwd}`,
             props: {
-              ...(hidden ? { onScreen: false } : {}),
+              ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
+              ...(h.props.diffPanelOpen ? {} : { open: false }),
               cwd: workspaceCwd,
               files: derived.diffFiles,
               theme: h.props.theme,

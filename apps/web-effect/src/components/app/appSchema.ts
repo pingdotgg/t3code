@@ -42,6 +42,11 @@ export type AppRequest = typeof AppRequest.Type;
 
 export const AppModel = Schema.Struct({
   route: AppRoute,
+  /**
+   * The route whose first frames have painted. apps/web's usePanelNavigationSuppression: panel
+   * animations wait two frames after navigation, so a new route's panels draw in place.
+   */
+  paintedRoute: Schema.String,
   /** The UI language whose catalog has loaded; App shares it through `I18n`. */
   locale: Schema.String,
   authState: Schema.Literals(["checking", "authenticated", "needs-pairing"]),
@@ -108,6 +113,7 @@ export type AppModel = typeof AppModel.Type;
 
 export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
+  PaintedRoute: { key: Schema.String },
   ChangedLocale: { locale: Schema.String },
   CheckedAuth: {
     authenticated: Schema.Boolean,

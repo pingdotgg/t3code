@@ -262,6 +262,22 @@ const findAsk = (model: AppModel): PageAsk | null => {
 };
 
 /** Whether `route` leaves the page an unhandled page ask was for. */
+/** A route's identity for the painted-route check: its tag and params. */
+const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
+
+/** Two animation frames, as apps/web waits before re-enabling panel animations. */
+const afterTwoFrames = Effect.callback<void>((resume) => {
+  if (typeof window === "undefined") return resume(Effect.void);
+  let second = 0;
+  const first = window.requestAnimationFrame(() => {
+    second = window.requestAnimationFrame(() => resume(Effect.void));
+  });
+  return Effect.sync(() => {
+    window.cancelAnimationFrame(first);
+    window.cancelAnimationFrame(second);
+  });
+});
+
 const pageAskLeft = (request: AppRequest | null, route: AppRoute) => {
   if (request === null) return false;
   switch (request.ask._tag) {
@@ -345,6 +361,7 @@ export const AppNoDeps = Html.component({
         requestSeq: 0,
         error: null,
         focus: NO_FOCUS_CONTEXT,
+        paintedRoute: "",
       }).run(CheckAuth.make({}));
       // A route that only forwards does so on load too, not only on navigation.
       const redirect = redirectOf($.props.route);
@@ -353,6 +370,8 @@ export const AppNoDeps = Html.component({
         : step.run(Router.replace(AppRoute, redirect).pipe(Command.asNoop));
     },
     update: {
+      PaintedRoute: ($, { key }) =>
+        key === $.model.paintedRoute ? $ : $.evolve({ paintedRoute: key }),
       ChangedRoute: ($, { route }) => {
         const redirect = redirectOf(route);
         if (redirect !== null) {
@@ -1065,6 +1084,13 @@ export const AppNoDeps = Html.component({
         : DEFAULT_RESOLVED_KEYBINDINGS;
       return [
         Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        model.paintedRoute !== routeKeyOf(model.route) &&
+          Subscription.make(
+            `painted-route:${routeKeyOf(model.route)}`,
+            Stream.fromEffect(afterTwoFrames).pipe(
+              Stream.map(() => AppMessage.PaintedRoute({ key: routeKeyOf(model.route) })),
+            ),
+          ),
         Subscription.make(
           "environments",
           Stream.unwrap(
@@ -1229,6 +1255,12 @@ export const AppNoDeps = Html.component({
       // Thread-scoped toasts show while their thread is the open one.
       const activeThread = activeThreadOf(model);
       const activeThreadScope = activeThread === null ? null : scopedThreadKey(activeThread);
+      const animationMs = Option.match(AsyncResult.value(h.queries.clientSettings), {
+        onNone: () => 0,
+        onSome: (settings) => settings.panelAnimationDurationMs,
+      });
+      // apps/web's usePanelNavigationSuppression: off until the route's first frames painted.
+      const panelAnimations = model.paintedRoute === routeKeyOf(model.route) ? animationMs : 0;
       return I18n(h, {
         key: "i18n",
         props: { locale: model.locale },
@@ -1281,7 +1313,14 @@ export const AppNoDeps = Html.component({
             children: [
               Toast.ScopedOwner(h, {
                 props: { scope: activeThreadScope },
-                view: () => h.div.class("contents").children(AppView(h, model)),
+                view: () =>
+                  h.div
+                    .class("contents")
+                    // apps/web AppSidebarLayout's panel animation switch and duration; the
+                    // classes that animate also check reduced motion.
+                    .attr("data-panel-animations", panelAnimations > 0 ? "true" : "false")
+                    .style({ "--panel-animation-duration": `${panelAnimations}ms` })
+                    .children(AppView(h, model)),
               }),
               ToasterRelay(h, {}),
             ],

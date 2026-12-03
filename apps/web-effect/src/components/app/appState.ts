@@ -129,6 +129,11 @@ export const terminalOpenIn = (stores: PanelStores, threadKey: string): boolean 
     "terminalOpen",
   ) === true;
 
+/** Whether `threadKey`'s right panel was ever opened: it then stays mounted, collapsed, while closed. */
+export const rightPanelOpenedIn = (stores: PanelStores, threadKey: string): boolean =>
+  fieldOf(fieldOf(fieldOf(stores.rightPanel.state, "byThreadKey"), threadKey), "isOpen") !==
+  undefined;
+
 /**
  * Whether `threadKey`'s drawer was ever opened (the store keeps its entry once it was): its
  * drawer then stays mounted while closed, as apps/web's persistent drawer, so shells live on.
