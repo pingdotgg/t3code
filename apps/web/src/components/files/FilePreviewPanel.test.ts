@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { assetMediaActionsSource } from "../chat/ChatMarkdownMedia";
 import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
@@ -170,6 +171,16 @@ describe("workspaceAssetResource", () => {
         draft: true,
       }),
     ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "/repo/docs/guide.pdf" });
+    expect(
+      assetMediaActionsSource({
+        environmentId: input.threadRef.environmentId,
+        resource: { _tag: "draft-workspace-file", cwd: "/repo", path: "./docs/shot.png" },
+        kind: "image",
+        name: "shot.png",
+        src: null,
+        workspaceRoot: "/repo",
+      }).reference,
+    ).toMatchObject({ path: "/repo/docs/shot.png", relativePath: "docs/shot.png" });
   });
 });
 

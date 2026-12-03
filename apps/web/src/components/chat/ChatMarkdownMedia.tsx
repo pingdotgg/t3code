@@ -373,12 +373,18 @@ export function assetMediaActionsSource(input: {
   readonly pending?: boolean | undefined;
 }): MediaActionSource {
   const { environmentId, resource } = input;
+  const root = input.workspaceRoot?.replace(/[\\/]+$/, "");
   const path =
-    resource._tag === "media-file" || resource._tag === "draft-workspace-file"
+    resource._tag === "media-file"
       ? resource.path
-      : resource._tag === "workspace-file" && input.workspaceRoot
-        ? `${input.workspaceRoot.replace(/[\\/]+$/, "")}/${resource.path}`
-        : undefined;
+      : resource._tag === "draft-workspace-file"
+        ? // A draft names a workspace file `./`-relative so the server grants it workspace access.
+          resource.path.startsWith("./")
+          ? root && `${root}/${resource.path.slice(2)}`
+          : resource.path
+        : resource._tag === "workspace-file" && root
+          ? `${root}/${resource.path}`
+          : undefined;
   const reference = path
     ? mediaFileReference(path, input.workspaceRoot)
     : input.originalUrl
