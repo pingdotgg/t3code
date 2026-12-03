@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => {
   const listeners = new Set<() => void>();
   return {
     version: 0,
+    updateEverythingArgs: [] as unknown[],
     isElectron: true,
     update: null as DesktopUpdateState | null,
     hasUpdates: false,
@@ -43,7 +44,8 @@ vi.mock("../../env", async (importOriginal) => ({
 vi.mock("./useUpdateEverything", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
-    useUpdateEverything: () => {
+    useUpdateEverything: (...args: unknown[]) => {
+      mocks.updateEverythingArgs = args;
       useSyncExternalStore(mocks.subscribe, () => mocks.version);
       return {
         hasUpdates: mocks.hasUpdates,
@@ -201,6 +203,15 @@ describe("SidebarUpdatePill update everything", () => {
 
     await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
     expect(checkForUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the fleet on OminaX's own release instead of npm's t3", async () => {
+    setup(nightlyUpdate(RELEASE_NOTES), { hasUpdates: true });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: "Update everything" }));
+
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toBeVisible();
+    expect(mocks.updateEverythingArgs).toEqual(["0.0.50-nightly.2"]);
   });
 
   it("exposes the machines as a table with each value in its column", async () => {

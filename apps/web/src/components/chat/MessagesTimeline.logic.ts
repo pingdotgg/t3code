@@ -1867,7 +1867,9 @@ export function deriveMessagesTimelineRows(
   const timelineEntries = timelineRowEntries(input);
   const embedAnchors = new Map<string, MessageId>();
   const repliesByRun = new Map<RunId, Array<{ messageId: MessageId; index: number }>>();
-  input.timelineEntries.forEach((entry, index) => {
+  // Anchor only on replies that get a row.
+  const anchorEntries = withoutSupersededBlankReplies(input.timelineEntries);
+  anchorEntries.forEach((entry, index) => {
     if (
       entry.kind !== "message" ||
       entry.message.role !== "assistant" ||
@@ -1880,7 +1882,7 @@ export function deriveMessagesTimelineRows(
     replies.push({ messageId: entry.message.id, index });
     repliesByRun.set(runId, replies);
   });
-  input.timelineEntries.forEach((entry, index) => {
+  anchorEntries.forEach((entry, index) => {
     if (entry.kind !== "html-render" || entry.runId === null) return;
     const closest = repliesByRun
       .get(entry.runId)

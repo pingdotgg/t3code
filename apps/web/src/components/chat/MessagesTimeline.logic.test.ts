@@ -5874,6 +5874,19 @@ it("anchors embeds to the closest finished assistant reply in the same run", () 
   expect(computeStableMessagesTimelineRows(deriveMessagesTimelineRows(input), previous)).toBe(
     previous,
   );
+  const blank = reply("blank-closing");
+  const withBlankClosing = deriveMessagesTimelineRows({
+    ...input,
+    timelineEntries: [
+      reply("answer"),
+      reply("other-run", RunId.make("other")),
+      embed("picture"),
+      blank.kind === "message" ? { ...blank, message: { ...blank.message, text: "" } } : blank,
+    ],
+  });
+  expect(withBlankClosing.find((row) => row.id === "picture")).toMatchObject({
+    anchorMessageId: "answer",
+  });
 });
 
 it("marks only the quiz card an answer names as answered", () => {
