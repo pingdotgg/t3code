@@ -18,6 +18,7 @@ import {
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
+  samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
@@ -234,6 +235,7 @@ describe("ranking what a search found", () => {
     ["welcome wizard", "Add the welcome wizard"],
     ["24", "Upgrade Node to 24"],
     ["cafe\u0301", "Fix caf\u00e9"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
   ])(
     "puts the pull request whose title says %j above one that merely mentions it",
     (query, title) => {
@@ -249,11 +251,12 @@ describe("ranking what a search found", () => {
     },
   );
 
-  it("matches pull requests across NFC and NFD Unicode forms", () => {
-    const precomposed = row({ number: 1, title: "Fix caf\u00e9" });
-    const decomposed = row({ number: 2, title: "Fix cafe\u0301" });
-    expect(matchesPullRequestQuery(precomposed, "cafe\u0301")).toBe(true);
-    expect(matchesPullRequestQuery(decomposed, "caf\u00e9")).toBe(true);
+  it.each([
+    ["cafe\u0301", "Fix caf\u00e9"],
+    ["caf\u00e9", "Fix cafe\u0301"],
+    ["έλεγχοσ", "Έλεγχος σύνδεσης"],
+  ])("matches a pull request title for query %s", (query, title) => {
+    expect(matchesPullRequestQuery(row({ title }), query)).toBe(true);
   });
 
   it("keeps loaded partial-word matches the host's whole-word search missed, after its answer", () => {
@@ -503,7 +506,7 @@ describe("remembered pull request list controls", () => {
   // regression: a pasted search over 200 characters reset every remembered control
   it("keeps every control when long text is remembered", () => {
     const storage = makeStorage();
-    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const [long, kept] = [`${"a".repeat(198)}🇺🇸 rest`, "a".repeat(198)];
     const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
     const text = (value: string) => ({ host: value, q: value, author: value });
     const controls = { involvement: "authored", state: "merged" } as const;
@@ -693,6 +696,27 @@ describe("merging the environments' own listings", () => {
         detail: null,
       },
     ]);
+  });
+
+  it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
+    const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
+
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/web": "b", "github.com acme/docs": "a" } },
+        asked,
+      ),
+    ).toBe(true);
+    expect(samePullRequestListCursors({ [ENV_1]: { "github.com acme/docs": "a" } }, asked)).toBe(
+      false,
+    );
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "c" } },
+        asked,
+      ),
+    ).toBe(false);
+    expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 
   it("keeps continuations from every project batch on the same environment", () => {

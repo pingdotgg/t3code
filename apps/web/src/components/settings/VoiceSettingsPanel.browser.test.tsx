@@ -364,7 +364,7 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("No models match.")).toBeVisible();
           await userEvent.clear(search);
           const languages = screen.getByRole("button", { name: /^Filter by language/ });
-          const languageSearch = screen.getByRole("textbox", { name: "Search languages" });
+          const languageSearch = screen.getByPlaceholder("Search languages");
           await userEvent.click(languages);
           await userEvent.fill(languageSearch, "fr");
           const french = screen.getByRole("menuitemcheckbox", { name: "French", exact: true });
@@ -373,12 +373,15 @@ it("tests the selected model after download and preserves its transcript across 
           await expect.element(screen.getByText("Bilingual", { exact: true })).toBeVisible();
           await expect.element(screen.getByText("B+", { exact: true })).toBeVisible();
           expect(screen.container.querySelector("#transcription-test")).toHaveAttribute("hidden");
-          await userEvent.click(languages);
+          languages.element().focus();
+          await userEvent.keyboard("{Enter}");
           await expect.element(languageSearch).toHaveValue("");
           await expect
             .element(screen.getByRole("menuitemcheckbox", { name: "All languages", exact: true }))
             .toBeVisible();
-          await userEvent.fill(languageSearch, "fr");
+          await expect.element(languageSearch).toHaveFocus();
+          await userEvent.keyboard("fr");
+          await expect.element(languageSearch).toHaveValue("fr");
           await userEvent.click(french);
           await userEvent.keyboard("{Escape}");
           await expect.element(result).toBeVisible();
@@ -986,4 +989,72 @@ it("keeps a newer microphone list when an older refresh finishes last", async ()
 
   await act(async () => olderScan.resolve([usb, internal]));
   expect(row.element()).toHaveTextContent("1USB microphoneNot connected");
+});
+
+it("finds French in the voice language filter with decomposed accents", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-language-nfd"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const prepared = { ...target, target, socketUrl: target.wsBaseUrl, httpAuthorization: null };
+  const model: EnvironmentSpeechModel = {
+    id: "multilingual",
+    name: "Multilingual",
+    description: "",
+    size: 100,
+    languages: ["en", "fr", "de"],
+    accuracy: 1,
+    speed: 1,
+    recommended: true,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: false,
+    state: "downloadable",
+  };
+  const status = {
+    supported: true,
+    state: "missing-model",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") return Promise.resolve(Response.json(status));
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+    { locale: "fr" },
+  );
+  const languages = screen.getByRole("button", { name: /^Filtrer par langue/ });
+  await userEvent.click(languages);
+  const languageSearch = screen.getByPlaceholder("Rechercher une langue");
+  const french = screen.getByRole("menuitemcheckbox", { name: "français", exact: true });
+  await userEvent.fill(languageSearch, "fran\u00e7ais");
+  await expect.element(french).toBeVisible();
+  await userEvent.fill(languageSearch, "franc\u0327ais");
+  await expect.element(french).toBeVisible();
+  await userEvent.fill(languageSearch, "fr");
+  await expect.element(french).toBeVisible();
 });

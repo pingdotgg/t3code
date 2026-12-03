@@ -6,6 +6,7 @@ describe("commandProgramName", () => {
   it.each([
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
+    ["bash -c - '-e'", "-e"],
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
@@ -41,6 +42,7 @@ describe("commandProgramName", () => {
   it.each([
     ["sudo -u root pnpm test", "pnpm"],
     ["zsh script.sh -c 'git status'", "zsh"],
+    ["bash - -c 'git status'", "bash"],
     ["zsh -onoclobber run.sh", "zsh"],
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
@@ -164,6 +166,13 @@ describe("commandProgramName", () => {
     ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
     ["sudo -Sp '' vp test run", "vp"],
     ["sudo --non-interactive --stdin --login vp test run", "vp"],
+    ["exec -ca myname git status", "git"],
+    ["exec -cla myname git status", "git"],
+    ["exec -camyname git status", "git"],
+    ["exec -ca >out myname git status", "git"],
+    ["exec -ca <<<'first\nsecond' myname git status", "git"],
+    ["exec >out -ca myname git status", "git"],
+    ["exec -ca '>out' git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -178,6 +187,9 @@ describe("commandProgramName", () => {
   it.each([
     "command -v git",
     "exec > output.log",
+    "exec -ca",
+    "exec -ca myname",
+    "exec -ca >out myname",
     "env CI=1 cd /tmp && npm test",
     "$PY scripts/check.py",
     "& { Get-Process }",
@@ -210,6 +222,15 @@ describe("commandProgramName", () => {
   });
 
   it.each([
+    ["echo ${a:- #1}", "echo"],
+    ["x=${a:-$( # '\n printf hi\n) #1} # comment; npm test\ngit status", "git"],
+    ["x=${a:-<( # '\n printf hi\n) #1}; git status", "git"],
+    ["x=${a:-$(printf %s }) #1}; git status", "git"],
+  ])("keeps hashes inside unquoted parameter expansions: %j", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
     [">/tmp/log && npm test", "npm"],
     ["cd /tmp && 2>& 1 node app.js", "node"],
     ["cd /tmp && {output}>/tmp/log deno test", "deno"],
@@ -232,9 +253,25 @@ describe("commandProgramName", () => {
     ['cd . <<""\npretend\n\nprintf ok', "printf"],
     [": <<< hi\nprintf '%s' visible", "printf"],
     [": <<<-hi && printf '%s' visible", "printf"],
+    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
+    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
+
+  it.each([
+    [": <<EOF\nbody\\\nEOF\necho wrong\nEOF\nprintf ok\n", "printf"],
+    [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
+    [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nEO\\\nF\nprintf ok\n", null],
+    ["dash -c ': <<EOF\nEO\\\nF\nprintf ok\n'", null],
+  ])(
+    "joins continued lines before matching an unquoted heredoc delimiter: %s",
+    (command, program) => {
+      expect(commandProgramName(command)).toBe(program);
+    },
+  );
 
   it("bounds nested shell unwrapping", () => {
     let command = "git status";
@@ -276,6 +313,12 @@ describe("commandDisplayText with shell option terminators", () => {
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
   ])("shows %j as %j", (input, expected) => {
     expect(commandDisplayText(input)).toBe(expected);
+  });
+});
+
+describe("commandDisplayText with trailing shell separators", () => {
+  it.each(["bash -c 'echo hi'&", "bash -c 'echo hi';"])("keeps the wrapper in %s", (input) => {
+    expect(commandDisplayText(input)).toBe(input);
   });
 });
 

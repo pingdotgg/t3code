@@ -188,6 +188,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([
+    ["Use #", String.raw`Use \#`],
+    ["Comments start with ###", String.raw`Comments start with \###`],
+    ["#", String.raw`\#`],
+  ])("keeps trailing hashes in copied headings: %s", (heading, escaped) => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("H2").append(new FakeText(heading)),
+      new FakeElement("P").append(new FakeText("Score: 5 #")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(container));
+
+    expect({ copied, heading: inline(readBack(copied)) }).toEqual({
+      copied: `## ${escaped}\n\nScore: 5 #`,
+      heading: ["h2", heading],
+    });
+  });
+
   it("copies the complete quote, source, and comment instead of the comment-only chip label", () => {
     const citation = {
       version: 1 as const,
@@ -265,6 +282,15 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(paragraph.tagName).toBe("p");
     expect(paragraph.children.map(inline)).toEqual([["text", value]]);
   });
+
+  it.each(["Type &copy; for the sign", "Use &#35; or &amp; here"])(
+    "copies a literal character reference that the chat shows as text: %s",
+    (value) => {
+      const container = new FakeElement("DIV").append(new FakeText(value));
+      const paragraph = readBack(serializeRenderedMarkdownFragment(asNode(container)));
+      expect(paragraph.children.map(inline)).toEqual([["text", value]]);
+    },
+  );
 
   // Pull request comments read raw HTML, both in the editor preview and on the forge.
   it.each([
@@ -409,9 +435,22 @@ describe("serializeRenderedMarkdownFragment", () => {
     ]);
   });
 
+  it("copies a bare web address as shown when its destination is the normalized spelling", () => {
+    const container = new FakeElement("DIV").append(
+      new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
+        new FakeText("https://de.wikipedia.org/wiki/Straße"),
+      ),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
+      "https://de.wikipedia.org/wiki/Straße",
+    );
+  });
+
   it.each([
     ["array[index]", "https://example.com"] as const,
     ["C:\\repo\\file[1].ts", "https://example.com"] as const,
+    ["https://T3.CODES/docs.", "https://t3.codes/docs."] as const,
+    ["https://T3.CODES/docs)", "https://t3.codes/docs)"] as const,
     ...[
       "support@example.com?subject=Help",
       "foo",
@@ -474,6 +513,31 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
     expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
       "0. A\n5. B\n6. C\n0. D",
+    );
+  });
+
+  it("keeps both items when copying a list that starts at the nine-digit marker limit", () => {
+    const rendered = readBack("999999999. first\n1. second");
+    expect(rendered.properties.start).toBe("999999999");
+    expect(elementsOf(rendered).map(textOf)).toEqual(["first", "second"]);
+    const list = new FakeElement("OL", [], { start: "999999999" }).append(
+      new FakeElement("LI").append(new FakeText("first")),
+      new FakeElement("LI").append(new FakeText("second")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    const reread = readBack(copied);
+    expect(reread.tagName).toBe("ol");
+    expect(reread.properties.start).toBe("999999999");
+    expect(elementsOf(reread).map(textOf)).toEqual(["first", "second"]);
+  });
+
+  it("keeps the shown numbers when copying items past the nine-digit marker limit", () => {
+    const list = new FakeElement("OL", [], { start: "1000000000" }).append(
+      new FakeElement("LI").append(new FakeText("second")),
+      new FakeElement("LI").append(new FakeText("third")),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)))).toBe(
+      "1000000000. second\n1000000001. third",
     );
   });
 
