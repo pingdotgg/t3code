@@ -22019,6 +22019,9 @@
   "343254bd9478dcea": "Nenhuma pergunta desse tipo aguarda você.",
   "63b544ca065ab8d5": "Ocultar puladas",
   "8ee0c7ef7b01eb58": ["Mostrar puladas (", ["count"], ")"],
+  "d0e11ec20c00e2de": "Execuções mais antigas podem estar faltando.",
+  "ff237aa5b75942e1": "Execuções puladas mais antigas podem estar faltando.",
+  "3c70971f3a5b5719": ["Mostrar as ", ["count"], " puladas mais recentes"],
   "cae5c3205c01d062": [
     {
       "t": "span",

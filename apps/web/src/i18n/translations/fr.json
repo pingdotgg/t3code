@@ -22114,6 +22114,9 @@
   "343254bd9478dcea": "Aucune question de ce type ne vous attend.",
   "63b544ca065ab8d5": "Masquer les éléments ignorés",
   "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
+  "d0e11ec20c00e2de": "Des exécutions plus anciennes peuvent manquer.",
+  "ff237aa5b75942e1": "Des exécutions ignorées plus anciennes peuvent manquer.",
+  "3c70971f3a5b5719": ["Afficher les ", ["count"], " ignorés les plus récents"],
   "cae5c3205c01d062": [
     {
       "t": "span",

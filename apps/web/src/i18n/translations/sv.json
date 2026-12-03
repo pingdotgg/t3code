@@ -21870,6 +21870,9 @@
   "343254bd9478dcea": "Inga frågor av den här typen väntar på dig.",
   "63b544ca065ab8d5": "Dölj överhoppade",
   "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
+  "d0e11ec20c00e2de": "Äldre körningar kan saknas.",
+  "ff237aa5b75942e1": "Äldre överhoppade körningar kan saknas.",
+  "3c70971f3a5b5719": ["Visa de senaste överhoppade (", ["count"], ")"],
   "cae5c3205c01d062": [
     {
       "t": "span",

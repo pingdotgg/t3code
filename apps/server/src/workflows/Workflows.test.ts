@@ -1163,7 +1163,7 @@ it.effect("a paused run with an infinite retry delay stays readable and resumabl
         const { runId } = yield* workflows.start("pause-infinity", {}, { idempotencyKey: "one" });
         yield* Deferred.await(paused);
 
-        const listed = yield* workflows.list({ status: "paused" });
+        const listed = (yield* workflows.list({ status: "paused" })).runs;
         assert.lengthOf(listed, 1);
         assert.include(listed[0], { runId, status: "paused", resumesAt: null });
         assert.include((yield* workflows.get(runId)).run, { status: "paused", resumesAt: null });
@@ -2075,7 +2075,7 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
         const workflows = yield* Workflows.Workflows;
         // The kid of a parent that waits on it, once the kid itself waits.
         const heldKid = Effect.gen(function* () {
-          const kid = (yield* workflows.list({})).find(
+          const kid = (yield* workflows.list({})).runs.find(
             (run) =>
               run.workflow === "kid" && (run.status === "running" || run.status === "waiting"),
           );
@@ -2127,7 +2127,7 @@ it.effect("an invoked run reports how it ended, and cancelling the parent cancel
           'named "kid"',
         );
         assert.deepStrictEqual(
-          (yield* workflows.list()).filter((run) => run.parentRunId === clash.runId),
+          (yield* workflows.list()).runs.filter((run) => run.parentRunId === clash.runId),
           [],
         );
         const byName = yield* workflows.start("clash", { byName: true }, { idempotencyKey: "n" });
@@ -2164,7 +2164,7 @@ it.effect("a cancel cut off midway still tells the run that invoked it", () =>
         const workflows = yield* Workflows.Workflows;
         const parent = yield* workflows.start("parent", { mode: "hold" }, { idempotencyKey: "h" });
         yield* workflows.waitFor(parent.runId, (run) => run.detail === "kid");
-        const kid = (yield* workflows.list({})).find((run) => run.workflow === "kid");
+        const kid = (yield* workflows.list({})).runs.find((run) => run.workflow === "kid");
         yield* workflows.waitFor(kid!.runId, status("waiting"));
         const cancelling = yield* Effect.forkChild(workflows.cancel(kid!.runId, "changed my mind"));
         yield* Deferred.await(reached);
@@ -2433,7 +2433,9 @@ it.effect(
     Effect.gen(function* () {
       const { boot } = yield* harness();
       const nightly = (workflows: Workflows.Workflows["Service"]) =>
-        Effect.map(workflows.list(), (runs) => runs.filter((run) => run.workflow === "nightly"));
+        Effect.map(workflows.list(), ({ runs }) =>
+          runs.filter((run) => run.workflow === "nightly"),
+        );
       yield* boot(
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
@@ -2499,7 +2501,7 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
     );
     const { boot, forge } = yield* harness(store);
     const triaged = (workflows: Workflows.Workflows["Service"]) =>
-      Effect.map(workflows.list(), (runs) => runs.filter((run) => run.workflow === "triage"));
+      Effect.map(workflows.list(), ({ runs }) => runs.filter((run) => run.workflow === "triage"));
     forge.open.push(issueAt("1", "1969-12-31T23:00:00.000Z"));
     // Before the mark too, written the way some hosts write a time.
     forge.open.push(issueAt("3", "1970-01-01T00:30:00+01:00"));
@@ -2576,7 +2578,7 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         yield* workflows.sweep;
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        const runs = yield* workflows.list();
+        const { runs } = yield* workflows.list();
         const results = yield* Effect.forEach(runs, (run) =>
           Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
         );
@@ -2602,7 +2604,7 @@ it.effect("an unrepresentable workflow interval does not block a healthy schedul
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
         assert.deepStrictEqual(
-          new Set((yield* workflows.list()).map((run) => run.workflow)),
+          new Set((yield* workflows.list()).runs.map((run) => run.workflow)),
           new Set(["healthy"]),
         );
       }),
@@ -2816,7 +2818,7 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         assert.isUndefined(yield* store.run(ping.runId));
         assert.isDefined(yield* store.run(hello.runId));
         // A retry of the deleted run says so and starts nothing.
-        const before = (yield* store.runs(undefined)).length;
+        const before = (yield* store.runs(undefined)).rows.length;
         const retried = yield* workflows
           .deliver({
             hookId: hookId!,
@@ -2825,7 +2827,7 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
           })
           .pipe(Effect.flip);
         assert.equal(retried._tag, "WorkflowInputError");
-        assert.lengthOf(yield* store.runs(undefined), before);
+        assert.lengthOf((yield* store.runs(undefined)).rows, before);
       }),
     ).pipe(
       Effect.provide(
@@ -2855,13 +2857,13 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
           forge.open.push(issueAt("1", "1970-01-01T00:01:00Z"));
           yield* TestClock.adjust("2 minutes");
           yield* workflows.sweep;
-          const [run] = yield* workflows.list();
+          const [run] = (yield* workflows.list()).runs;
           yield* workflows.waitFor(run!.runId, status("skipped"));
           // An empty poll leaves the cursor behind the run, and the sweep prunes it.
           forge.open.length = 0;
           yield* TestClock.adjust("2 hours");
           yield* workflows.sweep;
-          assert.lengthOf(yield* workflows.list(), 0);
+          assert.lengthOf((yield* workflows.list()).runs, 0);
         }),
         [definition],
       );
@@ -2870,7 +2872,7 @@ it.effect("does not run an issue trigger again after its skipped run is pruned",
         Effect.gen(function* () {
           const workflows = yield* Workflows.Workflows;
           yield* workflows.sweep;
-          const runs = yield* workflows.list();
+          const { runs } = yield* workflows.list();
           assert.lengthOf(runs, 1);
           yield* workflows.waitFor(runs[0]!.runId, status("skipped"));
           assert.deepStrictEqual(forge.comments, ["1: Checking.", "2: Checking."]);
@@ -3269,7 +3271,7 @@ it.effect("a list by tag keeps the runs that did something apart from skipped on
           `,
         ).pipe(Effect.provide(database));
         assert.include(
-          (yield* workflows.list({ tag: "pr" })).map((listed) => listed.runId),
+          (yield* workflows.list({ tag: "pr" })).runs.map((listed) => listed.runId),
           run.runId,
         );
       }),
@@ -3286,8 +3288,8 @@ it.effect("a list by tag shows a run once when it turns skipped between the two 
         const real = yield* WorkflowStore.make;
         return WorkflowStore.WorkflowStore.of({
           ...real,
-          runsWhere: (where) =>
-            Effect.tap(real.runsWhere(where), () =>
+          runsWherePage: (where) =>
+            Effect.tap(real.runsWherePage(where), () =>
               where.skippedTopLevel === false
                 ? Effect.flatMap(Ref.getAndSet(skipAfterRead, undefined), (runId) =>
                     runId === undefined
@@ -3307,7 +3309,10 @@ it.effect("a list by tag shows a run once when it turns skipped between the two 
         yield* workflows.waitFor(run.runId, status("waiting"));
         yield* Ref.set(skipAfterRead, run.runId);
         assert.deepStrictEqual(
-          (yield* workflows.list({ tag: "triage" })).map((listed) => [listed.runId, listed.status]),
+          (yield* workflows.list({ tag: "triage" })).runs.map((listed) => [
+            listed.runId,
+            listed.status,
+          ]),
           [[run.runId, "skipped"]],
         );
       }),
@@ -3368,11 +3373,11 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
           [["pr", "backlog"], ["pr"], undefined],
         );
         assert.deepStrictEqual(
-          (yield* workflows.list({ tag: "backlog" })).map((run) => run.runId),
+          (yield* workflows.list({ tag: "backlog" })).runs.map((run) => run.runId),
           [feature.runId],
         );
         assert.deepStrictEqual(
-          (yield* workflows.list({ tag: "pr", status: "completed" })).map((run) => run.runId),
+          (yield* workflows.list({ tag: "pr", status: "completed" })).runs.map((run) => run.runId),
           [],
         );
         const find = Effect.fn(function* (
@@ -3731,11 +3736,11 @@ it.effect("a run says what it is about, and is found by it", () =>
         );
         // The run that moved on from the issue still touched it, so the issue finds it too.
         assert.deepStrictEqual(
-          (yield* workflows.list({ subject: issue.url })).map((run) => run.runId),
+          (yield* workflows.list({ subject: issue.url })).runs.map((run) => run.runId),
           [moved.runId, onIssue.runId],
         );
         assert.deepStrictEqual(
-          (yield* workflows.list({ subject: "thread-1" })).map((run) => run.runId),
+          (yield* workflows.list({ subject: "thread-1" })).runs.map((run) => run.runId),
           [moved.runId],
         );
 

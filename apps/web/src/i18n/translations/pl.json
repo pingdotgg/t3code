@@ -23604,6 +23604,9 @@
   "343254bd9478dcea": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
   "63b544ca065ab8d5": "Ukryj pominięte",
   "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
+  "d0e11ec20c00e2de": "Może brakować starszych uruchomień.",
+  "ff237aa5b75942e1": "Może brakować starszych pominiętych uruchomień.",
+  "3c70971f3a5b5719": ["Pokaż ", ["count"], " najnowszych pominiętych"],
   "cae5c3205c01d062": [
     {
       "t": "span",
