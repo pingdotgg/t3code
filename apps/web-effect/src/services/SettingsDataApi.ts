@@ -1,6 +1,5 @@
 import {
   ClientServerSettingsPatch,
-  CommandId,
   DatabaseStorageStatus,
   DEFAULT_SERVER_SETTINGS,
   defaultInstanceIdForDriver,
@@ -32,7 +31,7 @@ import {
   type ServerConfig as ServerConfigValue,
   type ServerProcessSignal,
 } from "@t3tools/contracts";
-import * as Clock from "effect/Clock";
+import { nextCommandId } from "../lib/clientIds.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -635,13 +634,6 @@ export class SettingsDataApi extends Context.Service<
 
 /** apps/web's branch pickers read refs a page at a time. */
 const BRANCH_PAGE_SIZE = 100;
-
-let commandCounter = 0;
-const nextCommandId = Effect.map(Clock.currentTimeMillis, (ms) => {
-  commandCounter += 1;
-  // A client-generated command id.
-  return CommandId.make(`settings-data-${ms}-${commandCounter}`);
-});
 
 const iso = (value: DateTime.Utc) => DateTime.formatIso(value);
 
