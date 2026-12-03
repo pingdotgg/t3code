@@ -1,14 +1,9 @@
 import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
-import { useAtomValue } from "@effect/atom-react";
 import type { KinCardNotice } from "@t3tools/client-runtime/kin/kinDeferralPresentation";
 import {
   KIN_SOCIAL_ACTION_LABELS,
-  kinSocialCardActions,
-  kinSocialCardTaps,
-  kinSocialNoticeShown,
   kinSocialPostActions,
   kinSocialWeekEyebrow,
-  type KinSocialNotice,
   type KinSocialPackView,
   type KinSocialTap,
   type KinSocialPostTone,
@@ -23,10 +18,10 @@ import { useAssetUrls } from "../assets/assetUrls";
 import { AttachmentImage } from "../components/media/AttachmentImage";
 import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
-import { cn, randomUUID } from "../lib/utils";
-import { useAtomCommand } from "../state/use-atom-command";
+import { cn } from "../lib/utils";
 import { CardFrame } from "./KinCards";
-import { kinClient } from "./kinClient";
+import { makeKinSocialHooks } from "@t3tools/client-runtime/kin/react/kinSocialHooks";
+import { kinHookApp } from "./kinHookApp";
 import { useNowMinuteMs } from "./useKinClock";
 import { useKinSectionNamed, useKinShell } from "./useKinShell";
 
@@ -40,31 +35,7 @@ const TONE_CLASSES: Record<KinSocialPostTone, string> = {
   muted: "text-muted-foreground",
 };
 
-/** One tap at a time per card; a refusal shows in the owner's words until the card changes. */
-function useSocialTaps(
-  environmentId: EnvironmentId,
-  view: Pick<KinSocialWeekView, "widgetId" | "revision">,
-) {
-  const post = useAtomCommand(kinClient.widgetAction, { reportFailure: false });
-  const canAct = useAtomValue(kinClient.widgetAction.permissionAtom(environmentId));
-  const [taps] = useState(kinSocialCardTaps);
-  const [pending, setPending] = useState<string | null>(null);
-  const [notice, setNotice] = useState<KinSocialNotice>(null);
-  const { press } = kinSocialCardActions({
-    view,
-    environmentId,
-    newId: randomUUID,
-    taps,
-    post,
-    set: { pending: setPending, notice: setNotice },
-  });
-  return {
-    canAct,
-    pending,
-    notice: kinSocialNoticeShown(notice, view),
-    press,
-  };
-}
+const { useKinSocialTaps } = makeKinSocialHooks(kinHookApp);
 
 function Notice(props: { readonly notice: KinCardNotice | null }) {
   if (props.notice === null) return null;
@@ -214,7 +185,7 @@ export function KinSocialWeekCard(props: {
 }) {
   const { week, environmentId } = props;
   const nowMs = useNowMinuteMs();
-  const { canAct, pending, notice, press } = useSocialTaps(environmentId, week);
+  const { canAct, pending, notice, press } = useKinSocialTaps(environmentId, week);
   const forClient = week.clientReview;
   const shell = useKinShell(environmentId);
   const named = useKinSectionNamed(environmentId);
@@ -326,7 +297,7 @@ export function KinSocialPackCard(props: {
   readonly environmentId: EnvironmentId;
 }) {
   const { pack, environmentId } = props;
-  const { canAct, pending, notice, press } = useSocialTaps(environmentId, pack);
+  const { canAct, pending, notice, press } = useKinSocialTaps(environmentId, pack);
   const [copied, setCopied] = useState(false);
   const [href] = useAssetUrls(
     environmentId,

@@ -6,6 +6,12 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { EnvironmentAuthorizationError, AuthKinChatScope } from "./auth.ts";
 import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  KinNextPageCursor,
+  KinPageCursor,
+  KinPageInputFields,
+  KinRequestId,
+} from "./kinSchemas.ts";
 import { KinChatError, KinLabelText, KinOrgId, KinTrimmedText, KinWidgetId } from "./kinChat.ts";
 import { KIN_DEFAULT_HOME_CURRENCY } from "./kinCurrency.ts";
 import {
@@ -236,7 +242,7 @@ export const KinDatesInput = Schema.Struct({
   lists: Schema.optional(Schema.Array(KinListId).check(Schema.isMaxLength(20))),
   /** Neither done nor dropped. */
   open: Schema.optional(Schema.Boolean),
-  cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  cursor: Schema.optional(KinPageCursor),
   limit: Schema.optional(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(200)),
   ),
@@ -245,7 +251,7 @@ export type KinDatesInput = typeof KinDatesInput.Type;
 export const KinDatesResult = Schema.Struct({
   rows: Schema.Array(KinDateRow),
   total: NonNegativeInt,
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: KinNextPageCursor,
   asOf: IsoDateTime,
 });
 export type KinDatesResult = typeof KinDatesResult.Type;
@@ -368,7 +374,7 @@ export const KinPaymentInput = Schema.Struct({
   /** Tax the client deducted at source (TDS), recorded with the cash; an amount of 0 is TDS alone. */
   tds: Schema.optional(KinMoney),
   /** A retry with the same id records nothing more. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinPaymentInput = typeof KinPaymentInput.Type;
 /** Takes a payment back; a paid entry it leaves short is owed again. */
@@ -428,7 +434,7 @@ export const KinMakeReceiptInput = Schema.Struct({
   mode: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(40))),
   reference: Schema.optional(KinTrimmedText.check(Schema.isMaxLength(120))),
   /** A retry with the same id returns the same receipt. */
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinMakeReceiptInput = typeof KinMakeReceiptInput.Type;
 export const KinMakeReceiptResult = Schema.Struct({
@@ -446,15 +452,12 @@ export const KinWorkFilesInput = Schema.Struct({
   orgId: KinOrgId,
   /** Case-insensitive match on the file's name. */
   text: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-  cursor: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
-  limit: Schema.optional(
-    Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(100)),
-  ),
+  ...KinPageInputFields,
 });
 export type KinWorkFilesInput = typeof KinWorkFilesInput.Type;
 export const KinWorkFilesResult = Schema.Struct({
   files: Schema.Array(KinWorkFile),
-  nextCursor: Schema.NullOr(Schema.String),
+  nextCursor: KinNextPageCursor,
 });
 export type KinWorkFilesResult = typeof KinWorkFilesResult.Type;
 /**

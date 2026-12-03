@@ -1,4 +1,5 @@
 import { kinEntryFacts } from "@t3tools/client-runtime/kin/kinAttention";
+import { weekStartsOn } from "../timestampFormat";
 import { KinAsideNote } from "./KinAttention";
 import { useKinAttention } from "./useKinAttention";
 import { KinWatchLine } from "./KinWatchLine";
@@ -266,6 +267,7 @@ function DayMenu(props: {
           <MenuSubPopup>
             <Calendar
               mode="single"
+              {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
               selected={picked}
               defaultMonth={picked ?? props.now}
               onSelect={(date) => {

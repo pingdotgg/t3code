@@ -146,7 +146,6 @@ const setup = (
       Layer.succeed(AppKey.KinGitHubAppKey, appKey),
       Layer.succeed(KinGitHubAppConfig, {
         appId: options.app === false ? Option.none() : Option.some("9001"),
-        botLogin: Option.none(),
       }),
       options.holds?.http === undefined && options.holds?.landed === undefined
         ? fakeHttp(github)

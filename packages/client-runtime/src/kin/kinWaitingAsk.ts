@@ -3,6 +3,7 @@ import { formatKinWhen, KIN_CHOICE_DISMISS_ACTION } from "@t3tools/contracts";
 import type { KinWaitingItem, KinWidgetId } from "@t3tools/contracts";
 
 import { kinChoiceActInput, kinChoiceDismissInput } from "./kinChoicePresentation.ts";
+import { kinDaysBetween } from "./kinDays.ts";
 
 export interface KinWaitingAskView {
   /** What a tap names: the card it answers, as `kinChoiceActInput` takes it. */
@@ -18,15 +19,9 @@ export interface KinWaitingAskView {
   readonly status: string | null;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** "today", "tomorrow", "on Wednesday", "on Wed 3 Dec", on the device's clock. */
 function kinAskDay(atMs: number, nowMs: number): string {
-  const start = (ms: number) => {
-    const day = new Date(ms);
-    return new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
-  };
-  const days = Math.round((start(atMs) - start(nowMs)) / DAY_MS);
+  const days = kinDaysBetween(new Date(nowMs), new Date(atMs));
   if (days <= 0) return "today";
   if (days === 1) return "tomorrow";
   const at = new Date(atMs);

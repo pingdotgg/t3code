@@ -17,6 +17,7 @@ import {
 
 import { kinCount } from "./kinCount.ts";
 import { kinRowEstimate, type KinRates } from "./kinCurrency.ts";
+import { kinCivilDaysBetween } from "./kinDays.ts";
 import {
   kinCategoryLabel,
   kinListChips,
@@ -130,7 +131,7 @@ const dayOf = (ms: number, zone: string | null) => {
 const dayAt = (at: string, zone: string | null) => dayOf(Date.parse(at), zone);
 /** Whole days from `from` to `to`, both calendar days. */
 const daysBetween = (from: string, to: string) =>
-  Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+  kinCivilDaysBetween(Date.parse(`${from}T00:00:00Z`), Date.parse(`${to}T00:00:00Z`));
 
 /** "3 days left" or "Last day today" on a waiting quote valid until `dueAt`; null once it has expired. */
 export function kinQuoteLeft(dueAt: string, now: Date, zone: string | null): string | null {

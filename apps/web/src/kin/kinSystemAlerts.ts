@@ -3,15 +3,18 @@ import {
   kinSettledAlertChats,
   type KinShownAlert,
 } from "@t3tools/client-runtime/kin/kinMessageAlerts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+
+import { threadNotificationTag } from "../threadNotifications";
 
 // The system alert this window raised for each host's chat; a newer one replaces it by its tag.
 const shown = new Map<string, KinShownAlert & { readonly alert: Notification }>();
 
 const keyOf = (environmentId: string, chatId: string) => `${environmentId}\0${chatId}`;
 
-/** The system alert's tag: one per host and chat, so two hosts' chats never replace each other. */
-export const kinAlertTag = (environmentId: string, chatId: string) =>
-  `kin:${environmentId}:${chatId}`;
+/** The alert's tag, as short as Windows needs: one per host and chat, never a thread's. */
+export const kinAlertTag = (environmentId: EnvironmentId, chatId: string) =>
+  threadNotificationTag(environmentId, ThreadId.make(`kin:${chatId}`));
 
 export function keepKinAlert(environmentId: string, chatId: string, alert: Notification): void {
   const key = keyOf(environmentId, chatId);

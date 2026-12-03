@@ -1,13 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { kinGate, type KinGate, type KinPermission } from "@t3tools/client-runtime/kin/kinAccess";
 import {
-  classifyKinProbe,
-  kinHostCandidate,
   kinHostLink,
   kinHostIdToSave,
   makeKinHostAtoms,
   type KinHost,
-  type KinHostCandidate,
   type KinRouteHost,
 } from "@t3tools/client-runtime/kin/kinHost";
 import type { KinInboxState } from "@t3tools/client-runtime/kin/kinInboxModel";
@@ -48,25 +45,16 @@ export function hasSavedKinHost(): boolean {
   return savedHost.id !== null;
 }
 
-const kinHostCandidates = (get: Atom.AtomContext): ReadonlyArray<KinHostCandidate> =>
-  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) =>
-    kinHostCandidate(environmentId, presentation.connection),
-  );
-
 // Each host's last directory, so an offline chat still names its lead and knows the viewer.
 const lastOrgs = new Map<EnvironmentId, KinOrgsListResult>();
 
-const kinProbe = (get: Atom.AtomContext) => (environmentId: EnvironmentId) => {
-  const result = get(kinClient.orgs({ environmentId, input: {} }));
-  if (result._tag === "Success") lastOrgs.set(environmentId, result.value);
-  return classifyKinProbe(result);
-};
 const cachedOrgs = (environmentId: EnvironmentId) => lastOrgs.get(environmentId) ?? null;
 
 const kinHostAtoms = makeKinHostAtoms({
-  ready: (get) => get(environmentCatalog.catalogValueAtom).isReady,
-  candidates: kinHostCandidates,
-  probe: kinProbe,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  presentationsAtom: environmentPresentations.presentationsAtom,
+  orgs: kinClient.orgs,
+  rememberOrgs: (environmentId, orgs) => lastOrgs.set(environmentId, orgs),
   cachedOrgs: () => cachedOrgs,
   savedHostId: () => savedHost.id,
   markKnown: markKinHostKnown,

@@ -119,9 +119,13 @@ export const KIN_TASK_FILTER = {
 
 export type KinTasksScope = "mine" | "team";
 
+/** A list's grouping, Me until one is chosen. */
+export const kinTasksGroupBy = (filter: Pick<KinWorkFilter, "groupBy">): KinTaskGroupBy =>
+  filter.groupBy ?? "me";
+
 /** Mine is Me first, by whose move it is; Team is everyone's, by person or another grouping. */
 export const kinTasksScope = (filter: KinWorkFilter): KinTasksScope =>
-  (filter.groupBy ?? "me") === "me" ? "mine" : "team";
+  kinTasksGroupBy(filter) === "me" ? "mine" : "team";
 
 const narrowedToRecord = (filter: KinWorkFilter) =>
   filter.party !== null || filter.project !== null;

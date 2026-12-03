@@ -1,3 +1,4 @@
+import { weekStartsOn } from "../timestampFormat";
 import { useKinOpensClients, useKinOwnerLevel } from "./useKinOwnerLevel";
 import { KIN_DOCS } from "@t3tools/client-runtime/kin/kinDocs";
 import { useAtomValue } from "@effect/atom-react";
@@ -1972,6 +1973,7 @@ function DueMenu(props: {
           <MenuSubPopup>
             <Calendar
               mode="single"
+              {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
               selected={picked}
               defaultMonth={picked ?? props.now}
               onSelect={(date) => {

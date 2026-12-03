@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, ScheduledTaskId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { kinEntityId } from "./kinSchemas.ts";
 import { KinOrgId, KinPersonId } from "./kinChat.ts";
 import { CanonicalUtcTimestamp, GithubRepoSlug, KinMemoryItemId } from "./kinLead.ts";
 import { ScheduledTaskUpsertSchedule, ScheduledTaskWebhookDeliveryId } from "./scheduledTask.ts";
@@ -12,12 +13,12 @@ export { canonicalTimeZone } from "./kinTime.ts";
 const [interval, fixedTime, once] = ScheduledTaskUpsertSchedule.members;
 const Weekday = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }));
 
-export const KinTriggerFireId = TrimmedNonEmptyString.pipe(Schema.brand("KinTriggerFireId"));
+export const KinTriggerFireId = kinEntityId("KinTriggerFireId");
 export type KinTriggerFireId = typeof KinTriggerFireId.Type;
-export const KinWebhookSourceId = TrimmedNonEmptyString.pipe(Schema.brand("KinWebhookSourceId"));
+export const KinWebhookSourceId = kinEntityId("KinWebhookSourceId");
 export type KinWebhookSourceId = typeof KinWebhookSourceId.Type;
 
-export const KinTriggerId = TrimmedNonEmptyString.pipe(Schema.brand("KinTriggerId"));
+export const KinTriggerId = kinEntityId("KinTriggerId");
 export type KinTriggerId = typeof KinTriggerId.Type;
 
 export const KinRoutine = Schema.Literals([

@@ -52,47 +52,22 @@ import { useKinSectionCanSet, useKinSectionSet, useKinShell } from "../state/use
 import type { KinWorkTarget } from "../state/useKinWork";
 import { KinWorkLoading, KinWorkTextField } from "./KinWorkPieces";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
+import {
+  kinFollowUpsAtom,
+  useKinHeldShell,
+  type KinHeldShell,
+} from "@t3tools/client-runtime/kin/react/kinShellHooks";
 
-/**
- * The shell as this screen holds it: the host's, or a save's answer until `kin.access.me` reads it
- * back, so a switch never flicks back. Null while the host hasn't said; undefined from an older host.
- */
 function useHeldShell(target: KinWorkTarget) {
-  const shell = useKinShell(target.environmentId);
-  const set = useKinSectionSet(target);
-  const [saved, setSaved] = useState<KinShell | null>(null);
-  const held =
-    shell === undefined
-      ? undefined
-      : shell === null || (saved !== null && saved.rev > shell.rev)
-        ? saved
-        : shell;
-  return {
-    held,
-    /** Saves one change; the host's words on failure, null once saved. */
-    change: async (from: KinShell, change: KinSectionChange): Promise<string | null> => {
-      const outcome = await set(from, change);
-      if (outcome.ok) {
-        setSaved(outcome.value);
-        // Held follow-ups are worked out at read time, so a switch changes which ones wait.
-        if ("on" in change) appAtomRegistry.refresh(followUpsAtom(target));
-        return null;
-      }
-      if (outcome.changed) setSaved(null);
-      return outcome.problem;
-    },
-  };
+  return useKinHeldShell(useKinShell(target.environmentId), useKinSectionSet(target), () =>
+    appAtomRegistry.refresh(kinFollowUpsAtom(kinClient, target)),
+  );
 }
-
-type Held = ReturnType<typeof useHeldShell>;
-
-const followUpsAtom = ({ environmentId, orgId }: KinWorkTarget) =>
-  kinClient.followUps({ environmentId, input: { orgId } });
 
 /** One section's switch, with its failure said above it, in place, until the next change. */
 function KinSectionRow(props: {
   readonly id: KinSwitchableSection;
-  readonly held: Held;
+  readonly held: KinHeldShell;
   readonly shell: KinShell;
   readonly titled: "name" | "sentence";
   readonly footer?: string;
@@ -154,7 +129,7 @@ function KinPlaceDockToggle(props: {
 }
 
 /** Docs is always on: on Sections it has only its place in the phone's dock. */
-function KinDocsDockRow(props: { readonly held: Held; readonly shell: KinShell }) {
+function KinDocsDockRow(props: { readonly held: KinHeldShell; readonly shell: KinShell }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -210,7 +185,7 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
 }
 
 /** Clients' own name in one row; Rename opens the form, with the way back to Kin's. */
-function KinSectionRename(props: { readonly held: Held; readonly shell: KinShell }) {
+function KinSectionRename(props: { readonly held: KinHeldShell; readonly shell: KinShell }) {
   const words = KIN_SECTIONS_PAGE.rename;
   const renamed = kinSectionRenamed(props.shell);
   const [editing, setEditing] = useState(false);
@@ -309,7 +284,8 @@ export function KinSectionsSettings(props: KinWorkTarget) {
   const held = useHeldShell(props);
   // A failed read says nothing extra; the switches still work.
   const waiting = kinHeldFollowUps(
-    Option.getOrNull(AsyncResult.value(useAtomValue(followUpsAtom(props))))?.followUps ?? [],
+    Option.getOrNull(AsyncResult.value(useAtomValue(kinFollowUpsAtom(kinClient, props))))
+      ?.followUps ?? [],
   );
   // The host sets sections for the owner level only; anyone else reaching the address sees none.
   if (!may) return null;
@@ -420,7 +396,7 @@ function KinSetUpRow(props: KinWorkTarget) {
  * there is room, and the way out of the sidebar; then the lists that can be shown as one.
  */
 function KinListSectionsSettings(
-  props: KinWorkTarget & { readonly held: Held; readonly shell: KinShell },
+  props: KinWorkTarget & { readonly held: KinHeldShell; readonly shell: KinShell },
 ) {
   const lists = useKinLists(props, { enabled: true });
   const defs = kinListsOf(lists);

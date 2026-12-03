@@ -16,6 +16,7 @@ import { AsyncResult } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import { kinFailure, kinPersonWords } from "./kinAnswers.ts";
 import { KIN_DEVICE_COPY, type KinDevice } from "./kinDevice.ts";
+import { kinDaysBetween } from "./kinDays.ts";
 import { kinNow } from "./kinNow.ts";
 
 /** The host refuses a rulebook above this, in UTF-8 bytes. */
@@ -232,13 +233,10 @@ const kib = (bytes: number) => {
 const clockFormat = kinWhenFormat("time");
 const dayFormat = kinWhenFormat("date");
 const dayYearFormat = kinWhenFormat("dateYear");
-const DAY_MS = 86_400_000;
-const startOfDay = (date: Date) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
 /** "today 9:41", "yesterday 18:02", "9 Nov": as Docs says when a doc changed. */
 function changedWhen(at: Date, now: Date): string {
-  const days = Math.round((startOfDay(at) - startOfDay(now)) / DAY_MS);
+  const days = kinDaysBetween(now, at);
   if (days === 0) return `today ${clockFormat.format(at)}`;
   if (days === -1) return `yesterday ${clockFormat.format(at)}`;
   return at.getFullYear() === now.getFullYear() ? dayFormat.format(at) : dayYearFormat.format(at);

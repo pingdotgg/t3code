@@ -205,7 +205,7 @@ Create is the way. Only if your browser can't reach GitHub and Avalon Flow in on
 
    Then delete the `.pem`.
 
-3. Add `KIN_GITHUB_APP_ID=<app id>` and `KIN_GITHUB_BOT_LOGIN=<app slug>[bot]` to `~/.t3/service.env`, then `systemctl --user restart kin-server`. These lines only hand the App to Avalon Flow: on its next look at GitHub Avalon Flow adopts it into Settings → Connections, which owns it from then on. Disconnect and making another work there, a Disconnect stays after a restart even with the lines still set, and once Connections shows the App you may delete them.
+3. Add `KIN_GITHUB_APP_ID=<app id>` to `~/.t3/service.env`, then `systemctl --user restart kin-server`. This line only hands the App to Avalon Flow: on its next look at GitHub Avalon Flow adopts it into Settings → Connections, which owns it from then on. Disconnect and making another work there, a Disconnect stays after a restart even with the line still set, and once Connections shows the App you may delete it.
 
 The key stays in the server; agents' shells only ever hold one-hour tokens. Hosts that kept the key in kin's keyring (the `kin-github-app` item) keep working: when the secret store has no key, Avalon Flow reads that item and copies it into the store once. The item stays in the keyring; once Connections shows the App working you may delete it, or keep it as a spare.
 

@@ -30,13 +30,6 @@ function PickerRowText(props: { readonly row: KinPeoplePickerRow }) {
   );
 }
 
-const groupsOf = (view: ReturnType<typeof kinPeoplePicker>) =>
-  [
-    { title: KIN_PEOPLE_PICKER.suggested, rows: view.suggested },
-    { title: KIN_PEOPLE_PICKER.agents, rows: view.agents },
-    { title: view.everyoneTitle, rows: view.everyone },
-  ].filter((group) => group.rows.length > 0);
-
 /**
  * The one picker for a person or an agent, inside a menu that opens under its button: search
  * (focused), Suggested, Agents with what each does, then everyone else A to Z. One pick closes it.
@@ -46,7 +39,7 @@ export function KinPeoplePickerMenu(
 ) {
   const [query, setQuery] = useState("");
   const view = kinPeoplePicker({ ...props, query });
-  const first = groupsOf(view)
+  const first = view.groups
     .flatMap((group) => group.rows)
     .find((row) => !row.current && row.invited !== true);
   return (
@@ -63,7 +56,7 @@ export function KinPeoplePickerMenu(
         placeholder={KIN_PEOPLE_PICKER.search}
         aria-label={KIN_PEOPLE_PICKER.search}
       />
-      {groupsOf(view).map((group) => (
+      {view.groups.map((group) => (
         <MenuGroup key={group.title}>
           <MenuGroupLabel>{group.title}</MenuGroupLabel>
           {group.rows.map((row) => (
@@ -106,7 +99,7 @@ export function KinPeoplePickerList(
   const [query, setQuery] = useState("");
   const view = kinPeoplePicker({ ...props, query });
   const disabled = props.disabled === true;
-  const groups = groupsOf(view).map((group) => (
+  const groups = view.groups.map((group) => (
     <div key={group.title} className="flex flex-col">
       <p className="px-2 pt-3 pb-1 text-xs font-medium text-muted-foreground">{group.title}</p>
       {group.rows.map((row) => (

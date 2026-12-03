@@ -18,6 +18,7 @@ import {
   NodeId,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { kinEntityId } from "./kinSchemas.ts";
 import {
   ChatFileAttachment,
   ChatImageAttachment,
@@ -27,23 +28,23 @@ import { KinEmbed, KIN_MESSAGE_FIGURES_MAX } from "./kinEmbed.ts";
 export { KinText, KinTrimmedText } from "./baseSchemas.ts";
 import { TimeZone } from "./kinTime.ts";
 
-export const KinOrgId = TrimmedNonEmptyString.pipe(Schema.brand("KinOrgId"));
+export const KinOrgId = kinEntityId("KinOrgId");
 export type KinOrgId = typeof KinOrgId.Type;
-export const KinPersonId = TrimmedNonEmptyString.pipe(Schema.brand("KinPersonId"));
+export const KinPersonId = kinEntityId("KinPersonId");
 export type KinPersonId = typeof KinPersonId.Type;
-export const KinAgentId = TrimmedNonEmptyString.pipe(Schema.brand("KinAgentId"));
+export const KinAgentId = kinEntityId("KinAgentId");
 export type KinAgentId = typeof KinAgentId.Type;
-export const KinChatId = TrimmedNonEmptyString.pipe(Schema.brand("KinChatId"));
+export const KinChatId = kinEntityId("KinChatId");
 export type KinChatId = typeof KinChatId.Type;
-export const KinMemberId = TrimmedNonEmptyString.pipe(Schema.brand("KinMemberId"));
+export const KinMemberId = kinEntityId("KinMemberId");
 export type KinMemberId = typeof KinMemberId.Type;
-export const KinMessageId = TrimmedNonEmptyString.pipe(Schema.brand("KinMessageId"));
+export const KinMessageId = kinEntityId("KinMessageId");
 export type KinMessageId = typeof KinMessageId.Type;
-export const KinWidgetId = TrimmedNonEmptyString.pipe(Schema.brand("KinWidgetId"));
+export const KinWidgetId = kinEntityId("KinWidgetId");
 export type KinWidgetId = typeof KinWidgetId.Type;
-export const KinWaitingId = TrimmedNonEmptyString.pipe(Schema.brand("KinWaitingId"));
+export const KinWaitingId = kinEntityId("KinWaitingId");
 export type KinWaitingId = typeof KinWaitingId.Type;
-export const KinWakeupId = TrimmedNonEmptyString.pipe(Schema.brand("KinWakeupId"));
+export const KinWakeupId = kinEntityId("KinWakeupId");
 export type KinWakeupId = typeof KinWakeupId.Type;
 /** A Team room discussion, such as `TD-3`. */
 export const KinDiscussionId = Schema.String.check(Schema.isPattern(/^TD-[1-9]\d{0,8}$/)).pipe(
@@ -1298,7 +1299,7 @@ export class KinChatError extends Schema.TaggedError<KinChatError>()("KinChatErr
   privateNow: Schema.optionalKey(Schema.Struct({ by: Schema.String })),
 }) {}
 
-export const KinChatPinId = TrimmedNonEmptyString.pipe(Schema.brand("KinChatPinId"));
+export const KinChatPinId = kinEntityId("KinChatPinId");
 export type KinChatPinId = typeof KinChatPinId.Type;
 
 export const KIN_CHAT_PINS_MAX = 3;

@@ -2,6 +2,7 @@ import {
   formatKinWhen,
   KIN_CURRENCY_CODES,
   KIN_IMPORT_MAX_FILE_BYTES,
+  kinBytesText,
   type KinImportApplied,
   type KinImportCheck,
   type KinImportClientDecision,
@@ -136,11 +137,10 @@ export const kinImportCurrencies = (home: string): ReadonlyArray<string> => [
   ...[...KIN_CURRENCY_CODES].filter((code) => code !== home).sort(),
 ];
 
-const MB = 1024 * 1024;
 /** Said before the file is sent, in the host's own sentence. */
 export const kinImportTooBig = (bytes: number) =>
   bytes > KIN_IMPORT_MAX_FILE_BYTES
-    ? `The file is over ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB; Avalon Flow takes up to ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB at a time. Split it into smaller files and import each.`
+    ? `The file is over ${kinBytesText(KIN_IMPORT_MAX_FILE_BYTES)}; Avalon Flow takes up to ${kinBytesText(KIN_IMPORT_MAX_FILE_BYTES)} at a time. Split it into smaller files and import each.`
     : null;
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

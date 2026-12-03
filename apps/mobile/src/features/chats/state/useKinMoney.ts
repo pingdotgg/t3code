@@ -13,6 +13,7 @@ export const {
   useKinMoneySummary,
   useKinListContext,
   useKinListEntries,
+  useKinSubscriptions,
   useKinDates,
   useKinCalendar,
   useKinEntryChanges,

@@ -2244,6 +2244,8 @@ const make = Effect.gen(function* () {
       widgetId: widget.widgetId,
       revision: request.revision,
       actionId: request.actionId,
+      // Not `text`: the agent reads that as the person's own words, and the card's result already tells it.
+      answer: settled.said,
       handled: true,
       ask: true,
     }).pipe(Effect.mapError(() => invalidState));

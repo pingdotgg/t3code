@@ -98,8 +98,5 @@ export const appHost = (options: { readonly appId?: string; readonly key?: boole
       set: () => Effect.void,
       remove: () => Effect.void,
     }),
-    Layer.succeed(KinGitHubAppConfig, {
-      appId: Option.fromNullishOr(options.appId),
-      botLogin: Option.none(),
-    }),
+    Layer.succeed(KinGitHubAppConfig, { appId: Option.fromNullishOr(options.appId) }),
   );

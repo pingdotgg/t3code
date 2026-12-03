@@ -1,13 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { kinRateDay, type KinRates } from "@t3tools/client-runtime/kin/kinCurrency";
 import { KIN_MONEY } from "@t3tools/client-runtime/kin/kinMoney";
-import { KIN_LIST_DEFAULT_FILTER } from "@t3tools/client-runtime/kin/kinLists";
 import {
   KIN_SUBSCRIPTIONS,
-  kinFinancialYearStart,
   kinSubscriptionActions,
   kinSubscriptionsList,
-  kinSubscriptionsView,
   type KinFigureLine,
   type KinSubscriptionRow,
   type KinSubscriptionUndo,
@@ -30,41 +27,18 @@ import {
   KinWorkStaleLine,
 } from "./KinWorkParts";
 import { kinClient } from "./kinClient";
-import { useNowMinuteMs } from "./useKinClock";
 import { kinHostConnected } from "./useKinHost";
 import {
   kinListsOf,
   useKinAskAgent,
-  useKinListContext,
-  useKinListEntries,
   useKinLists,
   useKinRates,
+  useKinSubscriptions,
 } from "./useKinMoney";
 import type { KinWorkDirectory, KinWorkTarget } from "./useKinWork";
 
-const ALL = { ...KIN_LIST_DEFAULT_FILTER, show: "all" as const };
 const OPENS =
   "rounded-md outline-none ring-ring hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset";
-
-/** The subscriptions list's entries, read the way Money reads them, live. */
-function useKinSubscriptions(
-  target: KinWorkTarget,
-  def: KinListDefinition,
-  directory: KinWorkDirectory,
-  seq: number | null,
-  rates: KinRates | null,
-) {
-  const context = useKinListContext(target, directory);
-  const { state, entries } = useKinListEntries(target, def.list, ALL, seq);
-  const view = kinSubscriptionsView(
-    def,
-    state.records,
-    context,
-    rates,
-    kinFinancialYearStart(new Date(useNowMinuteMs()), context.yearStartMonth),
-  );
-  return { state, entries, view };
-}
 
 /** A figure with a line per currency, each foreign one with its estimate under it. */
 function Lines(props: {
