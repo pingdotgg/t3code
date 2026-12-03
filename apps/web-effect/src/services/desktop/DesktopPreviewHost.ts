@@ -18,6 +18,9 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
+import * as FiberSet from "effect/FiberSet";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -357,6 +360,8 @@ const make = Effect.gen(function* () {
   const preview = yield* PreviewApi.PreviewApi;
   const rpc = yield* T3Rpc.T3Rpc;
   const tabs = new Map<string, HostedTab>();
+  // Webview event handlers start their delayed work here, so it stops with the host.
+  const runInLayer = yield* FiberSet.makeRuntime<never, void, never>();
 
   // Webviews live in one fixed layer outside the view tree: Electron destroys a guest whose
   // element moves, so a panel switch or remount must never reparent them.
@@ -440,21 +445,20 @@ const make = Effect.gen(function* () {
         await bridge.setShown(tab.runtimeTabId, tab.shown);
       }).catch(() => undefined);
     };
-    const recover = () => {
-      const now = Date.now();
-      const recent = tab.crashes.filter((at) => now - at < CRASH_WINDOW_MS);
-      if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
-      tab.crashes = [...recent, now];
-      window.setTimeout(
-        () => {
+    const recover = () =>
+      runInLayer(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const recent = tab.crashes.filter((at) => now - at < CRASH_WINDOW_MS);
+          if (tab.webview !== webview || recent.length >= MAX_CRASH_RECOVERIES) return;
+          tab.crashes = [...recent, now];
+          yield* Effect.sleep(Duration.millis(250 * 2 ** recent.length));
           if (tab.webview === webview && tabs.has(keyOf(tab.threadId, tab.tabId))) {
             webview.remove();
             attachWebview(tab, tab.url, config);
           }
-        },
-        250 * 2 ** recent.length,
+        }),
       );
-    };
     // Guest clicks never reach this document, so replay one to dismiss the app's popups.
     const dismissPopups = () =>
       webview.dispatchEvent(
