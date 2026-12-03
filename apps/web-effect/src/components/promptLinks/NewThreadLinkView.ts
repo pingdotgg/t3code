@@ -9,7 +9,7 @@ import {
   findPromptLinkPullRequestThread,
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
-import { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ProviderInstanceId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   type NewThreadLink,
   promptLinkPullRequestUrl,
@@ -65,6 +65,14 @@ export const NewThreadLinkProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   threads: Schema.Array(ThreadItem),
   scratchEnvironmentId: Schema.NullOr(EnvironmentId),
+  /** Each environment's first model, for a thread whose project names none, as App's checkout. */
+  fallbackModels: Schema.Array(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      provider: ProviderInstanceId,
+      model: Schema.String,
+    }),
+  ),
   /**
    * The UI language. A prop, not `reads: { i18n }`: the first decision's Command can answer
    * before this lazy page's reads are bound, and its update would then crash.
@@ -84,6 +92,7 @@ const Stage = Schema.Literals([
   "no-scratch",
   "no-clone",
   "clone-pending",
+  "pull-request-checkout",
 ]);
 
 const NewThreadLinkModel = Schema.Struct({
@@ -91,6 +100,10 @@ const NewThreadLinkModel = Schema.Struct({
   repository: Schema.NullOr(Repository),
   /** The pull request's thread whose composer already holds another draft. */
   thread: Schema.NullOr(ScopedThreadRef),
+  /** The project a pull request link checks out into, once the user agrees. */
+  checkoutProject: Schema.NullOr(ProjectItem),
+  /** Why the last checkout failed. */
+  checkoutError: Schema.NullOr(Schema.String),
 });
 type NewThreadLinkModel = typeof NewThreadLinkModel.Type;
 
@@ -107,6 +120,9 @@ export const NewThreadLinkMessage = UiSchema.TaggedEnum({
   StartedClone: { environmentId: EnvironmentId, projectId: ProjectId },
   FailedClone: { message: Schema.String },
   MissedCloneRoot: {},
+  PressedCheckOut: {},
+  CheckedOutPullRequest: { thread: ScopedThreadRef },
+  FailedCheckout: { message: Schema.String },
 });
 type NewThreadLinkMessage = typeof NewThreadLinkMessage.Type;
 
@@ -243,6 +259,78 @@ class FindPullRequestThread extends Command.Service<FindPullRequestThread>()(
   );
 }
 
+/**
+ * apps/web's PullRequestLinkCheckout: the pull request in a new worktree, a thread on it, and the
+ * linked prompt in that thread's composer. Nothing is sent: checkout runs the project's setup
+ * from the pull request's code, so only the user's press starts it.
+ */
+class CheckOutLinkedPullRequest extends Command.Service<CheckOutLinkedPullRequest>()(
+  "t3/PromptLinkCheckOutPullRequest",
+  {
+    args: {
+      project: ProjectItem,
+      provider: ProviderInstanceId,
+      model: Schema.String,
+      url: Schema.String,
+      prompt: Schema.String,
+    },
+    success: NewThreadLinkMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const inEnvironment = yield* makeInEnvironment;
+      const sourceControl = yield* SourceControlApi.SourceControlApi;
+      const drafts = yield* ComposerApi.ComposerApi;
+      return ({ project, provider, model, url, prompt }) =>
+        Effect.gen(function* () {
+          const { environmentId } = project;
+          const prepared = yield* sourceControl
+            .preparePullRequestCheckout({
+              environmentId,
+              cwd: project.workspaceRoot,
+              reference: url,
+              mode: "worktree",
+            })
+            .pipe(Effect.mapError(SourceControlApi.describeSourceControlError));
+          const threadId = yield* inEnvironment(
+            environmentId,
+            Effect.flatMap(Effect.service(ComposerApi.ComposerApi), (composer) =>
+              composer.launchThread({
+                projectId: project.id,
+                provider,
+                model,
+                modelOptions: [],
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                workspace:
+                  prepared.worktreePath === null
+                    ? { type: "root", branch: prepared.branch }
+                    : {
+                        type: "existing_worktree",
+                        worktreePath: prepared.worktreePath,
+                        branch: prepared.branch,
+                      },
+                text: "",
+                attachments: [],
+                threadMentions: [],
+              }),
+            ),
+          ).pipe(Effect.mapError(ComposerApi.composerErrorText));
+          const thread = { environmentId, threadId };
+          if (prompt.length > 0) {
+            yield* drafts.saveDraft(threadKey(thread), { text: prompt, attachments: [] });
+          }
+          return NewThreadLinkMessage.CheckedOutPullRequest({ thread });
+        }).pipe(
+          Effect.catch((message) =>
+            Effect.succeed(NewThreadLinkMessage.FailedCheckout({ message })),
+          ),
+        );
+    }),
+  );
+}
+
 /** apps/web's link clone: GitHub's remote, into the machine's clone layout. */
 class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
   "t3/PromptLinkCloneRepository",
@@ -337,7 +425,13 @@ interface Plan {
   readonly commands: ReadonlyArray<LinkCommand>;
 }
 
-const OPENING: NewThreadLinkModel = { stage: "opening", repository: null, thread: null };
+const OPENING: NewThreadLinkModel = {
+  stage: "opening",
+  repository: null,
+  thread: null,
+  checkoutProject: null,
+  checkoutError: null,
+};
 const opening = (...commands: ReadonlyArray<LinkCommand>): Plan => ({ model: OPENING, commands });
 const showing = (model: Partial<NewThreadLinkModel>): Plan => ({
   model: { ...OPENING, ...model },
@@ -383,23 +477,8 @@ const projectPlan = (props: NewThreadLinkProps, link: Link): Plan => {
   const project = findPromptLinkProjects(recentProjects(props), repository)[0];
   if (project === undefined) return showing({ stage: "missing-repository", repository });
   if (link.kind === "new") return opening(openDraft(link, project.environmentId, project.id));
-  // Checkout runs setup from the pull request's code, so the link opens its page to start one.
-  const { owner, name, number } = link.pullRequest;
-  return opening(
-    replaceRoute(
-      AppRoute.PullRequests({
-        search: {
-          involvement: "all",
-          state: "all",
-          repository: `${owner}/${name}`,
-          number,
-          selectedHost: "github.com",
-          selectedProjectId: project.id,
-          selectedEnvironmentId: project.environmentId,
-        },
-      }),
-    ),
-  );
+  // Checkout runs setup from the pull request's code, so a link alone must not start it.
+  return showing({ stage: "pull-request-checkout", checkoutProject: project });
 };
 
 /** The first decision: a pull request's thread this client holds, or one to ask about. */
@@ -471,8 +550,9 @@ const NewThreadLinkViewBase = Html.component({
     if (link === null) return $.model;
     const m = messagesFor($.props.locale);
     const follow = (plan: Plan) => $.set(plan.model).run(...plan.commands);
+    const hidden = link.prompt?.hiddenCharacters ?? 0;
     // apps/web's placeLinkedPrompt notices.
-    const announce = (notes: ReadonlyArray<string>) => {
+    const announce = (notes: ReadonlyArray<string>, warn = true) => {
       const added = $.send(
         Toast.Owner,
         Toast.add({
@@ -482,8 +562,9 @@ const NewThreadLinkViewBase = Html.component({
           description: [m(msg("Read it before you send.")), ...notes].join(" "),
         }),
       );
-      const hidden = link.prompt?.hiddenCharacters ?? 0;
-      return hidden === 0 ? added : added.send(Toast.Owner, hiddenCharactersToast(m, hidden));
+      return hidden === 0 || !warn
+        ? added
+        : added.send(Toast.Owner, hiddenCharactersToast(m, hidden));
     };
     return NewThreadLinkMessage.match(message, {
       OpenedDraft: ({ draftId, modelNote }) =>
@@ -491,7 +572,15 @@ const NewThreadLinkViewBase = Html.component({
           replaceRoute(AppRoute.Draft({ params: { draftId } })),
         ),
       FoundPullRequestThread: ({ thread }) => follow(threadPlan(link, thread)),
-      MissedPullRequestThread: () => follow(projectPlan($.props, link)),
+      MissedPullRequestThread: () => {
+        const plan = projectPlan($.props, link);
+        // apps/web's checkout page warns as it shows, before anything is checked out.
+        return plan.model.stage === "pull-request-checkout" && hidden > 0
+          ? follow(plan).send(Toast.Owner, hiddenCharactersToast(m, hidden))
+          : follow(plan);
+      },
+      CheckedOutPullRequest: ({ thread }) =>
+        (link.prompt === null ? $ : announce([], false)).run(replaceRoute(threadRoute(thread))),
       FoundThreadDraft: ({ thread }) => $.evolve({ stage: "replace-draft", thread }),
       PressedReplaceDraft: () =>
         link.prompt === null || $.model.thread === null
@@ -517,6 +606,35 @@ const NewThreadLinkViewBase = Html.component({
         );
       },
       MissedCloneRoot: () => $.evolve({ stage: "no-clone" }),
+      PressedCheckOut: () => {
+        const project = $.model.checkoutProject;
+        if (project === null || link.kind !== "pull-request") return $.model;
+        const fallback = $.props.fallbackModels.find(
+          (entry) => entry.environmentId === project.environmentId,
+        );
+        const provider = project.defaultProvider ?? fallback?.provider ?? null;
+        const model = project.defaultModel ?? fallback?.model ?? null;
+        if (provider === null || model === null) {
+          return $.evolve({
+            checkoutError: m(msg("Could not open a thread for the checkout")),
+          });
+        }
+        return $.evolve({ checkoutError: null }).run(
+          CheckOutLinkedPullRequest.make({
+            project,
+            provider,
+            model,
+            url: promptLinkPullRequestUrl(link.pullRequest),
+            prompt: link.prompt?.text ?? "",
+          }),
+        );
+      },
+      FailedCheckout: ({ message: detail }) =>
+        $.evolve({
+          checkoutError: m(
+            msg`${{ title: m(msg("Could not prepare the pull request checkout")) }}. ${{ detail }}`,
+          ),
+        }),
       FailedClone: ({ message: description }) =>
         $.evolve({ stage: "missing-repository" }).send(
           Toast.Owner,
@@ -581,6 +699,28 @@ const NewThreadLinkViewBase = Html.component({
             }).children(m(msg("Open thread"))),
           ],
         });
+      case "pull-request-checkout": {
+        if (result.value.kind !== "pull-request") return linkPage(h, { title: couldNotOpen });
+        const { owner, name, number } = result.value.pullRequest;
+        const checkingOut = h.isRunning(CheckOutLinkedPullRequest);
+        return linkPage(h, {
+          title: m(msg`Check out ${{ pullRequest: `${owner}/${name}#${number}` }}?`),
+          description:
+            model.checkoutError ??
+            m(
+              msg(
+                "This puts the pull request's code in a new worktree and runs your project's setup script on it.",
+              ),
+            ),
+          actions: [
+            Button(h, {
+              size: "sm",
+              disabled: checkingOut,
+              onPress: NewThreadLinkMessage.PressedCheckOut(),
+            }).children(checkingOut ? m(msg("Checking out...")) : m(msg("Check out"))),
+          ],
+        });
+      }
       case "missing-repository":
         return linkPage(h, {
           title: m(msg`You don't have ${{ repository }}`),
@@ -609,5 +749,6 @@ export const NewThreadLinkView = Component.provide(
     PlaceThreadPrompt.layer,
     FindPullRequestThread.layer,
     CloneLinkedRepository.layer,
+    CheckOutLinkedPullRequest.layer,
   ),
 );

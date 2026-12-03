@@ -62,3 +62,25 @@ it.effect("an unreadable link says why it could not open", () =>
       .toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/new?pr=not-a-pull-request" }))),
 );
+
+it.effect("a pull request link with no thread asks before checking out, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    // Checkout runs the project's setup from the pull request's code, so the link only asks.
+    yield* play.expect(Locator.text("Check out acme/widgets#7?")).toExist();
+    assert.match(router.location().url, /^\/new\?/);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
+    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    assert.notMatch(router.location().url, /^\/new/);
+    yield* play.expect(Locator.text("Review the change")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTest({
+        server: { shell: widgetsShell },
+        url: "/new?prompt=Review%20the%20change&pr=https%3A%2F%2Fgithub.com%2Facme%2Fwidgets%2Fpull%2F7",
+      }),
+    ),
+  ),
+);

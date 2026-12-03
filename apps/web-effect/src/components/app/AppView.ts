@@ -1072,6 +1072,15 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           projects: model.projects,
           threads: model.threads,
           scratchEnvironmentId: model.scratchEnvironmentId,
+          fallbackModels: model.environments.flatMap(({ environmentId }) => {
+            const first =
+              environmentId === primaryId
+                ? model.modelOptions[0]
+                : model.environmentModels.get(environmentId)?.[0];
+            return first === undefined
+              ? []
+              : [{ environmentId, provider: first.provider, model: first.model }];
+          }),
           locale: model.locale,
         },
       });
