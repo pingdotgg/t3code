@@ -8,6 +8,7 @@ import {
 import {
   buildSidebarProjectPickerEntries,
   buildSidebarProjectSnapshots,
+  getProjectCheckoutSettingsSearch,
   resolveSidebarProjectScopeKey,
   getSidebarProjectSettingsKey,
 } from "./sidebarProjectGrouping";
@@ -83,6 +84,38 @@ describe("environment grouping", () => {
         projectId: remote.id,
       }),
     ).toBe(settingsGroups[1]?.projectKey);
+  });
+
+  it("opens a grouped checkout's settings on its own environment", () => {
+    const local = makeProject({ repositoryIdentity });
+    const remote = makeProject({
+      id: ProjectId.make("project-remote"),
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity,
+    });
+    const projects = [local, remote];
+    const [group] = buildSidebarProjectSnapshots({
+      projects,
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+    expect(group?.memberProjects).toHaveLength(2);
+    const localSearch = getProjectCheckoutSettingsSearch(local, projects, defaultGroupingSettings);
+    const remoteSearch = getProjectCheckoutSettingsSearch(
+      remote,
+      projects,
+      defaultGroupingSettings,
+    );
+    expect(localSearch).toMatchObject({
+      project: group?.projectKey,
+      machine: primaryEnvironmentId,
+    });
+    expect(remoteSearch).toMatchObject({
+      project: group?.projectKey,
+      machine: remoteEnvironmentId,
+    });
+    expect(localSearch.checkout).not.toBe(remoteSearch.checkout);
   });
 
   it.each(["repository", "repository_path"] as const)(

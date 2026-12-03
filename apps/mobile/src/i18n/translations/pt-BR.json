@@ -5532,5 +5532,6 @@
   "f691cb8ce43d69b8": "Tempo de trabalho",
   "da143293b2d69fad": "Tempo dos agentes",
   "5b2b9f7296cddea8": "Blocos",
-  "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia."
+  "980ced59ef134a1a": "Nenhum trabalho de agentes neste dia.",
+  "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}"
 }

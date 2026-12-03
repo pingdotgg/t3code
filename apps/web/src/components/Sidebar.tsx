@@ -123,6 +123,8 @@ import {
 import {
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScopeKeys,
+  buildSidebarProjectSnapshots,
+  getProjectCheckoutSettingsSearch,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -145,16 +147,19 @@ import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+import { useProjectRemoval } from "../hooks/useProjectRemoval";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
   useEnvironmentIdentities,
   useConnectedEnvironmentIds,
   useEnvironmentMachines,
+  useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import {
   readThreadShell,
+  readThreadShells,
   useAllEnvironmentProjectSnapshotsReady,
   useDelegatedUnderParent,
   useProjects,
@@ -165,7 +170,11 @@ import { environmentPresentations } from "../state/presentation";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
-import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
+import {
+  readProjectThreadCount,
+  useOlderSettledShelf,
+  useOlderSettledShelfGrowth,
+} from "../state/olderSettledShelf";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -185,6 +194,8 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
 import {
   MetaProjectSidebarSection,
+  type MetaProjectRepositoryActions,
+  type MetaProjectRepositoryRef,
   resolveMetaProjectDragEndAssignment,
 } from "./metaProject/MetaProjectSidebarSection";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
@@ -934,6 +945,99 @@ function SidebarHubSection(props: {
     dialogTarget !== null && (dialogTarget.metaProjectId === null || editingMetaProject !== null);
   const worklogActive = pathname === "/worklog";
   const treeQuery = useMetaProjectTree(props.environmentId);
+  const gt = useGT();
+  const projects = useProjects();
+  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
+  const { removeProjectMembers } = useProjectRemoval();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { environments } = useEnvironments();
+  const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to copy path"),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        }),
+      );
+    },
+  });
+  // Every action acts on the row's own checkout, never on its project group.
+  const findCheckout = (ref: MetaProjectRepositoryRef) =>
+    projects.find(
+      (candidate) =>
+        candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
+    );
+  const checkoutPinGroup = (ref: MetaProjectRepositoryRef) => {
+    const project = findCheckout(ref);
+    if (project === undefined) return null;
+    return {
+      memberProjects: [
+        { environmentId: project.environmentId, id: project.id, environmentLabel: null },
+      ],
+      pinned: project.pinnedAt != null,
+    };
+  };
+  const repositoryActions: MetaProjectRepositoryActions = {
+    readPinned: (ref) => {
+      const group = checkoutPinGroup(ref);
+      return group !== null && canPinProjectGroup(group) ? group.pinned : null;
+    },
+    setPinned: (ref, pinned) => {
+      const group = checkoutPinGroup(ref);
+      if (group !== null) setProjectGroupPinned(group, pinned);
+    },
+    copyPath: (path) => copyPathToClipboard(path, { path }),
+    readThreadCount: (ref) =>
+      readProjectThreadCount(
+        [{ environmentId: ref.environmentId, id: ref.projectId }],
+        readThreadShells(),
+      ),
+    openSettings: (ref) => {
+      const project = findCheckout(ref);
+      if (project === undefined) return;
+      props.onNavigate();
+      void router.navigate({
+        to: "/settings/projects",
+        search: getProjectCheckoutSettingsSearch(project, projects, projectGroupingSettings),
+      });
+    },
+    canRemove: (ref) =>
+      findCheckout(ref) !== undefined &&
+      readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope),
+    remove: (ref) => {
+      // Grouped like Settings, so the confirmation and draft handover match removing there.
+      const labels = new Map(environments.map((entry) => [entry.environmentId, entry.label]));
+      const group = buildSidebarProjectSnapshots({
+        projects,
+        settings: projectGroupingSettings,
+        primaryEnvironmentId,
+        resolveEnvironmentLabel: (id) => labels.get(id) ?? null,
+      }).find((candidate) =>
+        candidate.memberProjects.some(
+          (member) => member.environmentId === ref.environmentId && member.id === ref.projectId,
+        ),
+      );
+      const member = group?.memberProjects.find(
+        (candidate) =>
+          candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
+      );
+      if (group === undefined || member === undefined) return;
+      void (async () => {
+        const outcome = await removeProjectMembers({
+          members: [member],
+          scopeMemberCount: 1,
+          allMembers: group.memberProjects,
+          displayName: group.displayName,
+        });
+        // The tree does not observe project removals.
+        if (outcome._tag === "Removed" && props.environmentId !== null) {
+          metaProjectEnvironment.refresh(appAtomRegistry, props.environmentId);
+        }
+      })();
+    },
+  };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
   const removeMember = useAtomCommand(metaProjectEnvironment.removeMember);
   const sensors = useSensors(
@@ -997,6 +1101,7 @@ function SidebarHubSection(props: {
           onSelectThread={({ environmentId, threadId }) =>
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
+          repositoryActions={repositoryActions}
         />
       </DndContext>
       <MetaProjectDialog
@@ -2033,6 +2138,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
     })();
   };
+  // Shared by the thread menu and the row button so both honor the archive confirmation setting.
+  const archiveWithConfirmation = async (threadRef: ScopedThreadRef, title: string) => {
+    const api = readLocalApi();
+    if (!api) return;
+    if (confirmThreadArchive) {
+      const confirmed = await settlePromise(() =>
+        api.dialogs.confirm(gt('Archive thread "{title}"?', { title })),
+      );
+      if (confirmed._tag === "Failure" || !confirmed.value) return;
+    }
+    let didArchive = false;
+    const result = await archiveThread(threadRef, {
+      onArchived: () => {
+        didArchive = true;
+      },
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: didArchive
+            ? gt("Thread archived, but navigation failed")
+            : gt("Failed to archive thread"),
+          description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
+        }),
+      );
+    }
+  };
+  const attemptArchive = (threadRef: ScopedThreadRef) => {
+    const thread = threadByKeyRef.current.get(scopedThreadKey(threadRef));
+    if (!thread) return;
+    void archiveWithConfirmation(threadRef, thread.title);
+  };
   const attemptUnpin = (threadRef: ScopedThreadRef) => {
     void (async () => {
       const result = await confirmAndUnpinThread(threadRef);
@@ -2983,34 +3122,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt('Archive thread "{title}"?', { title: thread.title })),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt("Thread archived, but navigation failed")
-                    : gt("Failed to archive thread"),
-                  description: thrownErrorMessage(error, m) ?? gt("An error occurred."),
-                }),
-              );
-              return;
-            }
+          case "archive":
+            await archiveWithConfirmation(threadRef, thread.title);
             return;
-          }
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -3689,7 +3803,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             onUnsettle={attemptUnsettle}
                             onSnooze={attemptSnooze}
                             onUnsnooze={attemptUnsnooze}
+                            onPin={attemptPin}
                             onUnpin={attemptUnpin}
+                            onArchive={attemptArchive}
                             onAcknowledgeWoke={acknowledgeWoke}
                             onFileDropThreads={handleThreadFileDrop}
                           />

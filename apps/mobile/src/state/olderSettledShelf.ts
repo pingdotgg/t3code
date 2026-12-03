@@ -2,12 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   isListedSettledThread,
+  projectThreadCount,
   settledShelfFrontier,
   sortOlderSettledScopes,
   unloadedOlderSettledCount,
   wantedOlderSettledPages,
   type OlderSettled,
   type OlderSettledScope,
+  type ProjectThreadCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -101,28 +103,18 @@ export function useOlderSettledShelfGrowth(
   }, [wanted, pages, grow]);
 }
 
-/**
- * Threads of these projects that this client does not hold (older settled threads), for counts
- * shown outside the shelf, such as a removal confirm.
- */
-export function readUnloadedThreadCount(
+export function readProjectThreadCount(
   members: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly id: ProjectId }>,
   threads: ReadonlyArray<EnvironmentThreadShell>,
-): number {
-  return unloadedOlderSettledCount({
+): ProjectThreadCount {
+  return projectThreadCount({
     olderSettled: (environmentId) =>
       appAtomRegistry.get(olderSettledThreads.olderSettledAtom(environmentId)),
-    scopes: [...new Set(members.map((member) => member.environmentId))].map((environmentId) => ({
-      environmentId,
-      projectIds: members.flatMap((member) =>
-        member.environmentId === environmentId ? [member.id] : [],
-      ),
+    projects: members.map((member) => ({
+      environmentId: member.environmentId,
+      projectId: member.id,
     })),
-    threads: threads.filter((thread) =>
-      members.some(
-        (member) => member.environmentId === thread.environmentId && member.id === thread.projectId,
-      ),
-    ),
+    threads,
   });
 }
 

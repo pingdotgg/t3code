@@ -12,14 +12,19 @@ import {
   BotIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  CopyIcon,
+  EllipsisIcon,
   FolderGit2Icon,
   LayersIcon,
   MessageSquareIcon,
   PencilIcon,
   PinIcon,
+  PinOffIcon,
   PlusIcon,
+  SettingsIcon,
+  Trash2Icon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -44,7 +49,30 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
+import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import type { ProjectThreadCount } from "@t3tools/client-runtime/state/threads";
 import type { MetaProjectAppearancePreference } from "./MetaProjectDialog";
+
+export interface MetaProjectRepositoryRef {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+}
+
+/** Actions for one repository row; each call names the row it was opened from. */
+export interface MetaProjectRepositoryActions {
+  /** Null when this connection cannot pin the project. */
+  readonly readPinned: (ref: MetaProjectRepositoryRef) => boolean | null;
+  readonly setPinned: (ref: MetaProjectRepositoryRef, pinned: boolean) => void;
+  readonly copyPath: (path: string) => void;
+  readonly openSettings: (ref: MetaProjectRepositoryRef) => void;
+  /** The same count a removal confirm uses, not the tree's partial thread list. */
+  readonly readThreadCount: (ref: MetaProjectRepositoryRef) => ProjectThreadCount;
+  readonly canRemove: (ref: MetaProjectRepositoryRef) => boolean;
+  /** Confirms first; the folder and its files are kept. */
+  readonly remove: (ref: MetaProjectRepositoryRef) => void;
+}
+
+type MenuAnchor = { readonly getBoundingClientRect: () => DOMRect } | null;
 
 export interface MetaProjectSidebarSectionProps {
   readonly environmentId: EnvironmentId | null;
@@ -60,10 +88,8 @@ export interface MetaProjectSidebarSectionProps {
     readonly projectId: ProjectId | null;
     readonly threadId: ThreadId;
   }) => void;
-  readonly onSelectRepository?: (ref: {
-    readonly environmentId: EnvironmentId;
-    readonly projectId: ProjectId;
-  }) => void;
+  readonly onSelectRepository?: (ref: MetaProjectRepositoryRef) => void;
+  readonly repositoryActions?: MetaProjectRepositoryActions | undefined;
 }
 
 export function resolveMetaProjectDragEndAssignment(
@@ -133,7 +159,9 @@ function DraggableRepositoryRow(props: {
   readonly environmentBadge: MetaProjectRepositoryNode["environmentBadge"];
   readonly sourceMetaProjectId: string | null;
   readonly missing?: boolean | undefined;
+  readonly workspaceRoot: string | null;
   readonly onSelectRepository?: MetaProjectSidebarSectionProps["onSelectRepository"];
+  readonly actions?: MetaProjectRepositoryActions | undefined;
 }) {
   const gt = useGT();
   const dragData: SidebarProjectDragPayload = {
@@ -151,14 +179,30 @@ function DraggableRepositoryRow(props: {
     localLabel: gt("Local"),
     offlineSuffix: gt("offline"),
   });
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Null anchors the menu to its "…" button; a right-click anchors it at the pointer.
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null);
+  const handleContextMenu = (event: ReactMouseEvent) => {
+    if (props.actions === undefined) return;
+    event.preventDefault();
+    const { clientX: x, clientY: y } = event;
+    // The context-menu key reports no pointer position.
+    setMenuAnchor(
+      x === 0 && y === 0
+        ? null
+        : { getBoundingClientRect: () => DOMRect.fromRect({ x, y, width: 0, height: 0 }) },
+    );
+    setMenuOpen(true);
+  };
 
   return (
     <div
       ref={setNodeRef}
       {...attributes}
       {...listeners}
+      onContextMenu={handleContextMenu}
       className={cn(
-        "flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors hover:bg-accent/60",
+        "group/repo flex items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors hover:bg-accent/60",
         isDragging && "opacity-50",
       )}
     >
@@ -196,7 +240,123 @@ function DraggableRepositoryRow(props: {
           <span className="max-w-16 truncate">{envLabel}</span>
         </span>
       )}
+
+      {props.actions !== undefined ? (
+        <RepositoryActionsMenu
+          repository={{ environmentId: props.environmentId, projectId: props.projectId }}
+          title={props.title}
+          environmentLabel={envLabel}
+          workspaceRoot={props.workspaceRoot}
+          actions={props.actions}
+          open={menuOpen}
+          anchor={menuAnchor}
+          onOpenChange={(open) => {
+            setMenuOpen(open);
+            if (!open) setMenuAnchor(null);
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function RepositoryActionsMenu(props: {
+  readonly repository: MetaProjectRepositoryRef;
+  readonly title: string;
+  readonly environmentLabel: string;
+  readonly workspaceRoot: string | null;
+  readonly actions: MetaProjectRepositoryActions;
+  readonly open: boolean;
+  readonly anchor: MenuAnchor;
+  readonly onOpenChange: (open: boolean) => void;
+}) {
+  const gt = useGT();
+  const { repository, actions, workspaceRoot, open } = props;
+  // Read only while open; the rows render far more often than the menu opens.
+  const pinned = open ? actions.readPinned(repository) : null;
+  const canRemove = open && actions.canRemove(repository);
+  const threadCount = open ? actions.readThreadCount(repository) : null;
+  return (
+    <Menu open={open} onOpenChange={props.onOpenChange}>
+      <span
+        className={cn(
+          "flex opacity-0 group-hover/repo:opacity-100 has-focus-visible:opacity-100 pointer-coarse:opacity-100",
+          open && "opacity-100",
+        )}
+      >
+        <MenuTrigger
+          render={
+            <Button
+              size="icon-tiny"
+              variant="ghost"
+              aria-label={gt("Actions for {name}", { name: props.title })}
+              // The row is draggable; a press here opens the menu instead.
+              onPointerDown={(event) => event.stopPropagation()}
+            />
+          }
+        >
+          <EllipsisIcon className="size-3.5" />
+        </MenuTrigger>
+      </span>
+      <MenuPopup
+        side="bottom"
+        align={props.anchor === null ? "end" : "start"}
+        {...(props.anchor === null ? {} : { anchor: props.anchor })}
+        className="max-w-72"
+        // React bubbles portal events to the draggable row; keep presses in the menu.
+        onPointerDown={(event) => event.stopPropagation()}
+        onContextMenu={(event) => event.stopPropagation()}
+      >
+        <div className="flex flex-col gap-0.5 px-2 py-1.5 text-xs">
+          <span className="truncate font-medium text-foreground">{props.title}</span>
+          <span className="text-muted-foreground">
+            {threadCount === null || threadCount.complete
+              ? gt("{count, plural, one {{count} thread} other {{count} threads}}", {
+                  count: threadCount?.count ?? 0,
+                })
+              : gt(
+                  "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+                  {
+                    count: threadCount.count,
+                  },
+                )}
+            {" · "}
+            {props.environmentLabel}
+          </span>
+          {workspaceRoot !== null ? (
+            <span className="break-all font-mono text-2xs text-muted-foreground">
+              {workspaceRoot}
+            </span>
+          ) : null}
+        </div>
+        <MenuSeparator />
+        {workspaceRoot !== null ? (
+          <MenuItem onClick={() => actions.copyPath(workspaceRoot)}>
+            <CopyIcon />
+            <T>Copy path</T>
+          </MenuItem>
+        ) : null}
+        {pinned !== null ? (
+          <MenuItem onClick={() => actions.setPinned(repository, !pinned)}>
+            {pinned ? <PinOffIcon /> : <PinIcon />}
+            {pinned ? <T>Unpin project</T> : <T>Pin project</T>}
+          </MenuItem>
+        ) : null}
+        <MenuItem onClick={() => actions.openSettings(repository)}>
+          <SettingsIcon />
+          <T>Project settings</T>
+        </MenuItem>
+        {canRemove ? (
+          <>
+            <MenuSeparator />
+            <MenuItem variant="destructive" onClick={() => actions.remove(repository)}>
+              <Trash2Icon />
+              <T>Remove from T3 Code…</T>
+            </MenuItem>
+          </>
+        ) : null}
+      </MenuPopup>
+    </Menu>
   );
 }
 
@@ -211,6 +371,7 @@ function MetaProjectNodeRow(props: {
   readonly onEditMetaProject?: MetaProjectSidebarSectionProps["onEditMetaProject"];
   readonly onSelectThread?: MetaProjectSidebarSectionProps["onSelectThread"];
   readonly onSelectRepository?: MetaProjectSidebarSectionProps["onSelectRepository"];
+  readonly repositoryActions?: MetaProjectRepositoryActions | undefined;
 }) {
   const gt = useGT();
   const { setNodeRef, isOver } = useDroppable({
@@ -311,7 +472,9 @@ function MetaProjectNodeRow(props: {
                 environmentBadge={repo.environmentBadge}
                 sourceMetaProjectId={props.node.metaProjectId}
                 missing={repo.missing}
+                workspaceRoot={repo.workspaceRoot}
                 onSelectRepository={props.onSelectRepository}
+                actions={props.repositoryActions}
               />
             ))
           )}
@@ -386,6 +549,7 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
               onEditMetaProject={props.onEditMetaProject}
               onSelectThread={props.onSelectThread}
               onSelectRepository={props.onSelectRepository}
+              repositoryActions={props.repositoryActions}
             />
           ))}
         </div>
@@ -421,7 +585,9 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
                   title={repo.title}
                   environmentBadge={repo.environmentBadge}
                   sourceMetaProjectId={null}
+                  workspaceRoot={repo.workspaceRoot}
                   onSelectRepository={props.onSelectRepository}
+                  actions={props.repositoryActions}
                 />
               ))}
             </div>

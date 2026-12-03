@@ -5540,5 +5540,6 @@
   "f691cb8ce43d69b8": "Working time",
   "da143293b2d69fad": "Agent time",
   "5b2b9f7296cddea8": "Blocks",
-  "980ced59ef134a1a": "No agent work on this day."
+  "980ced59ef134a1a": "No agent work on this day.",
+  "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}"
 }
