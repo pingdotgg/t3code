@@ -427,16 +427,10 @@ export function PlanaSidebar(): ReactNode {
                 <div className="flex items-center justify-between px-2 py-1">
                   <h2 className="text-xs font-medium text-muted-foreground">Appar</h2>
                   <Popover>
-                    <PopoverTrigger
-                      render={
-                        <span className="inline-flex">
-                          <Button size="xs" type="button" variant="ghost">
-                            <SlidersHorizontalIcon className="size-3" />
-                            Hantera
-                          </Button>
-                        </span>
-                      }
-                    />
+                    <PopoverTrigger render={<Button size="xs" type="button" variant="ghost" />}>
+                      <SlidersHorizontalIcon className="size-3" />
+                      Hantera
+                    </PopoverTrigger>
                     <PopoverPopup align="start" side="right" width="md" padding="compact">
                       <div className="flex flex-col gap-2">
                         <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
