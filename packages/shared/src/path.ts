@@ -65,6 +65,13 @@ export function normalizeProjectPathForComparison(value: string): string {
   return normalized;
 }
 
+export function normalizeFileMetadataPath(value: string): string {
+  const trimmed = value.trim();
+  return isWindowsDrivePath(trimmed) || isUncPath(trimmed)
+    ? normalizeProjectPathForComparison(trimmed)
+    : trimTrailingPathSeparators(value);
+}
+
 // Windows refuses these as file names, with or without an extension.
 const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 

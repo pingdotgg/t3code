@@ -20,6 +20,7 @@ const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
+const JOIN_CONTROL = /[\u200C\u200D]/;
 const APOSTROPHE = /['’]/;
 const CURLY_APOSTROPHES = /[\u2018\u2019]/g;
 
@@ -100,6 +101,16 @@ function hasCjkWord(token: string): boolean {
   });
 }
 
+// "किताब" does not end a word in "किताबें" or "शक्" in "शक्\u200Dति": a vowel sign, or a
+// joiner before a letter, continues the word. Decomposed accents are read as their letter.
+function marksContinueWord(text: string, end: number): boolean {
+  const character = text[end]!;
+  return (
+    (LETTER_MARK.test(character) && !COMBINING_ACCENT.test(character)) ||
+    (JOIN_CONTROL.test(character) && ALPHANUMERIC.test(text[end + 1] ?? ""))
+  );
+}
+
 // "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
 function continuesWord(previous: string, character: string): boolean {
   return (
@@ -134,6 +145,14 @@ function isWordStart(
   );
 }
 
+// The first position at or after `from` that is not a combining accent, so an
+// acronym ends before "E\u0301diteur" as it does before "Éditeur".
+function skipAccents(characters: ArrayLike<string>, from: number): number {
+  let position = from;
+  while (position < characters.length && COMBINING_ACCENT.test(characters[position]!)) position++;
+  return position;
+}
+
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
   const characters = Array.from(source);
@@ -141,8 +160,11 @@ function foldSearchField(source: string): SearchField {
   let beforePrevious = "";
   let previous = "";
   let index = 0;
+  let nextPosition = 0;
   for (const [position, character] of characters.entries()) {
-    const next = characters[position + 1] ?? "";
+    // One cursor per accent run: rescanning it from every mark is quadratic.
+    if (nextPosition <= position) nextPosition = skipAccents(characters, position + 1);
+    const next = characters[nextPosition] ?? "";
     if (isWordStart(beforePrevious, previous, character, next)) {
       wordStarts[index] = 1;
     }
@@ -488,7 +510,9 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
     while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
     const endsWord =
-      end >= text.length || field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!);
+      end >= text.length ||
+      (!marksContinueWord(text, end) &&
+        (field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!)));
     if (endsWord) return { start, end };
   }
   return null;
@@ -686,13 +710,16 @@ function startsWordAt(text: string, index: number): boolean {
     text[index - 2] ?? "",
     text[index - 1] ?? "",
     character,
-    text[index + 1] ?? "",
+    text[skipAccents(text, index + 1)] ?? "",
   );
 }
 
 // Whether a word ends right before `end` in `text`.
 function endsWordAt(text: string, end: number): boolean {
-  return end >= text.length || !ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end);
+  return (
+    end >= text.length ||
+    (!marksContinueWord(text, end) && (!ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end)))
+  );
 }
 
 // Where a phrase sits in `text` at or after `from` as whole words, by the rule single
