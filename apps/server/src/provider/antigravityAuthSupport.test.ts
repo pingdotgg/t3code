@@ -579,6 +579,69 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
   );
 
   it.effect.skipIf(!symlinksSupported)(
+    "replaces an old link from the profile's plugins folder to the user's",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const config = path.join(userHome, ".gemini", "config");
+        const userPlugins = path.join(config, "plugins");
+        const profilePlugins = path.join(profileDirectory, "config", "plugins");
+        for (const plugin of ["on", "off"]) {
+          yield* fs.makeDirectory(path.join(userPlugins, plugin), { recursive: true });
+          yield* fs.writeFileString(path.join(userPlugins, plugin, "plugin.json"), "{}");
+        }
+        yield* fs.writeFileString(
+          path.join(config, "config.json"),
+          '{"plugins":{"off":{"enabled":false}}}',
+        );
+        yield* fs.makeDirectory(path.dirname(profilePlugins), { recursive: true });
+        yield* fs.symlink(userPlugins, profilePlugins);
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readDirectory(profilePlugins)).toEqual(["on"]);
+        expect(yield* fs.readLink(path.join(profilePlugins, "on"))).toBe(
+          path.join(userPlugins, "on"),
+        );
+        expect((yield* fs.readDirectory(userPlugins)).toSorted()).toEqual(["off", "on"]);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "carries a user plugin override into a profile config.json with null plugins",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const config = path.join(userHome, ".gemini", "config");
+        const profileConfig = path.join(profileDirectory, "config", "config.json");
+        yield* fs.makeDirectory(path.join(config, "plugins", "opted"), { recursive: true });
+        yield* fs.writeFileString(
+          path.join(config, "plugins", "opted", "plugin.json"),
+          '{"disabled":true}',
+        );
+        yield* fs.writeFileString(
+          path.join(config, "config.json"),
+          '{"plugins":{"opted":{"enabled":true}}}',
+        );
+        yield* fs.makeDirectory(path.dirname(profileConfig), { recursive: true });
+        yield* fs.writeFileString(profileConfig, '{"theme":"dark","plugins":null}');
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(decodeJson(yield* fs.readFileString(profileConfig))).toEqual({
+          theme: "dark",
+          plugins: { opted: { enabled: true } },
+        });
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
     "links the user's global rule files and never replaces the profile's own",
     () =>
       Effect.gen(function* () {
