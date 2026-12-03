@@ -49,7 +49,7 @@ import {
 } from "./DiagnosticsSettings.logic";
 import { ExpandableText } from "./ExpandableText";
 import { ResourceTelemetryDiagnostics } from "./ResourceTelemetryDiagnostics";
-import { formatCpuTime } from "./ResourceTelemetryDiagnostics.logic";
+import { formatCpuTime, formatHistoryWindowLabel } from "./ResourceTelemetryDiagnostics.logic";
 import { SettingsPageContainer, SettingsSection } from "./settingsLayout";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -534,6 +534,7 @@ function ResourceHistoryWindowSelector({
   onSelect: (windowMs: number) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   return (
     <ToggleGroup
       aria-label={gt`Process history period`}
@@ -548,7 +549,7 @@ function ResourceHistoryWindowSelector({
     >
       {RESOURCE_HISTORY_WINDOWS.map((option) => (
         <Toggle key={option.windowMs} value={String(option.windowMs)}>
-          {option.label}
+          {formatHistoryWindowLabel(option.windowMs, messages)}
         </Toggle>
       ))}
     </ToggleGroup>
