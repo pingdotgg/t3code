@@ -535,10 +535,14 @@ export function usePendingThreadRequests(input: {
     if (!activePendingUserInput) {
       return;
     }
-    // The option replaces the custom answer. Anything typed there is the
+    const keepsCustomAnswer =
+      activePendingUserInput.questions.find((entry) => entry.id === questionId)?.multiSelect ===
+      true;
+    // A single choice replaces the custom answer. Anything typed there is the
     // user's text, so it goes back to the thread draft instead of vanishing.
-    const displacedAnswer =
-      readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
+    const displacedAnswer = keepsCustomAnswer
+      ? undefined
+      : readPendingUserInputDraft(draftScope).activePendingDraftAnswers[questionId]?.customAnswer;
     const currentPrompt =
       useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
     const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
@@ -583,14 +587,18 @@ export function usePendingThreadRequests(input: {
         ...existing,
         [activePendingRequestKey]: {
           ...existing[activePendingRequestKey],
+          // Start from the suggested answer the user sees, so a multi-select keeps it.
           [questionId]: togglePendingUserInputOptionSelection(
             question,
-            existing[activePendingRequestKey]?.[questionId],
+            seedUserInputDraftAnswers([question], existing[activePendingRequestKey] ?? {})[
+              questionId
+            ],
             optionValue,
           ),
         },
       };
     });
+    if (keepsCustomAnswer) return;
     promptRef.current = "";
     composerRef.current?.resetCursorState({ cursor: 0 });
   };

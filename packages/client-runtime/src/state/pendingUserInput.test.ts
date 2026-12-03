@@ -155,6 +155,44 @@ describe("togglePendingUserInputOptionSelection", () => {
   });
 });
 
+describe("multi-select questions with a custom answer", () => {
+  const question = {
+    id: "targets",
+    options: [{ label: "Server" }, { label: "Web" }, { label: "Mobile" }],
+    multiSelect: true,
+  } as const;
+
+  it("submits the checked options and the typed text together, in any order", () => {
+    let draft = togglePendingUserInputOptionSelection(question, undefined, "Server");
+    draft = setPendingUserInputCustomAnswer(question, draft, "Desktop too");
+    draft = togglePendingUserInputOptionSelection(question, draft, "Web");
+
+    expect(isPendingUserInputOptionSelected(question, draft, "Server")).toBe(true);
+    expect(isPendingUserInputOptionSelected(question, draft, "Web")).toBe(true);
+    expect(draft.customAnswer).toBe("Desktop too");
+    expect(buildPendingUserInputAnswers([question], { targets: draft })).toEqual({
+      targets: ["Server", "Web", "Desktop too"],
+    });
+
+    draft = setPendingUserInputCustomAnswer(question, draft, "");
+    expect(buildPendingUserInputAnswers([question], { targets: draft })).toEqual({
+      targets: ["Server", "Web"],
+    });
+  });
+
+  it("sends typed text alone when nothing is checked, and no duplicate of a checked option", () => {
+    expect(resolvePendingUserInputAnswer(question, { customAnswer: "  Desktop too " })).toEqual([
+      "Desktop too",
+    ]);
+    expect(
+      resolvePendingUserInputAnswer(question, {
+        selectedOptionValues: ["Web"],
+        customAnswer: "Web",
+      }),
+    ).toEqual(["Web"]);
+  });
+});
+
 describe("setPendingUserInputCustomAnswer", () => {
   it("rejects arbitrary text when the provider only accepts offered options", () => {
     expect(setPendingUserInputCustomAnswer(nativeChoiceQuestion, undefined, "Other")).toEqual({});
