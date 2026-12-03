@@ -311,8 +311,22 @@ export class ScheduledTaskService extends Context.Service<
     readonly triggerWebhook: (
       request: WebhookTriggerRequest,
     ) => Effect.Effect<WebhookTriggerResult, ScheduledTaskError>;
+    /**
+     * Process-local feed of recorded webhook deliveries. Unlike the task-list
+     * PubSub this fires for filtered and rejected receipts too, so wrappers
+     * like the event connector can mirror delivery state. Carries ids only;
+     * consumers read the row through getWebhookDelivery.
+     */
+    readonly subscribeWebhookDeliveries: () => Stream.Stream<WebhookDeliveryRecorded>;
   }
 >()("simplycode/scheduledTasks/ScheduledTaskService") {}
+
+export interface WebhookDeliveryRecorded {
+  readonly taskId: ScheduledTaskId;
+  readonly deliveryId: string;
+  readonly outcome: ScheduledTaskWebhookDeliveryOutcome;
+  readonly receivedAt: string;
+}
 
 /**
  * The fork's bots plug into task runs through this reference. The default is a
@@ -639,6 +653,8 @@ export const layer = Layer.effect(
     const activeRuns = yield* Ref.make<ReadonlySet<ScheduledTaskId>>(new Set());
     // Notifications re-emit the full list; slow subscribers need only the newest dirty signal.
     const changesPubSub = yield* PubSub.sliding<void>(1);
+    // Delivery events are tiny id records; a bounded buffer outlives a burst.
+    const deliveryPubSub = yield* PubSub.bounded<WebhookDeliveryRecorded>(256);
     const dueTasks = DueHint.make();
     const pendingWebhooks = DueHint.make();
     // Every scheduled_tasks write that can change next_run_at, enabled or run state notifies.
@@ -2211,6 +2227,14 @@ export const layer = Layer.effect(
           Effect.mapError((cause) =>
             taskError("Could not record webhook delivery.", { taskId: input.taskId, cause }),
           ),
+          Effect.tap(() =>
+            PubSub.publish(deliveryPubSub, {
+              taskId: input.taskId,
+              deliveryId: input.id,
+              outcome: input.outcome,
+              receivedAt: input.receivedAt,
+            }),
+          ),
         );
     };
 
@@ -2934,6 +2958,12 @@ export const layer = Layer.effect(
       listWebhookDeliveries,
       getWebhookDelivery,
       triggerWebhook,
+      subscribeWebhookDeliveries: () =>
+        Stream.unwrap(
+          Effect.map(PubSub.subscribe(deliveryPubSub), (subscription) =>
+            Stream.fromSubscription(subscription),
+          ),
+        ),
     });
   }),
 );

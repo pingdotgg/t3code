@@ -2,7 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { BotId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { BotDeliverableError, BotId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpClient, HttpClientRequest, HttpRouter } from "effect/http";
+import type * as HttpClientError from "effect/http/HttpClientError";
 
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -32,11 +33,11 @@ const withHarness = (
       {
         readonly status: number;
         readonly headers: Record<string, string>;
-        text: Effect.Effect<string, unknown>;
+        text: Effect.Effect<string, HttpClientError.HttpClientError>;
       },
-      unknown
+      HttpClientError.HttpClientError
     >,
-  ) => Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, BotDeliverableError | HttpClientError.HttpClientError>,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -71,11 +72,14 @@ const withHarness = (
       Layer.provideMerge(serviceLayer),
       Layer.provideMerge(projectsMock),
     );
+    // provideMerge in the route graph covers both services at runtime, but
+    // merged-graph inference cannot subtract them, so they surface as phantom
+    // requirements on the build. Satisfied for real; these instances are idle.
     const services = yield* Layer.build(
       HttpRouter.serve(appLayer, { disableListenLog: true, disableLogger: true }).pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
       ),
-    );
+    ).pipe(Effect.provide(Layer.mergeAll(serviceLayer, projectsMock)));
     const client = Context.get(services, HttpClient.HttpClient);
     const request = (resource: string) => client.execute(HttpClientRequest.get(resource));
     const service = Context.get(services, DeliverableService);

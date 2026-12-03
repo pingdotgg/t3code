@@ -131,11 +131,15 @@ it.effect("upsert creates the backing webhook task and persists the connector", 
       expect(task.runtimeMode).toBe("approval-required");
       expect(task.schedule.type).toBe("webhook");
       if (task.schedule.type !== "webhook") return;
-      expect(task.schedule.signature).toEqual({
+      // Creation generates the signing secret the backing task requires;
+      // without it the task rejects the signature config and nothing works.
+      const signature = task.schedule.signature;
+      expect(signature).toMatchObject({
         header: "x-hub-signature-256",
         encoding: "hex",
         prefix: "sha256=",
       });
+      expect(signature?.secret).toMatch(/^[0-9a-f]{64}$/);
       expect(task.schedule.dedupe).toEqual({ replayKey: "{{headers.x-github-delivery}}" });
       expect(task.schedule.filters).toEqual([
         { path: "headers.x-github-event", op: "in", value: ["issues", "issue_comment"] },
