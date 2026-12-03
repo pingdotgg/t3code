@@ -848,7 +848,7 @@ describe("AgentAwarenessRelay", () => {
       );
 
       const emit = Effect.fnUntraced(function* (
-        type: "thread.unhidden" | "thread.metadata-updated",
+        type: "thread.hidden" | "thread.unhidden" | "thread.metadata-updated",
         next: OrchestrationV2ThreadShell,
       ) {
         yield* Ref.set(currentShell, next);
@@ -870,6 +870,34 @@ describe("AgentAwarenessRelay", () => {
       assert.lengthOf(publications, 6);
       yield* emit("thread.unhidden", shell());
       assert.equal(publications[6]?.state?.phase, "running");
+
+      const rehiddenAt = yield* DateTime.now;
+      yield* Ref.set(currentShell, shell({ hiddenAt: rehiddenAt }));
+      yield* relay.publishThread(THREAD_ID);
+      const finishedWhileHidden = shell({
+        status: "completed",
+        latestRunCompletedAt: yield* DateTime.now,
+      });
+      yield* Ref.set(currentShell, { ...finishedWhileHidden, hiddenAt: rehiddenAt });
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("1 second");
+      yield* emit("thread.unhidden", finishedWhileHidden);
+      assert.deepEqual(
+        publications.slice(7).map((publication) => publication.state?.phase ?? null),
+        [null],
+      );
+
+      yield* Ref.set(
+        currentShell,
+        shell({ status: "completed", latestRunCompletedAt: yield* DateTime.now }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.deepEqual(
+        publications.slice(7).map((publication) => publication.state?.phase ?? null),
+        [null, "completed"],
+      );
     }),
   );
 

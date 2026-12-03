@@ -601,20 +601,28 @@ export const make = Effect.gen(function* () {
     const project = Option.isSome(thread)
       ? yield* projects.getById(thread.value.projectId)
       : Option.none<Project>();
-    const snapshot = resolveAgentAwarenessRelayPublishSnapshot({
+    const resolvedSnapshot = resolveAgentAwarenessRelayPublishSnapshot({
       environmentId,
       thread,
       project,
       pendingSubagentRequest: yield* currentSubagentRequestFor(threadId),
     });
+    const unhiddenAt = unhiddenAtByThread.get(threadId);
+    const snapshot =
+      (resolvedSnapshot.state?.phase === "completed" ||
+        resolvedSnapshot.state?.phase === "failed") &&
+      unhiddenAt !== undefined &&
+      Option.isSome(thread) &&
+      !terminalWorkSinceStart(thread.value, unhiddenAt)
+        ? { ...resolvedSnapshot, state: null }
+        : resolvedSnapshot;
     const publishIdentity = agentAwarenessPublishIdentity(snapshot.state, snapshot.subagentWait);
     const publishedStateByThread = yield* Ref.get(publishedStateByThreadRef);
     if (
       (snapshot.state?.phase === "completed" || snapshot.state?.phase === "failed") &&
       !hasLivePublishedState(publishedStateByThread, threadId)
     ) {
-      const alertsAfter = Math.max(startedAt, unhiddenAtByThread.get(threadId) ?? startedAt);
-      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, alertsAfter)) return;
+      if (Option.isNone(thread) || !terminalWorkSinceStart(thread.value, startedAt)) return;
     }
     if (
       publishedStateByThread.get(threadId) === publishIdentity &&
