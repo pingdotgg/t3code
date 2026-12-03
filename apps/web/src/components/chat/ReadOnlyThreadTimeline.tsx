@@ -14,7 +14,9 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
+import type { ShortcutMatchContext } from "~/keybindings";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 
@@ -52,6 +54,9 @@ export function ReadOnlyThreadTimeline(props: {
   readonly onFileOpen: (file: ChatFileAttachment) => void;
   readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
+  readonly getShortcutContext?:
+    | ((target?: EventTarget | null) => Partial<ShortcutMatchContext>)
+    | undefined;
   /** What stands below the timeline, where the composer would. */
   readonly children: (controls: { readonly scrollToEnd: () => void }) => ReactNode;
 }) {
@@ -91,6 +96,8 @@ export function ReadOnlyThreadTimeline(props: {
     timelineAnchorMessageId: null,
     setTimelineAnchor: ignore,
   });
+  const onScrollToEndStable = useStableCallback(() => follow.scrollToEnd(false));
+
   return (
     <>
       <div className="relative min-h-0 flex-1">
@@ -128,6 +135,8 @@ export function ReadOnlyThreadTimeline(props: {
             liveFollowEnabled={follow.timelineLiveFollowEnabled}
             onIsAtEndChange={follow.onIsAtEndChangeStable}
             onViewportAttach={follow.attachTimelineViewport}
+            onScrollToEnd={onScrollToEndStable}
+            getShortcutContext={props.getShortcutContext}
             onFooterGrow={follow.onTimelineFooterGrowStable}
             footer={props.renderFooter?.(items) ?? null}
           />

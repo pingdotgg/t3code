@@ -28,6 +28,8 @@ interface RevealState {
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
   revealedMatch: string | null;
   positionedEntries: FindEntries | null;
+  revealFrame: number | null;
+  dismissedMatch: string | null;
 }
 
 /**
@@ -167,8 +169,10 @@ function revealThreadFindMatch(
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
-    requestAnimationFrame(() => {
-      if (!stillCurrent()) return;
+    if (state.revealFrame !== null) cancelAnimationFrame(state.revealFrame);
+    state.revealFrame = requestAnimationFrame(() => {
+      state.revealFrame = null;
+      if (!stillCurrent() || state.dismissedMatch === matchKey) return;
       if (
         listRef.current?.getState?.().scroll === scroll &&
         range.getBoundingClientRect().top === rect.top
@@ -207,7 +211,7 @@ export function useThreadFindNavigation({
         readonly gaps?: ReadonlyArray<unknown>;
         readonly loading: boolean;
         readonly error: string | null;
-        readonly onLoadEarlier: (throughEntryId?: string) => void;
+        readonly onLoadEarlier: (throughEntryId?: string) => void | Promise<unknown>;
       }
     | undefined;
 }) {
@@ -221,6 +225,8 @@ export function useThreadFindNavigation({
     pagingPosition: null,
     revealedMatch: null,
     positionedEntries: null,
+    revealFrame: null,
+    dismissedMatch: null,
   });
   const readInputs = useEffectEvent((): RevealInputs => ({
     matchKey,
@@ -261,6 +267,7 @@ export function useThreadFindNavigation({
     key: null,
     pages: new Set(),
   });
+  const dismissedPagingKeyRef = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- requests earlier history pages until the active match's entry is loaded
   useEffect(() => {
     if (requestedPagesRef.current.key !== matchKey)
@@ -268,6 +275,7 @@ export function useThreadFindNavigation({
     if (
       !match ||
       !listReady ||
+      dismissedPagingKeyRef.current === matchKey ||
       rowIndex >= 0 ||
       entries.some((entry) => entry.id === match.entryId)
     )
@@ -280,7 +288,7 @@ export function useThreadFindNavigation({
     if (requestedPagesRef.current.pages.has(cursor)) return;
     requestedPagesRef.current.pages.add(cursor);
 
-    historyControls.onLoadEarlier(match.entryId);
+    void historyControls.onLoadEarlier(match.entryId);
   }, [entries, historyControls, listReady, match, matchKey, rowIndex]);
   const reveal = useEffectEvent((range: Range | null, inputs: RevealInputs) =>
     revealThreadFindMatch(range, inputs, { state: stateRef.current, listRef, readInputs }),
@@ -318,4 +326,19 @@ export function useThreadFindNavigation({
     historyError,
     contentInsetEndAdjustment,
   ]);
+
+  return {
+    dismissActiveMatch: () => {
+      if (matchKey === null) return;
+      if (stateRef.current.revealFrame !== null) {
+        cancelAnimationFrame(stateRef.current.revealFrame);
+        stateRef.current.revealFrame = null;
+      }
+      stateRef.current.dismissedMatch = matchKey;
+      stateRef.current.revealedMatch = matchKey;
+      stateRef.current.positioning = null;
+      stateRef.current.pagingPosition = null;
+      dismissedPagingKeyRef.current = matchKey;
+    },
+  };
 }

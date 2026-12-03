@@ -691,16 +691,15 @@ export default function ChatView(props: ChatViewProps) {
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       gaps: historyGaps,
-      onLoadEarlier: (throughEntryId) => {
-        void loadEarlierThreadHistory({
+      onLoadEarlier: (throughEntryId) =>
+        loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
           input: {
             threadId: routeThreadDetailRef.threadId,
             // This timeline draws gaps, so a target far back loads as the page around it.
             ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
           },
-        });
-      },
+        }),
       onLoadGap: (gapSeamItemId) =>
         loadEarlierThreadHistory({
           environmentId: routeThreadDetailRef.environmentId,
@@ -3077,6 +3076,7 @@ export default function ChatView(props: ChatViewProps) {
     isDesktop: isElectron,
   });
   const getShortcutContextStable = useStableCallback(getShortcutContext);
+  const scrollToEndImmediateStable = useStableCallback(() => scrollToEnd(false));
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
@@ -3609,6 +3609,7 @@ export default function ChatView(props: ChatViewProps) {
     hostRef: scopeThreadRef(environmentId, threadId),
     openToolDiff: onOpenToolDiffStable,
     runShellCommand: runSideChatShellCommandStable,
+    getShortcutContext: getShortcutContextStable,
   };
 
   if (!activeThread) {
@@ -3936,6 +3937,8 @@ export default function ChatView(props: ChatViewProps) {
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
+                  onScrollToEnd={scrollToEndImmediateStable}
+                  getShortcutContext={parentPanel?.getShortcutContext ?? getShortcutContextStable}
                   onFooterGrow={onTimelineFooterGrowStable}
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}

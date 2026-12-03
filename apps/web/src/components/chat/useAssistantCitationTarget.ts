@@ -20,6 +20,7 @@ interface CitationNavigation {
   readonly activate: () => void;
   /** Stops this activation for good once another one (or none) replaces it. */
   readonly retire: () => void;
+  readonly dismissPending: (options: { readonly releaseFollow: boolean }) => void;
   /** Listens for user navigation that stops this activation's pending scroll. */
   readonly attachDismissal: (viewport: HTMLElement | null) => () => void;
 }
@@ -78,17 +79,20 @@ export function useAssistantCitationTarget({
       activationRef.current.dismissed = true;
       activationRef.current.cancelScroll?.();
     };
+    const dismiss = (onlyPending: boolean, releaseFollow = true) => {
+      const activation = activationRef.current;
+      if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return;
+      activation.dismissed = true;
+      activation.cancelScroll?.();
+      if (releaseFollow && !activation.scrolled && !done) onManualNavigation();
+      done = true;
+      setSettlement({ target, dismissed: true });
+    };
+    const dismissPending = (options: { readonly releaseFollow: boolean }) => {
+      dismiss(true, options.releaseFollow);
+    };
     const attachDismissal = (citationViewport: HTMLElement | null) => {
       // User navigation stops a pending citation scroll; Escape dismisses it outright.
-      const dismiss = (onlyPending: boolean) => {
-        const activation = activationRef.current;
-        if (activation.dismissed || (onlyPending && (activation.scrolled || done))) return;
-        activation.dismissed = true;
-        activation.cancelScroll?.();
-        if (!activation.scrolled && !done) onManualNavigation();
-        done = true;
-        setSettlement({ target, dismissed: true });
-      };
       const onKeyDown = (event: KeyboardEvent) => {
         if (event.isComposing || event.keyCode === 229) return;
         if (event.key === "Escape") {
@@ -122,7 +126,7 @@ export function useAssistantCitationTarget({
         citationViewport?.removeEventListener("touchmove", onNavigation);
       };
     };
-    return { target, activate, retire, attachDismissal };
+    return { target, activate, retire, dismissPending, attachDismissal };
   }
 
   // Retiring is one-way, so it runs when the activation is replaced rather than
@@ -152,6 +156,8 @@ export function useAssistantCitationTarget({
     target,
     positioning,
     onListLoad,
+    dismissPending: (options: { readonly releaseFollow: boolean }) =>
+      current?.dismissPending(options),
     alwaysRender:
       target && positioning && phase?._tag === "ready" ? { keys: [phase.rowId] } : undefined,
   };

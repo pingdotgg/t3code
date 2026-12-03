@@ -250,6 +250,7 @@ export function RightPanelSurfaceContent(props: {
           panelRef={threadRef}
           surface={surface}
           visible={visible && props.activeSurfaceId === surface.id}
+          getShortcutContext={props.getShortcutContext}
         />
       );
     case "device":
