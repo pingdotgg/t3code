@@ -231,6 +231,23 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
   const texts = new WeakMap<DisplayPage, readonly WordSpan[]>();
   // Built on the first followed bookmark: most documents are read without one.
   const projection: Lazy<YrsPositionProjection | null> = { value: undefined };
+  // The page painted last, whose neighbours stay built.
+  const shown = { index: 0 };
+  const text = (index: number) => {
+    const page = built(index);
+
+    if (!page || !textMeasure) return [];
+
+    const cached = texts.get(page);
+
+    if (cached) return cached;
+
+    const spans = pageText(page, textMeasure);
+
+    texts.set(page, spans);
+
+    return spans;
+  };
 
   return {
     pages: () => retained.frame.displayList.pages,
@@ -272,6 +289,7 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       if (signal.aborted) return undefined;
 
       // Released first, so the page builds in the memory they free.
+      shown.index = index;
       release(index);
 
       const page = built(index);
@@ -313,21 +331,23 @@ export async function openWordDocument(bytes: Uint8Array, fonts: FontFaceSet | u
       return { bitmap: surface.transferToImageBitmap(), vectors };
     },
     vectors: (bitmaps: readonly VectorBitmap[]) => images.provide(bitmaps),
-    text: (index: number) => {
-      const page = built(index);
+    text,
+    /** Every laid out page's text as its text layer copies, building each page and giving it back again in turn. */
+    copyText: () =>
+      retained.frame.displayList.pages
+        .map((_, index) => {
+          const spans = text(index);
 
-      if (!page || !textMeasure) return [];
+          release(shown.index);
 
-      const cached = texts.get(page);
-
-      if (cached) return cached;
-
-      const spans = pageText(page, textMeasure);
-
-      texts.set(page, spans);
-
-      return spans;
-    },
+          return spans
+            .map(
+              (span) => span.text + (span.after === "br" ? "\n" : span.after === "tab" ? "\t" : ""),
+            )
+            .join("")
+            .replace(/\n$/, "");
+        })
+        .join("\n"),
     target: (name: string) => {
       projection.value ??= createYrsPositionProjection(session, "body");
 

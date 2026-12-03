@@ -85,6 +85,8 @@ export type WordMethods = {
   readonly build: Method<{ readonly index: number }, undefined>;
   /** A page's text layer. */
   readonly text: Method<{ readonly index: number }, readonly WordSpan[]>;
+  /** The text of every page laid out so far, as Select All and Copy would take it from every page's text layer. */
+  readonly copy: Method<undefined, string>;
   /** Where a bookmark sits in the pages laid out so far: its page and the height on it, in page pixels. */
   readonly bookmark: Method<
     { readonly name: string },

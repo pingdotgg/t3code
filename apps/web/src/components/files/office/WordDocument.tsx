@@ -1,9 +1,14 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg, plural, part } from "gt-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { msg, plural, part, useGT } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
-import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
+import {
+  FileSurfaceLoading,
+  isScopedSelectAllEvent,
+  selectRenderedContentOnSelectAll,
+} from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
 import { rasterize } from "./vector-pictures";
 import { createWorkerClient } from "./worker-rpc";
@@ -16,6 +21,14 @@ import {
   type WordLink,
 } from "./word-protocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { toastManager } from "~/components/ui/toast";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+
+type WholeText = {
+  readonly pages: readonly WordPageSize[];
+  readonly text: Promise<string>;
+  value?: string;
+};
 
 type Opened = {
   pages: readonly WordPageSize[];
@@ -31,6 +44,9 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  const whole = useRef<WholeText>(undefined);
+  const copies = useRef(0);
+  const gt = useGT();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -136,11 +152,56 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
+  // Only pages near the viewport mount a text layer, so Select All and Copy take the whole text from the worker.
+  const wholeText = () => {
+    if (whole.current?.pages === opened.pages) return whole.current;
+    const next: WholeText = { pages: opened.pages, text: opened.engine.call("copy", undefined) };
+    next.text
+      .then((value) => (next.value = value))
+      .catch(() => {
+        if (whole.current === next) whole.current = undefined;
+      });
+    whole.current = next;
+    return next;
+  };
   return (
     <div
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
-      onKeyDown={selectRenderedContentOnSelectAll}
+      onKeyDown={(event) => {
+        if (isScopedSelectAllEvent(event)) wholeText();
+        selectRenderedContentOnSelectAll(event);
+      }}
+      onCopy={(event) => {
+        const selection = window.getSelection();
+        if (!selection?.rangeCount) return;
+        const range = selection.getRangeAt(0);
+        const all = document.createRange();
+        all.selectNodeContents(event.currentTarget);
+        if (
+          range.compareBoundaryPoints(Range.START_TO_START, all) > 0 ||
+          range.compareBoundaryPoints(Range.END_TO_END, all) < 0
+        ) {
+          return;
+        }
+        event.preventDefault();
+        const copy = ++copies.current;
+        const { value, text } = wholeText();
+        if (value !== undefined) {
+          event.clipboardData.setData("text/plain", value);
+          return;
+        }
+        // A copy made before the worker gathers every page's text writes once it has.
+        void text
+          .then((value) => (copy === copies.current ? writeTextToClipboard(value) : undefined))
+          .catch((cause: unknown) =>
+            toastManager.add({
+              type: "error",
+              title: gt`Could not copy file`,
+              description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+            }),
+          );
+      }}
     >
       <OfficePages
         pages={opened.pages}
