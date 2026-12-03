@@ -123,7 +123,6 @@ export function SidebarRowLayoutRow() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   const isDefault = useIsDefaultLayout();
-  const doneRef = useRef<HTMLButtonElement>(null);
   const sensorRef = useRef<SidebarPointerSensor | null>(null);
   const [open, setOpen] = useState(false);
   return (
@@ -173,35 +172,66 @@ export function SidebarRowLayoutRow() {
                 <T>Drag items to move them. Click one for options.</T>
               </DialogDescription>
             </DialogHeader>
-            <DialogPanel>
-              {/* One child: dnd-kit's hidden announcement nodes would take the panel's spacing. */}
-              <div>
-                <SidebarRowLayoutEditor sensorRef={sensorRef} />
-              </div>
-            </DialogPanel>
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={isDefault}
-                onClick={() => {
-                  resetLayout();
-                  // Reset disables itself, which would drop focus out of the dialog.
-                  doneRef.current?.focus();
-                }}
-              >
-                <T>Reset</T>
-              </Button>
-              {/* The dialog's action takes focus on open, not the card's first item, whose name
-                  label and ring would greet every open. */}
-              <DialogAction ref={doneRef} type="button" onClick={() => setOpen(false)}>
-                <T>Done</T>
-              </DialogAction>
-            </DialogFooter>
+            <SidebarRowLayoutDialogBody sensorRef={sensorRef} onDone={() => setOpen(false)} />
           </DialogPopup>
         </Dialog>
       }
     />
+  );
+}
+
+/** The editor and the footer, mounted while the dialog is open. The sample switches sit in the
+ *  footer, left of Reset and Done, so the dialog has no row of its own for them. */
+function SidebarRowLayoutDialogBody(props: {
+  sensorRef: RefObject<SidebarPointerSensor | null>;
+  onDone: () => void;
+}) {
+  const layout = resolveSidebarRowLayout(
+    useClientSettings((settings) => settings.sidebarRowLayout),
+  );
+  const doneRef = useRef<HTMLButtonElement>(null);
+  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
+  const [several, setSeveral] = useState<boolean | null>(null);
+  const [seed, setSeed] = useState<number | null>(null);
+  const showsEnvironments = several ?? spansEnvironments;
+  return (
+    <>
+      <DialogPanel>
+        {/* One child: dnd-kit's hidden announcement nodes would take the panel's spacing. */}
+        <div>
+          <SidebarRowLayoutEditor
+            sensorRef={props.sensorRef}
+            showsEnvironments={showsEnvironments}
+            seed={seed}
+          />
+        </div>
+      </DialogPanel>
+      <DialogFooter className="sm:items-center">
+        <EditorFooter
+          layout={layout}
+          showsEnvironments={showsEnvironments}
+          onShowsEnvironmentsChange={setSeveral}
+          onShuffle={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={isDefaultSidebarRowLayout(layout)}
+          onClick={() => {
+            resetLayout();
+            // Reset disables itself, which would drop focus out of the dialog.
+            doneRef.current?.focus();
+          }}
+        >
+          <T>Reset</T>
+        </Button>
+        {/* The dialog's action takes focus on open, not the card's first item, whose name label
+            and ring would greet every open. */}
+        <DialogAction ref={doneRef} type="button" onClick={props.onDone}>
+          <T>Done</T>
+        </DialogAction>
+      </DialogFooter>
+    </>
   );
 }
 
@@ -233,8 +263,12 @@ interface DragGeometry {
 
 function SidebarRowLayoutEditor({
   sensorRef,
+  showsEnvironments,
+  seed,
 }: {
   sensorRef: RefObject<SidebarPointerSensor | null>;
+  showsEnvironments: boolean;
+  seed: number | null;
 }) {
   const gt = useGT();
   const label = useItemLabel();
@@ -253,10 +287,6 @@ function SidebarRowLayoutEditor({
   const [announcement, setAnnouncement] = useState("");
   // Starts at the sidebar's own width, so cards wrap and truncate where the sidebar's do.
   const [width, setWidth] = useState(readSidebarWidth);
-  const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
-  const [several, setSeveral] = useState<boolean | null>(null);
-  const [seed, setSeed] = useState<number | null>(null);
-  const showsEnvironments = several ?? spansEnvironments;
   // Dragging is pointer only: the dialog keeps arrow keys from reaching a keyboard drag, so arrows
   // move a focused item directly instead.
   const sensors = useSensors(
@@ -503,7 +533,7 @@ function SidebarRowLayoutEditor({
             or under it when the two do not fit side by side. */}
         <SidebarGround>
           {/* As wide as the enlarged card and its margin, so the shelf wraps instead of widening it. */}
-          <div className="flex w-[calc(var(--row-card-width)*var(--row-card-zoom)+1.5rem)] max-w-full min-w-0 flex-col">
+          <div className="flex w-[calc(var(--row-card-width)*var(--row-card-zoom)+3rem)] max-w-full min-w-0 flex-col">
             <Stage
               layout={layout}
               drag={drag}
@@ -522,12 +552,6 @@ function SidebarRowLayoutEditor({
             seed={seed}
           />
         </SidebarGround>
-        <EditorFooter
-          layout={layout}
-          showsEnvironments={showsEnvironments}
-          onShowsEnvironmentsChange={setSeveral}
-          onShuffle={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
-        />
       </div>
       {/* Portaled: the dialog animates with a transform, which would offset a fixed ghost inside it.
           The ghost must let the release through, or the next click closes the dialog. It keeps the
@@ -1093,9 +1117,10 @@ function Shelf(props: {
         "m-1.5 mt-0 flex flex-1 flex-col gap-2 rounded-item pt-1 pe-1.5 pb-1.5",
         hiding && "surface-sidebar-row-hover ring-1 ring-primary/70 ring-inset",
       )}
-      // Chips start on the card's left edge: the stage's inset plus the card's own, enlarged.
+      // Chips start on the card's left edge: the card sits 1.5rem into its column (less this margin),
+      // plus its own inset, enlarged.
       style={{
-        paddingInlineStart: `calc(var(--sidebar-content-inset) * ${CARD_ZOOM} + 0.375rem)`,
+        paddingInlineStart: `calc(var(--sidebar-content-inset) * ${CARD_ZOOM} + 1.125rem)`,
       }}
     >
       <div className="flex flex-wrap content-start items-center gap-1.5">
@@ -1266,7 +1291,7 @@ function SameHeightSwitch(props: { layout: SidebarRowLayout }) {
   );
 }
 
-/** Under the well, as the pane layout keeps its chips and caption under its canvas. */
+/** Left in the dialog's footer, as other dialogs keep a note there. */
 function EditorFooter(props: {
   layout: SidebarRowLayout;
   showsEnvironments: boolean;
@@ -1275,7 +1300,7 @@ function EditorFooter(props: {
 }) {
   const gt = useGT();
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:me-auto">
       <SameHeightSwitch layout={props.layout} />
       <div className="flex items-center gap-1">
         <Label>
