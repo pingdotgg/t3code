@@ -91,10 +91,14 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.botEventConnectorsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botEventConnectorsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botEventConnectorsTestEvent]: AuthOrchestrationOperateScope,
+  // Accepting a proposal rewrites the bot's MEMORY.md, as saving the bot does.
+  [WS_METHODS.botMemoryProposalsAccept]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botMemoryProposalsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRunNow]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botRunReportsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsInstallSkill]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsRemoveSkill]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsImportScan]: AuthOrchestrationOperateScope,
@@ -106,6 +110,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.pipelinesDelete]: AuthOrchestrationOperateScope,
   // A run starts agents that act on a project, as running a bot by hand does.
   [WS_METHODS.pipelinesRun]: AuthOrchestrationOperateScope,
+  // Resuming or cancelling decides whether a missed run executes on a project.
+  [WS_METHODS.downtimeRecoveryResume]: AuthOrchestrationOperateScope,
+  [WS_METHODS.downtimeRecoveryCancel]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

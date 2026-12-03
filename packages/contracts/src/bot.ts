@@ -14,6 +14,7 @@ import { OrchestrationV2ThreadLaunchWorkspaceStrategy } from "./orchestrationV2.
 import { ProviderInstanceId } from "./providerInstance.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 import { BOT_THREAD_TAG_PREFIX } from "./threadTags.ts";
+import { UnattendedWorkProfile } from "./unattendedProfile.ts";
 
 /**
  * A bot's id is also the name of its folder under `bots/` in the server home,
@@ -138,6 +139,8 @@ export const BotProfile = Schema.Struct({
    * written before the option existed; read as true. Full-access approvals are never confined.
    */
   stayInProject: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
+  /** Unattended-work guardrails; absent on profiles written before the feature existed. */
+  unattendedProfile: Schema.optional(UnattendedWorkProfile),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -219,6 +222,8 @@ export const BotUpsertInput = Schema.Struct({
   soul: Schema.optional(Schema.String.check(Schema.isMaxLength(BOT_SOUL_MAX_BYTES))),
   /** Omitted: keep the stored MEMORY.md. An empty string deletes it. */
   memory: Schema.optional(Schema.String.check(Schema.isMaxLength(BOT_MEMORY_MAX_BYTES))),
+  /** Omitted on update: keep the stored profile. Omitted on create: no unattended profile. */
+  unattendedProfile: Schema.optional(UnattendedWorkProfile),
 });
 export type BotUpsertInput = typeof BotUpsertInput.Type;
 

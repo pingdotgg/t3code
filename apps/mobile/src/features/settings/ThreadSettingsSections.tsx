@@ -35,6 +35,16 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const decisionCardsEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
+  const quickAddEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -54,6 +64,68 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <BotExceptionsInboxSection />
+        <UnattendedProfileBetaSection />
+        <DowntimeRecoveryBetaSection />
+        <VerificationEvidenceBetaSection
+          title={gt("Verification with evidence")}
+          icon="checkmark.circle"
+          description={gt(
+            "Verify pipeline work with evidence: deterministic checks run first, then an independent checker inspects the request, sources and exact artifact before a run can report verified.",
+          )}
+        />
+        <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt("Decision cards")}
+            subtitle={gt(
+              "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+            )}
+            value={decisionCardsEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ decisionCardsEnabled: value });
+            }}
+          />
+          <SettingsSwitchRow
+            icon="doc.text"
+            label={gt("Markdown memory editor")}
+            subtitle={gt(
+              "Edit bot MEMORY.md as structured Markdown with a preview. Off uses the plain text field.",
+            )}
+            value={memoryEditorEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ botMemoryMarkdownEditorEnabled: value });
+            }}
+          />
+          <SettingsSwitchRow
+            icon="calendar.badge.clock"
+            label={gt("Scheduled task quick add")}
+            value={quickAddEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ scheduledTaskQuickAddEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a quick-add field in the scheduled task editor that fills the draft from plain
+              English or Romanian. It never saves by itself.
+            </T>
+          </Text>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt("In-flight panel")}
+            value={inFlightPanelEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ inFlightPanelEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a read-only panel of running, waiting, and needs-you bot runs and threads already
+              loaded on this device, without extra requests.
+            </T>
+          </Text>
+        </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"
@@ -72,8 +144,50 @@ export function SettingsLabsRouteScreen() {
             "Connect a GitHub repository's webhook events to a bot for read-only triage. The bot reviews issues, comments and pull requests; every external write needs approval.",
           )}
         />
+        <MachineBetaSection
+          title={gt("Bot memory provenance")}
+          icon="doc.text"
+          capability={null}
+          setting="botMemoryProvenanceEnabled"
+          description={gt(
+            "Bots propose memory notes citing the run they came from instead of rewriting MEMORY.md themselves. A person reviews and accepts each note on the Bots page. SOUL.md is never modified automatically.",
+          )}
+        />
+        <BotRunReportsBetaSection
+          title={gt("Bot run reports")}
+          icon="doc.text"
+          description={gt(
+            "Keep a structured report of every bot, scheduled task and workflow run on each machine, with quiet nothing-new runs. Reports show on the Bots page in the web app.",
+          )}
+        />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function BotExceptionsInboxSection() {
+  const gt = useGT();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const enabled = AsyncResult.isSuccess(preferences)
+    ? preferences.value.botExceptionsInboxEnabled === true
+    : false;
+  return (
+    <SettingsSection title={gt("Client")}>
+      <SettingsSwitchRow
+        icon="tray.and.arrow.down"
+        label={gt("Bot exceptions inbox")}
+        subtitle={gt(
+          "One inbox on the Workflows tab for what your bots need: questions, failures, and important deliveries.",
+        )}
+        disabled={!ready}
+        value={enabled}
+        onValueChange={(value) => {
+          void savePreferences({ botExceptionsInboxEnabled: value });
+        }}
+      />
+    </SettingsSection>
   );
 }
 
@@ -273,9 +387,69 @@ export function NewThreadSettingsSection() {
 type MachineBetaSetting =
   | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
+  | "botMemoryProvenanceEnabled"
   | "botEventConnectorEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
+/**
+ * The verification-with-evidence toggle, per connected machine. Unlike the machine beta rows it
+ * needs no server capability gate: every server decodes the setting, defaulting off.
+ */
+function VerificationEvidenceBetaSection({
+  title,
+  icon,
+  description,
+}: {
+  readonly title: string;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly description: string;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botVerificationEvidenceEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botVerificationEvidenceEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon={icon}
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botVerificationEvidenceEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botVerificationEvidenceEnabled: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
 function MachineBetaSection({
   title,
   icon,
@@ -332,7 +506,9 @@ function MachineBetaSection({
                         ? { linkedEnvironmentsEnabled: value }
                         : setting === "botEventConnectorEnabled"
                           ? { botEventConnectorEnabled: value }
-                          : { fastWorktreeCheckout: value },
+                          : setting === "botMemoryProvenanceEnabled"
+                            ? { botMemoryProvenanceEnabled: value }
+                            : { fastWorktreeCheckout: value },
                   },
                 })
               }
@@ -341,6 +517,168 @@ function MachineBetaSection({
         })}
       </SettingsSection>
       <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
+/** Run reports have no server capability gate yet; every connected machine gets a row. */
+function BotRunReportsBetaSection({
+  title,
+  icon,
+  description,
+}: {
+  readonly title: string;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly description: string;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botRunReportsEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botRunReportsEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon={icon}
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botRunReportsEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botRunReportsEnabled: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
+/** Recovery after downtime: no capability gate, since older servers simply ignore the setting. */
+function DowntimeRecoveryBetaSection() {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botDowntimeRecoveryEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: gt("Downtime recovery") })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botDowntimeRecoveryEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon="arrow.clockwise"
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botDowntimeRecoveryEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botDowntimeRecoveryEnabled: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        {gt(
+          "When this server restarts after downtime, missed scheduled tasks are listed once in Scheduled tasks so you can resume the last occurrence by hand. Nothing ever replays a backlog on its own.",
+        )}
+      </Text>
+    </View>
+  );
+}
+
+/** Unattended-work guardrails: no capability gate, since older servers simply ignore the setting. */
+function UnattendedProfileBetaSection() {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) =>
+      environment.connection.phase === "connected" && environment.serverConfig !== null,
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botUnattendedProfileEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: gt("Unattended work profile") })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botUnattendedProfileEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon="checkmark.circle"
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botUnattendedProfileEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botUnattendedProfileEnabled: value } },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">
+        {gt(
+          "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
+        )}
+      </Text>
     </View>
   );
 }

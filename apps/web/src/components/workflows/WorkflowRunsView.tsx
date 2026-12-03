@@ -3,8 +3,13 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { WorkflowIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { useProjects } from "../../state/entities";
+import { useEnvironments } from "../../state/environments";
+import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentQuery } from "../../state/query";
+import { environmentThreadShells } from "../../state/threads";
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
@@ -18,6 +23,7 @@ import {
   WorkflowStateWord,
   type WorkflowThreadTarget,
 } from "./WorkflowRunFeed";
+import { InFlightPanel } from "../in-flight/InFlightPanel";
 import type { WorkflowPaneTab } from "./workflowPane.logic";
 import {
   allWorkflowRunNodes,
@@ -100,6 +106,10 @@ export function WorkflowRunsView({
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
+  const inFlightPanelEnabled = useClientSettings((settings) => settings.inFlightPanelEnabled);
+  const threads = useAtomValue(environmentThreadShells.environmentThreadsAtom(environmentId));
+  const projects = useProjects();
+  const { environments } = useEnvironments();
   const snapshot = live.data;
   if (live.error) {
     return <WorkflowsEmpty title={gt("Could not load workflow runs")} description={live.error} />;
@@ -224,6 +234,25 @@ export function WorkflowRunsView({
   );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {inFlightPanelEnabled ? (
+        <div className="shrink-0 border-b border-border/50 p-2">
+          <InFlightPanel
+            environments={[
+              {
+                environmentId,
+                label:
+                  environments.find((environment) => environment.environmentId === environmentId)
+                    ?.label ?? environmentId,
+                projects: projects
+                  .filter((project) => project.environmentId === environmentId)
+                  .map((project) => ({ id: project.id, title: project.title })),
+                threads,
+                workflowSnapshot: snapshot,
+              },
+            ]}
+          />
+        </div>
+      ) : null}
       {problemAlert}
       <div className="flex min-h-0 min-w-0 flex-1">
         {/* Below md there is room for one of the two: the list, or the run picked from it. */}
