@@ -362,6 +362,7 @@ describe("RelayClient", () => {
       let pauseWrite = true;
       const manager = yield* RelayClient.makeCloudflaredRelayClient({
         baseDir,
+        stateDir: baseDir,
         releaseAsset: {
           url: "https://example.test/cloudflared",
           sha256: Hex.encode(sha256(new TextEncoder().encode("test-binary"))),
@@ -397,6 +398,17 @@ describe("RelayClient", () => {
       pauseWrite = false;
       expect(yield* manager.install).toMatchObject({ status: "available" });
       expect(yield* fileSystem.exists(lockPath)).toBe(false);
+      // T3 Learn: each download of the binary is in the download audit log.
+      const [auditFile] = yield* fileSystem.readDirectory(`${baseDir}/audit`);
+      const audited = (yield* fileSystem.readFileString(`${baseDir}/audit/${auditFile}`))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(audited.at(-1)).toMatchObject({
+        url: "https://example.test/cloudflared",
+        kind: "runtime",
+        sha256: Hex.encode(sha256(new TextEncoder().encode("test-binary"))),
+      });
     }).pipe(
       Effect.scoped,
       Effect.provide(

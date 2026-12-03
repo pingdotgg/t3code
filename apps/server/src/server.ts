@@ -359,7 +359,10 @@ const layerRelayClient = Layer.unwrap(
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const policy = yield* ManagedPolicy.ManagedPolicy;
-    const layerCloudflared = RelayClient.layerCloudflared({ baseDir: config.baseDir });
+    const layerCloudflared = RelayClient.layerCloudflared({
+      baseDir: config.baseDir,
+      stateDir: config.stateDir,
+    });
     if (ManagedLimits.allowsConnect(policy)) return layerCloudflared;
     // The connector only carries T3 Connect, so a policy without Connect never installs one.
     const refused = Effect.fn("RelayClient.installRefusedByPolicy")(function* () {

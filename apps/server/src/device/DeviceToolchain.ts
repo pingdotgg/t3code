@@ -12,7 +12,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Cause from "effect/Cause";
-import { auditDownload } from "../course/downloadAudit.ts";
+import { auditDownload } from "@t3tools/shared/downloadAudit";
 import DEVICE_TOOL_VERSIONS from "./deviceToolVersions.json" with { type: "json" };
 
 const DEVICE_HUB_PACKAGE = "expo-device-hub";

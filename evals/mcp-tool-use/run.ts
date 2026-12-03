@@ -72,6 +72,7 @@ import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { lessonCardNudgeCommand } from "../../apps/server/src/orchestration-v2/LessonCardNudge.ts";
+import { buildLessonOpening } from "../../apps/server/src/orchestration-v2/lesson/LessonService.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
@@ -425,6 +426,8 @@ export const McpToolUseCase = Schema.Struct({
     ),
     /** Use the server nudge as the prompt, retaining teaching since the last learner turn. */
     lessonNudge: Schema.optional(Schema.Literal(true)),
+    /** The thread is a lesson `lesson_create` made: T3 builds its first message from this. */
+    lessonCreate: Schema.optional(Contracts.OrchestrationV2Lesson),
     prepBrief: Schema.optional(
       Schema.Struct({
         courseId: Schema.String,
@@ -450,7 +453,7 @@ export const McpToolUseCase = Schema.Struct({
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
     ),
   }),
-  /** Empty to resume after the last tool result, unless lessonNudge supplies the prompt. */
+  /** Empty to resume after the last tool result, unless setup supplies the prompt. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
@@ -1433,11 +1436,17 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
+  const { lessonCreate } = testCase.setup;
   const casePrompt = testCase.setup.lessonNudge
     ? lessonCardNudgeCommand(ThreadId.make("eval"), RunId.make("eval")).text
-    : testCase.setup.prepBrief === undefined
-      ? testCase.prompt
-      : makePrepBrief(testCase.setup.prepBrief);
+    : lessonCreate !== undefined
+      ? Contracts.withMessageSenderNote(
+          { createdBy: "agent", creationSource: "mcp" },
+          buildLessonOpening(lessonCreate),
+        )
+      : testCase.setup.prepBrief === undefined
+        ? testCase.prompt
+        : makePrepBrief(testCase.setup.prepBrief);
   const userText =
     testCase.promptContext === undefined
       ? casePrompt

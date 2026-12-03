@@ -46,6 +46,8 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
     readonly replyText?: string;
     /** Record context handoffs through the native injection path. */
     readonly injectHistory?: boolean;
+    /** Every steer stays unread (pending), as when the turn ends before the agent reads it. */
+    readonly unreadSteers?: boolean;
   }) {
     const { instanceId, driver, capabilities, replyText } = input;
     const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
@@ -272,7 +274,17 @@ export const makePromptRecordingAdapter = Effect.fn("makePromptRecordingAdapter"
             }
             yield* reply(turn, replyText);
           }),
-          steerTurn: () => Effect.void,
+          steerTurn: (steer) =>
+            input.unreadSteers === true
+              ? Queue.offer(events, {
+                  type: "steer.updated",
+                  driver,
+                  threadId: steer.threadId,
+                  runId: steer.runId,
+                  messageId: steer.message.messageId,
+                  status: "pending",
+                }).pipe(Effect.asVoid)
+              : Effect.void,
           interruptTurn: Effect.fn("PromptRecordingAdapter.interruptTurn")(function* (interrupt) {
             const threadId = interrupt.providerThread.appThreadId;
             const held = threadId === null ? undefined : heldTurns.get(threadId);
