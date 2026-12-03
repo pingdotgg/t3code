@@ -2090,8 +2090,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
-  // Cancels in the commit that removes the held search result, so no later release can attach it.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the held search result leaves the results
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the drag sensor in the commit that removes the held search result, so no later release can attach it
   useLayoutEffect(() => {
     const key = searchDragKeyRef.current;
     if (

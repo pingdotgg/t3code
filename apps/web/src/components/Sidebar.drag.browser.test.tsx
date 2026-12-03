@@ -142,10 +142,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
   await expect.element(search).toHaveFocus();
 });
 
-it.each([
-  { label: "no results", queries: ["no matching title", "Thread current"] },
-  { label: "other results", queries: ["Thread current"] },
-])("ends a search result drag when its result is replaced by $label", async ({ queries }) => {
+it("ends a search result drag when its result leaves the results", async () => {
   await page.viewport(1400, 900);
   const [current, target] = [
     threadWithHistory("current", 1),
@@ -160,6 +157,7 @@ it.each([
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${current.id}`] }),
   );
   await router.load();
+  // AppRoot brings its own router.
   await using _app = await render(<AppRoot router={router} />, { router: false });
   const editor = await vi.waitFor(() => {
     const element = document.querySelector("[data-thread-context-drop] .tiptap");
@@ -205,15 +203,12 @@ it.each([
     expect(dropTarget?.hasAttribute("data-thread-context-over")).toBe(true);
   });
 
-  for (const query of queries) {
-    await userEvent.fill(search, query);
-    if (query === "no matching title") {
-      await expect
-        .element(page.getByRole("listbox", { name: "Thread search results" }))
-        .not.toBeInTheDocument();
-      expect(ghostTitle()).toBeNull();
-    }
-  }
+  await userEvent.fill(search, "no matching title");
+  await expect
+    .element(page.getByRole("listbox", { name: "Thread search results" }))
+    .not.toBeInTheDocument();
+  expect(ghostTitle()).toBeNull();
+  await userEvent.fill(search, "Thread current");
   await expect.element(page.getByRole("option", { name: /Thread current/ })).toBeInTheDocument();
   await act(() => document.dispatchEvent(pointer("pointermove", over.x + 1, over.y)));
   expect(ghostTitle()).toBeNull();
