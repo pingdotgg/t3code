@@ -53,6 +53,7 @@ import {
   AuthFilesystemReadScope,
   type DesktopWslState,
   type EnvironmentId,
+  FilesystemBrowseError,
   type FilesystemBrowseResult,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -103,6 +104,7 @@ import {
 } from "react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { useAtomValue } from "@effect/atom-react";
+import * as Schema from "effect/Schema";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -304,6 +306,7 @@ import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
+const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
 const latestDraftProjectOpen = new Map<DraftId, symbol>();
@@ -904,6 +907,17 @@ function OpenCommandPaletteDialog(props: {
   const browseAccessError =
     hasBrowseTarget && !browseAccess.isPending && !browseAccess.canReadFiles
       ? (browseAccess.error ?? gt`This connection cannot browse host folders.`)
+      : null;
+  const browseFailure = browseQuery.failure;
+  // A missing parent can still be created; any other browse failure (such as a file in the path) cannot.
+  const browseFailureError =
+    browseQuery.error !== null &&
+    !(
+      isFilesystemBrowseError(browseFailure) &&
+      browseFailure.failure === "read_directory_failed" &&
+      browseFailure.pathMissing === true
+    )
+      ? browseQuery.error
       : null;
   const browseEntries = browseResult?.entries ?? EMPTY_BROWSE_ENTRIES;
   const { visibleEntries: visibleBrowseEntries, exactEntry: exactBrowseEntry } =
@@ -2816,6 +2830,7 @@ function OpenCommandPaletteDialog(props: {
     canSubmitBrowsePath &&
     !isBrowsePending &&
     browseAccessError === null &&
+    browseFailureError === null &&
     query.trim().length > 0 &&
     !hasHighlightedBrowseItem &&
     (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
@@ -3428,9 +3443,9 @@ function OpenCommandPaletteDialog(props: {
           {workspaceFolderError}
         </div>
       ) : null}
-      {browseAccessError ? (
+      {browseAccessError || browseFailureError ? (
         <div role="alert" className="px-4 py-3 text-sm text-muted-foreground">
-          {browseAccessError}
+          {browseAccessError ?? browseFailureError}
         </div>
       ) : isBrowsePending && browseResult === null ? (
         <div role="status" className="px-4 py-3 text-sm text-muted-foreground">
