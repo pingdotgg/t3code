@@ -239,7 +239,7 @@ export const githubTriggerText = (repo: string, trigger: KinGithubTrigger, asked
   if (trigger.kind === "triage") return TRIAGE_INSIDE(repo, trigger, hasShell).join("\n");
   if (trigger.kind === "triage_reply") return TRIAGE_REPLY(repo, trigger, hasShell).join("\n");
   return [
-    `GitHub work for you, started by Avalon Flow on ${repo}. You post on GitHub as Avalon Flow's GitHub App (as the owner where it isn't installed); it signs every post with your name, so write as yourself, in your own voice.`,
+    `GitHub work for you, started by Avalon Flow on ${repo}. You post on GitHub as Avalon Flow's GitHub App (as the owner where it isn't installed); Avalon Flow signs every post with your name, so write as yourself, in your own voice.`,
     ...(trigger.pull?.reReview !== undefined && askedBy === undefined
       ? [...AGAIN(trigger, trigger.pull.reReview), OWNERS_OWN(trigger)]
       : trigger.kind === "review" || trigger.kind === "review_request"

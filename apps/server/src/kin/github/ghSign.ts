@@ -73,8 +73,8 @@ const REPO_OF = `kin_repo() {
 
 /** The `gh` in front of the pinned one: picks the App's token, then runs Kin's policy (`ghPolicy.ts`). */
 const ghSignScript = (paths: AgentShellPaths) => `#!/bin/sh
-# Written by Kin. A Kin agent's gh: acts as Kin's GitHub App where it is installed, and lets through
-# only the GitHub writes Kin agents make, signed (${POLICY_FILE}).
+# Written by Avalon Flow. An Avalon Flow agent's gh: acts as Avalon Flow's GitHub App where it is installed, and lets through
+# only the GitHub writes Avalon Flow agents make, signed (${POLICY_FILE}).
 NODE=${shellQuote(paths.node)}
 APP=${shellQuote(paths.app)}
 ${REPO_OF}
@@ -100,8 +100,8 @@ ELECTRON_RUN_AS_NODE=1 exec "$NODE" ${shellQuote(`${paths.shims}/${POLICY_FILE}`
 
 /** The `git` in front of the real one, found on PATH without this folder. */
 const gitScript = (paths: AgentShellPaths) => `#!/bin/sh
-# Written by Kin. A Kin agent's git: each commit names the agent in a ${COMMIT_TRAILER} trailer, and
-# with Kin's GitHub App set up, git authors and pushes as the App unless kin-as-owner runs it.
+# Written by Avalon Flow. An Avalon Flow agent's git: each commit names the agent in a ${COMMIT_TRAILER} trailer, and
+# with Avalon Flow's GitHub App set up, git authors and pushes as the App unless kin-as-owner runs it.
 HERE=${shellQuote(paths.shims)}
 APP=${shellQuote(paths.app)}
 HELPER=${shellQuote(`!${shellQuote(`${paths.shims}/git-credential-kin`)}`)}
@@ -120,7 +120,7 @@ for a do
     *) at=$i; sub="$a"; break ;;
   esac
 done
-# A push, or an alias for one, runs Kin's pre-push guard first (\`${PRE_PUSH_HOOK}\`).
+# A push, or an alias for one, runs Avalon Flow's pre-push guard first (\`${PRE_PUSH_HOOK}\`).
 guard=""
 case "$sub" in
   push) guard=1 ;;
@@ -160,7 +160,7 @@ exec "$REAL" "$@"
  * default; then the repository's own pre-push hook runs.
  */
 const prePushScript = () => `#!/bin/sh
-# Written by Kin. Before a Kin agent's git push: refuses one that changes the remote's default
+# Written by Avalon Flow. Before an Avalon Flow agent's git push: refuses one that changes the remote's default
 # branch, or pushes a tag or any other ref, then runs the repository's own pre-push hook.
 input=$(cat)
 remote="$1"; url="$2"
@@ -201,7 +201,7 @@ exit 0
 
 /** git's credential helper while the App is set up: its token, else the owner's gh login. */
 const credentialScript = (paths: AgentShellPaths) => `#!/bin/sh
-# Written by Kin. Hands git Kin's GitHub App token for the repo's account where the App is on the
+# Written by Avalon Flow. Hands git Avalon Flow's GitHub App token for the repo's account where the App is on the
 # repo, or the owner's gh login elsewhere. Stores nothing.
 REAL=${shellQuote(paths.realGh)}
 APP=${shellQuote(paths.app)}
@@ -225,8 +225,8 @@ printf '%s\\n' "$input" | exec "$REAL" auth git-credential get
  * and `git` run by their own paths, and a run Kin's guard refused (`KIN_REFUSED`) isn't recorded.
  */
 const asOwnerScript = (paths: AgentShellPaths) => `#!/bin/sh
-# Written by Kin. ${AS_OWNER_COMMAND} <command…>: runs one command as the owner's own GitHub login
-# instead of Kin's GitHub App, and records who ran what, where and when, unless Kin's guard refused it.
+# Written by Avalon Flow. ${AS_OWNER_COMMAND} <command…>: runs one command as the owner's own GitHub login
+# instead of Avalon Flow's GitHub App, and records who ran what, where and when, unless Avalon Flow's guard refused it.
 HERE=${shellQuote(paths.shims)}
 APP=${shellQuote(paths.app)}
 LOG="$APP/${OWNER_USES_FILE}"

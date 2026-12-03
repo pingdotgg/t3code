@@ -360,7 +360,7 @@ const UNAVAILABLE = "Avalon Flow memory is unavailable.";
 const WRITE_UNAVAILABLE =
   "Not saved: Avalon Flow memory is unavailable right now, and nothing retries this on its own. Your reply opens by saying it isn't saved because memory isn't working just now; never say it is noted, kept or kept in mind, or that you will save it later, unless you set a reminder to try again.";
 const WRITE_DENIED =
-  "Not saved: Avalon Flow doesn't let this turn change memory, and nothing retries it. Your reply opens by saying it isn't saved because it didn't let the note be saved here; never say it is noted, kept or kept in mind.";
+  "Not saved: Avalon Flow doesn't let this turn change memory, and nothing retries it. Your reply opens by saying it isn't saved because Avalon Flow didn't let it be saved here; never say it is noted, kept or kept in mind.";
 const TITLES_SHOWN = 5;
 const isChatError = Schema.is(KinChatError);
 const isNotFound = Schema.is(Memory.MemoryNotFound);

@@ -2,18 +2,18 @@
   "mcpToolListJsonBytes": 69656,
   "kinToolListJsonBytes": 3127,
   "kinInstructionsBytes": {
-    "owner": 33928,
-    "confined": 33868
+    "owner": 33925,
+    "confined": 33865
   },
-  "kinSharedInstructionsHash": "86e816b35c141e4efdeff0b9c590fc673a7218447b1ed3d2c21fc9e2f567b9fa",
+  "kinSharedInstructionsHash": "cd59dce2b65d61e9501b3feed280e61eea6df53beda4de5a652fb60fb2fe8502",
   "kinLeadToolListJsonBytes": {
-    "engineering": 146801,
-    "engineeringBesideFinanceAndSales": 126615,
-    "finance": 125991,
-    "shared": 72234,
-    "social": 128752,
-    "socialBesideFinanceAndSales": 108566,
-    "support": 125991
+    "engineering": 146811,
+    "engineeringBesideFinanceAndSales": 126625,
+    "finance": 126001,
+    "shared": 72244,
+    "social": 128762,
+    "socialBesideFinanceAndSales": 108576,
+    "support": 126001
   },
   "kinLeadOwnerNativeTools": ["Bash", "Read", "Edit", "Write", "WebSearch"],
   "kinLeadAlwaysLoadedToolBytes": 28395,
@@ -135,7 +135,7 @@
       "schema": 46
     },
     "kin_connection_call": {
-      "desc": 1048,
+      "desc": 1058,
       "schema": 178
     },
     "kin_connection_note": {
@@ -179,7 +179,7 @@
       "schema": 451
     },
     "kin_github_review_ask": {
-      "desc": 757,
+      "desc": 770,
       "schema": 134
     },
     "kin_github_watch": {
