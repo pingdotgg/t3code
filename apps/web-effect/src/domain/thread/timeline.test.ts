@@ -461,6 +461,54 @@ it("gives the meta row only to a run's last reply, and none while the run still 
   ]);
 });
 
+it("keeps the real answer in view when a short sign-off and an empty reply follow it (#47146)", () => {
+  const answer = `## Summary\n\n${"The clamp helper now bounds every input. ".repeat(8)}`;
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      projection.visibleTurnItems[0]!,
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      item(2, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: answer,
+        streaming: false,
+      }),
+      item(3, {
+        id: "watch-1",
+        type: "dynamic_tool",
+        toolName: "watch_pull_request",
+        input: {},
+        output: null,
+      }),
+      item(4, {
+        id: "signoff-1",
+        type: "assistant_message",
+        messageId: "msg-signoff",
+        text: "Watching the PR.",
+        streaming: false,
+      }),
+      item(5, {
+        id: "blank-1",
+        type: "assistant_message",
+        messageId: "msg-blank",
+        text: "",
+        streaming: false,
+      }),
+    ],
+  }).rows;
+  const replies = rows.flatMap((row) =>
+    row._tag === "AssistantMessage" ? [[row.id, row.foldId]] : [],
+  );
+  assert.deepStrictEqual(replies, [
+    ["answer-1", null],
+    ["signoff-1", null],
+  ]);
+  assert.isTrue(rows.some((row) => row._tag === "TurnFold"));
+});
+
 it("folds a steered-away attempt's output under one Superseded attempt row", () => {
   // apps/web deriveSupersededAttemptFolds: a steer restarted the run in a new attempt.
   const steered = (phase?: "final_answer") => ({

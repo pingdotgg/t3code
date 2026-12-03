@@ -31,6 +31,11 @@ import {
 } from "@t3tools/client-runtime/work-log/command-label";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "@t3tools/client-runtime/turn-fold-replies";
+import {
   deriveThreadQueueWorkflowState,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -1657,6 +1662,68 @@ function retainedReplies(entries: ReadonlyArray<Entry>): ReadonlySet<Entry> {
   return retained;
 }
 
+function isBlankReply(entry: Entry): boolean {
+  return (
+    entry.kind === "assistant" &&
+    entry.row._tag === "AssistantMessage" &&
+    !entry.row.streaming &&
+    !/\S/.test(entry.row.text)
+  );
+}
+
+/** apps/web withoutSupersededBlankReplies: an empty reply says nothing once its run has a real one. */
+function withoutSupersededBlankReplies(entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> {
+  const answered = new Set(
+    entries.flatMap((entry) =>
+      entry.kind === "assistant" && entry.runId !== null && !isBlankReply(entry)
+        ? [entry.runId]
+        : [],
+    ),
+  );
+  return entries.filter(
+    (entry) => !isBlankReply(entry) || entry.runId === null || !answered.has(entry.runId),
+  );
+}
+
+/**
+ * apps/web deriveFoldRetainedAssistantEntryIds: the replies a settled turn's fold keeps in view
+ * besides its last one, by the shared rules. `body` is the turn after its prompt.
+ */
+function foldRetainedReplies(body: ReadonlyArray<Entry>): ReadonlySet<Entry> {
+  const replies: Array<TurnFoldReplyEntry> = [];
+  const byId = new Map<string, Entry>();
+  for (const entry of body) {
+    // As the fold's own parts: a message after output starts a new one.
+    if (entry.kind === "user" || entry.kind === "notification") {
+      const last = replies.at(-1);
+      if (last !== undefined && last.kind !== "steer") replies.push({ kind: "steer" });
+      continue;
+    }
+    if (entry.kind === "assistant") {
+      if (entry.row._tag !== "AssistantMessage" || isBlankReply(entry)) continue;
+      byId.set(entry.row.id, entry);
+      replies.push({
+        kind: "assistant",
+        id: entry.row.id,
+        text: entry.row.text,
+        phase: entry.item.type === "assistant_message" ? entry.item.phase : undefined,
+      });
+    } else if (entry.kind === "work" && entry.entry.answer.length > 0) {
+      replies.push({ kind: "question-answer" });
+    } else if (entry.kind === "work" && entry.entry.itemType === "reasoning") {
+      replies.push({ kind: "reasoning" });
+    } else {
+      replies.push(turnItemFoldReplyEntry(entry.item));
+    }
+  }
+  return new Set(
+    [...selectRetainedTurnFoldAssistantIds(replies)].flatMap((id) => {
+      const entry = byId.get(id);
+      return entry === undefined ? [] : [entry];
+    }),
+  );
+}
+
 /** What a superseded attempt never folds: answers, results, open requests and live agents. */
 function staysOutOfAttemptFold(entry: Entry): boolean {
   if (entry.kind === "user" || entry.kind === "notification" || isSystemNotice(entry)) return true;
@@ -2801,7 +2868,7 @@ export function projectThreadSnapshot(
       ),
   );
   entries.length = 0;
-  entries.push(...groupSubagents(shown));
+  entries.push(...groupSubagents(withoutSupersededBlankReplies(shown)));
 
   // Split into run segments and fold settled turns behind "Worked for", as apps/web
   // MessagesTimeline.logic deriveTurnFolds.
@@ -2861,6 +2928,7 @@ export function projectThreadSnapshot(
 
     // A steer after the turn has output splits it: the steer stays visible and the work after
     // it folds under its own "Continued for" row.
+    const kept = new Set([...retained, ...foldRetainedReplies(body)]);
     type Break = Extract<Entry, { kind: "user" | "notification" }>;
     const parts: Array<{ breaks: Array<Break>; entries: Array<[Entry, number]> }> = [
       { breaks: [], entries: [] },
@@ -2878,10 +2946,10 @@ export function projectThreadSnapshot(
       for (const entry of part.breaks) rows.push(entry.row);
       // apps/web: a reply a steer cut short but that still answered stays in view.
       const hidden = part.entries
-        .filter(([entry, at]) => at < hiddenEnd && !retained.has(entry))
+        .filter(([entry, at]) => at < hiddenEnd && !kept.has(entry))
         .map(([entry]) => entry);
       const shown = part.entries
-        .filter(([entry, at]) => at >= hiddenEnd || retained.has(entry))
+        .filter(([entry, at]) => at >= hiddenEnd || kept.has(entry))
         .map(([entry]) => entry);
       const lead = part.breaks.at(-1);
       let foldId: string | null = null;
