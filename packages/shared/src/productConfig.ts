@@ -56,6 +56,31 @@ export type PublicProductConfig = Pick<ProductConfig, "distribution" | "hostedWe
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
+const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
+
+export function resolveDesktopUpdateRepository(env: Environment): string | undefined {
+  const name =
+    env.T3CODE_DESKTOP_UPDATE_REPOSITORY === undefined
+      ? "GITHUB_REPOSITORY"
+      : "T3CODE_DESKTOP_UPDATE_REPOSITORY";
+  const repository = env[name]?.trim();
+  if (repository === undefined) return undefined;
+
+  const segments = repository.split("/");
+  if (
+    segments.length !== 2 ||
+    segments.some(
+      (segment) => segment === "." || segment === ".." || !GITHUB_REPOSITORY_SEGMENT.test(segment),
+    )
+  ) {
+    throw new Error(`${name} must be a GitHub repository in owner/repo format.`);
+  }
+  if (repository.toLowerCase() === "pingdotgg/t3code") {
+    throw new Error(`${name} must be a fork-owned GitHub repository.`);
+  }
+  return repository;
+}
+
 /** Links pasted from upstream clients still open here. They are accepted, never generated. */
 export const UPSTREAM_LINK_COMPATIBILITY_ORIGINS = [
   "https://app.t3.codes",

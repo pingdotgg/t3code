@@ -96,17 +96,11 @@ describe("desktop update button state", () => {
 });
 
 describe("desktop update UI helpers", () => {
-  it.each(["owner/repo/extra", "owner#notes/repo", "owner/repo?tab=notes"])(
-    "falls back to the fork release repository for an invalid configured repository: %s",
-    (repository) => {
-      expect(getDesktopUpdateReleaseHistoryUrl(repository)).toBe(
-        "https://github.com/YmSaki/t3codeJP/releases",
-      );
-      expect(getDesktopUpdateReleaseUrl("1.2.3", repository)).toBe(
-        "https://github.com/YmSaki/t3codeJP/releases/tag/v1.2.3",
-      );
-    },
-  );
+  it("links the encoded version under the configured release history", () => {
+    const historyUrl = getDesktopUpdateReleaseHistoryUrl();
+    expect(historyUrl).toMatch(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases$/u);
+    expect(getDesktopUpdateReleaseUrl(" 1.2.3+build ")).toBe(`${historyUrl}/tag/v1.2.3%2Bbuild`);
+  });
 });
 
 describe("canCheckForUpdate", () => {

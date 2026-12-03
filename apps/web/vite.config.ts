@@ -1,5 +1,10 @@
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
-import { resolveProductConfig, toPublicProductConfig } from "@t3tools/shared/productConfig";
+import {
+  resolveDesktopUpdateRepository,
+  resolveProductConfig,
+  toPublicProductConfig,
+} from "@t3tools/shared/productConfig";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -52,9 +57,7 @@ const productConfig = resolveProductConfig(repoEnv);
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
 const configuredDesktopUpdateRepository =
-  process.env.T3CODE_DESKTOP_UPDATE_REPOSITORY?.trim() ||
-  process.env.GITHUB_REPOSITORY?.trim() ||
-  "";
+  resolveDesktopUpdateRepository(repoEnv) ?? CLI_RELEASE_REPOSITORY;
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -377,8 +380,8 @@ export default defineConfig(({ command }) => {
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(productConfig.links.generate ?? ""),
       __T3CODE_BUILD_PRODUCT_CONFIG__: JSON.stringify(toPublicProductConfig(productConfig)),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
-      "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
-        configuredDesktopUpdateRepository,
+      __T3CODE_DESKTOP_UPDATE_RELEASES_URL__: JSON.stringify(
+        `https://github.com/${configuredDesktopUpdateRepository}/releases`,
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
