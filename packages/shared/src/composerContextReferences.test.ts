@@ -516,6 +516,16 @@ describe("provider projection", () => {
         `${before}\n\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
       );
     }
+    // A fence-like last line indented four spaces is content, so the fence is still open.
+    for (const open of [`\`\`\`\n${link}\n    \`\`\``, `> \`\`\`\n> ${link}\n>     \`\`\``]) {
+      expect(projectComposerContextForProvider({ text: open, records: [] }), open).toContain(
+        "[File: example; ref=demo]",
+      );
+    }
+    const threeSpaceCloser = `\`\`\`\n${link}\n   \`\`\``;
+    expect(projectComposerContextForProvider({ text: threeSpaceCloser, records: [] })).toBe(
+      threeSpaceCloser,
+    );
   });
 
   it("keeps inline-code context link examples literal while projecting prose references", () => {
@@ -702,6 +712,41 @@ describe("threadLinkContextReferences", () => {
       threadContextRecord(thread("env-1", "t2"), "Title t2"),
       threadContextRecord(thread("env-2", "t3"), "Written"),
     ]);
+  });
+
+  it("makes only a chip from a padded Markdown thread link", () => {
+    const paste = (text: string) => threadLinkContextReferences(text, [], () => "Target");
+    const href = hostedThreadLink(thread("env", "id"));
+    const expected = {
+      text: reference("env", "id", "Target"),
+      records: [threadContextRecord(thread("env", "id"), "Target")],
+    };
+    const custom = "t3-thread://v2/env/id";
+    for (const destination of [href, `<${href}>`, custom, `<${custom}>`]) {
+      expect(paste(`[Target](${destination})`)).toEqual(expected);
+      for (const padding of [" ", "\t", "\n", "\r\n"]) {
+        const markdown = `[Target](${padding}${destination}${padding})`;
+        expect(paste(markdown), JSON.stringify(markdown)).toEqual(expected);
+      }
+    }
+  });
+
+  it("does not consume labeled link markup across a blank line", () => {
+    const href = hostedThreadLink(thread("env", "id"));
+    const padding = "\n \t\n";
+    for (const destination of [href, `<${href}>`]) {
+      for (const [before, after] of [
+        [padding, ""],
+        ["", padding],
+      ]) {
+        const result = threadLinkContextReferences(
+          `[Target](${before}${destination}${after})`,
+          [],
+          () => "Target",
+        );
+        expect(result.text).toBe(`[Target](${before}${reference("env", "id", "Target")}${after})`);
+      }
+    }
   });
 
   it("prefers the record the copy carried, and names an unknown thread plainly", () => {
