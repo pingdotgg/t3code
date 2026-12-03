@@ -619,3 +619,72 @@ export const ForwardMinimapWheel = Mount.make(
       (onWheel) => Effect.sync(() => node.removeEventListener("wheel", onWheel)),
     ).pipe(Effect.as(Component.noop)),
 );
+
+/**
+ * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
+ * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
+ * focus already inside the thread keeps focus where it is. Runs each time the thread shows.
+ */
+export const FocusOnEnter = Mount.make(
+  "FocusOnEnter",
+  { args: { onScreen: Schema.Boolean, terminalOpen: Schema.Boolean } },
+  (node: HTMLElement, initial, changes) =>
+    Effect.gen(function* () {
+      if (typeof window === "undefined" || !("addEventListener" in node)) return Component.noop;
+      let args = initial;
+      let frame = 0;
+      let last: "composer" | HTMLElement | null = null;
+      const remember = (event: FocusEvent) => {
+        const target = event.target instanceof HTMLElement ? event.target : null;
+        if (target?.closest('[data-workspace-area="composer"]')) last = "composer";
+        else if (target?.matches(".t3-ghostty-input")) last = target;
+      };
+      const composer = () =>
+        node.querySelector<HTMLElement>('[data-workspace-area="composer"] [data-composer-prompt]');
+      const target = () => {
+        if (last instanceof HTMLElement && last.isConnected && node.contains(last)) return last;
+        if (last === "composer") return composer();
+        const terminal = args.terminalOpen
+          ? node.querySelector<HTMLElement>('[data-terminal-owner="drawer"] .t3-ghostty-input')
+          : null;
+        return terminal ?? composer();
+      };
+      const enter = () => {
+        cancelAnimationFrame(frame);
+        const from = node.ownerDocument.activeElement;
+        // A frame later, once the thread shows and a click on its sidebar row has landed. A thread
+        // still loading has no composer yet: try again each frame, for about a second, while focus
+        // stays where the switch left it.
+        const attempt = (left: number) => {
+          frame = 0;
+          if (!args.onScreen || window.matchMedia("(pointer: coarse)").matches) return;
+          const active = node.ownerDocument.activeElement;
+          if (active !== from || active?.matches("[data-sidebar-row] input")) return;
+          if (active !== null && node.contains(active)) return;
+          const next = target();
+          if (next !== null) next.focus({ preventScroll: true });
+          else if (left > 0) frame = requestAnimationFrame(() => attempt(left - 1));
+        };
+        frame = requestAnimationFrame(() => attempt(60));
+      };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          node.addEventListener("focusin", remember);
+          if (args.onScreen) enter();
+        }),
+        () =>
+          Effect.sync(() => {
+            node.removeEventListener("focusin", remember);
+            cancelAnimationFrame(frame);
+          }),
+      );
+      yield* Stream.runForEach(changes, (next) =>
+        Effect.sync(() => {
+          const entered = next.onScreen && !args.onScreen;
+          args = next;
+          if (entered) enter();
+        }),
+      );
+      return Component.noop;
+    }),
+);

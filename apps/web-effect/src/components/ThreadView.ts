@@ -75,7 +75,12 @@ import { ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
 import { ServerFindMatch, ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
-import { CiteSelectionToolbar, HighlightFindMatches, RevealCitation } from "./thread/mounts.ts";
+import {
+  CiteSelectionToolbar,
+  FocusOnEnter,
+  HighlightFindMatches,
+  RevealCitation,
+} from "./thread/mounts.ts";
 import { DeliverCitation } from "./preview/PreviewComposerInbox.ts";
 import {
   citationFromHash,
@@ -1661,7 +1666,10 @@ const ThreadViewBase = Html.component({
         meta?.guestShare != null && renderGuestPendingMessages(h, m, meta.guestShare),
       ];
 
-      return h.div.class("flex min-h-0 min-w-0 flex-1 overflow-hidden").children(
+      const root = h.div
+        .class("flex min-h-0 min-w-0 flex-1 overflow-hidden")
+        .onMount(FocusOnEnter({ onScreen: !hidden, terminalOpen: h.props.terminalOpen }));
+      return root.children(
         h.section
           .attr("data-thread-view", "")
           .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")

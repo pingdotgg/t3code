@@ -47,7 +47,7 @@ export const ThreadViews = Html.component({
         .map((key) =>
           h.div
             .key(key)
-            .attr("data-thread-view", key)
+            .attr("data-kept-thread", key)
             // `hidden` also takes it out of the accessibility tree and find-in-page.
             .attr("hidden", key === h.props.shown ? undefined : "")
             .class("contents")

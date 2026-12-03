@@ -29,15 +29,15 @@ describe("ThreadViews", () => {
         views: { b: view("thread-b"), a: view("thread-a") },
         shown: "b",
       });
-      s.expect(Locator.attr("data-thread-view", "a"))
+      s.expect(Locator.attr("data-kept-thread", "a"))
         .toHaveAttributes({ hidden: "" })
-        .expect(Locator.attr("data-thread-view", "b"))
+        .expect(Locator.attr("data-kept-thread", "b"))
         .toHaveAttributes({ hidden: false });
 
       s.props({ views: { a: view("thread-a"), b: view("thread-b") }, shown: "a" })
-        .expect(Locator.attr("data-thread-view", "a"))
+        .expect(Locator.attr("data-kept-thread", "a"))
         .toHaveAttributes({ hidden: false })
-        .expect(Locator.attr("data-thread-view", "b"))
+        .expect(Locator.attr("data-kept-thread", "b"))
         .toHaveAttributes({ hidden: "" });
     }),
   );
