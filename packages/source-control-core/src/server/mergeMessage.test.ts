@@ -56,6 +56,12 @@ describe("removeAgentCredits", () => {
     );
   });
 
+  it.each([1, 2, 3])("preserves indented code with %i spaces before a tab", (spaces) => {
+    const content = `Example:\n\n${" ".repeat(spaces)}\tCo-authored-by: Claude <noreply@anthropic.com>`;
+    const message = `${content}\n\nCo-authored-by: Codex <codex@openai.com>`;
+    expect(removeAgentCredits(message)).toBe(content);
+  });
+
   it.each(["``` text ```", "    ```", "\t~~~"])(
     "removes trailers after a line that cannot open a fence: %s",
     (line) => {
