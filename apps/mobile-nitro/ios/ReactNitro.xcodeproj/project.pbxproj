@@ -354,7 +354,7 @@
 				APP_URL_SCHEME = "t3nitro-dev";
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial.dev;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -390,7 +390,7 @@
 				APP_URL_SCHEME = t3nitro;
 				PRODUCT_BUNDLE_IDENTIFIER = com.t3tools.nitrotrial;
 				MARKETING_VERSION = 1.0.0;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "ReactNitro/Info.plist";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -421,7 +421,7 @@
 				APP_URL_SCHEME = "t3nitro-dev";
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
@@ -449,7 +449,7 @@
 				APP_URL_SCHEME = t3nitro;
 				CODE_SIGN_ENTITLEMENTS = ReactNitroWidgets/ReactNitroWidgets.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroWidgets/Info.plist;
@@ -477,7 +477,7 @@
 				APP_URL_SCHEME = "t3nitro-dev";
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
@@ -505,7 +505,7 @@
 				APP_URL_SCHEME = t3nitro;
 				CODE_SIGN_ENTITLEMENTS = ReactNitroShare/ReactNitroShare.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				DEVELOPMENT_TEAM = ARK85ZXQ4Z;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = ReactNitroShare/Info.plist;
