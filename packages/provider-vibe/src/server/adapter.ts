@@ -1308,9 +1308,8 @@ export const makeVibeAdapterV2 = Effect.fn("makeVibeAdapterV2")(function* (
       );
       const message = yield* providerMessageTextWithAttachmentPaths({
         text,
-        attachments: attachments.filter(
-          (attachment) => !isProviderNativeImageAttachment(attachment),
-        ),
+        attachments,
+        includeAttachmentPath: (attachment) => !isProviderNativeImageAttachment(attachment),
         resolveAttachmentPath: host.resolveAttachmentPath,
         resolveExtractedTextPath: host.resolveExtractedTextPath,
       });
