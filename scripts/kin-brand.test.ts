@@ -9,8 +9,8 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import { kinBrand } from "./kin-brand.ts";
-import { matchesAny, parseBrandRules } from "./lib/kinBrandEngine.ts";
-import type { Guard } from "./lib/kinBrandGuards.ts";
+import { brandSource, matchesAny, parseBrandRules } from "./lib/kinBrandEngine.ts";
+import { applyGuards, GUARDS, type Guard } from "./lib/kinBrandGuards.ts";
 
 // Real git and a real filesystem, so these run on the wall clock.
 const TestLayer = Layer.mergeAll(NodeServices.layer, TestConsole.layer);
@@ -374,6 +374,48 @@ describe("kin-brand", () => {
         `source-file asset app/mark.tsx needs its upstream sha256 in sourceAssets in rules.yaml: ${yield* sha256(upstream)}`,
       );
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
+  );
+
+  it.effect("brands stable, nightly, OAuth return, and native thread hosts together", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const checkout = yield* path.fromFileUrl(new URL("..", import.meta.url));
+      const rules = yield* parseBrandRules(
+        yield* fs.readFileString(path.join(checkout, "branding/rules.yaml")),
+      );
+      for (const [file, expected] of [
+        ["packages/shared/src/connectAuth.ts", "https://app.avalonflow.app"],
+        ["packages/shared/src/providerAuthReturnUrl.ts", "https://app.avalonflow.app"],
+        ["apps/server/src/cloud/publicConfig.ts", "https://app.avalonflow.app"],
+        ["apps/mobile/app.config.ts", '"app.avalonflow.app"'],
+        [
+          "apps/mobile/modules/t3-composer-editor/ios/T3ComposerEditorModule.swift",
+          "https://app.avalonflow.app/threads/",
+        ],
+        [
+          "apps/mobile/modules/t3-composer-editor/android/src/main/java/expo/modules/t3composereditor/T3ComposerEditorModule.kt",
+          "https://app.avalonflow.app/threads/",
+        ],
+      ] as const) {
+        const source = yield* fs.readFileString(path.join(checkout, file));
+        const { output } = brandSource(rules, file, source);
+        assert.include(output, expected, file);
+        assert.notMatch(
+          output,
+          /"https?:\/\/(nightly\.)?app\.t3\.codes|HOSTED_APP_HOST = "app\.t3\.codes"/,
+        );
+      }
+
+      const pairing = "apps/web/src/hostedPairing.ts";
+      const { output, problems } = applyGuards(
+        pairing,
+        yield* fs.readFileString(path.join(checkout, pairing)),
+        GUARDS,
+      );
+      assert.deepStrictEqual(problems, []);
+      assert.include(output, 'VITE_HOSTED_APP_CHANNEL === "avalon"');
+    }).pipe(Effect.provide(TestLayer)),
   );
 
   it.live("brands the real web scope in place, only in a checkout git can undo, once", () =>

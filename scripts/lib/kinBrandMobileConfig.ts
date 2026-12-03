@@ -66,10 +66,9 @@ export function brandMobileConfig(source: string): {
   set(root, "slug", 1, () => `"kin"`);
   set(root, "owner", 1, () => env("KIN_EXPO_OWNER"));
   set(root, "appleTeamId", 1, () => env("KIN_APPLE_TEAM_ID"));
-  // T3's Clerk passkey domain and app.t3.codes universal links verify only T3's apps.
+  // iOS universal links need an Associated Domains entitlement and an updated signing profile.
   set(root, "relyingParty", 3, () => "undefined");
   set(root, "associatedDomains", 1, () => "[]");
-  set(root, "intentFilters", 1, () => "[]");
 
   const updates = within(root, problems, "updates");
   if (updates) {

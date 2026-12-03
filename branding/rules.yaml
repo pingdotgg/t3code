@@ -184,11 +184,31 @@ text:
     from: "t3code-dev:"
     to: "kin-dev:"
     exact: true
-  # Provider sign-in never returns to T3's hosted app; an empty origin matches no URL.
-  - files: [packages/shared/src/providerAuthReturnUrl.ts]
+  # One Avalon Flow hosted app for both release lines.
+  - files: [packages/shared/src/connectAuth.ts, packages/shared/src/providerAuthReturnUrl.ts]
     from: "https://app.t3.codes"
-    to: ""
+    to: "https://app.avalonflow.app"
     exact: true
+  - files: [apps/server/src/cloud/publicConfig.ts]
+    from: "https://nightly.app.t3.codes"
+    to: "https://app.avalonflow.app"
+    exact: true
+  - files:
+      - apps/server/src/auth/McpOAuth.ts
+      - apps/server/src/policy/policyTemplates.ts
+      - apps/server/src/triage/TriageService.ts
+      - apps/server/src/triage/triagePrompt.ts
+    from: app.t3.codes
+    to: app.avalonflow.app
+  - files: [apps/mobile/app.config.ts]
+    from: "app.t3.codes"
+    to: "app.avalonflow.app"
+    exact: true
+  - files:
+      - apps/mobile/modules/t3-composer-editor/android/src/main/java/expo/modules/t3composereditor/T3ComposerEditorModule.kt
+      - apps/mobile/modules/t3-composer-editor/ios/T3ComposerEditorModule.swift
+    from: "https://app.t3.codes/threads/"
+    to: "https://app.avalonflow.app/threads/"
   - files: [packages/shared/src/codexAuthHandoff.ts, packages/shared/src/promptLinks.ts]
     from: t3code
     to: kin
@@ -780,6 +800,21 @@ text:
     to: Avalon Flow
     exact: true
 
+  - files: [apps/web/src/components/HostedEmptyState.tsx]
+    from: Start T3 Code there first.
+    to: Start Avalon Flow there first.
+  - files: [apps/web/src/components/HostedEmptyState.tsx]
+    from: "t3 pair"
+    to: "node apps/server/src/bin.ts pair"
+    exact: true
+  - files: [apps/web/src/components/HostedEmptyState.tsx]
+    from: Or download the desktop app
+    to: Open Avalon Flow's source
+    exact: true
+  - files: [apps/web/src/branding.ts, apps/web/src/lib/bootError.ts]
+    from: https://t3.codes/download
+    to: https://github.com/GLDRoger/t3code
+    exact: true
   # Startup recovery: Avalon Flow publishes no releases, so its recovery links open its source, not
   # T3 Code's releases (the reinstall link's tag path is dropped in kinBrandGuards.ts).
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
@@ -922,7 +957,7 @@ ignore:
         .repos/**,
         packaging/**,
       ]
-  - reason: Upstream's hosted web deployment (app.t3.codes on Vercel); Kin doesn't deploy it.
+  - reason: Upstream's channel proxy. Avalon Flow publishes static output via ops/kin/hosted-app.
     files: [apps/web/vercel.ts]
   - reason: Upstream's release, install, npm launcher and screenshot tooling; Kin doesn't publish through them.
     files:
@@ -960,15 +995,7 @@ ignore:
     files: [scripts/kin-brand.ts, scripts/lib/kinBrand*, branding/**]
 
 remove:
-  - reason: >-
-      App-link files vouching for T3 Code's iOS and Android apps. A server running Kin serves none,
-      so it claims no app. Add Kin's own once it has an Apple team and signing key.
-    files:
-      - apps/web/public/.well-known/apple-app-site-association.json
-      - apps/web/public/.well-known/assetlinks.json
-  - reason: >-
-      Upstream's test that T3 Code's mobile config matches those app-link files; the copy has
-      neither T3's config nor the files.
+  - reason: Upstream's mobile app-link test assumes T3's signing identities and iOS entitlements.
     files: [apps/mobile/app.config.test.ts]
   - reason: >-
       T3 Code's shared remote build cache endpoint. Without it remoteCacheUrl returns nothing,
@@ -1012,6 +1039,9 @@ addAssets:
   - assets/prod/app-icon.icon/Assets/star.svg
 
 sourceAssets:
+  apps/web/public/.well-known/apple-app-site-association.json: 13aa375093c768ea5710facdebf41aefb2a91ab894e8a39f0cbbf61c4d8cfd68
+  apps/web/public/.well-known/assetlinks.json: 89eff0d4e8111c2a17a6ec3a4e06b86b835165a64f66340f02c15c4d2a716378
+  apps/web/src/components/InstallT3Commands.tsx: 84d997be58e720d2fae2051f33f9c05e3d8b3c5387414d2b9bd3b3674cbfd33c
   apps/web/src/components/T3Wordmark.tsx: ba20ddca13c7436ca7ad1f25fbc1acc67b95b9242573fd6e70611f389deabf4d
   apps/mobile/src/components/T3Wordmark.tsx: 5e0de210d6645f158ff338c0137153d6ee2bec130a42810d0f5d628ee82a6592
   apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml: d9c73f2b6a0732f55413a9800c6c4cbdfc56441d8604c26acafe96485cf059df
@@ -1166,48 +1196,9 @@ leaks:
       leak: t3-domain
       text: "^https://t3\\.codes/mobile$"
       files: [apps/web/src/branding.ts]
-    - reason: >-
-        Kin has no hosted web app, so links that need one (copied thread links, hosted pairing,
-        prompt links, MCP thread links) use upstream's app.t3.codes. An empty default would break
-        them: prompt links build `new URL("/new", origin)`, which throws on "". These links work
-        only in a browser already paired with the Kin server; phones open them in T3 Code's app,
-        not Kin's; and hosted pairing runs JavaScript T3 controls against the Kin server.
-        T3CODE_HOSTED_APP_URL and VITE_HOSTED_APP_URL point them at Kin's own once it has one.
-        Provider sign-in never returns to it (see the providerAuthReturnUrl.ts rule).
+    - reason: Upstream's example env file is not shipped in the hosted artifact.
       leak: t3-domain
-      text: "^https://app\\.t3\\.codes$"
-      files: [packages/shared/src/connectAuth.ts]
-    - reason: >-
-        Nightly builds' default for approving agent sign-ins on the T3 Connect address. Kin has
-        no hosted web app (see the connectAuth.ts entry), so approval uses upstream's nightly
-        hosted app the way stable uses app.t3.codes; T3CODE_HOSTED_APP_URL points it at Kin's own
-        once it has one.
-      leak: t3-domain
-      text: "^https://nightly\\.app\\.t3\\.codes$"
-      files: [apps/server/src/cloud/publicConfig.ts]
-    - reason: >-
-        Text that names the hosted app those links use: a log line, a policy label, triage's
-        surface label and a comment in the example env file.
-      leak: t3-domain
-      files:
-        - apps/server/src/auth/McpOAuth.ts
-        - apps/server/src/policy/policyTemplates.ts
-        - apps/server/src/triage/TriageService.ts
-        - .env.example
-    - reason: >-
-        The composer recognizes pasted hosted thread links, which Kin emits too (see the
-        connectAuth.ts entry).
-      leak: t3-domain
-      text: "^https://app\\.t3\\.codes/threads/$"
-      files:
-        - apps/mobile/modules/t3-composer-editor/android/src/main/java/expo/modules/t3composereditor/T3ComposerEditorModule.kt
-        - apps/mobile/modules/t3-composer-editor/ios/T3ComposerEditorModule.swift
-    - reason: >-
-        Unused in the branded config, which drops the universal links (associatedDomains) and
-        Android app links (intentFilters) it built.
-      leak: t3-domain
-      text: "^app\\.t3\\.codes$"
-      files: [apps/mobile/app.config.ts]
+      files: [.env.example]
     - reason: >-
         The metainfo source file keeps its upstream name in the copy; branding/assets replaces its
         content, and the .deb installs it as com.gldroger.kin.metainfo.xml.
@@ -1371,11 +1362,5 @@ leaks:
       leak: t3-domain
       text: "^(irm https://t3\\.codes/install\\.ps1 \\| iex|curl -fsSL https://t3\\.codes/install\\.sh \\| sh)$"
       files: [apps/server/src/cli/install.ts]
-    - reason: >-
-        T3's installers in setup steps shown only by the hosted app's empty state (hosted-static
-        mode, on a hosted app deployment). Kin deploys no hosted app, so no Kin client shows them.
-      leak: t3-domain
-      text: "^(irm https://t3\\.codes/install\\.ps1 \\| iex|curl -fsSL https://t3\\.codes/install\\.sh \\| sh)$"
-      files: [apps/web/src/components/InstallT3Commands.tsx]
     - reason: The dev-only mock ACP agent's fixture URLs; no build ships it.
       files: [apps/server/scripts/acp-mock-agent.ts]

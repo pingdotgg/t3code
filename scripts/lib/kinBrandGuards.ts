@@ -175,6 +175,24 @@ export const GUARDS: ReadonlyArray<Guard> = [
     function: "PhoneSection",
   },
   {
+    file: "apps/web/src/hostedPairing.ts",
+    reason: "Recognize preview origins as hosted without advertising a latest/nightly switch.",
+    pattern: "if (configuredHostedAppChannel()) { return true; }",
+    replace:
+      'if (import.meta.env.VITE_HOSTED_APP_CHANNEL === "avalon" || configuredHostedAppChannel()) { return true; }',
+  },
+  {
+    file: "apps/web/src/components/onboarding/WelcomePage.tsx",
+    reason: "Avalon Flow does not send users to T3 Code's privacy policy.",
+    function: "TelemetryNotice",
+  },
+  {
+    file: "apps/web/src/components/settings/SettingsPanels.tsx",
+    reason: "Do not link to T3 Code's privacy policy from Avalon Flow settings.",
+    pattern: '<SettingsRow {...setting("privacy-policy")} $$$PROPS />',
+    replace: "{null}",
+  },
+  {
     file: "scripts/build-desktop-artifact.ts",
     reason:
       "Kin's Windows payload is 109 files, over upstream's cap of 80: Kin keeps the bundled " +

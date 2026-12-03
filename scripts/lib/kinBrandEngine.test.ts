@@ -328,7 +328,8 @@ describe("brandMobileConfig", () => {
     assert.notInclude(output, "ARK85ZXQ4Z");
     assert.notInclude(output, "d763fcb8");
     assert.notInclude(output, "clerk.t3.codes");
-    assert.notInclude(output, "autoVerify");
+    assert.include(output, "associatedDomains: []");
+    assert.include(output, "intentFilters: [{ autoVerify: true }]");
     assert.include(output, 'slug: "kin"');
     assert.include(output, "owner: process.env.KIN_EXPO_OWNER");
     assert.include(output, "appleTeamId: process.env.KIN_APPLE_TEAM_ID");
