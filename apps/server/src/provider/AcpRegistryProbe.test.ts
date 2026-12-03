@@ -418,9 +418,30 @@ describe("ACP Registry probe", () => {
   });
 
   it.live.each([
-    { firstPageSize: 256, pages: [[1, 256], [257, 257]] },
-    { firstPageSize: 257, pages: [[1, 256], [257, 257], [258, 258]] },
-    { firstPageSize: 513, pages: [[1, 256], [257, 512], [513, 513], [514, 514]] },
+    {
+      firstPageSize: 256,
+      pages: [
+        [1, 256],
+        [257, 257],
+      ],
+    },
+    {
+      firstPageSize: 257,
+      pages: [
+        [1, 256],
+        [257, 257],
+        [258, 258],
+      ],
+    },
+    {
+      firstPageSize: 513,
+      pages: [
+        [1, 256],
+        [257, 512],
+        [513, 513],
+        [514, 514],
+      ],
+    },
   ])(
     "pages through an agent page of $firstPageSize sessions without dropping any",
     ({ firstPageSize, pages }) => {

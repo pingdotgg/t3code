@@ -113,6 +113,7 @@ const promptResponseText = process.env.T3_ACP_PROMPT_RESPONSE_TEXT;
 const promptDelayMs = Number(process.env.T3_ACP_PROMPT_DELAY_MS ?? "0");
 const terminalOutputBytes = Number(process.env.T3_ACP_EMIT_TERMINAL_OUTPUT_BYTES ?? "0");
 const supportsSessionLifecycle = process.env.T3_ACP_SESSION_LIFECYCLE === "1";
+const listFirstPageSize = Number(process.env.T3_ACP_LIST_FIRST_PAGE_SIZE ?? 0);
 const supportsAcpMcp = process.env.T3_ACP_MCP_ACP === "1";
 const supportsHttpMcp = process.env.T3_ACP_MCP_HTTP === "1";
 const supportsV2Management = process.env.T3_ACP_V2_MANAGEMENT === "1";
@@ -767,16 +768,15 @@ const program = Effect.gen(function* () {
   yield* agent.handleListSessions((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
-      const firstPageSize = Number(process.env.T3_ACP_LIST_FIRST_PAGE_SIZE ?? 0);
-      if (firstPageSize > 0) {
+      if (listFirstPageSize > 0) {
         const listedSession = (number: number) => ({
           sessionId: `listed-${number}`,
           cwd: request.cwd ?? process.cwd(),
         });
         return request.cursor === "older"
-          ? { sessions: [listedSession(firstPageSize + 1)] }
+          ? { sessions: [listedSession(listFirstPageSize + 1)] }
           : {
-              sessions: Array.from({ length: firstPageSize }, (_, index) =>
+              sessions: Array.from({ length: listFirstPageSize }, (_, index) =>
                 listedSession(index + 1),
               ),
               nextCursor: "older",
