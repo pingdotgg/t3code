@@ -143,6 +143,22 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
   return { pending: replacements, open: 0 };
 }
 
+const REST_OF_LINE_BLANK = /[^\S\r\n]*(?:\r|\n|$)/y;
+const BACKTICK_FENCE_INFO = /[^`\r\n]*(?:\r|\n|$)/y;
+
+function isLineStart(content: string, index: number): boolean {
+  let pos = index;
+  while (pos > 0 && content[pos - 1] === " " && index - pos < 3) pos -= 1;
+  return pos === 0 || content[pos - 1] === "\n" || content[pos - 1] === "\r";
+}
+
+function isFenceOpening(content: string, opening: RegExpExecArray): boolean {
+  if (opening[0].length < 3 || !isLineStart(content, opening.index)) return false;
+  if (opening[0][0] === "~") return true;
+  BACKTICK_FENCE_INFO.lastIndex = opening.index + opening[0].length;
+  return BACKTICK_FENCE_INFO.test(content);
+}
+
 export function markdownHtmlTags(content: string): RegExpExecArray[] {
   // An HTML block such as <details> can also contain Markdown fences and code spans.
   const codeRanges: Array<{ start: number; end: number }> = [];
@@ -156,9 +172,7 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
   });
   for (let index = 0; index < delimiters.length; index += 1) {
     const opening = delimiters[index]!;
-    const lineStart = content.lastIndexOf("\n", opening.index - 1) + 1;
-    const fenced =
-      opening[0].length >= 3 && /^ {0,3}$/.test(content.slice(lineStart, opening.index));
+    const fenced = isFenceOpening(content, opening);
     if (opening[0][0] === "~" && !fenced) continue;
     let closingIndex = -1;
     for (let candidate = index + 1; candidate < delimiters.length; candidate += 1) {
@@ -169,13 +183,8 @@ export function markdownHtmlTags(content: string): RegExpExecArray[] {
       }
       if (!fenced || closing[0][0] !== opening[0][0] || closing[0].length < opening[0].length)
         continue;
-      const start = content.lastIndexOf("\n", closing.index - 1) + 1;
-      const nextLine = content.indexOf("\n", closing.index);
-      const end = nextLine === -1 ? content.length : nextLine;
-      if (
-        /^ {0,3}$/.test(content.slice(start, closing.index)) &&
-        /^\s*$/.test(content.slice(closing.index + closing[0].length, end))
-      ) {
+      REST_OF_LINE_BLANK.lastIndex = closing.index + closing[0].length;
+      if (isLineStart(content, closing.index) && REST_OF_LINE_BLANK.test(content)) {
         closingIndex = candidate;
         break;
       }
