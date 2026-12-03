@@ -4024,9 +4024,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
-    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    worktreePath: OrchestrationV2AppThread.fields.worktreePath,
     expectedProjectId: ProjectId,
-    expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    expectedWorktreePath: OrchestrationV2AppThread.fields.worktreePath,
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({

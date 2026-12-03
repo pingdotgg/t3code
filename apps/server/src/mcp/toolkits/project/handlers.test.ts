@@ -917,13 +917,13 @@ it.effect("a launch binds only an existing checkout that is one of the project's
         source: {
           environmentId: EnvironmentId.make("elsewhere"),
           threadId: ThreadId.make("thread-there"),
-          handoffId: "handoff-worktree",
+          handoffId: "handoff-alias",
         },
         projectId,
         title: "Moved",
         modelSelection,
         messages: [],
-        worktreePath: worktree,
+        worktreePath: alias,
       })
       .pipe(
         Stream.unwrap,

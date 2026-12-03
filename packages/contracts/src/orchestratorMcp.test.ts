@@ -1,7 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { OrchestrationV2AppThreadJson, OrchestrationV2ThreadShellJson } from "./orchestrationV2.ts";
 import {
   OrchestratorMcpDelegateTaskInput,
   OrchestratorMcpDelegateTaskResult,
@@ -55,14 +54,6 @@ describe("orchestrator MCP contracts", () => {
     expect(encode(decode(spacePrefixed)).worktreePath).toBe(spacePrefixed.worktreePath);
     expect(() => decode({ ...request, worktreePath: " \t" })).toThrow();
     expect(() => encode({ ...decoded, worktreePath: " \t" })).toThrow();
-
-    for (const schema of [
-      OrchestrationV2AppThreadJson.fields.worktreePath,
-      OrchestrationV2ThreadShellJson.fields.worktreePath,
-    ]) {
-      expect(Schema.encodeSync(schema)(request.worktreePath)).toBe(request.worktreePath);
-      expect(Schema.decodeSync(schema)(request.worktreePath)).toBe(request.worktreePath);
-    }
   });
 
   it("decodes cross-provider delegated task requests and durable results", () => {

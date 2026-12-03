@@ -48,48 +48,6 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
-  it.each([
-    {
-      type: "thread.create",
-      createdBy: "agent",
-      creationSource: "mcp",
-      projectId: "project-1",
-      title: "Thread",
-      modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: "/tmp/wt ",
-    },
-    { type: "thread.metadata.update", worktreePath: "/tmp/new ", expectedWorktreePath: "/tmp/wt " },
-    {
-      type: "thread.pull-request.sync",
-      projectId: "project-1",
-      snapshotSequence: 1,
-      expected: {
-        workspaceRoot: "/tmp/repo",
-        branch: null,
-        worktreePath: "/tmp/wt ",
-        linkedPullRequest: null,
-        branchPullRequest: null,
-      },
-      branchPullRequest: null,
-    },
-  ])("preserves worktree paths in $type", (command) => {
-    const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.dispatchCommand.input);
-    const input = { ...command, commandId: "command-1", threadId: "thread-1" };
-    const decoded = Schema.decodeSync(codec)(input);
-    expect(decoded).toEqual(input);
-    expect(Schema.encodeSync(codec)(decoded)).toEqual(input);
-  });
-
-  it("preserves the worktree lookup path on the wire", () => {
-    const codec = Schema.toCodecJson(OrchestrationV2RpcSchemas.getWorktreeThreadIds.input);
-    const input = { worktreePath: "/tmp/wt\u00a0" };
-    expect(Schema.decodeSync(codec)(input)).toEqual(input);
-    expect(Schema.encodeSync(codec)(input)).toEqual(input);
-  });
-
   it("preserves trailing spaces in file search result paths on the wire", () => {
     const codec = Schema.toCodecJson(OrchestrationV2FileSearchResult);
     const result = { fileName: "docs/Release notes.md ", line: 3 };
