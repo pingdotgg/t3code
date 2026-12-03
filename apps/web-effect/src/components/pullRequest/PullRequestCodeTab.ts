@@ -76,6 +76,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   headSha: Schema.NullOr(Schema.String),
   commits: Schema.Array(PullRequestCommit),
+  /** The host's file count for the whole pull request, when it reports one. */
+  changedFiles: Schema.optional(Schema.Number),
   reviewThreads: Schema.Array(PullRequestReviewThread),
   pendingComments: Schema.Array(PendingReviewComment),
   canInlineComment: Schema.Boolean,
@@ -494,7 +496,7 @@ export const PullRequestCodeTab = Html.component({
           nextCursor: null,
           draft: null,
           activePath: null,
-        }).run(loadDiff($.props, commit));
+        }).run(loadDiff($.props, null));
       },
       PressedShowMoreCommits: ($) =>
         $.evolve({ visibleCommitCount: (count) => count + COMMIT_PAGE_SIZE }),
@@ -697,6 +699,13 @@ export const PullRequestCodeTab = Html.component({
       );
       const selectedCommit = commits.find((entry) => entry.oid === model.commit);
       const scopeLabel = selectedCommit?.messageHeadline ?? m(msg("All commits"));
+      const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : h.props.changedFiles;
+      const scopeFileCount = model.hideTestFiles ? 0 : (reportedFileCount ?? 0);
+      const fileCount = Math.max(scopeFileCount, files.length);
+      const fileCountSuffix =
+        model.nextCursor !== null && (scopeFileCount === 0 || scopeFileCount < fileCount)
+          ? "+"
+          : "";
 
       const tip = (
         key: string,
@@ -824,9 +833,9 @@ export const PullRequestCodeTab = Html.component({
               .class("tabular-nums")
               .children(
                 m(
-                  msg`${plural({ count: files.length }, { one: gtPart`${{ count: files.length }} file`, other: gtPart`${{ count: files.length }} files` })}`,
+                  msg`${plural({ count: fileCount }, { one: gtPart`${{ count: fileCount }} file`, other: gtPart`${{ count: fileCount }} files` })}`,
                 ),
-                model.nextCursor === null ? "" : "+",
+                fileCountSuffix,
               ),
             hiddenTestFileCount > 0 && (files.length > 0 || model.nextCursor !== null)
               ? h.span.class("hidden items-center gap-1.5 @2xl:flex").children(

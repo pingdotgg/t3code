@@ -964,6 +964,7 @@ export const PullRequestDetailPanel = Html.component({
                 theme: h.props.theme,
                 headSha: detail.headSha ?? null,
                 commits: activity?.commits ?? [],
+                changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,
                 canInlineComment:
