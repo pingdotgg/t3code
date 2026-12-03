@@ -1,4 +1,4 @@
-import { Command, Component, Query, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Query, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { branchChangesStatusRevision } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -1838,68 +1838,6 @@ function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded:
             ),
       ),
   );
-}
-
-/** One primary action with a chevron menu beside it, as apps/web's details split controls. */
-function split(
-  h: H,
-  options: {
-    readonly key: Exclude<typeof OpenMenu.Type, null>;
-    readonly open: boolean;
-    readonly label: string;
-    readonly chevronLabel: string;
-    readonly primary: View.Content<ThreadDetailsCardMessage>;
-    readonly items: ReadonlyArray<{
-      readonly value: string;
-      readonly label: string;
-      readonly disabled?: boolean | undefined;
-    }>;
-    readonly itemIcon?: ((value: string) => IconNode | undefined) | undefined;
-    readonly onPick: (value: string) => ThreadDetailsCardMessage | undefined;
-  },
-) {
-  return Menu.Root(h, {
-    key: options.key,
-    props: {
-      open: options.open,
-      items: options.items.map((item) => ({ ...item })),
-      align: "end",
-    },
-    onEmit: Menu.events(h, {
-      onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: options.key }),
-      onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
-      onPick: options.onPick,
-    }),
-    view: (menu) =>
-      h.div
-        .attr("role", "group")
-        .attr("aria-label", options.label)
-        .class(SPLIT)
-        .children(
-          options.primary,
-          h.span.attr("aria-hidden", "true").class(SPLIT_DIVIDER),
-          Tooltip.Trigger(h, {
-            key: "split-chevron",
-            label: options.chevronLabel,
-            control: menu
-              .trigger({ element: h.button })
-              .attr("aria-label", options.chevronLabel)
-              .class(SPLIT_SECONDARY)
-              .children(icon(h, ChevronDown)),
-          }),
-          Menu.Popup(h, menu)
-            .attr("aria-label", options.chevronLabel)
-            .class("w-[262px]")
-            .children(
-              options.items.map((item) => {
-                const node = options.itemIcon?.(item.value);
-                return Menu.Item(h, menu, { value: item.value })
-                  .key(item.value)
-                  .children(node === undefined ? null : icon(h, node), item.label);
-              }),
-            ),
-        ),
-  });
 }
 
 function environmentRow(
