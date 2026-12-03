@@ -1298,9 +1298,11 @@ const make = Effect.gen(function* () {
                 .filter((message) => message.runId === run.id)
                 .map((message) => message.id),
             );
+      // A run cancelled before it started did nothing, so it cannot supersede the settle.
       const following = later.filter(
         (candidate) =>
-          candidate.status !== "cancelled" || !steeredMessageIds.has(candidate.userMessageId),
+          !cancelledBeforeStart(candidate) &&
+          (candidate.status !== "cancelled" || !steeredMessageIds.has(candidate.userMessageId)),
       );
       if (following.length > 0) {
         const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
@@ -1328,13 +1330,9 @@ const make = Effect.gen(function* () {
           )
         )
           return false;
-        // A wake cancelled before it started (its result was already read in-turn) did nothing.
         if (
           following.some(
-            (candidate) =>
-              candidate.status !== "queued" &&
-              candidate.status !== "completed" &&
-              !cancelledBeforeStart(candidate),
+            (candidate) => candidate.status !== "queued" && candidate.status !== "completed",
           )
         )
           return true;
