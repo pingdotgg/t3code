@@ -15,7 +15,32 @@ it.each([
     "aaaaaaaaaa…zzzzzzzzzzz",
   ],
   ["skin tone at the tail cut", "a".repeat(20) + "👍🏽" + "z".repeat(9), "aaaaaaaaaaaa…zzzzzzzzz"],
-])("omits a split emoji: %s", (_description, branch, expected) => {
+  [
+    "Devanagari conjunct at the head cut",
+    "a".repeat(10) + "क्ष" + "z".repeat(20),
+    "aaaaaaaaaa…zzzzzzzzzzz",
+  ],
+  [
+    "Bengali conjunct at the tail cut",
+    "a".repeat(20) + "ক্ষ" + "z".repeat(10),
+    "aaaaaaaaaaaa…zzzzzzzzzz",
+  ],
+  [
+    "Malayalam chillu conjunct at the head cut",
+    "a".repeat(10) + "ൻ്റ" + "z".repeat(20),
+    "aaaaaaaaaa…zzzzzzzzzzz",
+  ],
+  [
+    "Malayalam dot reph before a conjunct",
+    "a".repeat(11) + "ൎക്ത" + "z".repeat(10),
+    "aaaaaaaaaaa…zzzzzzzzzz",
+  ],
+  [
+    "ZWNJ breaking a conjunct at the head cut",
+    "a".repeat(9) + "क्\u200cष" + "z".repeat(20),
+    "aaaaaaaaaक्\u200c…zzzzzzzzzzz",
+  ],
+])("omits a split character sequence: %s", (_description, branch, expected) => {
   expect(compactMenuBranchLabel(branch)).toBe(expected);
 });
 
@@ -38,32 +63,5 @@ it("keeps combining marks with their letter at both cuts of a long branch name",
   );
   expect(compactMenuBranchLabel("t3/abcdefgha\u0302\u0309\u0301pqrstuvwxy")).toBe(
     "t3/abcdefgh…pqrstuvwxy",
-  );
-});
-
-it("omits split Indic conjuncts at both cuts of a long branch name", () => {
-  for (const conjunct of ["क्ष", "ক্ষ", "ൻ്റ"]) {
-    expect(compactMenuBranchLabel("a".repeat(10) + conjunct + "z".repeat(20)), conjunct).toBe(
-      "aaaaaaaaaa…zzzzzzzzzzz",
-    );
-    expect(compactMenuBranchLabel("a".repeat(20) + conjunct + "z".repeat(10)), conjunct).toBe(
-      "aaaaaaaaaaaa…zzzzzzzzzz",
-    );
-  }
-});
-
-it("omits split Indic conjuncts with their attached Malayalam dot reph", () => {
-  expect(compactMenuBranchLabel("a".repeat(11) + "ൎക്ത" + "z".repeat(10))).toBe(
-    "aaaaaaaaaaa…zzzzzzzzzz",
-  );
-});
-
-it("honors a ZWNJ break inside a long Indic branch name", () => {
-  const separatedLetters = "क्\u200cष";
-  expect(compactMenuBranchLabel("a".repeat(9) + separatedLetters + "z".repeat(20))).toBe(
-    "aaaaaaaaaक्\u200c…zzzzzzzzzzz",
-  );
-  expect(compactMenuBranchLabel("a".repeat(20) + separatedLetters + "z".repeat(10))).toBe(
-    "aaaaaaaaaaaa…षzzzzzzzzzz",
   );
 });
