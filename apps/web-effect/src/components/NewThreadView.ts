@@ -128,6 +128,7 @@ import {
   PermissionsSection,
   RuntimeModeIcon,
 } from "./composer/ComposerControls.ts";
+import { StickyModel } from "./composer/stickyModel.ts";
 import {
   type ComposerCatalog,
   LaunchThreadInput,
@@ -306,6 +307,8 @@ export const NewThreadModel = Schema.Struct({
   detailsPopoverOpen: Schema.Boolean,
   detailsFits: Schema.Boolean,
   detailsTall: Schema.Boolean,
+  /** The model last picked in any composer here (apps/web's sticky selection). */
+  stickyModel: Schema.NullOr(ModelChoice),
 });
 export type NewThreadModel = typeof NewThreadModel.Type;
 
@@ -917,6 +920,7 @@ const serverDefaultModel = (
   config: ServerConfigValue,
   project: ProjectItem,
   now: number,
+  sticky: ModelChoice | null,
 ): ModelChoice | null => {
   const projectId = project.id;
   // The project shell's own selection, which apps/web passes as the legacy project fields.
@@ -929,8 +933,13 @@ const serverDefaultModel = (
           },
         }
       : null;
+  const projectSelection = resolveProjectSettings(config.settings, projectId, legacy).settings
+    .defaultModelSelection;
+  // apps/web seedDraftModelSelection: with no project default, the model last picked anywhere
+  // (the sticky selection) wins over the provider's default.
+  if (projectSelection == null && sticky !== null) return sticky;
   const defaultSelection =
-    resolveProjectSettings(config.settings, projectId, legacy).settings.defaultModelSelection ??
+    projectSelection ??
     projectDefaultProviderSelection(config.providers, config.settings, projectId);
   const { selection } = resolveNewThreadModelSelection({
     defaultSelection,
@@ -959,7 +968,7 @@ function resolveModel(
     choice !== null && keys.has(choiceKey(choice)) ? choice : null;
   const serverChoice =
     facts.config !== null && project !== undefined
-      ? serverDefaultModel(facts.config, project, Date.parse(now))
+      ? serverDefaultModel(facts.config, project, Date.parse(now), offered(model.stickyModel))
       : null;
   const projectChoice =
     project?.defaultProvider && project.defaultModel
@@ -1167,6 +1176,7 @@ export const NewThreadViewNoDeps = Html.component({
       detailsPopoverOpen: false,
       detailsFits: true,
       detailsTall: true,
+      stickyModel: Option.getOrNull(StickyModel.read()),
       draftId,
       scratch: session.scratch,
       previousWorktree: null,
@@ -1200,7 +1210,9 @@ export const NewThreadViewNoDeps = Html.component({
     },
     SelectedProject: ($, { project }) => $.evolve(retarget($.model, project)),
     SelectedComposerModel: ($, { provider, model }) =>
-      $.evolve({ pickedModel: { provider, model }, extraModels: [] }),
+      $.evolve({ pickedModel: { provider, model }, extraModels: [] }).run(
+        StickyModel.save({ provider, model }),
+      ),
     SelectedComposerInteractionMode: ($, { interactionMode }) => $.evolve({ interactionMode }),
     SelectedComposerRuntimeMode: ($, { runtimeMode }) => $.evolve({ runtimeMode }),
     SelectedEnvMode: ($, { envMode }) =>

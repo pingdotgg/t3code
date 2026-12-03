@@ -15,6 +15,7 @@ import { type Steps, Story } from "effect/ui/testing";
 import { type ComposerCatalog, LaunchThreadInput } from "../domain/composer/composerSchemas.ts";
 import { I18n } from "../i18n/I18n.ts";
 import type { WorktreeRepositories } from "../queries/LiveWorktreeRepositories.ts";
+import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem } from "../model.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -303,10 +304,43 @@ describe("NewThreadView", () => {
         .loaded("config", config({}))
         .loaded("repositories", NO_REPOSITORIES)
         .send(NewThreadMessage.SelectedComposerModel({ provider: claude, model: "haiku" }))
+        .expectExact(PersistStoredValue)
+        .resolve(PersistStoredValue, Component.noop)
         .send(submitted)
         .expectExact(LaunchThreads);
       assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in remote-app"]);
       s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+    }),
+  );
+
+  it.effect("starts on the model last picked anywhere unless the project names one", () =>
+    Effect.gen(function* () {
+      const plain = { ...project("plain", "/workspace/plain"), defaultModel: "" };
+      const s = yield* Story.make(NewThreadViewNoDeps, { ...props, projects: [plain] });
+      s.given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("config", config({}))
+        .loaded("catalog", catalog(false))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(s), ["claudeAgent/haiku in plain"]);
+      s.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
+
+      const named = yield* Story.make(NewThreadViewNoDeps, {
+        ...props,
+        projects: [project("app", "/workspace/app")],
+      });
+      named
+        .given((model) => ({ ...model, stickyModel: { provider: claude, model: "haiku" } }))
+        .shared(I18n, { locale: "en" })
+        .shared(SidebarClock, AFTER_RESET)
+        .loaded("config", config({}))
+        .loaded("catalog", catalog(false))
+        .send(submitted)
+        .expectExact(LaunchThreads);
+      assert.deepStrictEqual(launched(named), ["codex/gpt-5 in app"]);
+      named.resolve(LaunchThreads, NewThreadMessage.FailedLaunchThread({ message: "stop" }));
     }),
   );
 
