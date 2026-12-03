@@ -138,10 +138,6 @@ export interface PromptEditorController {
   readonly update: (state: PromptEditorState) => void;
   /** Focuses the editor with the caret at `cursor` in the shown value, or where it was. */
   readonly focusAt: (cursor: number | null) => void;
-  /** Types `text` at the end of the draft and focuses the editor there. */
-  readonly insertAtEnd: (text: string) => void;
-  /** The text of edits the composer has not shown back yet, or null when it has them all. */
-  readonly unacknowledged: () => string | null;
   readonly destroy: () => void;
 }
 
@@ -1217,12 +1213,6 @@ export function createPromptEditor(
       };
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
-    insertAtEnd: (text) => {
-      editor.view.focus();
-      const end = TextSelection.atEnd(editor.state.doc);
-      editor.view.dispatch(editor.state.tr.setSelection(end).insertText(text).scrollIntoView());
-    },
-    unacknowledged: () => reported.at(-1)?.value ?? null,
     destroy: () => {
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       editor.destroy();

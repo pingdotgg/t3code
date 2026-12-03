@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Renderer, Router, Subscription } from "effect/ui";
-import { Html, HtmlFiles, HtmlSubscription } from "effect/ui/html";
+import { Command, Component, Mount, Router, Subscription } from "effect/ui";
+import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
@@ -92,7 +92,7 @@ import {
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
-import { ownsKeyPress } from "./composer/shortcutOwner.ts";
+import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
@@ -132,7 +132,8 @@ import {
   type ComposerMenuItem,
 } from "../domain/composer/composerLogic.ts";
 import { CitationCommentPopover } from "./composer/ComposerCitations.ts";
-import { MountPromptEditor, promptEditorOf } from "./composer/promptEditor/PromptEditor.ts";
+import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
+import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
 import { OpenCitationSource } from "../lib/markdown/citations.ts";
 import {
   type ComposerCatalogProvider,
@@ -173,7 +174,6 @@ import {
 export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
 
 const PromptRef = Html.ref("ComposerPrompt", "div");
-const FileInputRef = Html.ref("ComposerFileInput", "input");
 
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
   args: { cwd: Schema.String, query: Schema.String },
@@ -799,31 +799,40 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
   });
 
-const PlaceCaret = Command.make(
-  "t3/ComposerPlaceCaret",
-  { args: { cursor: Schema.Number } },
-  ({ cursor }) =>
-    Effect.gen(function* () {
-      const refs = yield* Renderer.Refs;
-      const node = yield* refs.lookup(PromptRef);
-      // TestHost nodes are not DOM elements.
-      if (Option.isSome(node) && typeof node.value.focus === "function") {
-        const editor = promptEditorOf(node.value);
-        if (editor) editor.focusAt(cursor);
-        else node.value.focus();
-      }
-      return Component.noop;
-    }),
-);
+// Nothing reads whether the prompt was rendered, so these send no message.
+const silent = () => Component.noop;
 
-const OpenFilePicker = Command.make("t3/ComposerOpenFilePicker", { args: {} }, () =>
-  Effect.gen(function* () {
-    const refs = yield* Renderer.Refs;
-    const node = yield* refs.lookup(FileInputRef);
-    if (Option.isSome(node) && typeof node.value.click === "function") node.value.click();
-    return Component.noop;
-  }),
-);
+/** Focuses the prompt; its mount puts the caret at the cursor the Model gave it. */
+const focusPrompt = () => HtmlCommand.focus(PromptRef, silent);
+
+const pickFiles = () =>
+  HtmlFiles.pick(({ files }) => ComposerMessage.ChoseFiles({ files: [...files] }), {
+    multiple: true,
+  });
+
+/** What the prompt editor reports, as the composer's message. */
+const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
+  switch (event._tag) {
+    case "Edited":
+      return ComposerMessage.EditedPrompt({
+        value: event.value,
+        cursor: event.cursor,
+        textChanged: event.textChanged,
+      });
+    case "PastedFiles":
+      return ComposerMessage.ChoseFiles({ files: [...event.files] });
+    case "PastedLongText":
+      return ComposerMessage.PastedLongText({ text: event.text });
+    case "PressedCitationComment":
+      return ComposerMessage.PressedCitationComment({ start: event.start });
+    case "PressedCitationSource":
+      return ComposerMessage.PressedCitationSource({ path: event.path });
+    case "PressedMention":
+      return ComposerMessage.PressedMention({ path: event.path });
+    case "AnchoredCitation":
+      return ComposerMessage.AnchoredCitation({ start: event.start });
+  }
+};
 
 const RevokePreview = Command.make(
   "t3/ComposerRevokePreview",
@@ -1236,15 +1245,6 @@ function ComposerFooter(
                   ),
                 ),
             }),
-            h.input
-              .ref(FileInputRef)
-              .attr("type", "file")
-              .attr("multiple", "")
-              .attr("tabindex", "-1")
-              .attr("aria-hidden", "true")
-              .class("sr-only")
-              .value("")
-              .on("change", ({ files }) => ComposerMessage.ChoseFiles({ files: [...files] })),
           ),
           h.div
             .attr("data-chat-composer-actions", "right")
@@ -1636,7 +1636,7 @@ type DraftCommand =
   | ReturnType<typeof SearchFiles.make>
   | ReturnType<typeof SearchThreads.make>
   | ReturnType<typeof PersistDraft.make>
-  | ReturnType<typeof PlaceCaret.make>
+  | ReturnType<typeof focusPrompt>
   | ReturnType<typeof RevokePreview.make>
   | ReturnType<typeof SaveStash.make>;
 
@@ -1721,7 +1721,7 @@ const writeDraft = (
       PersistDraft.make({ key, draft: { text, attachments: [...$.model.attachments] } }),
     );
   }
-  if (options?.placeCaret && cursor !== null) commands.push(PlaceCaret.make({ cursor }));
+  if (options?.placeCaret && cursor !== null) commands.push(focusPrompt());
   return $.evolve({
     draft: text,
     cursor,
@@ -2060,9 +2060,7 @@ const toggleModelPicker = ($: ComposerStep) =>
   });
 
 const pickModel = ($: ComposerStep, provider: ProviderInstanceId, model: string) => {
-  const step = $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(
-    PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length }),
-  );
+  const step = $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt());
   return provider === $.props.provider && model === $.props.model
     ? step
     : step.emit(ComposerEvents.SelectedModel({ provider, model }));
@@ -2304,9 +2302,7 @@ export const ComposerNoDeps = ComposerDef.make({
       return thread === undefined ? step : step.evolve({ threadMentions: withMention(thread) });
     },
     ReceivedFocusRequest: ($, { seq }) =>
-      $.run(PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length })).emit(
-        ComposerEvents.HandledRequest({ seq }),
-      ),
+      $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
     UpdatedDraft: ($, { value }) => {
       const previous = $.model.cursor;
       const cursor =
@@ -2334,6 +2330,13 @@ export const ComposerNoDeps = ComposerDef.make({
         ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
       });
     },
+    TypedAwayFromPrompt: ($, { key }) => {
+      const value = $.model.draft + key;
+      return writeDraft($, value, value.length, { placeCaret: true }).evolve({
+        panel: "none",
+        ...triggerStateAfterEdit(value, value.length, $.model.dismissedTrigger),
+      });
+    },
     PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
     AnchoredCitation: ($, { start }) => $.evolve({ citationAnchor: start }),
@@ -2342,7 +2345,7 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedShortcut: ($, { command }) => runShortcut($, command),
     PressedSend: ($, { alternate }) => sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale)),
     PressedStop: ($) => $.emit(ComposerEvents.RequestedStop()),
-    PressedAttach: ($) => $.run(OpenFilePicker.make({})),
+    PressedAttach: ($) => $.run(pickFiles()),
     MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
     PickedMenuItem: ($, { id }) => {
       const item = menuStateOf($.model, $.props, $.queries.pullRequests).items.find(
@@ -2355,9 +2358,7 @@ export const ComposerNoDeps = ComposerDef.make({
       return trigger ? $.evolve({ dismissedTrigger: triggerKey(trigger) }) : $.model;
     },
     PressedModelSearchEscape: ($) =>
-      $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(
-        PlaceCaret.make({ cursor: $.model.cursor ?? $.model.draft.length }),
-      ),
+      $.evolve({ panel: "none", modelQuery: "", modelIndex: -1 }).run(focusPrompt()),
     DismissedPanels: ($) =>
       $.evolve({ panel: "none", modelQuery: "", modelIndex: -1, pickerPermissionsOpen: false }),
     HoveredMenuItem: ($, { index }) =>
@@ -2821,7 +2822,7 @@ export const ComposerNoDeps = ComposerDef.make({
       const step = $.evolve({ citationComment: null }).run(...(persist === null ? [] : [persist]));
       return match === null
         ? step
-        : step.run(PlaceCaret.make({ cursor: caretAfter($.model.draft, match.end) }));
+        : step.evolve({ cursor: caretAfter($.model.draft, match.end) }).run(focusPrompt());
     },
     DismissedCitationComment: ($) => {
       const open = $.model.citationComment;
@@ -3122,18 +3123,23 @@ export const ComposerNoDeps = ComposerDef.make({
       "keydown",
       (press) => {
         if (press.defaultPrevented || press.composing) return undefined;
+        const active = typeof document === "undefined" ? null : document.activeElement;
         // With a side chat open, only the chat the press belongs to acts on it.
-        if (!ownsKeyPress(composerFocusKey(props))) return undefined;
+        const sideChat = props.sideChat === true ? (props.threadId ?? null) : null;
+        if (!composerOwnsPress(sideChat, active)) return undefined;
         // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
         if (press.key === "Escape" && !press.modal && dictating(model)) {
           return ComposerMessage.CancelledVoice();
         }
         if (press.repeat) return undefined;
-        // Every composer binding outside the prompt takes a modifier; plain typing skips the keymap.
-        if (!press.meta && !press.ctrl && !press.alt) return undefined;
-        const focused =
-          typeof document !== "undefined" &&
-          document.activeElement?.getAttribute("data-composer-key") === composerFocusKey(props);
+        // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
+        // printable key with nothing editable or interactive focused goes into the prompt.
+        if (!press.meta && !press.ctrl && !press.alt) {
+          return shouldTypeToFocusComposer(press, active)
+            ? ComposerMessage.TypedAwayFromPrompt({ key: press.key })
+            : undefined;
+        }
+        const focused = active?.getAttribute("data-composer-key") === composerFocusKey(props);
         const command = resolveComposerCommand(press, model, props, focused);
         if (command === null || PROMPT_COMMANDS.has(command)) return undefined;
         if (!handlesDocumentCommand(command, model, props)) return undefined;
@@ -3449,7 +3455,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           "aria-expanded": menuOpen ? "true" : "false",
                           "aria-autocomplete": "list",
                         }),
-                      ),
+                      ).pipe(Mount.map(promptEditorMessage)),
                     )
                     .on("keydown", keydown, { preventDefault: true })
                     .on("focusout", ComposerMessage.LeftPrompt()),

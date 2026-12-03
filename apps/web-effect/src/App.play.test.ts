@@ -27,14 +27,20 @@ import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { memoryShell } from "./services/T3Server.test-fixtures.ts";
-import { ComposerMessage } from "./components/Composer.ts";
-import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
+import {
+  MountPromptEditor,
+  type PromptEditorEvent,
+} from "./components/composer/promptEditor/PromptEditor.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
-const edited = (value: string) =>
-  ComposerMessage.EditedPrompt({ value, cursor: value.length, textChanged: true });
+const edited = (value: string): PromptEditorEvent => ({
+  _tag: "Edited",
+  value,
+  cursor: value.length,
+  textChanged: true,
+});
 
 // Kit dialogs open with showModal, which TestHost does not model, so their content reads as hidden.
 const settingsButton = (name: string) => HtmlLocator.role("button", { name, hidden: true });

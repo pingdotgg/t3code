@@ -40,7 +40,6 @@ import { I18n } from "./i18n/I18n.ts";
 import { Toast } from "./ui/index.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
 import * as ThreadApi from "./services/ThreadApi.ts";
-import { ComposerMessage } from "./components/Composer.ts";
 import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
 import { ThreadAsk } from "./components/thread/messages.ts";
 import * as ThreadApiFixtures from "./services/ThreadApi.test-fixtures.ts";
@@ -843,7 +842,7 @@ it.effect(
       // TestHost has no DOM selection: the toolbar's mount hands over what Cite captures.
       yield* play.mounted(CiteSelection, citation);
       // The prompt editor draws the quote's chip and marks it for the comment editor to anchor to.
-      yield* play.mounted(MountPromptEditor, ComposerMessage.AnchoredCitation({ start: 0 }));
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
       const comment = HtmlLocator.label("Comment on selected text");
       yield* play.type(comment, "Why here?");
       yield* play.keydown(comment, "Enter", { meta: true });

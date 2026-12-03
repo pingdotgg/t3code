@@ -50,52 +50,55 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
 export const isShortcutBlockedByOpenLayer = (command: string) =>
   LAYER_BLOCKED_COMMANDS.has(command) && document.querySelector(FLOATING_LAYER) !== null;
 
-const pathMatches = (event: Event, selector: string) =>
-  event
-    .composedPath()
-    .some((target) => target instanceof Element && target.closest(selector) !== null);
+/** The part of a key press type-to-focus reads: the document listener's payload. */
+export interface TypedKey {
+  readonly key: string;
+  readonly code: string;
+  readonly shift: boolean;
+  readonly ctrl: boolean;
+  readonly alt: boolean;
+  readonly meta: boolean;
+  readonly composing: boolean;
+  readonly editable: boolean;
+  readonly defaultPrevented: boolean;
+  readonly modal: boolean;
+}
 
 /** apps/web's surfaceShortcutKey: non-Latin layouts fall back to the physical key. */
-const shortcutKey = (event: KeyboardEvent): string | null => {
-  if (event.getModifierState("AltGraph") && !/^[a-z0-9]$/i.test(event.key)) return null;
-  const typed = event.key.toLowerCase();
+const shortcutKey = (press: TypedKey): string => {
+  const typed = press.key.toLowerCase();
   const physical =
     /^[\p{L}\p{M}]+$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
-      ? event.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
+      ? press.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
       : undefined;
   return physical ?? typed;
 };
 
-export function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented || event.isComposing) return false;
-  if (event.metaKey || event.ctrlKey || event.altKey) return false;
-  if (event.key.length !== 1) return false;
-  if (pathMatches(event, '[data-v2-item-type="secret_request"]')) return false;
-  if (pathMatches(event, EDITABLE) || pathMatches(event, INTERACTIVE)) return false;
-  if (document.querySelector(FLOATING_LAYER)) return false;
+/**
+ * Whether a printable key pressed with `focused` focused goes into the prompt. A key press
+ * targets the focused element, so the element and its ancestors are the press's path.
+ */
+export function shouldTypeToFocusComposer(press: TypedKey, focused: Element | null): boolean {
+  if (press.defaultPrevented || press.composing || press.editable || press.modal) return false;
+  if (press.meta || press.ctrl || press.alt) return false;
+  if (press.key.length !== 1) return false;
+  if (focused !== null) {
+    if (focused.closest('[data-v2-item-type="secret_request"]') !== null) return false;
+    if (focused.closest(EDITABLE) !== null || focused.closest(INTERACTIVE) !== null) return false;
+  }
+  // Tests run without a document.
+  const document: Document | undefined = focused?.ownerDocument ?? globalThis.document;
+  if (document?.querySelector(FLOATING_LAYER)) return false;
   // The right-panel launcher takes its own letters.
   const launcherKeys = document
-    .querySelector("[data-surface-launcher-keys]")
+    ?.querySelector("[data-surface-launcher-keys]")
     ?.getAttribute("data-surface-launcher-keys")
     ?.toLowerCase();
-  const key = shortcutKey(event);
-  if (key !== null && launcherKeys?.includes(key)) return false;
+  if (launcherKeys?.includes(shortcutKey(press))) return false;
   // A key named by a control's shortcut belongs to that control.
-  if (
-    !event.shiftKey &&
-    event
-      .composedPath()
-      .some(
-        (target) =>
-          target instanceof Element &&
-          (target
-            .getAttribute("aria-keyshortcuts")
-            ?.split(/\s+/)
-            .includes(event.key.toUpperCase()) ??
-            false),
-      )
-  ) {
-    return false;
+  const named = press.key.toUpperCase();
+  for (let at = focused; !press.shift && at !== null; at = at.parentElement) {
+    if (at.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(named)) return false;
   }
   return true;
 }

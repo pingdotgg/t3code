@@ -498,6 +498,7 @@ const SideChatPaneBase = Html.component({
             props: {
               threadId: props.threadId,
               environmentId: props.environmentId,
+              sideChat: true,
               ...(props.embedded === true
                 ? {}
                 : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),

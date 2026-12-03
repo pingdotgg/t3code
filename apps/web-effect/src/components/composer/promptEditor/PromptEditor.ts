@@ -4,10 +4,9 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import * as ComposerApi from "../../../services/ComposerApi.ts";
-import { ComposerMessage } from "../composerState.ts";
-import { shouldTypeToFocusComposer } from "./typeToFocus.ts";
 import type { PromptEditorController, PromptEditorEvent, PromptEditorState } from "./core.ts";
+
+export type { PromptEditorEvent } from "./core.ts";
 
 // The rich prompt is apps/web's Tiptap editor. Its code is a chunk of its own, loaded once the
 // page is idle, or sooner when the draft has text or the prompt is used.
@@ -43,16 +42,6 @@ const PromptEditorArgs = {
 
 type Args = Schema.Struct.Type<typeof PromptEditorArgs>;
 
-/** The core's chunk, requested once per page. */
-let loadCore: Promise<typeof import("./core.ts")> | null = null;
-const core = () => (loadCore ??= import("./core.ts"));
-
-const controllers = new WeakMap<Element, PromptEditorController>();
-
-/** The editor mounted on `host`, once its chunk has loaded. */
-export const promptEditorOf = (host: Element): PromptEditorController | undefined =>
-  controllers.get(host);
-
 const stateOf = (args: Args): PromptEditorState => ({
   draftKey: args.draftKey,
   value: args.value,
@@ -67,148 +56,118 @@ const stateOf = (args: Args): PromptEditorState => ({
   attributes: args.attributes,
 });
 
-const messageOf = (event: PromptEditorEvent): ComposerMessage => {
-  switch (event._tag) {
-    case "Edited":
-      return ComposerMessage.EditedPrompt({
-        value: event.value,
-        cursor: event.cursor,
-        textChanged: event.textChanged,
-      });
-    case "PastedFiles":
-      return ComposerMessage.ChoseFiles({ files: [...event.files] });
-    case "PastedLongText":
-      return ComposerMessage.PastedLongText({ text: event.text });
-    case "PressedCitationComment":
-      return ComposerMessage.PressedCitationComment({ start: event.start });
-    case "PressedCitationSource":
-      return ComposerMessage.PressedCitationSource({ path: event.path });
-    case "PressedMention":
-      return ComposerMessage.PressedMention({ path: event.path });
-    case "AnchoredCitation":
-      return ComposerMessage.AnchoredCitation({ start: event.start });
-  }
-};
-
 /**
- * The prompt: apps/web's rich composer on `host`. It reports edits as `EditedPrompt` and takes
- * the draft back from its args, so a value the composer rewrites shows here.
+ * The prompt: apps/web's rich composer on `host`. It reports what the user did as
+ * `PromptEditorEvent`s and takes the draft back from its args, so a value the composer rewrites
+ * shows here. Focusing `host` focuses the editor with the caret at the args' cursor, which is how
+ * `HtmlCommand.focus` on the host's ref places the caret.
  */
 export const MountPromptEditor = Mount.makeStream(
   "t3/ComposerPromptEditor",
   { args: PromptEditorArgs },
   (host: HTMLElement, initial, changes) =>
-    Stream.callback<ComposerMessage>((queue) =>
-      Effect.gen(function* () {
+    Stream.callback<PromptEditorEvent>(
+      Effect.fnUntraced(function* (queue) {
         let latest = initial;
         let controller: PromptEditorController | null = null;
-        let destroyed = false;
-        const emit = (event: PromptEditorEvent) => Queue.offerUnsafe(queue, messageOf(event));
-
-        // Until the chunk loads the host takes typing itself, which the editor then starts with.
-        host.contentEditable = "true";
-
-        // A press or focus before the chunk loads asks for the caret once the editor is in.
+        // Until the chunk loads, the host is the prompt: it takes focus and typing itself, which
+        // the editor then starts with.
         let wantsFocus = latest.autoFocus;
-        // Keys redirected to the prompt before the editor loads, typed once it does.
-        let pendingKeys = "";
+        const emit = (event: PromptEditorEvent) => Queue.offerUnsafe(queue, event);
 
-        const start = () => {
-          if (controller !== null || destroyed) return;
-          void core().then(({ createPromptEditor }) => {
-            if (controller !== null || destroyed) return;
-            const typed = latest.value.length === 0 ? (host.textContent ?? "") : "";
-            wantsFocus ||= host.contains(document.activeElement);
-            host.removeAttribute("contenteditable");
-            host.removeAttribute("role");
-            host.removeAttribute("aria-multiline");
-            for (const name of Object.keys(latest.attributes)) host.removeAttribute(name);
-            host.replaceChildren();
-            host.dataset.editorLoaded = "true";
-            const state = stateOf(latest);
-            controller = createPromptEditor(
-              host,
-              typed.length > 0 ? { ...state, value: typed, cursor: typed.length } : state,
-              emit,
-            );
-            controllers.set(host, controller);
-            if (typed.length > 0) {
-              emit({ _tag: "Edited", value: typed, cursor: typed.length, textChanged: true });
-            }
-            if (pendingKeys.length > 0) {
-              controller.insertAtEnd(pendingKeys);
-              pendingKeys = "";
-            } else if (wantsFocus) {
-              controller.focusAt(typed.length > 0 ? typed.length : null);
-            }
-          });
+        // Ends with the mount's Scope: a chunk that loads after the element left builds nothing.
+        const loading = yield* Effect.acquireRelease(
+          Effect.sync(() => ({ cancelled: false, started: false })),
+          (loading) => Effect.sync(() => void (loading.cancelled = true)),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(() => controller?.destroy()));
+
+        const onHostFocus = (event: FocusEvent) => {
+          if (event.target === host) controller?.focusAt(latest.cursor);
         };
 
+        const attach = (createPromptEditor: (typeof import("./core.ts"))["createPromptEditor"]) => {
+          if (loading.cancelled || controller !== null) return;
+          // The host shows none of the draft, so its text is what was typed into it before now.
+          const typedHere = host.textContent ?? "";
+          const typed = typedHere.length === 0 ? "" : latest.value + typedHere;
+          wantsFocus ||= host.contains(host.ownerDocument.activeElement);
+          host.removeAttribute("contenteditable");
+          host.removeAttribute("role");
+          host.removeAttribute("aria-multiline");
+          for (const name of Object.keys(latest.attributes)) host.removeAttribute(name);
+          host.replaceChildren();
+          host.dataset.editorLoaded = "true";
+          // Focusable only from script, so a focus Command reaches the editor through it.
+          host.tabIndex = -1;
+          const state = stateOf(latest);
+          controller = createPromptEditor(
+            host,
+            typed.length > 0 ? { ...state, value: typed, cursor: typed.length } : state,
+            emit,
+          );
+          if (typed.length > 0) {
+            emit({ _tag: "Edited", value: typed, cursor: typed.length, textChanged: true });
+          }
+          if (wantsFocus) controller.focusAt(typed.length > 0 ? typed.length : latest.cursor);
+        };
+
+        const start = () => {
+          if (loading.started || loading.cancelled) return;
+          loading.started = true;
+          void import("./core.ts").then((core) => attach(core.createPromptEditor));
+        };
+
+        host.contentEditable = "true";
         const onFirstUse = () => {
           wantsFocus = true;
           start();
         };
-        host.addEventListener("focusin", onFirstUse);
-        host.addEventListener("pointerdown", onFirstUse);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            host.addEventListener("focusin", onFirstUse);
+            host.addEventListener("pointerdown", onFirstUse);
+            host.addEventListener("focus", onHostFocus);
+          }),
+          () =>
+            Effect.sync(() => {
+              host.removeEventListener("focusin", onFirstUse);
+              host.removeEventListener("pointerdown", onFirstUse);
+              host.removeEventListener("focus", onHostFocus);
+            }),
+        );
+
         if (latest.value.length > 0 || latest.autoFocus) start();
         if (latest.autoFocus) host.focus();
         // The editor mounts once the page is idle, so a first click or key finds it ready.
         // Safari has no idle callback; it mounts on the next frame.
-        const idle =
-          typeof requestIdleCallback === "function"
-            ? requestIdleCallback(start, { timeout: 2_000 })
-            : (requestAnimationFrame(start), null);
-
-        // apps/web's type-to-focus: a printable key with nothing focused goes into the first prompt.
-        const onWindowKey = (event: KeyboardEvent) => {
-          if (document.querySelector("[data-composer-prompt]") !== host) return;
-          if (!shouldTypeToFocusComposer(event)) return;
-          event.preventDefault();
-          if (controller !== null) {
-            controller.insertAtEnd(event.key);
-            return;
-          }
-          pendingKeys += event.key;
-          wantsFocus = true;
-          start();
-        };
-        window.addEventListener("keydown", onWindowKey);
-
-        // Edits made just before leaving may not have reached the composer's saved draft yet.
-        const saveTyped = () => {
-          const value = controller?.unacknowledged() ?? null;
-          if (latest.draftKey !== null && value !== null) {
-            ComposerApi.writeDraftTextNow(latest.draftKey, value);
-          }
-        };
-        window.addEventListener("pagehide", saveTyped);
-
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            destroyed = true;
-            host.removeEventListener("focusin", onFirstUse);
-            host.removeEventListener("pointerdown", onFirstUse);
-            window.removeEventListener("keydown", onWindowKey);
-            if (idle !== null) cancelIdleCallback(idle);
-            window.removeEventListener("pagehide", saveTyped);
-            saveTyped();
-            controllers.delete(host);
-            controller?.destroy();
-          }),
-        );
-
-        yield* Effect.forkScoped(
-          Stream.runForEach(changes, (args) =>
-            Effect.sync(() => {
-              latest = args;
-              if (controller === null) {
-                if (args.value.length > 0) start();
-                return;
-              }
-              controller.update(stateOf(args));
-            }),
+        const view = host.ownerDocument.defaultView;
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            view === null
+              ? null
+              : typeof view.requestIdleCallback === "function"
+                ? { idle: view.requestIdleCallback(start, { timeout: 2_000 }) }
+                : { frame: view.requestAnimationFrame(start) },
           ),
+          (handle) =>
+            Effect.sync(() => {
+              if (handle === null || view === null) return;
+              if ("idle" in handle) view.cancelIdleCallback(handle.idle);
+              else view.cancelAnimationFrame(handle.frame);
+            }),
         );
+
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            latest = args;
+            if (controller === null) {
+              if (args.value.length > 0) start();
+              return;
+            }
+            controller.update(stateOf(args));
+          }),
+        ).pipe(Effect.forkScoped);
       }),
     ),
 );

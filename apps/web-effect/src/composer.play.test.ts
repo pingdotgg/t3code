@@ -9,7 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -25,8 +25,11 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { Composer, ComposerMessage, ComposerProps } from "./components/Composer.ts";
-import { MountPromptEditor } from "./components/composer/promptEditor/PromptEditor.ts";
+import { Composer, ComposerProps } from "./components/Composer.ts";
+import {
+  MountPromptEditor,
+  type PromptEditorEvent,
+} from "./components/composer/promptEditor/PromptEditor.ts";
 import { TrackHighlightedDescription } from "./components/composer/ComposerControls.ts";
 import { PreviewComposerInbox } from "./components/preview/PreviewComposerInbox.ts";
 import { terminalContextRecord } from "./components/terminal/terminalContext.ts";
@@ -75,8 +78,12 @@ const HostedComposer = Html.component({
 });
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
-const edited = (value: string) =>
-  ComposerMessage.EditedPrompt({ value, cursor: value.length, textChanged: true });
+const edited = (value: string): PromptEditorEvent => ({
+  _tag: "Edited",
+  value,
+  cursor: value.length,
+  textChanged: true,
+});
 
 /** The draft the composer saved for thread-1, as the prompt editor shows it, once it settles. */
 const expectDraft = <E>(
@@ -302,7 +309,8 @@ it.effect("composer fits images to the provider's byte limit before uploading th
         type: "image/png",
       },
     );
-    yield* play.change(Locator.attr("type", "file"), { files: [oversized] });
+    yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
+    yield* TestFiles.choose([oversized]);
     yield* play
       .expect(Locator.text("'big.png' is too large to attach, even after compression."))
       .toExist();
@@ -320,6 +328,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
         AtomRegistry.layer,
+        TestFiles.layer,
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
@@ -546,8 +555,9 @@ it.effect(
         prefix: "Added ",
         suffix: " to src/math.ts.",
       };
-      yield* play.mounted(MountPromptEditor, ComposerMessage.ReceivedCitation({ citation }));
-      yield* play.mounted(MountPromptEditor, ComposerMessage.AnchoredCitation({ start: 0 }));
+      const inbox = yield* PreviewComposerInbox;
+      yield* inbox.deliverCitation(ThreadId.make("thread-1"), citation);
+      yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
       yield* play.type(HtmlLocator.label("Comment on selected text"), "Why here?");
 
       // The composer remounts per thread, so the draft it reloads must already carry the comment.

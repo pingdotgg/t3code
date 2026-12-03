@@ -67,6 +67,8 @@ export const ComposerProps = Schema.Struct({
   runtimeMode: Schema.optional(Schema.String),
   /** Draft storage key when there is no `threadId`, such as a new-thread draft. */
   draftKey: Schema.optional(Schema.String),
+  /** Set by a side chat pane: this composer owns the presses made in that pane, not the main chat's. */
+  sideChat: Schema.optional(Schema.Boolean),
   placeholder: Schema.optional(Schema.String),
   autoFocus: Schema.optional(Schema.Boolean),
   /** Why sending is blocked, shown in place of the send action. */
@@ -262,6 +264,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
+  /** A printable key pressed with nothing editable focused, which goes into the prompt. */
+  TypedAwayFromPrompt: { key: Schema.String },
   PressedEditKey: { text: Schema.String, cursor: Schema.Number },
   /** A file mention chip in the prompt, pressed to preview the file. */
   PressedMention: { path: Schema.String },
