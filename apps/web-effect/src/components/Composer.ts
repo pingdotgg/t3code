@@ -97,6 +97,7 @@ import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
   ModelPicker,
+  PermissionModeRef,
   PermissionsChip,
   StashPopover,
   SuggestionDrawer,
@@ -131,7 +132,7 @@ import {
   withoutCitation,
   type ComposerMenuItem,
 } from "../domain/composer/composerLogic.ts";
-import { CitationCommentPopover } from "./composer/ComposerCitations.ts";
+import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
 import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
 import { OpenCitationSource } from "../lib/markdown/citations.ts";
@@ -2365,7 +2366,22 @@ export const ComposerNoDeps = ComposerDef.make({
     HidPage: saveDraftNow,
     PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
-    AnchoredCitation: ($, { start }) => $.evolve({ citationAnchor: start }),
+    AnchoredCitation: ($, { start }) => {
+      const step = $.evolve({ citationAnchor: start });
+      const open = $.model.citationComment;
+      // apps/web's initialFocus: the comment opens with the caret at the end of what it holds.
+      return start === null ||
+        open === null ||
+        open.start !== start ||
+        $.model.citationAnchor === start
+        ? step
+        : step.run(
+            HtmlCommand.focus(CitationCommentRef, silent, { preventScroll: true }),
+            HtmlCommand.select(CitationCommentRef, silent, {
+              start: open.draft.length,
+            }),
+          );
+    },
     PressedSendKey: ($, { alternate, variant }) =>
       sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale), variant),
     PressedShortcut: ($, { command }) => runShortcut($, command),
@@ -2528,7 +2544,14 @@ export const ComposerNoDeps = ComposerDef.make({
         : [...$.model.favorites, { provider, model }];
       return $.evolve({ favorites }).run(SaveFavorites.make({ favorites }));
     },
-    ToggledPickerPermissions: ($, { open }) => $.evolve({ pickerPermissionsOpen: open }),
+    ToggledPickerPermissions: ($, { open }) => {
+      const step = $.evolve({ pickerPermissionsOpen: open });
+      const mode = effectiveRuntimeMode($.model, $.props);
+      // apps/web's Permissions menu: the checked mode takes focus once the menu has placed its own.
+      return open && mode !== null
+        ? step.run(HtmlCommand.focus(PermissionModeRef.at(mode), silent, { preventScroll: true }))
+        : step;
+    },
     ReceivedClientSettings: ($, { settings, favorites }) => $.evolve({ settings, favorites }),
     ReceivedDefaultRuntimeMode: ($, { runtimeMode }) =>
       $.evolve({ defaultRuntimeMode: runtimeMode }),
@@ -3216,6 +3239,18 @@ export const ComposerNoDeps = ComposerDef.make({
       },
       { preventDefault: true },
     ),
+    // apps/web's Permissions menu: Tab closes it onto its trigger, so focus stays in the picker.
+    // The kit menu keeps focus inside while open, and takes Tab in its own capture listener to
+    // move focus past the trigger, so this listens in the document's capture phase, before it.
+    model.pickerPermissionsOpen &&
+      HtmlSubscription.onDocument(
+        "keydown",
+        (press) =>
+          press.key === "Tab" && !press.shift && !press.alt && !press.ctrl && !press.meta
+            ? ComposerMessage.ToggledPickerPermissions({ open: false })
+            : undefined,
+        { capture: true, preventDefault: true },
+      ),
     model.holdingRestoreKey &&
       HtmlSubscription.onDocument("keyup", (release) =>
         release.key === "Enter" ? ComposerMessage.ReleasedRestoreKey() : undefined,

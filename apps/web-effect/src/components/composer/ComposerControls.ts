@@ -398,6 +398,7 @@ export const PermissionsSection = <M>(
                 value: mode,
                 closeOnClick: true,
               })
+              .ref(PermissionModeRef.at(mode))
               .attr("aria-label", options.m(RUNTIME_MODE_CONFIG[mode].label))
               .children(RuntimeModeIcon(h, mode, 14)),
           ),
@@ -1150,50 +1151,10 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
   });
 };
 
-/** apps/web's picker-footer PermissionsMenu: names the mode and nests the choice one menu deeper. */
-// apps/web's Permissions menu: once the menu has placed its own focus, the checked mode takes it,
-// and Tab closes the menu onto its trigger so focus stays in the picker. Tab is taken
-// before the menu's own handler, which would let the browser move focus on past the trigger.
-const PermissionsMenuFocus = Mount.makeStream(
-  "ComposerPermissionsMenuFocus",
-  { args: {} },
-  (node: HTMLElement) =>
-    Stream.callback<ComposerMessage>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          const document = node.ownerDocument;
-          const view = document.defaultView;
-          const focusChecked = () =>
-            node
-              .querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')
-              ?.focus({ preventScroll: true });
-          const frame = view?.requestAnimationFrame(focusChecked);
-          const onKeyDown = (event: KeyboardEvent) => {
-            if (
-              event.key !== "Tab" ||
-              event.shiftKey ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              !(event.target instanceof Node) ||
-              !node.contains(event.target)
-            )
-              return;
-            event.preventDefault();
-            Queue.offerUnsafe(queue, ComposerMessage.ToggledPickerPermissions({ open: false }));
-          };
-          document.addEventListener("keydown", onKeyDown, true);
-          return { document, view, frame, onKeyDown };
-        }),
-        ({ document, view, frame, onKeyDown }) =>
-          Effect.sync(() => {
-            if (frame !== undefined) view?.cancelAnimationFrame(frame);
-            document.removeEventListener("keydown", onKeyDown, true);
-          }),
-      ),
-    ),
-);
+/** A mode of the Permissions row, which takes focus when its menu opens on it. */
+export const PermissionModeRef = Html.ref("ComposerPermissionMode", "div");
 
+/** apps/web's picker-footer PermissionsMenu: names the mode and nests the choice one menu deeper. */
 const PickerPermissionsMenu = (
   h: H,
   options: {
@@ -1236,9 +1197,7 @@ const PickerPermissionsMenu = (
             options.m(RUNTIME_MODE_CONFIG[options.mode].label),
             LucideIcon(h, ChevronUp, { size: 12 }),
           ),
-        Menu.Popup(h, menu)
-          .onMount(PermissionsMenuFocus({}))
-          .children(PermissionsSection(h, menu, options)),
+        Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
       ),
   });
 

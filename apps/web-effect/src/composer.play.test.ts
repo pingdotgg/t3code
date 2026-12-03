@@ -571,6 +571,23 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("the picker's Permissions menu opens on the checked mode and Tab closes it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      runtimeMode: "full-access",
+    });
+    yield* play.click(HtmlLocator.role("button", { name: /^GPT-5/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Permissions: Full access" }));
+    const checked = HtmlLocator.role("menuitemradio", { name: "Full access" });
+    yield* play.expect(checked).toBeFocused();
+    yield* play.press("Tab");
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Permissions: Full access" }))
+      .toHaveAttribute("aria-expanded", "false");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("typing saves the draft once it pauses", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);

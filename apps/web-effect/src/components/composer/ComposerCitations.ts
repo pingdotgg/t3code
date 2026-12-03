@@ -1,7 +1,5 @@
-import { Component, Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -14,21 +12,8 @@ import { ComposerMessage } from "./composerState.ts";
 
 type H = Html.H<ComposerMessage>;
 
-/** Focuses the comment with the caret at its end, scrolled to it, as apps/web's initialFocus. */
-const FocusCommentField = Mount.make("FocusCitationComment", { args: {} }, (node: HTMLElement) =>
-  Effect.sync(() => {
-    if (node instanceof HTMLTextAreaElement) {
-      // Next frame: inserting the citation focuses the prompt to place its caret after this mounts.
-      requestAnimationFrame(() => {
-        if (!node.isConnected) return;
-        node.focus({ preventScroll: true });
-        node.setSelectionRange(node.value.length, node.value.length);
-        node.scrollTop = node.scrollHeight;
-      });
-    }
-    return Component.noop;
-  }),
-);
+/** The comment field, which takes focus with the caret at its end when its popover opens. */
+export const CitationCommentRef = Html.ref("ComposerCitationComment", "textarea");
 
 const commentEditor = (h: H, m: M, draft: string) => {
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
@@ -50,7 +35,7 @@ const commentEditor = (h: H, m: M, draft: string) => {
       .class(
         "field-sizing-content block max-h-40 min-h-16 w-full resize-none bg-transparent px-1 py-1.5 text-base outline-none placeholder:text-muted-foreground sm:text-sm",
       )
-      .onMount(FocusCommentField())
+      .ref(CitationCommentRef)
       .value(draft)
       .on("input", ({ value }) => ComposerMessage.ChangedCitationComment({ draft: value }))
       .on(
