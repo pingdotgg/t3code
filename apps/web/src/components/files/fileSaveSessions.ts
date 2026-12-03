@@ -218,6 +218,7 @@ const fileSaveSessions = createFileSaveSessions({
   },
   persist: async (target, contents, expectedContents) => {
     const { environmentId, cwd, relativePath } = target;
+    const reloadsBefore = reloadCounts.get(fileSaveKey(target)) ?? 0;
     const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
       input: {
@@ -228,8 +229,12 @@ const fileSaveSessions = createFileSaveSessions({
       },
     });
     if (result._tag !== "Success" || result.value.conflict !== true) return result;
-    // A write that Reload already discarded must not offer a Reload that drops a newer draft.
-    if (getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents === contents) {
+    // A write that Reload already discarded must not offer a Reload that drops a newer draft,
+    // even one retyped to the same text.
+    if (
+      (reloadCounts.get(fileSaveKey(target)) ?? 0) === reloadsBefore &&
+      getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents === contents
+    ) {
       showSaveConflict(target);
     }
     return AsyncResult.failure(Cause.fail(new Error(`${relativePath} changed on disk.`)));
@@ -255,6 +260,7 @@ const fileSaveSessions = createFileSaveSessions({
 });
 
 const conflictToasts = new Map<string, ReturnType<typeof toastManager.add>>();
+const reloadCounts = new Map<string, number>();
 
 function showSaveConflict(target: FileSaveTarget): void {
   const key = fileSaveKey(target);
@@ -271,6 +277,7 @@ function showSaveConflict(target: FileSaveTarget): void {
       onClick: () => {
         toastManager.close(id);
         conflictToasts.delete(key);
+        reloadCounts.set(key, (reloadCounts.get(key) ?? 0) + 1);
         fileSaveSessions.discard(target);
         clearProjectFileQueryData(target.environmentId, target.cwd, target.relativePath);
         appAtomRegistry.refresh(

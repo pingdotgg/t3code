@@ -121,6 +121,7 @@ describe("file save sessions in React", () => {
       runAtomCommand.mock.calls.map(([, , request]) => request.input.expectedContents),
     ).toEqual(["saved"]);
   });
+
   it.each([
     { draft: "stale", notices: 1 },
     { draft: null, notices: 0 },
@@ -142,4 +143,31 @@ describe("file save sessions in React", () => {
       expect(add).toHaveBeenCalledTimes(notices);
     },
   );
+  it("shows no notice for a write that Reload discarded, even when the same text is retyped", async () => {
+    setup();
+    const conflict = AsyncResult.success({ relativePath: target.relativePath, conflict: true });
+    let finishWrite = () => {};
+    runAtomCommand.mockResolvedValueOnce(conflict).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishWrite = () => resolve(conflict);
+        }),
+    );
+    await using _screen = await render(<EditorSurface />, { router: false }); // no routes involved; the surface is a bare effect host
+    using _timers = fakeTimers();
+    using add = vi.spyOn(toastManager, "add");
+    getUnsavedFile.mockReturnValue({ contents: "stale" });
+    changeFileSaveSession(target, "stale");
+    await vi.runAllTimersAsync();
+    const reload = add.mock.calls[0]?.[0].actionProps?.onClick;
+
+    getUnsavedFile.mockReturnValue({ contents: "retyped" });
+    changeFileSaveSession(target, "retyped");
+    await vi.advanceTimersByTimeAsync(500);
+    reload?.({} as never);
+    finishWrite();
+    await vi.runAllTimersAsync();
+
+    expect(add).toHaveBeenCalledOnce();
+  });
 });
