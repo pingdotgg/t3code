@@ -21,6 +21,7 @@ import {
 import * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
+import { T3_LEARN_COMMAND } from "@t3tools/shared/t3LearnIdentity";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
@@ -100,7 +101,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
               const setup = hostSetup(error.cause);
               return setup === undefined
                 ? Effect.fail(error)
-                : Effect.succeed({ _tag: "hostSetup" as const, reason: encodeHostSetup(setup) });
+                : Effect.succeed({ _tag: "hostSetup" as const, setup });
             },
           }),
         );
@@ -120,8 +121,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       if (attached._tag === "hostSetup") {
+        yield* writer.write(encodeJson({ type: "hostSetup", ...attached.setup }));
         yield* writer.write(
-          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, attached.reason),
+          new Socket.CloseEvent(PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE, closeReason(attached.setup)),
         );
         return HttpServerResponse.empty();
       }
@@ -163,6 +165,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "download":
             case "fileChooser":
             case "fileChooserClosed":
+            case "selectMenu":
+            case "selectMenuClosed":
             case "popup":
             case "pointer":
             case "probe": {
@@ -234,6 +238,17 @@ const hostSetup = (cause: unknown): PreviewStreamHostSetup | undefined =>
 const isSandboxError = Schema.is(PreviewBrowserHost.PreviewBrowserSandboxError);
 const isLibrariesError = Schema.is(PreviewBrowserHost.PreviewBrowserLibrariesError);
 const encodeHostSetup = Schema.encodeSync(Schema.fromJsonString(PreviewStreamHostSetup));
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+// ws throws on a close reason over 123 bytes; the full command goes ahead as a message.
+const closeReason = (setup: PreviewStreamHostSetup) => {
+  const reason = encodeHostSetup(setup);
+  return Buffer.byteLength(reason) <= 123
+    ? reason
+    : encodeHostSetup({
+        need: setup.need,
+        command: `sudo env "PATH=$PATH" ${T3_LEARN_COMMAND} browser setup`,
+      });
+};
 
 // The request span already covers this download route.
 const serveDownload = Effect.fnUntraced(function* (

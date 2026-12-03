@@ -1,4 +1,7 @@
+import { msg, plural, part } from "gt-react";
+
 import { ensureClientSettingsHydrated, getClientSettings } from "~/hooks/useSettings";
+import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 
 let pendingConfirmations = 0;
@@ -26,14 +29,22 @@ export async function confirmTerminalClose(
     return await localApi.dialogs.confirm(
       labels.length === 1
         ? [
-            `Close terminal "${labels[0]}"?`,
-            "This stops the running process and clears its history.",
+            m(msg`Close terminal "${{ label: labels[0] }}"?`),
+            m(msg("This stops the running process and clears its history.")),
           ].join("\n")
         : [
-            `Close ${labels.length} terminals?`,
-            `This stops their running processes and clears their histories: ${labels
-              .map((label) => `"${label}"`)
-              .join(", ")}.`,
+            m(
+              msg`Close ${plural(
+                { count: labels.length },
+                {
+                  one: part`${{ count: labels.length }} terminal`,
+                  other: part`${{ count: labels.length }} terminals`,
+                },
+              )}?`,
+            ),
+            m(
+              msg`This stops their running processes and clears their histories: ${{ labels: labels.map((label) => `"${label}"`).join(", ") }}.`,
+            ),
           ].join("\n"),
       { variant: "destructive" },
     );

@@ -72,6 +72,8 @@ function planForkTargetThread(input: {
     t3CodeCopiedAt: _t3CodeCopiedAt,
     // The remote parent delegated the source thread, not its forks.
     delegatedFrom: _delegatedFrom,
+    // Nor is a fork a step of the run its source was one of.
+    workflowRun: _workflowRun,
     ...sourceThread
   } = input.sourceThread;
   return {
@@ -82,8 +84,9 @@ function planForkTargetThread(input: {
     creationSource: input.creationSource,
     id: input.targetThreadId,
     title: input.title,
-    // The source's title job completes only on the source thread.
+    // The source's title job and rename stay with the source thread.
     titleRegeneration: null,
+    titleRenamed: false,
     activeProviderThreadId: null,
     lineage: {
       parentThreadId: sourceThread.id,
@@ -116,7 +119,8 @@ function planForkTargetThread(input: {
 /**
  * Plans a side chat as a child of its anchor thread. It reuses the fork settings copy but is not a
  * fork: no source run, no context transfer, and nothing of the anchor's own pins, title
- * regeneration, limit recovery, history origin, pull requests, rollback state or delegation.
+ * regeneration, limit recovery, history origin, pull requests, rollback state, delegation or move
+ * to another machine.
  */
 export function planSideChatThread(input: {
   readonly anchorThread: OrchestrationV2AppThread;
@@ -137,6 +141,7 @@ export function planSideChatThread(input: {
     branchPullRequest: _branchPullRequest,
     rollbackRequestId: _rollbackRequestId,
     rollbackFailure: _rollbackFailure,
+    handoff: _handoff,
     ...thread
   } = planForkTargetThread({
     sourceThread: input.anchorThread,

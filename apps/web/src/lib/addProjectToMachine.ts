@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   executeAtomQuery,
   runAtomCommand,
@@ -10,11 +11,13 @@ import type {
   ProjectId,
   ScopedProjectRef,
 } from "@t3tools/contracts";
+import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
+import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { suggestAppAccessForRemote } from "../components/sourceControlAppAccessToast";
-import { environmentProjectClonesAtom, silenceProjectCloneToasts } from "../state/projectClones";
+import { environmentProjectClonesAtom } from "../state/projectClones";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
 
@@ -46,14 +49,14 @@ export interface AddProjectToMachineInput {
 
 function failureMessage(result: Parameters<typeof squashAtomCommandFailure>[0]): string {
   const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : "An error occurred.";
+  return thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
 }
 
 /**
  * Resolves when the clone finishes, or null once it is removed. A failed or
  * cancelled clone keeps waiting, since the composer offers a retry.
  */
-function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
+function waitForClone(environmentId: EnvironmentId, projectId: ProjectId, stopOnFailure: boolean) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {
     const atom = environmentProjectClonesAtom(environmentId);
     let seen = false;
@@ -63,20 +66,31 @@ function waitForClone(environmentId: EnvironmentId, projectId: ProjectId) {
       if (settled) return;
       const clone = clones.find((candidate) => candidate.projectId === projectId);
       if (clone) seen = true;
-      const result = clone?.phase === "done" ? clone : !clone && seen ? null : undefined;
+      const result =
+        clone?.phase === "done" || (stopOnFailure && clone && clone.phase !== "running")
+          ? clone
+          : !clone && seen
+            ? null
+            : undefined;
       if (result === undefined) return;
       settled = true;
       unsubscribe?.();
       resolve(result);
     };
     unsubscribe = appAtomRegistry.subscribe(atom, check);
-    check(appAtomRegistry.get(atom));
+    if (settled) unsubscribe();
+    else check(appAtomRegistry.get(atom));
   });
 }
 
 export type ProjectFileCopy =
   | { readonly phase: "copying" }
-  | { readonly phase: "failed"; readonly title: string; readonly failures: ReadonlyArray<string> };
+  | {
+      readonly phase: "failed";
+      /** A `msg()`, resolved where it is shown so it follows the UI language. */
+      readonly title: string | Msg;
+      readonly failures: ReadonlyArray<string>;
+    };
 
 /** Ignored-file copies still owed to a cloned project, keyed by its scoped project key. */
 const useFileCopies = create<{ copies: Readonly<Record<string, ProjectFileCopy>> }>(() => ({
@@ -100,11 +114,13 @@ export function dismissProjectFileCopy(ref: ScopedProjectRef) {
 }
 
 /**
- * Clones onto another machine, then relays the chosen ignored files, since the
- * two servers never talk. Resolves with the cloning project once it starts; the
- * caller opens it, and its composer shows progress, so nothing toasts.
+ * Clones onto another machine and relays ignored files through this client.
+ * A handoff waits for setup to finish before it uses the project.
  */
-export async function addProjectToMachine(input: AddProjectToMachineInput): Promise<ProjectId> {
+export async function addProjectToMachine(
+  input: AddProjectToMachineInput,
+  options?: { readonly waitUntilReady: true },
+): Promise<ProjectId> {
   // Read first, so the copy reflects the files as they were when the user asked.
   const reads = await Promise.all(
     input.files.map(async (relativePath) => {
@@ -117,15 +133,13 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
         { label: "Read file to copy", reportFailure: false, refresh: true },
       );
       if (result._tag === "Failure") return { relativePath, error: failureMessage(result) };
-      if (result.value.truncated) return { relativePath, error: "Too large to copy." };
+      if (result.value.truncated) return { relativePath, error: m(msg("Too large to copy.")) };
       return { relativePath, contents: result.value.contents };
     }),
   );
 
   const requestedRef = { environmentId: input.target.environmentId, projectId: input.projectId };
   const requestedKey = scopedProjectKey(requestedRef);
-  // Marked before the start request, since the clone list can arrive before its reply.
-  silenceProjectCloneToasts(requestedRef);
   if (reads.length > 0) setFileCopy(requestedKey, { phase: "copying" });
   const started = await runAtomCommand(
     appAtomRegistry,
@@ -151,19 +165,19 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
   const targetRef = { environmentId: input.target.environmentId, projectId };
   const copyKey = scopedProjectKey(targetRef);
   if (projectId !== input.projectId) {
-    silenceProjectCloneToasts(targetRef);
     if (reads.length > 0) {
       setFileCopy(copyKey, { phase: "copying" });
       setFileCopy(requestedKey, null);
     }
   }
   void suggestAppAccessForRemote(input.target.environmentId, input.remoteUrl);
-  if (reads.length === 0) return projectId;
+  if (reads.length === 0 && !options) return projectId;
 
-  void (async () => {
-    const clone = await waitForClone(input.target.environmentId, projectId);
-    if (!clone) {
+  const finish = async () => {
+    const clone = await waitForClone(input.target.environmentId, projectId, options !== undefined);
+    if (clone?.phase !== "done") {
       setFileCopy(copyKey, null);
+      if (options) throw new Error(clone?.error ?? m(msg("Could not start the clone.")));
       return;
     }
     const failed: Array<string> = [];
@@ -196,10 +210,19 @@ export async function addProjectToMachine(input: AddProjectToMachineInput): Prom
         ? null
         : {
             phase: "failed",
-            title: `Could not copy ${failed.length} ${failed.length === 1 ? "file" : "files"} to ${input.target.label}`,
+            title: msg`Could not copy ${plural(
+              { count: failed.length },
+              {
+                one: part`${{ count: failed.length }} file`,
+                other: part`${{ count: failed.length }} files`,
+              },
+            )} to ${{ target: input.target.label }}`,
             failures: failed,
           },
     );
-  })();
+    if (options && failed.length > 0) throw new Error(failed.join("\n"));
+  };
+  if (options) await finish();
+  else void finish();
   return projectId;
 }

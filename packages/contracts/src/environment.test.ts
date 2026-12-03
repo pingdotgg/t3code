@@ -3,12 +3,15 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   ExecutionEnvironmentDescriptor,
+  RepositoryIdentityLocator,
   supportsLessonSideChats,
   supportsLessons,
   supportsSideChats,
 } from "./environment.ts";
 
 const decodeDescriptor = Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor);
+const encodeLocator = Schema.encodeUnknownSync(RepositoryIdentityLocator);
+const decodeLocator = Schema.decodeUnknownSync(RepositoryIdentityLocator);
 
 const descriptor = {
   environmentId: "environment-1",
@@ -88,5 +91,13 @@ describe("lesson capabilities", () => {
     const old = { repositoryIdentity: true, sideChats: true, lessonSideChats: true };
     expect(supportsLessons({ capabilities: old })).toBe(false);
     expect(supportsLessons({ capabilities: { ...old, knowledgeMap: true } })).toBe(true);
+  });
+});
+
+describe("RepositoryIdentityLocator", () => {
+  it.each(["\u00a0", "contrib\u00a0"])("keeps Git remote name %j intact", (remoteName) => {
+    const locator = { source: "git-remote", remoteName, remoteUrl: "https://github.com/a/b.git" };
+    expect(encodeLocator(locator)).toEqual(locator);
+    expect(decodeLocator(locator)).toEqual(locator);
   });
 });
