@@ -8,7 +8,7 @@ import {
   type VoiceTranscriber,
 } from "./transcription.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
 
@@ -120,7 +120,7 @@ export type VoiceInputControllerDependencies = {
   ) => void;
   readonly onStateChange: (state: VoiceInputState) => void;
   /** Resolves error copy in the UI language; English when omitted. */
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 };
 
 type TranscriptCommitResult =
@@ -134,10 +134,13 @@ type TranscriptCommitResult =
 
 const WORD_SPACELESS_LANGUAGES = new Set(["ja", "zh", "cmn", "yue", "th", "lo", "km", "my"]);
 const AUTO_WORD_CHARACTERS = String.raw`\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}`;
-const AUTO_LEFT_EDGE = new RegExp(String.raw`(?:[${AUTO_WORD_CHARACTERS}]|[.!?,:;)\]}'"])$`, "u");
+const AUTO_LEFT_EDGE = new RegExp(
+  String.raw`(?:[${AUTO_WORD_CHARACTERS}]\p{M}*|[.!?,:;)\]}'"])$`,
+  "u",
+);
 const AUTO_RIGHT_EDGE = new RegExp(`^(?:[${AUTO_WORD_CHARACTERS}]|[([{'"])`, "u");
 const AUTO_WORD_START = new RegExp(`^[${AUTO_WORD_CHARACTERS}]`, "u");
-const AUTO_WORD_END = new RegExp(`[${AUTO_WORD_CHARACTERS}]$`, "u");
+const AUTO_WORD_END = new RegExp(String.raw`[${AUTO_WORD_CHARACTERS}]\p{M}*$`, "u");
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
@@ -194,7 +197,9 @@ export function resolveTranscriptCommit(
   let insertion = replacement;
   if (isEmptySelection && !WORD_SPACELESS_LANGUAGES.has(language)) {
     const auto = language === "auto";
-    const left = text.slice(Math.max(0, start - 2), start);
+    let leftBase = start;
+    while (leftBase > 0 && /\p{M}/u.test(text[leftBase - 1]!)) leftBase -= 1;
+    const left = text.slice(Math.max(0, leftBase - 2), start);
     const right = text.slice(start, start + 2);
     const leftEdge = auto ? AUTO_LEFT_EDGE : /(?:\p{L}|\p{M}|\p{N}|[.!?,:;)\]}'"])$/u;
     const rightEdge = auto ? AUTO_RIGHT_EDGE : /^[\p{L}\p{M}\p{N}([{'"]/u;
@@ -263,7 +268,7 @@ function errorCode(error: unknown): string | null {
   return typeof error.code === "string" ? error.code : null;
 }
 
-function preparationFailure(error: unknown, resolve: MFunctionType): VoiceInputFailure {
+function preparationFailure(error: unknown, resolve: M): VoiceInputFailure {
   if (error instanceof Error && error.message === "voice-operation-busy") {
     return {
       message: resolve(msg("Voice transcription is still finishing. Try again shortly.")),
@@ -281,7 +286,7 @@ function preparationFailure(error: unknown, resolve: MFunctionType): VoiceInputF
     : { message: resolve(msg("Could not prepare voice transcription.")), code: "start-failed" };
 }
 
-function transcriptionFailure(error: unknown, resolve: MFunctionType): VoiceInputFailure {
+function transcriptionFailure(error: unknown, resolve: M): VoiceInputFailure {
   if (error instanceof Error && error.message === "voice-operation-busy") {
     return {
       message: resolve(msg("Voice transcription is still finishing. Try again shortly.")),
@@ -323,7 +328,7 @@ export class VoiceInputController {
     this.dependencies = dependencies;
   }
 
-  private get resolve(): MFunctionType {
+  private get resolve(): M {
     return this.dependencies.resolve ?? mFallback;
   }
 

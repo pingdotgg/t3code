@@ -123,15 +123,12 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     download: (model: VoiceModel) => {
       if (!ready) return;
       Dialog.confirm({
-        title: gt("Download {model}?", { model: model.name }),
-        message: gt("{environment} will download {size} and use it as its transcription model.", {
-          environment: label,
-          size: formatBytes(model.size),
-        }),
-        confirmText: gt("Download", { $context: "verb" }),
+        title: gt`Download ${{ model: model.name }}?`,
+        message: gt`${{ environment: label }} will download ${{ size: formatBytes(model.size) }} and use it as its transcription model.`,
+        confirmText: gt({ context: "verb" })`Download`,
         onConfirm: () =>
           void run(
-            gt("Could not download the model"),
+            gt`Could not download the model`,
             () => runSpeech(installEnvironmentSpeechModel(connection, model.id)),
             model.id,
           ),
@@ -139,19 +136,19 @@ export function useVoiceModels(environmentId: EnvironmentId, label: string) {
     },
     select: (model: VoiceModel) => {
       if (!ready || model.active) return;
-      void run(gt("Could not select the model"), () =>
+      void run(gt`Could not select the model`, () =>
         runSpeech(selectEnvironmentSpeechModel(connection, model.id)),
       );
     },
     cancel: (model: VoiceModel) => {
       if (!ready) return;
-      void run(gt("Could not cancel the download"), () =>
+      void run(gt`Could not cancel the download`, () =>
         runSpeech(cancelEnvironmentSpeechModelDownload(connection, model.id)),
       );
     },
     remove: (model: VoiceModel) => {
       if (!ready) return;
-      void run(gt("Could not remove the model"), () =>
+      void run(gt`Could not remove the model`, () =>
         runSpeech(removeEnvironmentSpeechModel(connection, model.id)),
       );
     },
@@ -284,25 +281,21 @@ export function VoiceModelRow(props: {
   if (model.state === "installed") {
     const linked = Boolean(model.linkedFrom);
     const canRun = model.canRun !== false;
-    const actionLabel = linked ? gt("Unlink") : gt("Remove", { $context: "verb" });
+    const actionLabel = linked ? gt`Unlink` : gt({ context: "verb" })`Remove`;
     const accessibilityLabel = linked
-      ? gt("Unlink {model}", { model: model.name })
-      : gt("Remove {model}", { model: model.name });
+      ? gt`Unlink ${{ model: model.name }}`
+      : gt`Remove ${{ model: model.name }}`;
     const confirmRemoval = () => {
       swipeable.current?.close();
       Dialog.confirm({
-        title: linked
-          ? gt("Unlink {model}?", { model: model.name })
-          : gt("Remove {model}?", { model: model.name }),
+        title: linked ? gt`Unlink ${{ model: model.name }}?` : gt`Remove ${{ model: model.name }}?`,
         message: linked
-          ? gt("Your model file stays on disk.")
+          ? gt`Your model file stays on disk.`
           : !canRun
             ? undefined
             : model.active
-              ? gt(
-                  "This model is selected for dictation. Download it again to use it after removal.",
-                )
-              : gt("Download the model again to use it for dictation."),
+              ? gt`This model is selected for dictation. Download it again to use it after removal.`
+              : gt`Download the model again to use it for dictation.`,
         confirmText: actionLabel,
         destructive: !linked,
         onConfirm: () => voice.remove(model),
@@ -312,7 +305,7 @@ export function VoiceModelRow(props: {
       <ListChoiceRow
         leading={<InstalledModelGlyph linked={linked} />}
         label={model.name}
-        description={canRun ? model.description : gt("Transcription unavailable")}
+        description={canRun ? model.description : gt`Transcription unavailable`}
         meta={meta}
         selected={model.active}
         separated={separated}
@@ -378,12 +371,10 @@ export function VoiceModelRow(props: {
           label={model.name}
           description={
             model.state === "verifying"
-              ? gt("Verifying download…")
+              ? gt`Verifying download…`
               : model.state === "cancelling"
-                ? gt("Cancelling download…")
-                : gt("{percent}% downloaded · Tap to cancel", {
-                    percent: percent ?? 0,
-                  })
+                ? gt`Cancelling download…`
+                : gt`${{ percent: percent ?? 0 }}% downloaded · Tap to cancel`
           }
           disabled={!voice.canManage || voice.busy || model.state === "cancelling"}
           onPress={() => voice.cancel(model)}
@@ -391,7 +382,7 @@ export function VoiceModelRow(props: {
         <Progress
           className="bg-grouped-card px-4 pb-3"
           percent={model.state === "verifying" ? undefined : percent}
-          label={gt("{model} download progress", { model: model.name })}
+          label={gt`${{ model: model.name }} download progress`}
         />
       </View>
     );
@@ -400,9 +391,7 @@ export function VoiceModelRow(props: {
       <ListActionRow
         icon="tray.and.arrow.down"
         label={model.name}
-        description={
-          model.state === "failed" ? gt("Download failed. Try again.") : model.description
-        }
+        description={model.state === "failed" ? gt`Download failed. Try again.` : model.description}
         meta={meta}
         disabled={disabled}
         onPress={() => voice.download(model)}
@@ -430,13 +419,13 @@ export function LocalModelChoice(props: {
   if (!voice.connection || !status || !status.supported)
     return (
       <ListChoiceRow
-        label={gt("Local model")}
+        label={gt`Local model`}
         description={
           !voice.connection
-            ? gt("Not available on this environment")
+            ? gt`Not available on this environment`
             : status?.supported === false
               ? status.reason
-              : gt("Checking…")
+              : gt`Checking…`
         }
         selected={props.selected}
         disabled
@@ -448,23 +437,17 @@ export function LocalModelChoice(props: {
   const pending = voice.models.find(isDownloading);
   return (
     <ListRow
-      label={active?.model ?? gt("Local model")}
+      label={active?.model ?? gt`Local model`}
       description={
         pending
           ? pending.state === "verifying"
-            ? gt("Verifying {model}…", { model: pending.name })
-            : gt("Downloading {model} · {percent}%", {
-                model: pending.name,
-                percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size),
-              })
+            ? gt`Verifying ${{ model: pending.name }}…`
+            : gt`Downloading ${{ model: pending.name }} · ${{ percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size) }}%`
           : active
-            ? gt("Local model · {size}", { size: formatBytes(active.size) })
+            ? gt`Local model · ${{ size: formatBytes(active.size) }}`
             : voice.canManage
-              ? gt("No model installed · Choose one to download")
-              : gt("No model installed · Add one using {product} on {environment}", {
-                  product: "T3 Code",
-                  environment: props.label,
-                })
+              ? gt`No model installed · Choose one to download`
+              : gt`No model installed · Add one using ${{ product: "T3 Code" }} on ${{ environment: props.label }}`
       }
       selected={props.selected}
       onPress={() => {

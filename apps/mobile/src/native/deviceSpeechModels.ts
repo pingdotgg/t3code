@@ -114,9 +114,7 @@ export const deviceSpeechTranscriber = (model: Model): VoiceTranscriber => ({
       throw new VoiceTranscriptionError({
         code: "unavailable",
         message: m(
-          msg("Download {model} in Settings → Voice to use it for dictation.", {
-            model: model.name,
-          }),
+          msg`Download ${{ model: model.name }} in Settings → Voice to use it for dictation.`,
         ),
       });
     }

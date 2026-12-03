@@ -41,7 +41,7 @@ function EnvironmentVoiceModelsSheet({ environmentId }: { readonly environmentId
   const { environments } = useEnvironments();
   const label =
     environments.find((environment) => environment.environmentId === environmentId)?.label ??
-    gt("This environment");
+    gt`This environment`;
   const voice = useVoiceModels(environmentId, label);
   const benchmarks = new Map(
     (
@@ -79,10 +79,10 @@ function VoiceModelsSheet({
   );
   return (
     <PullRequestSearchSheet
-      title={gt("Transcription models")}
-      placeholder={gt("Search models or languages")}
-      closeAccessibilityLabel={gt("Close transcription models")}
-      clearAccessibilityLabel={gt("Clear model search")}
+      title={gt`Transcription models`}
+      placeholder={gt`Search models or languages`}
+      closeAccessibilityLabel={gt`Close transcription models`}
+      clearAccessibilityLabel={gt`Clear model search`}
       query={query}
       onQueryChange={(value) => {
         closeSwipeable();
@@ -147,13 +147,13 @@ function VoiceModelsSheet({
               <AppActivityIndicator className="my-8" />
             ) : (
               <EmptyState
-                title={needle ? gt("No models match") : gt("No transcription models")}
+                title={needle ? gt`No models match` : gt`No transcription models`}
                 detail={
                   needle
-                    ? gt("Try another name or language.")
+                    ? gt`Try another name or language.`
                     : label === undefined
-                      ? gt("Transcription unavailable")
-                      : gt("{environment} has no models to list.", { environment: label })
+                      ? gt`Transcription unavailable`
+                      : gt`${{ environment: label }} has no models to list.`
                 }
                 variant="plain"
               />

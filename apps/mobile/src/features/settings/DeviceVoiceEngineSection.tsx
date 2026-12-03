@@ -52,7 +52,7 @@ export function useDeviceVoiceModels() {
   const select = async (id: string | null) => {
     if (id === activeId) return;
     const result = await savePreferences({ deviceVoiceModelId: id });
-    if (result._tag === "Failure") Dialog.alert(gt("Could not save transcription choice"));
+    if (result._tag === "Failure") Dialog.alert(gt`Could not save transcription choice`);
   };
 
   const voice: VoiceModelList = {
@@ -64,20 +64,20 @@ export function useDeviceVoiceModels() {
     download: (model) => {
       if (!actions) return;
       Dialog.confirm({
-        title: gt("Download {model}?", { model: model.name }),
-        message: gt("Download {size} for offline dictation.", { size: formatBytes(model.size) }),
-        confirmText: gt("Download", { $context: "verb" }),
+        title: gt`Download ${{ model: model.name }}?`,
+        message: gt`Download ${{ size: formatBytes(model.size) }} for offline dictation.`,
+        confirmText: gt({ context: "verb" })`Download`,
         onConfirm: () =>
           void actions
             .download(model.id)
-            .catch(() => Dialog.alert(gt("Could not download the model"))),
+            .catch(() => Dialog.alert(gt`Could not download the model`)),
       });
     },
     select: (model) => void select(model.id),
     cancel: (model) =>
-      void actions?.cancel(model.id).catch(() => Dialog.alert(gt("Could not cancel the download"))),
+      void actions?.cancel(model.id).catch(() => Dialog.alert(gt`Could not cancel the download`)),
     remove: (model) =>
-      void actions?.remove(model.id).catch(() => Dialog.alert(gt("Could not remove the model"))),
+      void actions?.remove(model.id).catch(() => Dialog.alert(gt`Could not remove the model`)),
   };
   return { voice, activeId, select };
 }
@@ -91,34 +91,29 @@ export function DeviceVoiceEngineSection() {
   const active = voice.models.find((model) => model.active);
   const pending = voice.models.find(isDownloading);
 
-  let detail = gt("Transcription models");
+  let detail = gt`Transcription models`;
   if (pending?.state === "downloading") {
-    detail = gt("Downloading {model} · {percent}%", {
-      model: pending.name,
-      percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size),
-    });
+    detail = gt`Downloading ${{ model: pending.name }} · ${{ percent: speechModelDownloadPercent(pending.downloaded ?? 0, pending.size) }}%`;
   } else if (pending?.state === "verifying") {
-    detail = gt("Verifying {model}…", { model: pending.name });
+    detail = gt`Verifying ${{ model: pending.name }}…`;
   } else if (pending?.state === "cancelling") {
-    detail = gt("Cancelling download…");
+    detail = gt`Cancelling download…`;
   } else if (active?.state === "installed") {
     detail =
       active.canRun === false
-        ? gt("Transcription unavailable")
-        : gt("Local model · {size}", { size: formatBytes(active.size) });
+        ? gt`Transcription unavailable`
+        : gt`Local model · ${{ size: formatBytes(active.size) }}`;
   } else if (!voice.models.some((model) => model.state === "installed")) {
-    detail = gt("No model installed · Choose one to download");
+    detail = gt`No model installed · Choose one to download`;
   }
 
   return (
-    <SettingsSection title={gt("Method on this device")}>
+    <SettingsSection title={gt`Method on this device`}>
       <ListChoiceRow
         label={appleSpeech}
         description={
           apple === null
-            ? gt(
-                "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
-              )
+            ? gt`Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.`
             : undefined
         }
         selected={activeId === null}
@@ -127,7 +122,7 @@ export function DeviceVoiceEngineSection() {
       />
       {voice.models.length > 0 ? (
         <ListRow
-          label={active?.name ?? gt("Local model")}
+          label={active?.name ?? gt`Local model`}
           description={detail}
           selected={activeId !== undefined && activeId !== null}
           onPress={() => navigation.navigate("SettingsVoiceModels", { source: "device" })}

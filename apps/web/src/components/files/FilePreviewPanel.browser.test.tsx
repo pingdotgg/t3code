@@ -194,7 +194,6 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -2194,14 +2193,14 @@ it("groups a truncated preview's byte count in the app language, not the browser
       byteLength: 2_345_678,
       truncated: true,
     };
-    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>, {
+      locale: false,
+    });
     const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });
 
@@ -2319,4 +2318,42 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.click(screen.getByText("Quarterly analysis notes."));
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
+});
+
+it.each([
+  { label: "a file", truncated: false },
+  { label: "a file past the 1 MB preview", truncated: true },
+])("does not carry the copied indicator from $label to another file", async ({ truncated }) => {
+  using _settings = setup();
+  const show = (name: string) => {
+    state.file = {
+      relativePath: `${name}.txt`,
+      contents: `${name}\n`,
+      byteLength: truncated ? 1_200_000 : name.length + 1,
+      truncated,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: `/assets/${name}.txt`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview(`${name}.txt`);
+  };
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const name = /^\/assets\/(\w+)\.txt$/.exec(new URL(String(input), location.href).pathname);
+    return name ? Promise.resolve(new Response(`${name[1]} body\n`)) : realFetch(input, init);
+  });
+  await using screen = await render(show("alpha"));
+  using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  if (truncated) await expect.element(screen.getByText("alpha body")).toBeVisible();
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+
+  await screen.rerender(show("beta"));
+  // Check before any wait: polling or loading can outlast useCopyToClipboard's 2s reset timer.
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
+  if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
 });
