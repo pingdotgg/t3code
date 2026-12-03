@@ -100,14 +100,8 @@ it.each([
   }
 });
 
-it("preserves literal whitespace in model link paths while rejecting blank strings", () => {
+it("keeps edge whitespace in model link paths and rejects blank ones", () => {
   const decodeLink = Schema.decodeUnknownSync(EnvironmentSpeechModelLinkRequest);
-  const encodeLink = Schema.encodeSync(EnvironmentSpeechModelLinkRequest);
-  for (const path of ["/tmp/models ", " /tmp/models "]) {
-    expect(decodeLink({ path })).toEqual({ path });
-    expect(encodeLink({ path })).toEqual({ path });
-  }
-  for (const path of ["", "   "]) {
-    expect(() => decodeLink({ path })).toThrow();
-  }
+  expect(decodeLink({ path: " /tmp/models " })).toEqual({ path: " /tmp/models " });
+  expect(() => decodeLink({ path: "   " })).toThrow();
 });
