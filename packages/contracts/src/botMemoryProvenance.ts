@@ -40,6 +40,11 @@ export type BotMemoryProposalListInput = typeof BotMemoryProposalListInput.Type;
 
 export const BotMemoryProposalListResult = Schema.Struct({
   proposals: Schema.Array(BotMemoryProposal),
+  /**
+   * Current MEMORY.md text of bots that have a pending replace-mode proposal
+   * in `proposals`, so a reviewer can see what the replacement overwrites.
+   */
+  memoryByBotId: Schema.optionalKey(Schema.Record(BotId, Schema.String)),
 });
 export type BotMemoryProposalListResult = typeof BotMemoryProposalListResult.Type;
 

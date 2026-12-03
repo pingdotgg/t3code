@@ -1,4 +1,4 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+﻿import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { BotId, BotProfile, ScheduledTaskUpsertInput } from "@t3tools/contracts";
@@ -15,6 +15,10 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as BotService from "../bots/BotService.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as TeamStore from "../bots/TeamStore.ts";
+import * as UnattendedBudgetService from "../bots/UnattendedBudgetService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -40,9 +44,40 @@ const botProfile = (id: string, enabled = true): BotProfile =>
     updatedAt: "2026-01-01T00:00:00.000Z",
   });
 
-const launchedMessages: Array<{ text: string; freshContext?: boolean }> = [];
+const unattendedBotProfile = (id: string, over: Record<string, unknown> = {}): BotProfile =>
+  decodeProfile({
+    id,
+    name: "Night Watch",
+    enabled: true,
+    projectId: "project-1",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+    approvalMode: "auto-safe",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    unattendedProfile: {
+      enabled: true,
+      integrationAccess: "read_only",
+      maxRunsPerDay: 10,
+      maxDurationMinutes: 15,
+      maxConcurrentRuns: 1,
+      requireApprovalForExternalWrites: true,
+      ...over,
+    },
+  });
+
+const launchedMessages: Array<{
+  text: string;
+  freshContext?: boolean;
+  runtimeMode?: string | undefined;
+}> = [];
 const sentMessages: Array<{ text: string; freshContext: boolean | undefined }> = [];
 const dispatches: Array<Record<string, unknown>> = [];
+const interrupts: Array<{
+  threadId: string;
+  runId?: string | undefined;
+  reason?: string | undefined;
+}> = [];
 const reportFires: Array<{
   readonly dedupeKey: string;
   readonly outcome: string;
@@ -51,9 +86,12 @@ const reportFires: Array<{
   readonly evidence: ReadonlyArray<{ readonly kind: string; readonly reference: string }>;
 }> = [];
 let reportFired: Deferred.Deferred<void> | null = null;
+let interruptFired: Deferred.Deferred<void> | null = null;
 let lastSentMessageId: string | null = null;
 let assistantTextForRun = "Shipped the fixes.";
 let sendShouldFail = false;
+let runStatusForDeadline = "running";
+let lastBaseDir = "";
 
 const botLayer = (baseDir: string) => {
   const botStoreLayer = BotStore.layer.pipe(
@@ -66,11 +104,73 @@ const botLayer = (baseDir: string) => {
       ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provideMerge(NodeServices.layer)),
     ),
   );
+  const threadManagementMock = Layer.mock(ThreadManagementService.ThreadManagementService)({
+    sendToThread: (input) =>
+      Effect.sync(() => {
+        lastSentMessageId = input.messageId as string;
+        sentMessages.push({
+          text: input.text,
+          freshContext: input.freshContext,
+        });
+        if (sendShouldFail) {
+          throw new Error("dispatch exploded");
+        }
+        return undefined as never;
+      }),
+    getThreadShell: () =>
+      Effect.succeed({
+        projectId: "project-1",
+        deletedAt: null,
+        archivedAt: null,
+      } as never),
+    getProjectThreadRecords: (_thread, keys) =>
+      Effect.succeed({
+        runs:
+          (keys as ReadonlyArray<string>).includes("runs") && lastSentMessageId !== null
+            ? [{ id: "run-1", userMessageId: lastSentMessageId, status: runStatusForDeadline }]
+            : [],
+        turnItems: (keys as ReadonlyArray<string>).includes("turnItems")
+          ? [{ type: "assistant_message", text: assistantTextForRun }]
+          : [],
+        messages: [],
+      } as never),
+    waitForThread: () =>
+      Effect.succeed({
+        run: { id: "run-1", status: "completed" },
+      } as never),
+    interruptThread: (input) =>
+      Effect.sync(() => {
+        interrupts.push({
+          threadId: input.threadId as string,
+          runId: input.runId as string | undefined,
+          reason: input.reason,
+        });
+        runStatusForDeadline = "interrupted";
+        if (interruptFired !== null) {
+          Deferred.doneUnsafe(interruptFired, Exit.void);
+        }
+        return { type: "interrupt_requested" } as never;
+      }),
+  });
+  const budgetLayer = UnattendedBudgetService.layer.pipe(
+    Layer.provideMerge(
+      ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+  );
+  const settingsLayer = Layer.mock(ServerSettings.ServerSettingsService)({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      botUnattendedProfileEnabled: true,
+    }),
+  });
   const hookLayer = BotService.botHookLayer.pipe(
     Layer.provide(
       Layer.mergeAll(
         botStoreLayer,
         teamStoreLayer,
+        budgetLayer,
+        settingsLayer,
+        threadManagementMock,
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: (command) =>
             Effect.sync(() => void dispatches.push(command as Record<string, unknown>) as never),
@@ -91,7 +191,10 @@ const botLayer = (baseDir: string) => {
               if (input.initialMessage?.messageId !== undefined) {
                 lastSentMessageId = input.initialMessage.messageId as string;
               }
-              launchedMessages.push({ text: input.initialMessage?.text ?? "" });
+              launchedMessages.push({
+                text: input.initialMessage?.text ?? "",
+                runtimeMode: input.runtimeMode as string | undefined,
+              });
               return {
                 threadId: `thread-${launchedMessages.length}`,
               } as unknown as ThreadLaunchService.ThreadLaunchResult;
@@ -102,41 +205,7 @@ const botLayer = (baseDir: string) => {
           namedProjectsRoot: "/projects",
           isScratchProject: () => Effect.succeed(false),
         }),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          sendToThread: (input) =>
-            Effect.sync(() => {
-              lastSentMessageId = input.messageId as string;
-              sentMessages.push({
-                text: input.text,
-                freshContext: input.freshContext,
-              });
-              if (sendShouldFail) {
-                throw new Error("dispatch exploded");
-              }
-              return undefined as never;
-            }),
-          getThreadShell: () =>
-            Effect.succeed({
-              projectId: "project-1",
-              deletedAt: null,
-              archivedAt: null,
-            } as never),
-          getProjectThreadRecords: (_thread, keys) =>
-            Effect.succeed({
-              runs:
-                (keys as ReadonlyArray<string>).includes("runs") && lastSentMessageId !== null
-                  ? [{ id: "run-1", userMessageId: lastSentMessageId, status: "running" }]
-                  : [],
-              turnItems: (keys as ReadonlyArray<string>).includes("turnItems")
-                ? [{ type: "assistant_message", text: assistantTextForRun }]
-                : [],
-              messages: [],
-            } as never),
-          waitForThread: () =>
-            Effect.succeed({
-              run: { id: "run-1", status: "completed" },
-            } as never),
-        }),
+        threadManagementMock,
         Layer.succeed(ScheduledTaskService.ScheduledTaskRunReportHook, {
           onTaskRunFinished: (input) =>
             Effect.gen(function* () {
@@ -172,7 +241,11 @@ const input = {
 };
 
 const withBotServices = <A, E>(
-  body: Effect.Effect<A, E, ScheduledTaskService.ScheduledTaskService | BotStore.BotStore>,
+  body: Effect.Effect<
+    A,
+    E,
+    ScheduledTaskService.ScheduledTaskService | BotStore.BotStore | FileSystem.FileSystem
+  >,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -180,11 +253,15 @@ const withBotServices = <A, E>(
     launchedMessages.length = 0;
     sentMessages.length = 0;
     dispatches.length = 0;
+    interrupts.length = 0;
     reportFires.length = 0;
     reportFired = yield* Deferred.make<void>();
+    interruptFired = yield* Deferred.make<void>();
     lastSentMessageId = null;
     assistantTextForRun = "Shipped the fixes.";
     sendShouldFail = false;
+    runStatusForDeadline = "running";
+    lastBaseDir = baseDir;
     return yield* body.pipe(Effect.provide(botLayer(baseDir)));
   }).pipe(
     Effect.scoped,
@@ -373,6 +450,179 @@ it.effect("fires the run report hook with failed classification on dispatch fail
       const fire = reportFires[0]!;
       expect(fire.outcome).toBe("failed");
       expect(fire.dedupeKey.endsWith(":failed")).toBe(true);
+    }),
+  ),
+);
+
+it.effect("a run past the daily budget never dispatches and the denial is visible", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(
+        unattendedBotProfile("night-watch", { maxRunsPerDay: 1, maxConcurrentRuns: 10 }),
+        "Stand guard.",
+      );
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+        }),
+      );
+      const first = yield* service.runNow({ id: created.task.id });
+      expect(first.task.lastRunStatus).toBe("succeeded");
+      expect(launchedMessages).toHaveLength(1);
+
+      const second = yield* service.runNow({ id: created.task.id }).pipe(Effect.flip);
+      expect(second.message).toContain("already ran 1 times in the last 24 hours");
+      // Nothing launched: admission consumed the whole budget on the first run.
+      expect(launchedMessages).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("a recurring bound-thread task counts every occurrence in the ledger", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(
+        unattendedBotProfile("night-watch", { maxRunsPerDay: 10, maxConcurrentRuns: 10 }),
+        "Stand guard.",
+      );
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+          threadId: "thread-bound",
+          threadMode: "continue",
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      // The occurrence key derives from the fire time; distinct ticks are distinct occurrences.
+      yield* TestClock.adjust("1 minute");
+      yield* service.runNow({ id: created.task.id });
+      expect(sentMessages).toHaveLength(2);
+      const ledger = JSON.parse(
+        yield* fs.readFileString(lastBaseDir + "/unattended-budgets/night-watch.json"),
+      ) as { runTimestampsMs: Array<number> };
+      expect(ledger.runTimestampsMs).toHaveLength(2);
+    }),
+  ),
+);
+
+it.effect("a failed dispatch refunds the budget so the retried occurrence can run", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(
+        unattendedBotProfile("night-watch", { maxRunsPerDay: 1, maxConcurrentRuns: 10 }),
+        "Stand guard.",
+      );
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+          threadId: "thread-bound",
+          threadMode: "continue",
+        }),
+      );
+      sendShouldFail = true;
+      yield* service.runNow({ id: created.task.id }).pipe(Effect.ignore);
+      expect(sentMessages).toHaveLength(1);
+
+      // The failed dispatch refunded the only daily slot: the retry admits.
+      sendShouldFail = false;
+      const retry = yield* service.runNow({ id: created.task.id });
+      expect(retry.task.lastRunStatus).toBe("succeeded");
+      expect(sentMessages).toHaveLength(2);
+    }),
+  ),
+);
+
+it.effect("the profile ceiling narrows the launched runtime mode", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(unattendedBotProfile("night-watch"), "Stand guard.");
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      expect(launchedMessages).toHaveLength(1);
+      // The task asks for full-access; the read-only profile ceiling wins.
+      expect(launchedMessages[0]?.runtimeMode).toBe("approval-required");
+    }),
+  ),
+);
+
+it.effect("a run past its duration budget is interrupted at the deadline", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(
+        unattendedBotProfile("night-watch", { maxDurationMinutes: 15 }),
+        "Stand guard.",
+      );
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      expect(launchedMessages).toHaveLength(1);
+
+      yield* TestClock.adjust("14 minutes");
+      yield* Effect.yieldNow;
+      expect(interrupts).toHaveLength(0);
+      yield* TestClock.adjust("2 minutes");
+      yield* Deferred.await(interruptFired!);
+      expect(interrupts).toHaveLength(1);
+      expect(interrupts[0]?.reason).toContain("15-minute duration limit");
+      expect(interrupts[0]?.runId).toBe("run-1");
+    }),
+  ),
+);
+
+it.effect("the deadline timer no-ops when the run already finished", () =>
+  withBotServices(
+    Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* store.write(
+        unattendedBotProfile("night-watch", { maxDurationMinutes: 15 }),
+        "Stand guard.",
+      );
+      const created = yield* service.upsert(
+        yield* decodeInput({
+          ...input,
+          schedule: { type: "interval", everyMs: 60_000 },
+          botId: "night-watch",
+        }),
+      );
+      yield* service.runNow({ id: created.task.id });
+      expect(launchedMessages).toHaveLength(1);
+
+      // The run reached a terminal state long before the deadline.
+      runStatusForDeadline = "completed";
+      yield* TestClock.adjust("20 minutes");
+      for (let index = 0; index < 8; index += 1) {
+        yield* Effect.yieldNow;
+      }
+      expect(interrupts).toHaveLength(0);
     }),
   ),
 );

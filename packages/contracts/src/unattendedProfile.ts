@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import type { BotApprovalMode } from "./bot.ts";
+import type { RuntimeMode } from "./providerPolicy.ts";
 
 export const UnattendedIntegrationAccess = Schema.Literals([
   "read_only",
@@ -45,6 +46,18 @@ export type UnattendedBudgetVerdict = {
 };
 
 /**
+ * The broadest runtime mode an unattended-profile run may launch with. Read-only
+ * or approval-gated integrations cap at approval-required; anything else caps at
+ * auto — never auto-accept-edits-free full access.
+ */
+export const unattendedRuntimeCeiling = (
+  profile: UnattendedWorkProfile,
+): Extract<RuntimeMode, "approval-required" | "auto"> =>
+  profile.integrationAccess === "read_only" || profile.requireApprovalForExternalWrites
+    ? "approval-required"
+    : "auto";
+
+/**
  * The measurable-budget check. A run is never promised a dollar cap: when the
  * provider does not report reliable cost, only the count, duration, and
  * concurrency limits below are enforced, and the notice says so.
@@ -62,9 +75,7 @@ export const evaluateUnattendedBudget = (input: {
     (timestamp) => timestamp >= windowStart && timestamp <= nowMs,
   ).length;
   const effectiveRuntimeCeiling: UnattendedBudgetVerdict["effectiveRuntimeCeiling"] =
-    profile.integrationAccess === "read_only" || profile.requireApprovalForExternalWrites
-      ? "approval-required"
-      : "auto";
+    unattendedRuntimeCeiling(profile);
   const costBudgetNotice = input.providerReportsCost
     ? null
     : "This provider does not report reliable dollar cost. Only run count, duration, and concurrency caps are enforced.";
