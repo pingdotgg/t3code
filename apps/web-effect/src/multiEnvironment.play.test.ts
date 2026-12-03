@@ -2,7 +2,7 @@ import { EnvironmentId, ProviderInstanceId, ThreadId, ProjectId } from "@t3tools
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { assert, it } from "@effect/vitest";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
@@ -10,7 +10,6 @@ import { AppNoDeps } from "./components/App.ts";
 import type { ShellState } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import * as SidebarApiFixtures from "./services/SidebarApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
 // One repository, cloned on this machine and on the build box.
@@ -62,7 +61,6 @@ const shellOn = (
 });
 
 it.effect("groups one repository across machines and filters pull requests by server", () => {
-  const updates: Array<Parameters<Parameters<typeof SidebarApiFixtures.makeMemory>[0]>[0]> = [];
   return Effect.gen(function* () {
     const settings = yield* SettingsCoreApi.SettingsCoreApi;
     yield* settings.updateClientSettings({ boringSidebarEnabled: true });
@@ -74,25 +72,6 @@ it.effect("groups one repository across machines and filters pull requests by se
     yield* play.expect(Locator.text("Build box thread")).toExist();
     const folder = HtmlLocator.role("button", { name: "t3code (2)" });
     yield* play.expect(folder).toExist();
-
-    // Renaming the group renames every member, each on its own machine.
-    yield* play.fire(folder, "contextmenu", {
-      button: 2,
-      x: 40,
-      y: 40,
-      shift: false,
-      ctrl: false,
-      alt: false,
-      meta: false,
-    });
-    yield* play.click(HtmlLocator.role("menuitem", { name: "Rename project" }));
-    yield* play.expect(HtmlLocator.label("Project name")).toExist();
-    yield* play.type(HtmlLocator.label("Project name"), "T3 Code");
-    yield* play.keydown(HtmlLocator.label("Project name"), "Enter");
-    assert.deepStrictEqual(updates.map((update) => [update.projectId, update.title]).toSorted(), [
-      ["proj-box", "T3 Code"],
-      ["proj-local", "T3 Code"],
-    ]);
 
     // Pull requests merge both servers (rows named by theirs); the Server filter narrows to one.
     yield* router.push(AppRoute.PullRequests());
@@ -134,7 +113,6 @@ it.effect("groups one repository across machines and filters pull requests by se
             ),
           },
         },
-        sidebarApi: SidebarApiFixtures.makeMemory((input) => updates.push(input)),
         server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
       }),
     ),

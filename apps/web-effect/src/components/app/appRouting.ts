@@ -17,6 +17,11 @@ export function redirectOf(route: AppRoute): AppRoute | null {
       return connectCliAuthRoutesEnabled() ? null : AppRoute.Home();
     case "ApproveAgent":
       return approveAgentRouteEnabled() ? null : AppRoute.Home();
+    case "LegacyEnvironmentThread":
+      return AppRoute.EnvironmentThread({ params: route.params });
+    // apps/web's settings index opens General.
+    case "Settings":
+      return AppRoute.SettingsSection({ params: { section: "general" }, search: {} });
     case "ProjectLanding":
       return AppRoute.SettingsSection({
         params: { section: "projects" },

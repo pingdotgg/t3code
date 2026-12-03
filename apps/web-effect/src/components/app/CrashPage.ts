@@ -5,6 +5,10 @@ import { messagesFor } from "../../i18n/messages.ts";
 
 const MAX_ERROR_CAUSE_DEPTH = 5;
 
+// Read before App titles the window: the report names the app and build, never a thread.
+const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
+const APP_VERSION = (import.meta.env.APP_VERSION as string | undefined) || "0.0.0";
+
 function errorDetails(error: unknown): string {
   if (error instanceof Error) return error.stack ?? error.message;
   if (typeof error === "string") return error;
@@ -51,9 +55,9 @@ const element = <K extends keyof HTMLElementTagNameMap>(
  * apps/web's root error view. The app that would render it has stopped, so it is drawn with
  * plain DOM in place of the app.
  */
-export function renderCrashPage(root: HTMLElement, error: unknown) {
+export function renderCrashPage(root: HTMLElement, error: unknown, retry: () => void) {
   const m = messagesFor(document.documentElement.lang || undefined);
-  const report = crashReport(error, document.title);
+  const report = crashReport(error, `${APP_NAME} ${APP_VERSION}`);
   const message =
     (error instanceof Error && error.message.trim()) ||
     (typeof error === "string" && error.trim()) ||
@@ -80,7 +84,9 @@ export function renderCrashPage(root: HTMLElement, error: unknown) {
     return node;
   };
   actions.append(
-    button(m(msg("Reload app")), () => window.location.reload(), true),
+    // apps/web's Try again re-runs the app in place; Reload app loads the page again.
+    button(m(msg("Try again")), retry, true),
+    button(m(msg("Reload app")), () => window.location.reload()),
     button(m(msg("Copy error")), (target) => {
       void navigator.clipboard?.writeText(report).then(
         () => {

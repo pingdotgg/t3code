@@ -95,6 +95,26 @@ it.effect("an empty workspace after Welcome asks what to work on, as apps/web", 
   ),
 );
 
+it.effect("apps/web's older /threads/:env/:thread opens the thread", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("How does Effect UI feel?")).toExist();
+    const router = yield* Router.Router;
+    assert.strictEqual(router.location().url, "/local/thread-1");
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/threads/local/thread-1"))),
+);
+
+it.effect("/settings opens General at its own URL, and an unknown section is not found", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("Page not found")).toExist();
+    yield* router.push(AppRoute.Settings());
+    yield* play.expect(Locator.text("Page not found")).toBeAbsent();
+    assert.strictEqual(router.location().url, "/settings/general");
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/no-such-section"))),
+);
+
 // main.ts mounts App over a domain Layer that is still building on App's first render, and App
 // reads shared Atoms then. Without the host's registry the app failed and the page stayed blank.
 it.effect("starts while its domain Layer is still building", () =>
@@ -308,11 +328,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
       yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
 
-      // Workflows route (master-detail: steps + click-through to thread)
-      yield* play.press("k", { meta: true });
-      const search = HtmlLocator.label("Command palette search");
-      yield* play.type(search, "Open workflows");
-      yield* play.keydown(search, "Enter");
+      // Workflows route (master-detail: steps + click-through to thread). The palette offers
+      // "Open workflows" only where an environment turned workflows on, as apps/web.
+      yield* router.push(AppRoute.Workflows());
       assert.strictEqual(router.location().url, "/workflows");
       yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
 

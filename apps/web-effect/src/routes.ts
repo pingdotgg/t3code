@@ -75,6 +75,12 @@ export const AppRoute = Route.union({
       noProject: Schema.optional(Schema.Literal("true")),
       /** "New thread on <branch>": the draft starts with this branch picked. */
       branch: Schema.optional(Schema.String),
+      // A prompt link (`@t3tools/shared/promptLinks`); NewThreadLinkView reads these as raw text.
+      prompt: Schema.optional(Schema.String),
+      repo: Schema.optional(Schema.String),
+      pr: Schema.optional(Schema.String),
+      provider: Schema.optional(Schema.String),
+      model: Schema.optional(Schema.String),
     },
   }),
   /** A new-thread draft session; its environment, project and pickers persist under the id. */
@@ -84,6 +90,10 @@ export const AppRoute = Route.union({
   /** The primary environment's thread, by an older URL; App resolves the primary for it. */
   Thread: Route.make("/threads/:threadId", {
     params: { threadId: ThreadId },
+  }),
+  /** apps/web's older `/threads/$environmentId/$threadId`, which redirects to the thread. */
+  LegacyEnvironmentThread: Route.make("/threads/:environmentId/:threadId", {
+    params: { environmentId: EnvironmentId, threadId: ThreadId },
   }),
   PullRequests: PullRequestsRouteDef,
   Issues: IssuesRouteDef,

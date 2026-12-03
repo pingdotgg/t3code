@@ -46,6 +46,8 @@ export const AppModel = Schema.Struct({
   locale: Schema.String,
   authState: Schema.Literals(["checking", "authenticated", "needs-pairing"]),
   authReason: Schema.String,
+  /** Why the URL's pairing token failed, shown on the pairing form. */
+  pairingError: Schema.NullOr(Schema.String),
   /** Every registered environment and its connection, primary first. */
   environments: Schema.Array(EnvironmentEntry),
   /** The environment the server's Settings pages read and write; `null` is all of them. */
@@ -73,6 +75,7 @@ export const AppModel = Schema.Struct({
     "new-thread",
     "add-project",
     "workspace-folder",
+    "change-theme",
   ]),
   /** The thread and folder kind the palette's "workspace-folder" mode picks for. */
   commandPaletteWorkspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
@@ -109,6 +112,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   CheckedAuth: {
     authenticated: Schema.Boolean,
     reason: Schema.String,
+    pairingError: Schema.optional(Schema.String),
   },
   PairedPairingScreen: {},
   /** The `shells` query has a new result for an environment. */

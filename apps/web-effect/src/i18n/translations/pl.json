@@ -6573,6 +6573,11 @@
   "d35e15e79ab8b8eb": "Wątek bez nazwy",
   "8000324897b0612e": "Wątek zarchiwizowany",
   "0c4dbea074aef39c": "Wątek powiązany",
+  "07a2b40b2bd52db5": "Wyszukiwanie wątków jest niedostępne na tym serwerze.",
+  "e830dd7964291ac8": "Zaktualizuj serwer, aby je włączyć.",
+  "e42d269c5e4530d6": "Nie można uruchomić polecenia",
+  "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
+  "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
   "5d3ec9d6b326fe06": "Nie udało się rozpocząć triażu",
   "39c2d2c7b54388eb": [
     ["description"],
@@ -6602,11 +6607,15 @@
   "1ba8526e25ddf11d": "Podaj ścieżkę repozytorium i naciśnij Enter, aby ją wyszukać.",
   "00db4a9a7aee6adb": "Wybierz ścieżkę docelową i naciśnij Enter, aby sklonować.",
   "40b2379bd2083eed": "Naciśnij Enter, aby utworzyć projekt.",
+  "265b5694c307f960": "Przeszukiwanie wiadomości wątku…",
+  "e51036642a853dac": "Nie udało się przeszukać wiadomości wątku.",
+  "5ceae96c01e1a026": "Brak pasujących akcji.",
   "8bcf7712e926b121": "Brak pasujących poleceń, projektów ani wątków.",
   "a2b67059b7710346": "Nawiguj",
   "21737fd15a710fa9": "Otwórz plik",
   "10da7d087cc8511f": "Zamknij",
   "fbe4817d2282af64": ["Otwórz w ", ["app"]],
+  "97d101d919c70e1e": "Przeszukiwanie wiadomości…",
   "ae7c801438d57a3c": ["Nie udało się odczytać '", ["name"], "' jako obrazu."],
   "019717b4c58809c6": ["'", ["name"], "' jest za duży do załączenia, nawet po kompresji."],
   "f2bb60b9bb752488": ["Nie udało się odczytać ", ["name"], "."],
@@ -6919,16 +6928,15 @@
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "744985ab3a0d1e4e": "Anuluj",
   "423bf0fb5c489b8d": "Potwierdź",
+  "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątków",
   "783b07af89f80cc1": "Nie znaleziono wątków",
   "12f9d264060c664a": "W wiadomościach",
-  "4fb8f22ba6bb3b31": "Wyszukiwanie nie powiodło się",
   "784b49560c5d717d": "Nie ma jeszcze projektów",
   "ca631f58b4dc43da": "Brak aktywnych wątków w tych projektach",
   "90ed733a01d81862": ["Brak aktywnych wątków w ", ["project"]],
   "88ebc386a522f422": "Nie ma jeszcze wątków w tych projektach",
   "cbe7b2d6bc34a814": ["Nie ma jeszcze wątków w ", ["project"]],
-  "b9a76837f247181c": "Brak aktywnych wątków",
-  "a6297757945aef74": ["Nowy w ", ["project"]],
+  "2451a27fb2dd15e8": "Nie ma jeszcze wątków",
   "1c8202dc72ed807c": "Przypięte",
   "3b9253caa570fffe": "Aktywne",
   "abfca5724188e907": "Pracujące",
@@ -7106,6 +7114,7 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "3f40d4f6cd9d3016": "Działa samodzielnie",
   "43d4ed1d0f0b2b36": "Otwórz element nadrzędny",
+  "4fb8f22ba6bb3b31": "Wyszukiwanie nie powiodło się",
   "00820760aab71c06": "Reset zastosowany. Twoje okna zostały wyczyszczone.",
   "4a026afae5f2ff86": "Obecnie nie ma czego resetować.",
   "31f9b9adac633168": "Brak pozostałego kredytu resetu.",
@@ -7322,8 +7331,8 @@
   "a48963b25994c507": "Twoja sesja tam nie może tworzyć kodów parowania. Zamiast tego wklej kod z tamtego miejsca.",
   "20bffb7848e2f607": "Nie udało się otrzymać tam kodu parowania. Zamiast tego wklej kod z tamtego miejsca.",
   "dce481196200c160": "Wymagane parowanie",
-  "9fc46d7c46a85171": "Sesja wymaga parowania",
   "70a1cf200c5e035f": "Brak uwierzytelnienia",
+  "9fc46d7c46a85171": "Sesja wymaga parowania",
   "2977f7f54e6a20c3": "Wyczyść",
   "9c6f2abdf56fc77e": ["Pokaż opcje: ", ["label"]],
   "17c9ab9aeaeaba26": ["Usuń ", ["label"]],
@@ -7360,6 +7369,10 @@
     ["appName"],
     ". Wróć na stronę główną, aby wybrać projekt lub rozpocząć wątek."
   ],
+  "bbf9419b8e6f5802": "Strona główna",
+  "816f1f01719edfb5": "Dodaj projekt albo zacznij bez projektu.",
+  "1077226a93f293de": "Dodaj projekt, aby rozpocząć swój pierwszy wątek.",
+  "63c57b7d07576ea9": "Start without a project",
   "3285a72e3c54dfb1": "Nieznane urządzenie",
   "c9ae01efe6a2940b": ["Urządzenie chce połączyć się z ", ["environmentLabel"]],
   "ea9f59d3a7aa3392": [["device"], ". Zatwierdź tylko wtedy, gdy wyświetla kod ", ["code"], "."],
@@ -7392,6 +7405,9 @@
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "957f597e50409e51": "Wątek ukończony",
   "641b628eee739c41": "Wymagane zatwierdzenie",
+  "499d4cb718be8538": "Osiągnięto limit użycia",
+  "c49b9856256d0529": "Wątek nie powiódł się",
+  "3cfff9baf0809826": "Prośba gościa",
   "fdfb7966ab932a7c": "Wymagane dane",
   "a6a09f42e0a46d4c": "Środowisko zwróciło adres, którego ta strona nie otworzy.",
   "c869b4b20ebcd982": "Logowanie nie mogło być kontynuowane.",
@@ -7665,7 +7681,6 @@
   "f10b3c4292c41962": "Obudź teraz",
   "ed41217140d59b44": "Uśpij do resetu",
   "79a3055f03746fc2": "Osiągnięto limit użycia ChatGPT",
-  "499d4cb718be8538": "Osiągnięto limit użycia",
   "17c5901350cb0438": "Osiągnąłeś limit obszaru roboczego na używanie planu ChatGPT w innych aplikacjach.",
   "dce129cd3f56619c": [["provider"], ": brak uwierzytelnienia"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ma znane problemy"],
@@ -8548,6 +8563,13 @@
     "."
   ],
   "8db2170eb2ef5c18": "polityka prywatności",
+  "ee6c5844f9bfa854": "Udostępnij gościowi",
+  "f44720e2f763e775": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
+  "22b64f4a5b05269d": "Tworzenie...",
+  "790f22fda326432d": "Link działa jednorazowo i wygasa po 24 godzinach.",
+  "f6c27c57a1184b52": "Link gościa",
+  "19664df1b3a6ccd9": ["Wygasa ", ["time"]],
+  "ec5e89ce54bc1048": "Utwórz link",
   "57f3d7b112a367d4": "To środowisko nie obsługuje powiązania tego pull requesta.",
   "a4c17fd463f82866": "Nie udało się podlinkować pull requesta.",
   "074b2e6983bd5858": "Wklej adres URL pull requesta lub wpisz 123 / #123.",
@@ -8769,6 +8791,53 @@
   "fd70fd2901ce4695": "Załącz do czatu",
   "a0a687c70df01066": "Znajdź na stronie",
   "293377eb25ebdf48": "Adnotacja podglądu",
+  "c677c4eeee78cf78": "Ten prompt zawierał ukryte znaki, może być złośliwy",
+  "69ece49dd9a80d0f": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["T3 Code usunęło ", ["count"], " ukryte znaki. Przeczytaj prompt przed wysłaniem."],
+        "many": [
+          "T3 Code usunęło ",
+          ["count"],
+          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
+        ],
+        "one": ["T3 Code usunęło ", ["count"], " ukryty znak. Przeczytaj prompt przed wysłaniem."],
+        "other": [
+          "T3 Code usunęło ",
+          ["count"],
+          " ukrytych znaków. Przeczytaj prompt przed wysłaniem."
+        ]
+      }
+    ]
+  ],
+  "f3498c9e655a4498": [
+    "Ten link prosi o ",
+    ["provider"],
+    ", który nie jest tutaj skonfigurowany, więc użyto Twojego domyślnego modelu."
+  ],
+  "b9cbbc45b37e385f": [
+    "Ten link prosi o ",
+    ["model"],
+    ", którego ",
+    ["provider"],
+    " tutaj nie oferuje, więc użyto jego domyślnego modelu."
+  ],
+  "19abc2b1ac4dbf6e": "Prompt dodany z linku",
+  "eaf174bab9eb655f": "Przeczytaj go przed wysłaniem.",
+  "83ab911c96bdbe78": "Otwieranie linku...",
+  "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
+  "fb8af8e37b486a3b": "Ten komputer nie może klonować z linku. Zaktualizuj na nim T3 Code lub sklonuj repozytorium z palety poleceń.",
+  "59be9c259fa76f57": ["Klonowanie ", ["repository"]],
+  "1fe57bd1a1dcff23": "Otwórz ten link ponownie po zakończeniu klonowania.",
+  "41fe38af8bdc565f": "Podlinkowany prompt gotowy",
+  "714402c8d99aa6d8": "Ten wątek ma już wersję roboczą. Zastąpić ją podlinkowanym promptem?",
+  "dde8a7d665e59257": "Zastąp wersję roboczą",
+  "4f62bdd48ed8f5bd": ["Nie masz repozytorium ", ["repository"]],
+  "30517cfce6e466aa": "Sklonuj je, aby nad nim pracować tutaj, lub rozpocznij bez projektu.",
+  "3c52020b8cfcb384": ["Sklonuj ", ["repository"]],
+  "d13800df043a1271": "Use without project",
   "a462509367c15fbd": "Wpisz wiersz do skomentowania.",
   "74488e04330ece37": "Ten wiersz nie należy do tych różnic. Wybierz zmieniony lub pobliski wiersz.",
   "52f2987e886d324f": [["file"], ", stary wiersz ", ["line"]],
@@ -9725,7 +9794,6 @@
   "9b4a01693061f6db": "Wybierz co najmniej jedno uprawnienie.",
   "d94faa282a751961": "Ten klient może tworzyć albo unieważniać dostęp dla innych urządzeń.",
   "83415d81aad5dbb9": "Tworzenie…",
-  "ec5e89ce54bc1048": "Utwórz link",
   "a353886ba6693ab7": "Autoryzowani klienci",
   "13358be809b1ba8a": "Użyj w innej aplikacji (MCP)",
   "9601411b66e0e2a4": "Unieważnić wszystkich innych klientów?",
@@ -12912,6 +12980,18 @@
       }
     ]
   ],
+  "4642a70079b3f5cd": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Zarchiwizowane,",
+        "few": ["Zarchiwizowane ", ["count"], ","],
+        "many": ["Zarchiwizowane ", ["count"], ","],
+        "other": ["Zarchiwizowane ", ["count"], ","]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     "Dokończono ",
     [
@@ -12951,18 +13031,25 @@
       }
     ]
   ],
+  "156da62b7ea68cf4": [
+    "Zarchiwizowano ",
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wątki"],
+        "many": [["count"], " wątków"],
+        "one": [["count"], " wątek"],
+        "other": [["count"], " wątków"]
+      }
+    ]
+  ],
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "5c08b15651d839e7": [["shortcut"], ", aby cofnąć"],
   "c9d86f68f5e2e61f": "Cofnij",
   "bc5ec5a92e253965": "Niestandardowe…",
   "f923e3ed6cf7fd31": "Uśpij wątek",
   "5b43574dce682f85": "Wystąpił błąd",
-  "ee6c5844f9bfa854": "Udostępnij gościowi",
-  "f44720e2f763e775": "Gość widzi wątek tak jak Ty, łącznie z wynikami poleceń i rozumowaniem agenta. Każda wiadomość od niego czeka na Ciebie.",
-  "22b64f4a5b05269d": "Tworzenie...",
-  "790f22fda326432d": "Link działa jednorazowo i wygasa po 24 godzinach.",
-  "f6c27c57a1184b52": "Link gościa",
-  "19664df1b3a6ccd9": ["Wygasa ", ["time"]],
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -12998,6 +13085,10 @@
   "2e39e8c8279662d7": "Obudź wątek teraz",
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "615d2fdc0a93bb24": "Obudzony",
+  "7737f15cc36390b8": ", potrzebuje Ciebie",
+  "47b0ec14afc8d78e": ", niepowodzenie",
+  "d65c42826207b5ea": ", gotowe",
+  "ed6d7d499e49f776": ", pracuje",
   "55d9530a0a1374e0": ["Ustawienia · ", ["section"]],
   "ca2d1b0ec390a5b5": "Remote",
   "bb2269cbde610528": "Bieżący",
@@ -13006,6 +13097,8 @@
   "7091b38857ecfc7b": "Dla trybu ciemnego",
   "39314babd17a059d": "Skopiuj link do PR",
   "646a8bc95b317f8c": "Skopiuj wątek",
+  "1e4799a24780496c": "Skopiuj link do promptu",
+  "e7c030ee935e6eff": "Skopiuj link do promptu z repo i modelem",
   "a9d175e987c826db": "Powiąż pull request z wątkiem",
   "521642b9445bb6f1": "Pokaż powiązane elementy",
   "2d3d7b18b952105e": "Uruchom ponownie sesję agenta",
@@ -13034,10 +13127,13 @@
   "ea32f6cc2405afb2": "Przeglądaj folder na dysku",
   "50202720d8a9c7b6": "Klonuj z adresu URL remote",
   "65c0e1f3e7dcdb5e": ["Klonuj ", ["source"], " ", ["hint"]],
+  "a20baba0c6f9c47f": "Połącz środowisko",
+  "5480cdeb9795f7a1": "Żadne połączone środowisko nie może dodać projektu",
   "85d5e261e96d9d94": "Bieżący wątek",
   "3ec25100b0f3be83": "Ostatnie wątki",
   "c3d067503b300cdb": "Sugestie",
   "e7bd97e7e42f893c": "Wybierz folder roboczy",
+  "290697130e4e1406": "Ponowne łączenie",
   "9440a93941cd8f94": "Konfigurowanie",
   "9d97a7f9e1151ede": "Cel",
   "a64bf8a49e0b84ca": "Pracuje",
@@ -13075,7 +13171,6 @@
   "d5c00487eb087c4c": ["Wygeneruj ponownie tytuły (", ["count"], ")"],
   "0dd9c50df357f591": ["Oznacz jako nieprzeczytane (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Usuń (", ["count"], ")"],
-  "d0d71d3cd006e0d1": "Zarchiwizuj projekt",
   "67f48ea219837606": [
     [
       "term",
@@ -13587,7 +13682,6 @@
   "9e7196b3f857fbf3": "Cofnij i przywróć pliki",
   "6e597eeb80483dda": "Edytuj od tego miejsca",
   "de5331276861cb54": "Kopiuj wiadomość",
-  "1e4799a24780496c": "Skopiuj link do promptu",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
   "c7833cf9956f8ca1": "Uruchamianie…",
@@ -15128,7 +15222,6 @@
   ],
   "61f6d6b3d5470ca7": "Wyłączona",
   "7df42b68a7c35187": ["Ponowne łączenie: ", ["error"]],
-  "290697130e4e1406": "Ponowne łączenie",
   "03c0131f9b8891fe": ["Połączenie nie powiodło się: ", ["error"]],
   "74b46fd56ceaa769": ["ponawianie za ", ["seconds"], "s"],
   "60c0e3f0470094ed": "ponawianie",

@@ -44,12 +44,20 @@ const loadSavedLanguage = savedLanguage.pipe(
 );
 
 // apps/web's root error view: an app that stops on a failure shows what broke instead of a blank page.
-loadSavedLanguage.pipe(
-  Effect.andThen(Layer.launch(Main)),
-  Effect.tapCause((cause) =>
-    Cause.hasInterruptsOnly(cause)
-      ? Effect.void
-      : Effect.sync(() => renderCrashPage(root, crashErrorOf(cause))),
-  ),
-  Effect.runFork,
-);
+const launch = (): void => {
+  loadSavedLanguage.pipe(
+    Effect.andThen(Layer.launch(Main)),
+    Effect.tapCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.void
+        : Effect.sync(() =>
+            renderCrashPage(root, crashErrorOf(cause), () => {
+              root.replaceChildren();
+              launch();
+            }),
+          ),
+    ),
+    Effect.runFork,
+  );
+};
+launch();

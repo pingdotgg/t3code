@@ -1,0 +1,613 @@
+import { threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  getAddProjectInitialQuery,
+  getCloneDestinationPath,
+  getCloneDirectoryPath,
+} from "@t3tools/client-runtime/operations/projects";
+import {
+  findPromptLinkProjects,
+  findPromptLinkPullRequestThread,
+  resolvePromptLinkModelSelection,
+} from "@t3tools/client-runtime/prompt-links";
+import { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type NewThreadLink,
+  promptLinkPullRequestUrl,
+  type PromptLinkRepository,
+} from "@t3tools/shared/promptLinks";
+import { parseNewThreadLink } from "@t3tools/shared/promptLinksCopy";
+import { Command, Component, Router, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { msg, part, plural } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
+
+import { ModelChoice, RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { storedJson } from "../../lib/storage.ts";
+import { ProjectItem, ThreadItem } from "../../model.ts";
+import { AppRoute, DraftId, threadRoute } from "../../routes.ts";
+import * as ComposerApi from "../../services/ComposerApi.ts";
+import { ServerConfig } from "../../services/ServerConfig.ts";
+import * as SidebarApi from "../../services/SidebarApi.ts";
+import * as SourceControlApi from "../../services/SourceControlApi.ts";
+import { Button, Toast } from "../../ui/index.ts";
+import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
+import { linkPage } from "./linkPage.ts";
+
+// NewThreadView's draft session, which that lazy page owns; the link writes one for it to open,
+// as the sidebar's draftSessions.ts keeps its own copy of the key.
+const DraftSession = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.NullOr(ProjectId),
+  scratch: Schema.Boolean,
+  pickedModel: Schema.NullOr(ModelChoice),
+  extraModels: Schema.Array(ModelChoice),
+  interactionMode: Schema.Literals(["default", "plan"]),
+  runtimeMode: RuntimeModeValue,
+  envMode: Schema.Literals(["local", "worktree", "previous"]),
+  selectedBranch: Schema.NullOr(Schema.String),
+});
+const draftSessionStore = (draftId: DraftId) =>
+  storedJson(`t3code.effect.draftSession.${draftId}`, DraftSession);
+const draftComposerKey = (draftId: DraftId) => `draft:${draftId}`;
+
+export const NewThreadLinkProps = Schema.Struct({
+  /** The link's query string, as `parseNewThreadLink` reads it. */
+  search: Schema.String,
+  /** Every environment's shell has arrived; the link waits for it before deciding. */
+  ready: Schema.Boolean,
+  projects: Schema.Array(ProjectItem),
+  threads: Schema.Array(ThreadItem),
+  scratchEnvironmentId: Schema.NullOr(EnvironmentId),
+  /**
+   * The UI language. A prop, not `reads: { i18n }`: the first decision's Command can answer
+   * before this lazy page's reads are bound, and its update would then crash.
+   */
+  locale: Schema.String,
+});
+export type NewThreadLinkProps = typeof NewThreadLinkProps.Type;
+
+const Repository = Schema.Struct({ owner: Schema.String, name: Schema.String });
+const ModelNote = Schema.Literals(["missing-provider", "missing-model"]);
+type ModelNote = typeof ModelNote.Type;
+
+const Stage = Schema.Literals([
+  "opening",
+  "missing-repository",
+  "replace-draft",
+  "no-scratch",
+  "no-clone",
+  "clone-pending",
+]);
+
+const NewThreadLinkModel = Schema.Struct({
+  stage: Stage,
+  repository: Schema.NullOr(Repository),
+  /** The pull request's thread whose composer already holds another draft. */
+  thread: Schema.NullOr(ScopedThreadRef),
+});
+type NewThreadLinkModel = typeof NewThreadLinkModel.Type;
+
+export const NewThreadLinkMessage = UiSchema.TaggedEnum({
+  PressedClone: {},
+  PressedUseWithoutProject: {},
+  PressedReplaceDraft: {},
+  PressedKeepDraft: {},
+  OpenedDraft: { draftId: DraftId, modelNote: Schema.NullOr(ModelNote) },
+  FoundPullRequestThread: { thread: ScopedThreadRef },
+  MissedPullRequestThread: {},
+  FoundThreadDraft: { thread: ScopedThreadRef },
+  PlacedThreadPrompt: { thread: ScopedThreadRef },
+  StartedClone: { environmentId: EnvironmentId, projectId: ProjectId },
+  FailedClone: { message: Schema.String },
+  MissedCloneRoot: {},
+});
+type NewThreadLinkMessage = typeof NewThreadLinkMessage.Type;
+
+/**
+ * Writes a draft session with the linked prompt in its composer and the requested model picked,
+ * so `/draft/<id>` opens as apps/web's `openDraft` leaves its composer.
+ */
+class OpenLinkDraft extends Command.Service<OpenLinkDraft>()("t3/PromptLinkOpenDraft", {
+  args: {
+    environmentId: EnvironmentId,
+    projectId: Schema.NullOr(ProjectId),
+    prompt: Schema.String,
+    provider: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(Schema.String),
+  },
+  success: NewThreadLinkMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      const inEnvironment = yield* makeInEnvironment;
+      const providersOf = (environmentId: EnvironmentId) =>
+        inEnvironment(
+          environmentId,
+          Effect.flatMap(ServerConfig, (service) => Stream.runHead(service.config)),
+        ).pipe(
+          Effect.map((config) =>
+            Option.match(config, { onNone: () => [], onSome: (c) => c.providers }),
+          ),
+        );
+      return ({ environmentId, projectId, prompt, provider, model }) =>
+        Effect.gen(function* () {
+          const resolved =
+            provider === null
+              ? null
+              : resolvePromptLinkModelSelection(yield* providersOf(environmentId), {
+                  provider,
+                  model,
+                });
+          const modelNote: ModelNote | null =
+            provider === null
+              ? null
+              : resolved === null
+                ? "missing-provider"
+                : resolved.exact
+                  ? null
+                  : "missing-model";
+          const draftId = DraftId.make(SecureRandom.uuidV4Unsafe());
+          yield* draftSessionStore(draftId).set({
+            environmentId,
+            projectId,
+            scratch: projectId === null,
+            pickedModel:
+              resolved === null
+                ? null
+                : { provider: resolved.selection.instanceId, model: resolved.selection.model },
+            extraModels: [],
+            interactionMode: "default",
+            runtimeMode: "full-access",
+            envMode: "local",
+            selectedBranch: null,
+          });
+          yield* composer.saveDraft(draftComposerKey(draftId), { text: prompt, attachments: [] });
+          return NewThreadLinkMessage.OpenedDraft({ draftId, modelNote });
+        });
+    }),
+  );
+}
+
+/**
+ * Puts the prompt in a thread's composer, unless it holds another draft: then the page asks
+ * first, where apps/web's toast does.
+ */
+class PlaceThreadPrompt extends Command.Service<PlaceThreadPrompt>()("t3/PromptLinkPlaceThread", {
+  args: { thread: ScopedThreadRef, prompt: Schema.String, replace: Schema.Boolean },
+  success: NewThreadLinkMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      return ({ thread, prompt, replace }) =>
+        Effect.gen(function* () {
+          const key = threadKey(thread);
+          const existing = Option.match(yield* composer.loadDraft(key), {
+            onNone: () => "",
+            onSome: (draft) => draft.text,
+          });
+          if (!replace && existing.trim().length > 0 && existing !== prompt) {
+            return NewThreadLinkMessage.FoundThreadDraft({ thread });
+          }
+          yield* composer.saveDraft(key, { text: prompt, attachments: [] });
+          return NewThreadLinkMessage.PlacedThreadPrompt({ thread });
+        });
+    }),
+  );
+}
+
+/**
+ * A pull request's thread can be an older settled one no shell holds, so each environment with
+ * the repository is asked, in order. A failed answer counts as none.
+ */
+class FindPullRequestThread extends Command.Service<FindPullRequestThread>()(
+  "t3/PromptLinkFindPullRequestThread",
+  {
+    args: {
+      targets: Schema.Array(Schema.Struct({ environmentId: EnvironmentId, projectId: ProjectId })),
+      repository: Schema.String,
+      number: Schema.Number,
+    },
+    success: NewThreadLinkMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      return ({ targets, repository, number }) =>
+        Effect.gen(function* () {
+          for (const { environmentId, projectId } of targets) {
+            const answer = yield* api
+              .pullRequestLinkedThreads({ environmentId, projectId, repository, number })
+              .pipe(Effect.option);
+            const thread = Option.getOrUndefined(answer)?.threads.find(
+              (candidate) => candidate.archivedAt === null,
+            );
+            if (thread !== undefined) {
+              return NewThreadLinkMessage.FoundPullRequestThread({
+                thread: { environmentId, threadId: thread.id },
+              });
+            }
+          }
+          return NewThreadLinkMessage.MissedPullRequestThread();
+        });
+    }),
+  );
+}
+
+/** apps/web's link clone: GitHub's remote, into the machine's clone layout. */
+class CloneLinkedRepository extends Command.Service<CloneLinkedRepository>()(
+  "t3/PromptLinkCloneRepository",
+  {
+    args: { environmentId: EnvironmentId, repository: Repository },
+    success: NewThreadLinkMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const inEnvironment = yield* makeInEnvironment;
+      return ({ environmentId, repository }) =>
+        inEnvironment(
+          environmentId,
+          Effect.gen(function* () {
+            const config = Option.getOrNull(
+              yield* Effect.flatMap(ServerConfig, (service) => Stream.runHead(service.config)),
+            );
+            const root = config?.newProjectsRoot ?? null;
+            if (config === null || root === null) return NewThreadLinkMessage.MissedCloneRoot();
+            const remoteUrl = `https://github.com/${repository.owner}/${repository.name}.git`;
+            const ghq = config.settings.ghqCloneLayout;
+            const api = yield* SidebarApi.SidebarApi;
+            return yield* api
+              .cloneProject({
+                title: repository.name,
+                remoteUrl,
+                destinationPath: getCloneDestinationPath(
+                  ghq ? getAddProjectInitialQuery(config.settings.addProjectBaseDirectory) : root,
+                  getCloneDirectoryPath(remoteUrl, ghq),
+                ),
+              })
+              .pipe(
+                Effect.match({
+                  onSuccess: (projectId) =>
+                    NewThreadLinkMessage.StartedClone({ environmentId, projectId }),
+                  onFailure: (error) =>
+                    NewThreadLinkMessage.FailedClone({
+                      message: SidebarApi.sidebarErrorText(error),
+                    }),
+                }),
+              );
+          }),
+        );
+    }),
+  );
+}
+
+type Link = NewThreadLink;
+
+const parsed = (search: string): Link | null => {
+  const result = parseNewThreadLink(search);
+  return result.ok ? result.value : null;
+};
+
+const repositoryOf = (link: Link): PromptLinkRepository | null =>
+  link.kind === "new" ? link.repository : link.pullRequest;
+
+const repositoryName = (repository: PromptLinkRepository | null) =>
+  repository === null ? "" : `${repository.owner}/${repository.name}`;
+
+/** Projects most recently worked in first, so a link lands where the user last was. */
+const recentProjects = (props: NewThreadLinkProps) => {
+  const latest = new Map<string, string>();
+  for (const thread of props.threads) {
+    const key = `${thread.environmentId}:${thread.projectId}`;
+    const seen = latest.get(key);
+    if (seen === undefined || thread.updatedAt > seen) latest.set(key, thread.updatedAt);
+  }
+  const at = (project: ProjectItem) => latest.get(`${project.environmentId}:${project.id}`) ?? "";
+  return props.projects.toSorted((a, b) => at(b).localeCompare(at(a)));
+};
+
+const lastActiveEnvironment = (props: NewThreadLinkProps): EnvironmentId | null => {
+  let latest: ThreadItem | undefined;
+  for (const thread of props.threads) {
+    if (latest === undefined || thread.updatedAt > latest.updatedAt) latest = thread;
+  }
+  return latest?.environmentId ?? props.projects[0]?.environmentId ?? null;
+};
+
+const replaceRoute = (route: AppRoute) => Router.replace(AppRoute, route).pipe(Command.asNoop);
+
+type LinkCommand =
+  | ReturnType<typeof OpenLinkDraft.make>
+  | ReturnType<typeof PlaceThreadPrompt.make>
+  | ReturnType<typeof FindPullRequestThread.make>
+  | ReturnType<typeof replaceRoute>;
+
+interface Plan {
+  readonly model: NewThreadLinkModel;
+  readonly commands: ReadonlyArray<LinkCommand>;
+}
+
+const OPENING: NewThreadLinkModel = { stage: "opening", repository: null, thread: null };
+const opening = (...commands: ReadonlyArray<LinkCommand>): Plan => ({ model: OPENING, commands });
+const showing = (model: Partial<NewThreadLinkModel>): Plan => ({
+  model: { ...OPENING, ...model },
+  commands: [],
+});
+
+const openDraft = (
+  link: Link,
+  environmentId: EnvironmentId,
+  projectId: ProjectId | null,
+  extraPrompt?: string,
+) =>
+  OpenLinkDraft.make({
+    environmentId,
+    projectId,
+    prompt: [link.prompt?.text, extraPrompt].filter(Boolean).join("\n\n"),
+    provider: link.kind === "new" ? link.provider : null,
+    model: link.kind === "new" ? link.model : null,
+  });
+
+/** A draft without a project; the pull request's URL joins the prompt, since no checkout holds it. */
+const scratchPlan = (props: NewThreadLinkProps, link: Link): Plan =>
+  props.scratchEnvironmentId === null
+    ? showing({ stage: "no-scratch" })
+    : opening(
+        openDraft(
+          link,
+          props.scratchEnvironmentId,
+          null,
+          link.kind === "pull-request" ? promptLinkPullRequestUrl(link.pullRequest) : undefined,
+        ),
+      );
+
+const threadPlan = (link: Link, thread: ScopedThreadRef): Plan =>
+  link.prompt === null
+    ? opening(replaceRoute(threadRoute(thread)))
+    : opening(PlaceThreadPrompt.make({ thread, prompt: link.prompt.text, replace: false }));
+
+/** apps/web's launch decision once no thread of the pull request was found. */
+const projectPlan = (props: NewThreadLinkProps, link: Link): Plan => {
+  const repository = repositoryOf(link);
+  if (repository === null) return scratchPlan(props, link);
+  const project = findPromptLinkProjects(recentProjects(props), repository)[0];
+  if (project === undefined) return showing({ stage: "missing-repository", repository });
+  if (link.kind === "new") return opening(openDraft(link, project.environmentId, project.id));
+  // Checkout runs setup from the pull request's code, so the link opens its page to start one.
+  const { owner, name, number } = link.pullRequest;
+  return opening(
+    replaceRoute(
+      AppRoute.PullRequests({
+        search: {
+          involvement: "all",
+          state: "all",
+          repository: `${owner}/${name}`,
+          number,
+          selectedHost: "github.com",
+          selectedProjectId: project.id,
+          selectedEnvironmentId: project.environmentId,
+        },
+      }),
+    ),
+  );
+};
+
+/** The first decision: a pull request's thread this client holds, or one to ask about. */
+const firstPlan = (props: NewThreadLinkProps): Plan => {
+  const link = parsed(props.search);
+  if (link === null || !props.ready) return showing({});
+  if (link.kind !== "pull-request") return projectPlan(props, link);
+  const local = findPromptLinkPullRequestThread(props.threads, link.pullRequest);
+  if (local !== undefined) {
+    return threadPlan(link, { environmentId: local.environmentId, threadId: local.id });
+  }
+  const targets = findPromptLinkProjects(recentProjects(props), link.pullRequest).map(
+    (project) => ({ environmentId: project.environmentId, projectId: project.id }),
+  );
+  if (targets.length === 0) return projectPlan(props, link);
+  const { owner, name, number } = link.pullRequest;
+  return opening(FindPullRequestThread.make({ targets, repository: `${owner}/${name}`, number }));
+};
+
+const hiddenCharactersToast = (m: Messages, count: number) =>
+  Toast.add({
+    id: "prompt-link-hidden-characters",
+    variant: "warning",
+    title: m(msg("This prompt had hidden characters, it may be malicious")),
+    description: m(
+      msg`${plural(
+        { count },
+        {
+          one: part`T3 Code removed ${{ count }} hidden character. Read the prompt before you send it.`,
+          other: part`T3 Code removed ${{ count }} hidden characters. Read the prompt before you send it.`,
+        },
+      )}`,
+    ),
+    timeout: 0,
+  });
+
+const modelNoteText = (m: Messages, link: Link, note: ModelNote | null): ReadonlyArray<string> => {
+  if (note === null || link.kind !== "new" || link.provider === null) return [];
+  const provider = link.provider;
+  return [
+    note === "missing-provider"
+      ? m(
+          msg`The link asked for ${{ provider }}, which is not set up here, so your default model is used.`,
+        )
+      : m(
+          msg`The link asked for ${{ model: link.model }}, which ${{ provider }} does not offer here, so its default model is used.`,
+        ),
+  ];
+};
+
+/**
+ * apps/web's NewThreadLinkView: `/new?prompt=…` opens a draft in the repository's project with
+ * the prompt in its composer and the requested model, a scratch draft without a repository, or
+ * the pull request's thread. A missing repository offers a clone. App keys it on the search and
+ * on `ready`, so each link decides once, after the shells arrive.
+ */
+const NewThreadLinkViewBase = Html.component({
+  name: "NewThreadLinkView",
+  props: NewThreadLinkProps,
+  model: NewThreadLinkModel,
+  message: NewThreadLinkMessage,
+}).make({
+  init: ($) => {
+    const plan = firstPlan($.props);
+    return $.set(plan.model).run(...plan.commands);
+  },
+  update: ($, message) => {
+    const link = parsed($.props.search);
+    if (link === null) return $.model;
+    const m = messagesFor($.props.locale);
+    const follow = (plan: Plan) => $.set(plan.model).run(...plan.commands);
+    // apps/web's placeLinkedPrompt notices.
+    const announce = (notes: ReadonlyArray<string>) => {
+      const added = $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "prompt-link-added",
+          variant: "info",
+          title: m(msg("Prompt added from a link")),
+          description: [m(msg("Read it before you send.")), ...notes].join(" "),
+        }),
+      );
+      const hidden = link.prompt?.hiddenCharacters ?? 0;
+      return hidden === 0 ? added : added.send(Toast.Owner, hiddenCharactersToast(m, hidden));
+    };
+    return NewThreadLinkMessage.match(message, {
+      OpenedDraft: ({ draftId, modelNote }) =>
+        announce(modelNoteText(m, link, modelNote)).run(
+          replaceRoute(AppRoute.Draft({ params: { draftId } })),
+        ),
+      FoundPullRequestThread: ({ thread }) => follow(threadPlan(link, thread)),
+      MissedPullRequestThread: () => follow(projectPlan($.props, link)),
+      FoundThreadDraft: ({ thread }) => $.evolve({ stage: "replace-draft", thread }),
+      PressedReplaceDraft: () =>
+        link.prompt === null || $.model.thread === null
+          ? $.model
+          : $.evolve({ stage: "opening" }).run(
+              PlaceThreadPrompt.make({
+                thread: $.model.thread,
+                prompt: link.prompt.text,
+                replace: true,
+              }),
+            ),
+      PressedKeepDraft: () =>
+        $.model.thread === null ? $.model : $.run(replaceRoute(threadRoute($.model.thread))),
+      PlacedThreadPrompt: ({ thread }) => announce([]).run(replaceRoute(threadRoute(thread))),
+      PressedUseWithoutProject: () => follow(scratchPlan($.props, link)),
+      PressedClone: () => {
+        const repository = $.model.repository;
+        const environmentId = lastActiveEnvironment($.props);
+        if (repository === null) return $.model;
+        if (environmentId === null) return $.evolve({ stage: "no-clone" });
+        return $.evolve({ stage: "opening" }).run(
+          CloneLinkedRepository.make({ environmentId, repository }),
+        );
+      },
+      MissedCloneRoot: () => $.evolve({ stage: "no-clone" }),
+      FailedClone: ({ message: description }) =>
+        $.evolve({ stage: "missing-repository" }).send(
+          Toast.Owner,
+          Toast.add({
+            id: "prompt-link-clone",
+            variant: "error",
+            title: m(msg("Clone failed")),
+            description,
+          }),
+        ),
+      // The draft names the clone's project, which the shell lists once the clone lands.
+      StartedClone: ({ environmentId, projectId }) =>
+        link.kind === "pull-request"
+          ? $.evolve({ stage: "clone-pending" })
+          : $.evolve({ stage: "opening" }).run(openDraft(link, environmentId, projectId)),
+    });
+  },
+  view: (h, model) => {
+    const m = messagesFor(h.props.locale);
+    const result = parseNewThreadLink(h.props.search, m);
+    const couldNotOpen = m(msg("Could not open the link"));
+    if (!result.ok) return linkPage(h, { title: couldNotOpen, description: result.error });
+    const repository = repositoryName(model.repository);
+    switch (model.stage) {
+      case "opening":
+        return linkPage(h, { title: m(msg("Opening the link...")) });
+      case "no-scratch":
+        return linkPage(h, {
+          title: couldNotOpen,
+          description: m(
+            msg("None of your machines can start a thread without a project right now."),
+          ),
+        });
+      case "no-clone":
+        return linkPage(h, {
+          title: couldNotOpen,
+          description: m(
+            msg(
+              "This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.",
+            ),
+          ),
+        });
+      case "clone-pending":
+        return linkPage(h, {
+          title: m(msg`Cloning ${{ repository }}`),
+          description: m(msg("Open this link again when the clone finishes.")),
+        });
+      case "replace-draft":
+        return linkPage(h, {
+          title: m(msg("Linked prompt ready")),
+          description: m(
+            msg("This thread already has a draft. Replace it with the linked prompt?"),
+          ),
+          actions: [
+            Button(h, { size: "sm", onPress: NewThreadLinkMessage.PressedReplaceDraft() }).children(
+              m(msg("Replace draft")),
+            ),
+            Button(h, {
+              size: "sm",
+              variant: "outline",
+              onPress: NewThreadLinkMessage.PressedKeepDraft(),
+            }).children(m(msg("Open thread"))),
+          ],
+        });
+      case "missing-repository":
+        return linkPage(h, {
+          title: m(msg`You don't have ${{ repository }}`),
+          description: m(msg("Clone it to work on it here, or start without a project.")),
+          actions: [
+            Button(h, {
+              size: "sm",
+              disabled: h.isRunning(CloneLinkedRepository),
+              onPress: NewThreadLinkMessage.PressedClone(),
+            }).children(m(msg`Clone ${{ repository }}`)),
+            Button(h, {
+              size: "sm",
+              variant: "outline",
+              onPress: NewThreadLinkMessage.PressedUseWithoutProject(),
+            }).children(m(msg("Use without project"))),
+          ],
+        });
+    }
+  },
+});
+
+export const NewThreadLinkView = Component.provide(
+  NewThreadLinkViewBase,
+  Layer.mergeAll(
+    OpenLinkDraft.layer,
+    PlaceThreadPrompt.layer,
+    FindPullRequestThread.layer,
+    CloneLinkedRepository.layer,
+  ),
+);

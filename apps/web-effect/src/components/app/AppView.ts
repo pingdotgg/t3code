@@ -31,7 +31,8 @@ import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
 import { PairingScreen } from "../PairingScreen.ts";
 import { Sidebar } from "../Sidebar.ts";
 import { SidebarToggle, sidebarToggleTitle } from "../sidebar/sidebarVisuals.ts";
-import { AppRoute } from "../../routes.ts";
+import { AppRoute, SettingsSectionId } from "../../routes.ts";
+import * as Schema from "effect/Schema";
 import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { AppMessage } from "./appSchema.ts";
@@ -52,6 +53,7 @@ import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
+import { promptLinkSearch } from "../promptLinks/promptLinkSearch.ts";
 
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
@@ -99,6 +101,10 @@ const WorkflowsView = Component.lazy("WorkflowsView", () =>
 
 const NewThreadView = Component.lazy("NewThreadView", () =>
   import("../NewThreadView.ts").then((module) => module.NewThreadView),
+);
+
+const NewThreadLinkView = Component.lazy("NewThreadLinkView", () =>
+  import("../promptLinks/NewThreadLinkView.ts").then((module) => module.NewThreadLinkView),
 );
 
 // The palette and its settings search load on its first open; App keeps it mounted after that,
@@ -163,7 +169,10 @@ export function AppView(
 
   if (model.authState === "needs-pairing") {
     return PairingScreen(h, {
-      props: { reason: m(model.authReason || msg("Authentication required")) },
+      props: {
+        reason: m(model.authReason || msg("Authentication required")),
+        ...(model.pairingError === null ? {} : { initialError: m(model.pairingError) }),
+      },
       onEmit: (event) => (event._tag === "Paired" ? AppMessage.PairedPairingScreen() : undefined),
     });
   }
@@ -593,6 +602,8 @@ export function AppView(
             switch (event._tag) {
               case "RequestedClose":
                 return AppMessage.RequestedCloseCommandPalette();
+              case "RequestedFocusWorkspaceArea":
+                return AppMessage.PressedWorkspaceFocusKey({ backward: event.backward });
               case "SelectedThread":
                 return AppMessage.SelectedThread({ thread: event.thread });
               case "RequestedCreateThread":
@@ -812,9 +823,14 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
     Guest: none,
     ProjectLanding: none,
     Thread: none,
+    LegacyEnvironmentThread: none,
     EnvironmentThread: none,
     Settings: () => settings("general", null),
-    SettingsSection: (route) => settings(route.params.section, route.search.project ?? null),
+    // apps/web has no route for an unknown section, so it is the 404 page there.
+    SettingsSection: (route) =>
+      isSettingsSectionId(route.params.section)
+        ? settings(route.params.section, route.search.project ?? null)
+        : notFoundPage(h, m),
     PullRequests: (route) =>
       PullRequestsView(h, {
         key: AppRoute.printPath(route),
@@ -942,7 +958,27 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
             },
           });
     },
-    NewThread: (route) => (primaryId === null ? null : newThread(route, primaryId)),
+    NewThread: (route) => {
+      const { prompt, repo, pr, provider, model: linkModel } = route.search;
+      if (prompt === undefined && pr === undefined) {
+        return primaryId === null ? null : newThread(route, primaryId);
+      }
+      const search = promptLinkSearch({ prompt, repo, pr, provider, model: linkModel });
+      const ready = model.connectionStatus === "live";
+      return NewThreadLinkView(h, {
+        // Each link decides once, after the shells arrive.
+        key: `prompt-link:${search}:${ready}`,
+        fallback,
+        props: {
+          search,
+          ready,
+          projects: model.projects,
+          threads: model.threads,
+          scratchEnvironmentId: model.scratchEnvironmentId,
+          locale: model.locale,
+        },
+      });
+    },
     Draft: (route) => (primaryId === null ? null : newThread(route, primaryId)),
     LinkedThread: (route) => {
       if (primaryId === null) return null;
@@ -961,21 +997,27 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         },
       });
     },
-    NotFound: () =>
-      h.div
-        .class("flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center")
-        .children(
-          h.h1.class("text-lg font-medium text-foreground").children(m(msg("Page not found"))),
-          h.p
-            .class("max-w-sm text-sm text-muted-foreground")
-            .children(
-              m(
-                msg`This link doesn't point to a page in ${{ appName: APP_NAME }}. Go home to choose a project or start a thread.`,
-              ),
-            ),
-          Button(h, { onPress: AppMessage.RequestedGoHome() }).children(m(msg("Go home"))),
-        ),
+    NotFound: () => notFoundPage(h, m),
   });
+}
+
+const isSettingsSectionId = Schema.is(SettingsSectionId);
+
+/** apps/web's root notFoundComponent. */
+function notFoundPage(h: Html.H<AppMessage>, m: PageContext["m"]) {
+  return h.div
+    .class("flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center")
+    .children(
+      h.h1.class("text-lg font-medium text-foreground").children(m(msg("Page not found"))),
+      h.p
+        .class("max-w-sm text-sm text-muted-foreground")
+        .children(
+          m(
+            msg`This link doesn't point to a page in ${{ appName: APP_NAME }}. Go home to choose a project or start a thread.`,
+          ),
+        ),
+      Button(h, { onPress: AppMessage.RequestedGoHome() }).children(m(msg("Go home"))),
+    );
 }
 
 /** apps/web NoProjectsHero: the first thing an empty workspace shows. */

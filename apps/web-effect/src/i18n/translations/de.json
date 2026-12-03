@@ -5943,6 +5943,11 @@
   "d35e15e79ab8b8eb": "Unbenannter Thread",
   "8000324897b0612e": "Archivierter Thread",
   "0c4dbea074aef39c": "Verknüpfter Thread",
+  "07a2b40b2bd52db5": "Die Thread-Suche ist auf diesem Server nicht verfügbar.",
+  "e830dd7964291ac8": "Aktualisiere den Server, um sie zu aktivieren.",
+  "e42d269c5e4530d6": "Befehl kann nicht ausgeführt werden",
+  "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
+  "d9bbb9ad8b910a4f": "Deine nächste Nachricht startet den Agenten neu. Diese Unterhaltung bleibt erhalten.",
   "5d3ec9d6b326fe06": "Einordnung konnte nicht gestartet werden",
   "39c2d2c7b54388eb": [
     ["description"],
@@ -5972,11 +5977,15 @@
   "1ba8526e25ddf11d": "Gib einen Repository-Pfad ein und drücke Enter, um ihn nachzuschlagen.",
   "00db4a9a7aee6adb": "Wähle einen Zielpfad und drücke Enter zum Klonen.",
   "40b2379bd2083eed": "Drücke Enter, um das Projekt zu erstellen.",
+  "265b5694c307f960": "Thread-Nachrichten werden durchsucht…",
+  "e51036642a853dac": "Thread-Nachrichten konnten nicht durchsucht werden.",
+  "5ceae96c01e1a026": "Keine passenden Aktionen.",
   "8bcf7712e926b121": "Keine passenden Befehle, Projekte oder Threads.",
   "a2b67059b7710346": "Navigieren",
   "21737fd15a710fa9": "Datei öffnen",
   "10da7d087cc8511f": "Schließen",
   "fbe4817d2282af64": ["In ", ["app"], " öffnen"],
+  "97d101d919c70e1e": "Nachrichten werden durchsucht…",
   "ae7c801438d57a3c": ["„", ["name"], "“ konnte nicht als Bild gelesen werden."],
   "019717b4c58809c6": ["„", ["name"], "“ ist zu groß zum Anhängen, selbst nach der Komprimierung."],
   "f2bb60b9bb752488": [["name"], " konnte nicht gelesen werden."],
@@ -6281,16 +6290,15 @@
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
   "744985ab3a0d1e4e": "Abbrechen",
   "423bf0fb5c489b8d": "Bestätigen",
+  "234faf7d865dd9e7": "Thread-Nachrichten konnten nicht durchsucht werden",
   "783b07af89f80cc1": "Keine Threads gefunden",
   "12f9d264060c664a": "In Nachrichten",
-  "4fb8f22ba6bb3b31": "Suche fehlgeschlagen",
   "784b49560c5d717d": "Noch keine Projekte",
   "ca631f58b4dc43da": "Keine aktiven Threads in diesen Projekten",
   "90ed733a01d81862": ["Keine aktiven Threads in ", ["project"]],
   "88ebc386a522f422": "Noch keine Threads in diesen Projekten",
   "cbe7b2d6bc34a814": ["Noch keine Threads in ", ["project"]],
-  "b9a76837f247181c": "Keine aktiven Threads",
-  "a6297757945aef74": ["Neu in ", ["project"]],
+  "2451a27fb2dd15e8": "Noch keine Threads",
   "1c8202dc72ed807c": "Angeheftet",
   "3b9253caa570fffe": "Aktiv",
   "abfca5724188e907": "In Arbeit",
@@ -6464,6 +6472,7 @@
   "cca1b18e73991009": ["Subagent ", ["model"], ": ", ["status"]],
   "3f40d4f6cd9d3016": "Läuft eigenständig",
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
+  "4fb8f22ba6bb3b31": "Suche fehlgeschlagen",
   "00820760aab71c06": "Zurücksetzung angewendet. Deine Zeitfenster wurden geleert.",
   "4a026afae5f2ff86": "Gerade gibt es nichts zurückzusetzen.",
   "31f9b9adac633168": "Kein Reset-Guthaben mehr.",
@@ -6675,8 +6684,8 @@
   "a48963b25994c507": "Deine Sitzung dort kann keine Kopplungscodes erstellen. Füge stattdessen einen Code von dort ein.",
   "20bffb7848e2f607": "Dort konnte kein Kopplungscode erstellt werden. Füge stattdessen einen Code von dort ein.",
   "dce481196200c160": "Kopplung erforderlich",
-  "9fc46d7c46a85171": "Sitzung erfordert Kopplung",
   "70a1cf200c5e035f": "Nicht authentifiziert",
+  "9fc46d7c46a85171": "Sitzung erfordert Kopplung",
   "2977f7f54e6a20c3": "Löschen",
   "9c6f2abdf56fc77e": ["Optionen für ", ["label"], " anzeigen"],
   "17c9ab9aeaeaba26": [["label"], " entfernen"],
@@ -6713,6 +6722,10 @@
     ["appName"],
     ". Gehe zur Startseite, um ein Projekt zu wählen oder einen Thread zu starten."
   ],
+  "bbf9419b8e6f5802": "Start",
+  "816f1f01719edfb5": "Füge ein Projekt hinzu oder starte ohne.",
+  "1077226a93f293de": "Füge ein Projekt hinzu, um deinen ersten Thread zu starten.",
+  "63c57b7d07576ea9": "Start without a project",
   "3285a72e3c54dfb1": "Unbekanntes Gerät",
   "c9ae01efe6a2940b": ["Ein Gerät möchte sich mit ", ["environmentLabel"], " verbinden"],
   "ea9f59d3a7aa3392": [["device"], ". Genehmige nur, wenn der Code ", ["code"], " angezeigt wird."],
@@ -6743,6 +6756,9 @@
   "d71dae2d1974f886": ["Drücke ", ["shortcut"], " erneut zum Beenden"],
   "957f597e50409e51": "Thread abgeschlossen",
   "641b628eee739c41": "Genehmigung erforderlich",
+  "499d4cb718be8538": "Nutzungslimit erreicht",
+  "c49b9856256d0529": "Thread fehlgeschlagen",
+  "3cfff9baf0809826": "Gastanfrage",
   "fdfb7966ab932a7c": "Eingabe nötig",
   "a6a09f42e0a46d4c": "Die Umgebung hat eine Adresse zurückgegeben, die diese Seite nicht öffnet.",
   "c869b4b20ebcd982": "Die Anmeldung konnte nicht fortgesetzt werden.",
@@ -7020,7 +7036,6 @@
   "f10b3c4292c41962": "Jetzt wecken",
   "ed41217140d59b44": "Bis zur Zurücksetzung zurückstellen",
   "79a3055f03746fc2": "ChatGPT-Nutzungslimit erreicht",
-  "499d4cb718be8538": "Nutzungslimit erreicht",
   "17c5901350cb0438": "Du hast das Limit deines Workspaces für die Nutzung deines ChatGPT-Abos in anderen Apps erreicht.",
   "dce129cd3f56619c": [["provider"], " ist nicht authentifiziert"],
   "cb0e108b39b89905": [["provider"], " ", ["version"], " ist bekanntermaßen defekt"],
@@ -7872,6 +7887,13 @@
     "."
   ],
   "8db2170eb2ef5c18": "Datenschutzerklärung",
+  "ee6c5844f9bfa854": "Mit Gast teilen",
+  "f44720e2f763e775": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
+  "22b64f4a5b05269d": "Wird erstellt...",
+  "790f22fda326432d": "Der Link funktioniert einmal und läuft in 24 Stunden ab.",
+  "f6c27c57a1184b52": "Gastlink",
+  "19664df1b3a6ccd9": ["Läuft ab ", ["time"]],
+  "ec5e89ce54bc1048": "Link erstellen",
   "57f3d7b112a367d4": "Diese Umgebung unterstützt das Verknüpfen dieses Pull Requests nicht.",
   "a4c17fd463f82866": "Der Pull Request konnte nicht verknüpft werden.",
   "074b2e6983bd5858": "Füge eine Pull-Request-URL ein oder gib 123 / #123 ein.",
@@ -8087,6 +8109,51 @@
   "fd70fd2901ce4695": "An Chat anhängen",
   "a0a687c70df01066": "Auf der Seite suchen",
   "293377eb25ebdf48": "Vorschau-Anmerkung",
+  "c677c4eeee78cf78": "Dieser Prompt enthielt versteckte Zeichen und ist möglicherweise bösartig",
+  "69ece49dd9a80d0f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          "T3 Code hat ",
+          ["count"],
+          " verstecktes Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
+        ],
+        "other": [
+          "T3 Code hat ",
+          ["count"],
+          " versteckte Zeichen entfernt. Lies den Prompt, bevor du ihn sendest."
+        ]
+      }
+    ]
+  ],
+  "f3498c9e655a4498": [
+    "Der Link verlangte ",
+    ["provider"],
+    ", das hier nicht eingerichtet ist, daher wird dein Standardmodell verwendet."
+  ],
+  "b9cbbc45b37e385f": [
+    "Der Link verlangte ",
+    ["model"],
+    ", das ",
+    ["provider"],
+    " hier nicht anbietet, daher wird dessen Standardmodell verwendet."
+  ],
+  "19abc2b1ac4dbf6e": "Prompt aus einem Link hinzugefügt",
+  "eaf174bab9eb655f": "Lies ihn, bevor du sendest.",
+  "83ab911c96bdbe78": "Link wird geöffnet...",
+  "4b20f4873b1cf837": "Keiner deiner Rechner kann gerade einen Thread ohne Projekt starten.",
+  "fb8af8e37b486a3b": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere T3 Code darauf oder klone das Repository über die Befehlspalette.",
+  "59be9c259fa76f57": [["repository"], " wird geklont"],
+  "1fe57bd1a1dcff23": "Öffne diesen Link erneut, wenn das Klonen abgeschlossen ist.",
+  "41fe38af8bdc565f": "Verlinkter Prompt bereit",
+  "714402c8d99aa6d8": "Dieser Thread hat bereits einen Entwurf. Durch den verlinkten Prompt ersetzen?",
+  "dde8a7d665e59257": "Entwurf ersetzen",
+  "4f62bdd48ed8f5bd": ["Du hast ", ["repository"], " nicht"],
+  "30517cfce6e466aa": "Klone es, um hier daran zu arbeiten, oder starte ohne Projekt.",
+  "3c52020b8cfcb384": [["repository"], " klonen"],
+  "d13800df043a1271": "Use without project",
   "a462509367c15fbd": "Gib die Zeile ein, die du kommentieren möchtest.",
   "74488e04330ece37": "Diese Zeile gehört nicht zu diesem Diff. Wähle eine geänderte oder nahe Zeile.",
   "52f2987e886d324f": [["file"], ", alte Zeile ", ["line"]],
@@ -8926,7 +8993,6 @@
   "9b4a01693061f6db": "Wähle mindestens eine Berechtigung.",
   "d94faa282a751961": "Dieser Client kann Zugriff für andere Geräte erstellen oder widerrufen.",
   "83415d81aad5dbb9": "Wird erstellt…",
-  "ec5e89ce54bc1048": "Link erstellen",
   "a353886ba6693ab7": "Autorisierte Clients",
   "13358be809b1ba8a": "In einer anderen App verwenden (MCP)",
   "9601411b66e0e2a4": "Alle anderen Clients widerrufen?",
@@ -12022,6 +12088,16 @@
       }
     ]
   ],
+  "4642a70079b3f5cd": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Archiviert,",
+        "other": [["count"], " archiviert,"]
+      }
+    ]
+  ],
   "fc37d0dc21caa8aa": [
     [
       "count",
@@ -12055,18 +12131,23 @@
     ],
     " losgelöst"
   ],
+  "156da62b7ea68cf4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread"],
+        "other": [["count"], " Threads"]
+      }
+    ],
+    " archiviert"
+  ],
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
   "5c08b15651d839e7": [["shortcut"], " zum Rückgängigmachen"],
   "c9d86f68f5e2e61f": "Rückgängig",
   "bc5ec5a92e253965": "Benutzerdefiniert…",
   "f923e3ed6cf7fd31": "Thread zurückstellen",
   "5b43574dce682f85": "Fehler aufgetreten",
-  "ee6c5844f9bfa854": "Mit Gast teilen",
-  "f44720e2f763e775": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
-  "22b64f4a5b05269d": "Wird erstellt...",
-  "790f22fda326432d": "Der Link funktioniert einmal und läuft in 24 Stunden ab.",
-  "f6c27c57a1184b52": "Gastlink",
-  "19664df1b3a6ccd9": ["Läuft ab ", ["time"]],
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -12098,6 +12179,10 @@
   "2e39e8c8279662d7": "Thread jetzt aufwecken",
   "f3d6329e49155a25": "Erledigt aufheben",
   "615d2fdc0a93bb24": "Aufgeweckt",
+  "7737f15cc36390b8": ", braucht dich",
+  "47b0ec14afc8d78e": ", fehlgeschlagen",
+  "d65c42826207b5ea": ", fertig",
+  "ed6d7d499e49f776": ", arbeitet",
   "55d9530a0a1374e0": ["Einstellungen · ", ["section"]],
   "ca2d1b0ec390a5b5": "Remote",
   "bb2269cbde610528": "Aktuell",
@@ -12106,6 +12191,8 @@
   "7091b38857ecfc7b": "Für den dunklen Modus",
   "39314babd17a059d": "PR-Link kopieren",
   "646a8bc95b317f8c": "Thread kopieren",
+  "1e4799a24780496c": "Prompt-Link kopieren",
+  "e7c030ee935e6eff": "Prompt-Link mit Repo und Modell kopieren",
   "a9d175e987c826db": "Pull Request mit Thread verknüpfen",
   "521642b9445bb6f1": "Verknüpfte Elemente anzeigen",
   "2d3d7b18b952105e": "Agentensitzung neu starten",
@@ -12134,10 +12221,13 @@
   "ea32f6cc2405afb2": "Einen Ordner auf der Festplatte durchsuchen",
   "50202720d8a9c7b6": "Von einer Remote-URL klonen",
   "65c0e1f3e7dcdb5e": [["source"], " klonen ", ["hint"]],
+  "a20baba0c6f9c47f": "Umgebung verbinden",
+  "5480cdeb9795f7a1": "Keine verbundene Umgebung kann ein Projekt hinzufügen",
   "85d5e261e96d9d94": "Aktueller Thread",
   "3ec25100b0f3be83": "Letzte Threads",
   "c3d067503b300cdb": "Vorschläge",
   "e7bd97e7e42f893c": "Arbeitsordner auswählen",
+  "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "9440a93941cd8f94": "Wird eingerichtet",
   "9d97a7f9e1151ede": "Ziel",
   "a64bf8a49e0b84ca": "Arbeitet",
@@ -12175,7 +12265,6 @@
   "d5c00487eb087c4c": ["Titel neu erzeugen (", ["count"], ")"],
   "0dd9c50df357f591": ["Als ungelesen markieren (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Löschen (", ["count"], ")"],
-  "d0d71d3cd006e0d1": "Projekt archivieren",
   "67f48ea219837606": [
     [
       "term",
@@ -12550,7 +12639,6 @@
   "9e7196b3f857fbf3": "Zurückspulen und Dateien wiederherstellen",
   "6e597eeb80483dda": "Ab hier bearbeiten",
   "de5331276861cb54": "Nachricht kopieren",
-  "1e4799a24780496c": "Prompt-Link kopieren",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
   "c7833cf9956f8ca1": "Läuft…",
@@ -14037,7 +14125,6 @@
   ],
   "61f6d6b3d5470ca7": "Aus",
   "7df42b68a7c35187": ["Verbindung wird wiederhergestellt: ", ["error"]],
-  "290697130e4e1406": "Verbindung wird wiederhergestellt",
   "03c0131f9b8891fe": ["Verbindung fehlgeschlagen: ", ["error"]],
   "74b46fd56ceaa769": ["neuer Versuch in ", ["seconds"], " s"],
   "60c0e3f0470094ed": "neuer Versuch",

@@ -1,6 +1,8 @@
 import { Command, Component, Router, UiAtom } from "effect/ui";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import {
   EnvironmentId,
@@ -43,7 +45,13 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
           Effect.map((result) =>
             result._tag === "Authenticated"
               ? AppMessage.CheckedAuth({ authenticated: true, reason: "" })
-              : AppMessage.CheckedAuth({ authenticated: false, reason: result.reason }),
+              : AppMessage.CheckedAuth({
+                  authenticated: false,
+                  reason: result.reason,
+                  ...(result.pairingError === undefined
+                    ? {}
+                    : { pairingError: result.pairingError }),
+                }),
           ),
         );
     }),
@@ -277,6 +285,33 @@ export class UpdateTheme extends Command.Service<UpdateTheme>()("t3/UpdateTheme"
             ...(preference ? { preference } : {}),
           })
           .pipe(Effect.as(Component.noop));
+    }),
+  );
+}
+
+/** apps/web's `appearance.cycle`: System, then Light, then Dark, from the stored mode. */
+const APPEARANCE_CYCLE = ["system", "light", "dark"] as const;
+
+export class CycleAppearance extends Command.Service<CycleAppearance>()("t3/CycleAppearance", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsCoreApi.SettingsCoreApi;
+      return () =>
+        api.themeState.pipe(
+          Stream.runHead,
+          Effect.flatMap((state) => {
+            const current = Option.match(state, {
+              onNone: () => -1,
+              onSome: (theme) => APPEARANCE_CYCLE.indexOf(theme.appearanceMode),
+            });
+            const next = APPEARANCE_CYCLE[(current + 1) % APPEARANCE_CYCLE.length] ?? "system";
+            return api.updateThemeState({ appearanceMode: next });
+          }),
+          Effect.as(Component.noop),
+        );
     }),
   );
 }

@@ -25,7 +25,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { mFallback, msg } from "gt-i18n";
 import { nextCommandId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import {
@@ -50,7 +50,12 @@ import { isElectron } from "../lib/desktop.ts";
 export type AuthCheckResult =
   /** `pairedFromUrl`: a `?token=` in the URL paired this browser; the caller drops it via the Router. */
   | { readonly _tag: "Authenticated"; readonly pairedFromUrl: boolean }
-  | { readonly _tag: "NeedsPairing"; readonly reason: string };
+  | {
+      readonly _tag: "NeedsPairing";
+      readonly reason: string;
+      /** Why the URL's pairing token failed, for the pairing form, as apps/web's `/pair`. */
+      readonly pairingError?: string;
+    };
 
 export interface ServerConfigSnapshot {
   readonly models: ReadonlyArray<ProviderModelOption>;
@@ -298,13 +303,21 @@ const make = Effect.gen(function* () {
     if (isElectron) return { _tag: "Authenticated", pairedFromUrl: false } as const;
     const maybeToken = yield* readUrlPairingToken;
     if (Option.isSome(maybeToken)) {
-      const paired = yield* postBrowserSession(maybeToken.value).pipe(
-        Effect.as(true),
-        Effect.orElseSucceed(() => false),
+      const failure = yield* postBrowserSession(maybeToken.value).pipe(
+        Effect.as(null),
+        Effect.catchTags({
+          T3ServerRequestError: (error) =>
+            Effect.succeed(
+              HttpClientError.isHttpClientError(error.cause) && error.cause.response?.status === 401
+                ? msg("Invalid pairing token. Check the token and try again.")
+                : msg("Authentication failed."),
+            ),
+        }),
       );
-      if (paired) {
+      if (failure === null) {
         return { _tag: "Authenticated", pairedFromUrl: true } as const;
       }
+      return { _tag: "NeedsPairing", reason: msg("Not authenticated"), pairingError: failure };
     }
     const session = yield* http.execute(HttpClientRequest.get("/api/auth/session")).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(SessionResponseSchema)),

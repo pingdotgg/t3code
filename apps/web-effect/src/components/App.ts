@@ -56,6 +56,7 @@ import {
   RunThreadAction,
   SidebarOpenPreference,
   TerminalStore,
+  CycleAppearance,
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
@@ -320,6 +321,7 @@ export const AppNoDeps = Html.component({
         locale: currentLocale(),
         authState: "checking",
         authReason: "",
+        pairingError: null,
         environments: [],
         usageEnvironmentIds: null,
         settingsEnvironmentId: null,
@@ -405,13 +407,17 @@ export const AppNoDeps = Html.component({
         return step;
       },
       ChangedLocale: ($, { locale }) => $.evolve({ locale }),
-      CheckedAuth: ($, { authenticated, reason }) => {
+      CheckedAuth: ($, { authenticated, reason, pairingError }) => {
         const step = $.evolve({
           authState: authenticated ? "authenticated" : "needs-pairing",
           authReason: reason,
+          pairingError: pairingError ?? null,
         });
         // apps/web sends an unpaired visit to /pair; a guest or agent page keeps its own URL.
         const tag = $.model.route._tag;
+        // apps/web's /pair sends a paired browser home.
+        if (authenticated && tag === "Pair")
+          return step.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
         return authenticated ||
           tag === "Pair" ||
           tag === "Guest" ||
@@ -799,6 +805,13 @@ export const AppNoDeps = Html.component({
         });
       },
       PressedShortcut: ($, { command }) => {
+        // apps/web's chat route commands: not on Settings or Usage, nor under the palette.
+        if (
+          (command === "chat.new" || command === "chat.newLocal") &&
+          ($.model.commandPaletteOpen ||
+            ["Settings", "SettingsSection", "Usage"].includes($.model.route._tag))
+        )
+          return $;
         switch (command) {
           case "sidebar.toggle": {
             // The phone overlay's open state is not the saved desktop preference.
@@ -888,12 +901,16 @@ export const AppNoDeps = Html.component({
             return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
           case "usage.open":
             return $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop));
+          // apps/web opens the palette on Change theme.
           case "theme.select":
-            return $.evolve({ commandPaletteOpen: true, paletteOpened: true });
+            return $.evolve({
+              commandPaletteOpen: true,
+              paletteOpened: true,
+              commandPaletteMode: "change-theme",
+              commandPaletteQuery: null,
+            });
           case "appearance.cycle":
-            return $.run(
-              UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" }),
-            );
+            return $.run(CycleAppearance.make({}));
           case "themeEditor.toggle":
             return $.evolve({
               ...ask($.model, PageAsk.JumpToSetting({ targetId: "theme-editor" })),
@@ -1003,8 +1020,11 @@ export const AppNoDeps = Html.component({
         $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
       PressedStartWithoutProject: ($) =>
         $.run(startWithoutProject(stateOf($.model, $.queries).scratchEnvironmentId)),
+      // apps/web's "Go home" replaces, so Back does not return to the page that failed.
       RequestedGoHome: ($) =>
-        $.run(Router.push(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop)),
+        $.run(
+          Router.replace(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop),
+        ),
       SucceededCreateThread: ($, { thread }) =>
         $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       FailedCommand: ($, { message }) => $.evolve({ error: message }),
@@ -1238,7 +1258,7 @@ export const AppNoDeps = Html.component({
     Component.provide(CreateThread.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide(ForkThread.layer),
-    Component.provide(UpdateTheme.layer),
+    Component.provide(Layer.mergeAll(UpdateTheme.layer, CycleAppearance.layer)),
     Component.provide(LaunchCheckoutThread.layer),
     Component.provide(BackInSession.layer),
     // App-wide, so leaving the page doesn't cancel a slow list read; nothing fetches until a
