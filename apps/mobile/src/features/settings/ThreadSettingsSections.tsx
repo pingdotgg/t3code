@@ -136,6 +136,15 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <MachineBetaSection
+          title={gt("Bot deliverables")}
+          icon="doc.text"
+          capability={null}
+          setting="botDeliverablesEnabled"
+          description={gt(
+            "Index what bots produce as versioned deliverables with provenance. They stay visible to the project; a signed link is a separate, revocable step.",
+          )}
+        />
+        <MachineBetaSection
           title={gt("GitHub event connector")}
           icon="link"
           capability={null}
@@ -388,7 +397,8 @@ type MachineBetaSetting =
   | "linkedEnvironmentsEnabled"
   | "fastWorktreeCheckout"
   | "botMemoryProvenanceEnabled"
-  | "botEventConnectorEnabled";
+  | "botEventConnectorEnabled"
+  | "botDeliverablesEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 /**
@@ -504,11 +514,13 @@ function MachineBetaSection({
                     patch:
                       setting === "linkedEnvironmentsEnabled"
                         ? { linkedEnvironmentsEnabled: value }
-                        : setting === "botEventConnectorEnabled"
-                          ? { botEventConnectorEnabled: value }
-                          : setting === "botMemoryProvenanceEnabled"
-                            ? { botMemoryProvenanceEnabled: value }
-                            : { fastWorktreeCheckout: value },
+                        : setting === "botDeliverablesEnabled"
+                          ? { botDeliverablesEnabled: value }
+                          : setting === "botEventConnectorEnabled"
+                            ? { botEventConnectorEnabled: value }
+                            : setting === "botMemoryProvenanceEnabled"
+                              ? { botMemoryProvenanceEnabled: value }
+                              : { fastWorktreeCheckout: value },
                   },
                 })
               }

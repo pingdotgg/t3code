@@ -139,6 +139,7 @@ import * as MemoryProvenanceService from "./bots/MemoryProvenanceService.ts";
 import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as DeliverableService from "./bots/DeliverableService.ts";
 import * as EventConnectorService from "./bots/EventConnectorService.ts";
 import * as DowntimeRecoveryService from "./bots/DowntimeRecoveryService.ts";
 import * as TeamService from "./bots/TeamService.ts";
@@ -910,6 +911,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
     ),
   ),
   Layer.mock(BotImportService.BotImportService)({}),
+  Layer.mock(DeliverableService.DeliverableService)({}),
   Layer.mock(EventConnectorService.EventConnectorService)({}),
   Layer.mock(TeamService.TeamService)({}),
   Layer.mock(PipelineService.PipelineService)({}),

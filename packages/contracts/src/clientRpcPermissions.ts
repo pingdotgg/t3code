@@ -87,6 +87,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // Indexing, publishing and revoking deliverables all change what a project exposes.
+  [WS_METHODS.botDeliverablesIndex]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botDeliverablesPublish]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botDeliverablesRevokePublish]: AuthOrchestrationOperateScope,
   // Upserting a connector creates a webhook task that runs a bot, as saving a bot does.
   [WS_METHODS.botEventConnectorsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botEventConnectorsDelete]: AuthOrchestrationOperateScope,

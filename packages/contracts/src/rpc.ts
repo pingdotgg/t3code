@@ -499,6 +499,17 @@ import {
   TeamUpsertInput,
 } from "./bot.ts";
 import {
+  BotDeliverableError,
+  BotDeliverableIndexInput,
+  BotDeliverableIndexResult,
+  BotDeliverableListInput,
+  BotDeliverableListResult,
+  BotDeliverablePublishInput,
+  BotDeliverablePublishResult,
+  BotDeliverableRevokePublishInput,
+  BotDeliverableRevokePublishResult,
+} from "./botDeliverable.ts";
+import {
   BotEventConnectorDeleteInput,
   BotEventConnectorDeleteResult,
   BotEventConnectorError,
@@ -757,6 +768,11 @@ export const WS_METHODS = {
   botsImportScan: "bots.importScan",
   botsImportApply: "bots.importApply",
   botsExport: "bots.export",
+  botDeliverablesList: "botDeliverables.list",
+  botDeliverablesSubscribe: "botDeliverables.subscribe",
+  botDeliverablesIndex: "botDeliverables.index",
+  botDeliverablesPublish: "botDeliverables.publish",
+  botDeliverablesRevokePublish: "botDeliverables.revokePublish",
   botEventConnectorsList: "botEventConnectors.list",
   botEventConnectorsSubscribe: "botEventConnectors.subscribe",
   botEventConnectorsUpsert: "botEventConnectors.upsert",
@@ -2697,6 +2713,37 @@ const WsBotsExportRpc = Rpc.make(WS_METHODS.botsExport, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotDeliverablesListRpc = Rpc.make(WS_METHODS.botDeliverablesList, {
+  payload: BotDeliverableListInput,
+  success: BotDeliverableListResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesSubscribeRpc = Rpc.make(WS_METHODS.botDeliverablesSubscribe, {
+  payload: BotDeliverableListInput,
+  success: BotDeliverableListResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotDeliverablesIndexRpc = Rpc.make(WS_METHODS.botDeliverablesIndex, {
+  payload: BotDeliverableIndexInput,
+  success: BotDeliverableIndexResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesPublishRpc = Rpc.make(WS_METHODS.botDeliverablesPublish, {
+  payload: BotDeliverablePublishInput,
+  success: BotDeliverablePublishResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
+const WsBotDeliverablesRevokePublishRpc = Rpc.make(WS_METHODS.botDeliverablesRevokePublish, {
+  payload: BotDeliverableRevokePublishInput,
+  success: BotDeliverableRevokePublishResult,
+  error: Schema.Union([BotDeliverableError, EnvironmentAuthorizationError]),
+});
+
 const WsBotEventConnectorsListRpc = Rpc.make(WS_METHODS.botEventConnectorsList, {
   payload: BotEventConnectorListInput,
   success: BotEventConnectorListResult,
@@ -2921,6 +2968,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotDeliverablesListRpc,
+  WsBotDeliverablesSubscribeRpc,
+  WsBotDeliverablesIndexRpc,
+  WsBotDeliverablesPublishRpc,
+  WsBotDeliverablesRevokePublishRpc,
   WsBotEventConnectorsListRpc,
   WsBotEventConnectorsSubscribeRpc,
   WsBotEventConnectorsUpsertRpc,

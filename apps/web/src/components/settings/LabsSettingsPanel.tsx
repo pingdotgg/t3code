@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotDeliverablesRow />
         <BotEventConnectorRow />
         <BotMemoryProvenanceRow />
         <BotUnattendedProfileRow />
@@ -394,6 +395,33 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function BotDeliverablesRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-deliverables")}
+      settingKeys={["botDeliverablesEnabled"]}
+      description={gt(
+        "Index what bots produce as versioned deliverables with provenance. They stay visible to the project; a signed link is a separate, revocable step.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botDeliverablesEnabled"]}
+          checked={settings.botDeliverablesEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botDeliverablesEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot deliverables")}
         />
       }
     />
