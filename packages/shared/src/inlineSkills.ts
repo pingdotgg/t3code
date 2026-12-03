@@ -8,8 +8,39 @@ export function formatProviderSkillDisplayName(
   return skill.displayName?.trim() || skill.name;
 }
 
-const SKILL_TOKEN_REGEX =
-  /(^|\s)\p{Sc}(?![0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:\s|$))(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)(?=\s|$)/gu;
+const SKILL_MONEY_GUARD_PATTERN = String.raw`[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?`;
+const SKILL_NAME_PATTERN = String.raw`(?=[a-zA-Z0-9:_-]*[a-zA-Z])([a-zA-Z0-9][a-zA-Z0-9:_-]*)`;
+
+const SKILL_TOKEN_REGEX = new RegExp(
+  String.raw`(^|\s)\p{Sc}(?!${SKILL_MONEY_GUARD_PATTERN}(?:\s|$))${SKILL_NAME_PATTERN}(?=\s|$)`,
+  "gu",
+);
+
+const SKILL_NAME_EXACT_REGEX = new RegExp(
+  String.raw`^(?!${SKILL_MONEY_GUARD_PATTERN}$)${SKILL_NAME_PATTERN}$`,
+  "u",
+);
+
+const EXACT_SKILL_TOKEN_REGEX = new RegExp(
+  String.raw`^\p{Sc}(?!${SKILL_MONEY_GUARD_PATTERN}$)${SKILL_NAME_PATTERN}$`,
+  "u",
+);
+
+export function isInlineSkillName(name: string): boolean {
+  return SKILL_NAME_EXACT_REGEX.test(name);
+}
+
+export function matchInlineCodeSkill<Skill extends Pick<InlineSkill, "name">>(
+  codeText: string,
+  skills: readonly Skill[],
+): Skill | undefined {
+  if (skills.length === 0) return undefined;
+  const trimmed = codeText.trim();
+  const match = EXACT_SKILL_TOKEN_REGEX.exec(trimmed);
+  if (!match) return undefined;
+  const name = match[1]!;
+  return skills.find((candidate) => candidate.name === name);
+}
 
 export function* matchInlineSkills<Skill extends InlineSkill>(
   text: string,

@@ -102,7 +102,12 @@ import {
   decodeMarkdownLinkEscapes,
   renderCodexInlineDirectivesAsMarkdown,
 } from "../markdown/markdownText";
-import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
+import {
+  renderSkillInlineMarkdownChildren,
+  SkillChipPopover,
+  skillInstructionsOpener,
+  skillPopoverDescription,
+} from "./chat/SkillInlineText";
 import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
@@ -214,7 +219,11 @@ import {
   withProperties,
 } from "./chat/markdownIslands";
 import type { Element as HastElement } from "hast";
-import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
+import {
+  formatProviderSkillDisplayName,
+  matchInlineCodeSkill,
+  matchInlineSkills,
+} from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
@@ -607,6 +616,7 @@ function useChatMarkdownState(
     headingLevelOffset = 0,
     sourceControlMedia = false,
     sourceControlMediaRepository,
+    extensions,
   }: ChatMarkdownProps,
   streamingBlocks: ReadonlyArray<string> | null,
 ) {
@@ -1134,6 +1144,7 @@ function useChatMarkdownState(
     workspaceMutationId,
     inlineCodeFileLinkMetaByText,
     inline,
+    isUserMessage: extensions?.userMessage === true,
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
@@ -1652,9 +1663,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
   code: function MarkdownCode({ node, children, className, ...props }) {
-    const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
-      ChatMarkdownRendererContext,
-    );
+    const {
+      cwd,
+      imageBaseDir,
+      inlineCodeFileLinkMetaByText,
+      fileLinkChip,
+      isUserMessage,
+      skills,
+      threadRef,
+    } = use(ChatMarkdownRendererContext);
     if (node?.properties?.dataInlineCode != null) {
       const codeText = nodeToPlainText(children);
       const fileLinkMeta =
@@ -1665,6 +1682,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
           fileLinkMeta,
           `\`${codeText}\``,
           inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+        );
+      }
+      const skill = isUserMessage ? undefined : matchInlineCodeSkill(codeText, skills);
+      if (skill) {
+        return (
+          <SkillChipPopover
+            label={formatProviderSkillDisplayName(skill)}
+            description={skillPopoverDescription(skill)}
+            copyMarkdown={`\`${codeText}\``}
+            onViewInstructions={skillInstructionsOpener(threadRef, skill)}
+          />
         );
       }
       return (
@@ -2101,6 +2129,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     headingLevelOffset,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
+    isUserMessage,
     onTaskListChange,
     skills,
   } = state;
@@ -2126,7 +2155,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           const codeText = hastPlainTextDeep(node);
           return (
             (inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
-              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd)) != null
+              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd)) != null ||
+            (!isUserMessage && matchInlineCodeSkill(codeText, skills) != null)
           );
         }
         case "p":
@@ -2224,7 +2254,7 @@ function ChatMarkdown({
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text, inline, extensions, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;
