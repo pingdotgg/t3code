@@ -171,4 +171,91 @@ describe("withLocalTracing", () => {
       expect(localSpans).toEqual(["sql.execute", "ServerSecretStore.get"]);
     }),
   );
+
+  it.effect(
+    "returns a shared frozen no-op span when disabled without suppressing nested local spans",
+    () => {
+      const fetchFn = vi.fn<typeof fetch>(async () => new Response(null, { status: 202 }));
+      const localSpans: Array<{ readonly name: string; readonly sampled: boolean }> = [];
+      const localTracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          const originalEnd = span.end;
+          span.end = (endTime, exit) => {
+            originalEnd.call(span, endTime, exit);
+            localSpans.push({ name: span.name, sampled: span.sampled });
+          };
+          return span;
+        },
+      });
+
+      const observedSpans: Array<Tracer.Span> = [];
+      let enabled = false;
+
+      return Effect.gen(function* () {
+        yield* Effect.gen(function* () {
+          const span = yield* Effect.currentSpan;
+          observedSpans.push(span);
+          yield* Effect.annotateCurrentSpan("test.key", "value");
+          yield* Effect.void.pipe(Effect.withSpan("local.inside.disabled"), withLocalTracing);
+        }).pipe(Effect.withSpan("relay.disabled.first"), withRelayClientTracing);
+
+        yield* Effect.gen(function* () {
+          const span = yield* Effect.currentSpan;
+          observedSpans.push(span);
+        }).pipe(Effect.withSpan("relay.disabled.second"), withRelayClientTracing);
+
+        enabled = true;
+        yield* Effect.void.pipe(Effect.withSpan("relay.enabled.after"), withRelayClientTracing);
+      }).pipe(
+        Effect.withTracer(localTracer),
+        Layer.effectDiscard,
+        Layer.provide(
+          layer(
+            {
+              tracesUrl: "https://traces.example.com",
+              tracesDataset: "relay",
+              tracesToken: "token",
+            },
+            {
+              serviceName: "t3code-test",
+              runtime: "node",
+              serviceInstanceId: "id",
+              client: "test",
+            },
+            { isEnabled: () => enabled },
+          ),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetchFn)),
+        Layer.build,
+        Effect.scoped,
+        Effect.andThen(
+          Effect.sync(() => {
+            expect(observedSpans).toHaveLength(2);
+            const [first, second] = observedSpans;
+            expect(first).toBe(second);
+            expect(Object.isFrozen(first)).toBe(true);
+            expect(first?._tag).toBe("Span");
+            expect(first?.status._tag).toBe("Ended");
+            expect(first?.sampled).toBe(false);
+            expect(first?.traceId).toMatch(/^[0-9a-f]{32}$/);
+            expect(first?.spanId).toMatch(/^[0-9a-f]{16}$/);
+            expect(() => {
+              first?.attribute("a", 1);
+              first?.event("e", 0n);
+              first?.addLinks([]);
+              first?.end(0n, Exit.succeed(undefined));
+            }).not.toThrow();
+
+            expect(localSpans).toEqual([{ name: "local.inside.disabled", sampled: true }]);
+            expect(fetchFn).toHaveBeenCalledTimes(1);
+            const sent = new TextDecoder().decode(fetchFn.mock.calls[0]?.[1]?.body as Uint8Array);
+            expect(sent).toContain("relay.enabled.after");
+            expect(sent).not.toContain("relay.disabled.");
+          }),
+        ),
+      );
+    },
+  );
 });

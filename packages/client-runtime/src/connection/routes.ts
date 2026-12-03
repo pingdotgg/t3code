@@ -4,7 +4,7 @@ import {
   isSharedAddressSpaceHost,
   isTailnetHost,
 } from "@t3tools/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
 
 import {
@@ -135,8 +135,23 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
  * a network change, so an answer from it is not kept.
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
-  if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
-  return connectionRouteKind(route) === "loopback";
+  const httpBaseUrl = routeHttpBaseUrl(route);
+  return httpBaseUrl !== null && addressKeepsItsHost(httpBaseUrl);
+}
+
+/**
+ * True only for TLS (`https:`) or loopback (`localhost` / `127.x` / `::1`) addresses.
+ * Plain non-loopback `http:` always returns false so credentials never reach a stranger.
+ */
+export function addressKeepsItsHost(httpBaseUrl: string): boolean {
+  try {
+    const url = new URL(httpBaseUrl);
+    return (
+      url.protocol === "https:" || (url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** A loopback or LAN host answers within a few seconds or is not there. */
@@ -420,6 +435,24 @@ export function sendsTokenInClear(
 export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
   const routes = connectionRoutes(entry);
   return routes.filter((route) => !sendsTokenInClear(routes, route));
+}
+
+/**
+ * The route that connected last time when it may dial beside route checks: index 0 is tried first
+ * anyway, while later routes must prove their host (relay, TLS, or loopback).
+ */
+export function earlyDialRoute(
+  entry: ConnectionCatalogEntry,
+  lastRouteId: string | undefined,
+): ConnectionRoute | undefined {
+  const routes = usableRoutes(entry);
+  const index = routes.findIndex((route) => connectionRouteId(route.target) === lastRouteId);
+  const route = routes[index];
+  if (index < 0 || route === undefined) return undefined;
+  if (index === 0) return route;
+  return route.target._tag === "RelayConnectionTarget" || routeKeepsItsHost(route)
+    ? route
+    : undefined;
 }
 
 export interface ReportedEndpoint {

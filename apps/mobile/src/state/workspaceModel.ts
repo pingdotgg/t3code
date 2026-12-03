@@ -113,9 +113,11 @@ export function projectWorkspaceState(input: {
   };
 }
 
-// The atom starts at EMPTY_SHELL_STATE itself; any state after the cache read is a new object.
+// The atom starts at EMPTY_SHELL_STATE itself; boot-cursor fast start keeps cacheHydrating true until the cached shell finishes reading.
 export function isEnvironmentShellPending(state: EnvironmentShellState): boolean {
-  return state === EMPTY_SHELL_STATE || state.status === "synchronizing";
+  return (
+    state === EMPTY_SHELL_STATE || state.cacheHydrating === true || state.status === "synchronizing"
+  );
 }
 
 // Reconnecting environments keep their last failure, so an error alone does not end the wait.

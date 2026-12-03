@@ -10,10 +10,12 @@ import {
 import { pullRequestRoutingConnectionKey } from "./pullRequestRoutingPermissions.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./model.ts";
 import {
+  addressKeepsItsHost,
   connectionRouteId,
   connectionRouteKind,
   connectionRouteLabel,
   credentialConnectionId,
+  earlyDialRoute,
   insertRoute,
   entryWithRoutes,
   isNearbyAddress,
@@ -102,6 +104,10 @@ describe("connection routes", () => {
     expect(routeKeepsItsHost(LAN)).toBe(false);
     expect(routeKeepsItsHost(direct("http", "http://desk.example.com/"))).toBe(false);
     expect(routeKeepsItsHost(RELAY)).toBe(false);
+    expect(addressKeepsItsHost("http://127.0.0.1:3773/")).toBe(true);
+    expect(addressKeepsItsHost("https://desk.example.com/")).toBe(true);
+    expect(addressKeepsItsHost("ftp://127.0.0.1/")).toBe(false);
+    expect(addressKeepsItsHost("file://localhost/tmp")).toBe(false);
   });
 
   it("treats only loopback and LAN addresses as nearby", () => {
@@ -471,5 +477,18 @@ describe("learned routes", () => {
     });
     expect(moved).not.toBeNull();
     expect(profileOf(moved![0]!)).toMatchObject({ httpBaseUrl: "https://desk.local:3773/" });
+  });
+
+  it("early-dials index-0 remembered routes directly while restricting non-zero early routes to host-proving addresses", () => {
+    const tlsFirst = entryWithRoutes(relayOnly, [PUBLIC, RELAY]);
+    expect(earlyDialRoute(tlsFirst, "public")).toEqual(PUBLIC);
+    expect(earlyDialRoute(tlsFirst, "relay")).toEqual(RELAY);
+
+    const lanFirst = entryWithRoutes(relayOnly, [LAN, RELAY]);
+    expect(earlyDialRoute(lanFirst, "lan")).toEqual(LAN);
+
+    const lanSecond = entryWithRoutes(relayOnly, [PUBLIC, LAN, RELAY]);
+    expect(earlyDialRoute(lanSecond, "lan")).toBeUndefined();
+    expect(earlyDialRoute(lanSecond, "relay")).toEqual(RELAY);
   });
 });

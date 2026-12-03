@@ -52,15 +52,19 @@ export const layerReporter = Layer.effectDiscard(
   Effect.gen(function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const storage = yield* MobileStorage.MobileStorage;
-    const clientId = yield* storage.loadOrCreateAgentAwarenessDeviceId.pipe(
-      Effect.map((deviceId) => `mobile-${deviceId}`),
-      Effect.orElseSucceed(() => "ephemeral-mobile-client"),
+    // Read at the first report, not while the connection layer builds.
+    const loadClientId = yield* Effect.cached(
+      storage.loadOrCreateAgentAwarenessDeviceId.pipe(
+        Effect.map((deviceId) => `mobile-${deviceId}`),
+        Effect.orElseSucceed(() => "ephemeral-mobile-client"),
+      ),
     );
     const reportRequests = yield* Queue.sliding<void>(1);
     const requestReport = () => Queue.offerUnsafe(reportRequests, undefined);
     let appState = AppState.currentState;
 
     const report = Effect.gen(function* () {
+      const clientId = yield* loadClientId;
       const observedAtMs = yield* Clock.currentTimeMillis;
       const foreground = isForeground(appState);
       const entries = yield* SubscriptionRef.get(registry.entries);

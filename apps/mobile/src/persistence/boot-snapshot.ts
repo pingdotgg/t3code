@@ -1,0 +1,454 @@
+import type { SQLiteDatabase } from "expo-sqlite";
+
+import {
+  flushThreadRowHeightPersistence,
+  type ThreadRowHeightSnapshot,
+} from "../features/threads/thread-row-height-cache";
+import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
+import type { MobileThemeId, MobileThemeMode } from "../lib/mobileTheme";
+import type { WorkspaceSelections } from "./mobile-preferences";
+
+export const BOOT_SNAPSHOT_SCHEMA_VERSION = 1;
+
+const WRITE_DEBOUNCE_MS = 1_500;
+const MAX_HOME_PREVIEW_ROWS = 20;
+const MAX_FAVICON_DATA_URI_CHARS = 4_096;
+const MAX_THREAD_ROW_HEIGHT_BUCKETS = 8;
+const MAX_THREAD_ROW_HEIGHTS_PER_BUCKET = 30;
+
+export interface BootSnapshotShelfPreferences {
+  readonly workingShelfEnabled?: boolean;
+  readonly threadListSettledShelfExpanded?: boolean;
+  readonly threadListSnoozedShelfExpanded?: boolean;
+  readonly threadListWorkingShelfExpanded?: boolean;
+  readonly projectGroupingEnabled?: boolean;
+  readonly projectGroupingMode?: string;
+  readonly collapsedProjectGroups?: ReadonlyArray<string>;
+}
+
+export interface BootSnapshotPreferences {
+  readonly themeMode?: MobileThemeMode;
+  readonly themeId?: MobileThemeId;
+  readonly lightThemeId?: MobileThemeId;
+  readonly darkThemeId?: MobileThemeId;
+  readonly themeIds?: {
+    readonly light?: MobileThemeId;
+    readonly dark?: MobileThemeId;
+  };
+  readonly fontId?: MobileFontId;
+  readonly monoFontId?: MobileMonoFontId;
+  readonly baseFontSize?: number;
+  readonly language?: string;
+  readonly shelfPreferences?: BootSnapshotShelfPreferences;
+  readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
+  readonly workspaceSelections?: WorkspaceSelections;
+}
+
+export interface BootSnapshotSyncCursor {
+  readonly shellSequence?: number;
+  readonly origin?: unknown;
+  readonly knownProjectIdentities?: string;
+  readonly knownConfigDigest?: string;
+  readonly activeThreadId?: string;
+  readonly threadSequence?: number;
+  readonly threadSequences?: Readonly<Record<string, number>>;
+}
+
+export interface BootSnapshotHomeRowPreview {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly projectId?: string;
+  readonly projectLabel?: string;
+  readonly title: string;
+  readonly subtitle?: string;
+  readonly updatedAt?: string;
+  readonly status?: string;
+  readonly shelf?: string;
+  readonly unread?: boolean;
+  readonly pinned?: boolean;
+  readonly branch?: string;
+  readonly model?: string;
+  readonly faviconDataUri?: string;
+}
+
+export interface BootSnapshotHomeFirstScreen {
+  readonly filterKey?: string;
+  readonly rows: ReadonlyArray<BootSnapshotHomeRowPreview>;
+  /** Compact top-20 EnvironmentThreadShells for Frame-1 Home rendering before shell caches load. */
+  readonly shells?: ReadonlyArray<unknown>;
+  /** Referenced EnvironmentProjects for `shells` so favicons and project names render on Frame 1. */
+  readonly projects?: ReadonlyArray<unknown>;
+  /** Environments with settlement/snooze enabled when captured, for consistent Frame-1 shelves. */
+  readonly settlementEnvironmentIds?: ReadonlyArray<string>;
+  readonly shelfCounts?: Readonly<Record<string, number>>;
+  readonly projectLabels?: Readonly<Record<string, string>>;
+  readonly favicons?: Readonly<Record<string, string>>;
+}
+
+export interface BootSnapshotActiveThreadTailItem {
+  readonly id: string;
+  readonly kind: string;
+  readonly text?: string;
+  readonly createdAt?: string;
+}
+
+export interface BootSnapshotActiveThreadTail {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly title?: string;
+  readonly items?: ReadonlyArray<BootSnapshotActiveThreadTailItem>;
+  /** Measured row heights keyed by `${threadId}@${Math.round(contentWidth)}`. */
+  readonly measuredRowHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>;
+}
+
+export interface BootSnapshot {
+  readonly preferences?: BootSnapshotPreferences;
+  readonly syncCursors?: Readonly<Record<string, BootSnapshotSyncCursor>>;
+  readonly lastConnectedRoutes?: Readonly<Record<string, string>>;
+  readonly homeFirstScreen?: BootSnapshotHomeFirstScreen;
+  readonly activeThreadTail?: BootSnapshotActiveThreadTail;
+  readonly threadRowHeights?: ThreadRowHeightSnapshot;
+  readonly hasQueuedOutbox?: boolean;
+  readonly hasRelayEnvironments?: boolean;
+}
+
+/** Canonical height-cache key for `BootSnapshotActiveThreadTail.measuredRowHeights`. */
+export function measuredRowHeightsKey(threadId: string, contentWidth: number): string {
+  return `${threadId}@${Math.round(contentWidth)}`;
+}
+
+type BootSnapshotDatabaseProvider = () => SQLiteDatabase | null;
+
+let databaseProvider: BootSnapshotDatabaseProvider | null = null;
+let cacheLoaded = false;
+let cachedSnapshot: BootSnapshot | null = null;
+let dirty = false;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let appStateSubscription: { readonly remove: () => void } | null = null;
+
+/** Registers the shared SQLite handle provider (called automatically by mobile-database.ts). */
+export function setBootSnapshotDatabaseProvider(
+  provider: BootSnapshotDatabaseProvider | null,
+): void {
+  databaseProvider = provider;
+}
+
+function getDatabaseSync(): SQLiteDatabase | null {
+  if (databaseProvider !== null) return databaseProvider();
+  // In React Native (Metro), require("./mobile-database") is synchronous and opens SQLite even
+  // when boot-snapshot is read before persistence/layer initializes. Skip in Vitest unless a
+  // test loads mobile-database (which registers its provider explicitly).
+  const isVitest = typeof process !== "undefined" && Boolean(process.env?.VITEST);
+  if (!isVitest) {
+    try {
+      const db = require("./mobile-database") as typeof import("./mobile-database");
+      databaseProvider = db.getSharedMobileDatabaseSync;
+      return databaseProvider();
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseSnapshotPayload(raw: string): BootSnapshot | null {
+  if (!raw.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return isPlainRecord(parsed) ? (parsed as BootSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+function boundHomeFirstScreen(screen: BootSnapshotHomeFirstScreen): BootSnapshotHomeFirstScreen {
+  const rows = screen.rows.slice(0, MAX_HOME_PREVIEW_ROWS).map((row) => {
+    if (
+      row.faviconDataUri !== undefined &&
+      row.faviconDataUri.length > MAX_FAVICON_DATA_URI_CHARS
+    ) {
+      const { faviconDataUri: _omitted, ...rest } = row;
+      return rest;
+    }
+    return row;
+  });
+  let favicons = screen.favicons;
+  if (favicons) {
+    const bounded: Record<string, string> = {};
+    for (const [key, uri] of Object.entries(favicons)) {
+      if (typeof uri === "string" && uri.length <= MAX_FAVICON_DATA_URI_CHARS) {
+        bounded[key] = uri;
+      }
+    }
+    favicons = bounded;
+  }
+  return {
+    ...screen,
+    rows,
+    ...(screen.shells !== undefined
+      ? { shells: screen.shells.slice(0, MAX_HOME_PREVIEW_ROWS) }
+      : {}),
+    ...(screen.projects !== undefined
+      ? { projects: screen.projects.slice(0, MAX_HOME_PREVIEW_ROWS) }
+      : {}),
+    ...(favicons !== undefined ? { favicons } : {}),
+  };
+}
+
+function boundThreadRowHeights(snapshot: ThreadRowHeightSnapshot): ThreadRowHeightSnapshot {
+  return {
+    version: 1,
+    buckets: snapshot.buckets.slice(-MAX_THREAD_ROW_HEIGHT_BUCKETS).map((bucket) => ({
+      key: bucket.key,
+      heights: bucket.heights.slice(-MAX_THREAD_ROW_HEIGHTS_PER_BUCKET),
+    })),
+  };
+}
+
+function mergeSnapshots(current: BootSnapshot | null, patch: Partial<BootSnapshot>): BootSnapshot {
+  const base = current ?? {};
+  const nextPreferences =
+    patch.preferences !== undefined
+      ? {
+          ...base.preferences,
+          ...patch.preferences,
+          ...(patch.preferences.shelfPreferences !== undefined
+            ? {
+                shelfPreferences: {
+                  ...base.preferences?.shelfPreferences,
+                  ...patch.preferences.shelfPreferences,
+                },
+              }
+            : {}),
+          ...(patch.preferences.themeIds !== undefined
+            ? {
+                themeIds: {
+                  ...base.preferences?.themeIds,
+                  ...patch.preferences.themeIds,
+                },
+              }
+            : {}),
+        }
+      : base.preferences;
+  const nextSyncCursors =
+    patch.syncCursors !== undefined
+      ? { ...base.syncCursors, ...patch.syncCursors }
+      : base.syncCursors;
+  const nextLastConnectedRoutes =
+    patch.lastConnectedRoutes !== undefined
+      ? { ...base.lastConnectedRoutes, ...patch.lastConnectedRoutes }
+      : base.lastConnectedRoutes;
+  const nextHomeFirstScreen =
+    patch.homeFirstScreen !== undefined
+      ? boundHomeFirstScreen(patch.homeFirstScreen)
+      : base.homeFirstScreen;
+  const nextActiveThreadTail =
+    patch.activeThreadTail !== undefined
+      ? patch.activeThreadTail.measuredRowHeights === undefined &&
+        base.activeThreadTail?.threadId === patch.activeThreadTail.threadId &&
+        base.activeThreadTail?.environmentId === patch.activeThreadTail.environmentId &&
+        base.activeThreadTail?.measuredRowHeights !== undefined
+        ? {
+            ...patch.activeThreadTail,
+            measuredRowHeights: base.activeThreadTail.measuredRowHeights,
+          }
+        : patch.activeThreadTail
+      : base.activeThreadTail;
+  const nextThreadRowHeights =
+    patch.threadRowHeights !== undefined
+      ? boundThreadRowHeights(patch.threadRowHeights)
+      : base.threadRowHeights;
+
+  return {
+    ...base,
+    ...patch,
+    ...(nextPreferences !== undefined ? { preferences: nextPreferences } : {}),
+    ...(nextSyncCursors !== undefined ? { syncCursors: nextSyncCursors } : {}),
+    ...(nextLastConnectedRoutes !== undefined
+      ? { lastConnectedRoutes: nextLastConnectedRoutes }
+      : {}),
+    ...(nextHomeFirstScreen !== undefined ? { homeFirstScreen: nextHomeFirstScreen } : {}),
+    ...(nextActiveThreadTail !== undefined ? { activeThreadTail: nextActiveThreadTail } : {}),
+    ...(nextThreadRowHeights !== undefined ? { threadRowHeights: nextThreadRowHeights } : {}),
+  };
+}
+
+export interface BootSnapshotAppStateLike {
+  readonly addEventListener: (
+    type: "change",
+    listener: (state: string) => void,
+  ) => { readonly remove: () => void };
+}
+
+/** Attaches a synchronous background flush listener to an AppState-like event emitter. */
+export function installBootSnapshotAppStateFlush(appState: BootSnapshotAppStateLike): () => void {
+  appStateSubscription?.remove();
+  const subscription = appState.addEventListener("change", (state) => {
+    if (state === "background" || state === "inactive") {
+      flushThreadRowHeightPersistence();
+      flushBootSnapshotSync();
+    }
+  });
+  appStateSubscription = subscription;
+  return () => {
+    subscription.remove();
+    if (appStateSubscription === subscription) {
+      appStateSubscription = null;
+    }
+  };
+}
+
+function writeSnapshotSync(snapshot: BootSnapshot): void {
+  const database = getDatabaseSync();
+  if (!database || typeof database.runSync !== "function") return;
+  try {
+    database.runSync(
+      `INSERT INTO client_boot_snapshot (singleton, schema_version, payload, updated_at)
+       VALUES (1, ?, ?, ?)
+       ON CONFLICT (singleton) DO UPDATE SET
+         schema_version = excluded.schema_version,
+         payload = excluded.payload,
+         updated_at = excluded.updated_at`,
+      BOOT_SNAPSHOT_SCHEMA_VERSION,
+      JSON.stringify(snapshot),
+      Date.now(),
+    );
+  } catch {
+    // Boot snapshot persistence is best-effort; never fail the caller.
+  }
+}
+
+/**
+ * Reads the persisted boot snapshot synchronously on first call, parses JSON without Effect
+ * Schema overhead, and caches it in memory for the lifetime of the process. Fails safe to null
+ * on schema mismatch, corrupt JSON, or unavailable SQLite.
+ */
+export function readBootSnapshotSync(): BootSnapshot | null {
+  if (cacheLoaded) return cachedSnapshot;
+  const database = getDatabaseSync();
+  if (!database || typeof database.getFirstSync !== "function") {
+    return null;
+  }
+  cacheLoaded = true;
+  try {
+    const row = database.getFirstSync<{
+      readonly schema_version: number;
+      readonly payload: string;
+    }>(
+      `SELECT schema_version, payload
+       FROM client_boot_snapshot
+       WHERE singleton = 1`,
+    );
+    if (!row || row.schema_version !== BOOT_SNAPSHOT_SCHEMA_VERSION) {
+      cachedSnapshot = null;
+      return null;
+    }
+    cachedSnapshot = parseSnapshotPayload(row.payload);
+    return cachedSnapshot;
+  } catch {
+    cachedSnapshot = null;
+    return null;
+  }
+}
+
+/**
+ * Flushes any pending boot-snapshot writes synchronously to SQLite. Called automatically when
+ * AppState transitions to background/inactive.
+ */
+export function flushBootSnapshotSync(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (!dirty) return;
+  dirty = false;
+  if (cachedSnapshot === null) return;
+  writeSnapshotSync(cachedSnapshot);
+}
+
+/**
+ * Merges a partial patch into the in-memory boot snapshot, schedules a debounced write, and
+ * ensures a synchronous flush runs if the app backgrounds before the debounce fires.
+ */
+export function updateBootSnapshot(patch: Partial<BootSnapshot>): void {
+  const current = cacheLoaded ? cachedSnapshot : readBootSnapshotSync();
+  cacheLoaded = true;
+  cachedSnapshot = mergeSnapshots(current, patch);
+  dirty = true;
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+  }
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushBootSnapshotSync();
+  }, WRITE_DEBOUNCE_MS);
+}
+
+/** Removes persisted sync cursor and route memory for one environment. */
+export function clearBootSnapshotEnvironment(environmentId: string): void {
+  const current = cacheLoaded ? cachedSnapshot : readBootSnapshotSync();
+  if (current === null) return;
+  const hasCursor = current.syncCursors !== undefined && environmentId in current.syncCursors;
+  const hasRoute =
+    current.lastConnectedRoutes !== undefined && environmentId in current.lastConnectedRoutes;
+  if (!hasCursor && !hasRoute) return;
+  const nextSyncCursors = hasCursor ? { ...current.syncCursors } : undefined;
+  if (nextSyncCursors) delete nextSyncCursors[environmentId];
+  const nextRoutes = hasRoute ? { ...current.lastConnectedRoutes } : undefined;
+  if (nextRoutes) delete nextRoutes[environmentId];
+  cacheLoaded = true;
+  cachedSnapshot = {
+    ...current,
+    ...(nextSyncCursors !== undefined ? { syncCursors: nextSyncCursors } : {}),
+    ...(nextRoutes !== undefined ? { lastConnectedRoutes: nextRoutes } : {}),
+  };
+  dirty = true;
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+  }
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushBootSnapshotSync();
+  }, WRITE_DEBOUNCE_MS);
+}
+
+/** Clears the boot snapshot both in memory and in SQLite. */
+export function clearBootSnapshot(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  cacheLoaded = true;
+  cachedSnapshot = null;
+  dirty = false;
+  const database = getDatabaseSync();
+  if (!database) return;
+  try {
+    if (typeof database.runSync === "function") {
+      database.runSync("DELETE FROM client_boot_snapshot WHERE singleton = 1");
+    } else if (typeof database.runAsync === "function") {
+      void database
+        .runAsync("DELETE FROM client_boot_snapshot WHERE singleton = 1")
+        .catch(() => {});
+    }
+  } catch {
+    // Best-effort clear.
+  }
+}
+
+/** Resets in-memory boot snapshot cache and timers for isolated unit tests. */
+export function resetBootSnapshotMemoryCacheForTests(): void {
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  appStateSubscription?.remove();
+  appStateSubscription = null;
+  cacheLoaded = false;
+  cachedSnapshot = null;
+  dirty = false;
+}

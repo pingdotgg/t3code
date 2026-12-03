@@ -5,13 +5,29 @@
  */
 import type { ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as Console from "effect/Console";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 
-import type { AxNode, Device, ProbeState } from "../../mobile-behavior/device.ts";
+import {
+  APP_ID,
+  SCHEME,
+  type AxNode,
+  type Device,
+  type ProbeState,
+} from "../../mobile-behavior/device.ts";
 import type { Session } from "../../mobile-behavior/session.ts";
-import { stepOf, type PerfWindow, type Step } from "./report.ts";
+import {
+  reopenOf,
+  stepOf,
+  type PerfWindow,
+  type Reopen,
+  type ReopenInput,
+  type Step,
+  type Timeline,
+} from "./report.ts";
 
 export class CaseFailure extends Schema.TaggedError<CaseFailure>()("CaseFailure", {
   message: Schema.String,
@@ -33,6 +49,12 @@ export interface CaseContext {
   readonly platform: "ios" | "android";
   /** Threads opened so far in this app launch, for first visit versus revisit. */
   readonly visited: Set<string>;
+  /** What the reopen cases measured; they have no perf window, so they return no steps. */
+  readonly reopens: Reopen[];
+  /** A thread of the seeded database that reopen thread cases open, in place of the long one. */
+  readonly reopenThread: string | null;
+  /** Saves a reopen's CPU profile; null unless `--profile` asked for one. */
+  readonly saveProfile: ((label: string, profile: unknown) => Effect.Effect<void>) | null;
 }
 
 /** How long the app must stay without input, commits or new content to end a step. */
@@ -197,10 +219,472 @@ const openThread = Effect.fn("metrics.openThread")(function* (
   yield* Effect.sleep("1 second");
 });
 
+const REOPEN_TIMEOUT_MS = 45_000;
+const BACKGROUND_TIMEOUT_MS = 6_000;
+
+/**
+ * Only these inspector failures can mean iOS suspended the backgrounded app; Metro crashes,
+ * syntax errors, and probe exceptions must fail the case instead of masquerading as backgrounding.
+ */
+export function isSuspendedInspectorError(message: string): boolean {
+  return (
+    message === "The inspector did not answer." ||
+    (message.startsWith("No app on ") && message.endsWith(" is attached to Metro."))
+  );
+}
+
+/** True only when `agent-device appstate --json` explicitly names a different foreground app. */
+export function isAppBackgroundedInAppstate(raw: string, appId: string = APP_ID): boolean {
+  try {
+    const parsed = JSON.parse(raw) as {
+      readonly data?: {
+        readonly appBundleId?: unknown;
+        readonly bundleId?: unknown;
+        readonly package?: unknown;
+        readonly appName?: unknown;
+      };
+    };
+    const data = parsed?.data;
+    if (!data || typeof data !== "object") return false;
+    const id =
+      typeof data.appBundleId === "string"
+        ? data.appBundleId
+        : typeof data.bundleId === "string"
+          ? data.bundleId
+          : typeof data.package === "string"
+            ? data.package
+            : null;
+    if (id !== null && id.length > 0) return id !== appId;
+    if (typeof data.appName === "string" && data.appName.length > 0) {
+      return (
+        data.appName === "SpringBoard" || data.appName === "Home" || data.appName === "Launcher"
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function parseTimeline(value: unknown): Timeline | null {
+  if (typeof value !== "string") return null;
+  try {
+    const parsed = JSON.parse(value) as Timeline;
+    return parsed && Array.isArray(parsed.marks) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+const readTimeline = (device: Pick<Device, "evaluate">) =>
+  device.evaluate("__t3Behavior.timeline()").pipe(
+    Effect.flatMap((value) => {
+      const parsed = parseTimeline(value);
+      return parsed
+        ? Effect.succeed(parsed)
+        : Effect.fail(
+            new CaseFailure({ message: "The behavior probe returned an invalid timeline." }),
+          );
+    }),
+  );
+
+/**
+ * Confirms the app actually left the foreground after `device.home`.
+ * Never treats an arbitrary inspector error as confirmed backgrounding: requires an `app:background`
+ * mark after `beforeHomeAt`, or (when `allowSuspendedFallback` is set) a suspended-inspector error
+ * corroborated by `agent-device appstate --json`.
+ */
+export const confirmBackgrounded = Effect.fn("metrics.confirmBackgrounded")(function* (
+  device: Pick<Device, "evaluate" | "run">,
+  beforeHomeAt: number,
+  options: { readonly allowSuspendedFallback: boolean; readonly timeoutMs?: number },
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + (options.timeoutMs ?? BACKGROUND_TIMEOUT_MS);
+  while (true) {
+    const outcome = yield* Effect.result(device.evaluate("__t3Behavior.timeline()"));
+    if (outcome._tag === "Success") {
+      const timeline = parseTimeline(outcome.success);
+      if (timeline === null) {
+        return yield* new CaseFailure({
+          message: "The behavior probe returned an invalid timeline after the Home command.",
+        });
+      }
+      const latestApp = timeline.marks.findLast(
+        (entry) => entry.at > beforeHomeAt && entry.mark.startsWith("app:"),
+      );
+      if (latestApp?.mark === "app:background") {
+        return { backgroundAt: latestApp.at, confirmedByMark: true as const };
+      }
+    } else {
+      const message = outcome.failure.message;
+      if (!isSuspendedInspectorError(message)) {
+        return yield* new CaseFailure({
+          message: `Inspector failed while confirming backgrounding: ${message}`,
+        });
+      }
+      if (options.allowSuspendedFallback) {
+        const appstate = yield* device.run(["appstate", "--json"]).pipe(Effect.result);
+        if (appstate._tag === "Success" && isAppBackgroundedInAppstate(appstate.success)) {
+          return { backgroundAt: beforeHomeAt, confirmedByMark: false as const };
+        }
+      }
+      if ((yield* Clock.currentTimeMillis) >= deadline) {
+        return yield* new CaseFailure({
+          message: `Could not confirm backgrounding after the Home command (${message}).`,
+        });
+      }
+    }
+    if ((yield* Clock.currentTimeMillis) >= deadline) {
+      return yield* new CaseFailure({
+        message: "The app stayed in the foreground after the Home command.",
+      });
+    }
+    yield* Effect.sleep("200 millis");
+  }
+});
+
+/** Stop predicate for `--profile` during cold and warm reopen cases. */
+export function shouldStopReopenProfile(
+  name: "reopen-cold" | "reopen-cold-thread" | "reopen-warm" | "reopen-warm-thread",
+  answer: unknown,
+  round: number,
+  input: ReopenInput,
+): boolean {
+  const timeline = parseTimeline(answer);
+  if (timeline === null) return false;
+  const at = reopenOf(timeline, { case: name, round }, input);
+  switch (name) {
+    case "reopen-cold":
+      return at.freshMs !== null || at.shellMs !== null;
+    case "reopen-cold-thread":
+      // Must wait for the target thread to be fresh, never stop early at list-live.
+      return at.freshMs !== null;
+    case "reopen-warm":
+    case "reopen-warm-thread":
+      return (
+        at.connectedMs !== null && at.shellMs !== null && (!input.thread || at.freshMs !== null)
+      );
+  }
+}
+
+const sendAndSettle = Effect.fn("metrics.sendAndSettle")(function* (
+  session: Session,
+  threadId: ThreadId,
+  text: string,
+) {
+  yield* session.env.send(threadId, text);
+  // The message and its run land in one command, so once it shows, `settled` sees the run.
+  for (let attempt = 0; attempt < 150; attempt++) {
+    const projection = yield* session.env.projection(threadId);
+    if (projection.messages.some((message) => message.text === text)) break;
+    yield* Effect.sleep("200 millis");
+  }
+  return (yield* session.env.settled(threadId)).messages.length;
+});
+
+function latestSyncValue(timeline: Timeline, key: string): string | null {
+  if (timeline.sync && key in timeline.sync) return timeline.sync[key] ?? null;
+  const prefix = `${key}:`;
+  const entry = timeline.marks.findLast((item) => item.mark.startsWith(prefix));
+  return entry ? entry.mark.slice(prefix.length) : null;
+}
+
+/**
+ * Ends the app's process while it is in the background, as iOS does under memory pressure, and
+ * times the next launch. `reopen-cold` leaves the short thread open and sends it a message while
+ * the app is gone: a phone opens Home, so its thread list going live ends the case.
+ */
+const reopenCold = (name: "reopen-cold" | "reopen-cold-thread") =>
+  Effect.fn(`metrics.${name}`)(function* (ctx: CaseContext) {
+    const { device, session } = ctx;
+    // `reopen-cold-thread` sends nothing: it times a thread of real size, which only a layout
+    // with columns (an iPad, an open iPhone Duo) opens again after a cold start.
+    const sends = name !== "reopen-cold-thread";
+    const thread = sends
+      ? ctx.fixtures.short
+      : { id: ctx.reopenThread ?? ctx.fixtures.long.id, title: "" };
+    if (sends) yield* openThread(ctx, ctx.fixtures.short);
+    else {
+      yield* device.open(
+        `threads/${encodeURIComponent(session.env.environmentId)}/${encodeURIComponent(thread.id)}`,
+      );
+      yield* device.waitFor(
+        "the thread's feed",
+        (state) => state.route?.params.threadId === thread.id && state.feed?.ready === true,
+        45_000,
+      );
+      // The thread and the list save their caches a moment after they go live.
+      yield* Effect.sleep("4 seconds");
+    }
+    const preHomeTimeline = yield* readTimeline(device);
+    const beforeHomeAt = preHomeTimeline.now ?? preHomeTimeline.marks.at(-1)?.at ?? 0;
+    // iOS ends an app that is in the background, and the app saves the open thread when it
+    // leaves the foreground, so a cold reopen goes to the home screen first.
+    yield* device.home;
+    yield* confirmBackgrounded(device, beforeHomeAt, { allowSuspendedFallback: true });
+    // Let the backgrounded app finish writing its persisted open-thread state before closing it.
+    yield* Effect.sleep("1 second");
+    yield* device.run(["close", APP_ID]);
+    let messages: number | undefined;
+    if (sends) {
+      messages = yield* sendAndSettle(
+        session,
+        thread.id as ThreadId,
+        `While away ${name} ${ctx.round}. [[eval:reply]]`,
+      );
+    }
+    const reopenInput: ReopenInput = {
+      thread: thread.id,
+      ...(messages === undefined ? {} : { messages }),
+    };
+    const profiled = ctx.saveProfile !== null;
+    let timeline: Timeline | null = null;
+    if (profiled) {
+      // The closed app's inspector target must be gone, or the profiler would attach to it.
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const gone = yield* device.evaluate("1").pipe(
+          Effect.as(false),
+          Effect.orElseSucceed(() => true),
+        );
+        if (gone) break;
+        yield* Effect.sleep("250 millis");
+      }
+      const relaunching = yield* Effect.forkChild(session.relaunch);
+      const { value, profile } = yield* device.profileUntil(
+        "__t3Behavior.timeline()",
+        (answer) => shouldStopReopenProfile(name, answer, ctx.round, reopenInput),
+        REOPEN_TIMEOUT_MS,
+      );
+      yield* Fiber.join(relaunching);
+      timeline = parseTimeline(value);
+      yield* ctx.saveProfile!(`${name}-r${ctx.round}`, profile);
+    } else yield* session.relaunch;
+    ctx.visited.clear();
+    const measured = (current: Timeline) =>
+      reopenOf(current, { case: name, round: ctx.round }, reopenInput);
+    const deadline = (yield* Clock.currentTimeMillis) + REOPEN_TIMEOUT_MS;
+    let result: Reopen | null = null;
+    while ((yield* Clock.currentTimeMillis) < deadline) {
+      // The inspector is gone until the relaunched app attaches to Metro again.
+      timeline = yield* readTimeline(device).pipe(Effect.orElseSucceed(() => timeline));
+      result = timeline && measured(timeline);
+      if (result && result.freshMs !== null) break;
+      // A phone opens Home after a cold start, so only its thread list can go live. The thread
+      // case waits for its thread, which mounts after the list is live when the layout metrics
+      // arrive late.
+      if (
+        sends &&
+        result &&
+        result.shellMs !== null &&
+        (yield* device.state).route?.name === "Home"
+      )
+        break;
+      yield* Effect.sleep("500 millis");
+    }
+    const start = timeline?.marks.findLast((entry) => entry.mark === "js-start")?.at;
+    yield* Console.error(
+      `[mobile-metrics] ${name} r${ctx.round} native ${Math.round((timeline?.nativeStart ?? NaN) - (start ?? NaN))} bundle ${Math.round((timeline?.bundleStart ?? NaN) - (start ?? NaN))} marks: ${(
+        timeline?.marks ?? []
+      )
+        .filter((entry) => start === undefined || entry.at >= start)
+        .map((entry) => `${Math.round(entry.at - (start ?? 0))} ${entry.mark}`)
+        .join(" | ")}`,
+    );
+    // The thread case times its thread, so a live list alone is not its result.
+    if (result === null || (result.freshMs === null && (!sends || result.shellMs === null)))
+      return yield* new CaseFailure({
+        message: sends
+          ? `${name}: neither the thread nor the thread list showed live data after it.`
+          : `${name}: the thread did not show live data after it.`,
+      });
+    ctx.reopens.push(result);
+    const steps: Step[] = [];
+    return steps;
+  });
+
+/**
+ * Simulates mobile sleep-resume without killing or reloading JS: backgrounds the app, drops
+ * active proxied device TCP sockets while sending a server-side message, then foregrounds the
+ * running app and times `app:active` -> connected -> shell live (and thread fresh when on one).
+ */
+const reopenWarm = (name: "reopen-warm" | "reopen-warm-thread") =>
+  Effect.fn(`metrics.${name}`)(function* (ctx: CaseContext) {
+    const { device, session } = ctx;
+    const envId = session.env.environmentId;
+    const targetThreadId =
+      name === "reopen-warm-thread" ? (ctx.reopenThread ?? ctx.fixtures.long.id) : null;
+
+    if (targetThreadId === null) {
+      yield* toHome(ctx);
+    } else {
+      yield* device.open(
+        `threads/${encodeURIComponent(envId)}/${encodeURIComponent(targetThreadId)}`,
+      );
+      yield* device.waitFor(
+        "the thread's feed",
+        (state) => state.route?.params.threadId === targetThreadId && state.feed?.ready === true,
+        45_000,
+      );
+    }
+
+    // Confirm connected and live before backgrounding so the sleep-resume drop is real.
+    const liveDeadline = (yield* Clock.currentTimeMillis) + 15_000;
+    let baseline: Timeline | null = null;
+    while ((yield* Clock.currentTimeMillis) < liveDeadline) {
+      const current = yield* readTimeline(device).pipe(Effect.orElseSucceed(() => null));
+      if (current) {
+        const conn = latestSyncValue(current, `connection:${envId}`);
+        const shell = latestSyncValue(current, `shell:${envId}`);
+        const threadVal =
+          targetThreadId === null ? "live:0" : latestSyncValue(current, `thread:${targetThreadId}`);
+        if (conn === "connected" && shell === "live" && threadVal?.startsWith("live:")) {
+          baseline = current;
+          break;
+        }
+      }
+      yield* Effect.sleep("250 millis");
+    }
+    if (baseline === null) {
+      return yield* new CaseFailure({
+        message: `${name}: the app was not connected and live before backgrounding.`,
+      });
+    }
+
+    const jsStartsBefore = baseline.marks.filter((entry) => entry.mark === "js-start");
+    const jsStartCountBefore = jsStartsBefore.length;
+    const jsStartAtBefore = jsStartsBefore.at(-1)?.at ?? null;
+    const bootIdBefore = baseline.bootId ?? null;
+    const beforeHomeAt = baseline.now ?? baseline.marks.at(-1)?.at ?? 0;
+
+    yield* device.home;
+    const { backgroundAt } = yield* confirmBackgrounded(device, beforeHomeAt, {
+      allowSuspendedFallback: true,
+    });
+
+    const fixtureThreadIds = new Set<string>([
+      ctx.fixtures.short.id,
+      ctx.fixtures.long.id,
+      ctx.fixtures.sideChat.id,
+    ]);
+    const sendToTarget = targetThreadId !== null && fixtureThreadIds.has(targetThreadId);
+    const sendThreadId = (sendToTarget ? targetThreadId : ctx.fixtures.short.id) as ThreadId;
+    let messages: number | undefined;
+
+    // Blackhole active proxied sockets without sending FIN/RST, simulating a half-open dead TCP
+    // connection after OS/NAT sleep so an unfrozen simulator cannot reconnect before foregrounding.
+    const blackholed = session.env.route.blackholeDeviceConnections();
+    yield* Console.error(
+      `[mobile-metrics] ${name} r${ctx.round}: blackholed ${blackholed} device connection(s) while asleep`,
+    );
+    if (blackholed === 0) {
+      return yield* new CaseFailure({
+        message: `${name}: no active device connection to blackhole while asleep.`,
+      });
+    }
+    const count = yield* sendAndSettle(
+      session,
+      sendThreadId,
+      `While away ${name} ${ctx.round}. [[eval:reply]]`,
+    );
+    if (sendToTarget) messages = count;
+
+    const reopenInput: ReopenInput = {
+      origin: "app:active",
+      afterAt: backgroundAt,
+      ...(targetThreadId ? { thread: targetThreadId } : {}),
+      ...(messages === undefined ? {} : { messages }),
+    };
+
+    // Deep-link foregrounds the running app without reloading JS (a plain open reloads Expo dev client).
+    const resumeUrl = targetThreadId
+      ? `${SCHEME}://threads/${encodeURIComponent(envId)}/${encodeURIComponent(targetThreadId)}`
+      : `${SCHEME}://`;
+    const foreground = device.run(["open", APP_ID, "--launch-url", resumeUrl], 60_000);
+
+    let timeline: Timeline | null = null;
+    if (ctx.saveProfile !== null) {
+      const profiling = yield* Effect.forkChild(
+        device.profileUntil(
+          "__t3Behavior.timeline()",
+          (answer) => shouldStopReopenProfile(name, answer, ctx.round, reopenInput),
+          REOPEN_TIMEOUT_MS,
+        ),
+      );
+      yield* Effect.sleep("250 millis");
+      yield* foreground;
+      const { value, profile } = yield* Fiber.join(profiling);
+      timeline = parseTimeline(value);
+      yield* ctx.saveProfile(`${name}-r${ctx.round}`, profile);
+    } else {
+      yield* foreground;
+    }
+
+    const deadline = (yield* Clock.currentTimeMillis) + REOPEN_TIMEOUT_MS;
+    let result: Reopen | null = null;
+    while ((yield* Clock.currentTimeMillis) < deadline) {
+      timeline = yield* readTimeline(device).pipe(Effect.orElseSucceed(() => timeline));
+      if (timeline) {
+        const jsStarts = timeline.marks.filter((entry) => entry.mark === "js-start");
+        const reloaded =
+          jsStarts.length !== jsStartCountBefore ||
+          (jsStarts.at(-1)?.at ?? null) !== jsStartAtBefore ||
+          (bootIdBefore !== null &&
+            typeof timeline.bootId === "string" &&
+            timeline.bootId !== bootIdBefore);
+        if (reloaded) {
+          return yield* new CaseFailure({
+            message: `${name}: the app reloaded JS instead of resuming warm.`,
+          });
+        }
+        result = reopenOf(timeline, { case: name, round: ctx.round }, reopenInput);
+        if (
+          result.connectedMs !== null &&
+          result.shellMs !== null &&
+          (targetThreadId === null || result.freshMs !== null)
+        ) {
+          break;
+        }
+      }
+      yield* Effect.sleep("250 millis");
+    }
+
+    const activeAt = timeline?.marks.find(
+      (entry) => entry.at > backgroundAt && entry.mark === "app:active",
+    )?.at;
+    yield* Console.error(
+      `[mobile-metrics] ${name} r${ctx.round} marks since bg: ${(timeline?.marks ?? [])
+        .filter((entry) => entry.at >= backgroundAt)
+        .map((entry) => `${Math.round(entry.at - (activeAt ?? backgroundAt))} ${entry.mark}`)
+        .join(" | ")}`,
+    );
+
+    if (activeAt === undefined) {
+      return yield* new CaseFailure({
+        message: `${name}: app:active mark never arrived after foregrounding.`,
+      });
+    }
+    if (
+      result === null ||
+      result.connectedMs === null ||
+      result.shellMs === null ||
+      (targetThreadId !== null && result.freshMs === null)
+    ) {
+      return yield* new CaseFailure({
+        message:
+          targetThreadId !== null
+            ? `${name}: timed out waiting for reconnect/live thread (connected=${result?.connectedMs ?? "null"}, shell=${result?.shellMs ?? "null"}, fresh=${result?.freshMs ?? "null"}).`
+            : `${name}: timed out waiting for reconnect/live list (connected=${result?.connectedMs ?? "null"}, shell=${result?.shellMs ?? "null"}).`,
+      });
+    }
+    ctx.reopens.push(result);
+    const steps: Step[] = [];
+    return steps;
+  });
+
 const TYPED = "check the helpers";
 export const SCROLL_HOME_THREAD_COUNT = 60;
 
-type CaseRun = (
+export type CaseRun = (
   ctx: CaseContext,
 ) => Effect.Effect<ReadonlyArray<Step>, { readonly message: string }, SecureRandom.SecureRandom>;
 
@@ -320,6 +804,10 @@ const scrollHome = (name: "scroll-home" | "fling-home") =>
 export const CASES = {
   "switch-short": switchTo("short"),
   "switch-long": switchTo("long"),
+  "reopen-cold": reopenCold("reopen-cold"),
+  "reopen-cold-thread": reopenCold("reopen-cold-thread"),
+  "reopen-warm": reopenWarm("reopen-warm"),
+  "reopen-warm-thread": reopenWarm("reopen-warm-thread"),
   /**
    * A thread streaming a reply, opened twice. Each round starts its own and stops it after, since a
    * stream anywhere keeps Home committing and no other step would ever go quiet.

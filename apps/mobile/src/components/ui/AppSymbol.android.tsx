@@ -143,8 +143,8 @@ import IconWifiOff from "@tabler/icons-react-native/IconWifiOff";
 import IconWorld from "@tabler/icons-react-native/IconWorld";
 import IconX from "@tabler/icons-react-native/IconX";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
-import { StyleSheet, View } from "react-native";
-import { withUniwind } from "uniwind";
+import { StyleSheet, View, type ViewStyle } from "react-native";
+import { useResolveClassNames } from "uniwind";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -364,13 +364,21 @@ export type AppSymbolName =
       android: keyof typeof ANDROID_ICON_BY_MATERIAL_NAME;
     };
 
-export type AppSymbolViewProps = Omit<SymbolViewProps, "name"> & { name: AppSymbolName };
+export type AppSymbolViewProps = Omit<SymbolViewProps, "name"> & {
+  name: AppSymbolName;
+  className?: string;
+  tintColorClassName?: string;
+};
 
 export function isAppSymbolName(name: string): name is Extract<AppSymbolName, string> {
   return Object.prototype.hasOwnProperty.call(ANDROID_ICON_BY_SF_SYMBOL, name);
 }
 
-function AppSymbolView(props: AppSymbolViewProps) {
+function renderAndroidSymbol(
+  props: Omit<AppSymbolViewProps, "className" | "tintColorClassName">,
+  tintColor: AppSymbolViewProps["tintColor"],
+  style: AppSymbolViewProps["style"],
+) {
   const materialName = typeof props.name === "string" ? undefined : props.name.android;
   const sfSymbol = typeof props.name === "string" ? props.name : props.name.ios;
   const AndroidIcon =
@@ -383,18 +391,51 @@ function AppSymbolView(props: AppSymbolViewProps) {
 
   // react-native-svg applies style.transform to its inner path around (0,0), so a
   // rotated icon draws outside its box. Transform a wrapping View instead.
-  const transformed = StyleSheet.flatten(props.style)?.transform !== undefined;
+  const transformed = style !== undefined && StyleSheet.flatten(style)?.transform !== undefined;
   const icon = (
     <AndroidIcon
       accessibilityLabel={props.accessibilityLabel}
-      color={props.tintColor}
+      color={tintColor}
       size={props.size}
       strokeWidth={2}
-      style={transformed ? undefined : props.style}
+      style={transformed ? undefined : style}
       testID={props.testID}
     />
   );
-  return transformed ? <View style={props.style}>{icon}</View> : icon;
+  return transformed ? <View style={style}>{icon}</View> : icon;
 }
 
-export const SymbolView = withUniwind(AppSymbolView);
+function SymbolViewWithClassName({
+  className,
+  effectiveTintColor,
+  style,
+  ...rest
+}: Omit<AppSymbolViewProps, "tintColorClassName"> & {
+  readonly effectiveTintColor: AppSymbolViewProps["tintColor"];
+}) {
+  const resolvedStyle = useResolveClassNames(className ?? "") as ViewStyle;
+  const effectiveStyle = className ? (style ? [resolvedStyle, style] : resolvedStyle) : style;
+  return renderAndroidSymbol(rest, effectiveTintColor, effectiveStyle);
+}
+
+export function SymbolView({
+  className,
+  tintColorClassName,
+  tintColor,
+  ...rest
+}: AppSymbolViewProps) {
+  const resolvedTint = useResolveClassNames(
+    tintColor === undefined && tintColorClassName ? tintColorClassName : "",
+  );
+  const effectiveTintColor = tintColor ?? resolvedTint.accentColor;
+  if (className !== undefined) {
+    return (
+      <SymbolViewWithClassName
+        {...rest}
+        className={className}
+        effectiveTintColor={effectiveTintColor}
+      />
+    );
+  }
+  return renderAndroidSymbol(rest, effectiveTintColor, rest.style);
+}

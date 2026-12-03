@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Platform, Pressable, View } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 
@@ -48,10 +48,12 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
 
   const label = presentation?.label;
   const showsProgress = presentation?.showsProgress ?? false;
-  const status =
-    label === undefined || since === null || !fadeStarted
-      ? null
-      : { label, showsProgress, fadeIn: !fadeEnded };
+  const visible = label !== undefined && since !== null && fadeStarted;
+  const fadeIn = !fadeEnded;
+  const status = useMemo<ConnectionStatus | null>(
+    () => (visible ? { label, showsProgress, fadeIn } : null),
+    [visible, label, showsProgress, fadeIn],
+  );
   return <ConnectionStatusContext value={status}>{props.children}</ConnectionStatusContext>;
 }
 

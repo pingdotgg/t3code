@@ -1,6 +1,8 @@
 import Constants from "expo-constants";
 import { Observe } from "expo-observe";
 
+import { onPostLaunchIdleReady } from "../home/home-launch-splash";
+
 // Importing expo-observe installs its global JS error handler; reports leave only through the relay.
 const relayUrl: unknown = Constants.expoConfig?.extra?.relay?.url;
 const appVariant: unknown = Constants.expoConfig?.extra?.appVariant;
@@ -44,20 +46,24 @@ if (!crashReportingAvailable) {
   void setCrashReportsEnabled(false);
 } else {
   // Observe keeps its last configuration across launches; configuring it off while the setting
-  // loads would drop the last session's native crash. Imported lazily so the persistence graph
-  // never runs ahead of the imports `index.ts` orders first.
+  // loads would drop the last session's native crash. Deferred until post-live idle so the
+  // preference read never competes with first paint, initial sync, or index.ts's import order.
   const changedSinceLoad = () => latestConfiguration !== 0;
-  void import("../../persistence/imperative")
-    .then(({ loadPreferences }) => loadPreferences())
-    .then(
-      (preferences) =>
-        changedSinceLoad()
-          ? undefined
-          : setCrashReportsEnabled(preferences.crashReportsEnabled !== false),
-      // Observe keeps the last choice it was given, which stands in for the unreadable one.
-      (error: unknown) => console.warn("[observe] could not read the crash report setting", error),
-    )
-    .catch((error: unknown) => {
-      console.warn("[observe] could not apply the crash report setting", error);
-    });
+  onPostLaunchIdleReady(() => {
+    if (changedSinceLoad()) return;
+    void import("../../persistence/imperative")
+      .then(({ loadPreferences }) => loadPreferences())
+      .then(
+        (preferences) =>
+          changedSinceLoad()
+            ? undefined
+            : setCrashReportsEnabled(preferences.crashReportsEnabled !== false),
+        // Observe keeps the last choice it was given, which stands in for the unreadable one.
+        (error: unknown) =>
+          console.warn("[observe] could not read the crash report setting", error),
+      )
+      .catch((error: unknown) => {
+        console.warn("[observe] could not apply the crash report setting", error);
+      });
+  });
 }
