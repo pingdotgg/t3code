@@ -528,6 +528,36 @@ function ComposerCommandItemIcon(props: {
   }
 }
 
+const DESCRIPTION_CLASS_NAME =
+  "min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta";
+
+function ActiveComposerItemDescription(props: {
+  description: string;
+  environmentLabel: string | undefined;
+  dismissed: boolean;
+}) {
+  const descriptionRef = useRef<HTMLSpanElement>(null);
+  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
+  useLayoutEffect(() => {
+    const description = descriptionRef.current;
+    setDescriptionTruncated(!!description && description.scrollWidth > description.clientWidth);
+  }, []);
+
+  return (
+    <Tooltip open={descriptionTruncated && !props.dismissed}>
+      <TooltipTrigger
+        tabIndex={-1}
+        render={<span ref={descriptionRef} className={DESCRIPTION_CLASS_NAME} />}
+      >
+        {props.description}
+        {props.environmentLabel ? <span className="block">{props.environmentLabel}</span> : null}
+      </TooltipTrigger>
+      <TooltipPopup>{props.description}</TooltipPopup>
+    </Tooltip>
+  );
+}
+
 const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   optionId: string;
   item: ComposerCommandItem;
@@ -544,15 +574,6 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
     props.triggerKind === "slash-command" && props.item.type === "skill" ? props.item.skill : null;
   const pullRequestPresentation =
     props.item.type === "pull-request" ? resolvePullRequestState(props.item.pullRequest, m) : null;
-  const descriptionRef = useRef<HTMLSpanElement>(null);
-  const [descriptionTruncated, setDescriptionTruncated] = useState(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
-  useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    setDescriptionTruncated(
-      props.isActive && !!description && description.scrollWidth > description.clientWidth,
-    );
-  }, [props.isActive]);
 
   return (
     <CommandItem
@@ -598,23 +619,20 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
             props.item.label
           )}
         </span>
-        <Tooltip open={descriptionTruncated && !props.descriptionDismissed}>
-          <TooltipTrigger
-            tabIndex={-1}
-            render={
-              <span
-                ref={descriptionRef}
-                className="min-w-0 max-w-full flex-1 truncate text-left font-normal text-dim-foreground text-meta"
-              />
-            }
-          >
+        {props.isActive && props.item.description.length > 0 ? (
+          <ActiveComposerItemDescription
+            description={props.item.description}
+            environmentLabel={props.item.environmentLabel}
+            dismissed={props.descriptionDismissed}
+          />
+        ) : (
+          <span className={DESCRIPTION_CLASS_NAME}>
             {props.item.description}
             {props.item.environmentLabel ? (
               <span className="block">{props.item.environmentLabel}</span>
             ) : null}
-          </TooltipTrigger>
-          <TooltipPopup>{props.item.description}</TooltipPopup>
-        </Tooltip>
+          </span>
+        )}
       </span>
 
       {props.item.type === "thread" && props.item.updatedAt ? (

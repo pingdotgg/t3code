@@ -1157,7 +1157,12 @@ function ComposerPromptEditorTiptapInner(
     onSubmitAndSend: onCitationSubmitAndSend ?? (() => false),
   };
 
+  const lastHandledTransactionRef = useRef<Transaction | null>(null);
+
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
+    // Tiptap fires selectionUpdate and update synchronously for the same committed transaction.
+    if (lastHandledTransactionRef.current === transaction) return;
+    lastHandledTransactionRef.current = transaction;
     const map = serializeEditorDoc(updated.state.doc);
     const contextIds = literalText ? [] : [...map.contextIds];
     const { from, to } = updated.state.selection;

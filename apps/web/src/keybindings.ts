@@ -229,39 +229,104 @@ export function resolveShortcutCommand(
   return match(false) ?? (event.key.toLowerCase() === "i\u0307" ? match(true) : null);
 }
 
+type IndexedRule = { readonly index: number; readonly binding: ResolvedKeybindingRule };
+const keybindingsByKeyCache = new WeakMap<
+  ResolvedKeybindingsConfig,
+  ReadonlyMap<string, readonly IndexedRule[]>
+>();
+
+function keybindingsByKey(
+  keybindings: ResolvedKeybindingsConfig,
+): ReadonlyMap<string, readonly IndexedRule[]> {
+  let indexed = keybindingsByKeyCache.get(keybindings);
+  if (indexed) return indexed;
+  const map = new Map<string, IndexedRule[]>();
+  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+    const binding = keybindings[index];
+    if (!binding) continue;
+    const bucket = map.get(binding.shortcut.key);
+    const entry = { index, binding };
+    if (bucket) bucket.push(entry);
+    else map.set(binding.shortcut.key, [entry]);
+  }
+  indexed = map;
+  keybindingsByKeyCache.set(keybindings, indexed);
+  return indexed;
+}
+
 function matchShortcutCommand(
   event: ShortcutEventLike,
   keybindings: ResolvedKeybindingsConfig,
   options: ShortcutMatchOptions | undefined,
   allowDottedIFallback: boolean,
 ): KeybindingCommand | null {
+  if (keybindings.length === 0) return null;
+  const byKey = keybindingsByKey(keybindings);
+  // Every scope resolves every keydown, so rule out unbound keys before building context.
+  const keyboardLayoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
+  const eventKeys = resolveEventKeys(event, keyboardLayoutMap, allowDottedIFallback);
+  let matchedBuckets: (readonly IndexedRule[])[] | null = null;
+  let singleBucket: readonly IndexedRule[] | undefined;
+  for (const key of eventKeys) {
+    const bucket = byKey.get(key);
+    if (!bucket) continue;
+    if (singleBucket === undefined) {
+      singleBucket = bucket;
+    } else {
+      matchedBuckets ??= [singleBucket];
+      matchedBuckets.push(bucket);
+    }
+  }
+  if (singleBucket === undefined) return null;
+
   const platform = resolvePlatform(options);
   const context = resolveContext(options);
   if (options?.context?.editableFocus === undefined && typeof document !== "undefined") {
     context.editableFocus = isEditableFocused(event.target ?? document.activeElement);
   }
 
-  // Every scope resolves every keydown, so rule out other keys before the full match.
-  const keyboardLayoutMap = options?.keyboardLayoutMap ?? getKeyboardLayoutMap();
-  const eventKeys = resolveEventKeys(event, keyboardLayoutMap, allowDottedIFallback);
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    if (!eventKeys.has(binding.shortcut.key)) continue;
-    if (!matchesWhenClause(binding.whenAst, context)) continue;
-    if (
-      !matchesKeybindingShortcut(
-        event,
-        shortcutForContext(binding, context),
-        platform,
-        keyboardLayoutMap,
-        allowDottedIFallback,
-      )
-    )
-      continue;
-    return binding.command;
+  if (matchedBuckets === null) {
+    for (const { binding } of singleBucket) {
+      if (!matchesWhenClause(binding.whenAst, context)) continue;
+      if (
+        !matchesKeybindingShortcut(
+          event,
+          shortcutForContext(binding, context),
+          platform,
+          keyboardLayoutMap,
+          allowDottedIFallback,
+        )
+      ) {
+        continue;
+      }
+      return binding.command;
+    }
+    return null;
   }
-  return null;
+
+  let bestIndex = -1;
+  let bestCommand: KeybindingCommand | null = null;
+  for (const bucket of matchedBuckets) {
+    for (const { index, binding } of bucket) {
+      if (index <= bestIndex) break;
+      if (!matchesWhenClause(binding.whenAst, context)) continue;
+      if (
+        !matchesKeybindingShortcut(
+          event,
+          shortcutForContext(binding, context),
+          platform,
+          keyboardLayoutMap,
+          allowDottedIFallback,
+        )
+      ) {
+        continue;
+      }
+      bestIndex = index;
+      bestCommand = binding.command;
+      break;
+    }
+  }
+  return bestCommand;
 }
 
 export function resolveChatShortcutCommand(
