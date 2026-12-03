@@ -1058,6 +1058,22 @@ describe("scoreMessageMatch", () => {
       quality: 1.1,
       offset: 7,
     });
+    // A decomposed accent takes its letter's place at a camelCase or possessive boundary.
+    for (const text of ["Open Cafe\u0301Tools", "Open Cafe\u0323\u0301Tools"]) {
+      expect(scoreMessageMatch(text, '"open cafe"'), text).toEqual({ quality: 1.25, offset: 0 });
+      expect(findSearchTokenRanges(text, '"open cafe"'), text).toEqual([
+        { start: 0, end: text.indexOf("T") },
+      ]);
+      expect(scoreMessageMatch(text, "tools"), text).toEqual({
+        quality: 1,
+        offset: text.indexOf("T"),
+      });
+    }
+    expect(scoreMessageMatch("Open Cafe\u0301tools", '"open cafe"')).toBeNull();
+    expect(scoreMessageMatch("Cafe\u0301\u2019sandwich", "sandwich")).toEqual({
+      quality: 0.3,
+      offset: 6,
+    });
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
