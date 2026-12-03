@@ -767,6 +767,21 @@ const program = Effect.gen(function* () {
   yield* agent.handleListSessions((request) =>
     Effect.gen(function* () {
       yield* requireAuthentication();
+      const firstPageSize = Number(process.env.T3_ACP_LIST_FIRST_PAGE_SIZE ?? 0);
+      if (firstPageSize > 0) {
+        const listedSession = (number: number) => ({
+          sessionId: `listed-${number}`,
+          cwd: request.cwd ?? process.cwd(),
+        });
+        return request.cursor === "older"
+          ? { sessions: [listedSession(firstPageSize + 1)] }
+          : {
+              sessions: Array.from({ length: firstPageSize }, (_, index) =>
+                listedSession(index + 1),
+              ),
+              nextCursor: "older",
+            };
+      }
       return {
         sessions: [
           {
