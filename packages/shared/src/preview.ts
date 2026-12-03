@@ -23,7 +23,7 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
     if (
       url.origin !== baseUrl.origin &&
       !isLocalLoopbackHost(url.hostname) &&
-      url.hostname !== "0.0.0.0"
+      !isWildcardHost(url.hostname)
     ) {
       return null;
     }
