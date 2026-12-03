@@ -33,6 +33,7 @@ import {
 } from "lucide";
 
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { conversationItems, filterConversationItems } from "./conversationItems.ts";
 import {
   Alert,
   Badge,
@@ -75,10 +76,6 @@ const VERDICT_LABEL: Record<PullRequestReviewVerdict, Marked> = {
   "request-changes": msg("Request changes"),
 };
 
-function isBot(comment: { readonly author: PullRequestComment["author"] }): boolean {
-  return comment.author?.isBot === true || /\[bot\]$/.test(comment.author?.login ?? "");
-}
-
 export function reviewStateLabel(state: string | null): string | null {
   switch (state?.toUpperCase()) {
     case "APPROVED":
@@ -95,8 +92,6 @@ export function reviewStateLabel(state: string | null): string | null {
       return null;
   }
 }
-
-const isDismissed = (state: string | null) => state?.toUpperCase() === "DISMISSED";
 
 export function Markdown(
   h: DetailH,
@@ -606,13 +601,13 @@ export function SummaryTab(
     detail.capabilities.labels === true && detail.viewerPermissions.labels !== false
       ? ("labels" as const)
       : null;
-  const visibleComments = (activity?.comments ?? [])
-    .filter((comment) => comment.kind !== "review-comment")
-    .filter((comment) => !model.hideBots || !isBot(comment))
-    .filter((comment) => !model.hideResolved || !isDismissed(comment.reviewState));
-  const orderedComments =
-    model.commentOrder === "newest" ? visibleComments.toReversed() : visibleComments;
-  const visibleThreads = threads.filter((thread) => !model.hideResolved || !thread.isResolved);
+  // apps/web's Summary: comments and conversations in one list by time, filtered together.
+  const items = conversationItems(activity?.comments ?? [], threads);
+  const visibleItems = filterConversationItems(items, {
+    bots: !model.hideBots,
+    resolved: !model.hideResolved,
+  });
+  const orderedItems = model.commentOrder === "newest" ? visibleItems.toReversed() : visibleItems;
 
   const section = <
     A extends View.Children<PullRequestDetailPanelMessage>,
@@ -660,10 +655,7 @@ export function SummaryTab(
           .children(LucideIcon(h, icon, { size: 14 }), label),
         h.span.class("min-w-0 text-foreground").children(content),
       );
-  const hiddenCount =
-    (activity?.comments ?? []).filter((comment) => comment.kind !== "review-comment").length -
-    visibleComments.length +
-    (threads.length - visibleThreads.length);
+  const hiddenCount = items.length - visibleItems.length;
 
   return h.div.class("flex flex-col").children(
     h.section.class("px-4 pt-2.5 pb-1").children(
@@ -926,7 +918,7 @@ export function SummaryTab(
               m(msg`Comments unavailable. ${{ detail: activityError }}`),
             )
           : null,
-        activity && orderedComments.length === 0 && visibleThreads.length === 0
+        activity && orderedItems.length === 0
           ? h.p
               .class("py-2 text-xs text-muted-foreground")
               .children(
@@ -938,10 +930,15 @@ export function SummaryTab(
                         msg`${plural({ count: hiddenCount }, { one: part`All ${{ count: hiddenCount }} comments are hidden by the filter.`, other: part`All ${{ count: hiddenCount }} comments are hidden by the filter.` })}`,
                       ),
               )
-          : h.div.class("space-y-3").children(
-              orderedComments.map((comment) => CommentCard(h, model, loaded, comment, theme, m)),
-              visibleThreads.map((thread) => ThreadCard(h, model, loaded, thread, theme, m)),
-            ),
+          : h.div
+              .class("space-y-3")
+              .children(
+                orderedItems.map((item) =>
+                  item.kind === "comment"
+                    ? CommentCard(h, model, loaded, item.comment, theme, m)
+                    : ThreadCard(h, model, loaded, item.thread, theme, m),
+                ),
+              ),
         activity?.commentsTruncated
           ? h.p
               .class("text-xs text-muted-foreground")

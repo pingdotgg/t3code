@@ -17,6 +17,7 @@ import { Button, Empty, LucideIcon, SegmentedControl } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
 import { Composer, SummaryTab } from "./PullRequestConversation.ts";
 import { TimelineTab } from "./PullRequestTimelineTab.ts";
+import { commentFilterStore } from "./conversationItems.ts";
 import {
   allowedMergeMethods,
   CONFIRMED_ACTIONS,
@@ -214,8 +215,9 @@ export const PullRequestDetailPanel = Html.component({
         reactionPickerFor: null,
         collapsedSections: ["checks"],
         commentFilterOpen: false,
-        hideBots: true,
-        hideResolved: true,
+        // apps/web's saved comment filter; hidden by default.
+        hideBots: !commentFilterStore.readOr({ bots: false, resolved: false }).bots,
+        hideResolved: !commentFilterStore.readOr({ bots: false, resolved: false }).resolved,
         // apps/web shows the newest comments and activity first.
         commentOrder: "newest",
         timelineOrder: "newest",
@@ -865,8 +867,14 @@ export const PullRequestDetailPanel = Html.component({
         }),
       RequestedOpenCommentFilter: ($) => $.evolve({ commentFilterOpen: true }),
       RequestedCloseCommentFilter: ($) => $.evolve({ commentFilterOpen: false }),
-      ToggledHideBots: ($) => $.evolve({ hideBots: (v) => !v }),
-      ToggledHideResolved: ($) => $.evolve({ hideResolved: (v) => !v }),
+      ToggledHideBots: ($) =>
+        $.evolve({ hideBots: (v) => !v }).run(
+          commentFilterStore.save({ bots: $.model.hideBots, resolved: !$.model.hideResolved }),
+        ),
+      ToggledHideResolved: ($) =>
+        $.evolve({ hideResolved: (v) => !v }).run(
+          commentFilterStore.save({ bots: !$.model.hideBots, resolved: $.model.hideResolved }),
+        ),
       ToggledCommentOrder: ($) =>
         $.evolve({ commentOrder: (o) => (o === "newest" ? "oldest" : "newest") }),
       ToggledTimelineOrder: ($) =>
