@@ -159,7 +159,6 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
-  readonly nativeUsage?: boolean;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly accountUsageReference?: ServerProviderAccountUsageReference;
   readonly version: string | undefined;
@@ -799,11 +798,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
 
   // Optional discovery must finish before the outer timeout can discard the account result.
   const deadlineMs = spawnedAtMs + input.probeTimeoutMs - CODEX_DISCOVERY_MARGIN_MS;
-  const [
-    skillsResponse,
-    models,
-    { config, endpoint, nativeUsage, rateLimits, accountUsageReference },
-  ] = yield* Effect.all(
+  const [skillsResponse, models, configProbe] = yield* Effect.all(
     [
       withCodexDiscoveryDeadline(client.request("skills/list", { cwds: [input.cwd] }), deadlineMs),
       accountResponse.account?.type === "chatgpt"
@@ -824,13 +819,14 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
         Effect.flatMap((config) =>
           Effect.gen(function* () {
             const endpoint = config && codexCustomEndpoint(config.config);
-            const nativeUsage =
-              !input.skipNativeUsage &&
-              config !== undefined &&
-              codexRoutesSpendNativeQuota(accountResponse, config.config);
-            const rateLimits = nativeUsage
-              ? yield* readCodexRateLimits(client, deadlineMs)
-              : undefined;
+            let rateLimits: CodexRateLimitsProbe | undefined;
+            if (!input.skipNativeUsage) {
+              if (config === undefined) {
+                rateLimits = { failure: "Could not read the Codex configuration." };
+              } else if (codexRoutesSpendNativeQuota(accountResponse, config.config)) {
+                rateLimits = yield* readCodexRateLimits(client, deadlineMs);
+              }
+            }
             const accountUsageReference =
               endpoint && config && !input.skipNativeUsage
                 ? yield* readCodexAccountUsageReference({
@@ -843,7 +839,6 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
             return {
               config: config?.config,
               endpoint,
-              nativeUsage,
               rateLimits,
               accountUsageReference,
             };
@@ -854,11 +849,11 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
     { concurrency: "unbounded" },
   );
 
+  const { config, endpoint, rateLimits, accountUsageReference } = configProbe;
   const cyberAccess = Option.getOrUndefined(decodeCodexCyberAccessConfig(config));
   return {
     account: accountResponse,
     endpoint,
-    nativeUsage,
     ...(rateLimits ? { rateLimits } : {}),
     ...(accountUsageReference ? { accountUsageReference } : {}),
     version,
@@ -1179,7 +1174,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
       );
   // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
-    !snapshot.nativeUsage && !accountStatus.message
+    snapshot.rateLimits === undefined && !accountStatus.message
       ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
       : snapshot.rateLimits === undefined || "failure" in snapshot.rateLimits
         ? makeUnavailableUsageLimits({

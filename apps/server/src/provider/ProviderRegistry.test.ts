@@ -964,9 +964,20 @@ it.layer(
         readFails: true,
         expected: "probeFailed" as const,
       },
-    ])("$name", ({ config, delayed, apiKey, readFails, expected }) =>
+      {
+        name: "reports a config read error without requesting quota",
+        configRead: "error" as const,
+        expected: "configFailed" as const,
+      },
+      {
+        name: "reports a config read timeout without requesting quota",
+        configRead: "timeout" as const,
+        expected: "configFailed" as const,
+      },
+    ])("$name", ({ config, configRead, delayed, apiKey, readFails, expected }) =>
       Effect.gen(function* () {
         const usageRequested = yield* Deferred.make<void>();
+        const configRequested = yield* Deferred.make<void>();
         const fs = yield* FileSystem.FileSystem;
         let usageRequests = 0;
         const spawner = ChildProcessSpawner.make(() =>
@@ -995,6 +1006,12 @@ it.layer(
             const answer = (line: string) => {
               const { id, method } = JSON.parse(line) as { id?: number; method?: string };
               if (id === undefined || method === undefined) return Effect.void;
+              if (method === "config/read") {
+                if (configRead === "error") {
+                  return send({ id, error: { code: -32603, message: "Unable to read config" } });
+                }
+                if (configRead === "timeout") return Deferred.succeed(configRequested, undefined);
+              }
               if (method !== "account/rateLimits/read") {
                 return send({ id, result: results[method] ?? {} });
               }
@@ -1053,6 +1070,10 @@ it.layer(
           yield* Deferred.await(usageRequested);
           yield* TestClock.adjust("25 seconds");
         }
+        if (configRead === "timeout") {
+          yield* Deferred.await(configRequested);
+          yield* TestClock.adjust("3 seconds");
+        }
         const status = yield* Fiber.join(fiber);
 
         assert.strictEqual(status.auth.status, "authenticated");
@@ -1062,6 +1083,15 @@ it.layer(
           assert.isUndefined(status.usageLimits?.unavailable);
           assert.strictEqual(status.usageLimits?.windows[0]?.usedPercent, 42);
           assert.isUndefined(status.accountUsageReference);
+        } else if (expected === "configFailed") {
+          assert.strictEqual(usageRequests, 0);
+          assert.isUndefined(status.auth.endpoint);
+          assert.isUndefined(status.accountUsageReference);
+          assert.deepStrictEqual(status.usageLimits?.windows, []);
+          assert.deepStrictEqual(status.usageLimits?.unavailable, {
+            reason: "probeFailed",
+            message: "Could not read the Codex configuration.",
+          });
         } else {
           assert.strictEqual(status.usageLimits?.unavailable?.reason, "unsupported");
           assert.deepStrictEqual(status.usageLimits?.windows, []);

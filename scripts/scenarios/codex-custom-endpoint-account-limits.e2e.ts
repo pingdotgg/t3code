@@ -8,9 +8,11 @@ import { T3_HOME } from "../e2e.config.ts";
 import { ScenarioError } from "./shell.ts";
 import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
+const CONFIG_FAILURE_MARKER = "config-read-fails";
 const CODEX = `#!/usr/bin/env node
+const { existsSync } = require("node:fs");
 const { createInterface } = require("node:readline");
-const { dirname } = require("node:path");
+const { dirname, join } = require("node:path");
 const responses = {
   initialize: {
     userAgent: "codex-cli/0.172.0",
@@ -38,7 +40,11 @@ const responses = {
 };
 createInterface({ input: process.stdin }).on("line", (line) => {
   const { id, method } = JSON.parse(line);
-  if (id !== undefined) process.stdout.write(JSON.stringify({ id, result: responses[method] }) + "\\n");
+  if (id === undefined) return;
+  const response = method === "config/read" && existsSync(join(__dirname, "${CONFIG_FAILURE_MARKER}"))
+    ? { id, error: { code: -32603, message: "Unable to read config" } }
+    : { id, result: responses[method] };
+  process.stdout.write(JSON.stringify(response) + "\\n");
 });
 `;
 
@@ -78,7 +84,7 @@ const configureCodex = Effect.fn("scenario.configureCodex")(function* (origin: s
 });
 
 test(
-  "Codex with a custom endpoint shows the account quota and its reset time in Usage",
+  "Codex Usage shows the account quota for a custom endpoint and a reason if config is unreadable",
   WEB,
   async ({ t3, app, screen }) => {
     await t3.project("demo");
@@ -93,6 +99,20 @@ test(
     await expect(screen.getByText(/^Resets /)).toBeVisible();
     await expect(
       screen.getByText("No usage limits are available for this custom endpoint."),
+    ).toBeVisible();
+
+    await runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        yield* fs.writeFileString(path.join(T3_HOME, "bin", CONFIG_FAILURE_MARKER), "");
+      }),
+    );
+    await screen.getByRole("button", "Refresh limits").tap();
+    await expect(screen.getByText("ChatGPT account limits (reference)")).not.toBeVisible();
+    await app.screenshot("codex-config-unavailable");
+    await expect(
+      screen.getByText("Codex: Could not read the Codex configuration.", { exact: true }),
     ).toBeVisible();
   },
 );
