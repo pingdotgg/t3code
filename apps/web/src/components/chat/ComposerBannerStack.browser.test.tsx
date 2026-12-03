@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts";
 import { InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -8,8 +9,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { ComposerBanner } from "./ComposerBanner";
 import { ComposerStashBadge } from "./ComposerStashBadge";
-import { LIMIT_RECOVERY_ACTIONS_CLASSNAME } from "./UsageLimitRecoveryBanner";
-import { InlineButton } from "../ui/button";
+import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
 import {
   ComposerBannerStack,
   NoticeText,
@@ -153,52 +153,44 @@ it("opens the details of a long notice right above its button", async () => {
   });
 });
 
-it("keeps usage-limit actions inside a narrow banner and shows one details button", async () => {
+it("keeps usage-limit actions inside a narrow banner beside the stash tab, with one details button", async () => {
+  const runId = RunId.make("run-1");
+  const stoppedAt = new Date(2026, 9, 20, 12, 0);
+  const resetAt = new Date(2026, 9, 21, 17, 30).toISOString();
+  using _now = vi.spyOn(Date, "now").mockReturnValue(stoppedAt.getTime());
+  const item = usageLimitRecoveryBannerItem({
+    runId,
+    errorCode: null,
+    resetAt,
+    stoppedAt: stoppedAt.toISOString(),
+    settled: false,
+    requestPending: false,
+    snoozedUntil: null,
+    recovery: { runId, resetAt, autoResume: true },
+    timestampFormat: "24-hour",
+    onChange: async () => {},
+  });
   await using screen = await render(
-    <div
-      data-testid="pane"
-      className="[--chat-composer-drawer-inset:1.375rem]"
-      style={{ width: 200 }}
-    >
+    <div className="[--chat-composer-drawer-inset:1.375rem]" style={{ width: 200 }}>
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
-          <ComposerBannerStack
-            items={[
-              {
-                id: "usage-limit",
-                variant: "warning",
-                icon: <InfoIcon />,
-                title: "Usage limit reached",
-                description: "Resets tomorrow at 17:30",
-                actions: (
-                  <span className={LIMIT_RECOVERY_ACTIONS_CLASSNAME}>
-                    <InlineButton touchTarget="padded">Cancel auto-resume</InlineButton>
-                    <InlineButton touchTarget="padded">Snooze until reset</InlineButton>
-                  </span>
-                ),
-              },
-            ]}
-          />
+          <ComposerBannerStack items={[item]} />
         </ComposerBanner.Column>
         <ComposerStashBadge count={1} menuOpen={false} pulseKey={0} onToggleMenu={() => {}} />
       </ComposerBanner.Dock>
     </div>,
   );
 
-  const banner = screen.getByRole("alert").element();
+  await expect.element(screen.getByText("Cancel auto-resume")).toBeVisible();
   await vi.waitFor(() => {
-    const bannerBox = banner.getBoundingClientRect();
-    const actions = [...banner.querySelectorAll('[data-slot="inline-button"]')];
-    expect(actions).toHaveLength(2);
-    for (const action of actions) {
-      const box = action.getBoundingClientRect();
-      expect(box.left).toBeGreaterThanOrEqual(bannerBox.left - 0.5);
-      expect(box.right).toBeLessThanOrEqual(bannerBox.right + 0.5);
+    const banner = screen.getByRole("alert").element().getBoundingClientRect();
+    for (const label of ["Cancel auto-resume", "Snooze until reset"]) {
+      const action = screen.getByRole("button", { name: label }).element().getBoundingClientRect();
+      expect(action.left).toBeGreaterThanOrEqual(banner.left - 0.5);
+      expect(action.right).toBeLessThanOrEqual(banner.right + 0.5);
     }
-
-    const details = banner.querySelectorAll(
-      'button[aria-label^="Show full title"], button[aria-label^="Show details"]',
+    expect(screen.getByRole("button", { name: /^Show (full title|details)/ }).all()).toHaveLength(
+      1,
     );
-    expect(details).toHaveLength(1);
   });
 });
