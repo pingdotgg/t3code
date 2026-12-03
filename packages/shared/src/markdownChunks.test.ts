@@ -900,6 +900,30 @@ describe("chunked Markdown footnotes", () => {
     },
   );
 
+  it.each([
+    ["a quoted line", "> [^b]: Quoted note", "", ""],
+    ["a quoted continuation", "> [^b]: Quoted\n> note", "", ""],
+    ["a lazy continuation", "> [^b]: Quoted\nnote", "", ""],
+    ["a nested quote", "> > [^b]: Nested note", "", ""],
+    ["a later quote paragraph", "> [^b]: Quoted note", "\n>\n> Other text", ""],
+    ["a deeper quote", "> [^b]: Quoted note", "\n> > Deeper text", ""],
+    ["a following heading", "> [^b]: Quoted note", "\n# Heading", ""],
+    ["a later definition", "> [^b]: Quoted note", "\n\n[^c]: Plain note", "\n\n[^c]: Plain note"],
+  ])("collects a footnote definition from %s", (_name, definition, after, collectedAfter) => {
+    const source = `Real[^b] and[^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${definition}${after}`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks).toHaveLength(2);
+    expect(footnotes?.chunkRefs).toEqual([collectedAfter ? ["b", "c"] : ["b"], []]);
+    const section = buildMarkdownFootnotesSection(definitions, footnotes);
+    expect(section?.text).toBe(
+      `${collectedAfter ? "[^b] [^c]" : "[^b]"}\n\n${definition}${collectedAfter}`,
+    );
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const footnotesHtml = (text: string) =>
+      /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
+    expect(footnotesHtml(section!.text)).toBe(footnotesHtml(source));
+  });
+
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote-like reference in indented code after a list dedented with %j literal",
     (indent) => {
