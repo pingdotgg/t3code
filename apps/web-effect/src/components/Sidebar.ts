@@ -86,6 +86,7 @@ import {
   includesProject,
   filterProjectsByQuery,
   includesThread,
+  type SidebarThread,
 } from "./sidebar/sidebarLogic.ts";
 import {
   ConfirmDialog,
@@ -125,7 +126,7 @@ import {
   type UnsentDraft,
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
-import { listedDrafts, TreeButtonRef, treeKeyOf } from "./sidebar/sidebarTree.ts";
+import { listedDrafts, shelfKeyOf, TreeButtonRef, treeKeyOf } from "./sidebar/sidebarTree.ts";
 import {
   clampWidth,
   maxWidthOf,
@@ -156,6 +157,9 @@ import {
   pressedSearchKey,
   pressedShortcut,
   pressedTreeKey,
+  focusedThreadRow,
+  leftThreadRow,
+  movedFocusedThread,
   projectMenuAction,
   revealedSelectedThread,
   resizeByKey,
@@ -163,6 +167,7 @@ import {
   runUndo,
   scopedTo,
   settleThreads,
+  dismissWoke,
   showMoreSettled,
   snoozeDefault,
   startRename,
@@ -493,6 +498,7 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   confirmThreadArchive: settings.confirmThreadArchive,
   identificationMode: settings.environmentIdentificationMode,
   rowLayout: settings.sidebarRowLayout,
+  projectSortOrder: settings.sidebarProjectSortOrder,
 });
 
 /** apps/web's SIDEBAR_COLLAPSE_DRAG_RATIO: let go below a quarter of the minimum, it closes. */
@@ -501,11 +507,13 @@ const COLLAPSE_DRAG_RATIO = 0.75;
 type ResizeDrag =
   | { readonly _tag: "Resized"; readonly width: number }
   | { readonly _tag: "Released"; readonly width: number }
+  | { readonly _tag: "PassedCollapse" }
   | { readonly _tag: "Collapsed" };
 
 /**
- * Drags the sidebar's edge: reports each width while the pointer is held, and the last on release,
- * or that it was let go far past `minWidth`. The main column keeps its own minimum width.
+ * Drags the sidebar's edge: reports each width while the pointer is held, and the last on release.
+ * Past the collapse threshold it reports that once, and on release that it was let go there. The
+ * main column keeps its own minimum width.
  */
 const TrackSidebarResize = Mount.makeStream(
   "TrackSidebarResize",
@@ -532,17 +540,18 @@ const TrackSidebarResize = Mount.makeStream(
             const onMove = (event: PointerEvent) => {
               if (!dragging) return;
               const raw = event.clientX - (node.parentElement?.getBoundingClientRect().left ?? 0);
-              last =
-                raw < minWidth * (1 - COLLAPSE_DRAG_RATIO)
-                  ? { _tag: "Collapsed" }
-                  : {
-                      _tag: "Resized",
-                      width: Math.min(
-                        maxWidthOf(minWidth, window.innerWidth),
-                        clampWidth(raw, minWidth),
-                      ),
-                    };
-              if (last._tag === "Resized") Queue.offerUnsafe(queue, last);
+              if (raw < minWidth * (1 - COLLAPSE_DRAG_RATIO)) {
+                if (last?._tag !== "PassedCollapse") {
+                  last = { _tag: "PassedCollapse" };
+                  Queue.offerUnsafe(queue, last);
+                }
+                return;
+              }
+              last = {
+                _tag: "Resized",
+                width: Math.min(maxWidthOf(minWidth, window.innerWidth), clampWidth(raw, minWidth)),
+              };
+              Queue.offerUnsafe(queue, last);
             };
             const onUp = () => {
               if (!dragging) return;
@@ -550,7 +559,9 @@ const TrackSidebarResize = Mount.makeStream(
               if (last !== null) {
                 Queue.offerUnsafe(
                   queue,
-                  last._tag === "Resized" ? { _tag: "Released", width: last.width } : last,
+                  last._tag === "Resized"
+                    ? { _tag: "Released", width: last.width }
+                    : { _tag: "Collapsed" },
                 );
               }
             };
@@ -663,6 +674,8 @@ export const SidebarNoDeps = SidebarDef.make({
       jumpHints: false,
       mainAppUrl: null,
       resizingWidth: null,
+      collapsePreview: false,
+      focusedRow: null,
       titleWidth: 0,
       error: null,
       // Like apps/web, no stage artwork or pill until the stored settings arrive.
@@ -784,6 +797,9 @@ export const SidebarNoDeps = SidebarDef.make({
       return $.model;
     },
     PressedTreeKey: ($, { row, key }) => $.combine(pressedTreeKey(row, key)),
+    FocusedThreadRow: ($, { row }) => $.combine(focusedThreadRow(row)),
+    LeftThreadRow: ($, { row }) => $.combine(leftThreadRow(row)),
+    MovedFocusedThread: ($, { shelf }) => $.combine(movedFocusedThread(shelf)),
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
     DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
@@ -826,6 +842,7 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedSnoozeThread: ($, { thread }) => $.combine(snoozeDefault(thread)),
     PressedUnsnoozeThread: ($, { thread }) =>
       $.emit(SidebarEvents.RequestedUnsnoozeThread({ thread })),
+    PressedDismissWoke: ($, { thread }) => $.combine(dismissWoke(thread)),
     PressedPullRequestBadge: ($, { thread, url }) =>
       $.emit(SidebarEvents.RequestedOpenPullRequest({ thread, url })),
     PressedDeleteThread: ($, { thread }) => $.emit(SidebarEvents.RequestedDeleteThread({ thread })),
@@ -859,13 +876,19 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>
-      $.evolve({ resizingWidth: clampWidth(width, minWidthOf($.model.titleWidth)) }),
+      $.evolve({
+        resizingWidth: clampWidth(width, minWidthOf($.model.titleWidth)),
+        collapsePreview: false,
+      }),
+    DraggedSidebarPastCollapse: ($) => $.evolve({ collapsePreview: true }),
     ReleasedSidebarResize: ($, { width }) =>
-      $.evolve({ resizingWidth: null }).run(
+      $.evolve({ resizingWidth: null, collapsePreview: false }).run(
         StoredSidebarWidth.set(clampWidth(width, minWidthOf($.model.titleWidth))),
       ),
     ReleasedSidebarCollapse: ($) =>
-      $.evolve({ resizingWidth: null }).emit(SidebarEvents.RequestedCollapseSidebar()),
+      $.evolve({ resizingWidth: null, collapsePreview: false }).emit(
+        SidebarEvents.RequestedCollapseSidebar(),
+      ),
     // apps/web forgets the saved width, so the sidebar opens at its default again.
     DoubleClickedResizeRail: ($) =>
       $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(SIDEBAR_DEFAULT_WIDTH)),
@@ -1056,6 +1079,12 @@ export const SidebarNoDeps = SidebarDef.make({
       selectedRef === null || model.search.trim().length > 0
         ? undefined
         : props.threads.find((thread) => sameThreadRef(thread.ref, selectedRef));
+    const focusedRow = model.focusedRow;
+    const isFocused = (thread: SidebarThread) => threadKey(thread.ref) === focusedRow?.id;
+    const focusedShelf =
+      focusedRow === null
+        ? null
+        : shelfKeyOf(props.threads.find(isFocused) ?? model.olderSettled.threads.find(isFocused));
     const intentRef = model.intentThread;
     const intent =
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
@@ -1071,6 +1100,12 @@ export const SidebarNoDeps = SidebarDef.make({
         ),
       intent !== null &&
         Subscription.make("threadIntent", threadKey(intent.ref), () => prefetchThread(intent.ref)),
+      // apps/web's sidebar tree `restoreFocus`: a row that moves shelves draws anew, so focus
+      // follows it there.
+      focusedShelf !== null &&
+        Subscription.make("focusFollowsRow", `${focusedRow?.id}\n${focusedShelf}`, () =>
+          Stream.make(SidebarMessage.MovedFocusedThread({ shelf: focusedShelf })),
+        ),
       revealThread !== undefined &&
         Subscription.make("revealSelectedThread", threadKey(revealThread.ref), () =>
           Stream.make(SidebarMessage.ChangedSelectedThread({ thread: revealThread.ref })),
@@ -1205,6 +1240,7 @@ export const SidebarNoDeps = SidebarDef.make({
   view: (h, model) => {
     const ctx = ctxOf(h.props, model, h);
     const width = sidebarWidthOf(model, h.reads);
+    const shownWidth = `min(${width}px, 85vw, max(${minWidthOf(model.titleWidth)}px, 100vw - ${MAIN_COLUMN_MIN_WIDTH}px))`;
     const { derived, m } = ctx;
     const rows: RowContext = {
       props: ctx.props,
@@ -1368,7 +1404,7 @@ export const SidebarNoDeps = SidebarDef.make({
           ...derived.shownWorking.map((thread) =>
             SlimRow(h, rows, thread, "working", jumpOf(thread.ref)),
           ),
-          partition.snoozed.length > 0 || model.dragging !== null
+          partition.snoozed.length > 0
             ? SectionHeader(h, rows, {
                 section: "snoozed",
                 label: m(msg({ context: "sidebar section" })`Snoozed`),
@@ -1387,10 +1423,7 @@ export const SidebarNoDeps = SidebarDef.make({
             count: derived.settledCount,
             expanded: h.reads.settledExpanded,
             onToggle: SidebarMessage.ToggledSettled(),
-            pinToBottom:
-              partition.working.length === 0 &&
-              partition.snoozed.length === 0 &&
-              model.dragging === null,
+            pinToBottom: partition.working.length === 0 && partition.snoozed.length === 0,
           }),
           ...derived.shownSettled.map((thread) =>
             SlimRow(h, rows, thread, "settled", jumpOf(thread.ref)),
@@ -1431,10 +1464,15 @@ export const SidebarNoDeps = SidebarDef.make({
         // F6 stops here first, as apps/web's AppSidebarLayout marks it.
         .attrs(workspaceAreaAttrs("sidebar", 0))
         // The main column keeps its own minimum, as apps/web's maximum sidebar width leaves it.
+        // A drag past the collapse threshold slides it out at once, as apps/web previews the
+        // collapse, and back when the drag returns.
         .attr(
           "style",
-          `width:min(${width}px, 85vw, max(${minWidthOf(model.titleWidth)}px, 100vw - ${MAIN_COLUMN_MIN_WIDTH}px))`,
+          model.collapsePreview
+            ? `width:${shownWidth};margin-left:calc(-1 * ${shownWidth})`
+            : `width:${shownWidth}`,
         )
+        .attr("data-sidebar-drag-state", model.collapsePreview ? "collapsed" : undefined)
         .class(
           "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
           // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
@@ -1789,9 +1827,11 @@ export const SidebarNoDeps = SidebarDef.make({
                 Mount.map((drag) =>
                   drag._tag === "Collapsed"
                     ? SidebarMessage.ReleasedSidebarCollapse()
-                    : drag._tag === "Released"
-                      ? SidebarMessage.ReleasedSidebarResize({ width: drag.width })
-                      : SidebarMessage.ResizedSidebar({ width: drag.width }),
+                    : drag._tag === "PassedCollapse"
+                      ? SidebarMessage.DraggedSidebarPastCollapse()
+                      : drag._tag === "Released"
+                        ? SidebarMessage.ReleasedSidebarResize({ width: drag.width })
+                        : SidebarMessage.ResizedSidebar({ width: drag.width }),
                 ),
               ),
             ),

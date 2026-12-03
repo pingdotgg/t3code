@@ -41,6 +41,7 @@ import {
   type SidebarProject,
   type SidebarThread,
   sidebarThreadOf,
+  wokeAtUnseen,
 } from "./sidebarLogic.ts";
 import {
   buildBulkMenuItems,
@@ -57,6 +58,8 @@ import { RenameInput } from "./SidebarRows.ts";
 import {
   listedDrafts,
   sidebarTreeRows,
+  focusTarget,
+  shelfKeyOf,
   ThreadRowRef,
   TreeButtonRef,
   treeMove,
@@ -418,6 +421,17 @@ export const settleThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
         }),
       ),
     );
+  });
+
+/** apps/web's Woke button: the thread counts as seen as of its wake, so the status goes. */
+export const dismissWoke = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const thread = threadOf(ctx.derived, ref);
+    const wokeAt = thread === undefined ? null : wokeAtUnseen(thread, ctx.derived.now);
+    return wokeAt === null
+      ? $.model
+      : $.run(...operationsRun([SidebarOperation.VisitThread({ thread: ref, visitedAt: wokeAt })]));
   });
 
 const unsettleThreads = (refs: ReadonlyArray<ScopedThreadRef>) =>
@@ -1252,8 +1266,6 @@ export const droppedOnSection = (section: string, dragged: ScopedThreadRef) =>
     switch (section) {
       case "settled":
         return $.combine(settleThreads([dragged]), endDrag);
-      case "snoozed":
-        return $.combine(snoozeDefault(dragged), endDrag);
       case "pinned":
         return $.evolve({ dragging: null }).emit(
           SidebarEvents.RequestedTogglePinThread({ thread: dragged, pinned: true }),
@@ -1294,14 +1306,7 @@ export const sidebarWidthOf = (
 /** Moves focus between rows, or opens and closes a header, as apps/web's sidebar tree. */
 export const pressedTreeKey = (row: string, key: string) =>
   SidebarDef.update(($) => {
-    const ctx = ctxFor($);
-    const rows = sidebarTreeRows({
-      derived: ctx.derived,
-      model: $.model,
-      drafts: listedDrafts($.model, unsentDraftProjectKey),
-      expanded: $.reads,
-    });
-    const move = treeMove(rows, row, key);
+    const move = treeMove(treeRowsOf(ctxFor($), $.reads), row, key);
     if (move === null) return $.model;
     if (move._tag === "Toggle") {
       return move.toggle.kind === "folder"
@@ -1312,6 +1317,54 @@ export const pressedTreeKey = (row: string, key: string) =>
       move.row.element === "thread"
         ? HtmlCommand.focus(ThreadRowRef.at(move.row.id), silent)
         : HtmlCommand.focus(TreeButtonRef.at(move.row.id), silent),
+    );
+  });
+
+const treeRowsOf = (ctx: Ctx, expanded: Inputs["reads"]) =>
+  sidebarTreeRows({
+    derived: ctx.derived,
+    model: ctx.model,
+    drafts: listedDrafts(ctx.model, unsentDraftProjectKey),
+    expanded,
+  });
+
+/** Remembers the focused thread row and its shelf, so focus can follow it. */
+export const focusedThreadRow = (row: string) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const rows = treeRowsOf(ctx, $.reads);
+    const index = rows.findIndex((candidate) => candidate.id === row);
+    const thread = ctx.derived.threadByKey.get(row);
+    return $.evolve({
+      focusedRow: {
+        id: row,
+        parent: rows[index]?.parent ?? null,
+        index,
+        shelf: shelfKeyOf(thread),
+      },
+    });
+  });
+
+export const leftThreadRow = (row: string) =>
+  SidebarDef.update(($) =>
+    $.model.focusedRow?.id === row ? $.evolve({ focusedRow: null }) : $.model,
+  );
+
+/**
+ * The focused row's thread moved shelves, or went: focus follows it, else lands where it was.
+ * Not scrolled to, as apps/web: a settled row goes to the bottom shelf, away from the reading.
+ */
+export const movedFocusedThread = (shelf: string) =>
+  SidebarDef.update(($) => {
+    const focused = $.model.focusedRow;
+    if (focused === null || focused.shelf === shelf) return $.model;
+    const target = focusTarget(treeRowsOf(ctxFor($), $.reads), focused);
+    const moved = $.evolve({ focusedRow: { ...focused, shelf } });
+    if (target === undefined) return moved;
+    return moved.run(
+      target.element === "thread"
+        ? HtmlCommand.focus(ThreadRowRef.at(target.id), silent, { preventScroll: true })
+        : HtmlCommand.focus(TreeButtonRef.at(target.id), silent, { preventScroll: true }),
     );
   });
 

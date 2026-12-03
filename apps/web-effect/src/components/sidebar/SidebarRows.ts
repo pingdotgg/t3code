@@ -513,16 +513,7 @@ interface RowState {
 }
 
 function rowState(view: RowView, thread: SidebarThread): RowState {
-  const status = resolveThreadStatus(thread);
-  const isUnread = !view.isActive && isUnreadThread(thread);
-  const top = resolveTopStatus({
-    thread,
-    status,
-    isUnread,
-    isWoke: view.woke,
-    connection: view.connection,
-    resolve: view.m,
-  });
+  const top = topStatusOf(view, thread);
   const project =
     view.favicon && view.project ? { ...view.project, faviconUrl: view.favicon } : view.project;
   return {
@@ -622,6 +613,15 @@ function rowSurface(
         });
 }
 
+/**
+ * Reports focus arriving at and leaving a thread row, its controls included, so focus can follow
+ * the row to another shelf. A row removed while focused reports nothing, as its focus is lost.
+ */
+const trackRowFocus = (li: H["li"], row: string) =>
+  li
+    .on("focusin", ({ within }) => (within ? undefined : SidebarMessage.FocusedThreadRow({ row })))
+    .on("focusout", ({ within }) => (within ? undefined : SidebarMessage.LeftThreadRow({ row })));
+
 function surfaceClass(view: RowView, recede: boolean) {
   return [
     "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -648,32 +648,67 @@ function JumpBadge<Msg>(h: Html.H<Msg>, label: string) {
 
 function TopStatusLabel(h: H, view: RowView, thread: SidebarThread, iconSize = 16) {
   return (
-    topStatusNode(h, view, thread, iconSize) ??
+    topStatusNode(h, topStatusOf(view, thread), iconSize) ??
     h.span.class("tabular-nums text-secondary-label").children(view.age)
   );
 }
 
-/** The thread's status, such as Working or Done, or null when only its age shows. */
-function topStatusNode<Msg>(
-  h: Html.H<Msg>,
+function topStatusOf(
   view: Pick<RowView, "isActive" | "woke" | "m" | "connection">,
   thread: SidebarThread,
-  iconSize = 16,
 ) {
-  const status = resolveThreadStatus(thread);
-  const isUnread = !view.isActive && isUnreadThread(thread);
-  const top = resolveTopStatus({
+  return resolveTopStatus({
     thread,
-    status,
-    isUnread,
+    status: resolveThreadStatus(thread),
+    isUnread: !view.isActive && isUnreadThread(thread),
     isWoke: view.woke,
     connection: view.connection,
     resolve: view.m,
   });
+}
+
+/**
+ * The thread's status, such as Working or Done, or null when only its age shows. A Woke status
+ * is apps/web's button that dismisses it, when the row can send `dismissWoke`.
+ */
+function topStatusNode<Msg>(
+  h: Html.H<Msg>,
+  top: ReturnType<typeof topStatusOf>,
+  iconSize = 16,
+  woke?: { readonly m: M; readonly key: string; readonly dismiss: Msg },
+) {
   if (top === null) return null;
+  if (top.icon === "woke" && woke !== undefined) {
+    return WokeButton(h, woke.m, woke.key, woke.dismiss, iconSize, top.label);
+  }
   return h.span
     .class("inline-flex items-center gap-1 font-medium", top.className)
     .children(StatusIcon(h, top.icon, iconSize), top.label);
+}
+
+/** apps/web's Woke status on a woken row: pressing it dismisses the notification. */
+function WokeButton<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  key: string,
+  onPress: Msg,
+  iconSize: number,
+  label: string,
+) {
+  const dismiss = m(msg("Dismiss Woke notification"));
+  return sidebarTip(h, {
+    id: `woke:${key}`,
+    label: dismiss,
+    element: PlainButton(h, { onPress })
+      .attr("aria-label", dismiss)
+      .class(
+        "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium text-warning-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+      )
+      .children(
+        LucideIcon(h, AlarmClock, { size: iconSize }),
+        h.span.attr("role", "status").children(label),
+      ),
+  });
 }
 
 function PinIndicator(h: H, m: M, thread: SidebarThread) {
@@ -858,6 +893,8 @@ export interface CardSlots<Msg> {
   /** The status slot's hover controls, which replace the time or status. */
   readonly actions: ReadonlyArray<Slot<Msg>>;
   readonly jumpLabel: string | null;
+  /** Sent by a Woke status, which then shows as a button. */
+  readonly dismissWoke?: Msg | undefined;
 }
 
 export interface CardLook {
@@ -885,7 +922,15 @@ export function CardLines<Msg>(
   slots: CardSlots<Msg>,
 ) {
   const { layout, m } = look;
-  const status = topStatusNode(h, look, thread);
+  const top = topStatusOf(look, thread);
+  const status = topStatusNode(
+    h,
+    top,
+    16,
+    slots.dismissWoke === undefined
+      ? undefined
+      : { m, key: threadKey(thread.ref), dismiss: slots.dismissWoke },
+  );
   const titleLine =
     CARD_LINES.find((line) => layout[line].some((t) => t.id === "title")) ?? "middle";
   // A spacer on the title's line takes the free space, so the title keeps its natural width.
@@ -1040,6 +1085,8 @@ export function CardLines<Msg>(
     reservesWrappedTitle: titleWraps && !titleGrows,
   });
   const slotted = statusInSlot && status !== null ? status : timeInSlot ? look.age : null;
+  // As apps/web: a Woke button in the slot stays pressable beside the hover controls.
+  const wokeInSlot = statusInSlot && top?.icon === "woke" && slots.dismissWoke !== undefined;
   return h.div
     .class(
       "relative z-10 px-2.5 py-2",
@@ -1070,8 +1117,9 @@ export function CardLines<Msg>(
             .children(
               h.span
                 .class(
-                  "pointer-events-none flex items-center self-center tabular-nums text-secondary-label",
-                  slots.actions.length > 0
+                  "flex items-center self-center tabular-nums text-secondary-label",
+                  wokeInSlot ? "" : "pointer-events-none",
+                  slots.actions.length > 0 && !wokeInSlot
                     ? "group-hover:absolute group-hover:right-0 group-hover:opacity-0 group-has-[:focus-visible]:absolute group-has-[:focus-visible]:right-0 group-has-[:focus-visible]:opacity-0"
                     : "",
                 )
@@ -1115,7 +1163,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
   });
   const pinned = thread.pinned === true;
   const prBadge = pullRequestBadge(thread, m);
-  return h.li
+  return trackRowFocus(h.li, threadKey(thread.ref))
     .key(threadKey(thread.ref))
     .attr("data-thread-item", threadKey(thread.ref))
     .class("list-none py-0.5")
@@ -1179,6 +1227,7 @@ function drawThreadCard(h: H, thread: SidebarThread, view: RowView) {
                 }),
               ],
               jumpLabel: view.jumpLabel,
+              dismissWoke: SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
             },
           ),
         ),
@@ -1263,7 +1312,7 @@ export function SlimRow(
               ),
             ];
   const receded = section === "settled";
-  return h.li
+  return trackRowFocus(h.li, key)
     .key(`${section}:${key}`)
     .class("list-none")
     .children(
@@ -1316,20 +1365,22 @@ export function SlimRow(
                   )
                   .children(
                     view.woke
-                      ? h.span
-                          .class(
-                            "inline-flex items-center gap-1 font-medium text-warning-foreground",
-                          )
-                          .children(
-                            LucideIcon(h, AlarmClock, { size: 12 }),
-                            m(msg({ context: "thread status: woke from snooze" })`Woke`),
-                          )
+                      ? WokeButton(
+                          h,
+                          m,
+                          key,
+                          SidebarMessage.PressedDismissWoke({ thread: thread.ref }),
+                          12,
+                          m(msg({ context: "thread status: woke from snooze" })`Woke`),
+                        )
                       : trailing,
                     view.jumpLabel !== null && JumpBadge(h, view.jumpLabel),
                   ),
                 h.span
                   .class(
                     "pointer-events-none absolute inset-y-0 right-0 flex items-stretch opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100",
+                    // Beside a Woke button rather than over it, as apps/web.
+                    view.woke ? "group-hover:static has-[:focus-visible]:static" : "",
                   )
                   .children(actions),
               ),
@@ -1355,40 +1406,44 @@ export function SectionHeader(
     readonly pinToBottom?: boolean;
   },
 ) {
-  const dragging = ctx.model.dragging !== null && ctx.model.dragging.section !== options.section;
-  return h.li
+  // As apps/web: a drag can settle a thread, but Working and Snoozed take no drops.
+  const acceptsDrop = options.section === "settled";
+  const dragging =
+    acceptsDrop && ctx.model.dragging !== null && ctx.model.dragging.section !== options.section;
+  const header = h.li
     .key(`header:${options.section}`)
-    .class("relative mx-0.5 h-8 shrink-0 list-none", options.pinToBottom ? "mt-auto" : "")
-    .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
-    .on("drop", ({ data }) => {
-      const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
-      return dragged
-        ? SidebarMessage.DroppedOnSection({ section: options.section, dragged })
-        : undefined;
-    })
-    .children(
-      PlainButton(h, { onPress: options.onToggle })
-        .ref(TreeButtonRef.at(`shelf:${options.section}`))
-        .attr("aria-expanded", options.expanded ? "true" : "false")
-        .attr("data-sidebar-row", `shelf:${options.section}`)
-        .on("keydown", treeKeyOf(`shelf:${options.section}`), { preventDefault: true })
-        .class(
-          "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
-          dragging ? "text-sidebar-foreground/80" : "text-sidebar-muted-foreground",
-        )
-        .children(
-          h.span.class("min-w-0 truncate").children(options.label),
-          // A header with a trailing count drops its rule so it doesn't read as a leader.
-          h.span.attr("aria-hidden", "true").class("invisible h-px min-w-2 flex-1"),
-          h.span.class("font-normal tabular-nums").children(String(options.count)),
-          h.span
-            .class(
-              "inline-flex shrink-0 transition-transform",
-              options.expanded ? "" : "-rotate-90",
-            )
-            .children(LucideIcon(h, ChevronDown, { size: 12 })),
-        ),
-    );
+    .class("relative mx-0.5 h-8 shrink-0 list-none", options.pinToBottom ? "mt-auto" : "");
+  return (
+    acceptsDrop
+      ? header
+          .dropTarget({ accepts: [THREAD_DRAG_TYPE], dropEffect: "move" })
+          .on("drop", ({ data }) => {
+            const dragged = threadOfDomKey(data[THREAD_DRAG_TYPE]);
+            return dragged
+              ? SidebarMessage.DroppedOnSection({ section: options.section, dragged })
+              : undefined;
+          })
+      : header
+  ).children(
+    PlainButton(h, { onPress: options.onToggle })
+      .ref(TreeButtonRef.at(`shelf:${options.section}`))
+      .attr("aria-expanded", options.expanded ? "true" : "false")
+      .attr("data-sidebar-row", `shelf:${options.section}`)
+      .on("keydown", treeKeyOf(`shelf:${options.section}`), { preventDefault: true })
+      .class(
+        "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        dragging ? "text-sidebar-foreground/80" : "text-sidebar-muted-foreground",
+      )
+      .children(
+        h.span.class("min-w-0 truncate").children(options.label),
+        // A header with a trailing count drops its rule so it doesn't read as a leader.
+        h.span.attr("aria-hidden", "true").class("invisible h-px min-w-2 flex-1"),
+        h.span.class("font-normal tabular-nums").children(String(options.count)),
+        h.span
+          .class("inline-flex shrink-0 transition-transform", options.expanded ? "" : "-rotate-90")
+          .children(LucideIcon(h, ChevronDown, { size: 12 })),
+      ),
+  );
 }
 
 /** A drop zone that names the section a dragged row would land in. */

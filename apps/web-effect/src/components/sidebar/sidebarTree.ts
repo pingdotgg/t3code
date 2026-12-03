@@ -3,6 +3,7 @@ import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 
 import type { SidebarDerived } from "./sidebarDerive.ts";
+import { isWorking, type SidebarThread } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type UnsentDraft } from "./sidebarSchema.ts";
 
 // apps/web's sidebarTree: the arrow keys move focus between rows without opening them, as in
@@ -115,7 +116,7 @@ export function sidebarTreeRows(input: {
     ...shelf(
       "snoozed",
       expanded.snoozedExpanded,
-      partition.snoozed.length > 0 || model.dragging !== null,
+      partition.snoozed.length > 0,
       derived.shownSnoozed,
     ),
     ...shelf("settled", expanded.settledExpanded, true, derived.shownSettled),
@@ -123,6 +124,35 @@ export function sidebarTreeRows(input: {
       ? [{ id: "settled:more", parent: "shelf:settled", element: "button" as const }]
       : []),
   ];
+}
+
+/**
+ * What decides the shelf a thread shows on. A row that moves shelves draws anew and drops the
+ * focus, so a change here is when focus follows it, as apps/web's sidebar tree `restoreFocus`.
+ */
+export const shelfKeyOf = (thread: SidebarThread | undefined): string =>
+  thread === undefined
+    ? "gone"
+    : [
+        thread.pinned === true,
+        thread.settled === true,
+        thread.snoozedUntil ?? "",
+        isWorking(thread),
+      ].join("|");
+
+/**
+ * Where focus goes when the focused row moved or went: the row itself, else the row it sat under,
+ * else whichever row now has its place.
+ */
+export function focusTarget(
+  rows: ReadonlyArray<TreeRow>,
+  focused: { readonly id: string; readonly parent: string | null; readonly index: number },
+): TreeRow | undefined {
+  return (
+    rows.find((row) => row.id === focused.id) ??
+    rows.find((row) => row.id === focused.parent) ??
+    rows[Math.min(Math.max(focused.index, 0), rows.length - 1)]
+  );
 }
 
 export type TreeMove =

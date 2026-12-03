@@ -12,7 +12,7 @@ import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
 import { SidebarEvents, SidebarMessage, SidebarNoDeps } from "./Sidebar.ts";
-import { SidebarOperation } from "./sidebar/sidebarSchema.ts";
+import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
   StoredSettledShelf,
@@ -21,7 +21,7 @@ import {
   StoredWorkingShelf,
 } from "./sidebar/sidebarStored.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
-import { ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
+import { shelfKeyOf, ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import { ctxOf, RunSidebarOperations } from "./sidebar/sidebarUpdate.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
@@ -196,6 +196,97 @@ describe("Sidebar", () => {
       SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowLeft" }),
     );
     assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("dismisses a woken thread's Woke status as seen at its wake", () => {
+    const wokeAt = "2026-11-26T03:30:00.000Z";
+    const woken = sidebarThreadOf({
+      ...thread("thread-2", "Port the sidebar", "2026-11-26T02:00:00.000Z"),
+      snoozedAt: "2026-11-26T02:30:00.000Z",
+      snoozedUntil: wokeAt,
+      lastVisitedAt: "2026-11-26T02:00:00.000Z",
+    });
+    const s = story()
+      .props((current) => ({ ...current, threads: [first!, woken] }))
+      .send(SidebarMessage.PressedDismissWoke({ thread: woken.ref }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.VisitThread({ thread: woken.ref, visitedAt: wokeAt })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop);
+  });
+
+  it("orders projects by the sidebarProjectSortOrder setting", () => {
+    const late = sidebarThreadOf({
+      ...thread("thread-3", "Ship the site", "2026-11-26T01:00:00.000Z"),
+      projectId: ProjectId.make("proj-3"),
+      createdAt: "2026-11-26T03:30:00.000Z",
+    });
+    const s = story().props((current) => ({ ...current, threads: [first!, late] }));
+    const orderBy = (projectSortOrder: SidebarSettings["projectSortOrder"]) => {
+      s.send(
+        SidebarMessage.ChangedClientSettings({
+          settings: { ...s.model.settings, projectSortOrder },
+        }),
+      );
+      return ctxOf(s.current.props, s.model, {
+        reads: { ...SHELVES, i18n: { locale: "en" }, now: NOW },
+        queries: s.queries,
+      }).derived.orderedProjects.map((row) => row.title);
+    };
+    assert.deepStrictEqual(orderBy("updated_at"), ["codething-mvp", "website", "effect"]);
+    assert.deepStrictEqual(orderBy("created_at"), ["website", "codething-mvp", "effect"]);
+    assert.deepStrictEqual(orderBy("manual"), ["codething-mvp", "effect", "website"]);
+  });
+
+  it("takes no drop on the Snoozed shelf, as apps/web", () => {
+    const s = story()
+      .send(SidebarMessage.StartedThreadDrag({ thread: second!.ref, section: "active" }))
+      .send(SidebarMessage.DroppedOnSection({ section: "snoozed", dragged: second!.ref }));
+    assert.isNull(s.model.dragging);
+    assert.strictEqual(s.current.pending.length, 0);
+    assert.isNull(s.model.undo);
+  });
+
+  it("moves focus with a row that changes shelves, or to the row in its place", () => {
+    const key = threadKey(second!.ref);
+    const focusedRef = (cursor: ReturnType<typeof story>) =>
+      cursor.current.pending[0]?.command.args;
+    const s = story().send(SidebarMessage.FocusedThreadRow({ row: key }));
+    assert.include(s.subscriptions.join(), "focusFollowsRow");
+    // Nothing moved, so focus stays where it is.
+    s.send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(second) }));
+    assert.strictEqual(s.current.pending.length, 0);
+
+    const pinned = { ...second!, pinned: true };
+    s.props((current) => ({ ...current, threads: [first!, pinned] }))
+      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(pinned) }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(focusedRef(s), "ref.key", ThreadRowRef.at(key).key);
+    assert.nestedPropertyVal(focusedRef(s), "options.preventScroll", true);
+
+    // Settled into the closed shelf, the row is gone: its place goes to the next row.
+    const settled = { ...second!, settled: true };
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .props((current) => ({ ...current, threads: [first!, settled] }))
+      .send(SidebarMessage.MovedFocusedThread({ shelf: shelfKeyOf(settled) }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(focusedRef(s), "ref.key", TreeButtonRef.at("shelf:settled").key);
+    s.resolve(HtmlCommand.Focus, { found: true }).send(SidebarMessage.LeftThreadRow({ row: key }));
+    assert.isNull(s.model.focusedRow);
+    assert.notInclude(s.subscriptions.join(), "focusFollowsRow");
+  });
+
+  it("slides out while the edge is dragged past the collapse threshold", () => {
+    const s = story().send(SidebarMessage.DraggedSidebarPastCollapse());
+    assert.isTrue(s.model.collapsePreview);
+    // Back above the threshold, it shows again at the dragged width.
+    s.send(SidebarMessage.ResizedSidebar({ width: 300 }));
+    assert.isFalse(s.model.collapsePreview);
+    s.send(SidebarMessage.DraggedSidebarPastCollapse())
+      .send(SidebarMessage.ReleasedSidebarCollapse())
+      .emitted(SidebarEvents.RequestedCollapseSidebar());
+    assert.isFalse(s.model.collapsePreview);
   });
 
   it("widens the project filter when the open thread is outside it", () => {

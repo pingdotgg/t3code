@@ -117,6 +117,7 @@ const SIDEBAR_FAILURES = {
   reorderActiveThread: "Reorder active threads failed",
   pinThread: "Pin thread failed",
   setThreadAutoSettle: "Update auto-settle failed",
+  visitThread: "Dismiss Woke notification failed",
   regenerateThreadTitle: "Regenerate title failed",
   addProject: "Add project failed",
   cloneProject: "Clone failed",
@@ -142,6 +143,7 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "reorderActiveThread",
       "pinThread",
       "setThreadAutoSettle",
+      "visitThread",
       "regenerateThreadTitle",
       "addProject",
       "cloneProject",
@@ -236,6 +238,11 @@ export class SidebarApi extends Context.Service<
       readonly enabled: boolean;
     }) => Effect.Effect<void, SidebarError>;
     readonly regenerateThreadTitle: (threadId: ThreadId) => Effect.Effect<void, SidebarError>;
+    /** Marks the thread seen as of `visitedAt`, as apps/web dismisses a Woke notification. */
+    readonly visitThread: (input: {
+      readonly threadId: ThreadId;
+      readonly visitedAt: string;
+    }) => Effect.Effect<void, SidebarError>;
     readonly addProject: (input: {
       readonly workspaceRoot: string;
       readonly title: string;
@@ -439,6 +446,13 @@ const make = Effect.gen(function* () {
         threadId,
         ThreadShellUpdates.setAutoSettle({ enabled }),
         Operations.setThreadAutoSettle({ threadId, enabled }),
+      ),
+    visitThread: ({ threadId, visitedAt }) =>
+      threadCommand(
+        "visitThread",
+        threadId,
+        (thread) => ({ ...thread, lastVisitedAt: DateTime.makeUnsafe(visitedAt) }),
+        Operations.visitThread({ threadId, visitedAt }),
       ),
     regenerateThreadTitle: (threadId) =>
       threadCommand(

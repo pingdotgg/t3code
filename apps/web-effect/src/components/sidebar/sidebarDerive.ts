@@ -47,7 +47,7 @@ export interface SidebarDerived {
   /** Settled threads in the shell plus the older ones it left out, as the shelf header counts them. */
   readonly settledCount: number;
   readonly scopedProjects: ReadonlyArray<SidebarProject>;
-  /** Every project, most recently active first, as apps/web orders its project lists. */
+  /** Every project in the `sidebarProjectSortOrder` order, as apps/web orders its project lists. */
   readonly orderedProjects: ReadonlyArray<SidebarProject>;
 }
 
@@ -76,7 +76,11 @@ export function deriveSidebar(
       return [key, faviconUrl ? { ...project, faviconUrl } : project] as const;
     }),
   );
-  const orderedProjects = sortProjectsByActivity([...projectByKey.values()], props.threads);
+  const orderedProjects = sortProjectsByActivity(
+    [...projectByKey.values()],
+    props.threads,
+    model.settings.projectSortOrder,
+  );
   const shellKeys = new Set(props.threads.map((thread) => threadKey(thread.ref)));
   // Pages of older settled threads the shell left out sit after the shell's own rows.
   const threads = [

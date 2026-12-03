@@ -5,6 +5,7 @@ import {
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
+  getThreadSortTimestamp,
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
   sortActiveThreadsByOrderKey,
@@ -26,6 +27,7 @@ import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thr
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import {
   RunId,
+  type SidebarProjectSortOrder,
   ScopedProjectRef,
   ScopedThreadRef,
   ThreadIssueLink,
@@ -393,7 +395,7 @@ export function isUnreadThread(thread: SidebarThread): boolean {
   return hasUnseenCompletion(thread);
 }
 
-function isWorking(thread: SidebarThread): boolean {
+export function isWorking(thread: SidebarThread): boolean {
   if (thread.hasPendingApproval) return false;
   return (
     thread.status === "preparing" || RUN_ACTIVE.has(thread.status) || thread.status === "waiting"
@@ -740,17 +742,18 @@ export function groupThreadsByProject(
 }
 
 /**
- * apps/web's default project order (`sidebarProjectSortOrder: "updated_at"`): the project whose
- * threads saw activity last comes first.
+ * apps/web's `sidebarProjectSortOrder`: by the newest message the user sent in a project's threads
+ * (`updated_at`), or its newest thread (`created_at`); `manual` keeps the order projects arrive in.
  */
 export function sortProjectsByActivity(
   projects: ReadonlyArray<SidebarProject>,
   threads: ReadonlyArray<SidebarThread>,
+  sortOrder: SidebarProjectSortOrder,
 ): SidebarProject[] {
+  if (sortOrder === "manual") return [...projects];
   const latest = new Map<string, number>();
   for (const thread of threads) {
-    const at = threadActivityTimestamp(thread);
-    const ms = at === null ? Number.NEGATIVE_INFINITY : Date.parse(at);
+    const ms = getThreadSortTimestamp(withSortFields(thread), sortOrder);
     const key = projectKey(thread.groupProject);
     latest.set(key, Math.max(latest.get(key) ?? Number.NEGATIVE_INFINITY, ms));
   }

@@ -185,6 +185,10 @@ function runOperation(
       );
     case "RegenerateTitle":
       return onThread(target, (threadId) => api.regenerateThreadTitle(threadId));
+    case "VisitThread":
+      return onThread(target, (threadId) =>
+        api.visitThread({ threadId, visitedAt: operation.visitedAt }),
+      );
     case "CopyText":
       return api.copyText(operation.text);
     case "CopyThreadLink":

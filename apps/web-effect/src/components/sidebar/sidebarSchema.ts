@@ -6,6 +6,7 @@ import {
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  SidebarProjectSortOrder,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -86,6 +87,7 @@ export const SidebarSettings = Schema.Struct({
   identificationMode: EnvironmentIdentificationMode,
   /** The `sidebarRowLayout` client setting, as stored: what thread cards show, and where. */
   rowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  projectSortOrder: SidebarProjectSortOrder,
 });
 export type SidebarSettings = typeof SidebarSettings.Type;
 
@@ -186,6 +188,20 @@ export const SidebarModel = Schema.Struct({
   mainAppUrl: Schema.NullOr(Schema.String),
   /** The width while the edge is dragged; the saved width applies otherwise. */
   resizingWidth: Schema.NullOr(Schema.Number),
+  /** The edge is dragged past the collapse threshold: the sidebar shows as it would collapsed. */
+  collapsePreview: Schema.Boolean,
+  /**
+   * The thread row with keyboard focus, where it sat and the shelf its thread was on, so focus
+   * follows the row when it moves shelves.
+   */
+  focusedRow: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      parent: Schema.NullOr(Schema.String),
+      index: Schema.Number,
+      shelf: Schema.String,
+    }),
+  ),
   /** The header's wordmark and buttons at their natural width, which the sidebar never clips. */
   titleWidth: Schema.Number,
   error: Schema.NullOr(Schema.String),
@@ -275,6 +291,9 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedThreadKey: { thread: ScopedThreadRef, key: Schema.String, shift: Schema.Boolean },
   /** An arrow, Home or End key on a focused row, by its `data-sidebar-row`. */
   PressedTreeKey: { row: Schema.String, key: Schema.String },
+  FocusedThreadRow: { row: Schema.String },
+  LeftThreadRow: { row: Schema.String },
+  MovedFocusedThread: { shelf: Schema.String },
   DoubleClickedThread: { thread: ScopedThreadRef },
   RestedOnThread: { thread: ScopedThreadRef },
   RightClickedThread: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
@@ -302,6 +321,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedUnarchiveThread: { thread: ScopedThreadRef },
   PressedSnoozeThread: { thread: ScopedThreadRef },
   PressedUnsnoozeThread: { thread: ScopedThreadRef },
+  PressedDismissWoke: { thread: ScopedThreadRef },
   PressedDeleteThread: { thread: ScopedThreadRef },
   PressedUndo: {},
   ExpiredUndo: { token: Schema.Number },
@@ -326,6 +346,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ResizedSidebar: { width: Schema.Number },
   ReleasedSidebarResize: { width: Schema.Number },
   /** The edge was let go far past the minimum width, which closes the sidebar as in apps/web. */
+  DraggedSidebarPastCollapse: {},
   ReleasedSidebarCollapse: {},
   DoubleClickedResizeRail: {},
   MeasuredSidebarTitle: { width: Schema.Number },
@@ -449,6 +470,8 @@ export const SidebarOperation = UiSchema.TaggedEnum({
   RestoreUnsettled: { thread: ScopedThreadRef, restoreUnsettledAt: Schema.NullOr(Schema.String) },
   SetAutoSettle: { thread: ScopedThreadRef, enabled: Schema.Boolean },
   RegenerateTitle: { thread: ScopedThreadRef },
+  /** Marks the thread seen as of its wake, which dismisses its Woke status. */
+  VisitThread: { thread: ScopedThreadRef, visitedAt: Schema.String },
   CopyText: { text: Schema.String },
   CopyThreadLink: { thread: ScopedThreadRef },
   /** apps/web's thread chip: a hosted link that pastes back into a composer as the thread. */

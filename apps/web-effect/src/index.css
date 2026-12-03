@@ -1551,8 +1551,14 @@ code {
 }
 
 /* Page headers clear the floating sidebar toggle while the sidebar is collapsed (unlayered so it beats px-*). */
-[data-sidebar-state="collapsed"] .workspace-titlebar {
+[data-sidebar-state="collapsed"] .workspace-titlebar,
+[data-sidebar-state]:has([data-sidebar-drag-state="collapsed"]) .workspace-titlebar {
   padding-left: var(--workspace-titlebar-content-left);
+}
+
+/* apps/web: while a drag previews collapsing the sidebar, the header follows at once. */
+[data-sidebar-state]:has([data-sidebar-drag-state]) .workspace-titlebar {
+  transition: none !important;
 }
 
 /* apps/web's chat canvas lane (chatCanvasLayout.ts): the column stays centred until it would
