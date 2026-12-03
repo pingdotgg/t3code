@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { makeMcpAppHost, McpAppHostRefusal, type McpAppHostContext } from "./host.ts";
+import {
+  makeMcpAppHost,
+  MCP_APP_HOST_CONTROLS_CSS,
+  McpAppHostRefusal,
+  mcpAppStyleVariables,
+  type McpAppHostContext,
+} from "./host.ts";
 
 const app = {
   attachmentId: "thread-1-app",
@@ -451,5 +457,40 @@ describe("makeMcpAppHost", () => {
       expect(downloads[downloadIndex]?.[0]).toMatchObject({ _tag: "embedded", name: "report.csv" });
       expect(sent.find((m) => m.id === id)?.result).toEqual({});
     }
+  });
+
+  it("forwards http(s) and ui:// links to openLink", async () => {
+    const opened: Array<string> = [];
+    const { host, sent } = setup({ openLink: async (url) => void opened.push(url) });
+    host.receive({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/open-link",
+      params: { url: "https://example.test/doc" },
+    });
+    host.receive({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/open-link",
+      params: { url: "ui://executor/plana-mallar/index.html" },
+    });
+    await flush();
+    expect(opened).toEqual(["https://example.test/doc", "ui://executor/plana-mallar/index.html"]);
+    expect(sent.find((m) => m.id === 1)?.result).toEqual({});
+    expect(sent.find((m) => m.id === 2)?.result).toEqual({});
+  });
+
+  it("emits SEP-1865 theme variables and host control CSS", () => {
+    const vars = mcpAppStyleVariables({
+      "--background": "#fff",
+      "--foreground": "#111",
+      "--radius": "0.625rem",
+    });
+    expect(vars["--color-background-inverse"]).toBe("#111");
+    expect(vars["--color-text-inverse"]).toBe("#fff");
+    expect(vars["--border-radius-lg"]).toBe("0.625rem");
+    expect(vars["--border-radius-md"]).toBe("calc(0.625rem - 2px)");
+    expect(vars["--font-text-sm-size"]).toBe("0.8125rem");
+    expect(MCP_APP_HOST_CONTROLS_CSS).toContain('button[data-variant="primary"]');
   });
 });

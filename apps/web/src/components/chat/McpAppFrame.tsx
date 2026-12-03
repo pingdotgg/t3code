@@ -1,6 +1,7 @@
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import {
   makeMcpAppHost,
+  MCP_APP_HOST_CONTROLS_CSS,
   McpAppHostRefusal,
   mcpAppStyleVariables,
   mcpResourceBytes,
@@ -238,7 +239,10 @@ export function McpAppFrame(props: {
       const current = readLive();
       return {
         theme: current.theme.appearance,
-        styles: { variables: mcpAppStyleVariables(current.theme.variables) },
+        styles: {
+          variables: mcpAppStyleVariables(current.theme.variables),
+          css: { controls: MCP_APP_HOST_CONTROLS_CSS },
+        },
         displayMode: current.displayMode,
         availableDisplayModes: fullscreenSupported ? ["inline", "fullscreen"] : ["inline"],
         containerDimensions:
@@ -316,6 +320,9 @@ export function McpAppFrame(props: {
       openLink: async (url) => {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal({ message: "Links open only from a click in the app." });
+        }
+        if (!/^https?:\/\//i.test(url)) {
+          throw new McpAppHostRefusal({ message: "Only http(s) links can open in a new tab." });
         }
         window.open(url, "_blank", "noopener,noreferrer");
       },

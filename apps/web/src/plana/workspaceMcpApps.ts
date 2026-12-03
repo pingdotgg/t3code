@@ -1,0 +1,236 @@
+import { useSyncExternalStore } from "react";
+
+import { usePrimarySettings } from "../hooks/useSettings";
+
+export interface WorkspaceMcpAppPage {
+  readonly slug: string;
+  readonly label: string;
+  readonly section: string;
+  readonly icon: string;
+  readonly badge?: string;
+  readonly hasSidebarItems?: boolean;
+  readonly uri: string;
+  readonly mimeType: "text/html;profile=mcp-app";
+  /** The UI resource's `_meta.version`; only a versioned UI is cached and kept alive. */
+  readonly version?: string;
+  readonly uiUrl: string;
+}
+
+export interface WorkspaceMcpAppSidebarItem {
+  readonly id: string;
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly badge?: string;
+  readonly uri: string;
+}
+
+export interface WorkspaceMcpActiveItem {
+  readonly appSlug: string;
+  readonly id: string;
+  readonly label: string;
+  readonly subtitle?: string;
+  readonly badge?: string;
+  readonly uri: string;
+}
+
+export interface WorkspaceMcpAppsStatus {
+  readonly configured: boolean;
+  readonly connected: boolean;
+  readonly host: string;
+  readonly discoveredSlugs: ReadonlyArray<string>;
+  readonly lastFetchedAt: number;
+  readonly error?: string;
+}
+
+export interface WorkspaceMcpAppsState {
+  /** The `workspaceMcp.url` setting these pages were discovered for. */
+  readonly endpoint: string;
+  readonly loading: boolean;
+  readonly loaded: boolean;
+  readonly eventsConnected: boolean;
+  readonly pages: ReadonlyArray<WorkspaceMcpAppPage>;
+  readonly sidebarItemsBySlug: Readonly<Record<string, ReadonlyArray<WorkspaceMcpAppSidebarItem>>>;
+  readonly status: WorkspaceMcpAppsStatus | null;
+  readonly activeItem: WorkspaceMcpActiveItem | null;
+  readonly error: string | null;
+}
+
+const UI_LINK_RE = /^ui:\/\/[^/]+\/([^/]+)(?:\/items\/([^/?#]+)|\/index\.html)?/i;
+
+export function parseWorkspaceMcpUiLink(
+  url: string,
+): { readonly slug: string; readonly itemId: string | null } | null {
+  const match = UI_LINK_RE.exec(url);
+  if (!match?.[1]) return null;
+  return {
+    slug: decodeURIComponent(match[1]),
+    itemId: match[2] ? decodeURIComponent(match[2]) : null,
+  };
+}
+
+const unconfiguredState: WorkspaceMcpAppsState = {
+  endpoint: "",
+  loading: false,
+  loaded: true,
+  eventsConnected: false,
+  pages: [],
+  sidebarItemsBySlug: {},
+  status: null,
+  activeItem: null,
+  error: null,
+};
+
+let state: WorkspaceMcpAppsState = unconfiguredState;
+
+const listeners = new Set<() => void>();
+let inFlightFetch: Promise<void> | null = null;
+let eventsSubscribed = false;
+
+function setState(updater: (prev: WorkspaceMcpAppsState) => WorkspaceMcpAppsState) {
+  state = updater(state);
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export function getWorkspaceMcpAppsSnapshot(): WorkspaceMcpAppsState {
+  return state;
+}
+
+function getSnapshot(): WorkspaceMcpAppsState {
+  return state;
+}
+
+function ensureEventsSubscribed() {
+  if (eventsSubscribed || typeof window === "undefined" || typeof EventSource === "undefined") {
+    return;
+  }
+  eventsSubscribed = true;
+  const source = new EventSource("/api/workspace-mcp-apps/events");
+  source.addEventListener("open", () => {
+    setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
+  });
+  source.addEventListener("error", () => {
+    setState((prev) => (prev.eventsConnected ? { ...prev, eventsConnected: false } : prev));
+  });
+  source.addEventListener("message", (event) => {
+    try {
+      const parsed = JSON.parse(event.data as string) as { type?: string };
+      if (parsed.type === "connected") {
+        setState((prev) => (prev.eventsConnected ? prev : { ...prev, eventsConnected: true }));
+      } else if (parsed.type === "resources_changed") {
+        void fetchWorkspaceMcpApps(true);
+      }
+    } catch {
+      // Ignore malformed SSE payload.
+    }
+  });
+}
+
+/** Rediscovers when the endpoint setting changes, so a policy update reaches the sidebar live. */
+function followEndpoint(endpoint: string): void {
+  if (state.endpoint === endpoint) return;
+  inFlightFetch = null;
+  setState(() =>
+    endpoint === "" ? unconfiguredState : { ...unconfiguredState, endpoint, loaded: false },
+  );
+  if (endpoint !== "") void fetchWorkspaceMcpApps(true);
+}
+
+export async function fetchWorkspaceMcpApps(refresh = false): Promise<void> {
+  if (inFlightFetch && !refresh) return inFlightFetch;
+  const endpoint = state.endpoint;
+  setState((prev) => ({ ...prev, loading: true, error: null }));
+  const req = (async () => {
+    try {
+      const res = await fetch(`/api/workspace-mcp-apps/pages${refresh ? "?refresh=1" : ""}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        pages: Array<WorkspaceMcpAppPage>;
+        sidebarItemsBySlug: Record<string, Array<WorkspaceMcpAppSidebarItem>>;
+        status: WorkspaceMcpAppsStatus;
+      };
+      if (state.endpoint !== endpoint) return;
+      if (data.status.configured) {
+        ensureEventsSubscribed();
+      }
+      setState((prev) => {
+        let nextActiveItem = prev.activeItem;
+        if (nextActiveItem) {
+          const updated = (data.sidebarItemsBySlug[nextActiveItem.appSlug] ?? []).find(
+            (item) => item.id === nextActiveItem!.id,
+          );
+          if (updated) {
+            nextActiveItem = {
+              appSlug: nextActiveItem.appSlug,
+              id: updated.id,
+              label: updated.label,
+              ...(updated.subtitle ? { subtitle: updated.subtitle } : {}),
+              ...(updated.badge ? { badge: updated.badge } : {}),
+              uri: updated.uri,
+            };
+          }
+        }
+        return {
+          ...prev,
+          loading: false,
+          loaded: true,
+          pages: data.pages,
+          sidebarItemsBySlug: data.sidebarItemsBySlug,
+          status: data.status,
+          activeItem: nextActiveItem,
+          error: null,
+        };
+      });
+    } catch (err) {
+      if (state.endpoint !== endpoint) return;
+      setState((prev) => ({
+        ...prev,
+        loading: false,
+        loaded: true,
+        error: err instanceof Error ? err.message : String(err),
+      }));
+    }
+  })().finally(() => {
+    if (inFlightFetch === req) inFlightFetch = null;
+  });
+  inFlightFetch = req;
+  return req;
+}
+
+export function setActiveWorkspaceMcpItem(
+  appSlug: string,
+  item: WorkspaceMcpAppSidebarItem | null,
+): void {
+  setState((prev) => ({
+    ...prev,
+    activeItem: item
+      ? {
+          appSlug,
+          id: item.id,
+          label: item.label,
+          ...(item.subtitle ? { subtitle: item.subtitle } : {}),
+          ...(item.badge ? { badge: item.badge } : {}),
+          uri: item.uri,
+        }
+      : null,
+  }));
+}
+
+export function clearActiveWorkspaceMcpItem(): void {
+  setState((prev) => ({ ...prev, activeItem: null }));
+}
+
+export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
+  const endpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
+  const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  if (typeof window !== "undefined") followEndpoint(endpoint);
+  return endpoint === "" ? unconfiguredState : snap;
+}

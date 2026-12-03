@@ -12,6 +12,7 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
+  WorkspaceMcpSettings,
   isSecretReference,
   secretSettingsFields,
 } from "@t3tools/contracts";
@@ -45,6 +46,7 @@ const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const workspaceMcpSecretFields = secretSettingsFields(WorkspaceMcpSettings);
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -248,6 +250,11 @@ function mapSecretFieldGroups(
       voiceSecretFields,
       (provider) => `voice-cloud-${provider}`,
     ) as ServerSettings["cloudSpeechCredentials"],
+    workspaceMcp: mapFields(
+      settings.workspaceMcp,
+      workspaceMcpSecretFields,
+      (field) => `workspace-mcp-${field}`,
+    ) as ServerSettings["workspaceMcp"],
     providerInstances,
     sourceControlHosts,
     usageLimitSources,
