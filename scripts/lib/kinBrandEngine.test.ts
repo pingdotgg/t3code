@@ -161,6 +161,17 @@ describe("brandSource", () => {
     assert.throws(() => brand("const s = `a${x}`;", { from: "a", to: "${y}" }));
   });
 
+  it("can remove escaped command delimiters without changing template substitutions", () => {
+    const source = "const label = `On ${host}, check settings or run \\`t3 connect status\\`.`;";
+    assert.strictEqual(
+      brand(source, {
+        from: " or run \\`t3 connect status\\`",
+        to: "",
+      }),
+      "const label = `On ${host}, check settings.`;",
+    );
+  });
+
   it("rewrites literals that hold escaped delimiters", () => {
     assert.strictEqual(
       brand('const s = `cd "$HOME/.t3" && echo \\${X:-}`;', {

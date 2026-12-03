@@ -30,6 +30,126 @@ export type Guard = {
 
 export const GUARDS: ReadonlyArray<Guard> = [
   {
+    file: "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+    reason: "Pairing codes are created in Sharing & access, not with an unshipped command.",
+    pattern:
+      '<T>\n                Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}\n                <code>t3 auth pairing create</code> on this machine.\n              </T>',
+    replace: "<T>Get a pairing code in Settings → Sharing & access.</T>",
+  },
+  {
+    file: "apps/server/src/cli/up.ts",
+    reason: "Do not print examples for managing the upstream boot service.",
+    pattern:
+      'Command.withExamples([{ command: "t3 up", description: "Choose remote access." }, $$$REST])',
+    replace:
+      'Command.withExamples([{ command: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless", description: "Link remote access on the Avalon Flow host." }])',
+  },
+  {
+    file: "apps/server/src/cli/up.ts",
+    reason: "Print the actual source command for status.",
+    pattern:
+      'Command.withExamples([{ command: "t3 status", description: "Show the settings." }, $$$REST])',
+    replace:
+      'Command.withExamples([{ command: "node ~/kin-current/apps/server/dist/bin.mjs connect status", description: "Check remote access on the Avalon Flow host." }])',
+  },
+  {
+    file: "apps/web/src/browser/ServerBrowserSurface.tsx",
+    reason: "Browser sandbox setup belongs to the server owner, not an upstream npm package.",
+    pattern: '<CommandBlock command={hostSetup.command} className="w-full max-w-md text-left" />',
+    replace:
+      '<p className="text-sm text-muted-foreground"><T>Ask the server owner to finish browser setup on the host.</T></p>',
+  },
+  {
+    file: "apps/web/src/browser/ServerBrowserSurface.tsx",
+    reason: "The source-host message does not display a shell command.",
+    pattern: 'import { CommandBlock } from "~/components/CommandBlock";',
+    replace: "",
+  },
+  {
+    file: "apps/web/src/components/ServerUpdateAction.tsx",
+    reason:
+      "A source-built host has no npm command to copy. Reuse the disabled control for the owner instruction.",
+    pattern:
+      "const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);",
+    replace:
+      "const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages) ?? (selfUpdate === null ? gt`Ask the server owner to update Avalon Flow on the host.` : undefined);",
+  },
+  {
+    file: "apps/web/src/components/sidebar/updateEverything.logic.ts",
+    reason: "Server release tracks cannot be switched with the upstream CLI.",
+    pattern: "skip(resolve(msg`run \\`${{ command: $CLI }}\\` there`));",
+    replace: 'skip(resolve(msg("Ask the server owner to update Avalon Flow on the host.")));',
+  },
+  {
+    file: "apps/server/src/cli/pair.ts",
+    reason: "A mismatched source build cannot be fixed by downloading a T3 Code release.",
+    pattern: "`Pair with the matching CLI instead: \\`${this.pairCommand}\\`.`",
+    replace:
+      '"Ask the server owner for the matching Avalon Flow build, then create a new pairing code."',
+  },
+  {
+    file: "apps/server/src/cli/pair.ts",
+    reason: "The diagnostic no longer exposes an upstream npm invocation.",
+    pattern: {
+      context: "({pairCommand: `npx t3@${$VERSION} pair${baseDirArgs}`})",
+      selector: "pair",
+    },
+    replace: "pairCommand: `node ~/kin-current/apps/server/dist/bin.mjs pair${baseDirArgs}`",
+  },
+  {
+    file: "apps/server/src/cli/connect.ts",
+    reason: "Headless status prints the same supported link command as hosted setup.",
+    pattern: {
+      context: '({link: yield* resolveHostCliHint("connect link", flags.baseDir)})',
+      selector: "pair",
+    },
+    replace: 'link: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless"',
+  },
+  {
+    file: "apps/server/src/cli/connect.ts",
+    reason: "The upstream background service is not how the Avalon Flow host is operated.",
+    pattern:
+      "`No running server answered, so reachability was not checked. Check the background service with \\`${commands.serviceStatus}\\`.`",
+    replace:
+      '"No running server answered, so reachability was not checked. Ask the server owner to check the Avalon Flow service."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "The source host is installed by its owner rather than by the upstream installer.",
+    pattern: "`T3 Code service\\n  Status: not installed\\n  Next: Run \\`${commands.install}\\`.`",
+    replace:
+      '"Avalon Flow service\\n  Status: no upstream background service installed\\n  The server owner manages the Avalon Flow host service separately."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "An older release command cannot repair a source-built host.",
+    pattern:
+      "`  Next: Run \\`${commands.update}\\` to match it, or pass \\`--allow-downgrade\\` to \\`${commands.install}\\` explicitly.`",
+    replace: '"  Next: ask the server owner to check the running Avalon Flow build."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "Repair a source-built server via its owner, not the upstream installer.",
+    pattern: "`  Next: Run \\`${commands.install}\\` to repair it.`",
+    replace: '"  Next: ask the server owner to check the Avalon Flow host service."',
+  },
+  {
+    file: "apps/server/src/cloud/bootService.ts",
+    reason: "Tell readers to check Avalon Flow, not the upstream service.",
+    pattern:
+      "`The service is not running. Check the service log (on Linux, also \\`systemctl --user status kin.service\\`), then run \\`${commands.install}\\`.`",
+    replace:
+      '"The service is not running. Ask the server owner to check the Avalon Flow service and its logs."',
+  },
+  {
+    file: "apps/server/src/cloud/bootService.ts",
+    reason: "The upstream repair command cannot install Avalon Flow.",
+    pattern:
+      "`The service is not enabled to start automatically. Run \\`${commands.install}\\` to repair it.`",
+    replace:
+      '"The service does not start automatically. Ask the server owner to check the Avalon Flow service."',
+  },
+  {
     file: "apps/server/src/cloud/ConnectReachability.ts",
     reason:
       "Avalon Flow keeps startup log policy separate from the probe result and connector recovery.",
