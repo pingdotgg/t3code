@@ -39,7 +39,7 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 - **Project skills**: Loaded in priority order from `.gemini/skills`, `.agents/skills`, then `.agent/skills`.
 - **Global skills**: Loaded from `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills` (list `~/.agents/skills` in `~/.gemini/config/skills.json` or `.agents/skills.json` to include it).
 - **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session waits up to 5 seconds for them to start before the first turn, so a broken server delays it. While that file lists servers, Antigravity does not write titles or commit messages, so T3 Code uses another provider for them when one is ready.
-- **Plugins**: Enabled plugins in `~/.gemini/config/plugins` load their skills, hooks, and MCP servers (honoring `~/.gemini/config/config.json` and manifest `"disabled": true`), while top-level `~/.gemini/config/mcp_config.json` and `hooks.json` stay excluded. If an enabled plugin configures hooks or MCP servers, pick another [text generation model](./text-generation.md).
+- **Plugins**: Enabled plugins in `~/.gemini/config/plugins` load their skills, hooks, and MCP servers (honoring `~/.gemini/config/config.json` and manifest `"disabled": true`), while top-level `~/.gemini/config/hooks.json` stays excluded. A new session does not wait for plugin MCP servers. Plugin hooks or MCP servers turn off Antigravity titles and commit messages the same way.
 - **Attachments**: Images and audio go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models).
 
 ## Multiple accounts and removal
