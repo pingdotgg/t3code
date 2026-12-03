@@ -54,11 +54,8 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
       const live = [...current].filter(([, entry]) => entry.expiresAt > now);
       return new Map([...live.slice(-(MAX_CONTINUATIONS - 1)), [token, continuation]]);
     });
-    return {
-      ...listed,
-      sessions: listed.sessions.slice(0, MAX_LISTED_SESSIONS),
-      nextCursor: token,
-    };
+    const { longNextCursor: _agentCursor, ...head } = listed;
+    return { ...head, sessions: listed.sessions.slice(0, MAX_LISTED_SESSIONS), nextCursor: token };
   });
 
   const forgetSession = (sessionId: string) =>

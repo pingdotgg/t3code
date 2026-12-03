@@ -22,7 +22,9 @@ const agentPage = (
     updatedAt: null,
     importedThreadId: null,
   })),
-  nextCursor,
+  ...(nextCursor !== null && nextCursor.length > 2_048
+    ? { nextCursor: null, longNextCursor: nextCursor }
+    : { nextCursor }),
   canLoad: true,
   canResume: false,
   canDelete: true,
@@ -47,13 +49,14 @@ const listAll = Effect.fn(function* (
   do {
     const page = yield* pages.list({ cwd, ...(cursor === undefined ? {} : { cursor }) }, fetch);
     listed.push(page.sessions.map(({ sessionId }) => sessionId));
-    cursor = page.nextCursor ?? undefined;
+    cursor = page.longNextCursor ?? page.nextCursor ?? undefined;
   } while (cursor !== undefined && listed.length < 10);
   assert.isUndefined(cursor);
   return listed;
 });
 
 const longCursor = "c".repeat(2_048);
+const longOlder = "o".repeat(4_096);
 
 it.effect("passes agent pages of up to 256 sessions and their cursors through exactly", () =>
   Effect.gen(function* () {
@@ -80,11 +83,11 @@ it.effect.each([
       const pages = yield* makeAcpRegistrySessionPages;
       const agent = makeAgent({
         "": agentPage(["native-0"], longCursor),
-        [longCursor]: agentPage(range(1, size), "older"),
-        older: agentPage([`native-${size + 1}`], null),
+        [longCursor]: agentPage(range(1, size), longOlder),
+        [longOlder]: agentPage([`native-${size + 1}`], null),
       });
       assert.deepStrictEqual(yield* listAll(pages, agent.fetch), expected);
-      assert.deepStrictEqual(agent.requested, [undefined, longCursor, "older"]);
+      assert.deepStrictEqual(agent.requested, [undefined, longCursor, longOlder]);
     }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 
