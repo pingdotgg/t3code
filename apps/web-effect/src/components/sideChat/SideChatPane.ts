@@ -1,12 +1,14 @@
 import {
   AssistantCitation,
   EnvironmentId,
+  type ServerConfig,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { AsyncResult } from "effect/reactivity";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -16,7 +18,13 @@ import { Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { isThreadActiveStatus, ProviderModelOption } from "../../model.ts";
+import {
+  extractModelOptions,
+  isThreadActiveStatus,
+  type ProviderModelOption,
+} from "../../model.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { LiveThreadSnapshot } from "../../queries/LiveThreadSnapshot.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
@@ -25,7 +33,7 @@ import { Composer } from "../Composer.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar } from "../thread/mounts.ts";
-import { snapshotFromDetail, ThreadSnapshot } from "../../domain/thread/timeline.ts";
+import type { ThreadSnapshot } from "../../domain/thread/timeline.ts";
 import { ScrollRequest, ThreadTimeline } from "../thread/ThreadTimeline.ts";
 
 // apps/web's SideThreadPane for a side chat: a header that names, adds and deletes it, then the
@@ -49,19 +57,23 @@ export const SideChatPaneProps = Schema.Struct({
   embedded: Schema.optional(Schema.Boolean),
 });
 
+/** What the pane last told its parent the tab shows, so it reports only a change. */
+const TabReport = Schema.Struct({
+  title: Schema.String,
+  state: SideChatTabState,
+  used: Schema.Boolean,
+});
+type TabReport = typeof TabReport.Type;
+
 const SideChatPaneModel = Schema.Struct({
-  snapshot: Schema.NullOr(ThreadSnapshot),
-  streamError: Schema.NullOr(Schema.String),
+  reportedTab: Schema.NullOr(TabReport),
   actionError: Schema.NullOr(Schema.String),
-  modelOptions: Schema.Array(ProviderModelOption),
   scrollRequest: ScrollRequest,
   tooltip: OpenTooltip,
 });
 
 const SideChatPaneMessage = UiSchema.TaggedEnum({
-  ReceivedSnapshot: { snapshot: ThreadSnapshot },
-  FailedStream: { message: Schema.String },
-  ChangedModelOptions: { options: Schema.Array(ProviderModelOption) },
+  ReceivedSnapshot: {},
   CitedSelection: { citation: AssistantCitation },
   PressedApprovalDecision: {
     requestId: RuntimeRequestId,
@@ -219,6 +231,25 @@ const tabState = (snapshot: ThreadSnapshot): SideChatTabState => {
 const hasMessages = (snapshot: ThreadSnapshot | null) =>
   snapshot?.rows.some((row) => row._tag === "UserMessage") === true;
 
+const snapshotOf = (result: AsyncResult.AsyncResult<ThreadSnapshot, unknown>) =>
+  Option.getOrNull(AsyncResult.value(result));
+
+// One list per config value, so the composer's props keep their identity between renders.
+const modelOptionsByConfig = new WeakMap<ServerConfig, ReadonlyArray<ProviderModelOption>>();
+const NO_MODEL_OPTIONS: ReadonlyArray<ProviderModelOption> = [];
+const modelOptionsOf = (result: AsyncResult.AsyncResult<ServerConfig, unknown>) =>
+  Option.match(AsyncResult.value(result), {
+    onNone: () => NO_MODEL_OPTIONS,
+    onSome: (config) => {
+      let options = modelOptionsByConfig.get(config);
+      if (options === undefined) {
+        options = extractModelOptions(config);
+        modelOptionsByConfig.set(config, options);
+      }
+      return options;
+    },
+  });
+
 const SideChatPaneBase = Html.component({
   name: "SideChatPane",
   props: SideChatPaneProps,
@@ -226,30 +257,44 @@ const SideChatPaneBase = Html.component({
   message: SideChatPaneMessage,
   events: SideChatPaneEvents,
   reads: { i18n: I18n },
+  queries: {
+    thread: {
+      query: LiveThreadSnapshot,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? SideChatPaneMessage.ReceivedSnapshot() : undefined,
+    },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+  },
 }).make({
   init: () => ({
-    snapshot: null,
-    streamError: null,
+    reportedTab: null,
     actionError: null,
-    modelOptions: [],
     scrollRequest: { rowId: null, nonce: 0 },
     tooltip: null,
   }),
   update: {
-    ReceivedSnapshot: ($, { snapshot }) => {
-      const previous = $.model.snapshot;
-      const step = $.evolve({ snapshot, streamError: null });
-      const state = tabState(snapshot);
-      const used = hasMessages(snapshot);
+    ReceivedSnapshot: ($) => {
+      const snapshot = snapshotOf($.queries.thread);
+      if (snapshot === null) return $.model;
+      const tab: TabReport = {
+        title: snapshot.detail.title,
+        state: tabState(snapshot),
+        used: hasMessages(snapshot),
+      };
+      const previous = $.model.reportedTab;
       return previous !== null &&
-        previous.detail.title === snapshot.detail.title &&
-        tabState(previous) === state &&
-        hasMessages(previous) === used
-        ? step
-        : step.emit(SideChatPaneEvents.ChangedTab({ title: snapshot.detail.title, state, used }));
+        previous.title === tab.title &&
+        previous.state === tab.state &&
+        previous.used === tab.used
+        ? $.model
+        : $.evolve({ reportedTab: tab }).emit(SideChatPaneEvents.ChangedTab(tab));
     },
-    FailedStream: ($, { message }) => $.evolve({ streamError: message }),
-    ChangedModelOptions: ($, { options }) => $.evolve({ modelOptions: options }),
     CitedSelection: ($, { citation }) =>
       $.run(DeliverCitation.make({ threadId: $.props.threadId, citation })),
     PressedApprovalDecision: ($, { requestId, decision }) =>
@@ -284,18 +329,20 @@ const SideChatPaneBase = Html.component({
         }),
       ),
     PressedLoadEarlier: ($) => $.run(LoadEarlier.make({ threadId: $.props.threadId })),
-    PressedAddToChat: ($) =>
-      hasMessages($.model.snapshot) && $.model.snapshot !== null
+    PressedAddToChat: ($) => {
+      const snapshot = snapshotOf($.queries.thread);
+      return snapshot !== null && hasMessages(snapshot)
         ? $.emit(
             SideChatPaneEvents.RequestedAddToChat({
               threadId: $.props.threadId,
-              title: $.model.snapshot.detail.title,
+              title: snapshot.detail.title,
             }),
           )
-        : $,
+        : $;
+    },
     PressedDelete: ($) => {
       const m = messagesFor($.reads.i18n.locale);
-      const title = $.model.snapshot?.detail.title ?? m(msg("Side chat"));
+      const title = snapshotOf($.queries.thread)?.detail.title ?? m(msg("Side chat"));
       return $.evolve({ actionError: null }).run(
         DeleteSideChat.make({
           threadId: $.props.threadId,
@@ -310,44 +357,11 @@ const SideChatPaneBase = Html.component({
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
-  subscriptions: ({ props }) => [
-    Subscription.make("thread", props.threadId, (threadId) =>
-      Stream.unwrap(
-        Effect.gen(function* () {
-          const api = yield* ThreadApi.ThreadApi;
-          const server = yield* T3Server.T3Server;
-          const source = api.snapshots
-            ? api.snapshots(threadId)
-            : server.threadStream(threadId).pipe(Stream.map(snapshotFromDetail));
-          return source.pipe(
-            Stream.map((snapshot) => SideChatPaneMessage.ReceivedSnapshot({ snapshot })),
-            Stream.catch((error) =>
-              Stream.succeed(
-                SideChatPaneMessage.FailedStream({ message: T3Server.t3ServerErrorText(error) }),
-              ),
-            ),
-          );
-        }),
-      ),
-    ),
-    Subscription.make(
-      "model-options",
-      Stream.unwrap(
-        Effect.map(T3Server.T3Server, (server) =>
-          server.configStream.pipe(
-            Stream.map((config) =>
-              SideChatPaneMessage.ChangedModelOptions({ options: config.models }),
-            ),
-            Stream.catch(() => Stream.empty),
-          ),
-        ),
-      ),
-    ),
-  ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const props = h.props;
-    const snapshot = model.snapshot;
+    const snapshot = snapshotOf(h.queries.thread);
+    const streamFailed = AsyncResult.isFailure(h.queries.thread);
     const detail = snapshot?.detail ?? null;
     const tips: Tips<SideChatPaneMessage> = {
       openId: model.tooltip,
@@ -404,9 +418,7 @@ const SideChatPaneBase = Html.component({
         .attr("role", "status")
         .class("p-3 text-xs text-muted-foreground")
         .children(
-          model.streamError === null
-            ? m(msg("Loading the thread…"))
-            : m(msg("This thread is no longer there.")),
+          !streamFailed ? m(msg("Loading the thread…")) : m(msg("This thread is no longer there.")),
         );
     }
 
@@ -416,7 +428,7 @@ const SideChatPaneBase = Html.component({
         .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
         .children(
           header,
-          model.streamError !== null &&
+          streamFailed &&
             h.p
               .class("p-3 text-xs text-muted-foreground")
               .children(m(msg("This side chat was deleted."))),
@@ -503,7 +515,7 @@ const SideChatPaneBase = Html.component({
               provider: snapshot.detail.provider,
               model: snapshot.detail.model,
               interactionMode: snapshot.detail.interactionMode,
-              modelOptions: model.modelOptions,
+              modelOptions: modelOptionsOf(h.queries.config),
               modelSelectionOptions: snapshot.detail.modelOptions ?? [],
               sendsDirectly: true,
               promptHistory: snapshot.detail.items.flatMap((item) =>
@@ -536,4 +548,5 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(LoadEarlier.layer),
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
+  Component.provide([LiveThreadSnapshot.layer, LiveServerConfig.layer]),
 );
