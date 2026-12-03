@@ -45,6 +45,7 @@ import {
 } from "./run.ts";
 import { briefRoute, gradeDevice, shellInvocations } from "./device-grading.ts";
 import { makePrepBrief } from "../../apps/server/src/mcp/toolkits/course/prepBrief.ts";
+import { buildLessonOpening } from "../../apps/server/src/orchestration-v2/lesson/LessonService.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 
 it("grades Codex shell and subagent calls with the shared rules", () => {
@@ -768,6 +769,20 @@ it.each([{ solutionSearch: false }, { solutionSearch: true }])(
     );
   },
 );
+
+it("sends a lesson_create lesson's opening with T3's sender line", () => {
+  const lessonCreate = { topic: "Bayes' rule", depth: "working", purpose: "outcome" } as const;
+  const testCase: McpToolUseCase = {
+    ...childCase,
+    setup: { role: "top", lessonCreate },
+    prompt: "",
+  };
+  const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+  assert.equal(
+    buildMessages(makeSample(testCase, base)).at(-1)?.content.at(-1)?.text,
+    `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${buildLessonOpening(lessonCreate)}`,
+  );
+});
 
 it("rebuilds the template from this checkout and sends a child T3's task prompt", () => {
   const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
