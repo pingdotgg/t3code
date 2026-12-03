@@ -1,0 +1,41 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Query } from "effect/ui";
+
+import { SidebarApi, SidebarError, ThreadSearchResults } from "../services/SidebarApi.ts";
+import { environmentRouter } from "./environment.ts";
+
+/**
+ * Threads on one environment whose messages match `query`, plus the older settled threads the
+ * shell left out that match. Short or wordless queries answer empty without asking the server.
+ * Declare it with a `debounce` so typing doesn't send a request per keystroke.
+ */
+export class SearchThreadMessages extends Query.Service<SearchThreadMessages>()(
+  "sidebar/SearchThreadMessages",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      query: Schema.String,
+      /** The shell's older-settled cut; set, the server also ranks the threads below it. */
+      olderSettledBefore: Schema.optional(Schema.String),
+      projectIds: Schema.optional(Schema.Array(ProjectId)),
+    },
+    success: ThreadSearchResults,
+    error: SidebarError,
+    staleTime: "30 seconds",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<SidebarApi>();
+      return ({ environmentId, query, olderSettledBefore, projectIds }) =>
+        route.effect(
+          environmentId,
+          Effect.flatMap(SidebarApi, (api) =>
+            api.searchThreadMessages(query, { olderSettledBefore, projectIds }),
+          ),
+        );
+    }),
+  );
+}

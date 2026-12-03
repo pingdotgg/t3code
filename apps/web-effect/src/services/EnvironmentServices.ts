@@ -89,6 +89,17 @@ export const streamInEnvironment =
       }),
     );
 
+/** Runs `effect` against `environmentId`'s services, held while it runs. */
+export const inEnvironment =
+  (environmentId: EnvironmentId) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const services = yield* EnvironmentServices;
+      return environmentId === (yield* services.primaryId)
+        ? yield* effect
+        : yield* effect.pipe(Effect.provide(services.get(environmentId)));
+    });
+
 const areaLayers = Layer.mergeAll(
   T3Server.layer,
   ThreadApi.layer,

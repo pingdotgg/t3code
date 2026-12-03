@@ -96,7 +96,7 @@ const T3_SERVER_FAILURES = {
 } as const;
 /* oxlint-enable t3code/no-untranslated-copy */
 
-class T3ServerRequestError extends Schema.TaggedError<T3ServerRequestError>()(
+export class T3ServerRequestError extends Schema.TaggedError<T3ServerRequestError>()(
   "T3ServerRequestError",
   {
     operation: Schema.Literals([

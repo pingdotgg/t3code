@@ -49,6 +49,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as DataResourceMonitorApi from "./settings/DataResourceMonitorApi.ts";
 import * as DataProjectFoldersApi from "./settings/DataProjectFoldersApi.ts";
 import type * as Environments from "./Environments.ts";
+import { ClientError } from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
@@ -167,10 +168,11 @@ export const DataScheduledTask = Schema.Struct({
 export type DataScheduledTask = typeof DataScheduledTask.Type;
 
 /** A scheduled task on one environment. */
-export interface ScopedTaskRef {
-  readonly environmentId: EnvironmentId;
-  readonly taskId: ScheduledTaskId;
-}
+export const ScopedTaskRef = Schema.Struct({
+  environmentId: EnvironmentId,
+  taskId: ScheduledTaskId,
+});
+export type ScopedTaskRef = typeof ScopedTaskRef.Type;
 
 export const DataScheduledTasks = Schema.Struct({
   tasks: Schema.Array(DataScheduledTask),
@@ -463,7 +465,7 @@ const FOLDERS_TEXT = {
   browseFolders: (detail: string) => asText(msg`Could not list folders: ${{ detail }}`),
 };
 
-class SettingsDataRequestError extends Schema.TaggedError<SettingsDataRequestError>()(
+export class SettingsDataRequestError extends Schema.TaggedError<SettingsDataRequestError>()(
   "SettingsDataRequestError",
   {
     operation: Schema.Literals(Object.keys(REQUEST_TEXT) as Array<keyof typeof REQUEST_TEXT>),
@@ -525,7 +527,8 @@ export function dataErrorText(error: SettingsDataError): string {
   }
 }
 
-type DataError = SettingsDataRequestError | Environments.ClientError;
+export const DataError = Schema.Union([SettingsDataRequestError, ClientError]);
+export type DataError = typeof DataError.Type;
 
 export class SettingsDataApi extends Context.Service<
   SettingsDataApi,

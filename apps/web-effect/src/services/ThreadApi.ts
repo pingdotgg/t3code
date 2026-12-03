@@ -129,7 +129,7 @@ const THREAD_API_FAILURES = {
   writeProjectFile: "Save failed",
 } as const;
 
-class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
+export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
   "ThreadApiRequestError",
   {
     operation: Schema.Literals([

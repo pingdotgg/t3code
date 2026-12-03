@@ -5,7 +5,7 @@ import {
   ProjectId,
   type ProviderInstanceId,
   SourceControlProviderKind,
-  type ScopedThreadRef,
+  ScopedThreadRef,
   ThreadId,
   type ThreadWorkspaceDestination,
   WS_METHODS,
@@ -25,10 +25,11 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import { projectShellSnapshot, type ThreadItem } from "../model.ts";
+import { projectShellSnapshot, ThreadItem } from "../model.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 
 import type * as Environments from "./Environments.ts";
+import { ClientError } from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
 /** What the connected server can do for the sidebar's thread menu. */
@@ -81,18 +82,20 @@ export interface ContentMatch {
   readonly text: string;
 }
 
-export interface ThreadMessageMatch {
-  readonly thread: ScopedThreadRef;
-  readonly snippet: string;
+export const ThreadMessageMatch = Schema.Struct({
+  thread: ScopedThreadRef,
+  snippet: Schema.String,
   /** Who wrote the matching message: the user, or the agent. */
-  readonly source: "user" | "assistant";
-}
+  source: Schema.Literals(["user", "assistant"]),
+});
+export type ThreadMessageMatch = typeof ThreadMessageMatch.Type;
 
 /** Message matches, plus the older settled threads the shell left out whose titles or messages match. */
-export interface ThreadSearchResults {
-  readonly matches: ReadonlyArray<ThreadMessageMatch>;
-  readonly threads: ReadonlyArray<ThreadItem>;
-}
+export const ThreadSearchResults = Schema.Struct({
+  matches: Schema.Array(ThreadMessageMatch),
+  threads: Schema.Array(ThreadItem),
+});
+export type ThreadSearchResults = typeof ThreadSearchResults.Type;
 
 /* oxlint-disable t3code/no-untranslated-copy -- the UI has always shown these in English, followed by the server's own error */
 const SIDEBAR_FAILURES = {
@@ -171,7 +174,8 @@ export class ClipboardWriteError extends Schema.TaggedError<ClipboardWriteError>
   }
 }
 
-export type SidebarError = SidebarRequestError | Environments.ClientError;
+export const SidebarError = Schema.Union([SidebarRequestError, ClientError]);
+export type SidebarError = typeof SidebarError.Type;
 
 /** What the UI shows for a failure, worded as the sidebar always has. */
 export const sidebarErrorText = (

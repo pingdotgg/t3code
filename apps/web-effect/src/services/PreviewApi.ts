@@ -21,22 +21,25 @@ import { failureReason } from "../lib/failureReason.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
-class PreviewRequestError extends Schema.TaggedError<PreviewRequestError>()("PreviewRequestError", {
-  operation: Schema.Literals([
-    "readSettings",
-    "list",
-    "subscribeEvents",
-    "open",
-    "close",
-    "resize",
-    "adjust",
-    "subscribeDiscoveredServers",
-    "stopLocalServer",
-    "streamAccess",
-  ]),
-  tabId: Schema.optional(Schema.String),
-  cause: Schema.Defect(),
-}) {
+export class PreviewRequestError extends Schema.TaggedError<PreviewRequestError>()(
+  "PreviewRequestError",
+  {
+    operation: Schema.Literals([
+      "readSettings",
+      "list",
+      "subscribeEvents",
+      "open",
+      "close",
+      "resize",
+      "adjust",
+      "subscribeDiscoveredServers",
+      "stopLocalServer",
+      "streamAccess",
+    ]),
+    tabId: Schema.optional(Schema.String),
+    cause: Schema.Defect(),
+  },
+) {
   override get message(): string {
     return this.tabId === undefined
       ? `Preview request '${this.operation}' failed.`

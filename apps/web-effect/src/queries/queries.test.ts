@@ -1,0 +1,227 @@
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  type ServerConfig as ServerConfigValue,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { Query } from "effect/ui";
+
+import type { ShellState } from "../model.ts";
+import * as LayersFixtures from "../services/layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
+import { SettingsCoreApi } from "../services/SettingsCoreApi.ts";
+import * as T3ServerFixtures from "../services/T3Server.test-fixtures.ts";
+import { GetEntryDetail } from "./GetEntryDetail.ts";
+import { GetWorkflowRun } from "./GetWorkflowRun.ts";
+import { ListDirectory } from "./ListDirectory.ts";
+import { LiveClientSettings } from "./LiveClientSettings.ts";
+import { LiveDevicePreferences } from "./LiveDevicePreferences.ts";
+import { LivePreviewServers } from "./LivePreviewServers.ts";
+import { LiveServerConfig } from "./LiveServerConfig.ts";
+import { LiveShells } from "./LiveShells.ts";
+import { LiveTheme } from "./LiveTheme.ts";
+import { LiveThreadSnapshot } from "./LiveThreadSnapshot.ts";
+import { LiveVcsStatus } from "./LiveVcsStatus.ts";
+import { LiveWorkflowRuns } from "./LiveWorkflowRuns.ts";
+import { SearchEntries } from "./SearchEntries.ts";
+import { SearchThreadMessages } from "./SearchThreadMessages.ts";
+
+const primary = T3ServerFixtures.memoryEnvironmentId;
+const remote = EnvironmentId.make("build-box");
+
+const remoteShell: ShellState = {
+  projects: [
+    {
+      id: ProjectId.make("proj-box"),
+      environmentId: remote,
+      title: "build-box-repo",
+      workspaceRoot: "/srv/build-box-repo",
+      defaultProvider: ProviderInstanceId.make("devReplay"),
+      defaultModel: "showcase",
+    },
+  ],
+  threads: [],
+};
+
+/** The memory app root with a second, remote environment, and a query cache. */
+const environments = LayersFixtures.makeMemory(
+  [
+    LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+    {
+      environmentId: remote,
+      label: "Build box",
+      primary: false,
+      phase: "connected",
+      error: null,
+      address: "https://build-box.example",
+    },
+  ],
+  { [remote]: { shell: remoteShell } },
+).pipe(Layer.provideMerge(T3ServerFixtures.makeMemory()));
+
+const withQueries = <ROut, E, RIn>(
+  queries: Layer.Layer<ROut, E, RIn>,
+  overrides: Layer.Layer<never> = Layer.empty,
+) =>
+  Layer.mergeAll(queries, Query.layer()).pipe(
+    Layer.provide(overrides),
+    Layer.provideMerge(environments),
+  );
+
+it.effect("LiveShells follows the shell of the environment its args name", () =>
+  Effect.gen(function* () {
+    const local = yield* LiveShells.get({ environmentId: primary });
+    const box = yield* LiveShells.get({ environmentId: remote });
+    assert.deepStrictEqual(
+      local.projects.map((project) => project.title),
+      ["codething-mvp"],
+    );
+    assert.deepStrictEqual(
+      box.projects.map((project) => project.title),
+      ["build-box-repo"],
+    );
+  }).pipe(Effect.provide(withQueries(LiveShells.layer))),
+);
+
+it.effect("LiveThreadSnapshot projects the thread detail when there are no rich snapshots", () =>
+  Effect.gen(function* () {
+    const snapshot = yield* LiveThreadSnapshot.get({
+      environmentId: primary,
+      threadId: ThreadId.make("thread-1"),
+    });
+    assert.strictEqual(snapshot.detail.title, "Try Effect UI");
+  }).pipe(Effect.provide(withQueries(LiveThreadSnapshot.layer))),
+);
+
+it.effect("LiveServerConfig serves the environment's config", () => {
+  // Only `cwd` is read back; the query passes the config through.
+  const config = { cwd: "/workspace/codething-mvp" } as unknown as ServerConfigValue;
+  return Effect.gen(function* () {
+    const read = yield* LiveServerConfig.get({ environmentId: primary });
+    assert.strictEqual(read.cwd, "/workspace/codething-mvp");
+  }).pipe(
+    Effect.provide(withQueries(LiveServerConfig.layer, ServerConfigFixtures.makeMemory(config))),
+  );
+});
+
+it.effect("LiveClientSettings follows each change", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi;
+    assert.isFalse((yield* LiveClientSettings.get({})).boringSidebarEnabled);
+    yield* settings.updateClientSettings({ boringSidebarEnabled: true });
+    yield* Effect.yieldNow;
+    assert.isTrue((yield* LiveClientSettings.get({})).boringSidebarEnabled);
+  }).pipe(Effect.provide(withQueries(LiveClientSettings.layer))),
+);
+
+it.effect("LiveDevicePreferences serves this device's preferences", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi;
+    const served = yield* LiveDevicePreferences.get({});
+    const current = yield* Stream.runHead(settings.devicePreferences);
+    assert.deepStrictEqual(Option.some(served), current);
+  }).pipe(Effect.provide(withQueries(LiveDevicePreferences.layer))),
+);
+
+it.effect("LiveTheme serves the theme state", () =>
+  Effect.gen(function* () {
+    const settings = yield* SettingsCoreApi;
+    const served = yield* LiveTheme.get({});
+    const current = yield* Stream.runHead(settings.themeState);
+    assert.deepStrictEqual(Option.some(served), current);
+  }).pipe(Effect.provide(withQueries(LiveTheme.layer))),
+);
+
+it.effect("LiveVcsStatus fails with a typed error when the folder can't be read", () =>
+  Effect.gen(function* () {
+    const error = yield* Effect.flip(
+      LiveVcsStatus.get({ environmentId: primary, cwd: "/workspace/codething-mvp" }),
+    );
+    assert.strictEqual(error._tag, "RpcUnavailableError");
+  }).pipe(Effect.provide(withQueries(LiveVcsStatus.layer))),
+);
+
+it.effect("LiveWorkflowRuns serves the environment's runs", () =>
+  Effect.gen(function* () {
+    const snapshot = yield* LiveWorkflowRuns.get({ environmentId: primary });
+    assert.includeMembers(
+      snapshot.runs.map((run) => run.runId),
+      ["wf-1", "wf-2"],
+    );
+  }).pipe(Effect.provide(withQueries(LiveWorkflowRuns.layer))),
+);
+
+it.effect("LivePreviewServers serves the discovered dev servers", () =>
+  Effect.gen(function* () {
+    const servers = yield* LivePreviewServers.get({ environmentId: primary });
+    assert.deepStrictEqual(
+      servers.map((server) => server.port),
+      [5173],
+    );
+  }).pipe(Effect.provide(withQueries(LivePreviewServers.layer))),
+);
+
+it.effect("SearchThreadMessages answers from the environment's search", () =>
+  Effect.gen(function* () {
+    const results = yield* SearchThreadMessages.get({ environmentId: primary, query: "effect" });
+    assert.deepStrictEqual(results, { matches: [], threads: [] });
+  }).pipe(Effect.provide(withQueries(SearchThreadMessages.layer))),
+);
+
+it.effect("GetWorkflowRun reads one run", () =>
+  Effect.gen(function* () {
+    const detail = yield* GetWorkflowRun.get({
+      environmentId: primary,
+      runId: "wf-2",
+      revision: "2026-11-26T01:02:00.000Z",
+    });
+    assert.strictEqual(detail.run.title, "Release 2.0.1");
+  }).pipe(Effect.provide(withQueries(GetWorkflowRun.layer))),
+);
+
+it.effect("ListDirectory lists a folder of the workspace", () =>
+  Effect.gen(function* () {
+    const list = yield* ListDirectory.get({
+      environmentId: primary,
+      cwd: "/workspace/codething-mvp",
+      directoryPath: "src",
+    });
+    assert.includeMembers(
+      list.entries.map((entry) => entry.path),
+      ["src/index.ts", "src/math.ts"],
+    );
+  }).pipe(Effect.provide(withQueries(ListDirectory.layer))),
+);
+
+it.effect("SearchEntries finds files by path", () =>
+  Effect.gen(function* () {
+    const list = yield* SearchEntries.get({
+      environmentId: primary,
+      cwd: "/workspace/codething-mvp",
+      query: "math",
+    });
+    assert.include(
+      list.entries.map((entry) => entry.path),
+      "src/math.ts",
+    );
+  }).pipe(Effect.provide(withQueries(SearchEntries.layer))),
+);
+
+it.effect("GetEntryDetail answers null for an item the server no longer has", () =>
+  Effect.gen(function* () {
+    const item = yield* GetEntryDetail.get({
+      environmentId: primary,
+      threadId: ThreadId.make("thread-1"),
+      itemId: TurnItemId.make("item-1"),
+      revision: "1",
+    });
+    assert.isNull(item);
+  }).pipe(Effect.provide(withQueries(GetEntryDetail.layer))),
+);

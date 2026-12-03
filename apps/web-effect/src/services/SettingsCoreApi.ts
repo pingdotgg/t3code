@@ -143,7 +143,7 @@ class TextFileReadError extends Schema.TaggedError<TextFileReadError>()("TextFil
   }
 }
 
-class SpeechReadError extends Schema.TaggedError<SpeechReadError>()("SpeechReadError", {
+export class SpeechReadError extends Schema.TaggedError<SpeechReadError>()("SpeechReadError", {
   path: Schema.String,
   cause: Schema.Defect(),
 }) {
@@ -171,10 +171,12 @@ export class KeybindingInvalidError extends Schema.TaggedError<KeybindingInvalid
   }
 }
 
-type LicenseManifestError =
-  | LicenseManifestUnavailableError
-  | LicenseManifestInvalidError
-  | LicenseManifestTimeoutError;
+export const LicenseManifestError = Schema.Union([
+  LicenseManifestUnavailableError,
+  LicenseManifestInvalidError,
+  LicenseManifestTimeoutError,
+]);
+type LicenseManifestError = typeof LicenseManifestError.Type;
 type KeybindingError = SettingsCoreRequestError | KeybindingInvalidError;
 
 /**

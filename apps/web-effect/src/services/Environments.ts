@@ -157,14 +157,14 @@ export class RpcUnavailableError extends Schema.TaggedError<RpcUnavailableError>
 }
 
 /** Why an environment's RPC client could not be had. */
-export type ClientError =
-  | EnvironmentNotConnectedError
-  | EnvironmentNotRegisteredError
-  | RpcUnavailableError;
+export const ClientError = Schema.Union([
+  EnvironmentNotConnectedError,
+  EnvironmentNotRegisteredError,
+  RpcUnavailableError,
+]);
+export type ClientError = typeof ClientError.Type;
 
-export const isClientError = Schema.is(
-  Schema.Union([EnvironmentNotConnectedError, EnvironmentNotRegisteredError, RpcUnavailableError]),
-);
+export const isClientError = Schema.is(ClientError);
 
 /** Why `T3Rpc.mediaAccess` could not reach a media path on the environment. */
 export type MediaAccessError =
