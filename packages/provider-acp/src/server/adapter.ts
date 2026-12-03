@@ -10772,7 +10772,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return undefined;
-          if (resumeSessionId !== undefined && (canLoadSession || canResumeSession)) {
+          if (resumeSessionId !== undefined && canResumeSession) {
             const initialFailure = yield* Ref.modify(initialSessionActivationFailure, (failure) =>
               failure?.sessionId === resumeSessionId ? [failure.error, null] : [undefined, failure],
             );
@@ -10781,6 +10781,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             const mcpContext = yield* readMcpContext(threadId);
             prepareTerminalEnvironment(mcpContext, resumeSessionId);
+            // Clear before start when load will replay or switching sessions; keep cached
+            // history on same-session resume when no replay will arrive.
+            if ((yield* Ref.get(activeSessionId)) !== resumeSessionId || canLoadSession) {
+              yield* Ref.set(snapshot, emptySnapshotState());
+            }
             yield* reportStartupPhase("launch");
             yield* reportStartupPhase("resume");
             const activated = yield* startAcpRuntime(threadId, resumeSessionId).pipe(
@@ -10801,7 +10806,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(deliveredAppContext, new Map());
             yield* Ref.set(compactionMarkers, new Map());
             yield* Ref.set(completedCompactionIds, new Set());
-            yield* Ref.set(snapshot, emptySnapshotState());
             return { restarted: true as const, activated };
           }
           yield* reportStartupPhase("launch");
@@ -11150,38 +11154,60 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
-            const shouldRecycleStaleRuntime =
+            if (
               maxRuntimeAgeBeforeTurnMillis !== undefined &&
               (canLoadSession || canResumeSession) &&
               !(yield* Ref.get(runtimeRestartRequired)) &&
               !acpIsProviderContinuationMessage(turnInput.message)
-                ? yield* continuationPermit.withPermit(
-                    Effect.gen(function* () {
-                      const startedAtMillis = yield* Ref.get(runtimeStartedAt);
-                      if (
-                        startedAtMillis === null ||
-                        (yield* Clock.currentTimeMillis) - startedAtMillis <
-                          maxRuntimeAgeBeforeTurnMillis
-                      ) {
-                        return false;
-                      }
-                      const hasIdleOutlivingSubagents = [...idleOutlivingSubagents.values()].some(
-                        (entries) => entries.size > 0,
-                      );
-                      return (
-                        !(yield* Ref.get(continuationRequested)) &&
-                        (yield* Ref.get(wakeBuffer)).length === 0 &&
-                        (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
-                        (yield* Ref.get(detachedBackgroundCommands)).size === 0 &&
-                        (yield* Ref.get(detachedUnawaitedTools)).size === 0 &&
-                        (yield* Ref.get(carryoverSubagents)) === null &&
-                        !hasIdleOutlivingSubagents
-                      );
-                    }),
-                  )
-                : false;
-            if (shouldRecycleStaleRuntime) {
-              yield* Ref.set(runtimeRestartRequired, true);
+            ) {
+              yield* runtimeCallbackPermit.withPermit(
+                continuationPermit.withPermit(
+                  Effect.gen(function* () {
+                    const startedAtMillis = yield* Ref.get(runtimeStartedAt);
+                    if (
+                      startedAtMillis === null ||
+                      (yield* Clock.currentTimeMillis) - startedAtMillis <
+                        maxRuntimeAgeBeforeTurnMillis
+                    ) {
+                      return;
+                    }
+                    const hasIdleOutlivingSubagents = [...idleOutlivingSubagents.values()].some(
+                      (entries) => entries.size > 0,
+                    );
+                    const hasActiveDetachedBackgroundCommands = [
+                      ...(yield* Ref.get(detachedBackgroundCommands)),
+                    ].some(([taskId, turn]) => {
+                      const toolCallId = turn.toolCallIdsByBackgroundTaskId.get(taskId);
+                      const tool =
+                        toolCallId === undefined ? undefined : turn.tools.get(toolCallId);
+                      const status = tool === undefined ? "completed" : toolStatus(tool.status);
+                      return status === "pending" || status === "running";
+                    });
+                    const hasActiveDetachedUnawaitedTools = [
+                      ...(yield* Ref.get(detachedUnawaitedTools)),
+                    ].some(([toolCallId, turn]) => {
+                      const tool = turn.tools.get(toolCallId);
+                      const status = tool === undefined ? "completed" : toolStatus(tool.status);
+                      return status === "pending" || status === "running";
+                    });
+                    if (
+                      !(yield* Ref.get(continuationRequested)) &&
+                      (yield* Ref.get(wakeBuffer)).length === 0 &&
+                      (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                      agentRequests.size === 0 &&
+                      !hasActiveDetachedBackgroundCommands &&
+                      !hasActiveDetachedUnawaitedTools &&
+                      (yield* Ref.get(carryoverSubagents)) === null &&
+                      !hasIdleOutlivingSubagents
+                    ) {
+                      // Fence off callbacks from the retiring runtime before leaving the permit
+                      // so no late root wake can be buffered ahead of teardown.
+                      yield* advanceRuntimeCallbackGeneration;
+                      yield* Ref.set(runtimeRestartRequired, true);
+                    }
+                  }),
+                ),
+              );
             }
             const restartResult = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,

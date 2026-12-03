@@ -14072,6 +14072,12 @@ describe("AcpAdapterV2", () => {
         // Turn 3 at +50m (>= 45m): proactively recycles to runtime 2 with resumeSessionId.
         yield* TestClock.adjust("20 minutes");
         yield* runTurn(3, true);
+        // Restarting via loadSession keeps the replayed snapshot history intact.
+        const snapshotAfterRecycle = yield* session.readThreadSnapshot({ providerThread });
+        assert.isTrue(
+          snapshotAfterRecycle.messages.some((message) => message.text.includes("replay")),
+          "expected replayed snapshot message to survive runtime recycle",
+        );
         // Turn 4 at +10m after recycle (< 45m on runtime 2): stays on runtime 2.
         yield* TestClock.adjust("10 minutes");
         yield* runTurn(4, false);
@@ -14079,6 +14085,154 @@ describe("AcpAdapterV2", () => {
         assert.deepEqual(promptRuntimes, [1, 1, 2, 2]);
         assert.deepEqual(resumeIds, [undefined, providerThread.nativeThreadRef?.nativeId]);
         assert.deepEqual(receivedOutputs, [false, true, true, false]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "gates maxRuntimeAgeBeforeTurn recycling on nonterminal detached tools, not ended history",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-detached-recycle");
+        const threadId = ThreadId.make("thread-acp-detached-recycle");
+        const promptRuntimes: Array<number> = [];
+        const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => {
+            let onUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+            return {
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  onUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: (_payload, promptOptions) =>
+                Effect.gen(function* () {
+                  promptRuntimes.push(runtimeOrdinal);
+                  if (promptOptions?.dispatched !== undefined) {
+                    yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                  }
+                  if (promptRuntimes.length === 1 && onUpdate !== undefined) {
+                    yield* onUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "tool_call",
+                        toolCallId: "detached-tool-1",
+                        title: "Background tool",
+                        kind: "execute",
+                        status: "in_progress",
+                      },
+                    });
+                  } else if (promptRuntimes.length === 2 && onUpdate !== undefined) {
+                    yield* onUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "tool_call_update",
+                        toolCallId: "detached-tool-1",
+                        status: "completed",
+                      },
+                    });
+                  }
+                  return { stopReason: "end_turn" as const };
+                }),
+            };
+          },
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            maxRuntimeAgeBeforeTurn: "45 minutes",
+            deferFinalizeForBackgroundWork: true,
+            toolOutlivesPrompt: () => true,
+            makeRuntime: baseMakeRuntime,
+          },
+          testHooks: {
+            afterPromptSettledWithBackgroundWork: () =>
+              Queue.offer(promptSettledWithBackgroundWork, undefined),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-detached-recycle"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const until = (done: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean) =>
+          Effect.gen(function* () {
+            const seen: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+            while (true) {
+              const event = yield* Queue.take(events);
+              seen.push(event);
+              if (done(event)) return seen;
+            }
+          });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const startTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+          });
+        const awaitTerminal = () =>
+          Effect.gen(function* () {
+            const seen = yield* until((event) => event.type === "turn.terminal");
+            const terminal = seen.at(-1);
+            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+          });
+
+        // Turn 1 leaves a running outliving tool detached via awaitBackgroundTasks(awaited=false).
+        yield* startTurn(1);
+        yield* Queue.take(promptSettledWithBackgroundWork);
+        const released = yield* session.awaitBackgroundTasks!({
+          providerThread,
+          taskIds: ["mock-session-1/task-1"],
+          awaited: false,
+        });
+        assert.deepEqual(released.matched, ["mock-session-1/task-1"]);
+        yield* TestClock.adjust("5 seconds");
+        yield* awaitTerminal();
+
+        // At +50m, the still-running detached tool blocks proactive recycling on turn 2.
+        // Turn 2's prompt then emits its completion, leaving the ended entry in
+        // detachedUnawaitedTools for late corrections.
+        yield* TestClock.adjust("50 minutes");
+        yield* startTurn(2);
+        yield* awaitTerminal();
+        assert.deepEqual(promptRuntimes, [1, 1]);
+
+        // On turn 3, the ended detached history must no longer block recycling.
+        yield* startTurn(3);
+        yield* awaitTerminal();
+        assert.deepEqual(promptRuntimes, [1, 1, 2]);
       }).pipe(Effect.provide(layerTest)),
   );
 });

@@ -236,7 +236,7 @@ function turnFailure(
     options?.retired !== true &&
     options?.receivedOutput !== true &&
     stopReason === "end_turn" &&
-    result.usage === undefined &&
+    result.usage == null &&
     step?.type === USER_INPUT_STEP_TYPE &&
     !step.reachedModel
   ) {
