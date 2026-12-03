@@ -563,6 +563,7 @@ describe("HostResources pressure on Linux", () => {
   it.effect("names the agents using the most CPU while work waits for one", () =>
     Effect.gen(function* () {
       setup(0.98);
+      host.load = 10.74;
       const hostResources = yield* HostResources.HostResources;
       const samples = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
@@ -570,13 +571,25 @@ describe("HostResources pressure on Linux", () => {
       );
       yield* TestClock.adjust("31 seconds");
       const [first, second] = yield* Fiber.join(samples);
-      expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
+      expect(first).toMatchObject({
+        cpu: "severe",
+        memory: "none",
+        disk: "none",
+        measurements: {
+          memoryUsedBytes: 2 * GiB,
+          memoryTotalBytes: 4 * GiB,
+          cpuLoadOne: 10.7,
+          cpuCount: 8,
+          cpuWaitingPercent: 75,
+          ioStalledPercent: 0,
+        },
+      });
       // One reading cannot tell CPU use; the next one, 15 s of CPU in 30 s, can.
       expect(first?.heaviestAgents).toEqual([]);
       expect(second?.heaviestAgents).toEqual([
         { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 0.5 },
       ]);
-    }).pipe(Effect.provide(pressured({}))),
+    }).pipe(Effect.provide(pressured(unlimitedCgroup))),
   );
 
   it.effect("stamps when each severe episode began, so a new one is told apart", () =>
@@ -616,7 +629,9 @@ describe("HostResources pressure on Linux", () => {
   it.effect("ignores CPU pressure from a cgroup outside T3 while the CPUs sit mostly idle", () =>
     Effect.gen(function* () {
       setup(0.25);
-      expect((yield* readPressure).cpu).toBe("none");
+      const first = yield* readPressure;
+      expect(first.cpu).toBe("none");
+      expect(first.measurements).toBeUndefined();
       yield* TestClock.adjust("5 seconds");
       expect((yield* readPressure).cpu).toBe("none");
     }).pipe(Effect.provide(pressured(unlimitedCgroup))),

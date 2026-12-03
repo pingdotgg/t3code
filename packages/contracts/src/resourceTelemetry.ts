@@ -51,6 +51,21 @@ export const HostPressure = Schema.Struct({
   heaviestAgents: Schema.Array(HostPressureAgent),
   /** Older servers omit it. */
   severeSince: Schema.optionalKey(HostPressureSevereSince),
+  /** Rounded readings for severe warnings. Null means the host could not measure it. */
+  measurements: Schema.optionalKey(
+    Schema.Struct({
+      memoryUsedBytes: Schema.NullOr(NonNegativeInt),
+      memoryTotalBytes: Schema.NullOr(NonNegativeInt),
+      memoryStalledPercent: Schema.NullOr(NonNegativeInt),
+      agentMemoryStalledPercent: Schema.NullOr(NonNegativeInt),
+      cpuLoadOne: Schema.NullOr(Schema.Number),
+      cpuCount: NonNegativeInt,
+      cpuBusyPercent: Schema.NullOr(NonNegativeInt),
+      cpuWaitingPercent: Schema.NullOr(NonNegativeInt),
+      ioStalledPercent: Schema.NullOr(NonNegativeInt),
+      diskTotalBytes: Schema.NullOr(NonNegativeInt),
+    }),
+  ),
 });
 export type HostPressure = typeof HostPressure.Type;
 

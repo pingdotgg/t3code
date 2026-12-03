@@ -615,11 +615,9 @@ const make = Effect.fn("makeHostResources")(function* () {
     const darwinMemoryLevel = observation?.darwinMemoryLevel ?? null;
     const cpuSome = kernel?.cpuSomeAvg60 ?? null;
     // Windows reports a zero load average, which would read as calm.
-    const loadPerCpu =
-      cpuSome === null && platform !== "win32"
-        ? (observation?.loadOne ?? NodeOS.loadavg()[0]!) /
-          Math.max(1, NodeOS.availableParallelism())
-        : null;
+    const loadOne = platform === "win32" ? null : (observation?.loadOne ?? NodeOS.loadavg()[0]!);
+    const cpuCount = Math.max(1, NodeOS.availableParallelism());
+    const loadPerCpu = cpuSome === null && loadOne !== null ? loadOne / cpuCount : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
     // would raise is checked against the CPUs and the quotas the server itself has.
@@ -765,11 +763,37 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
+    let measurements: HostPressure["measurements"];
+    if (HOST_PRESSURE_KINDS.some((kind) => next[kind] === "severe")) {
+      const totalBytes =
+        observation?.resources.totalMemoryBytes ?? memoryTotal ?? NodeOS.totalmem();
+      const availableBytes =
+        observation?.resources.availableMemoryBytes ?? memoryAvailable ?? NodeOS.freemem();
+      const memoryStep = 128 * 1024 ** 2;
+      const usedBytes = Math.max(0, totalBytes - availableBytes);
+      measurements = {
+        memoryUsedBytes:
+          totalBytes > 0
+            ? Math.min(totalBytes, Math.round(usedBytes / memoryStep) * memoryStep)
+            : null,
+        memoryTotalBytes: totalBytes > 0 ? totalBytes : null,
+        memoryStalledPercent: sample.memoryFull === null ? null : Math.round(sample.memoryFull),
+        agentMemoryStalledPercent:
+          sample.agentsMemoryFull === null ? null : Math.round(sample.agentsMemoryFull),
+        cpuLoadOne: loadOne === null ? null : Math.round(loadOne * 10) / 10,
+        cpuCount,
+        cpuBusyPercent: cpuIdle === null ? null : Math.round(100 * (1 - cpuIdle)),
+        cpuWaitingPercent: cpuSome === null ? null : Math.round(cpuSome),
+        ioStalledPercent: sample.ioFull === null ? null : Math.round(sample.ioFull),
+        diskTotalBytes: disk?.total ?? null,
+      };
+    }
     const value = {
       ...next,
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
       severeSince: since,
+      ...(measurements === undefined ? {} : { measurements }),
     } satisfies HostPressure;
     if (observation !== null) {
       yield* Ref.set(lastDarwinPressure, { sampledAt: observation.resources.sampledAt, value });
