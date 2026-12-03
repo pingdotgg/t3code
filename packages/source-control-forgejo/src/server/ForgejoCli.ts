@@ -680,14 +680,17 @@ export const make = Effect.gen(function* () {
     input: ForgejoRepositoryInput,
     hostOnly = false,
   ) {
-    const referenceRemote = input.reference ? parseForgejoRemote(input.reference) : null;
+    const stripCloneSuffix = !hostOnly;
+    const referenceRemote = input.reference
+      ? parseForgejoRemote(input.reference, stripCloneSuffix)
+      : null;
     let remoteUrl = [input.reference, input.repository, input.context?.remoteUrl].find(
-      (value) => value && parseForgejoRemote(value),
+      (value) => value && parseForgejoRemote(value, stripCloneSuffix),
     );
     let remote =
       referenceRemote ??
-      (input.repository ? parseForgejoRemote(input.repository) : null) ??
-      (input.context ? parseForgejoRemote(input.context.remoteUrl) : null);
+      (input.repository ? parseForgejoRemote(input.repository, stripCloneSuffix) : null) ??
+      (input.context ? parseForgejoRemote(input.context.remoteUrl, stripCloneSuffix) : null);
     if (!remote && (!input.repository || input.host)) {
       const result = yield* process
         .run({
@@ -732,7 +735,7 @@ export const make = Effect.gen(function* () {
       } else {
         remoteUrl = result.stdout.trim();
       }
-      remote = remoteUrl ? parseForgejoRemote(remoteUrl) : null;
+      remote = remoteUrl ? parseForgejoRemote(remoteUrl, stripCloneSuffix) : null;
     }
     if (
       input.host &&

@@ -2404,6 +2404,57 @@ it.effect("routes mounted Forgejo repositories without repeating the mount in AP
   ),
 );
 
+it.effect(
+  "preserves .git server mounts for host-only API calls while stripping repo suffixes",
+  () =>
+    Effect.gen(function* () {
+      const cli = yield* ForgejoCli.make;
+      for (const serverUrl of ["https://code.test/proxy%2Egit", "https://code.test/proxy.git"]) {
+        const viewer = yield* cli.api({ cwd: "/repo", repository: serverUrl, path: "user" });
+        assert.strictEqual(viewer.stdout, '{"login":"maria"}');
+      }
+      const repository = yield* cli.resolveRepository({
+        cwd: "/repo",
+        repository: "https://code.test/proxy%2Egit/maria/project.git",
+      });
+      assert.strictEqual(repository.baseUrl, "https://code.test/proxy%2Egit");
+      assert.strictEqual(repository.repository, "maria/project");
+    }).pipe(
+      Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({})),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => {
+          throw new Error("gt must handle its own HTTP request");
+        }),
+      ),
+      Effect.provide(
+        TestSourceControlHost.layer({
+          process: {
+            run: (input) => {
+              if (input.command === "git")
+                return Effect.succeed(
+                  processOutput("", { exitCode: ChildProcessSpawner.ExitCode(2) }),
+                );
+              if (input.args[0] === "auth")
+                return Effect.succeed(
+                  processOutput(
+                    encodeJson([
+                      { host: "https://code.test/proxy%2Egit", user: "maria", active: true },
+                    ]),
+                  ),
+                );
+              assert.strictEqual(input.command, "gt");
+              assert.strictEqual(input.args.at(-1), "https://code.test/proxy%2Egit/api/v1/user");
+              return Effect.succeed(
+                processOutput('{"login":"maria"}', { stderr: "HTTP/1.1 200 OK\n" }),
+              );
+            },
+          },
+        }),
+      ),
+    ),
+);
+
 it.effect("prefers fj for HTTP and ported SSH aliases on root servers", () => {
   const commands: string[] = [];
   const requests: string[] = [];
