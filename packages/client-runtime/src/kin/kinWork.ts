@@ -296,6 +296,8 @@ export const kinWorkTitleCount = (title: string): string | null => {
 };
 export const kinWorkTitleTooLong = (title: string) => title.trim().length > KIN_WORK_TITLE_MAX;
 export const KIN_WORK_NOTES_MAX = 4_000;
+/** How long typing pauses before a search box asks the host. */
+export const KIN_TYPING_PAUSE_MS = 250;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 // Who is who

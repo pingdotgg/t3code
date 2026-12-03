@@ -43,6 +43,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
   isKinChatError,
+  KIN_TYPING_PAUSE_MS,
   kinMidSentence,
   kinWorkFailuresOf,
   kinWorkName,
@@ -1546,7 +1547,6 @@ export const KIN_SEARCH_INITIAL: KinSearchState = {
   failed: null,
 };
 
-const KIN_SEARCH_TYPING_MS = 250;
 /** Hits a search asks for: the host's own default, said so the box knows when it was cut. */
 export const KIN_SEARCH_LIMIT = 20;
 
@@ -1610,7 +1610,7 @@ export function createKinSearch(options: {
     setText: (text: string) => {
       if (text === state.text) return;
       set({ text });
-      queue(KIN_SEARCH_TYPING_MS);
+      queue(KIN_TYPING_PAUSE_MS);
     },
     setClosed: (closed: boolean) => {
       if (closed === state.closed) return;

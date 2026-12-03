@@ -23,6 +23,7 @@ import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
   isKinChatError,
+  KIN_TYPING_PAUSE_MS,
   KIN_WORK_DEFAULT_FILTER,
   kinWorkByMove,
   kinWorkListQuery,
@@ -47,8 +48,6 @@ export const KIN_WORK_PAGE = 50;
 /** The host refused the read, or no longer finds what it reads: not a failure that may pass. */
 const kinWorkDenied = (error: unknown) =>
   kinWorkRefused(error) || (isKinChatError(error) && error.reason === "not_found");
-/** Typing in the search box reads once the owner pauses, not per letter. */
-const KIN_WORK_TYPING_MS = 250;
 
 /** One filter's rows as far as they have been read, and what is still on its way. */
 export interface KinPagedListState<Filter, Row> {
@@ -326,7 +325,7 @@ export function createKinPagedList<
         cancelTyping = options.schedule(() => {
           cancelTyping = null;
           void load(KIN_WORK_PAGE);
-        }, KIN_WORK_TYPING_MS);
+        }, KIN_TYPING_PAUSE_MS);
         return;
       }
       shownFor = null;
@@ -830,7 +829,7 @@ export function createKinPickerSearch(options: {
       cancelTyping = options.schedule(() => {
         cancelTyping = null;
         void read(words);
-      }, KIN_WORK_TYPING_MS);
+      }, KIN_TYPING_PAUSE_MS);
     },
     /** Reads what is typed again now, after a failure. */
     retry: () => {
