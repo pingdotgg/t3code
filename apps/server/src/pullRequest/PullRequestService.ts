@@ -134,6 +134,17 @@ const MERGED_DETAIL_CACHE_TTL = Duration.minutes(10);
 const detailTimeToLive = (state: PullRequestState | undefined) =>
   state === "merged" ? MERGED_DETAIL_CACHE_TTL : DETAIL_CACHE_TTL;
 const CHECKS_CACHE_TTL = Duration.seconds(15);
+// An ended pull request no longer changes on its own; a reopen, a write or a refresh moves its epoch.
+const isEnded = (state: PullRequestState) => state === "merged" || state === "closed";
+const checksSettled = (value: PullRequestChecks) =>
+  isEnded(value.state) &&
+  (value.workflowApprovalsRequired ?? 0) === 0 &&
+  value.checks.every(
+    (check) =>
+      check.placeholder !== true &&
+      check.status !== "pending" &&
+      check.status !== "action-required",
+  );
 const REPORTED_STATE_DEDUPE_MS = 5 * 60 * 1_000;
 const DIFF_CACHE_TTL = Duration.seconds(60);
 const COMMIT_DIFF_CACHE_TTL = Duration.minutes(10);
@@ -3464,14 +3475,16 @@ export const make = Effect.gen(function* () {
           ? Duration.zero
           : exit.value === null
             ? CHECKS_CACHE_TTL
-            : Duration.millis(
-                Math.max(
-                  0,
-                  exit.value.observedAt +
-                    Duration.toMillis(CHECKS_CACHE_TTL) -
-                    clock.currentTimeMillisUnsafe(),
+            : checksSettled(exit.value)
+              ? Duration.infinity
+              : Duration.millis(
+                  Math.max(
+                    0,
+                    exit.value.observedAt +
+                      Duration.toMillis(CHECKS_CACHE_TTL) -
+                      clock.currentTimeMillisUnsafe(),
+                  ),
                 ),
-              ),
     },
   );
 
@@ -3542,7 +3555,11 @@ export const make = Effect.gen(function* () {
     {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        !Exit.isSuccess(exit)
+          ? Duration.zero
+          : isEnded(exit.value.state)
+            ? Duration.infinity
+            : DETAIL_CACHE_TTL,
     },
   );
   const summaryFromDetail = (
