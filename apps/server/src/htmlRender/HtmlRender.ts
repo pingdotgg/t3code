@@ -110,9 +110,9 @@ const HTML_CSS_ATTRIBUTE_VALUE = String.raw`=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[
 const HTML_CSS_TAG_ATTRIBUTES = String.raw`(?:${HTML_CSS_ATTRIBUTE_VALUE}|[^>])*`;
 const HTML_TEXT_TAG_ATTRIBUTES = String.raw`(?:${HTML_CSS_ATTRIBUTE_VALUE}|/(?!>)|[^>/])*`;
 const HTML_CSS_SOURCE = new RegExp(
-  String.raw`<!--[\s\S]*?(?:-->|$)|<!\[(CDATA)\[|<!(?!doctype[\t\n\f\r >])[^>]*(?:>|$)` +
+  String.raw`<!--[\s\S]*?(?:-->|$)|<\?[^>]*(?:>|$)|<!\[(CDATA)\[|<![^>]*(?:>|$)` +
     String.raw`|<script(?=[\s/>])(${HTML_CSS_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:</script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:</style\s*>|$)` +
-    String.raw`|</(svg|math|title|desc|foreignobject|annotation-xml|mi|mo|mn|ms|mtext|p|br)(?=[\t\n\f\r />])${HTML_CSS_TAG_ATTRIBUTES}(?:>|$)` +
+    String.raw`|</([a-z][^\t\n\f\r />]*)${HTML_CSS_TAG_ATTRIBUTES}(?:>|$)` +
     String.raw`|<([a-z][^\t\n\f\r />]*)(${HTML_TEXT_TAG_ATTRIBUTES})(\/?)(?:>|$)`,
   "gi",
 );
@@ -127,7 +127,7 @@ const HTML_TEXT_END_PATTERNS = new Map(
 const TAG_STYLE =
   /\sstyle\s*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 const TAG_ENCODING =
-  /\sencoding[\t\n\f\r ]*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]+))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
+  /\s(encoding)(?:[\t\n\f\r ]*=\s*(?:"([^"]*)(?:"|$)|'([^']*)(?:'|$)|([^\s>]*))|(?=[\t\n\f\r /]|$))|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 const TAG_FONT_HTML_ATTRIBUTE =
   /\s(color|face|size)(?=[\t\n\f\r =/]|$)|=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)/gi;
 const FOREIGN_HTML_START_TAG =
@@ -168,9 +168,9 @@ const findViewportHeight = (source: string, pattern: RegExp) => {
 };
 
 const mathAnnotationIntegratesHtml = (attributes: string) => {
-  for (const [, doubleQuoted, singleQuoted, bare] of attributes.matchAll(TAG_ENCODING)) {
-    const value = doubleQuoted ?? singleQuoted ?? bare;
-    if (value === undefined) continue;
+  for (const [, name, doubleQuoted, singleQuoted, bare] of attributes.matchAll(TAG_ENCODING)) {
+    if (name === undefined) continue;
+    const value = doubleQuoted ?? singleQuoted ?? bare ?? "";
     const encoding = decodeHtmlAttribute(value, true).toLowerCase();
     return encoding === "text/html" || encoding === "application/xhtml+xml";
   }
