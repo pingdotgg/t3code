@@ -155,6 +155,18 @@ describe("pi T3 MCP injection", () => {
     assert.isTrue(resolvePiLaunchArgs("--provider openrouter --model=deepseek/v4").ok);
     assert.isTrue(resolvePiLaunchArgs("--model deepseek/v4").ok);
   });
+
+  it.each([
+    { launchArgs: "\u00a0--session-dir /tmp/pi-history\u00a0", sessionDir: "/tmp/pi-history" },
+    { launchArgs: " --session-dir /tmp/pi-history\\  ", sessionDir: "/tmp/pi-history " },
+    { launchArgs: "--session-dir /tmp/pi-history\\\u00a0", sessionDir: "/tmp/pi-history\u00a0" },
+    { launchArgs: '--session-dir "/tmp/pi-history "\u00a0', sessionDir: "/tmp/pi-history " },
+  ])("drops unescaped edge padding from $launchArgs", ({ launchArgs, sessionDir }) => {
+    assert.deepInclude(resolvePiLaunchArgs(launchArgs), {
+      ok: true,
+      args: ["--session-dir", sessionDir],
+    });
+  });
 });
 
 describe("materializePiT3McpExtension", () => {
