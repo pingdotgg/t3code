@@ -49,6 +49,7 @@ import * as Socket from "effect/socket/Socket";
 import { msg } from "gt-i18n";
 
 import { loadOrCreateProofKey } from "../../cloud/dpop.ts";
+import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 import * as CloudAuth from "../CloudAuth.ts";
@@ -426,6 +427,10 @@ const layerHttpClient = layerRemoteHttpClient((input, init) => globalThis.fetch(
 const layerPrimarySource = Layer.effect(
   PlatformConnectionSource.PlatformConnectionSource,
   Effect.gen(function* () {
+    // The hosted app is no server's page: it reaches only the environments this browser saved.
+    if (isHostedStaticApp()) {
+      return PlatformConnectionSource.PlatformConnectionSource.of({ registrations: Stream.empty });
+    }
     if (desktopBridge !== undefined) {
       return yield* DesktopConnection.makeConnectionSource(desktopBridge).pipe(
         Effect.provide(layerHttpClient),

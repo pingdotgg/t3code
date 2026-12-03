@@ -26,6 +26,7 @@ import { MessageSquareDashed, Plus } from "lucide";
 import { Button, Empty, Spinner, Tooltip } from "../../ui/index.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
 import { workspaceAreaAttrs } from "./workspaceFocus.ts";
+import { heldPromptLinkOf } from "../promptLinks/hostedPromptLink.ts";
 import { ConfirmationsRelay } from "../../ui/Confirmations.ts";
 import { ImageLightboxRelay } from "../../ui/ImageLightbox.ts";
 import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
@@ -121,6 +122,18 @@ const CommandPalette = Component.lazy("CommandPalette", () =>
   import("../CommandPalette.ts").then((module) => module.CommandPalette),
 );
 
+// The hosted app's question before it opens a prompt link.
+const HostedPromptLinkLanding = Component.lazy("HostedPromptLinkLanding", () =>
+  import("../promptLinks/HostedPromptLinkLanding.ts").then(
+    (module) => module.HostedPromptLinkLanding,
+  ),
+);
+
+// The hosted app's home before any computer is added.
+const HostedEmptyState = Component.lazy("HostedEmptyState", () =>
+  import("./HostedEmptyState.ts").then((module) => module.HostedEmptyState),
+);
+
 // The hosted app's T3 Connect pages: CLI sign-in and agent approval.
 const ConnectCliAuthView = Component.lazy("ConnectCliAuthView", () =>
   import("../cloud/ConnectCliAuthView.ts").then((module) => module.ConnectCliAuthView),
@@ -179,6 +192,27 @@ export function AppView(
     });
   }
 
+  // apps/web handles a hosted prompt link before onboarding could lose it.
+  const heldLink = heldPromptLinkOf(model);
+  if (heldLink !== null) {
+    const canContinue = model.environmentsReady && model.environments.length > 0;
+    // A remembered "Continue here" waits for the saved computers instead of asking again.
+    if (model.promptLinkOpener === "browser" && (canContinue || !model.environmentsReady)) {
+      return h.div.class("hidden");
+    }
+    return HostedPromptLinkLanding(h, {
+      key: `hosted-prompt-link:${heldLink.href}`,
+      fallback: pageFallback(h, m),
+      props: {
+        appPath: heldLink.appPath,
+        canContinue,
+        openInAppRemembered: model.promptLinkOpener === "app",
+      },
+      onEmit: (event) =>
+        AppMessage.ChosePromptLinkOpener({ choice: event.choice, remember: event.remember }),
+    });
+  }
+
   if (model.authState === "needs-pairing") {
     return PairingScreen(h, {
       props: {
@@ -225,7 +259,7 @@ export function AppView(
       : null;
   const settingsEnvironmentId = connectedOr(model.settingsEnvironmentId);
   const workflowsEnvironmentOf = (environmentId: EnvironmentId | undefined) =>
-    connectedOr(environmentId) ?? primaryId;
+    connectedOr(environmentId) ?? primaryId ?? connectedEnvironments[0]?.environmentId ?? null;
   // The environments a page can switch to.
   const connectedEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
@@ -394,6 +428,7 @@ export function AppView(
   const page: PageContext = {
     m,
     primaryId,
+    homeId: primaryId ?? connectedEnvironments[0]?.environmentId ?? null,
     settingsEnvironmentId,
     connectedEnvironments,
     draftEnvironments,
@@ -431,6 +466,7 @@ export function AppView(
               olderSettled: model.olderSettled,
               olderSettledCuts: model.olderSettledCuts,
               primaryEnvironmentId: primaryId,
+              homeEnvironmentId: page.homeId,
               environmentLabel: model.serverSummary?.environmentLabel,
               selectedThread: activeThread,
               activeRouteTag: model.route._tag,
@@ -769,6 +805,11 @@ export function AppView(
 interface PageContext {
   readonly m: ReturnType<typeof messagesFor>;
   readonly primaryId: EnvironmentId | null;
+  /**
+   * The machine a page falls back to: the primary, or with none (the hosted app) the first
+   * connected one.
+   */
+  readonly homeId: EnvironmentId | null;
   readonly settingsEnvironmentId: EnvironmentId | null;
   readonly connectedEnvironments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -812,7 +853,7 @@ const pageFallback =
  * views are `ThreadViews`, kept mounted across routes.
  */
 function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
-  const { m, primaryId } = page;
+  const { m, primaryId, homeId } = page;
   const fallback = pageFallback(h, m);
   const request = model.request;
   const settings = (section: string, projectScope: string | null) =>
@@ -883,6 +924,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         projects: model.projects,
         modelOptions: model.modelOptions,
         primaryEnvironmentId: primary,
+        noPrimary: primaryId === null,
         environments: page.draftEnvironments,
         draftRouting: true,
         theme: model.theme,
@@ -917,10 +959,22 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
   const none = () => null;
   return AppRoute.match(model.route, {
     // Home with projects redirects to a draft; an empty workspace gets apps/web's NoProjectsHero.
-    Home: () =>
-      model.connectionStatus === "live" && model.projects.length === 0
+    Home: () => {
+      // apps/web's hosted index: nothing until the saved environments load, then the setup
+      // steps while there are none.
+      if (model.authState === "hosted-static") {
+        if (!model.environmentsReady) return null;
+        if (model.environments.length === 0) {
+          return HostedEmptyState(h, {
+            fallback,
+            onEmit: () => AppMessage.RequestedSettingsSection({ section: "connections" }),
+          });
+        }
+      }
+      return model.connectionStatus === "live" && model.projects.length === 0
         ? noProjectsHero(h, m, model.scratchEnvironmentId !== null)
-        : null,
+        : null;
+    },
     // Full-page routes and redirects draw outside the shell, or not at all.
     Pair: none,
     Welcome: none,
@@ -1006,13 +1060,13 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         },
       }),
     Usage: (route) =>
-      primaryId === null
+      homeId === null
         ? null
         : UsageView(h, {
             key: AppRoute.printPath(route),
             fallback,
             props: {
-              primaryEnvironmentId: primaryId,
+              primaryEnvironmentId: homeId,
               selectedEnvironmentIds: model.usageEnvironmentIds,
               environments: page.connectedEnvironments,
             },
@@ -1085,7 +1139,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
     NewThread: (route) => {
       const { prompt, repo, pr, provider, model: linkModel } = route.search;
       if (prompt === undefined && pr === undefined) {
-        return primaryId === null ? null : newThread(route, primaryId);
+        const home = route.search.env ?? homeId;
+        return home === null ? null : newThread(route, home);
       }
       const search = promptLinkSearch({ prompt, repo, pr, provider, model: linkModel });
       const ready = model.connectionStatus === "live";
@@ -1112,10 +1167,10 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
         },
       });
     },
-    Draft: (route) => (primaryId === null ? null : newThread(route, primaryId)),
+    Draft: (route) => (homeId === null ? null : newThread(route, homeId)),
     LinkedThread: (route) => {
-      if (primaryId === null) return null;
-      const viaEnvironmentId = hereOr(route.params.viaEnvironmentId, primaryId);
+      if (homeId === null) return null;
+      const viaEnvironmentId = hereOr(route.params.viaEnvironmentId, homeId);
       return LinkedThreadView(h, {
         key: `linked:${viaEnvironmentId}:${route.params.linkedThreadId}`,
         fallback,
@@ -1124,7 +1179,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           viaLabel:
             model.environments.find((env) => env.environmentId === viaEnvironmentId)?.label ??
             m(msg("this environment")),
-          linkedEnvironmentId: hereOr(route.params.linkedEnvironmentId, primaryId),
+          linkedEnvironmentId: hereOr(route.params.linkedEnvironmentId, homeId),
           threadId: route.params.linkedThreadId,
           theme: model.theme,
         },

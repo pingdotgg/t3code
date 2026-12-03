@@ -8,6 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import type { Component } from "effect/ui";
 
+import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
 import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import {
@@ -184,9 +185,13 @@ export function serverConfigsOf(
   };
 }
 
+/** Whether the app shell runs: signed in to the page's server, or with no server to sign in to. */
+export const appSignedIn = (authState: AppModel["authState"]) =>
+  authState === "authenticated" || authState === "hosted-static";
+
 /** The `environmentConfigs` query's args: every environment but the primary, once signed in. */
 export const otherConfigArgs = (model: Pick<AppModel, "authState" | "environments">) =>
-  model.authState === "authenticated"
+  appSignedIn(model.authState)
     ? model.environments.flatMap((env) =>
         env.primary ? [] : [{ environmentId: env.environmentId }],
       )
@@ -199,9 +204,12 @@ export type AppState = AppModel &
 
 /** The `shells` query's args: one entry per environment, once signed in. */
 export const shellArgs = (model: Pick<AppModel, "authState" | "environments">) =>
-  model.authState === "authenticated"
+  appSignedIn(model.authState)
     ? model.environments.map((env) => ({ environmentId: env.environmentId }))
     : [];
+
+// Fixed for the page's life: the desktop's local-environment switch applies on relaunch.
+const EXPECTS_PRIMARY = expectsPrimaryEnvironment();
 
 const EMPTY: Shells = {
   projects: [],
@@ -258,7 +266,8 @@ export function shellsOf(
         ? []
         : [{ environmentId: env.environmentId, cut: shell.olderSettled }],
     ),
-    connectionStatus: primary === undefined ? "connecting" : "live",
+    // Without a primary, the shells this client reached are all there is to wait for.
+    connectionStatus: primary !== undefined || !EXPECTS_PRIMARY ? "live" : "connecting",
   };
   merged.set(first.shell, { inputs, value });
   return value;

@@ -16,6 +16,7 @@ import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
+import { PromptLinkOpener } from "../promptLinks/hostedPromptLink.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
@@ -50,12 +51,22 @@ export const AppModel = Schema.Struct({
   paintedRoute: Schema.String,
   /** The UI language whose catalog has loaded; App shares it through `I18n`. */
   locale: Schema.String,
-  authState: Schema.Literals(["checking", "authenticated", "needs-pairing"]),
+  /**
+   * `hosted-static`: apps/web's state for a client with no primary environment (the hosted app,
+   * or a desktop with its local environment off), which needs no session of its own.
+   */
+  authState: Schema.Literals(["checking", "authenticated", "needs-pairing", "hosted-static"]),
   authReason: Schema.String,
   /** Why the URL's pairing token failed, shown on the pairing form. */
   pairingError: Schema.NullOr(Schema.String),
   /** Every registered environment and its connection, primary first. */
   environments: Schema.Array(EnvironmentEntry),
+  /** Whether the saved environments have loaded, so an empty list means none are saved. */
+  environmentsReady: Schema.Boolean,
+  /** apps/web's remembered answer on the hosted prompt-link landing. */
+  promptLinkOpener: PromptLinkOpener,
+  /** The prompt link the user chose to continue with in this browser. */
+  continuedPromptLink: Schema.NullOr(Schema.String),
   /** The environment the server's Settings pages read and write; `null` is all of them. */
   settingsEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The environments the Usage page adds up; `null` is all of them. */
@@ -127,6 +138,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   /** The `shells` query has a new result for an environment. */
   ReceivedShells: {},
   ChangedEnvironments: { environments: Schema.Array(EnvironmentEntry) },
+  ChosePromptLinkOpener: {
+    choice: Schema.Literals(["app", "browser"]),
+    remember: Schema.Boolean,
+  },
   ReceivedUnlistedThread: { thread: UnlistedThread },
   /** A thread picked; `find` opens its find bar on that text, from that message. */
   SelectedThread: {

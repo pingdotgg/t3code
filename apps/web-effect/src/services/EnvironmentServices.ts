@@ -52,7 +52,7 @@ export type EnvironmentServiceSet =
 export class EnvironmentServices extends Context.Service<
   EnvironmentServices,
   {
-    /** The primary environment, whose services are the app root's own. */
+    /** The environment whose services are the app root's own: the primary, or its stand-in. */
     readonly primaryId: Effect.Effect<EnvironmentId>;
     /** Another environment's services; the primary's go through `environmentLayer`. */
     readonly get: (environmentId: EnvironmentId) => Layer.Layer<EnvironmentServiceSet>;
@@ -133,7 +133,7 @@ const make = Effect.gen(function* () {
   const environments = yield* Environments.Environments;
   const map = yield* LayerMap.make(servicesFor, { idleTimeToLive: "30 seconds" });
   return EnvironmentServices.of({
-    primaryId: environments.primaryId,
+    primaryId: environments.rootId,
     get: (environmentId) => map.get(environmentId),
   });
 });

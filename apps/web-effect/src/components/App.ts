@@ -76,6 +76,7 @@ import {
   KEPT_THREAD_VIEWS,
   linkedRedirect,
   type PanelStores,
+  homeEnvironmentOf,
   primaryEnvironmentOf,
   rightPanelKey,
   rightPanelOpenIn,
@@ -99,12 +100,19 @@ import { shortcutOf } from "./app/appShortcuts.ts";
 import * as Option from "effect/Option";
 import {
   type AppState,
+  appSignedIn,
   groupedShells,
   otherConfigArgs,
   shellArgs,
   stateOf,
 } from "./app/appShells.ts";
 import { LiveShells } from "../queries/LiveShells.ts";
+import { expectsPrimaryEnvironment } from "../cloud/hostedApp.ts";
+import {
+  heldPromptLink,
+  heldPromptLinkOf,
+  storedPromptLinkOpener,
+} from "./promptLinks/hostedPromptLink.ts";
 import { AppView } from "./app/AppView.ts";
 import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.ts";
 
@@ -130,7 +138,7 @@ export { AppMessage, AppModel, AppProps };
  * the route, and records only while the page is visible and focused.
  */
 const visitTracker = (model: AppState) => {
-  const active = model.authState === "authenticated" ? activeThreadOf(model) : null;
+  const active = appSignedIn(model.authState) ? activeThreadOf(model) : null;
   if (active === null) return false;
   return Subscription.make("thread-visit", [active.environmentId, active.threadId], () =>
     Stream.unwrap(Effect.map(T3Server.T3Server, (server) => server.trackThreadVisit(active))),
@@ -183,7 +191,7 @@ const documentTitle = (model: AppState) => {
 
 /** The open thread's own load, while the shells do not list it. */
 const unlistedThread = (model: AppState) => {
-  if (model.authState !== "authenticated" || model.connectionStatus !== "live") return false;
+  if (!appSignedIn(model.authState) || model.connectionStatus !== "live") return false;
   const active = activeThreadOf(model);
   if (active === null || threadContextOf(model, active).item !== null) return false;
   return Subscription.make("unlisted-thread", [active.environmentId, active.threadId], () =>
@@ -330,6 +338,19 @@ const threadLinkPromptOf = (
   };
 };
 
+/** A remembered "Continue here" skips the landing once a computer is connected. */
+const continuesPromptLinkHere = (model: AppModel) =>
+  model.promptLinkOpener === "browser" && model.environmentsReady && model.environments.length > 0;
+
+/** "Continue here": the held link is used as if it had just been opened. */
+const promptLinkContinuation = (model: AppModel) => {
+  const linked = threadLinkPromptOf(model, model.route);
+  return {
+    patch: { continuedPromptLink: AppRoute.print(model.route), ...linked?.request },
+    clean: linked?.clean ?? null,
+  };
+};
+
 /** Whether `route` leaves the page an unhandled page ask was for. */
 /** A route's identity for the painted-route check: its tag and params. */
 const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
@@ -385,7 +406,7 @@ export const AppNoDeps = Html.component({
     config: {
       query: LiveServerConfig,
       args: ({ model }) =>
-        Option.match(primaryEnvironmentOf(model), {
+        Option.match(homeEnvironmentOf(model), {
           onNone: () => undefined,
           onSome: (environmentId) => ({ environmentId }),
         }),
@@ -402,15 +423,25 @@ export const AppNoDeps = Html.component({
   .make({
     init: ($) => {
       const stored = SettingsCoreApi.readResolvedTheme();
-      const linked = threadLinkPromptOf({ requestSeq: 0, locale: currentLocale() }, $.props.route);
-      const step = $.set({
+      // apps/web's hosted-static gate: with no primary there is no session to check.
+      const hostedStatic = !expectsPrimaryEnvironment();
+      // The hosted landing asks before a prompt link is used.
+      const held =
+        heldPromptLink({ hostedStatic, route: $.props.route, continuedPromptLink: null }) !== null;
+      const linked = held
+        ? null
+        : threadLinkPromptOf({ requestSeq: 0, locale: currentLocale() }, $.props.route);
+      const set = $.set({
         route: $.props.route,
         // main.ts loads the saved language before mounting, so the first paint is already in it.
         locale: currentLocale(),
-        authState: "checking",
+        authState: hostedStatic ? "hosted-static" : "checking",
         authReason: "",
         pairingError: null,
         environments: [],
+        environmentsReady: false,
+        promptLinkOpener: storedPromptLinkOpener.readOr(null),
+        continuedPromptLink: null,
         usageEnvironmentIds: null,
         settingsEnvironmentId: null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
@@ -434,7 +465,8 @@ export const AppNoDeps = Html.component({
         focus: NO_FOCUS_CONTEXT,
         paintedRoute: "",
         ...linked?.request,
-      }).run(CheckAuth.make({}));
+      });
+      const step = hostedStatic ? set : set.run(CheckAuth.make({}));
       // A route that only forwards does so on load too, not only on navigation.
       const redirect = linked?.clean ?? redirectOf($.props.route);
       return redirect === null
@@ -448,6 +480,15 @@ export const AppNoDeps = Html.component({
         const redirect = redirectOf(route);
         if (redirect !== null) {
           return $.run(Router.replace(AppRoute, redirect).pipe(Command.asNoop));
+        }
+        if (heldPromptLinkOf({ ...$.model, route }) !== null) {
+          const next = { ...$.model, route };
+          if (!continuesPromptLinkHere(next)) return $.evolve({ route });
+          const { patch, clean } = promptLinkContinuation(next);
+          const step = $.evolve({ route, ...patch });
+          return clean === null
+            ? step
+            : step.run(Router.replace(AppRoute, clean).pipe(Command.asNoop));
         }
         // A thread link names "here" for the environment of the message it was written in.
         if (
@@ -558,11 +599,31 @@ export const AppNoDeps = Html.component({
           ? step
           : step.run(Router.replace(AppRoute, AppRoute.Pair()).pipe(Command.asNoop));
       },
+      ChosePromptLinkOpener: ($, { choice, remember }) => {
+        const step = remember
+          ? $.evolve({ promptLinkOpener: choice }).run(storedPromptLinkOpener.save(choice))
+          : $;
+        if (choice === "app") return step;
+        const { patch, clean } = promptLinkContinuation($.model);
+        const continued = step.evolve(patch);
+        return clean === null
+          ? continued
+          : continued.run(Router.replace(AppRoute, clean).pipe(Command.asNoop));
+      },
       PairedPairingScreen: ($) =>
         $.evolve({ authState: "authenticated", authReason: "" }).run(
           Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
         ),
       ChangedEnvironments: ($, { environments }) => {
+        // A remembered "Continue here" goes on once a computer is connected.
+        const ready = { ...$.model, environments, environmentsReady: true };
+        if (heldPromptLinkOf(ready) !== null && continuesPromptLinkHere(ready)) {
+          const { patch, clean } = promptLinkContinuation(ready);
+          const step = $.evolve({ environments, environmentsReady: true, ...patch });
+          return clean === null
+            ? step
+            : step.run(Router.replace(AppRoute, clean).pipe(Command.asNoop));
+        }
         // The primary-alias route names its thread once the primary is known.
         const aliased =
           $.model.lastActiveThread === null
@@ -570,6 +631,7 @@ export const AppNoDeps = Html.component({
             : null;
         const step = $.evolve({
           environments,
+          environmentsReady: true,
           ...(aliased === null
             ? {}
             : {
@@ -593,9 +655,11 @@ export const AppNoDeps = Html.component({
             ? mostRecentProject(state)
             : null;
         const step = $.model.error === null ? $ : $.evolve({ error: null });
+        // apps/web's hosted first run never opens the wizard: its home says how to add a machine.
         if (
           landing === null &&
           currentRoute._tag === "Home" &&
+          $.model.authState !== "hosted-static" &&
           state.connectionStatus === "live" &&
           state.projects.length === 0 &&
           state.threads.length <= 1
@@ -1343,7 +1407,7 @@ export const AppNoDeps = Html.component({
           ),
         ),
         // The desktop holds links and `t3 <dir>` requests until this client can open them.
-        model.authState === "authenticated" &&
+        appSignedIn(model.authState) &&
           model.connectionStatus === "live" &&
           Subscription.make(
             "desktop-links",

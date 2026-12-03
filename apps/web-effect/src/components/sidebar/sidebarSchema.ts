@@ -31,6 +31,11 @@ export const SidebarProps = Schema.Struct({
   selectedThread: Schema.NullOr(ScopedThreadRef),
   /** The primary environment, whose server searches thread messages; `null` until it is known. */
   primaryEnvironmentId: Schema.NullOr(EnvironmentId),
+  /**
+   * The machine whose info and message search the sidebar uses: the primary, or with none (the
+   * hosted app) the first connected one.
+   */
+  homeEnvironmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
   activeRouteTag: Schema.String,
   connectionStatus: Schema.String,
   theme: Schema.Literals(["dark", "light"]),

@@ -18,6 +18,21 @@ export const primaryEnvironmentOf = (
     (env) => env.environmentId,
   );
 
+/**
+ * The machine whose config stands for the app (its keymap, models and server summary): the
+ * primary, or on a client with none (the hosted app) the first connected one, as apps/web's
+ * settings then read the connected machines.
+ */
+export const homeEnvironmentOf = (
+  model: Pick<AppModel, "environments">,
+): Option.Option<EnvironmentId> =>
+  Option.orElse(primaryEnvironmentOf(model), () =>
+    Option.map(
+      Option.fromUndefinedOr(model.environments.find((env) => env.phase === "connected")),
+      (env) => env.environmentId,
+    ),
+  );
+
 /** How many thread views stay mounted off-screen after the user leaves them. */
 export const KEPT_THREAD_VIEWS = 5;
 

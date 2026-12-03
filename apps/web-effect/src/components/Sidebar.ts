@@ -1159,17 +1159,20 @@ export const SidebarNoDeps = SidebarDef.make({
           }),
         ),
       ),
-      Subscription.make(
-        "environment",
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const api = yield* SidebarApi.SidebarApi;
-            return api.environmentInfo.pipe(
+      Subscription.make("environment", [props.homeEnvironmentId ?? null], () => {
+        const info = Stream.unwrap(
+          Effect.map(SidebarApi.SidebarApi, (api) =>
+            api.environmentInfo.pipe(
               Stream.map((environment) => SidebarMessage.ChangedEnvironment({ environment })),
-            );
-          }),
-        ),
-      ),
+            ),
+          ),
+        );
+        // With no primary the root's services reach nothing; the home machine's answer.
+        const home = props.homeEnvironmentId ?? null;
+        return home === null || home === props.primaryEnvironmentId
+          ? info
+          : EnvironmentServices.streamInEnvironment(home)(info);
+      }),
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),

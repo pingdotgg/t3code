@@ -23,7 +23,7 @@ export class GetSessionGrants extends Query.Service<GetSessionGrants>()(
       const environments = yield* Environments.Environments;
       return ({ environmentId }) =>
         Effect.flatMap(
-          environmentId === null ? environments.primaryId : Effect.succeed(environmentId),
+          environmentId === null ? environments.rootId : Effect.succeed(environmentId),
           (id) => environments.sessionGrants(id),
         ).pipe(
           Effect.map((grants) => ({ ...grants, failed: false })),

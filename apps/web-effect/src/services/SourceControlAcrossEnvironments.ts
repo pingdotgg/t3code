@@ -16,20 +16,21 @@ const make = Effect.gen(function* () {
   const primary = yield* SourceControlApi.SourceControlApi;
   const environments = yield* Environments.Environments;
   const services = yield* EnvironmentServices.EnvironmentServices;
-  // The primary, then the other environments connected now (the registry's current state).
-  const targets: Effect.Effect<ReadonlyArray<EnvironmentId>> = Effect.map(
-    Effect.all([
-      environments.primaryId,
+  // The primary (or its stand-in), then the other environments connected now.
+  const targets: Effect.Effect<ReadonlyArray<EnvironmentId>> = Effect.flatMap(
+    environments.rootId,
+    (root) =>
       environments.entries.pipe(
         Stream.runHead,
-        Effect.map((entries) =>
-          (entries._tag === "Some" ? entries.value : [])
-            .filter((env) => !env.primary && env.phase === "connected")
+        Effect.map((entries) => [
+          root,
+          ...(entries._tag === "Some" ? entries.value : [])
+            .filter(
+              (env) => !env.primary && env.phase === "connected" && env.environmentId !== root,
+            )
             .map((env) => env.environmentId),
-        ),
+        ]),
       ),
-    ]),
-    ([primaryId, others]) => [primaryId, ...others],
   );
 
   const on = <A>(
@@ -38,7 +39,7 @@ const make = Effect.gen(function* () {
       api: SourceControlApi.SourceControlApi["Service"],
     ) => Effect.Effect<A, SourceControlApi.SourceControlError>,
   ): Effect.Effect<A, SourceControlApi.SourceControlError> =>
-    Effect.flatMap(environments.primaryId, (primaryId) =>
+    Effect.flatMap(environments.rootId, (primaryId) =>
       environmentId === primaryId
         ? run(primary)
         : Effect.provide(
@@ -78,7 +79,7 @@ const make = Effect.gen(function* () {
       environmentId: EnvironmentId,
     ) => Effect.Effect<A, SourceControlApi.SourceControlError>,
   ): Effect.Effect<ReadonlyArray<Answer<A>>, SourceControlApi.SourceControlError> =>
-    Effect.flatMap(environments.primaryId, (primaryId) =>
+    Effect.flatMap(environments.rootId, (primaryId) =>
       Effect.forEach(
         list,
         (environmentId): Effect.Effect<Answer<A> | null, SourceControlApi.SourceControlError> => {
@@ -156,7 +157,7 @@ const make = Effect.gen(function* () {
     });
 
   const pullRequestRefreshes: Stream.Stream<number> = Stream.unwrap(
-    Effect.map(Effect.all([targets, environments.primaryId]), ([list, primaryId]) =>
+    Effect.map(Effect.all([targets, environments.rootId]), ([list, primaryId]) =>
       Stream.mergeAll(
         list.map((environmentId) =>
           environmentId === primaryId

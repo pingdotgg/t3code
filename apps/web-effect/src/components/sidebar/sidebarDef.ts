@@ -34,16 +34,18 @@ export const SidebarDef = Html.component({
     workingExpanded: StoredWorkingShelf,
   },
   queries: {
-    // Older settled threads search on the primary, as they page in from it.
+    // Older settled threads search on the primary (with none, the first machine), as they page
+    // in from it.
     messageSearch: {
       query: SearchThreadMessages,
       debounce: "200 millis",
       args: ({ model, props }) => {
         const query = model.search.trim();
-        return query.length < MESSAGE_SEARCH_MIN_LENGTH || props.primaryEnvironmentId === null
+        const environmentId = props.homeEnvironmentId ?? props.primaryEnvironmentId;
+        return query.length < MESSAGE_SEARCH_MIN_LENGTH || environmentId === null
           ? undefined
           : {
-              environmentId: props.primaryEnvironmentId,
+              environmentId,
               query,
               ...(props.olderSettled == null
                 ? {}

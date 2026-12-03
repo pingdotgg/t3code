@@ -5,6 +5,7 @@ import type {
   DesktopBridge,
 } from "@t3tools/contracts";
 
+import { isHostedStaticApp } from "../../cloud/hostedApp.ts";
 import { desktopBridge } from "../../lib/desktop.ts";
 
 /** apps/web's connection/clientMetadata.ts: what this client tells environments. */
@@ -74,6 +75,8 @@ function clientOsFromElectronPlatform(platform: string | undefined): ClientOs {
 
 export function clientPresentationMetadata(input: {
   readonly appVersion: string | undefined;
+  /** The hosted app (app.t3.codes) rather than a build a server serves. */
+  readonly hosted?: boolean;
   readonly identity: BrowserIdentity;
   readonly desktopBridge?: Pick<DesktopBridge, "getClientPlatform"> | undefined;
 }): AuthClientPresentationMetadata {
@@ -96,7 +99,7 @@ export function clientPresentationMetadata(input: {
     deviceType: browserDeviceType(input.identity),
     os: browserClientOs(input.identity),
     surface: "web",
-    webDeployment: "server",
+    webDeployment: input.hosted === true ? "hosted" : "server",
     browser: browserFamily(input.identity.userAgent),
     ...version,
   };
@@ -105,6 +108,7 @@ export function clientPresentationMetadata(input: {
 export const currentClientMetadata = (): AuthClientPresentationMetadata =>
   clientPresentationMetadata({
     appVersion: import.meta.env.APP_VERSION as string | undefined,
+    hosted: isHostedStaticApp(),
     identity: {
       userAgent: navigator.userAgent,
       platform: navigator.platform,

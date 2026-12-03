@@ -67,6 +67,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest } from "effect/http";
 
+import { expectsPrimaryEnvironment } from "../cloud/hostedApp.ts";
 import { isElectron } from "../lib/desktop.ts";
 import * as DocumentViewing from "./DocumentViewing.ts";
 import * as ConnectionPlatform from "./connection/platform.ts";
@@ -221,6 +222,11 @@ export class Environments extends Context.Service<
     readonly entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>>;
     /** The page origin's environment id, once the registry has it. */
     readonly primaryId: Effect.Effect<EnvironmentId>;
+    /**
+     * The environment the app root's own services reach: the primary, or on a client with none
+     * (the hosted app, or a desktop with its local environment off) the first saved machine.
+     */
+    readonly rootId: Effect.Effect<EnvironmentId>;
     /** The RPC and HTTP clients for one environment; `null` is the page origin's, the primary. */
     readonly rpc: (environmentId: EnvironmentId | null) => T3Rpc.T3Rpc["Service"];
     readonly retry: (environmentId: EnvironmentId) => Effect.Effect<void>;
@@ -498,8 +504,31 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // With no primary (the hosted app, or a desktop with its local environment off), the first
+  // saved machine fills the primary's place for the app root's services; the UI still knows it
+  // is not a primary.
+  const rootId: Effect.Effect<EnvironmentId> = expectsPrimaryEnvironment()
+    ? primaryId
+    : catalog.pipe(
+        Stream.map((entries) =>
+          Option.fromUndefinedOr(
+            [...entries]
+              .toSorted(
+                ([idA, a], [idB, b]) =>
+                  a.target.label.localeCompare(b.target.label) || idA.localeCompare(idB),
+              )
+              .at(0)?.[0],
+          ),
+        ),
+        values,
+        Stream.runHead,
+        Effect.flatMap(
+          Option.match({ onNone: () => Effect.never, onSome: (id) => Effect.succeed(id) }),
+        ),
+      );
+
   const resolveId = (environmentId: EnvironmentId | null) =>
-    environmentId === null ? primaryId : Effect.succeed(environmentId);
+    environmentId === null ? rootId : Effect.succeed(environmentId);
 
   // One state stream per registered environment, re-paired only when the set of ids changes.
   const entries: Stream.Stream<ReadonlyArray<EnvironmentEntry>> = catalog.pipe(
@@ -727,6 +756,7 @@ const make = Effect.gen(function* () {
   return Environments.of({
     entries,
     primaryId,
+    rootId,
     rpc,
     retry: Effect.fn("Environments.retry")(function* (environmentId: EnvironmentId) {
       yield* registry.retryNow(environmentId);

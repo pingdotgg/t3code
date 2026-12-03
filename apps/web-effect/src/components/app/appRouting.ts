@@ -5,7 +5,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { approveAgentRouteEnabled, connectCliAuthRoutesEnabled } from "../../cloud/hostedApp.ts";
+import {
+  approveAgentRouteEnabled,
+  connectCliAuthRoutesEnabled,
+  expectsPrimaryEnvironment,
+} from "../../cloud/hostedApp.ts";
 import { AppRoute } from "../../routes.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 
@@ -17,6 +21,11 @@ export function redirectOf(route: AppRoute): AppRoute | null {
       return connectCliAuthRoutesEnabled() ? null : AppRoute.Home();
     case "ApproveAgent":
       return approveAgentRouteEnabled() ? null : AppRoute.Home();
+    // With no primary there is nothing to pair with here; a hosted pairing link adds a backend.
+    case "Pair":
+      return expectsPrimaryEnvironment() || route.search.host !== undefined
+        ? null
+        : AppRoute.Home();
     case "LegacyEnvironmentThread":
       return AppRoute.EnvironmentThread({ params: route.params });
     // apps/web's settings index opens General.

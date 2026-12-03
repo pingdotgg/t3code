@@ -11,6 +11,7 @@ import {
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { WELCOME_SECTION } from "./sections.ts";
 import { AboutHostedRows } from "./AboutHostedRows.ts";
+import { expectsPrimaryEnvironment } from "../../cloud/hostedApp.ts";
 import { hostedAppChannel } from "../../lib/hostedApp.ts";
 import { AboutVersionTitle } from "./AboutVersionTitle.ts";
 import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
@@ -139,7 +140,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
       id: "about",
       title: m(msg("App")),
       children: [
-        server?.managedOrganization
+        server?.managedOrganization && expectsPrimaryEnvironment()
           ? Settings.Row(h, {
               title: m(msg("Organization")),
               description: m(
@@ -180,7 +181,8 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
             .class("flex items-center gap-2")
             .children(MOBILE_STORES.map((store) => StoreButton(h, m, store, model))),
         }),
-        server
+        // The Welcome page sets up this computer, so it needs one (apps/web's primary check).
+        server && expectsPrimaryEnvironment()
           ? Settings.Row(h, {
               id: "welcome-page",
               title: settingTitle("welcome-page", m),

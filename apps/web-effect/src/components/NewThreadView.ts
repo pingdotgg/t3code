@@ -202,6 +202,11 @@ export const NewThreadProps = Schema.Struct({
   projects: Schema.Array(ProjectItem),
   /** The primary environment's models; another environment's arrive from its config. */
   primaryEnvironmentId: EnvironmentId,
+  /**
+   * Set on a client with no primary (the hosted app): `primaryEnvironmentId` is then only where a
+   * draft with no project starts, and its models arrive from its config like any machine's.
+   */
+  noPrimary: Schema.optional(Schema.Boolean),
   modelOptions: Schema.Array(ProviderModelOption),
   /** Connected environments; the picker lists those that have the draft's project. */
   environments: Schema.optional(Schema.Array(NewThreadEnvironment)),
@@ -1181,7 +1186,7 @@ const projectEnvironments = (
             environmentId: env.environmentId,
             projectId: member.id,
             label: env.label,
-            isPrimary: env.environmentId === props.primaryEnvironmentId,
+            isPrimary: isPrimaryEnvironment(props, env.environmentId),
             machine: env.machine ?? "server",
           },
         ];
@@ -1307,8 +1312,12 @@ const DRAFT_PANEL_SHORTCUTS: ReadonlySet<string> = new Set([
   "rightPanel.toggle",
 ]);
 
+/** Whether `environmentId` is the primary, whose models arrive as `modelOptions`. */
+const isPrimaryEnvironment = (props: NewThreadProps, environmentId: EnvironmentId | null) =>
+  props.noPrimary !== true && environmentId === props.primaryEnvironmentId;
+
 const modelOptionsOf = (model: NewThreadModel, props: NewThreadProps, facts: EnvironmentFacts) =>
-  model.selectedEnvironmentId === props.primaryEnvironmentId
+  isPrimaryEnvironment(props, model.selectedEnvironmentId)
     ? props.modelOptions
     : facts.config === null
       ? []
@@ -2897,7 +2906,7 @@ export const NewThreadViewNoDeps = Html.component({
     // apps/web's ProjectEnvironmentBadge: the other machines a row's repository is on.
     const environmentBadge = (row: PickableProject) => {
       const remote = row.members
-        .filter((member) => member.environmentId !== h.props.primaryEnvironmentId)
+        .filter((member) => !isPrimaryEnvironment(h.props, member.environmentId))
         .map((member) => ({
           environmentId: member.environmentId,
           label:

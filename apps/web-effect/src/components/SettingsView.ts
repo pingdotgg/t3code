@@ -155,7 +155,10 @@ function scopedEnvironmentOf(props: SettingsProps): EnvironmentId | null {
   const key = scopeKeyOf(props);
   if (key === "" && !SINGLE_ENVIRONMENT_SECTIONS.has(props.section)) return null;
   if (key !== "" && key !== PRIMARY_SCOPE) return key;
-  return (props.environments ?? []).find((env) => env.primary)?.environmentId ?? null;
+  // With no primary (the hosted app), the first machine stands in for it, as the app root's
+  // services do.
+  const environments = props.environments ?? [];
+  return (environments.find((env) => env.primary) ?? environments[0])?.environmentId ?? null;
 }
 
 /** apps/web's Projects import bar names the environment in scope, or the primary one. */
@@ -166,7 +169,8 @@ function importEnvironmentOf(
   const scoped = scopedEnvironmentOf(props);
   const environment =
     environments.find((env) => env.environmentId === scoped) ??
-    environments.find((env) => env.primary);
+    environments.find((env) => env.primary) ??
+    environments[0];
   return environment === undefined
     ? null
     : { environmentId: environment.environmentId, label: environment.label };

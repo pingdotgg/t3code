@@ -18,26 +18,30 @@ const make = Effect.gen(function* () {
   const primary = yield* SettingsDataApi.SettingsDataApi;
   const environments = yield* Environments.Environments;
   const services = yield* EnvironmentServices.EnvironmentServices;
-  // The primary, then the other environments connected now (the registry's current state).
-  const targets: Effect.Effect<readonly [EnvironmentId, ReadonlyArray<EnvironmentId>]> = Effect.all(
-    [
-      environments.primaryId,
+  // The primary (or its stand-in), then the other environments connected now.
+  const targets: Effect.Effect<readonly [EnvironmentId, ReadonlyArray<EnvironmentId>]> =
+    Effect.flatMap(environments.rootId, (root) =>
       environments.entries.pipe(
         Stream.runHead,
-        Effect.map((entries) =>
-          (entries._tag === "Some" ? entries.value : [])
-            .filter((env) => !env.primary && env.phase === "connected")
-            .map((env) => env.environmentId),
+        Effect.map(
+          (entries) =>
+            [
+              root,
+              (entries._tag === "Some" ? entries.value : [])
+                .filter(
+                  (env) => !env.primary && env.phase === "connected" && env.environmentId !== root,
+                )
+                .map((env) => env.environmentId),
+            ] as const,
         ),
       ),
-    ],
-  );
+    );
 
   const on = <A, E>(
     environmentId: EnvironmentId,
     run: (api: SettingsDataApi.SettingsDataApi["Service"]) => Effect.Effect<A, E>,
   ): Effect.Effect<A, E> =>
-    Effect.flatMap(environments.primaryId, (primaryId) =>
+    Effect.flatMap(environments.rootId, (primaryId) =>
       environmentId === primaryId
         ? run(primary)
         : Effect.provide(

@@ -42,6 +42,9 @@ export const makeMemory = (list: ReadonlyArray<EnvironmentEntry>) =>
         primaryId: Effect.succeed(
           list.find((entry) => entry.primary)?.environmentId ?? memoryEnvironmentId,
         ),
+        rootId: Effect.succeed(
+          list.find((entry) => entry.primary)?.environmentId ?? memoryEnvironmentId,
+        ),
         rpc: () => unavailable,
         retry: Effect.fn("Environments.retry")(function* () {}),
         connectionState: () => Stream.empty,
