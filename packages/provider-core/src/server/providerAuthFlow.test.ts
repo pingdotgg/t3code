@@ -532,3 +532,38 @@ it.effect("profile import stops owned sessions and gates access until credential
     );
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+it.effect.each([
+  { defaultMethodId: "browser", selected: undefined, result: "browser" },
+  { defaultMethodId: "removed", selected: undefined, result: "browser" },
+  { defaultMethodId: undefined, selected: undefined, result: "browser" },
+  { defaultMethodId: "browser", selected: "removed", result: undefined },
+])(
+  "starts default $defaultMethodId with selection $selected as $result",
+  ({ defaultMethodId, selected, result }) =>
+    Effect.gen(function* () {
+      const authenticated: Array<string> = [];
+      const controller = yield* ProviderAuthFlow.make({
+        instanceId,
+        credentialBinding: { owner: "provider", key: "default-method" },
+        methods: Effect.succeed([method]),
+        ...(defaultMethodId ? { defaultMethodId } : {}),
+        authenticate: (methodId) =>
+          Effect.sync(() => {
+            authenticated.push(methodId);
+          }),
+        logout: Effect.void,
+      });
+      yield* controller.start("owner", Effect.void, selected);
+      const finished = yield* controller.subscribe("owner").pipe(
+        Stream.filter((state) => state.phase === "succeeded" || state.phase === "failed"),
+        Stream.runHead,
+        Effect.map(Option.getOrThrow),
+      );
+      assert.deepEqual(authenticated, result ? [result] : []);
+      assert.strictEqual(
+        finished.message,
+        result ? "Sign-in complete." : "The provider did not advertise this sign-in method.",
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
