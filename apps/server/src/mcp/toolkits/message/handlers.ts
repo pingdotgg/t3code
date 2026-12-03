@@ -6,12 +6,10 @@ import { MessageToolkit } from "./tools.ts";
 
 const handlers = {
   send_to_user: McpToolAccess.actsAsCaller((input) =>
-    refuseSendToUserInChatThread().pipe(
-      Effect.as({
-        sentMessage: input.message,
-        message: "Shown to the user. Don't repeat it.",
-      }),
-    ),
+    Effect.succeed({
+      sentMessage: input.message,
+      message: "Shown to the user. Don't repeat it.",
+    }).pipe(Effect.tap(() => refuseSendToUserInChatThread())),
   ),
 } satisfies McpToolAccess.Handlers<typeof MessageToolkit.tools>;
 

@@ -1,7 +1,8 @@
-import { CHAT_REPLY_EDIT_TOOL_NAME, CHAT_REPLY_TOOL_NAME } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "@t3tools/provider-core/server/mcpSession";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+
+import { CHAT_REPLY_DIRECT_TOOLS } from "../fork/chatMode/ChatMcpAccess.ts";
 
 export const TOOL_SEARCH = "tool_search";
 export const TOOL_CALL = "tool_call";
@@ -17,8 +18,7 @@ const DIRECT_TOOLS: ReadonlySet<string> = new Set([
 const PROXY_DIRECT_TOOLS: ReadonlySet<string> = new Set([
   ...DIRECT_TOOLS,
   TOOL_CALL,
-  CHAT_REPLY_TOOL_NAME,
-  CHAT_REPLY_EDIT_TOOL_NAME,
+  ...CHAT_REPLY_DIRECT_TOOLS,
 ]);
 
 const MAX_RESULTS = 10;

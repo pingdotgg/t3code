@@ -218,20 +218,6 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
-/** `McpSchema.EnabledWhen` for Classic thread tools hidden from outside clients and Chat threads. */
-export const classicThreadsOnly = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope === undefined || (scope.thread !== undefined && scope.chatThread !== true);
-};
-
-/** `McpSchema.EnabledWhen` for native Chat thread tools hidden from outside clients and Classic threads. */
-export const chatThreadsOnly = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.thread !== undefined && scope.chatThread === true;
-};
-
 /** `hiddenFromOutsideClients`, and hidden from a thread whose provider cannot hold for background work. */
 export const hiddenWithoutBackgroundWait = (): boolean => {
   const fiber = Fiber.getCurrent();

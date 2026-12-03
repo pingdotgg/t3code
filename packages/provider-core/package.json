@@ -91,6 +91,10 @@
       "types": "./src/server/nativeProtocolLogging.ts",
       "import": "./src/server/nativeProtocolLogging.ts"
     },
+    "./server/fork/chatModePrompt": {
+      "types": "./src/server/fork/chatModePrompt.ts",
+      "import": "./src/server/fork/chatModePrompt.ts"
+    },
     "./server/fork/nativeSubagents": {
       "types": "./src/server/fork/nativeSubagents.ts",
       "import": "./src/server/fork/nativeSubagents.ts"

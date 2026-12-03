@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Pure synchronous SHA-256 derives compact deterministic reply ids from clientRequestId.
-import * as NodeCrypto from "node:crypto";
-
 import {
   CHAT_REPLY_EDIT_TOOL_NAME,
   CHAT_REPLY_MAX_PATHS,
@@ -15,12 +12,13 @@ import {
   OrchestratorMcpClientRequestId,
   OrchestratorMcpFailure,
   TrimmedNonEmptyString,
-  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -37,6 +35,7 @@ import * as ThreadManagementService from "../../orchestration-v2/ThreadManagemen
 import { dispatchWasNotAccepted } from "../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
+import * as ChatMcpAccess from "./ChatMcpAccess.ts";
 import {
   ingestChatReplyAttachments,
   releaseUnusedChatReplyAttachments,
@@ -74,6 +73,7 @@ const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
     ServerConfig.ServerConfig,
     FileSystem.FileSystem,
     Path.Path,
+    Digest.Digest,
     SecureRandom.SecureRandom,
     DocumentText.DocumentText,
   ],
@@ -83,7 +83,7 @@ const ChatReplyTool = Tool.make(CHAT_REPLY_TOOL_NAME, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.chatThreadsOnly)
+  .annotate(McpSchema.EnabledWhen, ChatMcpAccess.chatThreadsOnly)
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 const ChatReplyEditTool = Tool.make(CHAT_REPLY_EDIT_TOOL_NAME, {
@@ -115,7 +115,7 @@ const ChatReplyEditTool = Tool.make(CHAT_REPLY_EDIT_TOOL_NAME, {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.chatThreadsOnly)
+  .annotate(McpSchema.EnabledWhen, ChatMcpAccess.chatThreadsOnly)
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
 export const ChatReplyToolkit = Toolkit.make(ChatReplyTool, ChatReplyEditTool);
@@ -140,17 +140,21 @@ function stableCommandId(input: {
   );
 }
 
-function deterministicReplyKey(
+const deterministicReplyKey = Effect.fn("ChatReplyTools.deterministicReplyKey")(function* (
   threadId: ThreadId,
   requestNamespace: string,
-  runId: RunId,
+  providerSessionId: string,
   clientRequestId: string,
-): string {
-  return NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([threadId, requestNamespace, runId, clientRequestId]))
-    .digest("hex")
-    .slice(0, 24);
-}
+) {
+  const digest = yield* Digest.Digest;
+  const payload = [threadId, requestNamespace, providerSessionId, clientRequestId]
+    .map(stablePart)
+    .join(":");
+  const bytes = yield* digest
+    .digest(Digest.sha256, new TextEncoder().encode(payload))
+    .pipe(Effect.orDie);
+  return Hex.encode(bytes).slice(0, 24);
+});
 
 function chatReplyDispatchFailure(
   error:
@@ -180,7 +184,13 @@ export const refuseSendToUserInChatThread = Effect.fn(
   "ChatReplyTools.refuseSendToUserInChatThread",
 )(function* () {
   const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.thread === undefined) return;
+  if (scope.thread === undefined || scope.chatThread === false) return;
+  if (scope.chatThread === true) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "Use `chat_reply` in Chat threads instead of `send_to_user`.",
+    });
+  }
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const shell = yield* threads
     .getThreadShell(scope.thread.threadId)
@@ -268,15 +278,21 @@ const handlers = {
         yield* resolveActiveChatRun(CHAT_REPLY_TOOL_NAME);
       const random = yield* SecureRandom.SecureRandom;
       const requestKey = input.clientRequestId ?? (yield* random.uuidV4());
+      const sessionScope = scope.thread.providerSessionId;
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-publish",
-        requestKey: `${run.id}:${requestKey}`,
+        requestKey: `${sessionScope}:${requestKey}`,
       });
       const replyKey =
         input.clientRequestId === undefined
           ? requestKey
-          : deterministicReplyKey(thread.id, scope.requestNamespace, run.id, input.clientRequestId);
+          : yield* deterministicReplyKey(
+              thread.id,
+              scope.requestNamespace,
+              sessionScope,
+              input.clientRequestId,
+            );
       const messageId = MessageId.make(`${CHAT_REPLY_MESSAGE_ID_PREFIX}${replyKey}`);
       const turnItemId = chatReplyTurnItemIdForMessageId(messageId);
 
@@ -343,6 +359,18 @@ const handlers = {
               ? AttachmentClaims.releaseClaimedAttachments(ingested.writtenPaths)
               : Effect.void,
           ),
+          Effect.onInterrupt(() =>
+            ingested.writtenPaths.length === 0
+              ? Effect.void
+              : threads.hasReceipt(commandId).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.flatMap((committed) =>
+                    committed
+                      ? Effect.void
+                      : AttachmentClaims.releaseClaimedAttachments(ingested.writtenPaths),
+                  ),
+                ),
+          ),
           Effect.mapError(chatReplyDispatchFailure),
         );
 
@@ -381,7 +409,7 @@ const handlers = {
       const commandId = stableCommandId({
         scope,
         operation: "chat-reply-edit",
-        requestKey: `${run.id}:${input.id}:${requestKey}`,
+        requestKey: `${scope.thread.providerSessionId}:${input.id}:${requestKey}`,
       });
 
       yield* threads

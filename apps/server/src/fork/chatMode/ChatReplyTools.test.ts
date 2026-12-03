@@ -30,7 +30,9 @@ import {
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
@@ -71,6 +73,7 @@ import {
 } from "../../provider/CodexDeveloperInstructions.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import { refuseSendToUserInChatThread } from "./ChatReplyTools.ts";
 
 const PNG_BYTES = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
@@ -365,7 +368,7 @@ it.effect(
             creationSource: "web",
           });
 
-          const seedRun = (threadId: ThreadId, runId: RunId, nodeId: NodeId) =>
+          const seedRun = (threadId: ThreadId, runId: RunId, nodeId: NodeId, ordinal = 1) =>
             Effect.gen(function* () {
               const pThreadId = ProviderThreadId.make(`pthread:${runId}`);
               const attemptId = RunAttemptId.make(`attempt:${runId}`);
@@ -380,7 +383,7 @@ it.effect(
                 payload: {
                   id: runId,
                   threadId,
-                  ordinal: 1,
+                  ordinal,
                   providerInstanceId: instanceId,
                   modelSelection,
                   providerThreadId: pThreadId,
@@ -529,7 +532,7 @@ it.effect(
           const refusedSend = yield* callTool(
             "send_to_user",
             { message: "Should fail" },
-            { ...chatScope, chatThread: false },
+            { ...chatScope, chatThread: undefined },
           );
           expect(declaredFailure(refusedSend)).toMatchObject({ code: "invalid_request" });
 
@@ -604,6 +607,45 @@ it.effect(
           );
           expect(replayReply.isError).not.toBe(true);
           expect(replayReply.structuredContent).toEqual(firstResult);
+          expect(NodeFS.readdirSync(config.attachmentsDir).sort()).toEqual(filesAfterFirst);
+
+          // Cross-run retry in the same provider session with the same clientRequestId must deduplicate.
+          yield* projections.apply({
+            id: EventId.make("evt:run:chat-1:complete"),
+            type: "run.updated",
+            threadId: chatThreadId,
+            runId: RunId.make("run:chat-1"),
+            occurredAt: DateTime.makeUnsafe("2026-12-02T10:01:00.000Z"),
+            payload: {
+              id: RunId.make("run:chat-1"),
+              threadId: chatThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: ProviderThreadId.make("pthread:run:chat-1"),
+              userMessageId: MessageId.make("user:run:chat-1"),
+              rootNodeId: NodeId.make("node:chat-1"),
+              activeAttemptId: RunAttemptId.make("attempt:run:chat-1"),
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: DateTime.makeUnsafe("2026-12-02T10:01:00.000Z"),
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+          yield* seedRun(chatThreadId, RunId.make("run:chat-2"), NodeId.make("node:chat-2"), 2);
+          const crossRunReplay = yield* callTool(
+            "chat_reply",
+            {
+              text: "Here are the files",
+              paths: ["shot.png", svgPath],
+              clientRequestId: "reply-req-1",
+            },
+            chatScope,
+          );
+          expect(crossRunReplay.isError).not.toBe(true);
+          expect(crossRunReplay.structuredContent).toEqual(firstResult);
           expect(NodeFS.readdirSync(config.attachmentsDir).sort()).toEqual(filesAfterFirst);
 
           const beforeEdit = yield* projections.getThreadRecords(chatThreadId, [
@@ -796,12 +838,124 @@ it.effect(
               }),
           );
           expect(afterAmbiguous).toHaveLength(1);
+
+          // Fiber interruption while dispatch is in-flight before commit must release claimed attachments.
+          const dispatchEntered = yield* Deferred.make<void>();
+          const afterInterrupted = yield* Effect.gen(function* () {
+            const config = yield* ServerConfig.ServerConfig;
+            const server = yield* McpServer.McpServer;
+            const fiber = yield* Effect.forkChild(
+              server
+                .callTool({ name: "chat_reply", arguments: { paths: ["img.png"] } })
+                .pipe(
+                  Effect.provideService(McpInvocationContext.McpInvocationContext, chatScope),
+                  Effect.provideService(McpSchema.McpServerClient, mcpClient),
+                ),
+            );
+            yield* Deferred.await(dispatchEntered);
+            expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
+            yield* Fiber.interrupt(fiber);
+            return NodeFS.existsSync(config.attachmentsDir)
+              ? NodeFS.readdirSync(config.attachmentsDir)
+              : [];
+          }).pipe(
+            Effect.provide(
+              McpHttpServer.layerChatReplyToolkit.pipe(
+                Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+                Layer.provideMerge(
+                  ServerConfig.ServerConfig.layerTest(base, { prefix: "t3-chat-interrupted-" }),
+                ),
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.mock(DocumentText.DocumentText)({ ensure: () => Effect.undefined }),
+                    Layer.mock(ProjectService.ProjectService)({
+                      getById: (id) =>
+                        Effect.succeedSome({
+                          id,
+                          name: "Repo",
+                          workspaceRoot: workspace,
+                        } as never),
+                    }),
+                    Layer.mock(ThreadManagement.ThreadManagementService)({
+                      getThreadShell: () => Effect.succeed(shell),
+                      getThreadRecords: () => Effect.succeed(projection as never),
+                      hasReceipt: () => Effect.succeed(false),
+                      dispatch: () =>
+                        Deferred.succeed(dispatchEntered, undefined).pipe(
+                          Effect.andThen(Effect.never),
+                        ),
+                    }),
+                  ),
+                ),
+                Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+              ),
+            ),
+          );
+          expect(afterInterrupted).toEqual([]);
         }),
       ({ base }) =>
         Effect.promise(() => NodeFSP.rm(base, { recursive: true, force: true })).pipe(
           Effect.ignore,
         ),
     ),
+);
+
+it.effect(
+  "refuseSendToUserInChatThread fast-paths boolean scope.chatThread with zero getThreadShell queries",
+  () =>
+    Effect.gen(function* () {
+      let shellLookups = 0;
+      const threadId = ThreadId.make("thread:fast-path");
+      const mockThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () => {
+          shellLookups += 1;
+          return Effect.succeed({
+            ...McpToolAccessTestkit.liveThreadShell(threadId),
+            tags: [CHAT_THREAD_TAG],
+          });
+        },
+      });
+      const baseScope: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        requestNamespace: "fast-path-ns",
+        thread: {
+          threadId,
+          providerSessionId: "fast-path-session",
+          providerInstanceId: instanceId,
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      yield* refuseSendToUserInChatThread().pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...baseScope,
+          chatThread: false,
+        }),
+        Effect.provide(mockThreads),
+      );
+      expect(shellLookups).toBe(0);
+
+      const fastReject = yield* refuseSendToUserInChatThread().pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...baseScope,
+          chatThread: true,
+        }),
+        Effect.provide(mockThreads),
+        Effect.flip,
+      );
+      expect(fastReject.code).toBe("invalid_request");
+      expect(shellLookups).toBe(0);
+
+      const fallbackReject = yield* refuseSendToUserInChatThread().pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, baseScope),
+        Effect.provide(mockThreads),
+        Effect.flip,
+      );
+      expect(fallbackReject.code).toBe("invalid_request");
+      expect(shellLookups).toBe(1);
+    }),
 );
 
 it("wires <t3_chat_mode> prompt into Claude (suppressing send_to_user instructions) and Codex under byte budget", () => {

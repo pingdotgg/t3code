@@ -206,3 +206,134 @@ it.effect(
         }),
     ),
 );
+
+it.effect(
+  "blocks ancestor-directory symlink swaps (TOCTOU) on Linux /proc/self/fd and portable fallback, and rejects leaf symlinks when O_NOFOLLOW is unavailable",
+  () =>
+    withWorkspaceAndConfig(({ threadId, workspaceDir, attachmentsDir, secretsDir }) =>
+      Effect.gen(function* () {
+        const secretFile = NodePath.join(secretsDir, "token.txt");
+        const benignDir = NodePath.join(workspaceDir, "benign-dir");
+        const subPath = NodePath.join(workspaceDir, "sub");
+        const okFile = NodePath.join(workspaceDir, "ok.txt");
+        const leafLink = NodePath.join(workspaceDir, "leaf-link.txt");
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(secretsDir, { recursive: true });
+          await NodeFSP.writeFile(secretFile, "top-secret-token");
+          await NodeFSP.mkdir(benignDir, { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(benignDir, "token.txt"), "benign");
+          await NodeFSP.writeFile(okFile, "safe-content");
+          await NodeFSP.symlink(okFile, leafLink);
+        });
+
+        // 1. Ancestor symlink swapped to benign dir right after open, then swapped back before lstat.
+        const runAncestorSwapAttack = (fallbackMode: boolean) =>
+          Effect.gen(function* () {
+            yield* Effect.promise(async () => {
+              await NodeFSP.rm(subPath, { recursive: true, force: true });
+              await NodeFSP.symlink(secretsDir, subPath);
+            });
+            const error = yield* ingestChatReplyAttachments({
+              threadId,
+              workspaceRoot: workspaceDir,
+              paths: ["sub/token.txt"],
+              fsOps: {
+                ...(fallbackMode ? { readFdKernelPath: async () => null } : {}),
+                open: async (filePath, flags) => {
+                  const handle = await NodeFSP.open(filePath, flags);
+                  // Immediately after opening the secret via sub -> secretsDir, swap sub to a benign dir.
+                  if (filePath === NodePath.join(subPath, "token.txt")) {
+                    await NodeFSP.unlink(subPath);
+                    await NodeFSP.rename(benignDir, subPath);
+                  }
+                  return handle;
+                },
+                lstat: async (filePath) => {
+                  // Before verifying the leaf path, swap sub back to secretsDir so naive lstat would match (dev, ino).
+                  if (filePath === NodePath.join(subPath, "token.txt")) {
+                    const current = await NodeFSP.lstat(subPath).catch(() => null);
+                    if (current !== null && current.isDirectory()) {
+                      await NodeFSP.rename(subPath, benignDir);
+                      await NodeFSP.symlink(secretsDir, subPath);
+                    }
+                  }
+                  return NodeFSP.lstat(filePath);
+                },
+              },
+            }).pipe(Effect.flip);
+
+            // Restore benignDir if still sitting at subPath.
+            yield* Effect.promise(async () => {
+              const current = await NodeFSP.lstat(subPath).catch(() => null);
+              if (current?.isDirectory()) {
+                await NodeFSP.rename(subPath, benignDir);
+              } else {
+                await NodeFSP.rm(subPath, { recursive: true, force: true });
+              }
+            });
+            return error;
+          });
+
+        const linuxSwapError = yield* runAncestorSwapAttack(false);
+        expect(linuxSwapError.message.toLowerCase()).toContain("protected server file");
+
+        const fallbackSwapError = yield* runAncestorSwapAttack(true);
+        expect(fallbackSwapError.message.toLowerCase()).toMatch(/symlink|changed while opening/);
+
+        // 2. Simulated Windows (O_NOFOLLOW absent): rejects pre-existing leaf symlink and post-lstat leaf symlink swap.
+        const winLeafError = yield* ingestChatReplyAttachments({
+          threadId,
+          workspaceRoot: workspaceDir,
+          paths: ["leaf-link.txt"],
+          fsOps: {
+            hasNoFollow: false,
+            readFdKernelPath: async () => null,
+          },
+        }).pipe(Effect.flip);
+        expect(winLeafError.message.toLowerCase()).toContain("symlink");
+
+        const racedLeaf = NodePath.join(workspaceDir, "raced-leaf.txt");
+        yield* Effect.promise(() => NodeFSP.writeFile(racedLeaf, "initial"));
+        let lstatCount = 0;
+        const winRacedLeafError = yield* ingestChatReplyAttachments({
+          threadId,
+          workspaceRoot: workspaceDir,
+          paths: ["raced-leaf.txt"],
+          fsOps: {
+            hasNoFollow: false,
+            readFdKernelPath: async () => null,
+            lstat: async (filePath) => {
+              const stat = await NodeFSP.lstat(filePath);
+              if (filePath === racedLeaf && lstatCount === 0) {
+                lstatCount += 1;
+                await NodeFSP.unlink(racedLeaf);
+                await NodeFSP.symlink(okFile, racedLeaf);
+              }
+              return stat;
+            },
+          },
+        }).pipe(Effect.flip);
+        expect(winRacedLeafError.message.toLowerCase()).toContain("symlink");
+
+        // 3. Regular file succeeds cleanly under portable/Windows fallback mode.
+        const portableResult = yield* ingestChatReplyAttachments({
+          threadId,
+          workspaceRoot: workspaceDir,
+          paths: ["ok.txt"],
+          fsOps: {
+            hasNoFollow: false,
+            readFdKernelPath: async () => null,
+          },
+        });
+        expect(portableResult.attachments).toHaveLength(1);
+        expect(portableResult.attachments[0]?.name).toBe("ok.txt");
+        yield* releaseUnusedChatReplyAttachments(portableResult.writtenPaths, []);
+
+        const storedEntries = NodeFS.existsSync(attachmentsDir)
+          ? NodeFS.readdirSync(attachmentsDir)
+          : [];
+        expect(storedEntries).toEqual([]);
+      }),
+    ),
+);

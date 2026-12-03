@@ -49,10 +49,116 @@ export interface IngestedChatReplyAttachments {
 const MAX_ATTACHMENT_NAME_CHARS = 255;
 const MAX_MIME_TYPE_CHARS = 100;
 const READ_CHUNK_BYTES = 64 * 1024;
-const OPEN_FLAGS =
-  NodeFS.constants.O_RDONLY |
-  (NodeFS.constants.O_NOFOLLOW ?? 0) |
-  (NodeFS.constants.O_NONBLOCK ?? 0);
+const HAS_NATIVE_O_NOFOLLOW =
+  typeof NodeFS.constants.O_NOFOLLOW === "number" && NodeFS.constants.O_NOFOLLOW !== 0;
+const HAS_NATIVE_O_DIRECTORY =
+  typeof NodeFS.constants.O_DIRECTORY === "number" && NodeFS.constants.O_DIRECTORY !== 0;
+
+interface AttachmentFsOps {
+  readonly hasNoFollow: boolean;
+  readonly open: (filePath: string, flags: number) => Promise<NodeFSP.FileHandle>;
+  readonly lstat: (filePath: string) => Promise<NodeFS.Stats>;
+  readonly realpath: (filePath: string) => Promise<string>;
+  readonly readFdKernelPath: (fd: number) => Promise<string | null>;
+}
+
+const DEFAULT_FS_OPS: AttachmentFsOps = {
+  hasNoFollow: HAS_NATIVE_O_NOFOLLOW,
+  open: (filePath, flags) => NodeFSP.open(filePath, flags),
+  lstat: (filePath) => NodeFSP.lstat(filePath),
+  realpath: (filePath) => NodeFSP.realpath(filePath),
+  readFdKernelPath: async (fd) => {
+    try {
+      const target = await NodeFSP.readlink(`/proc/self/fd/${fd}`);
+      return target.startsWith("/") ? target : null;
+    } catch {
+      return null;
+    }
+  },
+};
+
+function fileOpenFlags(hasNoFollow: boolean): number {
+  return (
+    NodeFS.constants.O_RDONLY |
+    (hasNoFollow ? (NodeFS.constants.O_NOFOLLOW ?? 0) : 0) |
+    (NodeFS.constants.O_NONBLOCK ?? 0)
+  );
+}
+
+function longestMatchingRoot(
+  path: Path.Path,
+  candidate: string,
+  allowedRoots: ReadonlyArray<string>,
+): string | undefined {
+  let matched: string | undefined;
+  for (const root of allowedRoots) {
+    if (
+      isWithinRoot(path, candidate, root) &&
+      (matched === undefined || root.length > matched.length)
+    ) {
+      matched = root;
+    }
+  }
+  return matched;
+}
+
+function ancestorDirsWithinRoot(
+  path: Path.Path,
+  root: string,
+  targetDir: string,
+): ReadonlyArray<string> | null {
+  const rel = path.relative(root, targetDir);
+  if (rel === "") return [root];
+  if (path.isAbsolute(rel)) return null;
+  const segments = rel.split(/[\\/]+/).filter((segment) => segment.length > 0);
+  if (segments.some((segment) => segment === "." || segment === "..")) return null;
+  const dirs: Array<string> = [root];
+  let current = root;
+  for (const segment of segments) {
+    current = path.join(current, segment);
+    dirs.push(current);
+  }
+  return dirs;
+}
+
+async function snapshotAncestorsNoFollow(
+  dirs: ReadonlyArray<string>,
+  fsOps: AttachmentFsOps,
+): Promise<ReadonlyArray<{ readonly dir: string; readonly dev: number; readonly ino: number }>> {
+  const snapshots: Array<{ readonly dir: string; readonly dev: number; readonly ino: number }> = [];
+  for (const dir of dirs) {
+    if (fsOps.hasNoFollow && HAS_NATIVE_O_DIRECTORY) {
+      const dirFlags =
+        NodeFS.constants.O_RDONLY | NodeFS.constants.O_DIRECTORY | NodeFS.constants.O_NOFOLLOW;
+      const dirHandle = await fsOps.open(dir, dirFlags);
+      try {
+        const stat = await dirHandle.stat();
+        if (!stat.isDirectory()) {
+          const error = new Error("Not a directory") as NodeJS.ErrnoException;
+          error.code = "ENOTDIR";
+          throw error;
+        }
+        snapshots.push({ dir, dev: stat.dev, ino: stat.ino });
+      } finally {
+        await dirHandle.close().catch(() => undefined);
+      }
+    } else {
+      const stat = await fsOps.lstat(dir);
+      if (stat.isSymbolicLink()) {
+        const error = new Error("Symlink ancestor") as NodeJS.ErrnoException;
+        error.code = "ELOOP";
+        throw error;
+      }
+      if (!stat.isDirectory()) {
+        const error = new Error("Not a directory") as NodeJS.ErrnoException;
+        error.code = "ENOTDIR";
+        throw error;
+      }
+      snapshots.push({ dir, dev: stat.dev, ino: stat.ino });
+    }
+  }
+  return snapshots;
+}
 
 function fsErrorCode(cause: unknown): string | undefined {
   return cause instanceof Error && "code" in cause && typeof cause.code === "string"
@@ -124,7 +230,10 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
     readonly threadId: ThreadId;
     readonly workspaceRoot: string | undefined;
     readonly paths: ReadonlyArray<string>;
+    readonly fsOps?: Partial<AttachmentFsOps>;
   }) {
+    const fsOps: AttachmentFsOps =
+      input.fsOps === undefined ? DEFAULT_FS_OPS : { ...DEFAULT_FS_OPS, ...input.fsOps };
     if (input.paths.length === 0) {
       return { attachments: [], writtenPaths: [] } satisfies IngestedChatReplyAttachments;
     }
@@ -172,9 +281,25 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
             candidatePath = path.resolve(input.workspaceRoot, rawPath);
           }
 
+          if (!fsOps.hasNoFollow) {
+            const preOpenStat = yield* Effect.tryPromise({
+              try: () => fsOps.lstat(candidatePath),
+              catch: (cause) =>
+                new ChatReplyAttachmentError({
+                  message: openFailureMessage(rawPath, cause),
+                  cause,
+                }),
+            });
+            if (preOpenStat.isSymbolicLink()) {
+              return yield* new ChatReplyAttachmentError({
+                message: `Attachment path '${rawPath}' cannot be a symlink.`,
+              });
+            }
+          }
+
           const { canonicalPath, bytes } = yield* Effect.acquireUseRelease(
             Effect.tryPromise({
-              try: () => NodeFSP.open(candidatePath, OPEN_FLAGS),
+              try: () => fsOps.open(candidatePath, fileOpenFlags(fsOps.hasNoFollow)),
               catch: (cause) =>
                 new ChatReplyAttachmentError({
                   message: openFailureMessage(rawPath, cause),
@@ -197,42 +322,158 @@ export const ingestChatReplyAttachments = Effect.fn("ChatReplyAttachments.ingest
                   });
                 }
 
-                const canonicalPath = yield* Effect.tryPromise({
-                  try: () => NodeFSP.realpath(candidatePath),
-                  catch: (cause) =>
-                    new ChatReplyAttachmentError({
-                      message: `Attachment path '${rawPath}' could not be resolved.`,
-                      cause,
-                    }),
-                });
-
-                if (!allowedRoots.some((root) => isWithinRoot(path, canonicalPath, root))) {
-                  return yield* new ChatReplyAttachmentError({
-                    message: `Attachment path '${rawPath}' must be inside the thread workspace or /tmp.`,
+                if (!fsOps.hasNoFollow) {
+                  const postOpenCandidateStat = yield* Effect.tryPromise({
+                    try: () => fsOps.lstat(candidatePath),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message: `Attachment path '${rawPath}' could not be verified.`,
+                        cause,
+                      }),
                   });
-                }
-                if (yield* isServerInternalPath(canonicalPath)) {
-                  return yield* new ChatReplyAttachmentError({
-                    message: `Attachment path '${rawPath}' points to a protected server file.`,
-                  });
+                  if (postOpenCandidateStat.isSymbolicLink()) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' cannot be a symlink.`,
+                    });
+                  }
                 }
 
-                const pathStat = yield* Effect.tryPromise({
-                  try: () => NodeFSP.lstat(canonicalPath),
-                  catch: (cause) =>
-                    new ChatReplyAttachmentError({
-                      message: `Attachment path '${rawPath}' could not be verified.`,
-                      cause,
-                    }),
-                });
-                if (
-                  !pathStat.isFile() ||
-                  pathStat.dev !== fdStat.dev ||
-                  pathStat.ino !== fdStat.ino
-                ) {
-                  return yield* new ChatReplyAttachmentError({
-                    message: `Attachment path '${rawPath}' changed while opening.`,
+                const fdKernelPath = yield* Effect.promise(() =>
+                  fsOps.readFdKernelPath(handle.fd).catch(() => null),
+                );
+                let canonicalPath: string;
+
+                if (fdKernelPath !== null) {
+                  if (longestMatchingRoot(path, fdKernelPath, allowedRoots) === undefined) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' must be inside the thread workspace or /tmp.`,
+                    });
+                  }
+                  if (yield* isServerInternalPath(fdKernelPath)) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' points to a protected server file.`,
+                    });
+                  }
+                  const pathStat = yield* Effect.tryPromise({
+                    try: () => fsOps.lstat(fdKernelPath),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message: `Attachment path '${rawPath}' changed while opening.`,
+                        cause,
+                      }),
                   });
+                  if (pathStat.isSymbolicLink()) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' cannot be a symlink.`,
+                    });
+                  }
+                  if (
+                    !pathStat.isFile() ||
+                    pathStat.dev !== fdStat.dev ||
+                    pathStat.ino !== fdStat.ino
+                  ) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' changed while opening.`,
+                    });
+                  }
+                  canonicalPath = fdKernelPath;
+                } else {
+                  canonicalPath = yield* Effect.tryPromise({
+                    try: () => fsOps.realpath(candidatePath),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message: `Attachment path '${rawPath}' could not be resolved.`,
+                        cause,
+                      }),
+                  });
+
+                  const matchedRoot = longestMatchingRoot(path, canonicalPath, allowedRoots);
+                  if (matchedRoot === undefined) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' must be inside the thread workspace or /tmp.`,
+                    });
+                  }
+                  if (yield* isServerInternalPath(canonicalPath)) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' points to a protected server file.`,
+                    });
+                  }
+
+                  const canonicalDir = path.dirname(canonicalPath);
+                  const ancestors = ancestorDirsWithinRoot(path, matchedRoot, canonicalDir);
+                  if (ancestors === null) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' changed while opening.`,
+                    });
+                  }
+
+                  const beforeAncestors = yield* Effect.tryPromise({
+                    try: () => snapshotAncestorsNoFollow(ancestors, fsOps),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message:
+                          fsErrorCode(cause) === "ELOOP"
+                            ? `Attachment path '${rawPath}' cannot traverse a symlink.`
+                            : `Attachment path '${rawPath}' changed while opening.`,
+                        cause,
+                      }),
+                  });
+
+                  const pathStat = yield* Effect.tryPromise({
+                    try: () => fsOps.lstat(canonicalPath),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message: `Attachment path '${rawPath}' could not be verified.`,
+                        cause,
+                      }),
+                  });
+                  if (pathStat.isSymbolicLink()) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' cannot be a symlink.`,
+                    });
+                  }
+                  if (
+                    !pathStat.isFile() ||
+                    pathStat.dev !== fdStat.dev ||
+                    pathStat.ino !== fdStat.ino
+                  ) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' changed while opening.`,
+                    });
+                  }
+
+                  const afterAncestors = yield* Effect.tryPromise({
+                    try: () => snapshotAncestorsNoFollow(ancestors, fsOps),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message:
+                          fsErrorCode(cause) === "ELOOP"
+                            ? `Attachment path '${rawPath}' cannot traverse a symlink.`
+                            : `Attachment path '${rawPath}' changed while opening.`,
+                        cause,
+                      }),
+                  });
+                  const dirRealPath = yield* Effect.tryPromise({
+                    try: () => fsOps.realpath(canonicalDir),
+                    catch: (cause) =>
+                      new ChatReplyAttachmentError({
+                        message: `Attachment path '${rawPath}' changed while opening.`,
+                        cause,
+                      }),
+                  });
+                  if (
+                    dirRealPath !== canonicalDir ||
+                    afterAncestors.length !== beforeAncestors.length ||
+                    afterAncestors.some(
+                      (entry, index) =>
+                        entry.dev !== beforeAncestors[index]!.dev ||
+                        entry.ino !== beforeAncestors[index]!.ino,
+                    )
+                  ) {
+                    return yield* new ChatReplyAttachmentError({
+                      message: `Attachment path '${rawPath}' changed while opening.`,
+                    });
+                  }
                 }
 
                 if (fdStat.size <= 0) {

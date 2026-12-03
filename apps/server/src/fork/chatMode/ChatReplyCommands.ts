@@ -27,13 +27,22 @@ export function chatThreadInitialTags(chat: boolean | undefined): {
   return chat === true ? { tags: [CHAT_THREAD_TAG] } : {};
 }
 
-export function reservedChatTagRejection(tag: string): string | undefined {
+function reservedChatTagRejection(tag: string): string | undefined {
   return tag === CHAT_THREAD_TAG
     ? `Tag "${CHAT_THREAD_TAG}" is fixed at thread creation and cannot be changed.`
     : undefined;
 }
 
-export type ChatReplyPlannedEvent =
+export function rejectReservedChatTag<E>(
+  command: { readonly type: string; readonly tag?: string },
+  makeError: (cause: string) => E,
+): Effect.Effect<void, E> {
+  if (command.type !== "thread.tag.set" || command.tag === undefined) return Effect.void;
+  const reason = reservedChatTagRejection(command.tag);
+  return reason === undefined ? Effect.void : Effect.fail(makeError(reason));
+}
+
+type ChatReplyPlannedEvent =
   | {
       readonly type: "message.updated";
       readonly threadId: ThreadId;
@@ -53,7 +62,7 @@ export type ChatReplyPlannedEvent =
       readonly payload: OrchestrationV2TurnItem;
     };
 
-export type ChatReplyPlanResult =
+type ChatReplyPlanResult =
   | { readonly ok: true; readonly events: ReadonlyArray<ChatReplyPlannedEvent> }
   | { readonly ok: false; readonly reason: string };
 
@@ -254,12 +263,12 @@ function planChatReplyEdit(input: {
   };
 }
 
-export type ChatReplyCommand = Extract<
+type ChatReplyCommand = Extract<
   OrchestrationV2InternalCommand,
   { readonly type: "chat.reply.publish" | "chat.reply.edit" }
 >;
 
-export const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function* (input: {
+const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(function* (input: {
   readonly command: ChatReplyCommand;
   readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
   readonly providerTurnForRun: (
@@ -318,4 +327,32 @@ export const planChatReplyCommand = Effect.fn("chatMode.planChatReplyCommand")(f
     existingTurnItem: existingTurnItem ?? undefined,
     now,
   });
+});
+
+export const dispatchChatReplyCommand = Effect.fn("orchestrationV2.dispatch.chatReply")(function* <
+  EProjection,
+  ERejected,
+  EEmit,
+>(input: {
+  readonly command: ChatReplyCommand;
+  readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+  readonly providerTurnForRun: (
+    projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "attempts">,
+    run: OrchestrationV2Run,
+  ) => OrchestrationV2ProviderTurn | undefined;
+  readonly emit: (event: ChatReplyPlannedEvent) => Effect.Effect<unknown, EEmit>;
+  readonly onProjectionError: (cause: unknown) => EProjection;
+  readonly onRejected: (cause: string) => ERejected;
+}) {
+  const planned = yield* planChatReplyCommand({
+    command: input.command,
+    projectionStore: input.projectionStore,
+    providerTurnForRun: input.providerTurnForRun,
+  }).pipe(Effect.mapError(input.onProjectionError));
+  if (!planned.ok) {
+    return yield* Effect.fail(input.onRejected(planned.reason));
+  }
+  for (const event of planned.events) {
+    yield* input.emit(event);
+  }
 });
