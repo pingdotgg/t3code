@@ -488,6 +488,8 @@ describe("MessagesTimeline work rows", () => {
             message(`Earlier context ${index}`, {}, `context-${index}`),
           ),
           message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+          work("work-step", { runId, label: "Ran check", tone: "tool" }),
+          work("work-test", { runId, label: "Ran tests", tone: "tool" }),
           message("Done", { role: "assistant", runId }, "final"),
         ]}
       />,

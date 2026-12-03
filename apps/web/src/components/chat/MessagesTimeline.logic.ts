@@ -89,6 +89,11 @@ import {
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "@t3tools/shared/turnFoldReplies";
 import { isHostPath } from "@t3tools/shared/path";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
@@ -1122,6 +1127,64 @@ function failedTimelineRunIds(
   return failed;
 }
 
+function isBlankSettledReply(message: ChatMessage): boolean {
+  return (
+    message.role === "assistant" &&
+    !message.streaming &&
+    (message.attachments?.length ?? 0) === 0 &&
+    !/\S/.test(message.text)
+  );
+}
+
+/** A settled empty reply says nothing once its run has a real one. */
+function withoutSupersededBlankReplies(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): ReadonlyArray<TimelineEntry> {
+  const isBlank = (entry: TimelineEntry) =>
+    entry.kind === "message" && isBlankSettledReply(entry.message);
+  if (!timelineEntries.some(isBlank)) return timelineEntries;
+  const answeredRunIds = new Set<RunId>();
+  for (const entry of timelineEntries) {
+    if (
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.runId != null &&
+      !isBlank(entry)
+    ) {
+      answeredRunIds.add(entry.message.runId);
+    }
+  }
+  const kept = timelineEntries.filter(
+    (entry) =>
+      entry.kind !== "message" ||
+      entry.message.runId == null ||
+      !answeredRunIds.has(entry.message.runId) ||
+      !isBlank(entry),
+  );
+  return kept.length === timelineEntries.length ? timelineEntries : kept;
+}
+
+function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
+  if (entry.kind === "message" && entry.message.role === "assistant") {
+    if (isBlankSettledReply(entry.message)) return null;
+    const assistantItem =
+      entry.projectedItem?.item.type === "assistant_message" ? entry.projectedItem.item : undefined;
+    return {
+      kind: "assistant",
+      id: entry.id,
+      text: entry.message.text,
+      phase: assistantItem?.phase,
+      delivery: assistantItem?.delivery,
+    };
+  }
+  if (entry.kind === "work") {
+    if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
+    if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
+    return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
+  }
+  return turnItemFoldReplyEntry(entry.kind === "event" ? entry.projectedItem.item : undefined);
+}
+
 interface TurnGroup {
   entries: Array<TimelineEntry>;
   // Entry timestamps omit startup and can collapse steered turns to an instant.
@@ -1137,12 +1200,17 @@ interface TurnGroup {
 }
 
 /**
- * Groups each turn's output under the run it folds with. Also returns the last
- * prompt's runless key.
+ * Groups each turn's output under the run it folds with. `foldRunId` picks the
+ * entries that take part. Also returns the last prompt's runless key.
  */
 function groupTimelineEntriesByTurn(
   timelineEntries: ReadonlyArray<TimelineEntry>,
   separateWakeRunIds: ReadonlySet<RunId> = new Set(),
+  foldRunId: (
+    entry: TimelineEntry,
+    runlessKey: RunId | null,
+    responseKey: RunId | null,
+  ) => RunId | null = timelineEntryFoldRunId,
 ) {
   const promptIndexByRunId = new Map<RunId, number>();
   for (const [index, entry] of timelineEntries.entries()) {
@@ -1205,7 +1273,7 @@ function groupTimelineEntriesByTurn(
       }
       continue;
     }
-    const ownRunId = timelineEntryFoldRunId(entry, runlessKey);
+    const ownRunId = foldRunId(entry, runlessKey, responseKey);
     if (!ownRunId) {
       continue;
     }
@@ -1239,6 +1307,38 @@ function groupTimelineEntriesByTurn(
 
 function turnGroupIsStreaming(group: TurnGroup): boolean {
   return group.entries.some((entry) => entry.kind === "message" && entry.message.streaming);
+}
+
+/**
+ * Replies the shared fold rules keep visible in settled turns. Pass the entries
+ * before tool visibility filtering: hidden tools still count as work.
+ */
+function deriveFoldRetainedAssistantEntryIds(
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+  separateWakeRunIds?: ReadonlySet<RunId>,
+): ReadonlySet<string> {
+  // Cards and events that never fold are still work in the response they sit in.
+  const { groupsByRunId } = groupTimelineEntriesByTurn(
+    timelineEntries,
+    separateWakeRunIds,
+    (entry, runlessKey, responseKey) =>
+      timelineEntryFoldRunId(entry, runlessKey) ??
+      (entry.kind === "work" || entry.kind === "message" ? null : responseKey),
+  );
+  const retained = new Set<string>();
+  for (const group of groupsByRunId.values()) {
+    if (turnGroupIsStreaming(group)) continue;
+    const steerIndexes = new Set(group.steerSegments.map((segment) => segment.startIndex));
+    const replies: TurnFoldReplyEntry[] = [];
+    for (let index = 0; index <= group.entries.length; index += 1) {
+      if (steerIndexes.has(index)) replies.push({ kind: "steer" });
+      const entry = group.entries[index];
+      const reply = entry === undefined ? null : timelineEntryToTurnFoldReplyEntry(entry);
+      if (reply !== null) replies.push(reply);
+    }
+    for (const id of selectRetainedTurnFoldAssistantIds(replies)) retained.add(id);
+  }
+  return retained;
 }
 
 function deriveStandaloneTrailingWorkEntryIds(input: {
@@ -1742,7 +1842,7 @@ function timelineRowEntries(
   >,
 ) {
   const visibility = input.toolCallVisibility ?? "showAll";
-  const entries = input.timelineEntries;
+  const entries = withoutSupersededBlankReplies(input.timelineEntries);
   let shown = entries;
   if (visibility === "zen") {
     const answering = input.isWorking && input.latestRun?.turnEnded !== true;
@@ -1753,6 +1853,7 @@ function timelineRowEntries(
     const terminalIds = deriveTerminalAssistantMessageIds(entries);
     const steerAnswerIds = deriveInFlightSteerAnswerIds(entries);
     const retainedReplyIds = retainedAssistantReplyEntryIds(entries);
+    const foldRetainedIds = deriveFoldRetainedAssistantEntryIds(entries);
     shown = entries.filter((entry, index) => {
       if (entry.kind !== "message") {
         return workShownAsFinalAnswerOnly(entry, input.pendingApprovalRequestIds);
@@ -1763,7 +1864,7 @@ function timelineRowEntries(
         message.id === input.revealedMessageId ||
         steerAnswerIds.has(message.id) ||
         retainedReplyIds.has(entry.id) ||
-        (terminalIds.has(message.id) &&
+        ((terminalIds.has(message.id) || foldRetainedIds.has(entry.id)) &&
           index < answeringFrom &&
           (answeringRunId === null || message.runId !== answeringRunId))
       );
@@ -1807,7 +1908,13 @@ function deriveTimelineTurnFolds(
     unfoldedRunIds: activeVisualResponseRunIds,
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
-    retainedAssistantReplyEntryIds: retainedAssistantReplyEntryIds(timelineEntries),
+    retainedAssistantReplyEntryIds: new Set([
+      ...retainedAssistantReplyEntryIds(timelineEntries),
+      ...deriveFoldRetainedAssistantEntryIds(
+        input.timelineEntries,
+        separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
+      ),
+    ]),
     resolve: m,
   });
 }
@@ -1916,7 +2023,10 @@ export function deriveMessagesTimelineRows(
           unfoldedRunIds: activeVisualResponseRunIds,
           runlessWorkActive,
           liveSubagentEntryIds,
-          retainedAssistantReplyEntryIds: retainedAssistantReplyIds,
+          retainedAssistantReplyEntryIds: new Set([
+            ...retainedAssistantReplyIds,
+            ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
+          ]),
           resolve,
         });
   const standaloneTrailingWorkEntryIds =
