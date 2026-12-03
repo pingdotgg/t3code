@@ -7,11 +7,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, type OrchestrationMessageContext } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import type { DraftAttachment } from "../../state/composerAttachments.ts";
 import { readEnvironmentReady } from "../../state/threadOutbox.ts";
@@ -112,6 +113,18 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       updateNewChat({ projectId: fallbackProject.id });
     }
   }, [draft.projectId, fallbackProject]);
+
+  const offersNoRepositoryChoice =
+    workspaceMode === "worktree" && context.repositoryChoices?.length === 0;
+  const refreshRepositoryChoices = useEffectEvent(context.refreshRepositoryChoices);
+  // A hidden repository picker has nothing to press; re-read on entry or app return.
+  useEffect(() => {
+    if (!offersNoRepositoryChoice) return;
+    refreshRepositoryChoices();
+    return onAppStateChange((state) => {
+      if (state === "active") refreshRepositoryChoices();
+    });
+  }, [offersNoRepositoryChoice]);
 
   const effective: NewChatDraft = {
     ...draft,

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { nextWorkflowSelection, type WorkflowRailItem } from "./threadAgentsPresentation.ts";
+import {
+  nextWorkflowSelection,
+  orderAgentsSheetRows,
+  type WorkflowRailItem,
+} from "./threadAgentsPresentation.ts";
 
 const item = (key: string, tone: WorkflowRailItem["tone"]): WorkflowRailItem => ({
   key,
@@ -7,6 +11,27 @@ const item = (key: string, tone: WorkflowRailItem["tone"]): WorkflowRailItem => 
   members: [{ id: `m-${key}` } as WorkflowRailItem["members"][number]],
   completedCount: tone === "completed" ? 1 : 0,
   tone,
+});
+
+describe("orderAgentsSheetRows", () => {
+  it("lists active agents before finished ones while preserving relative order", () => {
+    const rows = [
+      { id: "done-1", status: "completed" as const },
+      { id: "run-1", status: "running" as const },
+      { id: "fail-1", status: "failed" as const },
+      { id: "wait-1", status: "waiting" as const },
+      { id: "pend-1", status: "pending" as const },
+      { id: "done-2", status: "completed" as const },
+    ];
+    expect(orderAgentsSheetRows(rows).map((row) => row.id)).toEqual([
+      "run-1",
+      "wait-1",
+      "pend-1",
+      "done-1",
+      "fail-1",
+      "done-2",
+    ]);
+  });
 });
 
 describe("nextWorkflowSelection", () => {

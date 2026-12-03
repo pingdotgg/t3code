@@ -22307,7 +22307,6 @@
   ],
   "4b2bd36b3e5f58d9": "Rensa all cachad data",
   "811c1bfb99017709": "Tryck igen för att rensa cachen för alla miljöer",
-  "cdbabe037ab11774": "Appens direkta beroenden och medföljande native-kod. Varje projekts licenstext finns i dess källa.",
   "c6b699978e3dfc11": "Kunde inte läsa in de juridiska dokumenten",
   "e415d3fa370ee1ca": "Öppna i webbläsaren",
   "ce72ce4c1861d847": "Hackiga bildrutor",
@@ -22399,7 +22398,6 @@
   "af67486ef9577b7b": "Uppgiften kördes tidigare mer än en gång per minut. För att spara krävs ett intervall på minst 1 minut.",
   "c1ccdaaaf710475b": "Begäranden med samma nyckel körs bara en gång inom 7 dagar.",
   "b98c377bedb0388e": "Sammanslagning kör den senaste nyttolasten när fönstret från den första leveransen stängs. Tomma nycklar körs som vanligt.",
-  "42e5b634e32d8dac": "Nya uppgifter körs i projektets rotutcheckning med miljöns standardmodell och behörigheter. Ändra dem i inställningarna på webben eller i skrivbordsappen.",
   "b43af2c4f52aa102": "Spara uppgiften för att få dess webhook-URL.",
   "fa2ebbaac659e780": "Signaturkontroll konfigurerad på skrivbordet/webben.",
   "2240f79634b4ef97": [
@@ -22418,36 +22416,6 @@
     ],
     " men inte ändra dem."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Efter ",
-          [
-            "count"
-          ],
-          " dag utan aktivitet."
-        ],
-        "other": [
-          "Efter ",
-          [
-            "count"
-          ],
-          " dagar utan aktivitet."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Prefix: ",
-    [
-      "prefix"
-    ],
-    ". Redigera prefixet och instruktionerna i inställningarna på webben eller i skrivbordsappen."
-  ],
-  "4bca9f364ec3c571": "Inget prefix. Redigera prefixet och instruktionerna i inställningarna på webben eller i skrivbordsappen.",
   "1c6dd8b2bd4bc368": "håll vaken",
   "229280e12ae9023f": "Anslut den här miljön för att ändra dess inställningar.",
   "21ee7467133d7804": "Angivet. Spara för att behålla det",
@@ -22455,13 +22423,6 @@
   "2972f2817ea47c52": "Ansluter…",
   "531e92cd18322177": "Avregistrerar…",
   "42ab8bd084473b95": "Anslutningar på den här enheten hanteras i Inställningar.",
-  "abd80267d795d852": "Testversionen dikterar med Apples talmodell på enheten. Att skicka ljud till en miljö och molntranskribering finns inte i testversionen än.",
-  "11029ee3e7b18fe9": "Miljöns transkriberingsmodeller",
-  "82d6e8cc4ce2d9f4": "Andra klienter använder dessa när de transkriberar i en miljö.",
-  "d307924c71091e72": "Ingen ansluten miljö kan köra transkriberingsmodeller.",
-  "5e35e364facce359": "Mikrofoner",
-  "f006ba02ae3a549d": "Att välja en föredragen mikrofon kräver native-ljudvägar som testversionen inte har än.",
-  "502ddf6bee7a6bdf": "Föredragen mikrofon",
   "7a9cc9da672fd662": "Miljön är inte ansluten, eller så kan den här anslutningen inte använda dess röstmodeller.",
   "b6aae8d6ff8b786e": "Den här anslutningen kan inte ändra miljöns inställningar.",
   "5ec2998fb2e355f4": "Läser in modeller…",

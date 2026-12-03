@@ -507,6 +507,7 @@ export function Composer(props: {
       modelLabels,
       theme,
       previous: inlineTokens.current,
+      resolve: m,
     });
     inlineTokens.current = result.inlineTokens;
     return result.chips;
@@ -521,7 +522,7 @@ export function Composer(props: {
     const text = draftRef.current;
     editor.current?.setChips(text, latestChipsFor.current(text));
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
-  }, [chipInputsKey, theme]);
+  }, [chipInputsKey, theme, m]);
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;

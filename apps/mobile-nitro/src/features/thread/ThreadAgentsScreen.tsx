@@ -48,6 +48,7 @@ import { type Theme, useTheme } from "../../ui/theme.ts";
 import { confirmAction, showAlert } from "../../ui/uikit.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
 import { QueuedPill } from "./QueueSheet.tsx";
+import { orderAgentsSheetRows } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
@@ -338,7 +339,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             {m(msg("No agents in this turn."))}
           </Text>
         ) : (
-          subagents.map((subagent) => {
+          orderAgentsSheetRows(subagents).map((subagent) => {
             const group = workflowGroups.get(subagent.id);
             return group === undefined ? (
               <AgentRow

@@ -22361,7 +22361,6 @@
   ],
   "4b2bd36b3e5f58d9": "Borrar todos los datos en caché",
   "811c1bfb99017709": "Toca de nuevo para borrar la caché de todos los entornos",
-  "cdbabe037ab11774": "Las dependencias directas y el código nativo incluido de esta app. El texto de la licencia de cada proyecto está en su origen.",
   "c6b699978e3dfc11": "No se pudieron cargar los documentos legales",
   "e415d3fa370ee1ca": "Abrir en el navegador",
   "ce72ce4c1861d847": "Tirones de fotogramas",
@@ -22453,7 +22452,6 @@
   "af67486ef9577b7b": "Esta tarea se ejecutaba antes más de una vez por minuto. Para guardar se requiere un intervalo de al menos 1 minuto.",
   "c1ccdaaaf710475b": "Las solicitudes con la misma clave solo se ejecutan una vez en 7 días.",
   "b98c377bedb0388e": "La agrupación ejecuta la carga más reciente cuando se cierra la ventana abierta por la primera entrega. Las claves vacías se ejecutan con normalidad.",
-  "42e5b634e32d8dac": "Las tareas nuevas se ejecutan en el checkout raíz del proyecto con el modelo y los permisos predeterminados del entorno. Cámbialos en los Ajustes web o de escritorio.",
   "b43af2c4f52aa102": "Guarda la tarea para obtener su URL de webhook.",
   "fa2ebbaac659e780": "Comprobación de firma configurada en el escritorio o la web.",
   "2240f79634b4ef97": [
@@ -22472,36 +22470,6 @@
     ],
     ", pero no cambiarlos."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Tras ",
-          [
-            "count"
-          ],
-          " día sin actividad."
-        ],
-        "other": [
-          "Tras ",
-          [
-            "count"
-          ],
-          " días sin actividad."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Prefijo: ",
-    [
-      "prefix"
-    ],
-    ". Edita el prefijo y las instrucciones en los Ajustes web o de escritorio."
-  ],
-  "4bca9f364ec3c571": "Sin prefijo. Edita el prefijo y las instrucciones en los Ajustes web o de escritorio.",
   "1c6dd8b2bd4bc368": "mantener activo",
   "229280e12ae9023f": "Conecta este entorno para cambiar sus ajustes.",
   "21ee7467133d7804": "Introducido. Guarda para conservarlo",
@@ -22509,13 +22477,6 @@
   "2972f2817ea47c52": "Conectando…",
   "531e92cd18322177": "Dando de baja…",
   "42ab8bd084473b95": "Las conexiones de este dispositivo se gestionan en Ajustes.",
-  "abd80267d795d852": "La versión de prueba dicta con el modelo de voz de Apple en el dispositivo. Enviar audio a un entorno y la transcripción en la nube aún no están en la versión de prueba.",
-  "11029ee3e7b18fe9": "Modelos de transcripción del entorno",
-  "82d6e8cc4ce2d9f4": "Otros clientes los usan cuando transcriben en un entorno.",
-  "d307924c71091e72": "Ningún entorno conectado puede ejecutar modelos de transcripción.",
-  "5e35e364facce359": "Micrófonos",
-  "f006ba02ae3a549d": "Elegir un micrófono preferido requiere rutas de audio nativas que la versión de prueba aún no tiene.",
-  "502ddf6bee7a6bdf": "Micrófono preferido",
   "7a9cc9da672fd662": "Este entorno no está conectado o esta conexión no puede usar sus modelos de voz.",
   "b6aae8d6ff8b786e": "Esta conexión no puede cambiar los ajustes de este entorno.",
   "5ec2998fb2e355f4": "Cargando modelos…",

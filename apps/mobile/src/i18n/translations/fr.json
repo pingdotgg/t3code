@@ -22228,7 +22228,6 @@
   ],
   "4b2bd36b3e5f58d9": "Effacer toutes les données en cache",
   "811c1bfb99017709": "Touchez à nouveau pour vider le cache de tous les environnements",
-  "cdbabe037ab11774": "Les dépendances directes et le code natif intégré de cette app. Le texte de licence de chaque projet se trouve à sa source.",
   "c6b699978e3dfc11": "Impossible de charger les documents juridiques",
   "e415d3fa370ee1ca": "Ouvrir dans le navigateur",
   "ce72ce4c1861d847": "Saccades d’images",
@@ -22320,7 +22319,6 @@
   "af67486ef9577b7b": "Cette tâche s’exécutait auparavant plus d’une fois par minute. L’enregistrement nécessite un intervalle d’au moins 1 minute.",
   "c1ccdaaaf710475b": "Les requêtes avec la même clé ne s’exécutent qu’une fois en 7 jours.",
   "b98c377bedb0388e": "Le regroupement exécute la dernière charge utile quand la fenêtre ouverte par la première livraison se ferme. Les clés vides s’exécutent normalement.",
-  "42e5b634e32d8dac": "Les nouvelles tâches s’exécutent dans le checkout racine du projet avec le modèle et les autorisations par défaut de l’environnement. Modifiez-les dans les Paramètres web ou de bureau.",
   "b43af2c4f52aa102": "Enregistrez la tâche pour obtenir son URL de webhook.",
   "fa2ebbaac659e780": "Vérification de signature configurée sur bureau/web.",
   "2240f79634b4ef97": [
@@ -22339,36 +22337,6 @@
     ],
     " mais pas les modifier."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Après ",
-          [
-            "count"
-          ],
-          " jour sans activité."
-        ],
-        "other": [
-          "Après ",
-          [
-            "count"
-          ],
-          " jours sans activité."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Préfixe : ",
-    [
-      "prefix"
-    ],
-    ". Modifiez le préfixe et les instructions dans les Paramètres web ou de bureau."
-  ],
-  "4bca9f364ec3c571": "Aucun préfixe. Modifiez le préfixe et les instructions dans les Paramètres web ou de bureau.",
   "1c6dd8b2bd4bc368": "garder éveillé",
   "229280e12ae9023f": "Connectez cet environnement pour modifier ses paramètres.",
   "21ee7467133d7804": "Saisi. Enregistrez pour le conserver",
@@ -22376,13 +22344,6 @@
   "2972f2817ea47c52": "Connexion…",
   "531e92cd18322177": "Désinscription…",
   "42ab8bd084473b95": "Les connexions de cet appareil sont gérées dans les Paramètres.",
-  "abd80267d795d852": "La version d’essai dicte avec le modèle vocal d’Apple sur l’appareil. L’envoi de l’audio à un environnement et la transcription dans le cloud ne sont pas encore dans la version d’essai.",
-  "11029ee3e7b18fe9": "Modèles de transcription de l’environnement",
-  "82d6e8cc4ce2d9f4": "Les autres clients les utilisent quand ils transcrivent sur un environnement.",
-  "d307924c71091e72": "Aucun environnement connecté ne peut exécuter de modèles de transcription.",
-  "5e35e364facce359": "Microphones",
-  "f006ba02ae3a549d": "Le choix d’un microphone préféré nécessite des routes audio natives que la version d’essai n’a pas encore.",
-  "502ddf6bee7a6bdf": "Microphone préféré",
   "7a9cc9da672fd662": "Cet environnement n’est pas connecté, ou cette connexion ne peut pas utiliser ses modèles vocaux.",
   "b6aae8d6ff8b786e": "Cette connexion ne peut pas modifier les paramètres de cet environnement.",
   "5ec2998fb2e355f4": "Chargement des modèles…",

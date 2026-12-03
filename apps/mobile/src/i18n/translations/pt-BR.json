@@ -22347,7 +22347,6 @@
   ],
   "4b2bd36b3e5f58d9": "Limpar todos os dados em cache",
   "811c1bfb99017709": "Toque novamente para limpar o cache de todos os ambientes",
-  "cdbabe037ab11774": "As dependências diretas deste app e o código nativo incluído. O texto da licença de cada projeto está na sua origem.",
   "c6b699978e3dfc11": "Não foi possível carregar os documentos jurídicos",
   "e415d3fa370ee1ca": "Abrir no navegador",
   "ce72ce4c1861d847": "Travamentos de quadros",
@@ -22439,7 +22438,6 @@
   "af67486ef9577b7b": "Esta tarefa já foi executada mais de uma vez por minuto. Para salvar, é necessário um intervalo de pelo menos 1 minuto.",
   "c1ccdaaaf710475b": "Requisições com a mesma chave executam só uma vez em 7 dias.",
   "b98c377bedb0388e": "O agrupamento executa o payload mais recente quando a janela iniciada pela primeira entrega fecha. Chaves vazias executam normalmente.",
-  "42e5b634e32d8dac": "Novas tarefas são executadas no checkout raiz do projeto com o modelo e as permissões padrão do ambiente. Altere isso nas Configurações da web ou do desktop.",
   "b43af2c4f52aa102": "Salve a tarefa para obter a URL do webhook.",
   "fa2ebbaac659e780": "Verificação de assinatura configurada no desktop/web.",
   "2240f79634b4ef97": [
@@ -22458,36 +22456,6 @@
     ],
     ", mas não pode alterá-las."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Após ",
-          [
-            "count"
-          ],
-          " dia sem atividade."
-        ],
-        "other": [
-          "Após ",
-          [
-            "count"
-          ],
-          " dias sem atividade."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Prefixo: ",
-    [
-      "prefix"
-    ],
-    ". Edite o prefixo e as instruções nas Configurações da web ou do desktop."
-  ],
-  "4bca9f364ec3c571": "Sem prefixo. Edite o prefixo e as instruções nas Configurações da web ou do desktop.",
   "1c6dd8b2bd4bc368": "manter ativo",
   "229280e12ae9023f": "Conecte este ambiente para alterar as configurações dele.",
   "21ee7467133d7804": "Inserido. Salve para mantê-lo",
@@ -22495,13 +22463,6 @@
   "2972f2817ea47c52": "Conectando…",
   "531e92cd18322177": "Cancelando o registro…",
   "42ab8bd084473b95": "As conexões deste dispositivo são gerenciadas em Configurações.",
-  "abd80267d795d852": "A versão de teste faz o ditado com o modelo de fala da Apple no próprio dispositivo. Enviar áudio para um ambiente e a transcrição na nuvem ainda não estão na versão de teste.",
-  "11029ee3e7b18fe9": "Modelos de transcrição do ambiente",
-  "82d6e8cc4ce2d9f4": "Outros clientes usam estes modelos ao transcrever em um ambiente.",
-  "d307924c71091e72": "Nenhum ambiente conectado pode executar modelos de transcrição.",
-  "5e35e364facce359": "Microfones",
-  "f006ba02ae3a549d": "Escolher um microfone preferido exige rotas de áudio nativas que a versão de teste ainda não tem.",
-  "502ddf6bee7a6bdf": "Microfone preferido",
   "7a9cc9da672fd662": "Este ambiente não está conectado, ou esta conexão não pode usar os modelos de voz dele.",
   "b6aae8d6ff8b786e": "Esta conexão não pode alterar as configurações deste ambiente.",
   "5ec2998fb2e355f4": "Carregando modelos…",

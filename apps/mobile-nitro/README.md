@@ -66,12 +66,12 @@ Native modules in `Modules/`:
   `apps/mobile/modules/t3-highlights`' C sources instead of copying them, and builds them with its
   podspec's flags (`-O2` in every configuration, gnu99, the `WASM_RT_*` defines). iOS only; on
   Android code renders as plain text.
-- `T3Terminal`: `apps/mobile`'s libghostty terminal (`modules/t3-terminal/ios`) as a HybridView.
-  `Vendor` links that module's `GhosttyKit.xcframework` as a SwiftPM binary target, and `core/`
+- `T3Terminal`: `apps/mobile`'s libghostty-vt terminal (`modules/t3-terminal/ios` and `android`) as a HybridView.
+  `Vendor` links that module's `ghostty-vt.xcframework` as a SwiftPM binary target, and `core/`
   holds the view, ported off Expo, in its own target without C++ interop. The xcframework has no
   x86_64 simulator slice, so the project excludes that architecture for the simulator. Output goes
   through `writeOutput`, never a prop; the view keeps its grid above the keyboard itself, and the
-  key bar is the hidden field's `inputAccessoryView`. Android is a stub.
+  key bar is the hidden field's `inputAccessoryView`.
 
 ## Building
 

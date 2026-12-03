@@ -1,6 +1,8 @@
+import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   holdWorktreeSetupSnapshot,
   type HeldWorktreeSetup,
+  worktreeSetupSettledTurn,
 } from "@t3tools/client-runtime/worktree-setup";
 import type { ThreadId, WorktreeSetupSnapshot } from "@t3tools/contracts";
 
@@ -36,4 +38,28 @@ export function worktreeSetupCardMode(
   if (!handedOff) return "card";
   if (snapshot.phase === "running") return chipCarried ? null : "card";
   return setupWentWrong(snapshot) ? "summary" : null;
+}
+
+/**
+ * The feed row the setup card renders below: the first prompt, or, as on web, the end of the
+ * follow-up turn a handed-off setup settled in. -1 when the feed has no prompt yet.
+ */
+export function resolveWorktreeSetupAnchorIndex(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+  handedOffSnapshot: WorktreeSetupSnapshot | null,
+): number {
+  const userEntries = feed.flatMap((entry, index) =>
+    entry.type === "message" && entry.message.role === "user"
+      ? [{ index, sentAt: entry.message.createdAt }]
+      : [],
+  );
+  const lateTurn = handedOffSnapshot
+    ? worktreeSetupSettledTurn(
+        handedOffSnapshot,
+        userEntries.map((entry) => entry.sentAt),
+      )
+    : -1;
+  return lateTurn > 0
+    ? (userEntries[lateTurn + 1]?.index ?? feed.length) - 1
+    : (userEntries[0]?.index ?? -1);
 }

@@ -22269,7 +22269,6 @@
   ],
   "4b2bd36b3e5f58d9": "Alle Cache-Daten löschen",
   "811c1bfb99017709": "Erneut tippen, um den Cache aller Umgebungen zu leeren",
-  "cdbabe037ab11774": "Die direkten Abhängigkeiten und der gebündelte native Code dieser App. Der Lizenztext jedes Projekts liegt bei seiner Quelle.",
   "c6b699978e3dfc11": "Die rechtlichen Dokumente konnten nicht geladen werden",
   "e415d3fa370ee1ca": "Im Browser öffnen",
   "ce72ce4c1861d847": "Frame-Ruckler",
@@ -22362,7 +22361,6 @@
   "af67486ef9577b7b": "Diese Aufgabe lief bisher mehr als einmal pro Minute. Zum Speichern ist ein Intervall von mindestens 1 Minute nötig.",
   "c1ccdaaaf710475b": "Anfragen mit demselben Schlüssel werden innerhalb von 7 Tagen nur einmal ausgeführt.",
   "b98c377bedb0388e": "Beim Zusammenfassen wird die neueste Payload ausgeführt, wenn das Zeitfenster ab der ersten Zustellung endet. Leere Schlüssel werden normal ausgeführt.",
-  "42e5b634e32d8dac": "Neue Aufgaben laufen im Root-Checkout des Projekts mit dem Standardmodell und den Berechtigungen der Umgebung. Ändere diese in den Einstellungen im Web oder am Desktop.",
   "b43af2c4f52aa102": "Speichere die Aufgabe, um ihre Webhook-URL zu erhalten.",
   "fa2ebbaac659e780": "Signaturprüfung auf Desktop/Web konfiguriert.",
   "2240f79634b4ef97": [
@@ -22381,36 +22379,6 @@
     ],
     " ansehen, aber nicht ändern."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "Nach ",
-          [
-            "count"
-          ],
-          " Tag ohne Aktivität."
-        ],
-        "other": [
-          "Nach ",
-          [
-            "count"
-          ],
-          " Tagen ohne Aktivität."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Präfix: ",
-    [
-      "prefix"
-    ],
-    ". Bearbeite Präfix und Anweisungen in den Einstellungen im Web oder am Desktop."
-  ],
-  "4bca9f364ec3c571": "Kein Präfix. Bearbeite Präfix und Anweisungen in den Einstellungen im Web oder am Desktop.",
   "1c6dd8b2bd4bc368": "wach halten",
   "229280e12ae9023f": "Verbinde diese Umgebung, um ihre Einstellungen zu ändern.",
   "21ee7467133d7804": "Eingegeben. Speichere, um es zu behalten",
@@ -22418,13 +22386,6 @@
   "2972f2817ea47c52": "Wird verbunden…",
   "531e92cd18322177": "Wird abgemeldet…",
   "42ab8bd084473b95": "Verbindungen auf diesem Gerät werden in den Einstellungen verwaltet.",
-  "abd80267d795d852": "Die Testversion diktiert mit Apples Sprachmodell auf dem Gerät. Audio an eine Umgebung senden und Cloud-Transkription sind noch nicht in der Testversion.",
-  "11029ee3e7b18fe9": "Transkriptionsmodelle der Umgebung",
-  "82d6e8cc4ce2d9f4": "Andere Clients verwenden diese, wenn sie in einer Umgebung transkribieren.",
-  "d307924c71091e72": "Keine verbundene Umgebung kann Transkriptionsmodelle ausführen.",
-  "5e35e364facce359": "Mikrofone",
-  "f006ba02ae3a549d": "Die Wahl eines bevorzugten Mikrofons braucht native Audiorouten, die die Testversion noch nicht hat.",
-  "502ddf6bee7a6bdf": "Bevorzugtes Mikrofon",
   "7a9cc9da672fd662": "Diese Umgebung ist nicht verbunden, oder diese Verbindung kann ihre Sprachmodelle nicht verwenden.",
   "b6aae8d6ff8b786e": "Diese Verbindung kann die Einstellungen dieser Umgebung nicht ändern.",
   "5ec2998fb2e355f4": "Modelle werden geladen…",

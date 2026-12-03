@@ -19,8 +19,11 @@ import {
   isDarkThemeColor,
   themeAccentWithContrast,
 } from "@t3tools/shared/mobileTheme";
-import { fileBasename } from "@t3tools/shared/path";
+import { fileDisplayName } from "@t3tools/shared/path";
 import { videoMimeType } from "@t3tools/shared/video";
+import { msg } from "gt-i18n";
+
+import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 
 import type { ComposerChip } from "../../ui/ComposerEditor.tsx";
 import { chipIcons, fileIconAssets } from "../../ui/icons/chipIcons.ts";
@@ -135,6 +138,7 @@ export interface ComposerChipInputs {
   readonly theme: Theme;
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
+  readonly resolve?: MessageResolver;
 }
 
 /**
@@ -201,24 +205,25 @@ export function composerChips(input: ComposerChipInputs): {
     tintsIcon: look.icon !== null,
     color: chipColor(theme, look.accent),
   });
+  const resolve = input.resolve ?? mNow;
   const chips: ComposerChip[] = [
     ...inline.map((token) =>
       token.type === "skill"
         ? chip(token, input.skillLabels.get(token.value) ?? token.value, PRESENTATIONS.skill)
-        : chip(
-            token,
-            fileBasename(token.value).normalize("NFC"),
-            PRESENTATIONS.mention,
-            "",
-            token.value,
-          ),
+        : chip(token, fileDisplayName(token.value), PRESENTATIONS.mention, "", token.value),
     ),
     ...references.map((reference) => {
       const record = input.records.find((entry) => entry.contextId === reference.contextId);
       const known = knownRecord(record);
       return chip(
         reference,
-        record === undefined ? `${reference.label} · unavailable` : reference.label,
+        record === undefined
+          ? resolve(
+              msg({
+                context: "composer chip whose attached context is missing",
+              })`${{ label: reference.label }} · unavailable`,
+            )
+          : reference.label,
         presentation(reference.kind, known),
         sizeDetail(known),
         known !== undefined && "path" in known && typeof known.path === "string"

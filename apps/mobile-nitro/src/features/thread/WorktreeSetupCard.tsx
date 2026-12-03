@@ -47,7 +47,7 @@ export function useWorktreeSetup(input: {
   readonly hasWorktree: boolean;
   readonly retryablePreparation: boolean;
   readonly runs: Parameters<typeof resolveVisibleWorktreeSetup>[0]["runs"];
-  readonly followUpSent: boolean;
+  readonly userMessages: Parameters<typeof resolveVisibleWorktreeSetup>[0]["userMessages"];
 }) {
   const key = JSON.stringify([input.environmentId, input.threadId]);
   const [held, setHeld] = useState<{
@@ -71,7 +71,7 @@ export function useWorktreeSetup(input: {
   );
   const latest = AsyncResult.isSuccess(query) ? query.value : undefined;
   const next = resolveWorktreeSetupSnapshot(input.threadId, latest, current);
-  if (next && next !== current) setHeld({ key, hold: next });
+  if (next !== current) setHeld(next ? { key, hold: next } : null);
   const snapshot = next?.snapshot ?? null;
   return {
     snapshot,
@@ -79,7 +79,7 @@ export function useWorktreeSetup(input: {
       live: snapshot,
       recorded: null,
       runs: input.runs,
-      followUpSent: input.followUpSent,
+      userMessages: input.userMessages,
     }),
   };
 }

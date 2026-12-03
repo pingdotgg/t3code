@@ -34,6 +34,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
+import * as DateTime from "effect/DateTime";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -135,6 +136,7 @@ import {
   type WorktreeSetupCardProps,
   worktreeSetupHandedOff,
 } from "./WorktreeSetupCard.tsx";
+import { resolveWorktreeSetupAnchorIndex } from "./worktreeSetupState.ts";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -859,8 +861,18 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
     }, [projection]);
 
-  const userMessageCount = useMemo(
-    () => items.filter((row) => row.item.type === "user_message").length,
+  const userMessages = useMemo(
+    () =>
+      items.flatMap((row) =>
+        row.item.type === "user_message"
+          ? [
+              {
+                id: row.item.messageId,
+                createdAt: DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt),
+              },
+            ]
+          : [],
+      ),
     [items],
   );
   const retryablePreparation = useMemo(
@@ -876,7 +888,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     hasWorktree: shell?.worktreePath != null,
     retryablePreparation,
     runs: projection?.runs ?? [],
-    followUpSent: userMessageCount + runControls.queuedCount > 1,
+    userMessages,
   });
   const setupTurnStarted = latestRun?.startedAt != null;
   const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
@@ -940,8 +952,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     const setupFoldRowId = showSetupFoldChip
       ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
       : undefined;
-    const setupAnchorIndex = presented.findIndex(
-      (entry) => entry.type === "message" && entry.message.role === "user",
+    const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
+      presented,
+      worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
+        ? worktreeSetupProps.snapshot
+        : null,
     );
 
     const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {

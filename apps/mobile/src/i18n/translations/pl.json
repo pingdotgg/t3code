@@ -27307,7 +27307,6 @@
   ],
   "4b2bd36b3e5f58d9": "Clear all cached data",
   "811c1bfb99017709": "Tap again to clear every environment's cache",
-  "cdbabe037ab11774": "This app's direct dependencies and bundled native code. Each project's license text is at its source.",
   "c6b699978e3dfc11": "Couldn't load the legal documents",
   "e415d3fa370ee1ca": "Otwórz w przeglądarce",
   "ce72ce4c1861d847": "Frame hitches",
@@ -27399,7 +27398,6 @@
   "af67486ef9577b7b": "To zadanie wcześniej uruchamiało się częściej niż raz na minutę. Zapisanie wymaga interwału co najmniej 1 minuty.",
   "c1ccdaaaf710475b": "Żądania z tym samym kluczem uruchamiają się tylko raz w ciągu 7 dni.",
   "b98c377bedb0388e": "Scalanie uruchamia najnowszy ładunek, gdy zamyka się okno od pierwszej dostawy. Puste klucze uruchamiają się normalnie.",
-  "42e5b634e32d8dac": "New tasks run in the project's root checkout with the environment's default model and permissions. Change those in web or desktop Settings.",
   "b43af2c4f52aa102": "Zapisz zadanie, aby otrzymać jego adres URL webhooka.",
   "fa2ebbaac659e780": "Sprawdzanie podpisu skonfigurowane na desktopie/webie.",
   "2240f79634b4ef97": [
@@ -27418,36 +27416,6 @@
     ],
     "'s settings but can't change them."
   ],
-  "4e3e6c7397328710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [
-          "After ",
-          [
-            "count"
-          ],
-          " day without activity."
-        ],
-        "other": [
-          "After ",
-          [
-            "count"
-          ],
-          " days without activity."
-        ]
-      }
-    ]
-  ],
-  "cdf879acaa6c5a84": [
-    "Prefix: ",
-    [
-      "prefix"
-    ],
-    ". Edit the prefix and instructions in web or desktop Settings."
-  ],
-  "4bca9f364ec3c571": "No prefix. Edit the prefix and instructions in web or desktop Settings.",
   "1c6dd8b2bd4bc368": "keep awake",
   "229280e12ae9023f": "Połącz to środowisko, aby zmienić jego ustawienia.",
   "21ee7467133d7804": "Entered. Save to keep it",
@@ -27455,13 +27423,6 @@
   "2972f2817ea47c52": "Łączenie…",
   "531e92cd18322177": "Wyrejestrowywanie…",
   "42ab8bd084473b95": "Połączenia na tym urządzeniu są zarządzane w Ustawieniach.",
-  "abd80267d795d852": "The trial dictates with Apple's on-device speech model. Sending audio to an environment, and cloud transcription, are not in the trial yet.",
-  "11029ee3e7b18fe9": "Environment transcription models",
-  "82d6e8cc4ce2d9f4": "Other clients use these when they transcribe on an environment.",
-  "d307924c71091e72": "No connected environment can run transcription models.",
-  "5e35e364facce359": "Microphones",
-  "f006ba02ae3a549d": "Choosing a preferred microphone needs native audio routes the trial does not have yet.",
-  "502ddf6bee7a6bdf": "Preferred microphone",
   "7a9cc9da672fd662": "This environment is not connected, or this connection can't use its voice models.",
   "b6aae8d6ff8b786e": "This connection can't change this environment's settings.",
   "5ec2998fb2e355f4": "Loading models…",

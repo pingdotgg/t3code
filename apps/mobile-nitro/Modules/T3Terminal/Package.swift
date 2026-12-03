@@ -15,12 +15,12 @@ let cxxSettings: [CXXSetting] = [
   .disableWarning("nullability-extension"),
 ]
 let swiftSources = ["ios", "\(generated)/apple/swift"]
-// apps/mobile's terminal surface (modules/t3-terminal), ported off Expo. It imports GhosttyKit, a
+// apps/mobile's terminal surface (modules/t3-terminal), ported off Expo. It imports GhosttyVt, a
 // plain C module, so it builds in its own target without the hybrid target's C++ interop.
 let coreSources = "core"
-// apps/mobile's vendored libghostty, linked rather than copied. It has no x86_64 simulator slice, so
-// the app excludes that architecture for the simulator, as apps/mobile's podspec does.
-let ghosttyKit = "Vendor/libghostty/GhosttyKit.xcframework"
+// apps/mobile's vendored libghostty-vt, linked rather than copied. It has no x86_64 simulator
+// slice, so the app excludes that architecture for the simulator, as apps/mobile's podspec does.
+let ghosttyVt = "Vendor/libghostty-vt/ghostty-vt.xcframework"
 let bridgeSources = ["c++", "T3Terminal-Swift-Cxx-Bridge.cpp", "T3TerminalAutolinking.cpp"]
 // Handwritten C++ in cpp/ is shared with Android and compiles with the generated shared C++.
 let userCxxSources = ["cpp"].filter(exists)
@@ -55,10 +55,10 @@ let package = Package(
     .package(path: "../nitro-ui-layout")
   ],
   targets: [
-    .binaryTarget(name: "GhosttyKit", path: ghosttyKit),
+    .binaryTarget(name: "GhosttyVt", path: ghosttyVt),
     .target(
       name: "\(name)Core",
-      dependencies: [.target(name: "GhosttyKit")],
+      dependencies: [.target(name: "GhosttyVt")],
       path: coreSources,
       swiftSettings: [
         // UIKit code that runs on the main thread, like the hybrid target.
@@ -67,12 +67,7 @@ let package = Package(
         .enableUpcomingFeature("InternalImportsByDefault"),
       ],
       linkerSettings: [
-        .linkedLibrary("c++"),
-        .linkedLibrary("z"),
-        .linkedFramework("IOSurface"),
-        .linkedFramework("Metal"),
-        .linkedFramework("MetalKit"),
-        .linkedFramework("QuartzCore"),
+        .linkedFramework("CoreText"),
         .linkedFramework("UIKit"),
       ]
     ),
