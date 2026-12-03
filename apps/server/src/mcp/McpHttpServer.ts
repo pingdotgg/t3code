@@ -117,9 +117,9 @@ import {
   DeviceStandardToolkit,
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
+import { MessageToolkit } from "./toolkits/message/tools.ts";
+import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
-import * as SendToUser from "../fork/userMessageTools/SendToUser.ts";
-import * as UserViewTools from "../fork/userView/UserViewTools.ts";
 import * as IdleWakeTools from "../fork/idleWake/IdleWakeTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
@@ -1358,9 +1358,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ??
-                      compactT3McpToolOutput(toolName, exit.value) ??
-                      SendToUser.capturedSuccessFallback(toolName))
+                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
                     : { isError: true };
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(
@@ -1548,11 +1546,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
-// The fork's send_to_user replaces upstream's: display modes read its calls by name and `text`.
-export const layerMessageToolkit = toolkitRegistration(
-  SendToUser.SendToUserToolkit,
-  SendToUser.layerHandlers,
-);
+export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
 
 const layerWorktreeToolkitRegistration = toolkitRegistration(
   WorktreeToolkit,
@@ -1660,7 +1654,6 @@ export const layerTools = Layer.mergeAll(
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,
-  toolkitRegistration(UserViewTools.UserViewToolkit, UserViewTools.layerHandlers),
   toolkitRegistration(IdleWakeTools.IdleWakeToolkit, IdleWakeTools.layerHandlers),
 );
 

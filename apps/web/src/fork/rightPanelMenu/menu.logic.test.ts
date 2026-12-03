@@ -8,7 +8,6 @@ import {
   setMenuChoice,
 } from "./menu.logic";
 
-// Today's menu: the upstream items' own letters, then the fork's Replies and Whiteboard.
 const TODAY: ReadonlyArray<readonly [RightPanelMenuItemId, string]> = [
   ["browser", "B"],
   ["terminal", "T"],
@@ -18,7 +17,7 @@ const TODAY: ReadonlyArray<readonly [RightPanelMenuItemId, string]> = [
   ["pull-requests", "L"],
   ["device", "M"],
   ["side-chat", "S"],
-  ["replies", ""],
+  ["taskboard", "A"],
   ["whiteboard", "W"],
 ];
 
@@ -76,9 +75,9 @@ describe("arrangeSurfaceActions", () => {
     },
     {
       name: "a browser letter alone leaves Diff hidden and its letter free",
-      browser: { diff: { key: "D" }, replies: { key: "D" } },
+      browser: { diff: { key: "D" }, taskboard: { key: "D" } },
       hidden: DEVELOPER_ITEMS,
-      letters: { replies: "D" },
+      letters: { taskboard: "D" },
     },
     {
       name: "shown items keep today's letters on disabled items",
@@ -113,20 +112,20 @@ describe("arrangeSurfaceActions", () => {
     },
     {
       name: "a machine letter beats a built-in one",
-      machine: { replies: { key: "B" } },
+      machine: { taskboard: { key: "B" } },
       browser: SHOW_DEVELOPER_ITEMS,
-      letters: { replies: "B", browser: "" },
+      letters: { taskboard: "B", browser: "" },
     },
     {
       name: "a browser letter beats a machine one",
       machine: { whiteboard: { key: "Q" } },
-      browser: { ...SHOW_DEVELOPER_ITEMS, replies: { key: "Q" } },
-      letters: { replies: "Q", whiteboard: "" },
+      browser: { ...SHOW_DEVELOPER_ITEMS, taskboard: { key: "Q" } },
+      letters: { taskboard: "Q", whiteboard: "" },
     },
     {
       name: "the earlier item wins a tie within a layer",
-      browser: { ...SHOW_DEVELOPER_ITEMS, whiteboard: { key: "Q" }, replies: { key: "Q" } },
-      letters: { replies: "Q", whiteboard: "" },
+      browser: { ...SHOW_DEVELOPER_ITEMS, whiteboard: { key: "Q" }, taskboard: { key: "Q" } },
+      letters: { taskboard: "Q", whiteboard: "" },
     },
     {
       name: "an available item keeps its letter over a disabled item's browser choice",

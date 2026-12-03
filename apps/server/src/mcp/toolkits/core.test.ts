@@ -59,7 +59,6 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { DisplayModeWrap } from "../../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
@@ -430,28 +429,28 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
     const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const draft = "### Status\n\nAll checks passed.";
     const result = yield* server
-      .callTool({ name: "send_to_user", arguments: { text: draft } })
+      .callTool({ name: "send_to_user", arguments: { message: draft } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
       );
     expect(result.isError).not.toBe(true);
-    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { text: draft })).toEqual({
-      sentMessage: draft,
-    });
-    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { text: draft })).toBe(
+    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { message: draft })).toEqual(
+      { sentMessage: draft },
+    );
+    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { message: draft })).toBe(
       undefined,
     );
 
     const invalid = yield* server
-      .callTool({ name: "send_to_user", arguments: { text: "" } })
+      .callTool({ name: "send_to_user", arguments: { message: "" } })
       .pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         Effect.provideService(McpSchema.McpServerClient, client),
         Effect.flip,
       );
     expect(invalid).toMatchObject({ _tag: "InvalidParams" });
-    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { text: "" })).toEqual({
+    expect(yield* mcpSessions.takeToolResult(threadId, "send_to_user", { message: "" })).toEqual({
       isError: true,
     });
   }).pipe(
@@ -460,11 +459,6 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpProviderSessions.layer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
-        // The fork's send_to_user reads the thread's display mode.
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(
-          Layer.mock(DisplayModeWrap)({ forgetNotesAfterCompaction: () => (ingest) => ingest }),
-        ),
       ),
     ),
   ),

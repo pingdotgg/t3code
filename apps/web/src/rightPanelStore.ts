@@ -44,7 +44,6 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
-  "replies",
   "taskboard",
   "whiteboard",
 ] as const;
@@ -133,7 +132,6 @@ export type RightPanelSurface =
       runId: string;
       title: string;
     }
-  | { id: "replies"; kind: "replies" }
   | { id: "taskboard"; kind: "taskboard" }
   | { id: "whiteboard"; kind: "whiteboard" };
 
@@ -363,8 +361,6 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
-    case "replies":
-      return { id: "replies", kind };
     case "taskboard":
       return { id: "taskboard", kind };
     case "whiteboard":

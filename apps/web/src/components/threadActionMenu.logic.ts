@@ -2,7 +2,6 @@ import type { ContextMenuItem } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg } from "gt-react";
 
-import type { DisplayModeMenuId } from "../fork/displayMode/useThreadDisplayMode";
 import { m, type MessageResolver } from "../i18n/messages";
 
 export type ThreadActionMenuId =
@@ -18,7 +17,6 @@ export type ThreadActionMenuId =
   | "auto-settle"
   | "auto-settle:enabled"
   | "auto-settle:disabled"
-  | DisplayModeMenuId
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -134,7 +132,6 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
-  readonly displayModeItems?: ReadonlyArray<ContextMenuItem<DisplayModeMenuId>>;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -320,7 +317,6 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.displayModeItems ?? []),
     {
       id: "copy",
       label: resolve(msg({ context: "submenu of things to copy" })`Copy`),

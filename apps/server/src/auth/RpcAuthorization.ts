@@ -34,7 +34,6 @@ import {
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
   RpcScopeAuthorization,
-  THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -260,8 +259,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.deviceDetail]: AuthOrchestrationReadScope,
   [WS_METHODS.deviceAction]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeDeviceState]: AuthOrchestrationReadScope,
-  [THREAD_SUB_THREADS_WS_METHODS.subscribe]: AuthOrchestrationReadScope,
-  [THREAD_SUB_THREADS_WS_METHODS.markRead]: AuthOrchestrationOperateScope,
   [ANYTASK_WS_METHODS.getBoard]: AuthFilesystemReadScope,
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
   [IDLE_WAKE_WS_METHODS.schedule]: AuthOrchestrationOperateScope,

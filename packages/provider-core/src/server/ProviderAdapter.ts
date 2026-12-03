@@ -612,8 +612,6 @@ export interface ProviderAdapterV2TurnInput {
     /** ISO time the note was last set, so a resent note reads as earlier state, not news. */
     readonly updatedAt?: string;
   }>;
-  /** Context for this turn only, beside a slash command that must reach the provider unchanged. Run `delivered` once the agent gets `text`. */
-  readonly commandNote?: { readonly text: string; readonly delivered: Effect.Effect<void> };
 }
 
 export type ProviderAdapterV2ResumeTurnInput = Omit<

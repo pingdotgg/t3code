@@ -11,7 +11,6 @@ import * as CursorAgentSdkProcessRunner from "@t3tools/provider-cursor/server/Cu
 import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as DisplayModeCompactionNote from "../fork/displayModeWrap/DisplayModeCompactionNote.ts";
 import type * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,7 +20,6 @@ export type ProviderOrchestrationAdapterInfrastructure =
   | CodexAdapterV2.CodexAppServerClientFactory
   | CursorAgentSdk.CursorAgentSdkRunner
   | CursorSdk.CursorSdk
-  | DisplayModeCompactionNote.DisplayModeCompactionNote
   | FyiDelivery.FyiDelivery
   | IdAllocator.IdAllocatorV2;
 
@@ -76,7 +74,6 @@ export const layer = Layer.mergeAll(
     }),
   ),
   CursorSdk.layer,
-  DisplayModeCompactionNote.layer,
   RuntimeLayer.layerFyiDelivery,
   layerIdAllocator,
   ProviderContinuationRequests.layer,

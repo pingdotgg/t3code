@@ -104,10 +104,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
-import { SEND_TO_USER_PAYLOAD_LIKE } from "@t3tools/shared/displayModes";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
-import * as ShownHistory from "../fork/shownHistory/ShownHistory.ts";
 import { DELEGATED_TASK_MESSAGE_CONDITION } from "./delegatedTaskMessage.ts";
 import {
   DEFERRED_COMMAND_MESSAGE_CONDITION,
@@ -911,14 +909,12 @@ export interface ProjectionStoreV2Shape {
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
-      readonly shownOnly?: boolean | undefined;
     },
   ) => Effect.Effect<
     {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
-      readonly shownHistory?: { readonly next: ShownHistory.ShownKey | null };
     },
     ProjectionStoreV2Error
   >;
@@ -931,7 +927,6 @@ type ProjectionWindow = Omit<
   readonly suppressLocal?: boolean | undefined;
   readonly forkRunIdsJson?: string | undefined;
   readonly historyAnchor?: { readonly threadId: ThreadId; readonly itemId: TurnItemId } | undefined;
-  readonly shown?: ShownHistory.ShownWalk | undefined;
 };
 
 export class ProjectionStoreV2 extends Context.Service<ProjectionStoreV2, ProjectionStoreV2Shape>()(
@@ -1696,7 +1691,7 @@ function makeForkMarkerTurnItem(input: {
   };
 }
 
-export function isTurnItemAtOrBeforeRun(input: {
+function isTurnItemAtOrBeforeRun(input: {
   readonly historyOrigin: OrchestrationV2ThreadProjection["thread"]["historyOrigin"];
   readonly itemRunId: OrchestrationV2TurnItem["runId"];
   readonly runOrdinalById: ReadonlyMap<NonNullable<OrchestrationV2TurnItem["runId"]>, number>;
@@ -1805,7 +1800,7 @@ function visibleTurnItemsThroughRun(input: {
 }
 
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
-export function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
+function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
   return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
     ? thread.forkedFrom
     : null;
@@ -3526,8 +3521,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       threadId: ThreadId,
       window: ProjectionWindow,
     ) {
-      if (window.shown !== undefined)
-        return ShownHistory.shownRetainedRows(sql, threadId, window.shown);
       const eligible = sql`
                 WITH eligible AS NOT MATERIALIZED (
                   SELECT item.rowid AS item_rowid, item.payload_json, item.ordinal, item.turn_item_id,
@@ -4958,8 +4951,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? ["runs", "attempts", "turnItems"]
             : undefined,
         );
-        if (window?.shown !== undefined)
-          return ShownHistory.withInherited(withLocalVisibleTurnItems(projection), window.shown);
         const forkedFrom = inheritedRunFork(projection.thread);
         if (forkedFrom === null || seenThreadIds.has(forkedFrom.threadId)) {
           return withLocalVisibleTurnItems(projection);
@@ -5790,9 +5781,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
           WHERE thread_id = ${threadId}
-            AND (type IN ('user_message','assistant_message','command_execution','error',
+            AND type IN ('user_message','assistant_message','command_execution','error',
               'run_interrupt_result','file_change','proposed_plan')
-              OR (type = 'dynamic_tool' AND payload_json LIKE ${SEND_TO_USER_PAYLOAD_LIKE}))
             AND ${runIds === undefined ? sql`1` : sql`run_id IN ${sql.in(runIds)}`}
           ORDER BY ordinal ASC, turn_item_id ASC
         `;
@@ -8010,17 +8000,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // A client that can hold a gap still takes deferred pages; only a far jump differs.
             const detach = mode === "detached";
             const workMode = detach ? "deferred" : mode;
-            const shown = workMode === "work" ? null : ShownHistory.shownCursorOf(cursor);
-            if (shown !== null)
-              return (
-                (yield* ShownHistory.shownHistoryPage(
-                  sql,
-                  threadId,
-                  shown,
-                  throughEntryId,
-                  inheritedRunFork,
-                )) ?? (yield* new ProjectionStoreThreadNotFoundError({ threadId }))
-              );
             const withWork = workMode !== undefined;
             // A jump to a target entry selects from the whole index.
             const local =
@@ -8681,9 +8660,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       `).map((row) => ThreadId.make(row.thread_id))[0] ??
                       threadId,
                   };
-            const shown = options.shownOnly
-              ? yield* ShownHistory.selectShownWindow(sql, threadId, inheritedRunFork)
-              : undefined;
             const projection = yield* readProjection(threadId, new Set(), {
               rowLimit: options.rowLimit,
               userTurnLimit: options.userTurnLimit,
@@ -8692,7 +8668,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),
               ...(historyAnchor === undefined ? {} : { historyAnchor }),
-              ...(shown === undefined ? {} : { shown }),
             });
             if (projection.thread.deletedAt !== null)
               return yield* new ProjectionStoreThreadNotFoundError({ threadId });
@@ -8734,7 +8709,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
-              ...(shown === undefined ? {} : { shownHistory: { next: shown.next } }),
             };
           }),
         )

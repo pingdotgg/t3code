@@ -14,8 +14,6 @@ import { claudeTerminalToolEnvironment } from "./claudeTerminalTool.ts";
 const CLAUDE_BINARY = process.env.T3_CLAUDE_CONTRACT_BINARY ?? "claude";
 const PATH = process.env.PATH;
 const SEND = "mcp__t3-code__send_to_user";
-const REPLACE = "mcp__t3-code__replace_send_to_user";
-/** The fake server refuses a call with this text, as the real one refuses a second send. */
 const REFUSED_TEXT = "Refuse this.";
 const INJECTED_TEXT = "Your previous response had no visible output";
 
@@ -46,8 +44,8 @@ for await (const line of Readline.createInterface({ input: process.stdin })) {
     message.method === "initialize"
       ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "t3-code", version: "1" } }
       : message.method === "tools/list"
-        ? { tools: ["send_to_user", "replace_send_to_user"].map((name) => ({ name, description: "Show the user a message.", inputSchema: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } })) }
-        : message.params.arguments.text === ${JSON.stringify(REFUSED_TEXT)}
+        ? { tools: [{ name: "send_to_user", description: "Show the user a message.", inputSchema: { type: "object", properties: { message: { type: "string" } }, required: ["message"] } }] }
+        : message.params.arguments.message === ${JSON.stringify(REFUSED_TEXT)}
           ? { content: [{ type: "text", text: "Refused." }], isError: true }
           : { content: [{ type: "text", text: "Shown to the user." }] };
   console.log(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
@@ -55,10 +53,9 @@ for await (const line of Readline.createInterface({ input: process.stdin })) {
 `;
 
 type Reply = {
-  readonly blocks: ReadonlyArray<"send" | "replace" | "refused" | "thinking" | "text">;
+  readonly blocks: ReadonlyArray<"send" | "refused" | "thinking" | "text">;
 };
 const send: Reply = { blocks: ["send"] };
-const replace: Reply = { blocks: ["replace"] };
 const refused: Reply = { blocks: ["refused"] };
 const silent: Reply = { blocks: ["thinking"] };
 const text: Reply = { blocks: ["text"] };
@@ -113,7 +110,7 @@ const replyEvents = (reply: Reply, index: number): ReadonlyArray<object> => [
         content_block: {
           type: "tool_use",
           id: `toolu_${index}`,
-          name: block === "replace" ? REPLACE : SEND,
+          name: SEND,
           input: {},
         },
       },
@@ -122,7 +119,7 @@ const replyEvents = (reply: Reply, index: number): ReadonlyArray<object> => [
         type: "content_block_delta",
         delta: {
           type: "input_json_delta",
-          partial_json: JSON.stringify({ text: block === "refused" ? REFUSED_TEXT : "Hello" }),
+          partial_json: JSON.stringify({ message: block === "refused" ? REFUSED_TEXT : "Hello" }),
         },
       },
       { ...frame, type: "content_block_stop" },
@@ -183,7 +180,7 @@ const runTurn = (script: ReadonlyArray<Reply>, environment: Readonly<Record<stri
     );
     yield* fs.writeFileString(
       path.join(folder, "settings.json"),
-      JSON.stringify({ permissions: { allow: [SEND, REPLACE] } }),
+      JSON.stringify({ permissions: { allow: [SEND] } }),
     );
     const cli = yield* spawner.spawn(
       ChildProcess.make(
@@ -245,15 +242,6 @@ it.live("the CLI injects its text when the setting is not set", (ctx) =>
     const lastMessages = yield* runTurn([send, silent, text], {});
     expect(injectedCount(lastMessages)).toBe(1);
     expect(lastMessages).toHaveLength(3);
-  }),
-);
-
-it.live("the CLI ends a turn on a silent stop after a rewrite, as after a send", (ctx) =>
-  Effect.gen(function* () {
-    if (!(yield* cliInstalled)) return ctx.skip(CLI_MISSING);
-    const lastMessages = yield* runTurn([replace, silent], claudeTerminalToolEnvironment);
-    expect(injectedCount(lastMessages)).toBe(0);
-    expect(lastMessages).toHaveLength(2);
   }),
 );
 

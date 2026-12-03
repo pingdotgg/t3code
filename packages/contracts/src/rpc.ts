@@ -97,10 +97,6 @@ import {
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
-import {
-  WsSubscribeThreadSubThreadsRpc,
-  WsThreadSubThreadsMarkReadRpc,
-} from "./fork/threadSubThreads.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
 import { WsIdleWakeScheduleRpc } from "./fork/idleWake.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
@@ -2853,8 +2849,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsDeviceDetailRpc,
   WsDeviceActionRpc,
   WsSubscribeDeviceStateRpc,
-  WsSubscribeThreadSubThreadsRpc,
-  WsThreadSubThreadsMarkReadRpc,
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
   WsIdleWakeScheduleRpc,

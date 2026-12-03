@@ -18,7 +18,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ServerConfig from "../config.ts";
@@ -147,7 +146,6 @@ export const layer: Layer.Layer<
     const taskFolders = yield* TaskFolders.TaskFolders;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
-    const displayModeWrap = yield* DisplayModeWrap.orUnchanged;
     const fyiDelivery = yield* FyiDelivery.orNone;
 
     const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
@@ -558,7 +556,6 @@ export const layer: Layer.Layer<
           yield* eventSink.write({ events });
         }),
       );
-      if (runsToRollback.length > 0) yield* displayModeWrap.forgetNotes(input.threadId);
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline

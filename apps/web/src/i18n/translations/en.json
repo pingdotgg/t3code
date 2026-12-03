@@ -6222,6 +6222,7 @@
   "2913733011424704": [["reason"], " Start a new thread to use this model."],
   "34fd3a406e968395": ["Review: ", ["label"]],
   "696b026b87e24dcc": "The composer is not ready",
+  "01988d83c978dcb0": "Try citing the selection after the connection or pending input is resolved.",
   "b10f802fa3f8a882": "Try replying after the connection or pending input is resolved.",
   "837993cecee361ca": "Conversation",
   "8199deb7ae65312b": "Parent thread",

@@ -3,7 +3,6 @@ import {
   IDLE_WAKE_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
-  THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   type WsRpcGroup,
 } from "@t3tools/contracts";
@@ -285,8 +284,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.deviceDetail]: "device",
   [WS_METHODS.deviceAction]: "device",
   [WS_METHODS.subscribeDeviceState]: "device",
-  [THREAD_SUB_THREADS_WS_METHODS.subscribe]: "orchestration",
-  [THREAD_SUB_THREADS_WS_METHODS.markRead]: "orchestration",
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
   [IDLE_WAKE_WS_METHODS.schedule]: "orchestration",

@@ -117,7 +117,6 @@ import {
   ANYTASK_WS_METHODS,
   IDLE_WAKE_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
-  THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
 } from "@t3tools/contracts";
@@ -223,11 +222,9 @@ import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtoco
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
-import * as SubThreads from "./fork/subThreads/SubThreads.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import { IdleWake } from "./fork/idleWake/IdleWake.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
-import { shownWindow } from "./fork/shownHistory/ShownHistory.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
@@ -969,7 +966,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptCompactTurnItems?: boolean;
     readonly acceptDedupedBodies?: boolean;
     readonly acceptCompactIds?: boolean;
-    readonly shownOnly?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
@@ -1052,7 +1048,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
               deferWork: input.acceptDeferredWork === true,
               userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
-              ...(input.shownOnly === true ? { shownOnly: true } : {}),
             })
           : threadManagement.getThreadSnapshot(input.threadId)
       ).pipe(
@@ -1069,7 +1064,6 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
             ...snapshot,
-            window: shownWindow(snapshot),
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
@@ -1565,7 +1559,6 @@ export const layerWsRpc = (
       const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
       const pullRequestSync = yield* PullRequestSyncReactor.PullRequestSyncReactor;
       const deviceService = yield* DeviceService.DeviceService;
-      const subThreads = yield* SubThreads.SubThreads;
       const anytaskBoard = yield* AnytaskBoard.orUnavailable;
       const idleWake = yield* IdleWake;
       const hostMonitor = yield* HostMonitor.orUnavailable;
@@ -3689,8 +3682,6 @@ export const layerWsRpc = (
         [WS_METHODS.deviceDetail]: (input) => deviceService.detail(input),
         [WS_METHODS.deviceAction]: (input) => deviceService.action(input),
         [WS_METHODS.subscribeDeviceState]: (_input) => DeviceService.stateStream(deviceService),
-        [THREAD_SUB_THREADS_WS_METHODS.subscribe]: (input) => subThreads.changes(input.threadId),
-        [THREAD_SUB_THREADS_WS_METHODS.markRead]: (input) => subThreads.markRead(input),
         [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
         [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
         [IDLE_WAKE_WS_METHODS.schedule]: (input) => idleWake.schedule(input),

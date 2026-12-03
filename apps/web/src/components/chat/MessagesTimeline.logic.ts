@@ -79,7 +79,6 @@ import {
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
-import { displayModeRows } from "../../fork/displayMode/displayModeTimeline";
 
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
@@ -666,7 +665,6 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
-      followsAgentMessage?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -1650,7 +1648,6 @@ export function deriveMessagesTimelineRows(
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     isWorking: boolean;
-    repliesChosen?: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2474,11 +2471,8 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const result = displayModeRows(
-    attachTrailingToolGroupsToAssistant(
-      attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
-    ),
-    input.repliesChosen === true,
+  const result = attachTrailingToolGroupsToAssistant(
+    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2973,8 +2967,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer &&
-        a.followsAgentMessage === bm.followsAgentMessage
+        a.continuesSteer === bm.continuesSteer
       );
     }
   }

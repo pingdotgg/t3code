@@ -360,7 +360,7 @@ function formatElementDetails(element: ElementContextDetails): string[] {
   return lines;
 }
 
-export function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
+function formatComposerContextProviderPayload(record: KnownComposerContextRecord): string {
   switch (record.kind) {
     case "image":
     case "file":

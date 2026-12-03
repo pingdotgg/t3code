@@ -37,7 +37,6 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ConnectionWakeups from "../connection/wakeups.ts";
 import * as Persistence from "../platform/persistence.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
-import * as ShownOnly from "../fork/shownOnlyThread.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import {
   isAuthorizationFailure,
@@ -256,11 +255,9 @@ function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjecti
 export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make")(function* (
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
-  shownOnly = false,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
-  const store = yield* Persistence.EnvironmentCacheStore;
-  const cache = shownOnly ? ShownOnly.withoutThreadSnapshots(store) : store;
+  const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ThreadSnapshotLoader.ThreadSnapshotLoader;
   const historyController = yield* Effect.serviceOption(
     ThreadHistoryController.ThreadHistoryController,
@@ -894,8 +891,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const keepPaging =
           workAnchorId !== undefined
             ? page.nextCursor !== null
-            : !shownOnly &&
-              page.detached !== true &&
+            : page.detached !== true &&
               page.hasMoreHistory &&
               (jumping
                 ? !page.items.some(({ item }) => reachesTarget(item))
@@ -1170,7 +1166,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ),
           );
           const httpResult: ThreadSnapshotLoader.ThreadSnapshotLoadResult =
-            yield* snapshotLoader.load(prepared, threadId, shownOnly);
+            yield* snapshotLoader.load(prepared, threadId);
           switch (httpResult._tag) {
             case "present": {
               httpMisses = 0;
@@ -1229,7 +1225,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                 acceptCompactIds: true as const,
               }
             : {}),
-          ...(shownOnly ? { shownOnly: true as const } : {}),
           acceptDedupedBodies: true as const,
         };
         attempt = input;
@@ -1309,15 +1304,12 @@ function threadStateChanges(
   environmentId: EnvironmentIdType,
   threadId: ThreadIdType,
   resumeCache?: ThreadResumeCache,
-  shownOnly?: boolean,
 ) {
   return Stream.merge(
     followStreamInEnvironment(
       environmentId,
       Stream.unwrap(
-        makeEnvironmentThreadState(threadId, resumeCache, shownOnly).pipe(
-          Effect.map(SubscriptionRef.changes),
-        ),
+        makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
       ),
     ),
     environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),
@@ -1345,15 +1337,14 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     ),
   );
   const family = Atom.family((key: string) => {
-    const view = ShownOnly.parseThreadViewKey(key);
-    const { environmentId, threadId } = parseThreadKey(view.threadKey);
+    const { environmentId, threadId } = parseThreadKey(key);
     const resumeAtom = resumeFamily(key);
     return runtime
       .atom(
         (get) => {
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
-          const live = threadStateChanges(environmentId, threadId, resume, view.shownOnly);
+          const live = threadStateChanges(environmentId, threadId, resume);
           return resume.snapshot === undefined
             ? live
             : Stream.concat(Stream.succeed(cachedThreadState(resume.snapshot.state)), live);
@@ -1366,8 +1357,8 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   });
 
   return {
-    stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType, shownOnly = false) =>
-      family(ShownOnly.threadViewKey(threadKey({ environmentId, threadId }), shownOnly)),
+    stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+      family(threadKey({ environmentId, threadId })),
   };
 }
 

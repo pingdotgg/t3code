@@ -10,7 +10,6 @@ import { environmentThreadDetails, threadEnvironment } from "../../state/threads
 import { toastManager } from "../ui/toast";
 import type { AssistantCitationRequest } from "./AssistantCitationSource";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
-import { isSentReply } from "../../fork/displayMode/citedSentReply";
 
 /** Whether the cited response is in the loaded history, after paging toward it. */
 export type CitedHistory =
@@ -148,8 +147,7 @@ export function citedThreadSnapshot(input: {
       (item.type === "dynamic_tool" &&
         item.id === input.messageId &&
         item.status === "completed" &&
-        sentMessageFromToolItem(item) !== undefined) ||
-      isSentReply(item, input.messageId),
+        sentMessageFromToolItem(item) !== undefined),
   )?.item;
   return {
     message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",

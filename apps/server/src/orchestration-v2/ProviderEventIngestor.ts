@@ -32,7 +32,6 @@ import {
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
@@ -261,7 +260,6 @@ export const layer: Layer.Layer<
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
-    const displayModeWrap = yield* DisplayModeWrap.orUnchanged;
     const fyiDelivery = yield* FyiDelivery.orNone;
     const completedTurnAnalytics = new Set<string>();
 
@@ -836,7 +834,6 @@ export const layer: Layer.Layer<
           },
           (effect, input) =>
             effect.pipe(
-              displayModeWrap.forgetNotesAfterCompaction(input),
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
                   if (

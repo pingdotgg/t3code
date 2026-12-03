@@ -208,7 +208,6 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
-import type { ShownKey } from "../fork/shownHistory/ShownHistory.ts";
 import { fyiAlreadyPosted, fyiPostRefusal, fyiWakeGate, waitingFyi } from "../fork/fyi/Fyi.ts";
 import {
   isStaleTransientRetry,
@@ -554,7 +553,6 @@ export interface OrchestratorV2Shape {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
-      readonly shownHistory?: { readonly next: ShownKey | null };
     },
     OrchestratorV2Error
   >;

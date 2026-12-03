@@ -90,7 +90,6 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "send-to-user"
-  | "rewrite-to-user"
   | "dashboard";
 
 export interface T3McpToolDefinition {
@@ -239,7 +238,6 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
-  t3_thread_user_view: tool(["Read", "Reading", "Read", "the user's view"], "thread-read"),
   t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
   t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
   t3_workflow_stop: tool(
@@ -459,10 +457,6 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
-  replace_send_to_user: tool(
-    ["Rewrite", "Rewriting", "Rewrote", "a message to the user"],
-    "rewrite-to-user",
-  ),
   dashboard_get: tool(["Read", "Reading", "Read", "the Dashboard"], "dashboard"),
   dashboard_set: tool(["Update", "Updating", "Updated", "the Dashboard"], "dashboard"),
 };

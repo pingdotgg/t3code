@@ -26,7 +26,6 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { foldSentTexts } from "@t3tools/shared/displayModes";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
@@ -233,10 +232,7 @@ export const readForkHistoryItems = Effect.fn(
   return [...(yield* readInheritedHandoffItems(projectionStore, source.thread)), ...own.items];
 });
 
-function summarizeDeltaItem(
-  item: OrchestrationV2TurnItem,
-  sentTexts: ReadonlyMap<string, string>,
-): string | null {
+function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
       if (item.fyi !== true) return `- User: ${compactText(item.text)}`;
@@ -253,10 +249,8 @@ function summarizeDeltaItem(
       return `- Checkpoint: ${item.files.length} files`;
     case "handoff":
       return `- Handoff: ${compactText(item.summary ?? item.strategy)}`;
-    default: {
-      const sent = sentTexts.get(item.id);
-      return sent === undefined ? null : `- Assistant: ${compactText(sent)}`;
-    }
+    default:
+      return null;
   }
 }
 
@@ -266,9 +260,8 @@ function makeForkDeltaSummary(input: {
   readonly coveredRunOrdinals: OrchestrationV2ContextHandoff["coveredRunOrdinals"];
   readonly deltaItems: ReadonlyArray<OrchestrationV2TurnItem>;
 }): string {
-  const sentTexts = foldSentTexts(input.deltaItems, { unmatchedRewrite: true });
   const itemLines = input.deltaItems.flatMap((item) => {
-    const line = summarizeDeltaItem(item, sentTexts);
+    const line = summarizeDeltaItem(item);
     return line === null ? [] : [line];
   });
   return [
@@ -299,13 +292,9 @@ export function makeSideChatContext(input: {
   // The cap covers the whole block, so the fixed lines are reserved before any digest line.
   let remaining =
     SIDE_CHAT_CONTEXT_MAX_CHARS - [framing, "", header, truncated, "", footer].join("\n").length;
-  const sentTexts = foldSentTexts(
-    input.digest.filter((item) => typeof item !== "string"),
-    { unmatchedRewrite: true },
-  );
   for (let index = input.digest.length - 1; index >= 0; index--) {
     const item = input.digest[index]!;
-    const line = typeof item === "string" ? item : summarizeDeltaItem(item, sentTexts);
+    const line = typeof item === "string" ? item : summarizeDeltaItem(item);
     if (line === null) continue;
     if (line.length + 1 > remaining) {
       omitted = true;
@@ -422,10 +411,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ),
           );
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
-        const sentTexts = foldSentTexts(input.items);
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-            const message = historicalMessage(item, sentTexts);
+            const message = historicalMessage(item);
             return message === null ? [] : [message];
           }),
           coverage,
@@ -493,10 +481,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coveredRunOrdinals: input.coveredRunOrdinals,
           items: input.deltaItems,
         });
-        const sentTexts = foldSentTexts(input.deltaItems, { unmatchedRewrite: true });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(item, sentTexts);
+            const message = historicalMessage(item);
             return message === null ? [] : [message];
           }),
           coverage,
@@ -570,10 +557,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         ...input,
         threadId: input.sourceThreadId ?? input.threadId,
       });
-      const sentTexts = foldSentTexts(input.items);
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item, sentTexts);
+          const message = historicalMessage(item);
           return message === null
             ? []
             : [

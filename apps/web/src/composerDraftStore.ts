@@ -1,10 +1,4 @@
 import {
-  choiceDraftTarget,
-  composerDraftView,
-  forEachSubThreadDraft,
-  threadOfSubThreadDraft,
-} from "./fork/subThreads/subThreadDraft";
-import {
   composerFileAttachmentMimeType,
   composerImageDedupKey,
   rememberComposerImageBytes,
@@ -1675,7 +1669,6 @@ function resolveComposerThreadId(
   }
   return (
     state.draftThreadsByThreadKey[normalizedTarget]?.threadId ??
-    threadOfSubThreadDraft(normalizedTarget)?.threadId ??
     queuedRunEditThreadId(normalizedTarget)
   );
 }
@@ -1688,12 +1681,7 @@ function getComposerDraftState(
   if (!threadKey) {
     return null;
   }
-  return composerDraftView(
-    threadKey,
-    state.draftsByThreadKey[threadKey] ?? null,
-    (thread) => getComposerDraftState(state, thread),
-    EMPTY_THREAD_DRAFT,
-  );
+  return state.draftsByThreadKey[threadKey] ?? null;
 }
 
 /** Where a draft lives now: its thread once promoted, or null once it was discarded. */
@@ -3267,7 +3255,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         clearDraftThread: (threadRef) => {
-          forEachSubThreadDraft(get().draftsByThreadKey, threadRef, get().clearDraftThread);
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3400,7 +3387,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setModelSelection: (threadRef, modelSelection, opts) => {
-          const threadKey = resolveComposerDraftKey(get(), choiceDraftTarget(threadRef)) ?? "";
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }
@@ -3469,7 +3456,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setProviderModelOptions: (threadRef, provider, nextProviderOptions, options) => {
-          const threadKey = resolveComposerDraftKey(get(), choiceDraftTarget(threadRef)) ?? "";
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }
@@ -3574,7 +3561,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setRuntimeMode: (threadRef, runtimeMode) => {
-          const threadKey = resolveComposerDraftKey(get(), choiceDraftTarget(threadRef)) ?? "";
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }
@@ -3602,7 +3589,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           });
         },
         setInteractionMode: (threadRef, interactionMode) => {
-          const threadKey = resolveComposerDraftKey(get(), choiceDraftTarget(threadRef)) ?? "";
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
           }

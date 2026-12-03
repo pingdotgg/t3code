@@ -120,8 +120,6 @@ import {
   type WorkGroupViewState,
   type TimelineRow,
 } from "./timelineRowContext";
-import { SubThreadReplyButton } from "../../fork/subThreads/SubThreadReplyLine";
-import { useInSubThreadView } from "../../fork/subThreads/subThreadsState";
 import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
   WorkGroupSection,
@@ -363,8 +361,6 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
-  /** Rows hold only chosen replies, so zen keeps them all. No Working or Thinking row is drawn. */
-  repliesChosen?: boolean;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -414,7 +410,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
-  repliesChosen = false,
   latestRun,
   usageLimitRunId = null,
   announcedRun = null,
@@ -616,9 +611,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     (settings) => settings.screenReaderAnnouncements,
   );
   const toolCallVisibility =
-    (findActive || repliesChosen) && preferredToolCallVisibility === "zen"
-      ? "hideAll"
-      : preferredToolCallVisibility;
+    findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
   // Imported turns and post-steer work fold under synthetic keys, not the entries' run ids.
   const findFoldRunIds = findActive
@@ -727,7 +720,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
     isWorking,
-    repliesChosen,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,
@@ -1291,11 +1283,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     };
   });
 
-  const inSubThreadView = useInSubThreadView();
   useThreadFindPositionReader({
     threadKey: listIdentityKey,
     navigate: navigateTimeline,
-    timelineViewportElement: inSubThreadView ? null : timelineViewportElement,
+    timelineViewportElement,
     findFoldRunIds,
     timelineEntries,
     latestRun,
@@ -1747,7 +1738,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         <AssistantTimelineRow row={row} />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
-      {row.kind === "message" ? <SubThreadReplyButton row={row} /> : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}

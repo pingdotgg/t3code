@@ -3,7 +3,6 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, type RefObject } from "react";
 
 import type { ComposerPromptEditorHandle } from "../../components/ComposerPromptEditorTiptap";
-import { useInSubThreadView } from "../subThreads/subThreadsState";
 import { registerBoardComposer } from "./boardChannel";
 import { isEmbeddedInWhiteboard } from "./build";
 import { isBoardHost, isTopWindow, useBoardHostRole } from "./role";
@@ -21,7 +20,6 @@ export function useWhiteboardInsertRef(
   rootRef: RefObject<HTMLElement | null>,
   threadRef: ScopedThreadRef,
 ) {
-  const inSubThreadView = useInSubThreadView();
   const threadKey = scopedThreadKey(threadRef);
   const boardHost = isBoardHost(useBoardHostRole());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens for the board's insert requests (slot mode) or registers this composer with the board channel (panel mode) while mounted
@@ -41,10 +39,6 @@ export function useWhiteboardInsertRef(
       const insertWhiteboardRef = (event: MessageEvent) => {
         const { type, ref } = (event.data ?? {}) as { type?: string; ref?: string };
         if (event.source !== window.parent || type !== "wb-insert-ref" || !ref) return;
-        // With a sub-thread open, the thread has two composers. The one that has focus, or had it
-        // before the user went to the board, takes the reference.
-        const focusInSubThread = document.activeElement?.closest("[data-sub-thread-view]") != null;
-        if (focusInSubThread !== inSubThreadView) return;
         void insert(ref, true);
       };
       window.addEventListener("message", insertWhiteboardRef);
@@ -52,14 +46,6 @@ export function useWhiteboardInsertRef(
     }
     const root = rootRef.current;
     if (!boardHost || !isTopWindow() || root === null) return;
-    return registerBoardComposer({ root, threadKey, main: !inSubThreadView, insert });
-  }, [
-    applyPromptReplacement,
-    boardHost,
-    editorRef,
-    inSubThreadView,
-    promptRef,
-    rootRef,
-    threadKey,
-  ]);
+    return registerBoardComposer({ root, threadKey, main: true, insert });
+  }, [applyPromptReplacement, boardHost, editorRef, promptRef, rootRef, threadKey]);
 }

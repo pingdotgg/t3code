@@ -13,11 +13,9 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { use, useState } from "react";
+import { useState } from "react";
 import { newMessageId } from "~/lib/utils";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import { replyContextField, subThreadDraftId } from "../../fork/subThreads/subThreadReply";
-import { SubThreadViewContext } from "../../fork/subThreads/subThreadsState";
 import { DEFAULT_INTERACTION_MODE } from "../../types";
 import { threadEnvironment } from "../../state/threads";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -88,10 +86,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     () => new Set(),
   );
   const isResuming = resumingThreadKeys.has(routeThreadKey);
-  const subThread = use(SubThreadViewContext);
-  const { sendInFlight: sendInFlightRef } = draftSendState(
-    subThreadDraftId(routeThreadKey, subThread) ?? routeThreadKey,
-  );
+  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
   const onResume = async () => {
     if (
@@ -140,7 +135,6 @@ export function useComposerResume(input: ComposerResumeInput) {
             role: "user",
             text: "",
             attachments: [],
-            ...replyContextField(subThread),
           },
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,

@@ -1,5 +1,4 @@
 import type { ThreadTitleMessage } from "@t3tools/provider-core/server/threadTitleContext";
-import { subThreadSummaryCases } from "./fork/subThreadSummaries.ts";
 
 export const threadTitleEvaluationCases = [
   {
@@ -168,7 +167,6 @@ export const threadTitleEvaluationCases = [
     rubric:
       'Use the user\'s "Owner: what it does (model effort)" shape with all three parts, even past the default 8-word, 40-character limit. A bare short title fails.',
   },
-  ...subThreadSummaryCases,
 ] satisfies ReadonlyArray<{
   id: string;
   source: string;

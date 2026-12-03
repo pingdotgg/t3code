@@ -42,8 +42,6 @@ import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import { DeviceService } from "../device/DeviceService.ts";
-import { DisplayModeWrap } from "./displayModeWrap/DisplayModeWrap.ts";
-import { UserView } from "./userView/UserView.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../environmentTheme.ts";
 import { FeedbackStore } from "../feedback/FeedbackStore.ts";
@@ -694,8 +692,6 @@ it.effect.each(
 const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
-  Layer.mock(UserView)({}),
-  Layer.mock(DisplayModeWrap)({ forgetNotesAfterCompaction: () => (ingest) => ingest }),
   Layer.mock(DocumentText)({}),
   Layer.mock(FeedbackStore)({}),
   Layer.mock(EnvironmentTheme.EnvironmentThemeService)({}),

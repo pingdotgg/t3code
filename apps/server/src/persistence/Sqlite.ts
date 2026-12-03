@@ -98,7 +98,17 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
-const layerSetup = makeLayerSetup(runMigrations());
+const dropRetiredForkTables = Effect.fn("SqlitePersistence.dropRetiredForkTables")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const legacy = yield* sql`
+    SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'fork_display_mode_told'
+  `;
+  if (legacy.length > 0) {
+    yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
+  }
+});
+
+const layerSetup = makeLayerSetup(runMigrations().pipe(Effect.andThen(dropRetiredForkTables())));
 
 const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {

@@ -49,7 +49,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import {
   makeRestoreMissingWorktree,
@@ -435,7 +434,6 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-    const displayModeWrap = yield* DisplayModeWrap.orUnchanged;
     const fyiDelivery = yield* FyiDelivery.orNone;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
@@ -1375,13 +1373,10 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const unwrappedText =
+      const userText =
         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
-      const wrapInput = { threadId: run.threadId, message: providerMessage, text: unwrappedText };
-      let wrapped = yield* displayModeWrap.wrapUserText(wrapInput);
-      let userText = wrapped.text;
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2330,16 +2325,6 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const noteContext = DisplayModeWrap.noteContextAtTurnStart({
-        sameNativeThread,
-        handoffCount: effectiveHandoffs.length,
-        nativeFork: nativeForkTransfer,
-        portableForkFallback,
-      });
-      if (noteContext !== undefined) {
-        wrapped = yield* displayModeWrap.wrapUserText({ ...wrapInput, context: noteContext });
-        userText = wrapped.text;
-      }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -2513,7 +2498,6 @@ export const layer: Layer.Layer<
           ],
         });
       });
-      const acceptingSession = DisplayModeWrap.deliveringNote(session, wrapped);
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
@@ -2552,7 +2536,7 @@ export const layer: Layer.Layer<
             nodeId: runningRootNode.id,
             providerThreadId: runningProviderThread.id,
           });
-          const start = compact ? session.compactThread! : acceptingSession.startTurn;
+          const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             sideChatHandoff === undefined || compact || slashCommand
@@ -2782,8 +2766,8 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession = carriesPendingContext
-        ? makeDeliverySession(acceptingSession, startWithHandoffs)
-        : acceptingSession;
+        ? makeDeliverySession(session, startWithHandoffs)
+        : session;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

@@ -4,7 +4,8 @@ import { THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/threadFindBlockTags";
 
 import { observeResize } from "~/lib/observeResize";
 
-import { useFindHighlightNames } from "../../fork/subThreads/useSubThreadReveal";
+const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
+const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
 
 const THREAD_FIND_TEXT_SELECTOR = "[data-thread-find-text]";
 const THREAD_FIND_IGNORE_SELECTOR = "[data-thread-find-ignore]";
@@ -117,7 +118,6 @@ export function useThreadFindHighlights(input: {
   readonly onActiveRange: (range: Range | null) => void;
 }): void {
   const { container, query, activeRowId, activeOccurrence, onActiveRange } = input;
-  const names = useFindHighlightNames();
 
   const rangesRef = useRef<readonly ThreadFindRange[]>([]);
   const paintRef = useRef<ReturnType<typeof makeThreadFindHighlightPainter> | null>(null);
@@ -131,8 +131,8 @@ export function useThreadFindHighlights(input: {
       return;
     }
     const clearHighlights = () => {
-      CSS.highlights.delete(names.all);
-      CSS.highlights.delete(names.active);
+      CSS.highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
+      CSS.highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
     };
     rangesRef.current = [];
     if (!container || query.length === 0) {
@@ -142,7 +142,7 @@ export function useThreadFindHighlights(input: {
     }
 
     const cache = new Map<Element, readonly ThreadFindRange[]>();
-    const paint = makeThreadFindHighlightPainter(container, names);
+    const paint = makeThreadFindHighlightPainter(container);
     paintRef.current = paint;
     const repaint = () => {
       const rows = new Set(container.querySelectorAll("[data-timeline-row-id]"));
@@ -221,7 +221,7 @@ export function useThreadFindHighlights(input: {
       rangesRef.current = [];
       clearHighlights();
     };
-  }, [container, query, names]);
+  }, [container, query]);
 
   // onActiveRange is read at paint time: its identity follows the caller's
   // layout inputs, and repainting the active highlight for those is wasted work.
@@ -352,18 +352,15 @@ function matchesInZone(
   }
 }
 
-function makeThreadFindHighlightPainter(
-  container: HTMLElement,
-  names: ReturnType<typeof useFindHighlightNames>,
-) {
+function makeThreadFindHighlightPainter(container: HTMLElement) {
   const inactive = new Highlight();
   const active = new Highlight();
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
   const rangesByRow = new Map<string, Range[]>();
   let selected: Range | null = null;
-  CSS.highlights.set(names.all, inactive);
-  CSS.highlights.set(names.active, active);
+  CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
+  CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
   const show = (range: Range) => {
     zoned.add(range);
     if (range !== selected && foldsHiding(range, container).length === 0) inactive.add(range);

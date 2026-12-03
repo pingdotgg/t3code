@@ -35,7 +35,6 @@ import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
-import { userViewCommand } from "../fork/userView/userViewCommand.ts";
 import { idleWakeCommand } from "../fork/idleWake/idleWakeCommand.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -1195,7 +1194,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
-    userViewCommand({ decodeThreadId, reportThreadErrors, threadArgument, withThreadTools }),
     idleWakeCommand({ decodeThreadId, reportThreadErrors, threadArgument, withThreadTools }),
   ]),
 );

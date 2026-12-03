@@ -1,15 +1,9 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { ListTodo, MessageSquareReply, Presentation } from "lucide-react";
+import { ListTodo, Presentation } from "lucide-react";
 import { createElement } from "react";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
-import {
-  type ModeSurfaceKind,
-  modeSurfaces,
-  readThreadDisplayMode,
-  useThreadDisplayMode,
-} from "../displayMode/useThreadDisplayMode";
 import {
   boardOfferedFor,
   isBoardHost,
@@ -20,10 +14,9 @@ import {
 
 /** The fork's right-panel tabs. `shortcut` is the built-in menu letter; "" is none. */
 export const FORK_SURFACES = {
-  replies: { label: "Replies", icon: MessageSquareReply, shortcut: "" },
   taskboard: { label: "Taskboard", icon: ListTodo, shortcut: "A" },
   whiteboard: { label: "Whiteboard", icon: Presentation, shortcut: "W" },
-} as const satisfies Record<ModeSurfaceKind | "taskboard" | "whiteboard", unknown>;
+} as const satisfies Record<"taskboard" | "whiteboard", unknown>;
 
 type ForkSurfaceKind = keyof typeof FORK_SURFACES;
 
@@ -48,23 +41,19 @@ export const ModeSurfaceIcon = (props: { readonly kind: ForkSurfaceKind }) =>
 /** Whether the thread offers the tab `kind`, read outside React. Upstream tabs always pass. */
 export function threadHasModeSurface(threadRef: ScopedThreadRef, kind: string): boolean {
   if (kind === "whiteboard") return boardOfferedFor(threadRef);
-  if (kind === "taskboard") return true;
-  if (!(kind in FORK_SURFACES)) return true;
-  return modeSurfaces(readThreadDisplayMode(threadRef)).some((surface) => surface === kind);
+  return true;
 }
 
-/** The fork's "+" items: the mode's Replies, Taskboard, then Whiteboard on a board host. */
+/** The fork's "+" items: Taskboard, then Whiteboard on a board host. */
 export function useModeSurfaceActions(
   threadRef: ScopedThreadRef | null,
 ): ReadonlyArray<ModeSurfaceAction> {
-  const mode = useThreadDisplayMode(threadRef);
   const boardPanel = isBoardHost(useBoardHostRole()) && isTopWindow();
   const boardOffered = useBoardOfferedFor(threadRef);
   const open = useStableCallback((kind: ForkSurfaceKind) => {
     if (threadRef !== null) useRightPanelStore.getState().open(threadRef, kind);
   });
   return [
-    ...modeSurfaces(mode).map((kind) => forkSurfaceAction(kind, true, () => open(kind))),
     forkSurfaceAction("taskboard", threadRef !== null, () => open("taskboard")),
     ...(boardPanel
       ? [forkSurfaceAction("whiteboard", boardOffered, () => open("whiteboard"))]

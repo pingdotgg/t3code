@@ -21,14 +21,18 @@ describe("retired Dashboard persistence cleanup", () => {
             activeSurfaceId: "dashboard",
             surfaces: [
               { id: "dashboard", kind: "dashboard" },
+              { id: "replies", kind: "replies" },
               { id: "files", kind: "files" },
             ],
             split: { leftActiveId: "dashboard", rightActiveId: "files", focused: "left" },
           },
           "env-1::thread-2": {
             isOpen: true,
-            activeSurfaceId: "dashboard",
-            surfaces: [{ id: "dashboard", kind: "dashboard" }],
+            activeSurfaceId: "replies",
+            surfaces: [
+              { id: "dashboard", kind: "dashboard" },
+              { id: "replies", kind: "replies" },
+            ],
           },
         },
         threadPanelVisibilityByThreadKey: {},

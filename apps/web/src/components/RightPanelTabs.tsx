@@ -190,7 +190,7 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
-  /** Items that open the tabs of the thread's display mode, such as Replies. */
+  /** Items that open the fork's right-panel tabs. */
   modeSurfaceActions?: ReadonlyArray<ModeSurfaceAction> | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
@@ -674,7 +674,6 @@ function surfaceTitle(
       return surface.title;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
-    case "replies":
     case "taskboard":
     case "whiteboard":
       return modeSurfaceLabel(surface.kind);
@@ -774,7 +773,6 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
-    case "replies":
     case "taskboard":
     case "whiteboard":
       return <ModeSurfaceIcon kind={surface.kind} />;

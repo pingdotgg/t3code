@@ -7,7 +7,6 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { displayModeShowsText, foldSentTexts } from "@t3tools/shared/displayModes";
 import { searchableMessageSegments, searchablePlanSegments } from "@t3tools/shared/threadFindText";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
@@ -19,7 +18,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
-import { readSentItemIds } from "../fork/displayModeWrap/readSentItemIds.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import {
   ProjectionStoreReadError,
@@ -83,7 +81,6 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
-  sentTexts: ReadonlyMap<string, string>,
 ) {
   return new TextKey({
     text:
@@ -91,7 +88,7 @@ function textKey(
         ? item.markdown
         : item.type === "user_message" || item.type === "assistant_message"
           ? item.text
-          : (sentTexts.get(item.id) ?? ""),
+          : "",
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -214,7 +211,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId: ThreadId,
         cwd: Schema.optional(Schema.String),
         query: Schema.optional(Schema.String),
-        displayMode: Schema.optional(Schema.String),
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
       }),
@@ -331,7 +327,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         threadId,
         cwd,
         query: input.query,
-        displayMode: input.displayMode,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
       });
@@ -345,7 +340,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       const documentKey = yield* encodeCacheKey({
         threadId,
         cwd,
-        displayMode: input.displayMode,
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
       });
@@ -366,15 +360,12 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       const index = yield* readIndex(threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       const sequence = yield* readRevision(sourceThreadIds);
-      const sentIds = yield* readSentItemIds(sql, input.displayMode, sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
-        .filter(
-          (row) =>
-            sentIds.has(row.sourceItemId) ||
-            ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
-              row.item.type,
-            ),
+        .filter((row) =>
+          ["user_message", "assistant_message", "proposed_plan", "user_input_request"].includes(
+            row.item.type,
+          ),
         );
       const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
         const loaded: FindPayload[] = [];
@@ -450,13 +441,6 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           )
             embeddedResultRunIds.add(item.runId);
         }
-        // A rewrite can sit in a later load chunk than its send, so the fold covers every row.
-        const sentTexts = foldSentTexts(
-          yield* Effect.forEach(
-            payloads.filter((row) => row.type === "dynamic_tool"),
-            (row) => Effect.map(decode(row), ({ item }) => item),
-          ),
-        );
         const rows =
           data.rendered ??
           payloads.filter(
@@ -473,13 +457,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme, sentTexts);
+            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
             const segments =
-              (input.displayMode !== undefined &&
-                !displayModeShowsText(input.displayMode, decoded.item)) ||
-              (decoded.item.type === "assistant_message" &&
-                row.emptyText &&
-                embeddedResultRunIds.has(decoded.item.runId))
+              decoded.item.type === "assistant_message" &&
+              row.emptyText &&
+              embeddedResultRunIds.has(decoded.item.runId)
                 ? []
                 : yield* Cache.get(
                     key.text.length <= 32_768 ? textCache.text : textCache.largeText,

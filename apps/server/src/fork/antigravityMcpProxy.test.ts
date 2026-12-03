@@ -27,8 +27,6 @@ import { DeviceService } from "../device/DeviceService.ts";
 import { ServerEnvironment } from "../environment/ServerEnvironment.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { FeedbackStore } from "../feedback/FeedbackStore.ts";
-import { DisplayModeWrap } from "./displayModeWrap/DisplayModeWrap.ts";
-import { UserView } from "./userView/UserView.ts";
 import { GitManager } from "../git/GitManager.ts";
 import { GitWorkflowService } from "../git/GitWorkflowService.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
@@ -99,7 +97,7 @@ it("unwraps tool_call proxy invocations of send_to_user into native send_to_user
       title: "Run mcp_t3-code_tool_call",
       rawInput: {
         name: "send_to_user",
-        arguments: { text: "Hello", reply_to: "6ca4b2", user_message: "hi" },
+        arguments: { message: "Hello" },
       },
     },
   };
@@ -107,12 +105,12 @@ it("unwraps tool_call proxy invocations of send_to_user into native send_to_user
   expect(extractMcpToolCallIdentity(toolCall)).toEqual({
     server: "t3-code",
     tool: "send_to_user",
-    input: { text: "Hello", reply_to: "6ca4b2", user_message: "hi" },
+    input: { message: "Hello" },
   });
 });
 
 it.effect(
-  "deferred-proxy mode exposes send_to_user and replace_send_to_user directly while proxying optional tools",
+  "deferred-proxy mode exposes direct orchestration and proxy tools while proxying optional tools",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -150,10 +148,6 @@ it.effect(
               Layer.mock(AnalyticsService)({}),
               Layer.mock(AssetSigner)({}),
               Layer.mock(DeviceService)({}),
-              Layer.mock(UserView)({}),
-              Layer.mock(DisplayModeWrap)({
-                forgetNotesAfterCompaction: () => (ingest) => ingest,
-              }),
               Layer.mock(DocumentText)({}),
               Layer.mock(EnvironmentThemeService)({}),
               Layer.mock(FeedbackStore)({}),
@@ -275,8 +269,6 @@ it.effect(
         expect(tools.map((tool) => tool.name).sort()).toEqual([
           "delegate_task",
           "orchestrator_capabilities",
-          "replace_send_to_user",
-          "send_to_user",
           "task_status",
           "tool_call",
           "tool_search",

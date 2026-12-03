@@ -5,14 +5,6 @@ export const WHILE_IDLE_COMPACTION_TITLE = "Context automatically compacted whil
 
 const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-export function forkToolSummaryLabel(
-  action: "rewrite-to-user" | "dashboard",
-  count: number,
-  done: boolean,
-): string {
-  const [did, tried, object] =
-    action === "rewrite-to-user"
-      ? ["Rewrote", "Tried to rewrite", `${counted(count, "message")} to the user`]
-      : ["Used", "Tried to use", `the Dashboard ${counted(count, "time")}`];
-  return `${done ? did : tried} ${object}`;
+export function forkToolSummaryLabel(count: number, done: boolean): string {
+  return `${done ? "Used" : "Tried to use"} the Dashboard ${counted(count, "time")}`;
 }

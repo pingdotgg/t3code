@@ -19,7 +19,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -126,7 +125,6 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
-    const displayModeWrap = yield* DisplayModeWrap.orUnchanged;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -454,17 +452,6 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          const wrapped = yield* displayModeWrap.wrapUserText({
-            threadId: input.threadId,
-            message,
-            text: withMessageSenderNote(
-              message,
-              projectComposerContextForProvider({
-                text: message.text,
-                records: message.context?.records ?? [],
-              }),
-            ),
-          });
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -477,7 +464,13 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: wrapped.text,
+                text: withMessageSenderNote(
+                  message,
+                  projectComposerContextForProvider({
+                    text: message.text,
+                    records: message.context?.records ?? [],
+                  }),
+                ),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -490,7 +483,6 @@ export const layer: Layer.Layer<
               },
             })
             .pipe(
-              Effect.tap(() => wrapped.accepted),
               Effect.catchTags({
                 ProviderAdapterSteerDeclinedError: (cause) =>
                   Effect.fail(

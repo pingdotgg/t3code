@@ -220,10 +220,6 @@ export function useQueuedRunEdit(input: {
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
   readonly threadDraftTarget: ComposerThreadTarget;
   readonly activeThreadId: ThreadId | null;
-  readonly ownsEdit?: (context: OrchestrationMessageContext | undefined) => boolean;
-  readonly recoveryTarget?: (
-    context: OrchestrationMessageContext | undefined,
-  ) => ComposerThreadTarget | undefined;
   readonly serverProjection: ThreadStructure | null;
   readonly promptRef: { current: string };
   readonly composerRef: RefObject<ChatComposerHandle | null>;
@@ -234,8 +230,6 @@ export function useQueuedRunEdit(input: {
     currentRouteThreadKeyRef,
     threadDraftTarget,
     activeThreadId,
-    ownsEdit,
-    recoveryTarget,
     serverProjection,
     promptRef,
     composerRef,
@@ -245,12 +239,8 @@ export function useQueuedRunEdit(input: {
   const cancelQueuedRun = useAtomCommand(threadEnvironment.cancelQueuedRun);
   const editKey = scopedThreadKey(routeThreadRef);
   const storedEdit = useAtomValue(queuedRunEdits.atom)[editKey] ?? null;
-  const editing =
-    activeThreadId === null || (storedEdit !== null && ownsEdit?.(storedEdit.context) === false)
-      ? null
-      : storedEdit;
-  const saveInFlight = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
-  const isSaving = editing !== null && saveInFlight;
+  const editing = activeThreadId === null ? null : storedEdit;
+  const isSaving = useAtomValue(queuedRunEdits.savingAtom)[editKey] === true;
   const draftTarget =
     editing === null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, editing.runId);
 
@@ -309,7 +299,7 @@ export function useQueuedRunEdit(input: {
   const clearEditDraft = (runId: RunId) => {
     const target = queuedRunEditDraftId(routeThreadRef, runId);
     // A save in flight still sends these uploads.
-    if (saveInFlight) {
+    if (isSaving) {
       const store = useComposerDraftStore.getState();
       store.clearComposerContent(target);
       store.clearDraftThread(target);
@@ -317,7 +307,7 @@ export function useQueuedRunEdit(input: {
   };
 
   const beginEdit = useStableCallback((request: EditQueuedRunRequest) => {
-    if (activeThreadId === null || (storedEdit !== null && editing === null)) return;
+    if (activeThreadId === null) return;
     if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
     const target = queuedRunEditDraftId(routeThreadRef, request.runId);
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
@@ -384,7 +374,7 @@ export function useQueuedRunEdit(input: {
         onRunLeftQueue: (_, edit) => {
           const recovery = recoverQueuedMessageEdit({
             editTarget: queuedRunEditDraftId(routeThreadRef, edit.runId),
-            threadTarget: recoveryTarget?.(edit.context) ?? threadDraftTarget,
+            threadTarget: threadDraftTarget,
             originalText: edit.originalText,
             ...(edit.originalModelSelection
               ? { originalModelSelection: edit.originalModelSelection }
@@ -421,7 +411,6 @@ export function useQueuedRunEdit(input: {
     );
     focusComposerSoon();
   });
-  const ownsEditNow = useStableCallback(() => editing !== null);
   const cancelEdit = useStableCallback(() => {
     if (editing === null) return;
     clearEditDraft(editing.runId);
@@ -620,7 +609,7 @@ export function useQueuedRunEdit(input: {
     if (changedAfterSave) return;
     releaseDraftAttachments(newAttachments);
     clearEditDraft(editing.runId);
-    if (currentRouteThreadKeyRef.current === editKey && ownsEditNow()) {
+    if (currentRouteThreadKeyRef.current === editKey) {
       promptRef.current = "";
       composerRef.current?.resetCursorState();
       focusComposerSoon();
@@ -635,7 +624,6 @@ export function useQueuedRunEdit(input: {
   return {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
-    isEditingElsewhere: storedEdit !== null && editing === null,
     isSaving,
     draftTarget,
     editingAttachments,

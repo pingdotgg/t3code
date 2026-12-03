@@ -10,7 +10,6 @@ export const RIGHT_PANEL_MENU_ITEM_IDS = [
   "pull-requests",
   "device",
   "side-chat",
-  "replies",
   "taskboard",
   "whiteboard",
 ] as const;

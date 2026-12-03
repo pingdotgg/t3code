@@ -483,14 +483,6 @@
       "types": "./src/orchestrationV2Timeline.ts",
       "import": "./src/orchestrationV2Timeline.ts"
     },
-    "./displayModes": {
-      "types": "./src/fork/displayModes/displayModes.ts",
-      "import": "./src/fork/displayModes/displayModes.ts"
-    },
-    "./textMatch": {
-      "types": "./src/fork/textMatch.ts",
-      "import": "./src/fork/textMatch.ts"
-    },
     "./hostFileLinks": {
       "types": "./src/fork/hostFileLinks.ts",
       "import": "./src/fork/hostFileLinks.ts"

@@ -15,7 +15,6 @@ import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import type { CiteAssistantText } from "../../fork/dashboard/dashboardCitation";
-import { SubThreadsPanel } from "../../fork/subThreads/SubThreadsPanel";
 import { TaskboardPanel } from "../../fork/taskboard/TaskboardPanel";
 import { WhiteboardPanel } from "../../fork/whiteboard/WhiteboardPanel";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
@@ -238,14 +237,6 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
-    case "replies":
-      return (
-        <SubThreadsPanel
-          threadRef={threadRef}
-          visible={visible}
-          parentPanel={props.sideChatParentPanel}
-        />
-      );
     case "taskboard":
       return (
         <TaskboardPanel
