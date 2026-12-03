@@ -13,17 +13,12 @@ Pod::Spec.new do |s|
   s.platforms = { :ios => '16.1' }
   s.source = { :path => '.' }
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
-  vt_prototype = ENV['T3_IOS_TERMINAL_VT'] == '1'
-  s.vendored_frameworks = vt_prototype ?
-    'Vendor/libghostty-vt/ghostty-vt.xcframework' : 'Vendor/libghostty/GhosttyKit.xcframework'
-  # libghostty has no x86_64 simulator slice, so a simulator build for every
-  # architecture (EAS's generic destination) fails to resolve GhosttyKit.
-  pod_config = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
-  pod_config['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) T3_TERMINAL_VT' if vt_prototype
-  s.pod_target_xcconfig = pod_config
+  s.vendored_frameworks = 'Vendor/libghostty-vt/ghostty-vt.xcframework'
+  # libghostty-vt has no x86_64 simulator slice, so a simulator build for every
+  # architecture (EAS's generic destination) fails to resolve it.
+  s.pod_target_xcconfig = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
   s.user_target_xcconfig = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'x86_64' }
-  s.frameworks = vt_prototype ? ['UIKit'] : ['IOSurface', 'Metal', 'MetalKit', 'QuartzCore', 'UIKit']
-  s.libraries = 'c++', 'z'
+  s.frameworks = 'UIKit'
   s.swift_version = '5.9'
   s.dependency 'ExpoModulesCore'
 end

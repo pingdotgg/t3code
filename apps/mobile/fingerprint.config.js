@@ -16,9 +16,6 @@ module.exports = {
   nativeModuleSourceType: "files",
   extraSources: [
     { type: "contents", id: "appMajorVersion", contents: majorVersion },
-    ...(process.env.T3_IOS_TERMINAL_VT === "1"
-      ? [{ type: "contents", id: "iosTerminalRenderer", contents: "libghostty-vt" }]
-      : []),
     // Expo skips symlinks when hashing local modules.
     {
       type: "file",

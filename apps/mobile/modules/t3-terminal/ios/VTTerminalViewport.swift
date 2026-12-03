@@ -1,4 +1,3 @@
-#if T3_TERMINAL_VT
 import GhosttyVt
 import UIKit
 
@@ -47,7 +46,7 @@ final class VTTerminalViewport: UIView {
       _ = ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLOR_PALETTE_DEFAULT, $0.baseAddress)
     }
     // libghostty-vt starts with mode 2027 off, which splits ZWJ and skin-tone emoji into separate
-    // cells. The Ghostty app and the GhosttyKit renderer this replaces default it on.
+    // cells. The Ghostty app defaults it on.
     var graphemeClusters = GhosttyTerminalModeConfig(mode: ghostty_mode_new(2027, false), value: true)
     ghostty_terminal_set(terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &graphemeClusters)
     var scrollback = 10_000_000
@@ -91,6 +90,14 @@ final class VTTerminalViewport: UIView {
     var scroll = GhosttyTerminalScrollViewport()
     scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA
     scroll.value.delta = rows
+    ghostty_terminal_scroll_viewport(terminal, scroll)
+    setNeedsDisplay()
+  }
+
+  func scrollToBottom() {
+    guard let terminal else { return }
+    var scroll = GhosttyTerminalScrollViewport()
+    scroll.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM
     ghostty_terminal_scroll_viewport(terminal, scroll)
     setNeedsDisplay()
   }
@@ -343,4 +350,3 @@ final class VTTerminalViewport: UIView {
     UIColor(red: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255, alpha: 1)
   }
 }
-#endif
