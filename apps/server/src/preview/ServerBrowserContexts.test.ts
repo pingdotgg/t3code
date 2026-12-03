@@ -120,6 +120,57 @@ describe("ServerBrowserContexts", () => {
     }
   });
 
+  it("closes a persistent profile's browser once its last page has been closed for a while", async () => {
+    vi.useFakeTimers();
+    try {
+      const contextEvents = new NodeEvents.EventEmitter();
+      const openPages = new Set<object>();
+      let closed = false;
+      const profile = {
+        on: vi.fn((event: string, listener: (...args: unknown[]) => void) =>
+          contextEvents.on(event, listener),
+        ),
+        once: vi.fn((event: string, listener: (...args: unknown[]) => void) =>
+          contextEvents.once(event, listener),
+        ),
+        off: vi.fn((event: string, listener: (...args: unknown[]) => void) =>
+          contextEvents.off(event, listener),
+        ),
+        pages: vi.fn(() => [...openPages]),
+        newPage: vi.fn(async () => {
+          const pageEvents = new NodeEvents.EventEmitter();
+          const page = {
+            on: (event: string, listener: () => void) => pageEvents.on(event, listener),
+            once: (event: string, listener: () => void) => pageEvents.once(event, listener),
+            isClosed: () => !openPages.has(page),
+            close: vi.fn(async () => {
+              if (openPages.delete(page)) pageEvents.emit("close");
+            }),
+          };
+          openPages.add(page);
+          contextEvents.emit("page", page);
+          return page;
+        }),
+        close: vi.fn(async () => {
+          if (closed) return;
+          closed = true;
+          contextEvents.emit("close");
+        }),
+      };
+      launches.persistent.mockResolvedValue(profile as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      const context = await pool.contextFor("default");
+      const page = await context.newPage();
+      await page.close();
+      // Generous: whatever grace the pool uses, ten minutes with no page is idle.
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(profile.close, "profile browser outlived its last page").toHaveBeenCalled();
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("closes a scratch context when creating its page fails", async () => {
     const browser = makeBrowser();
     launches.launch.mockResolvedValue(browser as unknown as Browser);
