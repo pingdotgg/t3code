@@ -18,7 +18,7 @@ import {
   ThreadId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -416,6 +416,7 @@ describe("side chat opening context", () => {
     options: {
       readonly generateSideChatText?: GenerateSideChatText;
       readonly failResume?: boolean;
+      readonly refuseStartOnce?: Ref.Ref<boolean>;
       readonly loseNativeSessionOnce?: Ref.Ref<boolean>;
       readonly injectHistory?: boolean;
       readonly providers?:
@@ -444,7 +445,34 @@ describe("side chat opening context", () => {
       capabilities: ClaudeProviderCapabilitiesV2,
       cwd,
     });
-    const adapters = [lesson.adapter, switched.adapter];
+    const adapters = [
+      {
+        ...lesson.adapter,
+        openSession: (input: Parameters<typeof lesson.adapter.openSession>[0]) =>
+          lesson.adapter.openSession(input).pipe(
+            Effect.map((session) => ({
+              ...session,
+              startTurn: (turn: Parameters<typeof session.startTurn>[0]) =>
+                Effect.gen(function* () {
+                  if (
+                    options.refuseStartOnce !== undefined &&
+                    (yield* Ref.getAndSet(options.refuseStartOnce, false))
+                  ) {
+                    return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: turn.threadId,
+                      providerThreadId: turn.providerThread.id,
+                      runId: turn.runId,
+                      refusedBeforePrompt: true,
+                    });
+                  }
+                  yield* session.startTurn(turn);
+                }),
+            })),
+          ),
+      },
+      switched.adapter,
+    ];
     const registry = Layer.succeed(
       ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
@@ -1180,71 +1208,120 @@ describe("side chat opening context", () => {
       }).pipe(Effect.provide(harness.layer));
     }).pipe(Effect.scoped),
   );
-  it.effect("gives a fresh native thread a late summary only through its opening context", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const entered = yield* Deferred.make<void>();
-        const gate = yield* Deferred.make<void>();
-        const { cwd, layer, prompts } = yield* deliveryHarness("side-chat-opening-late-replaced", {
-          failResume: true,
-          generateSideChatText: () =>
-            Deferred.succeed(entered, undefined).pipe(
-              Effect.andThen(Deferred.await(gate)),
-              Effect.as({ text: LESSON_SUMMARY }),
-            ),
-        });
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          yield* createLesson({ worktreePath: cwd });
-          yield* openOnObservation;
-          // The turn start becomes claimable after the opening, so the first claim takes the opening.
-          yield* TestClock.adjust("1 millis");
-          yield* orchestrator.dispatch(
-            sideChatMessageCommand({
-              commandId: "command:side-chat:ask",
-              threadId: SIDE_CHAT_THREAD_ID,
-              text: "What is an observation space?",
-            }),
+  it.effect.each(["resume", "start", "refused start"] as const)(
+    "gives a fresh native thread a late summary only through its opening context at %s",
+    (replacedAt) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const entered = yield* Deferred.make<void>();
+          const gate = yield* Deferred.make<void>();
+          const loseNativeSessionOnce = yield* Ref.make(false);
+          const refuseStartOnce = yield* Ref.make(false);
+          const { cwd, layer, prompts } = yield* deliveryHarness(
+            `side-chat-opening-late-replaced-${replacedAt}`,
+            {
+              failResume: replacedAt !== "start",
+              refuseStartOnce,
+              loseNativeSessionOnce,
+              generateSideChatText: () =>
+                Deferred.succeed(entered, undefined).pipe(
+                  Effect.andThen(Deferred.await(gate)),
+                  Effect.as({ text: LESSON_SUMMARY }),
+                ),
+            },
           );
-          const opening = yield* worker.runOnce().pipe(Effect.forkChild);
-          yield* Deferred.await(entered);
-          const turnStart = yield* worker
-            .runOnce()
-            .pipe(Effect.forkChild({ startImmediately: true }));
-          yield* TestClock.adjust(Duration.millis(SIDE_CHAT_OPENING_WAIT_CAP_MS));
-          assert.isTrue(yield* Fiber.join(turnStart));
-          yield* Deferred.succeed(gate, undefined);
-          yield* Fiber.join(opening);
-          yield* worker.drain();
-          yield* completeLatestRun(SIDE_CHAT_THREAD_ID);
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            yield* createLesson({ worktreePath: cwd });
+            yield* openOnObservation;
+            // The turn start becomes claimable after the opening, so the first claim takes the opening.
+            yield* TestClock.adjust("1 millis");
+            yield* orchestrator.dispatch(
+              sideChatMessageCommand({
+                commandId: "command:side-chat:ask",
+                threadId: SIDE_CHAT_THREAD_ID,
+                text: "What is an observation space?",
+              }),
+            );
+            const opening = yield* worker.runOnce().pipe(Effect.forkChild);
+            yield* Deferred.await(entered);
+            const turnStart = yield* worker
+              .runOnce()
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* TestClock.adjust(Duration.millis(SIDE_CHAT_OPENING_WAIT_CAP_MS));
+            assert.isTrue(yield* Fiber.join(turnStart));
+            yield* Deferred.succeed(gate, undefined);
+            yield* Fiber.join(opening);
+            yield* worker.drain();
+            yield* completeLatestRun(SIDE_CHAT_THREAD_ID);
 
-          // The turn that takes the late summary is interrupted, so later turns carry its handoffs.
-          yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-box", "Is it always a Box?");
-          yield* completeLatestRun(SIDE_CHAT_THREAD_ID, "interrupted");
-          // A live session answers resume itself; detaching it makes the next turn really try.
-          const { providerSessions } = yield* orchestrator.getThreadProjection(SIDE_CHAT_THREAD_ID);
-          assert.lengthOf(providerSessions, 1);
-          yield* orchestrator.dispatch({
-            type: "provider-session.detach",
-            commandId: CommandId.make("command:side-chat:detach"),
-            threadId: SIDE_CHAT_THREAD_ID,
-            providerSessionId: providerSessions[0]!.id,
-          });
-          yield* worker.drain();
-          yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-discrete", "And Discrete?");
-          yield* completeLatestRun(SIDE_CHAT_THREAD_ID);
-          yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-binary", "And MultiBinary?");
-        }).pipe(Effect.provide(layer));
+            if (replacedAt === "start") yield* Ref.set(loseNativeSessionOnce, true);
+            if (replacedAt === "refused start") yield* Ref.set(refuseStartOnce, true);
+            yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-box", "Is it always a Box?");
+            const { turnItems, contextHandoffs } =
+              yield* orchestrator.getThreadProjection(SIDE_CHAT_THREAD_ID);
+            const lateSummaryItem = turnItems.find(
+              (item) => item.type === "handoff" && item.title === SIDE_CHAT_SUMMARY_HANDOFF_TITLE,
+            );
+            assert(lateSummaryItem?.type === "handoff");
+            assert.equal(
+              lateSummaryItem.status,
+              replacedAt === "start" ? "cancelled" : "completed",
+            );
+            assert.equal(
+              contextHandoffs.find((handoff) => handoff.id === lateSummaryItem.contextHandoffId)
+                ?.status,
+              "ready",
+            );
+            if (replacedAt === "start") {
+              yield* completeLatestRun(SIDE_CHAT_THREAD_ID, "interrupted");
+              yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-discrete", "And Discrete?");
+              return;
+            }
+            if (replacedAt === "refused start") {
+              assert.equal(promptsFor(prompts, SIDE_CHAT_THREAD_ID).length, 1);
+              const failedRun = (yield* orchestrator.getThreadProjection(
+                SIDE_CHAT_THREAD_ID,
+              )).runs.at(-1);
+              assert.equal(failedRun?.status, "failed");
+              assert.isUndefined(
+                contextHandoffs.find((handoff) => handoff.id === lateSummaryItem.contextHandoffId)
+                  ?.delivery,
+              );
+            } else {
+              yield* completeLatestRun(SIDE_CHAT_THREAD_ID, "interrupted");
+            }
+            // A live session answers resume itself; detaching it makes the next turn really try.
+            const { providerSessions } =
+              yield* orchestrator.getThreadProjection(SIDE_CHAT_THREAD_ID);
+            assert.lengthOf(providerSessions, 1);
+            yield* orchestrator.dispatch({
+              type: "provider-session.detach",
+              commandId: CommandId.make("command:side-chat:detach"),
+              threadId: SIDE_CHAT_THREAD_ID,
+              providerSessionId: providerSessions[0]!.id,
+            });
+            yield* worker.drain();
+            yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-discrete", "And Discrete?");
+            const afterRecovery = yield* orchestrator.getThreadProjection(SIDE_CHAT_THREAD_ID);
+            assert.equal(
+              afterRecovery.turnItems.find((item) => item.id === lateSummaryItem.id)?.status,
+              replacedAt === "refused start" ? "cancelled" : "completed",
+            );
+            yield* completeLatestRun(SIDE_CHAT_THREAD_ID);
+            yield* ask(SIDE_CHAT_THREAD_ID, "command:side-chat:ask-binary", "And MultiBinary?");
+          }).pipe(Effect.provide(layer));
 
-        const sideChatPrompts = promptsFor(prompts, SIDE_CHAT_THREAD_ID);
-        assert.lengthOf(sideChatPrompts, 4);
-        assert.notInclude(sideChatPrompts[0], LESSON_SUMMARY);
-        assert.include(sideChatPrompts[1], LESSON_SUMMARY);
-        assert.lengthOf(sideChatPrompts[2]!.split(LESSON_SUMMARY), 2);
-        assert.notInclude(sideChatPrompts[3], LESSON_SUMMARY);
-      }),
-    ),
+          const sideChatPrompts = promptsFor(prompts, SIDE_CHAT_THREAD_ID);
+          assert.lengthOf(sideChatPrompts, replacedAt === "resume" ? 4 : 3);
+          assert.notInclude(sideChatPrompts[0], LESSON_SUMMARY);
+          assert.lengthOf(sideChatPrompts[1]!.split(LESSON_SUMMARY), 2);
+          if (replacedAt === "resume")
+            assert.lengthOf(sideChatPrompts[2]!.split(LESSON_SUMMARY), 2);
+          assert.notInclude(sideChatPrompts.at(-1), LESSON_SUMMARY);
+        }),
+      ),
   );
 });
 
