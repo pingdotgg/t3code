@@ -60,16 +60,20 @@ export function OfficePages(props: {
     const timer = setTimeout(() => setMounted((n) => Math.min(props.pages.length, n + 50)), 0);
     return () => clearTimeout(timer);
   }, [mounted, props.pages.length]);
+  // A page laid out or mounted after the request takes the scroll when its row mounts.
+  const pendingScroll = useRef<{ index: number; y: number }>(undefined);
+  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) =>
+    scroller.current?.scrollTo({
+      top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
+    });
   useImperativeHandle(
     props.scrollRef,
     () =>
       (index: number, y = 0) => {
         const row = rows.current.get(index);
         const page = props.pages[index];
-        if (row && page)
-          scroller.current?.scrollTo({
-            top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
-          });
+        pendingScroll.current = row && page ? undefined : { index, y };
+        if (row && page) scrollToRow(row, page, y);
       },
     [props.pages, width],
   );
@@ -104,8 +108,14 @@ export function OfficePages(props: {
             index={index}
             root={scroller}
             register={(el) => {
-              if (el) rows.current.set(index, el);
-              else rows.current.delete(index);
+              if (!el) {
+                rows.current.delete(index);
+                return;
+              }
+              rows.current.set(index, el);
+              if (pendingScroll.current?.index !== index) return;
+              scrollToRow(el, page, pendingScroll.current.y);
+              pendingScroll.current = undefined;
             }}
             scale={Math.min(1, Math.max(0, width - 48) / page.width)}
             rasterScale={Math.min(1, Math.max(0, (settledWidth || width) - 48) / page.width)}

@@ -21,6 +21,7 @@ type Opened = {
   pages: readonly WordPageSize[];
   paint: PaintPage;
   engine: ReturnType<typeof createWorkerClient<WordMethods>>;
+  loading: boolean;
 };
 
 export default function WordDocument(props: {
@@ -31,9 +32,12 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
+  // A bookmark followed before layout reaches its page, retried once layout finishes.
+  const pendingBookmark = useRef<string>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
+    pendingBookmark.current = undefined;
     const worker = new Worker(new URL("./document.worker.ts", import.meta.url), { type: "module" });
     const engine = createWorkerClient<WordMethods>(worker);
     const fail = (error: unknown) => {
@@ -82,7 +86,7 @@ export default function WordDocument(props: {
       .call("open", { bytes: buffer }, { transfer: [buffer], signal: controller.signal })
       .then(async (first) => {
         if (controller.signal.aborted) return;
-        setOpened({ pages: first.pages, paint, engine });
+        setOpened({ pages: first.pages, paint, engine, loading: first.loading });
         onDetails(
           first.loading
             ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
@@ -102,7 +106,7 @@ export default function WordDocument(props: {
           const step = await engine.call("layout", undefined, { signal: controller.signal });
           if (!step.done) continue;
           if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
-          setOpened({ pages: step.pages, paint, engine });
+          setOpened({ pages: step.pages, paint, engine, loading: false });
           onDetails(
             m(
               msg`${plural(
@@ -114,6 +118,11 @@ export default function WordDocument(props: {
               )}`,
             ),
           );
+          const bookmark = pendingBookmark.current;
+          pendingBookmark.current = undefined;
+          if (bookmark === undefined) break;
+          const target = await engine.call("bookmark", { name: bookmark });
+          if (target && !controller.signal.aborted) scroll.current?.(target.index, target.y);
           break;
         }
       })
@@ -129,10 +138,12 @@ export default function WordDocument(props: {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
+    pendingBookmark.current = undefined;
     void opened.engine
       .call("bookmark", { name: link.bookmark })
       .then((target) => {
         if (target) scroll.current?.(target.index, target.y);
+        else if (opened.loading) pendingBookmark.current = link.bookmark;
       })
       .catch(onError);
   };
