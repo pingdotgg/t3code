@@ -22400,5 +22400,22 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "06a8cac168bb5f7d": [
+    "Inga aktiva trådar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
+  "250b26e22ab65d29": [
+    "Inga matchande aktiva trådar på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Trådar i andra miljöer kan inte länkas här."
+  ],
+  "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen."
 }

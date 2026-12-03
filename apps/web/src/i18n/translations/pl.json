@@ -24148,5 +24148,22 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "06a8cac168bb5f7d": [
+    "Brak aktywnych wątków na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wątków z innych środowisk nie można tu powiązać."
+  ],
+  "250b26e22ab65d29": [
+    "Brak pasujących aktywnych wątków na ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Wątków z innych środowisk nie można tu powiązać."
+  ],
+  "a50be788ea7f39dd": "Ten arkusz ma wartości poza kolumnami pokazanymi w podglądzie."
 }
