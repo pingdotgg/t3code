@@ -243,11 +243,24 @@ describe("buildPendingUserInputAnswers", () => {
     expect(answers(["Web", "Desktop", "Mobile"])).toEqual({
       targets: ["Web", "Desktop", "Mobile"],
     });
+    expect(buildPendingUserInputAnswers([targets], { targets: { customAnswer: "CI" } })).toEqual({
+      targets: "CI",
+    });
+
+    const required = { ...targets, required: true };
+    for (const draft of [
+      { selectedOptionValues: [] },
+      { customAnswer: "CI" },
+      { attachmentCount: 1 },
+      { selectedOptionValues: ["Web"], attachmentCount: 1 },
+    ]) {
+      expect(buildPendingUserInputAnswers([required], { targets: draft })).toBeNull();
+    }
     expect(
-      buildPendingUserInputAnswers([{ ...targets, required: true }], {
-        targets: { selectedOptionValues: [] },
+      buildPendingUserInputAnswers([required], {
+        targets: { selectedOptionValues: ["Web", "Desktop"], attachmentCount: 1 },
       }),
-    ).toBeNull();
+    ).toEqual({ targets: ["Web", "Desktop"] });
   });
 
   it("omits an unselected optional single choice and keeps explicit false and empty choices", () => {
