@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -26,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -140,18 +142,30 @@ const makeAdapter = (
 const makeLayer = (
   adapter: ProviderAdapter.ProviderAdapterV2["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
+  options?: { readonly continueThreadsAfterServerUpdate?: boolean },
 ) => {
   const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
-    { runEffectWorker: false },
+    {
+      runEffectWorker: false,
+      ...(options?.continueThreadsAfterServerUpdate === undefined
+        ? {}
+        : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+    },
   );
   const layerOrchestration = Layer.merge(
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
       Layer.provide(layerOrchestrator),
-      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(
+        ServerSettings.layerTest(
+          options?.continueThreadsAfterServerUpdate === undefined
+            ? {}
+            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate },
+        ),
+      ),
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     ),
   );
@@ -185,7 +199,11 @@ const makeLayer = (
         Layer.mock(ProjectService.ProjectService)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        ServerSettings.layerTest(),
+        ServerSettings.layerTest(
+          options?.continueThreadsAfterServerUpdate === undefined
+            ? {}
+            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate },
+        ),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         NodeServices.layer,
         NodeCrypto.layer,
@@ -703,4 +721,183 @@ it.effect("task_status from another thread names the thread that owns the task",
       assert.include(failure.message, parentThreadId);
     }),
   ),
+);
+
+it.effect.each([
+  {
+    name: "cut mid-turn by restart",
+    cutStatus: "cancelled" as const,
+    turnStatus: "cancelled" as const,
+    settledStatus: "cancelled" as const,
+  },
+  {
+    name: "awaiting a restart background-work note after completing its turn",
+    cutStatus: "completed" as const,
+    turnStatus: "completed" as const,
+    settledStatus: "interrupted" as const,
+  },
+] as const)(
+  "task_cancel stops a delegated child $name before its restart continuation runs",
+  ({ cutStatus, turnStatus, settledStatus }) =>
+    Effect.gen(function* () {
+      const cwd = yield* checkpointWorkspace("task-cancel-restart-continuation");
+      const turns: Array<StartedTurn> = [];
+      const layerTest = makeLayer(
+        makeAdapter(cwd, turns, () => Effect.void),
+        new Map(),
+        { continueThreadsAfterServerUpdate: true },
+      );
+
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const parentThreadId = ThreadId.make(`thread:task-cancel-restart-parent:${cutStatus}`);
+        const turnRunning = () =>
+          orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create-parent:${cutStatus}`),
+          threadId: parentThreadId,
+          projectId: ProjectId.make("project:task-cancel-restart"),
+          title: "Parent",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const parentRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start-parent:${cutStatus}`),
+          threadId: parentThreadId,
+          messageId: MessageId.make(`message:start-parent:${cutStatus}`),
+          text: "Delegate a task",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(parentRunning);
+
+        const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+        const childRunning = yield* turnRunning();
+        yield* orchestrator.dispatch({
+          type: "delegated_task.request",
+          commandId: CommandId.make(`delegate:${cutStatus}`),
+          parentThreadId,
+          parentRunId: parentRun.id,
+          parentNodeId: parentRun.rootNodeId!,
+          task: "Run the long check",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          completionWake: "always",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        yield* Fiber.join(childRunning);
+
+        const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
+        const childThreadId = task.childThreadId!;
+        const childBefore = yield* orchestrator.getThreadProjection(childThreadId);
+        const childRun = childBefore.runs[0]!;
+        const childTurn = childBefore.providerTurns[0]!;
+        const now = yield* DateTime.now;
+        const restartCommandId = CommandId.make(`command:restart-cut:${cutStatus}`);
+        yield* eventSink.writeWithEffects({
+          commandId: restartCommandId,
+          events: [
+            {
+              id: EventId.make(`event:restart-cut:turn:${cutStatus}`),
+              type: "provider-turn.updated",
+              threadId: childThreadId,
+              runId: childRun.id,
+              occurredAt: now,
+              payload: { ...childTurn, status: turnStatus, completedAt: now },
+            },
+            {
+              id: EventId.make(`event:restart-cut:run:${cutStatus}`),
+              type: "run.updated",
+              threadId: childThreadId,
+              runId: childRun.id,
+              occurredAt: now,
+              payload: {
+                ...childRun,
+                status: cutStatus,
+                startedAt: childRun.startedAt ?? now,
+                completedAt: now,
+                ...(cutStatus === "completed"
+                  ? {
+                      restartCancelledBackgroundWork: [
+                        { kind: "subagent" as const, label: "Background worker" },
+                      ],
+                    }
+                  : {}),
+              },
+            },
+          ],
+          effects: [
+            {
+              id: `effect:restart-continuation:${childRun.id}`,
+              commandId: restartCommandId,
+              threadId: childThreadId,
+              request: { type: "provider-runtime.continue", sourceRunId: childRun.id },
+            },
+          ],
+        });
+
+        const scope: McpInvocationScope = {
+          environmentId: EnvironmentId.make("environment:task-cancel-restart"),
+          requestNamespace: "provider-session:task-cancel-restart",
+          thread: {
+            threadId: parentThreadId,
+            providerSessionId: "provider-session:task-cancel-restart",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 1,
+        };
+        const statusBefore = yield* service.taskStatus(scope, task.id);
+        assert.equal(statusBefore.status, "running");
+        assert.equal(statusBefore.workState, "working");
+
+        const cancelled = yield* service.cancelTask(scope, {
+          taskId: task.id,
+          clientRequestId: `cancel-restart:${cutStatus}`,
+        });
+        assert.equal(cancelled.status, "cancel_requested");
+
+        // Draining runs the queued restart continuation, which must decline and settle the task.
+        yield* worker.drain();
+
+        const childAfter = yield* orchestrator.getThreadProjection(childThreadId);
+        assert.equal(childAfter.runs.length, 1);
+        assert.deepEqual(
+          childAfter.messages.flatMap((message) => (message.role === "user" ? [message.text] : [])),
+          ["Run the long check"],
+        );
+        const parentAfter = yield* orchestrator.getThreadProjection(parentThreadId);
+        const settledTask = parentAfter.subagents.find((row) => row.id === task.id);
+        assert.equal(settledTask?.status, settledStatus);
+        assert.equal(settledTask?.cancelledRunId, childRun.id);
+        assert.equal(settledTask?.completionDelivery?.state, "disposed");
+        assert.equal(parentAfter.runs.length, 1);
+      }).pipe(Effect.provide(layerTest));
+    }),
 );
