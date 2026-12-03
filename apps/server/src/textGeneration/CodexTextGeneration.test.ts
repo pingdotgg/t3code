@@ -61,6 +61,7 @@ interface FakeCodexInput {
   requireInstructions?: string;
   requireMcpServersOff?: ReadonlyArray<string>;
   requireOriginator?: string;
+  requireCanonicalOutputPath?: boolean;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -78,6 +79,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireInstructions: input.requireInstructions ?? null,
     requireMcpServersOff: input.requireMcpServersOff ?? [],
     requireOriginator: input.requireOriginator ?? null,
+    requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     stderr: input.stderr ?? null,
     output: input.output,
     exitCode: input.exitCode ?? 0,
@@ -193,6 +195,10 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "}",
         "if (check.stdinMustNotContain !== null && stdinContent.includes(check.stdinMustNotContain)) {",
         '  fail("stdin contained forbidden content", 4);',
+        "}",
+        "// Codex rejects an --output-last-message path that goes through a symlink with ENOTDIR.",
+        "if (check.requireCanonicalOutputPath && outputPath !== null && NodeFS.realpathSync(outputPath) !== outputPath) {",
+        '  fail(`Error: Failed to open last message file "${outputPath}": Not a directory (os error 20)`, 1);',
         "}",
         'if (check.stderr !== null) process.stderr.write(check.stderr + "\\n");',
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
@@ -587,6 +593,39 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           expect(result.title).toBe("Live title");
         }),
     ),
+  );
+
+  it.effect("generates a title when the temp directory is reached through a symlink", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-real-tmp-" });
+      const linkedTemp = path.join(yield* fs.makeTempDirectoryScoped(), "tmp");
+      yield* fs.symlink(realTemp, linkedTemp);
+      const previousTmpdir = process.env.TMPDIR;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          process.env.TMPDIR = linkedTemp;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (previousTmpdir === undefined) delete process.env.TMPDIR;
+            else process.env.TMPDIR = previousTmpdir;
+          }),
+      );
+      yield* withFakeCodexEnv(
+        { output: JSON.stringify({ title: "Live title" }), requireCanonicalOutputPath: true },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration.generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Name this thread",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            });
+            expect(result.title).toBe("Live title");
+          }),
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("passes exec-safe launch args into codex exec", () =>
