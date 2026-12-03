@@ -2,6 +2,7 @@ import {
   EnvironmentAuthorizationError,
   KinChatError,
   type EnvironmentId,
+  type KinOrgsListInput,
   type KinOrgsListResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -312,13 +313,22 @@ export function kinStandInLine(
 export const KIN_USE_THIS_HOST = "Use this one";
 
 /**
- * The app's Kin host and a route's host, one wiring for web and phone. Each app passes its own
- * candidates, probe, offline directory and saved id; `savedHostId` is `undefined` while it loads.
+ * The app's Kin host and a route's host, one wiring for web and phone. Each app keeps its own
+ * offline directory and saved id; `savedHostId` is `undefined` while it loads.
  */
 export function makeKinHostAtoms(source: {
-  readonly ready: (get: Atom.AtomContext) => boolean;
-  readonly candidates: (get: Atom.AtomContext) => ReadonlyArray<KinHostCandidate>;
-  readonly probe: (get: Atom.AtomContext) => (environmentId: EnvironmentId) => KinProbe;
+  readonly catalogValueAtom: Atom.Atom<{ readonly isReady: boolean }>;
+  readonly presentationsAtom: Atom.Atom<
+    ReadonlyMap<
+      EnvironmentId,
+      { readonly connection: Pick<EnvironmentConnectionPresentation, "phase" | "error"> }
+    >
+  >;
+  readonly orgs: (request: {
+    readonly environmentId: EnvironmentId;
+    readonly input: KinOrgsListInput;
+  }) => Atom.Atom<AsyncResult.AsyncResult<KinOrgsListResult, unknown>>;
+  readonly rememberOrgs?: (environmentId: EnvironmentId, orgs: KinOrgsListResult) => void;
   readonly cachedOrgs: (
     get: Atom.AtomContext,
   ) => (environmentId: EnvironmentId) => KinOrgsListResult | null;
@@ -326,14 +336,23 @@ export function makeKinHostAtoms(source: {
   /** Called before the saved host's first probe, so an outage there keeps it, not hides Kin. */
   readonly markKnown: (environmentId: EnvironmentId) => void;
 }) {
+  const candidates = (get: Atom.AtomContext) =>
+    [...get(source.presentationsAtom)].map(([environmentId, presentation]) =>
+      kinHostCandidate(environmentId, presentation.connection),
+    );
+  const probe = (get: Atom.AtomContext) => (environmentId: EnvironmentId) => {
+    const result = get(source.orgs({ environmentId, input: {} }));
+    if (result._tag === "Success") source.rememberOrgs?.(environmentId, result.value);
+    return classifyKinProbe(result);
+  };
   const hostAtom: Atom.Atom<KinHost> = Atom.make((get): KinHost => {
-    if (!source.ready(get)) return { _tag: "searching" };
+    if (!get(source.catalogValueAtom).isReady) return { _tag: "searching" };
     const savedHostId = source.savedHostId(get);
     if (savedHostId) source.markKnown(savedHostId);
     return resolveKinHost({
-      candidates: source.candidates(get),
+      candidates: candidates(get),
       savedHostId,
-      probe: source.probe(get),
+      probe: probe(get),
       cachedOrgs: source.cachedOrgs(get),
       ...Option.match(get.self<KinHost>(), {
         onNone: () => ({}),
@@ -344,11 +363,11 @@ export function makeKinHostAtoms(source: {
 
   const hostAtAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get): KinRouteHost => {
-      if (!source.ready(get)) return { _tag: "searching" };
+      if (!get(source.catalogValueAtom).isReady) return { _tag: "searching" };
       return resolveKinHostAt({
-        candidates: source.candidates(get),
+        candidates: candidates(get),
         environmentId,
-        probe: source.probe(get),
+        probe: probe(get),
         cachedOrgs: source.cachedOrgs(get),
       });
     }).pipe(Atom.withLabel(`kin:host:${environmentId}`)),

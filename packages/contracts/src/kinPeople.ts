@@ -15,6 +15,7 @@ import {
   PositiveInt,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { kinEntityId } from "./kinSchemas.ts";
 import {
   KinAgentId,
   KinAttachment,
@@ -31,7 +32,7 @@ import { KinCurrency, KinDay } from "./kinMoney.ts";
 import { TimeOfDay, TimeZone } from "./kinTime.ts";
 import { KinRecordRef } from "./kinWork.ts";
 
-export const KinInviteId = TrimmedNonEmptyString.pipe(Schema.brand("KinInviteId"));
+export const KinInviteId = kinEntityId("KinInviteId");
 export type KinInviteId = typeof KinInviteId.Type;
 
 /** Default invite lifetime; the owner can ask for between an hour and thirty days. */

@@ -12,14 +12,11 @@ import { appAtomRegistry } from "../../../state/atom-registry";
 import { environmentPresentations } from "../../../state/presentation";
 import { kinCachedOrgsAtom, kinClient, markKinHostKnown } from "./kinClient";
 import {
-  classifyKinProbe,
-  kinHostCandidate,
   kinHostLink,
   kinHostIdToSave,
   makeKinHostAtoms,
   type KinHost,
   type KinRouteHost,
-  type KinHostCandidate,
 } from "@t3tools/client-runtime/kin/kinHost";
 
 const KIN_HOST_STORAGE_KEY = "kin.hostEnvironmentId";
@@ -41,21 +38,13 @@ const saveKinHostAtom = connectionAtomRuntime.fn((environmentId: EnvironmentId, 
   ),
 );
 
-const kinHostCandidates = (get: Atom.AtomContext): ReadonlyArray<KinHostCandidate> =>
-  [...get(environmentPresentations.presentationsAtom)].map(([environmentId, presentation]) =>
-    kinHostCandidate(environmentId, presentation.connection),
-  );
-
-const kinProbe = (get: Atom.AtomContext) => (environmentId: EnvironmentId) =>
-  classifyKinProbe(get(kinClient.orgs({ environmentId, input: {} })));
-
 const kinCachedOrgs = (get: Atom.AtomContext) => (environmentId: EnvironmentId) =>
   AsyncResult.getOrElse(get(kinCachedOrgsAtom(environmentId)), () => null);
 
 const kinHostAtoms = makeKinHostAtoms({
-  ready: (get) => get(environmentCatalog.catalogValueAtom).isReady,
-  candidates: kinHostCandidates,
-  probe: kinProbe,
+  catalogValueAtom: environmentCatalog.catalogValueAtom,
+  presentationsAtom: environmentPresentations.presentationsAtom,
+  orgs: kinClient.orgs,
   cachedOrgs: kinCachedOrgs,
   savedHostId: (get) => {
     const saved = get(savedKinHostAtom);

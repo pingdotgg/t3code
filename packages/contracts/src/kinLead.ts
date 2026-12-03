@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
+import { kinEntityId } from "./kinSchemas.ts";
 import { KIN_BILLS_PER_TURN, KinBillBox } from "./kinBills.ts";
 import {
   KinAgentId,
@@ -36,11 +37,11 @@ import { KinRecordId, KinRecordKey, KinRecordState, KinWorkPrincipal } from "./k
 import { ModelSelection } from "./modelSelection.ts";
 import { ScheduledTaskWebhookDeliveryId } from "./scheduledTask.ts";
 
-export const KinEventId = TrimmedNonEmptyString.pipe(Schema.brand("KinEventId"));
+export const KinEventId = kinEntityId("KinEventId");
 export type KinEventId = typeof KinEventId.Type;
-export const KinWorkerId = TrimmedNonEmptyString.pipe(Schema.brand("KinWorkerId"));
+export const KinWorkerId = kinEntityId("KinWorkerId");
 export type KinWorkerId = typeof KinWorkerId.Type;
-export const KinMemoryItemId = TrimmedNonEmptyString.pipe(Schema.brand("KinMemoryItemId"));
+export const KinMemoryItemId = kinEntityId("KinMemoryItemId");
 export type KinMemoryItemId = typeof KinMemoryItemId.Type;
 
 export const CanonicalUtcTimestamp = Schema.String.check(
