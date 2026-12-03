@@ -229,7 +229,11 @@ const make = Effect.gen(function* () {
 
   const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
-      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {}).pipe(
+      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {
+        compactTurnItems: "1",
+        dedupeBodies: "1",
+        compactIds: "1",
+      }).pipe(
         Effect.map(({ label, response }) =>
           response.stream.pipe(
             Stream.timeoutOrElse({
@@ -260,7 +264,7 @@ const make = Effect.gen(function* () {
     subscribe,
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
       readJson(
-        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
+        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor, compactIds: "1" }),
         decodeHistoryPage,
       ),
     ),

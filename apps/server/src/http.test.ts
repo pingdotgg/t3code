@@ -13,6 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
@@ -184,6 +185,18 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+      expect(allowedHeaders.has("if-none-match")).toBe(true);
+      expect(allowedHeaders.has("if-modified-since")).toBe(true);
+
+      const getResponse = await handler(
+        new Request("https://backend.example/api/environment", {
+          method: "GET",
+          headers: { origin: "https://app.t3.codes" },
+        }),
+      );
+      expect(getResponse.headers.get("access-control-expose-headers")?.toLowerCase()).toContain(
+        "etag",
+      );
     } finally {
       await dispose();
     }
@@ -680,6 +693,203 @@ describe("video asset byte ranges", () => {
           expect(yield* Effect.promise(() => result.text())).toBe(expected);
         }
       }
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+});
+
+describe("asset conditional requests", () => {
+  it.effect("returns weak ETag and 304 Not Modified on regular and guarded file assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-304-" });
+      const filePath = path.join(directory, "photo.png");
+      const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-10T00:00:00.000Z"));
+      const secondModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-11T00:00:00.000Z"));
+      yield* fs.writeFileString(filePath, "png-bytes-v1");
+      yield* fs.utimes(filePath, firstModified, firstModified);
+      const canonicalPath = yield* fs.realPath(filePath);
+
+      for (const guarded of [false, true] as const) {
+        const openAsset = Effect.gen(function* () {
+          if (!guarded) return { path: canonicalPath, mimeType: "image/png" };
+          const file = yield* openMediaFile(canonicalPath);
+          if (!file) throw new Error("Expected an opened media file");
+          return { path: canonicalPath, file, mimeType: "image/png" };
+        });
+
+        yield* fs.writeFileString(filePath, "png-bytes-v1");
+        yield* fs.utimes(filePath, firstModified, firstModified);
+
+        const initial = HttpServerResponse.toWeb(yield* assetFileResponse(yield* openAsset));
+        expect(initial.status).toBe(200);
+        const etag = initial.headers.get("etag");
+        const lastModified = initial.headers.get("last-modified");
+        expect(etag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+        expect(lastModified).toBe(firstModified.toUTCString());
+        expect(yield* Effect.promise(() => initial.text())).toBe("png-bytes-v1");
+
+        for (const conditional of [
+          { ifNoneMatch: etag! },
+          { ifNoneMatch: etag!.replace(/^W\//, "") },
+          { ifNoneMatch: `"other", ${etag!}` },
+          { ifNoneMatch: "*" },
+          { ifModifiedSince: lastModified! },
+        ]) {
+          // Matching conditional headers take precedence over Range requests (RFC 9110 §13.2.2).
+          const unchanged = HttpServerResponse.toWeb(
+            yield* assetFileResponse(
+              yield* openAsset,
+              "bytes=0-2",
+              undefined,
+              "GET",
+              false,
+              conditional,
+            ),
+          );
+          expect(unchanged.status).toBe(304);
+          expect(unchanged.headers.get("etag")).toBe(etag);
+          expect(unchanged.headers.get("last-modified")).toBe(lastModified);
+          expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+          expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+        }
+
+        // If-None-Match mismatch takes precedence over matching If-Modified-Since.
+        const mismatched = HttpServerResponse.toWeb(
+          yield* assetFileResponse(yield* openAsset, undefined, undefined, "GET", false, {
+            ifNoneMatch: '"stale"',
+            ifModifiedSince: lastModified!,
+          }),
+        );
+        expect(mismatched.status).toBe(200);
+        expect(yield* Effect.promise(() => mismatched.text())).toBe("png-bytes-v1");
+
+        // Changing the file invalidates the ETag and returns 200 with updated bytes.
+        yield* fs.writeFileString(filePath, "png-bytes-version-2");
+        yield* fs.utimes(filePath, secondModified, secondModified);
+        const updated = HttpServerResponse.toWeb(
+          yield* assetFileResponse(yield* openAsset, undefined, undefined, "GET", false, {
+            ifNoneMatch: etag!,
+          }),
+        );
+        expect(updated.status).toBe(200);
+        expect(updated.headers.get("etag")).not.toBe(etag);
+        expect(yield* Effect.promise(() => updated.text())).toBe("png-bytes-version-2");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("revalidates file-preview HTML with no-cache and returns 304 until edited", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-preview-304-" });
+      const page = path.join(directory, "report.html");
+      const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"));
+      const secondModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-02T00:00:00.000Z"));
+      yield* fs.writeFileString(page, "<h1>v1</h1>");
+      yield* fs.utimes(page, firstModified, firstModified);
+
+      const initial = HttpServerResponse.toWeb(
+        yield* assetFileResponse({ path: page, renderIntent: "file-preview" }),
+      );
+      expect(initial.status).toBe(200);
+      expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+      const etag = initial.headers.get("etag");
+      expect(etag).toMatch(/^W\/"fp-[0-9a-f]+-[0-9a-f]+"$/);
+      expect(yield* Effect.promise(() => initial.text())).toBe(
+        "<h1>v1</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
+      );
+
+      const unchanged = HttpServerResponse.toWeb(
+        yield* assetFileResponse(
+          { path: page, renderIntent: "file-preview" },
+          undefined,
+          undefined,
+          "GET",
+          false,
+          { ifNoneMatch: etag! },
+        ),
+      );
+      expect(unchanged.status).toBe(304);
+      expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
+      expect(unchanged.headers.get("etag")).toBe(etag);
+      expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+      expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+
+      yield* fs.writeFileString(page, "<h1>v2 updated</h1>");
+      yield* fs.utimes(page, secondModified, secondModified);
+      const updated = HttpServerResponse.toWeb(
+        yield* assetFileResponse(
+          { path: page, renderIntent: "file-preview" },
+          undefined,
+          undefined,
+          "GET",
+          false,
+          { ifNoneMatch: etag! },
+        ),
+      );
+      expect(updated.status).toBe(200);
+      expect(updated.headers.get("etag")).not.toBe(etag);
+      expect(yield* Effect.promise(() => updated.text())).toBe(
+        "<h1>v2 updated</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
+      );
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("keeps audio and video assets no-store without validators or 304 responses", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-no-304-" });
+      const filePath = path.join(directory, "clip.mp4");
+      yield* fs.writeFileString(filePath, "video-bytes");
+      const canonicalPath = yield* fs.realPath(filePath);
+      const file = yield* openMediaFile(canonicalPath);
+      if (!file) throw new Error("Expected an opened media file");
+
+      for (const asset of [
+        { path: canonicalPath, mimeType: "video/mp4" },
+        { path: canonicalPath, file, mimeType: "audio/wav" },
+      ]) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch: "*" }),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("etag")).toBeNull();
+        expect(response.headers.get("last-modified")).toBeNull();
+        expect(yield* Effect.promise(() => response.text())).toBe("video-bytes");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("omits validators and skips 304 when a file lacks an mtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-no-mtime-" });
+      const filePath = path.join(directory, "photo.png");
+      yield* fs.writeFileString(filePath, "png-without-mtime");
+      const noMtimeFs = FileSystem.FileSystem.of({
+        ...fs,
+        stat: (candidate) =>
+          fs.stat(candidate).pipe(Effect.map((info) => ({ ...info, mtime: Option.none() }))),
+      });
+      const response = HttpServerResponse.toWeb(
+        yield* assetFileResponse(
+          { path: filePath, mimeType: "image/png" },
+          undefined,
+          undefined,
+          "GET",
+          false,
+          { ifNoneMatch: "*" },
+        ).pipe(Effect.provideService(FileSystem.FileSystem, noMtimeFs)),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("etag")).toBeNull();
+      expect(response.headers.get("last-modified")).toBeNull();
+      expect(yield* Effect.promise(() => response.text())).toBe("png-without-mtime");
     }).pipe(Effect.provide(layerFileResponse)),
   );
 });

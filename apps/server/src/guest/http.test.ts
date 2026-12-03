@@ -1,0 +1,144 @@
+import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import {
+  GUEST_HISTORY_ROUTE,
+  GUEST_ROUTE_PREFIX,
+  GUEST_SHARE_PARAM,
+  GuestShareId,
+  GuestStreamEvent,
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2TurnItem,
+  ThreadId,
+  guestSessionCookieName,
+} from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { HttpRouter } from "effect/http";
+
+import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import { buildBoundedThreadStreamSnapshot } from "../orchestration-v2/ThreadStream.ts";
+import { GuestShareService } from "./GuestShareService.ts";
+import * as GuestHttp from "./http.ts";
+
+const decodeGuestStreamEvent = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)),
+);
+const decodeHistoryPage = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
+);
+const decodeTurnItem = Schema.decodeUnknownEffect(OrchestrationV2TurnItem);
+
+it.effect("compacts guest SSE snapshots and history pages with ID tables on the wire", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const shareId = GuestShareId.make("share-compact");
+      const threadId = ThreadId.make("thread:guest-compact");
+      const now = DateTime.makeUnsafe("2026-10-05T00:00:00.000Z");
+      const base = idleThreadProjection(liveThreadShell(threadId, { activeRunId: null }));
+      const turnItem = yield* decodeTurnItem({
+        id: "item:guest-1",
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "assistant_message",
+        status: "completed",
+        title: null,
+        messageId: "msg:guest-1",
+        text: "Compact guest wire check",
+        streaming: false,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      });
+      const projection = {
+        ...base,
+        turnItems: [turnItem],
+        visibleTurnItems: [
+          {
+            sourceThreadId: threadId,
+            sourceItemId: turnItem.id,
+            visibility: "local" as const,
+            position: 0,
+            item: turnItem,
+          },
+        ],
+      };
+      const snapshot = buildBoundedThreadStreamSnapshot({
+        snapshotSequence: 4,
+        projection,
+      });
+      const layerApp = GuestHttp.layer.pipe(
+        Layer.provideMerge(
+          Layer.mock(GuestShareService)({
+            stream: () =>
+              Effect.succeed(Stream.succeed<GuestStreamEvent>({ type: "thread", item: snapshot })),
+            history: () =>
+              Effect.succeed({
+                snapshotSequence: 4,
+                items: projection.visibleTurnItems,
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+          }),
+        ),
+        Layer.provideMerge(Layer.merge(NodeHttpPlatform.layer, NodeServices.layer)),
+      );
+      const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const cookie = `${guestSessionCookieName(shareId)}=session-token`;
+
+      const streamResponse = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://localhost${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${shareId}`,
+            {
+              headers: { cookie },
+            },
+          ),
+        ),
+      );
+      assert.strictEqual(streamResponse.status, 200);
+      assert.strictEqual(streamResponse.headers.get("cache-control"), "no-store, no-transform");
+      const sseText = yield* Effect.promise(() => streamResponse.text());
+      const dataLine = sseText.split("\n").find((line) => line.startsWith("data: "));
+      assert.isDefined(dataLine);
+      const rawEventJson = dataLine!.slice("data: ".length);
+      const rawEvent = JSON.parse(rawEventJson) as {
+        readonly item: { readonly ids?: ReadonlyArray<string> };
+      };
+      assert.isArray(rawEvent.item.ids);
+      const decodedEvent = decodeGuestStreamEvent(rawEventJson);
+      assert.strictEqual(decodedEvent.type, "thread");
+      if (decodedEvent.type === "thread" && decodedEvent.item.kind === "snapshot") {
+        assert.strictEqual(decodedEvent.item.turnItemsOmitLocalVisible, true);
+        assert.strictEqual(decodedEvent.item.projection.turnItems.length, 0);
+        assert.strictEqual(decodedEvent.item.projection.visibleTurnItems[0]?.item.id, turnItem.id);
+      }
+
+      const historyResponse = yield* Effect.promise(() =>
+        handler(
+          new Request(
+            `http://localhost${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${shareId}&cursor=c1`,
+            { headers: { cookie } },
+          ),
+        ),
+      );
+      assert.strictEqual(historyResponse.status, 200);
+      const rawHistory = (yield* Effect.promise(() => historyResponse.json())) as {
+        readonly ids?: ReadonlyArray<string>;
+      };
+      assert.isArray(rawHistory.ids);
+      const decodedHistory = decodeHistoryPage(rawHistory);
+      assert.strictEqual(decodedHistory.items[0]?.item.id, turnItem.id);
+    }),
+  ),
+);
