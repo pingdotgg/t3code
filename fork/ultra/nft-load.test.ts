@@ -101,6 +101,24 @@ for (const [why, rule, said] of [
     "    ct mark 0 reject",
     /ct mark 0: every unmarked connection/,
   ],
+  ["root, written without spaces", "    meta skuid==0 drop", /id 0: root or a system account/],
+  [
+    "ct mark 0, written without spaces",
+    "    ct mark==0 reject",
+    /ct mark 0: every unmarked connection/,
+  ],
+  [
+    "a user with a mask after it (it can fold to 0)",
+    "    meta skuid 1010 & 0 drop",
+    /with an operator after it/,
+  ],
+  ["a mark with a mask after it", "    ct mark 1 & 0 reject", /a masked ct mark match/],
+  ["a range of users", "    meta skuid < 1000 drop", /skuid < 1000: a negated user or group match/],
+  [
+    "ct mark 0 across a continued line",
+    "    ct \\\n    mark 0 reject",
+    /ct mark 0: every unmarked connection/,
+  ],
   [
     "a negated ct mark",
     "    ct mark != 0x7a0003f2 reject",
