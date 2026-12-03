@@ -35,15 +35,20 @@ import {
   ClientMetrics,
   compareClientMetrics,
   isSwitchCase,
+  LOAD_PAGES,
   noiseReport,
   parseCases,
+  parseLoads,
   summaryTable,
+  unusedCharacters,
   PROBE_KEYS,
   WORKLOAD_KEYS,
   workloadDifferences,
   type Case,
   type Idle,
   type InteractionCase,
+  type Load,
+  type LoadPage,
   type Memory,
   type Panel,
   type Run,
@@ -578,6 +583,153 @@ const evaluate = <S extends Schema.Top>(page: Page, script: string, schema: S) =
       error._tag === "MetricsError" ? error : new MetricsError({ message: `${error}` }),
     ),
   );
+
+/** Where each loaded page lives and the node that means its content is there. */
+const LOAD_TARGETS: Record<
+  LoadPage,
+  { readonly path: (seeded: Seeded) => string; readonly ready: string }
+> = {
+  thread: {
+    path: (seeded) => `/${seeded.environmentId}/${seeded.threads.medium}`,
+    ready: "[data-timeline-row-id]",
+  },
+  welcome: { path: () => "/welcome", ready: "#root h1" },
+};
+
+/** Runs in each new document: when each page's content first appeared, and the long tasks. */
+const LOAD_PROBE = `(() => {
+  const load = (window.__clientMetricsLoad = { ready: {}, long: [] });
+  const targets = ${JSON.stringify(Object.entries(LOAD_TARGETS).map(([name, { ready }]) => [name, ready]))};
+  const look = () => {
+    for (const [name, selector] of targets) {
+      if (load.ready[name] === undefined && document.querySelector(selector)) load.ready[name] = performance.now();
+    }
+  };
+  new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) load.long.push([entry.startTime, entry.duration]);
+  }).observe({ type: "longtask", buffered: true });
+})()`;
+
+const readLoad = (name: LoadPage) => `(() => {
+  const load = window.__clientMetricsLoad;
+  const ready = load.ready[${JSON.stringify(name)}];
+  return {
+    readyMs: Math.round(ready),
+    blockedMs: Math.round(load.long.filter(([start]) => start < ready).reduce((sum, [, duration]) => sum + Math.max(0, duration - 50), 0)),
+  };
+})()`;
+const LoadReading = Schema.Struct({ readyMs: Schema.Number, blockedMs: Schema.Number });
+
+/**
+ * Loads each page from a blank tab, with an empty HTTP cache and then again from the cache, and
+ * reads what the browser fetched and how long the content took. One more load per page runs
+ * under V8 precise coverage, untimed, for how much of the JavaScript never ran.
+ */
+const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
+  page: Page,
+  seeded: Seeded,
+  pages: ReadonlyArray<LoadPage>,
+  rounds: number,
+) {
+  const loads: Load[] = [];
+  if (pages.length === 0) return loads;
+  const cdp = yield* browserPromise("CDP session", () => page.context().newCDPSession(page));
+  // Counted from the network events, not Resource Timing, whose buffer stops at 250 entries.
+  const requests = new Map<string, { script: boolean; bytes: number; done: boolean }>();
+  cdp.on("Network.requestWillBeSent", (event) => {
+    requests.set(event.requestId, { script: event.type === "Script", bytes: 0, done: false });
+  });
+  cdp.on("Network.dataReceived", (event) => {
+    const request = requests.get(event.requestId);
+    if (request) request.bytes += event.dataLength;
+  });
+  const finish = (event: { readonly requestId: string }) => {
+    const request = requests.get(event.requestId);
+    if (request) request.done = true;
+  };
+  cdp.on("Network.loadingFinished", finish);
+  cdp.on("Network.loadingFailed", finish);
+  const probe = yield* browserPromise("load probe", async () => {
+    // Chromium runs a session's new-document scripts only while its Page domain is enabled.
+    await cdp.send("Page.enable");
+    await cdp.send("Network.enable");
+    await cdp.send("Profiler.enable");
+    return cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: LOAD_PROBE });
+  });
+  const open = (name: LoadPage, cold: boolean) =>
+    browserPromise(`load ${name}`, async () => {
+      await page.goto("about:blank");
+      if (cold) await cdp.send("Network.clearBrowserCache");
+      requests.clear();
+      await page.goto(`${seeded.origin}${LOAD_TARGETS[name].path(seeded)}`, {
+        waitUntil: "commit",
+      });
+      await page.waitForFunction(
+        `window.__clientMetricsLoad?.ready[${JSON.stringify(name)}] !== undefined`,
+        undefined,
+        { timeout: 90_000 },
+      );
+      // Chunks a page asks for after its content shows still count. Settled is a second with no
+      // new request and no script in flight; a stream that never ends must not hold the load open.
+      let started = requests.size;
+      for (let quiet = 0, polls = 0; quiet < 4 && polls < 80; polls++) {
+        await page.waitForTimeout(250);
+        const loading = [...requests.values()].some((entry) => entry.script && !entry.done);
+        quiet = requests.size === started && !loading ? quiet + 1 : 0;
+        started = requests.size;
+      }
+      const scripts = [...requests.values()].filter((entry) => entry.script);
+      return {
+        requests: requests.size,
+        scripts: scripts.length,
+        scriptKiB: Math.round(scripts.reduce((sum, entry) => sum + entry.bytes, 0) / 1024),
+      };
+    });
+  for (const name of pages) {
+    yield* browserPromise("coverage", () =>
+      cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: true }),
+    );
+    yield* open(name, true);
+    const coverage = yield* browserPromise("coverage", async () => {
+      const taken = await cdp.send("Profiler.takePreciseCoverage");
+      await cdp.send("Profiler.stopPreciseCoverage");
+      return taken.result
+        .filter((script) => script.url.startsWith(`${seeded.origin}/assets/`))
+        .map((script) => unusedCharacters(script.functions));
+    });
+    const characters = coverage.reduce((sum, script) => sum + script.total, 0);
+    const unusedScriptPct =
+      characters === 0
+        ? undefined
+        : Math.round(
+            (coverage.reduce((sum, script) => sum + script.unused, 0) / characters) * 1000,
+          ) / 10;
+    for (let round = 0; round < rounds; round++) {
+      for (const cache of ["cold", "cached"] as const) {
+        const fetched = yield* open(name, cache === "cold");
+        const reading = yield* evaluate(page, readLoad(name), LoadReading);
+        loads.push({
+          page: name,
+          cache,
+          round,
+          ...reading,
+          ...fetched,
+          // The coverage load starts from an empty cache, so it describes the cold rows.
+          ...(cache === "cold" && unusedScriptPct !== undefined ? { unusedScriptPct } : {}),
+        });
+        yield* Console.error(
+          `round ${round + 1}/${rounds} load ${name} (${cache}): ready ${reading.readyMs} ms, ${fetched.requests} requests, ${fetched.scripts} scripts, ${fetched.scriptKiB} KiB of JavaScript`,
+        );
+      }
+    }
+  }
+  yield* browserPromise("load probe", async () => {
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: probe.identifier });
+    await cdp.detach();
+  });
+  return loads;
+});
 
 const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, cdp: CDPSession) {
   yield* browserPromise("collect garbage", async () => {
@@ -1132,6 +1284,7 @@ interface MeasureOptions {
   readonly checkout: string;
   readonly root: string;
   readonly cases: ReadonlyArray<Case>;
+  readonly loads: ReadonlyArray<LoadPage>;
   readonly switchRounds: number;
   readonly longTurns: number;
   readonly trace: boolean;
@@ -1222,6 +1375,13 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     await page.goto(seeded.pairingUrl);
     await page.waitForSelector("[data-sidebar-row]", { timeout: 90_000 });
   });
+  // The soak's second pass repeats cases only.
+  const loads = yield* measureLoads(
+    page,
+    seeded,
+    soaking ? [] : options.loads,
+    options.switchRounds,
+  );
   const skipped: Array<{ case: string; reason: string }> = [];
   let cases = options.cases;
   const skip = Effect.fn("clientMetrics.skip")(function* (name: Case, reason: string) {
@@ -1439,6 +1599,7 @@ const measurePass = Effect.fn("clientMetrics.measurePass")(function* (options: M
     );
   }
   const result: Run = {
+    ...(loads.length === 0 ? {} : { loads }),
     switches,
     steps,
     panels,
@@ -1570,6 +1731,12 @@ const measureFlags = {
     ),
     Flag.withDefault(""),
   ),
+  loads: Flag.String("loads").pipe(
+    Flag.withDescription(
+      `Pages to load from a blank tab before the cases, comma separated: ${LOAD_PAGES.join(", ")}, or none. Default: all.`,
+    ),
+    Flag.withDefault(""),
+  ),
   trace: Flag.Boolean("trace").pipe(
     Flag.withDefault(false),
     Flag.withDescription(
@@ -1622,6 +1789,13 @@ const casesOf = (list: string) => {
     : Effect.succeed(parsed.cases);
 };
 
+const loadsOf = (list: string) => {
+  const parsed = parseLoads(list);
+  return "error" in parsed
+    ? Effect.fail(new MetricsError({ message: parsed.error }))
+    : Effect.succeed(parsed.pages);
+};
+
 const slotNamesOf = (list: string) =>
   list
     .split(",")
@@ -1633,6 +1807,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
   workload: {
     readonly renders: boolean;
     readonly cases: ReadonlyArray<Case>;
+    readonly loads: ReadonlyArray<LoadPage>;
     readonly switchRounds: number;
     readonly longTurns: number;
     readonly soak: number;
@@ -1643,6 +1818,7 @@ const measureMeta = Effect.fn("clientMetrics.measureMeta")(function* (
     minified,
     renders: workload.renders,
     cases: workload.cases.join(","),
+    loads: workload.loads.join(","),
     switchRounds: workload.switchRounds,
     longTurns: workload.longTurns,
     soak: workload.soak,
@@ -1665,6 +1841,7 @@ const runCommand = Command.make(
       Option.getOrElse(input.checkout, () => path.resolve(import.meta.dirname, "../../..")),
     );
     const cases = yield* casesOf(input.cases);
+    const loads = yield* loadsOf(input.loads);
     const meta = yield* metaFor(checkout);
     if (!input.skipBuild) yield* buildWeb(checkout, !input.unminified);
     const artifacts = Option.getOrUndefined(
@@ -1674,6 +1851,7 @@ const runCommand = Command.make(
       checkout,
       root: yield* workRoot,
       cases,
+      loads,
       switchRounds: input.switchRounds,
       longTurns: input.longTurns,
       trace: input.trace,
@@ -1685,7 +1863,7 @@ const runCommand = Command.make(
     const metrics: ClientMetrics = {
       meta: {
         ...meta,
-        ...(yield* measureMeta(checkout, { ...input, cases })),
+        ...(yield* measureMeta(checkout, { ...input, cases, loads })),
         chromium: measured.chromium,
         loadAfter: yield* machineLoad,
       },
@@ -1725,6 +1903,7 @@ const abCommand = Command.make(
     const outDir = path.resolve(input.outDir);
     yield* fs.makeDirectory(outDir, { recursive: true });
     const cases = yield* casesOf(input.cases);
+    const loads = yield* loadsOf(input.loads);
     const floors = yield* readFloors(input.floors);
     const checkouts = [path.resolve(input.checkoutA), path.resolve(input.checkoutB)] as const;
     const metas = [yield* metaFor(checkouts[0]), yield* metaFor(checkouts[1])] as const;
@@ -1734,8 +1913,8 @@ const abCommand = Command.make(
       if (checkouts[1] !== checkouts[0]) yield* buildWeb(checkouts[1], !input.unminified);
     }
     const builds = [
-      yield* measureMeta(checkouts[0], { ...input, cases }),
-      yield* measureMeta(checkouts[1], { ...input, cases }),
+      yield* measureMeta(checkouts[0], { ...input, cases, loads }),
+      yield* measureMeta(checkouts[1], { ...input, cases, loads }),
     ] as const;
     const root = yield* workRoot;
     let chromiumVersion: string | null = null;
@@ -1752,6 +1931,7 @@ const abCommand = Command.make(
           checkout: checkouts[side],
           root,
           cases,
+          loads,
           switchRounds: input.switchRounds,
           longTurns: input.longTurns,
           trace: input.trace,
@@ -1897,6 +2077,10 @@ const summaryCommand = Command.make(
 const clientMetricsCommand = Command.make("client-metrics").pipe(
   Command.withDescription(
     `Measure the web client in headless Chromium against a production build and a seeded server. Linux and macOS.
+
+Page loads (--loads; each from a blank tab, with an empty HTTP cache and then from the cache):
+  thread          A thread's URL: time until its timeline is there, requests, scripts, script bytes.
+  welcome         The setup page.
 
 Thread switches (each its own thread, switched to from a small hub thread by a sidebar click):
   short, long     Panel closed; one turn, and many heavy turns: the timeline's cost.

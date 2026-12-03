@@ -9,12 +9,15 @@ import {
   compareClientMetrics,
   flatten,
   INTERACTION_CASES,
+  LOAD_PAGES,
   noiseReport,
   parseCases,
+  parseLoads,
   PROBE_KEYS,
   soakLeaks,
   soakSlopes,
   summaryTable,
+  unusedCharacters,
   workloadDifferences,
   type Step,
   type Switch,
@@ -110,6 +113,104 @@ describe("parseCases", () => {
     expect("error" in parsed && parsed.error).toMatch(/^unknown cases: diffs; choose from/);
     const inherited = parseCases("short,toString");
     expect("error" in inherited && inherited.error).toMatch(/^unknown cases: toString;/);
+  });
+});
+
+describe("page loads", () => {
+  const load = (cache: "cold" | "cached", round: number, readyMs: number, scripts: number) => ({
+    page: "thread",
+    cache,
+    round,
+    readyMs,
+    blockedMs: 40,
+    requests: scripts + 8,
+    scripts,
+    scriptKiB: scripts * 50,
+    ...(cache === "cold" ? { unusedScriptPct: 59.1 } : {}),
+  });
+  const withLoads = (commit: string, runs: ReadonlyArray<ReadonlyArray<ReturnType<typeof load>>>) =>
+    decode({
+      meta: { commit },
+      runs: runs.map((loads) => ({ loads, switches: [], memory: [], idle: [] })),
+    });
+
+  it("names the pages a list asks for, in benchmark order", () => {
+    expect(parseLoads("")).toEqual({ pages: LOAD_PAGES });
+    expect(parseLoads(" welcome , thread ")).toEqual({ pages: ["thread", "welcome"] });
+    expect(parseLoads("welcome")).toEqual({ pages: ["welcome"] });
+    expect(parseLoads("none")).toEqual({ pages: [] });
+    // A named page still loads when the list also says none.
+    expect(parseLoads("none,thread")).toEqual({ pages: ["thread"] });
+    const unknown = parseLoads("thread,settings,toString");
+    expect("error" in unknown && unknown.error).toBe(
+      "unknown pages: settings, toString; choose from none, thread, welcome",
+    );
+  });
+
+  it("counts a script's characters that never ran, the innermost range deciding", () => {
+    const range = (startOffset: number, endOffset: number, count: number) => ({
+      startOffset,
+      endOffset,
+      count,
+    });
+    expect(unusedCharacters([])).toEqual({ total: 0, unused: 0 });
+    // The module ran, one function in it never did.
+    expect(
+      unusedCharacters([{ ranges: [range(0, 100, 1)] }, { ranges: [range(20, 50, 0)] }]),
+    ).toEqual({ total: 100, unused: 30 });
+    // A called function with a branch that was skipped, and a statement inside that branch's
+    // callback that did run.
+    expect(
+      unusedCharacters([
+        { ranges: [range(0, 100, 1)] },
+        { ranges: [range(10, 90, 3), range(30, 60, 0)] },
+        { ranges: [range(40, 45, 2)] },
+      ]),
+    ).toEqual({ total: 100, unused: 25 });
+    // Ranges arrive in any order, and two of one size keep their order by position.
+    expect(
+      unusedCharacters([
+        { ranges: [range(50, 60, 0)] },
+        { ranges: [range(0, 100, 0), range(40, 50, 1)] },
+      ]),
+    ).toEqual({ total: 100, unused: 90 });
+  });
+
+  it("flattens each page and cache to one value per run and gates on the request count", () => {
+    const before = withLoads("a", [
+      [load("cold", 0, 600, 220), load("cold", 1, 640, 220), load("cached", 0, 400, 220)],
+      [load("cold", 0, 620, 220), load("cached", 0, 380, 220)],
+    ]);
+    const flat = flatten(before);
+    expect(flat.get("load.thread.cold.readyMs")).toEqual([620, 620]);
+    expect(flat.get("load.thread.cold.scripts")).toEqual([220, 220]);
+    expect(flat.get("load.thread.cold.scriptKiB")).toEqual([11_000, 11_000]);
+    expect(flat.get("load.thread.cold.unusedScriptPct")).toEqual([59.1, 59.1]);
+    expect(flat.get("load.thread.cached.requests")).toEqual([228, 228]);
+    // The coverage load starts from an empty cache, so a cached load carries no share.
+    expect(flat.has("load.thread.cached.unusedScriptPct")).toBe(false);
+
+    const fewer = withLoads("b", [
+      [load("cold", 0, 600, 80), load("cached", 0, 400, 80)],
+      [load("cold", 0, 620, 80), load("cached", 0, 380, 80)],
+    ]);
+    const better = compareClientMetrics(before, fewer);
+    expect(better.improved).toContain("load.thread.cold.scripts");
+    expect(better.improved).toContain("load.thread.cached.requests");
+    expect(better.regressed).toEqual([]);
+    expect(compareClientMetrics(fewer, before).regressed).toContain("load.thread.cold.scriptKiB");
+    // A file from before page loads existed shares no load metric and is not counted against.
+    const old = decode({ meta: { commit: "old" }, runs: [{ switches: [], memory: [], idle: [] }] });
+    expect(flatten(old).size).toBe(0);
+  });
+
+  it("prints a row per page and cache, and no table when nothing loaded", () => {
+    const table = summaryTable(
+      withLoads("a", [[load("cold", 0, 600, 220), load("cached", 0, 400, 220)]]),
+    );
+    expect(table).toContain("| thread | cold | 1 | 600 | 600 | 40 | 228 | 220 | 11000 | 59.1% |");
+    expect(table).toContain("| thread | cached | 1 | 400 | 400 | 40 | 228 | 220 | 11000 | – |");
+    expect(summaryTable(withLoads("a", [[]]))).not.toContain("page load");
   });
 });
 
@@ -235,7 +336,7 @@ describe("report math", () => {
   it("names workload settings two files disagree on", () => {
     const withMeta = (meta: Record<string, string | number>) =>
       decode({ meta: { commit: "a", ...meta }, runs: [] });
-    const full = { cases: "long", switchRounds: 4, longTurns: 12 };
+    const full = { cases: "long", loads: "thread", switchRounds: 4, longTurns: 12 };
     expect(workloadDifferences(withMeta(full), withMeta(full))).toEqual({
       differ: [],
       unrecorded: [],
@@ -246,7 +347,7 @@ describe("report math", () => {
     });
     expect(workloadDifferences(withMeta({}), withMeta(full))).toEqual({
       differ: [],
-      unrecorded: ["cases", "switchRounds", "longTurns"],
+      unrecorded: ["cases", "loads", "switchRounds", "longTurns"],
     });
   });
 
