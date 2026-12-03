@@ -42,7 +42,6 @@ fragment ThreadComment on PullRequestReviewComment {
   pullRequestReview {
     url
   }
-  ...Reactions
 }
 
 # One page of review threads. Only ten comments ride with each thread. A hundred threads times a
@@ -70,6 +69,12 @@ fragment ReviewThreadPage on PullRequestReviewThreadConnection {
       }
       nodes {
         ...ThreadComment
+        # Only whether each group has reactions: who reacted is read by `ThreadCommentReactions`
+        # for the comments that have any. Asking for `reactors` here made GitHub reserve a
+        # connection for each of up to a thousand comments, ten of this query's fourteen points.
+        reactionGroups {
+          createdAt
+        }
       }
     }
   }
@@ -247,8 +252,22 @@ query ReviewThreadComments(
         }
         nodes {
           ...ThreadComment
+          ...Reactions
         }
       }
+    }
+  }
+}
+
+# Who reacted to the thread comments a page reported reactions on, at most a hundred at a time.
+query ThreadCommentReactions($ids: [ID!]!) {
+  viewer {
+    login
+  }
+  nodes(ids: $ids) {
+    ... on PullRequestReviewComment {
+      id
+      ...Reactions
     }
   }
 }

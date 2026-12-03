@@ -76,13 +76,14 @@ import type {
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
 import type {
-  ReactionGroup,
+  ReactionsReactionGroupsReactionGroup as ReactionGroup,
   ReviewDismissals,
   ReviewThreadComments,
   ReviewThreadPage,
   ReviewThreadPages,
   ReviewThreads,
   ThreadComment,
+  ThreadCommentReactions,
 } from "./pullRequestReviews.graphql.ts";
 
 interface ActorFields {
@@ -1356,6 +1357,8 @@ export interface GitHubReviewThreadEntry {
 export interface GitHubReviewThreadPage {
   readonly threads: ReadonlyArray<GitHubReviewThreadEntry>;
   readonly nextCursor: string | null;
+  /** Thread comments with reactions, whose reactions `ThreadCommentReactions` reads. */
+  readonly reactedCommentIds: ReadonlyArray<string>;
   readonly reactions: ReadonlyArray<PullRequestReaction>;
   readonly reactionsById: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>;
   readonly editedAtById: ReadonlyMap<string, string>;
@@ -1412,7 +1415,10 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
   };
 }
 
-function toThreadComment(comment: ThreadComment, viewer: string | null): PullRequestThreadComment {
+function toThreadComment(
+  comment: ThreadComment,
+  reactions: ReadonlyArray<PullRequestReaction>,
+): PullRequestThreadComment {
   const reviewUrl = trimmed(comment.pullRequestReview?.url);
   return {
     id: comment.id,
@@ -1422,8 +1428,21 @@ function toThreadComment(comment: ThreadComment, viewer: string | null): PullReq
     editedAt: comment.lastEditedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
-    reactions: toReactions(comment.reactionGroups, viewer),
+    reactions,
   };
+}
+
+export function toThreadCommentReactions(
+  result: ThreadCommentReactions.Result,
+): ReadonlyMap<string, ReadonlyArray<PullRequestReaction>> {
+  const viewer = trimmed(result.viewer.login);
+  const reactionsById = new Map<string, ReadonlyArray<PullRequestReaction>>();
+  for (const node of result.nodes) {
+    if (node?.__typename !== "PullRequestReviewComment") continue;
+    const reactions = toReactions(node.reactionGroups, viewer);
+    if (reactions.length > 0) reactionsById.set(node.id, reactions);
+  }
+  return reactionsById;
 }
 
 type ReviewThreadsPullRequest = NonNullable<
@@ -1431,8 +1450,9 @@ type ReviewThreadsPullRequest = NonNullable<
 >;
 
 /** A page of threads and the people commenting on them, whichever query carried it. */
-function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
+function toReviewThreadEntries(threads: ReviewThreadPage) {
   const threadNodes = nodesOf(threads);
+  const reactedCommentIds: string[] = [];
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
     const id = trimmed(thread.id);
@@ -1440,6 +1460,9 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
     // Hidden comments are left out, as in `toComments`; a thread with none left is dropped.
     const comments = loaded.filter((comment) => !comment.isMinimized);
     if (path === null || id === null || comments.length === 0) return [];
+    for (const comment of comments)
+      if (comment.reactionGroups?.some((group) => group.createdAt !== null))
+        reactedCommentIds.push(comment.id);
     return [
       {
         thread: {
@@ -1450,7 +1473,7 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
           side: thread.diffSide.toUpperCase() === "LEFT" ? "left" : "right",
           isResolved: thread.isResolved,
           isOutdated: thread.isOutdated,
-          comments: comments.map((comment) => toThreadComment(comment, viewer)),
+          comments: comments.map((comment) => toThreadComment(comment, [])),
         },
         commentCount: thread.comments.totalCount - (loaded.length - comments.length),
         nextCommentCursor: nextCursorOf(thread.comments.pageInfo),
@@ -1460,6 +1483,7 @@ function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null)
   return {
     entries,
     nextCursor: nextCursorOf(threads.pageInfo),
+    reactedCommentIds,
     authors: threadNodes.flatMap((thread) =>
       nodesOf(thread.comments).map((comment) => comment.author),
     ),
@@ -1480,21 +1504,21 @@ function collectActors(raws: ReadonlyArray<ActorFields | null | undefined>) {
 
 export function toLaterReviewThreadPage(
   result: ReviewThreadPages.Result,
-): Pick<GitHubReviewThreadPage, "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"> | null {
+): Pick<
+  GitHubReviewThreadPage,
+  "threads" | "nextCursor" | "reactedCommentIds" | "avatarsByLogin" | "botLogins"
+> | null {
   const threads = result.repository?.pullRequest?.reviewThreads;
   if (threads === undefined) return null;
-  const { entries, nextCursor, authors } = toReviewThreadEntries(
-    threads,
-    trimmed(result.viewer.login),
-  );
-  return { threads: entries, nextCursor, ...collectActors(authors) };
+  const { entries, nextCursor, reactedCommentIds, authors } = toReviewThreadEntries(threads);
+  return { threads: entries, nextCursor, reactedCommentIds, ...collectActors(authors) };
 }
 
 export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewThreadPage | null {
   const pullRequest = result.repository?.pullRequest;
   if (pullRequest == null) return null;
   const viewer = trimmed(result.viewer.login);
-  const page = toReviewThreadEntries(pullRequest.reviewThreads, viewer);
+  const page = toReviewThreadEntries(pullRequest.reviewThreads);
   const requestedReviewers = nodesOf(pullRequest.reviewRequests).map(
     (node): ActorFields | null => node.requestedReviewer,
   );
@@ -1541,6 +1565,7 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
   return {
     threads: page.entries,
     nextCursor: page.nextCursor,
+    reactedCommentIds: page.reactedCommentIds,
     reactions: toReactions(pullRequest.reactionGroups, viewer),
     reactionsById,
     editedAtById,
@@ -1567,7 +1592,9 @@ export function toReviewThreadCommentsPage(result: ReviewThreadComments.Result):
   const comments = loaded.filter((comment) => !comment.isMinimized);
   return {
     belongsToPullRequest: pullRequestId !== undefined && pullRequestId === thread?.pullRequest.id,
-    comments: comments.map((comment) => toThreadComment(comment, viewer)),
+    comments: comments.map((comment) =>
+      toThreadComment(comment, toReactions(comment.reactionGroups, viewer)),
+    ),
     hiddenCount: loaded.length - comments.length,
     nextCursor: nextCursorOf(thread?.comments.pageInfo),
   };

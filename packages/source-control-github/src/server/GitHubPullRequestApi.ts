@@ -37,6 +37,7 @@ import {
   type PullRequestListState,
   type PullRequestMergeMethod,
   type PullRequestOmittedFileStat,
+  type PullRequestReaction,
   type PullRequestReactionContent,
   type PullRequestReviewCommentDraft,
   type PullRequestReviewVerdict,
@@ -105,6 +106,7 @@ import {
   toReviewerCandidates,
   toReviewThreadCommentsPage,
   toLaterReviewThreadPage,
+  toThreadCommentReactions,
   toReviewThreadPage,
   toStackMembership,
   toViewerPermissions,
@@ -2481,6 +2483,7 @@ export const make = Effect.gen(function* () {
             client.ReviewThreads({ owner, name, number: input.number, requestedReviewers }),
         ).pipe(graphql(target), Effect.map(toReviewThreadPage), Effect.flatMap(found(target)));
         const entries: GitHubReviewThreadEntry[] = [...first.threads];
+        const reactedCommentIds = [...first.reactedCommentIds];
         const avatarsByLogin = new Map(first.avatarsByLogin);
         const botLogins = new Set(first.botLogins);
         const { reviewers, reactions, reactionsById, editedAtById, commits, viewer } = first;
@@ -2492,7 +2495,7 @@ export const make = Effect.gen(function* () {
         while (cursor !== null && page < REVIEW_THREAD_PAGES) {
           const later: Pick<
             GitHubReviewThreadPage,
-            "threads" | "nextCursor" | "avatarsByLogin" | "botLogins"
+            "threads" | "nextCursor" | "reactedCommentIds" | "avatarsByLogin" | "botLogins"
           > = yield* client
             .ReviewThreadPages({ owner, name, number: input.number, after: cursor })
             .pipe(
@@ -2501,6 +2504,7 @@ export const make = Effect.gen(function* () {
               Effect.flatMap(found(target)),
             );
           entries.push(...later.threads);
+          reactedCommentIds.push(...later.reactedCommentIds);
           for (const login of later.botLogins) botLogins.add(login);
           for (const [login, avatarUrl] of later.avatarsByLogin)
             avatarsByLogin.set(login, avatarUrl);
@@ -2535,8 +2539,29 @@ export const make = Effect.gen(function* () {
               dismissalsByReviewId.set(id, message);
         }
 
+        const threadReactions = new Map<string, ReadonlyArray<PullRequestReaction>>();
+        for (let start = 0; start < reactedCommentIds.length; start += 100) {
+          const read = yield* client
+            .ThreadCommentReactions({ ids: reactedCommentIds.slice(start, start + 100) })
+            .pipe(
+              graphql(target),
+              Effect.map(toThreadCommentReactions),
+              // A comment deleted since the page was read; its neighbours' reactions return
+              // with the next read rather than failing this one.
+              Effect.catchTags({
+                GitHubApiNotFoundError: () =>
+                  Effect.succeed(new Map<string, ReadonlyArray<PullRequestReaction>>()),
+              }),
+            );
+          for (const [id, reactions] of read) threadReactions.set(id, reactions);
+        }
+
         const reviewThreads = entries.map((entry) => ({
           ...entry.thread,
+          comments: entry.thread.comments.map((comment) => {
+            const reactions = threadReactions.get(comment.id);
+            return reactions === undefined ? comment : { ...comment, reactions };
+          }),
           commentCount: entry.commentCount,
           ...(entry.nextCommentCursor === null
             ? {}

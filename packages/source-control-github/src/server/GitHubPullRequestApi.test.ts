@@ -4604,6 +4604,85 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads who reacted only for the thread comments that have reactions", () =>
+    Effect.gen(function* () {
+      const comments = threadComments(["c1", "c2"], null);
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            reviewThreadsPage(
+              [
+                {
+                  ...thread("PRRT_1"),
+                  comments: {
+                    ...comments,
+                    nodes: comments.nodes.map((node) => ({
+                      ...node,
+                      reactionGroups: [
+                        {
+                          createdAt: node.id === "c1" ? "2026-07-01T00:00:00Z" : null,
+                        },
+                      ],
+                    })),
+                  },
+                },
+              ],
+              null,
+            ),
+          ),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                viewer: { login: "viewer" },
+                nodes: [
+                  {
+                    __typename: "PullRequestReviewComment",
+                    id: "c1",
+                    reactionGroups: [
+                      {
+                        content: "HEART",
+                        viewerHasReacted: true,
+                        reactors: {
+                          totalCount: 2,
+                          nodes: [
+                            { __typename: "User", login: "viewer" },
+                            { __typename: "User", login: "julius" },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const conversation = yield* cli.listReviewThreadComments({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      assert.strictEqual(mockedExecute.mock.calls.length, 2);
+      expect(callAt(1)).toMatchObject({
+        operationName: "ThreadCommentReactions",
+        variables: { ids: ["c1"] },
+      });
+      expect(conversation.reviewThreads[0]?.comments.map((c) => [c.id, c.reactions])).toEqual([
+        ["c1", [{ content: "heart", count: 2, actors: ["julius"], viewerHasReacted: true }]],
+        ["c2", []],
+      ]);
+    }),
+  );
+
   it.effect("leaves a long thread paged until the reader asks for more", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValueOnce(
