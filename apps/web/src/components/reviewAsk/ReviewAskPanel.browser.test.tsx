@@ -652,6 +652,198 @@ it("shows another client's Stop watching after this client's send, also after a 
   await expect.element(waiting).not.toBeInTheDocument();
 });
 
+const ada = { name: "Ada Park", gitlabUsername: "ada.park", reasons: [], slackUserId: null };
+const ben = { slackUserId: SlackUserId.make("U0BO"), name: "Ben Ortiz" };
+const shownDefault = `@Zhiqiu Thomsen could you review !42 when you have a moment? Fix review state\n${prUrl}`;
+
+it("does not remember a searched-for person as the unmapped suggestion", async () => {
+  using env = setup({ suggestions: { source: "gitlab", people: [ada] } });
+  env.answerSearch("Ben", AsyncResult.success([ben]));
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await toTrigger(screen).click();
+  await page.getByRole("option", { name: /Pick in Slack/ }).click();
+  await expect.element(searchField()).toHaveValue("Ada Park");
+  await searchField().fill("Ben");
+  await page.getByRole("option", { name: /Ben Ortiz/ }).click();
+  await sendButton(screen).click();
+
+  expect(sentInput(env).reviewer).toStrictEqual({ slackUserId: "U0BO", name: "Ben Ortiz" });
+});
+
+it("preselects nobody when the first suggestion has no Slack id", async () => {
+  using env = setup({ suggestions: { source: "gitlab", people: [ada, ibrahim] } });
+  await using screen = await renderHarness(env);
+  await expect.element(screen.getByText("Suggested reviewer: Ada Park")).toBeVisible();
+  await openPanel(screen);
+
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Choose a reviewer/);
+  await expect.element(sendButton(screen)).toBeDisabled();
+});
+
+it("shows the mention by name, sends the Slack token and copies the readable text", async () => {
+  using env = setup();
+  using writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await expect.element(messageField(screen)).toHaveValue(shownDefault);
+  await messageField(screen).fill("@Zhiqiu Thomsen one more look at !42");
+  await screen.getByRole("button", { name: "Copy message" }).click();
+  expect(writeText).toHaveBeenCalledWith("@Zhiqiu Thomsen one more look at !42");
+  await sendButton(screen).click();
+  expect(sentInput(env).message).toBe("<@U0ZT> one more look at !42");
+});
+
+it("moves the mention in an edited message to the newly chosen reviewer", async () => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await messageField(screen).fill("@Zhiqiu Thomsen please look today");
+  await toTrigger(screen).click();
+  await page.getByRole("option", { name: /Ibrahim Kaya/ }).click();
+  await expect.element(messageField(screen)).toHaveValue("@Ibrahim Kaya please look today");
+  await sendButton(screen).click();
+
+  expect(sentInput(env).message).toBe("<@U0IK> please look today");
+});
+
+it.each([
+  [
+    "an unconfirmed outcome",
+    reviewAskError("slack", "timed out", { reason: "unavailable", message: "x" }),
+    /Slack didn.t confirm the draft\. Check your Slack drafts before you save again/,
+  ],
+  [
+    "a Slack refusal",
+    reviewAskError("slack", "channel_not_found", { reason: "failed", message: "x" }),
+    /Slack refused the draft: channel_not_found/,
+  ],
+  [
+    "an authorization refusal",
+    { _tag: "EnvironmentAuthorizationError", message: "denied" },
+    /Couldn.t save the draft\. Nothing was saved\./,
+  ],
+] as const)("words saving a draft and %s as a draft", async (_label, error, text) => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await draftButton(screen).click();
+  await expect.element(screen.getByText("Saving draft…")).toBeVisible();
+  await env.settleSend(0, Effect.fail(error));
+  await expect.element(screen.getByRole("alert")).toMatchTextContent(text);
+});
+
+const hideButton = (screen: HarnessScreen) => screen.getByRole("button", { name: "Hide the ask" });
+const reopen = (screen: HarnessScreen) =>
+  screen.getByRole("button", { name: "Ask for review…" }).click();
+
+it("keeps the typed message and its reviewer while the ask is hidden", async () => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+
+  await messageField(screen).fill("@Zhiqiu Thomsen please look today");
+  await hideButton(screen).click();
+  await env.resolveSuggestions({ source: "reviewdesk", people: [ibrahim, zhiqiu] });
+  await reopen(screen);
+
+  await expect.element(messageField(screen)).toHaveValue("@Zhiqiu Thomsen please look today");
+  await expect.element(toTrigger(screen)).toMatchTextContent(/Zhiqiu Thomsen/);
+});
+
+it("keeps the message and the check-Slack warning across a switch to another merge request", async () => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+  await messageField(screen).fill("Please look at !42 today");
+  await sendButton(screen).click();
+
+  await showLink(env, screen, otherLink);
+  await env.settleSend(0, Effect.interrupt as Outcome);
+  await showLink(env, screen, link);
+
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/Check Slack before you send again/);
+  await expect.element(messageField(screen)).toHaveValue("Please look at !42 today");
+  await hideButton(screen).click();
+  await reopen(screen);
+  await expect
+    .element(screen.getByRole("alert"))
+    .toMatchTextContent(/Check Slack before you send again/);
+});
+
+it.each(["Cancel", "Escape"] as const)("drops the typed message on %s", async (way) => {
+  using env = setup();
+  await using screen = await renderHarness(env);
+  await openPanel(screen);
+  await messageField(screen).fill("Please look at !42 today");
+
+  if (way === "Cancel") await screen.getByRole("button", { name: "Cancel" }).click();
+  else await userEvent.keyboard("{Escape}");
+  await reopen(screen);
+
+  await expect.element(messageField(screen)).toHaveValue(shownDefault);
+});
+
+it.each(["reopening the To menu", "a search that succeeds"] as const)(
+  "says why Send is off for a Slack sign-in and lets go of it after %s",
+  async (way) => {
+    using env = setup();
+    env.answerSearch(
+      "Ada",
+      AsyncResult.failure(
+        Cause.fail(
+          reviewAskError("slack", "not signed in", {
+            reason: "unauthenticated",
+            message: "not signed in",
+          }),
+        ),
+      ),
+    );
+    env.answerSearch("Ben", AsyncResult.success([ben]));
+    await using screen = await renderHarness(env);
+    await openPanel(screen);
+    await toTrigger(screen).click();
+    await searchField().fill("Ada");
+    await expect.element(page.getByRole("alert").getByText(/auth login/)).toBeVisible();
+
+    if (way === "reopening the To menu") {
+      await userEvent.keyboard("{Escape}");
+      await expect.element(sendButton(screen)).toBeDisabled();
+      await expect.element(panel(screen).getByRole("status")).toMatchTextContent(/auth login/);
+      await toTrigger(screen).click();
+      await expect.element(searchField()).toHaveFocus();
+    } else {
+      await searchField().fill("Ben");
+      await expect.element(page.getByRole("option", { name: /Ben Ortiz/ })).toBeVisible();
+    }
+    await userEvent.keyboard("{Escape}");
+
+    await expect.element(sendButton(screen)).toBeEnabled();
+  },
+);
+
+it("says an approved merge request is approved without timing it", async () => {
+  const approved = {
+    ...link,
+    snapshot: {
+      ...snapshot,
+      reviewDecision: "approved" as const,
+      updatedAt: "2026-12-01T12:00:00.000Z",
+    },
+  };
+  using env = setup({ record: { ...emptyRecord, ask: askedBefore }, links: [approved] });
+  await using screen = await renderHarness(env, [approved]);
+
+  await expect.element(screen.getByText("!42 approved")).toBeVisible();
+  await expect.element(screen.getByText(/after you asked/)).not.toBeInTheDocument();
+});
+
 it("renders no bar, panel, row item or palette entry while review asks are off", async () => {
   using env = setup({ enabled: false, record: { ...emptyRecord, ask: askedBefore } });
   await using screen = await renderHarness(env);

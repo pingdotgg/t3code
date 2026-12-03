@@ -1,5 +1,9 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import type { EnvironmentRpcStreamValue, EnvironmentRpcSuccess } from "@t3tools/client-runtime/rpc";
+import type {
+  EnvironmentRpcFailure,
+  EnvironmentRpcStreamValue,
+  EnvironmentRpcSuccess,
+} from "@t3tools/client-runtime/rpc";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type { ScopedThreadRef, ThreadPullRequestLink, WS_METHODS } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -25,8 +29,43 @@ export type ReviewAskAsk = NonNullable<ReviewAskRecord["ask"]>;
 export type ReviewAskPrefill = Pick<ReviewAskAsk, "reviewer" | "where">;
 export type ReviewerSuggestions = EnvironmentRpcSuccess<typeof WS_METHODS.reviewAskSuggest>;
 
+export type ReviewAskFailure = Extract<
+  EnvironmentRpcFailure<typeof WS_METHODS.reviewAskSend>,
+  { readonly _tag: "ReviewAskError" }
+>;
+type ReviewAskMode = "send" | "draft";
+export type ReviewAskStatus =
+  | { readonly kind: "idle" }
+  | { readonly kind: "sending"; readonly mode: ReviewAskMode }
+  | { readonly kind: "draft-exists" }
+  | { readonly kind: "unknown"; readonly mode: ReviewAskMode }
+  | {
+      readonly kind: "error";
+      readonly mode: ReviewAskMode;
+      readonly reason: ReviewAskFailure["reason"] | "other";
+      readonly detail: string;
+    };
+
+/** What the user has done in the editor; it outlives hiding the editor and switching threads. */
+interface ReviewAskForm {
+  readonly picked: ReviewAskAsk["reviewer"] | null;
+  readonly where: ReviewAskAsk["where"] | null;
+  readonly message: string | null;
+  readonly markReady: boolean;
+  readonly status: ReviewAskStatus;
+}
+
+const EMPTY_FORM: ReviewAskForm = {
+  picked: null,
+  where: null,
+  message: null,
+  markReady: true,
+  status: { kind: "idle" },
+};
+
 interface ReviewAskUi {
   readonly editing: boolean;
+  readonly form: ReviewAskForm;
   readonly prefill: ReviewAskPrefill | null;
   /** The record a send returned, shown only while the subscription still holds `replaces`. */
   readonly sent: {
@@ -35,7 +74,7 @@ interface ReviewAskUi {
   } | null;
 }
 
-const IDLE: ReviewAskUi = { editing: false, prefill: null, sent: null };
+const IDLE: ReviewAskUi = { editing: false, form: EMPTY_FORM, prefill: null, sent: null };
 
 // Shared by the bar, the panel and both entry points, and kept across composer remounts.
 const reviewAskUiAtom = Atom.family((_key: string) =>
@@ -119,7 +158,7 @@ export function useReviewAsk(
         input: { threadId: threadRef.threadId, prUrl: link.url },
       });
     }
-    setUi({ ...ui, editing: true, prefill });
+    setUi((current) => ({ ...current, editing: true, prefill }));
   };
 
   return {
@@ -131,10 +170,20 @@ export function useReviewAsk(
     /** The entry points offer Ask for review whenever the bar is not already editing. */
     entryAvailable: live && view.kind !== "editing",
     openEditor,
-    closeEditor: () => setUi({ ...ui, editing: false }),
+    form: ui.form,
+    updateForm: (patch: Partial<ReviewAskForm>) =>
+      setUi((current) => ({ ...current, form: { ...current.form, ...patch } })),
+    hideEditor: () => setUi((current) => ({ ...current, editing: false })),
+    discardEditor: () => setUi((current) => ({ ...current, editing: false, form: EMPTY_FORM })),
     settle: (sent: ReviewAskRecord) =>
-      setUi({ editing: false, prefill: ui.prefill, sent: { record: sent, replaces: subscribed } }),
-    forget: (prefill: ReviewAskPrefill | null) => setUi({ editing: false, prefill, sent: null }),
+      setUi((current) => ({
+        ...current,
+        editing: false,
+        form: EMPTY_FORM,
+        sent: { record: sent, replaces: subscribed },
+      })),
+    forget: (prefill: ReviewAskPrefill | null) =>
+      setUi((current) => ({ ...current, editing: false, prefill, sent: null })),
   };
 }
 

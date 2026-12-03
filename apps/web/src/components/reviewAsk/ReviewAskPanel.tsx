@@ -3,7 +3,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentRpcFailure, EnvironmentRpcSuccess } from "@t3tools/client-runtime/rpc";
+import type { EnvironmentRpcSuccess } from "@t3tools/client-runtime/rpc";
 import type { ScopedThreadRef, ThreadPullRequestLink, WS_METHODS } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -53,28 +53,17 @@ import {
   suggestionsAtom,
   useReviewAsk,
   type ReviewAskAsk,
+  type ReviewAskFailure,
   type ReviewAskState,
+  type ReviewAskStatus,
 } from "./useReviewAskBanner";
 
 type Reviewer = ReviewAskAsk["reviewer"];
 type Where = ReviewAskAsk["where"];
-type SendFailure = EnvironmentRpcFailure<typeof WS_METHODS.reviewAskSend>;
-type ReviewAskFailure = Extract<SendFailure, { readonly _tag: "ReviewAskError" }>;
 type SendResult = AtomCommandResult<
   EnvironmentRpcSuccess<typeof WS_METHODS.reviewAskSend>,
   unknown
 >;
-
-type Status =
-  | { readonly kind: "idle" }
-  | { readonly kind: "sending" }
-  | { readonly kind: "draft-exists" }
-  | { readonly kind: "unknown" }
-  | {
-      readonly kind: "error";
-      readonly reason: ReviewAskFailure["reason"] | "other";
-      readonly detail: string;
-    };
 
 interface ToOption {
   readonly key: string;
@@ -99,8 +88,10 @@ function isReviewAskFailure(error: unknown): error is ReviewAskFailure {
   );
 }
 
-function failureStatus(result: SendResult): Status {
-  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return { kind: "unknown" };
+function failureStatus(result: SendResult, mode: "send" | "draft"): ReviewAskStatus {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+    return { kind: "unknown", mode };
+  }
   const error = squashAtomCommandFailure(result);
   if (!isReviewAskFailure(error)) {
     // Only an authorization refusal proves nothing went out; a dropped connection proves nothing.
@@ -108,14 +99,14 @@ function failureStatus(result: SendResult): Status {
       error !== null &&
       "_tag" in error &&
       error._tag === "EnvironmentAuthorizationError"
-      ? { kind: "error", reason: "other", detail: "" }
-      : { kind: "unknown" };
+      ? { kind: "error", mode, reason: "other", detail: "" }
+      : { kind: "unknown", mode };
   }
   if (error.reason === "draft-exists") return { kind: "draft-exists" };
   if (error.reason === "slack" && error.slackError?.reason === "unavailable") {
-    return { kind: "unknown" };
+    return { kind: "unknown", mode };
   }
-  return { kind: "error", reason: error.reason, detail: error.message };
+  return { kind: "error", mode, reason: error.reason, detail: error.message };
 }
 
 function isInsidePopup(target: EventTarget): boolean {
@@ -167,12 +158,9 @@ function ReviewAskEditor({
   const send = useAtomCommand(reviewAskCommands.send, { reportFailure: false });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
 
-  const [picked, setPicked] = useState<Reviewer | null>(null);
+  const { form, updateForm } = state;
+  const { picked, where: pickedWhere, message: edited, markReady, status } = form;
   const [pendingGitlabUsername, setPendingGitlabUsername] = useState<string | null>(null);
-  const [pickedWhere, setPickedWhere] = useState<Where | null>(null);
-  const [edited, setEdited] = useState<string | null>(null);
-  const [markReady, setMarkReady] = useState(true);
-  const [status, setStatus] = useState<Status>({ kind: "idle" });
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState<boolean | null>(null);
   const [slackSignInNeeded, setSlackSignInNeeded] = useState(false);
@@ -193,14 +181,18 @@ function ReviewAskEditor({
   const searchFailure = search.failure;
   const searchUnauthenticated =
     isReviewAskFailure(searchFailure) && searchFailure.slackError?.reason === "unauthenticated";
-  if (searchUnauthenticated && !slackSignInNeeded) setSlackSignInNeeded(true);
+  // A closed menu clears the query before the debounced search lets go of its old failure.
+  if (searchUnauthenticated && query.trim().length > 0 && !slackSignInNeeded) {
+    setSlackSignInNeeded(true);
+  }
+  if (search.isSuccess && slackSignInNeeded) setSlackSignInNeeded(false);
 
   const people = suggestions.data?.people ?? [];
   const suggestionsLoading = suggestions.data === null && suggestions.error === null;
   const suggestionsFailed = suggestions.data === null && suggestions.error !== null;
   const noSuggestions =
     suggestions.data !== null && (suggestions.data.source === "none" || people.length === 0);
-  const firstSuggested = people.find((person) => person.slackUserId !== null);
+  const firstSuggested = people[0];
   const reviewer: Reviewer | null =
     picked ??
     state.prefill?.reviewer ??
@@ -267,6 +259,10 @@ function ReviewAskEditor({
           reviewerSlackId: reviewer.slackUserId,
         });
   const message = edited ?? defaultMessage;
+  const mention = reviewer === null ? null : `<@${reviewer.slackUserId}>`;
+  const shownMention = reviewer === null ? null : `@${reviewer.name}`;
+  const shownMessage =
+    mention === null ? message : message.replaceAll(mention, () => shownMention!);
 
   const busy = status.kind === "sending";
   const canSubmit =
@@ -298,13 +294,23 @@ function ReviewAskEditor({
     }));
   const options = [...suggestedOptions, ...slackOptions];
 
-  const resetStatus = () => {
-    if (status.kind !== "sending") setStatus({ kind: "idle" });
-  };
+  const resetStatus = (): { status?: ReviewAskStatus } =>
+    status.kind === "sending" ? {} : { status: { kind: "idle" } };
   const chooseReviewer = (next: Reviewer) => {
-    if (edited !== null && edited === defaultMessage) setEdited(null);
-    setPicked(next);
-    resetStatus();
+    updateForm({
+      picked: next,
+      message:
+        edited === null || edited === defaultMessage
+          ? null
+          : mention === null
+            ? edited
+            : edited.replaceAll(mention, `<@${next.slackUserId}>`),
+      ...resetStatus(),
+    });
+  };
+  const openMenu = () => {
+    setMenuOpen(true);
+    setSlackSignInNeeded(false);
   };
   const closeMenu = () => {
     setMenuOpen(false);
@@ -328,16 +334,17 @@ function ReviewAskEditor({
     closeMenu();
   };
 
-  const cancel = () => {
+  const leave = (close: () => void) => {
     if (busy) return;
-    flushSync(() => state.closeEditor());
+    flushSync(close);
     document.querySelector<HTMLElement>("[data-review-ask-open]")?.focus();
   };
+  const cancel = () => leave(state.discardEditor);
 
   const submit = async (mode: "send" | "draft") => {
     if (!canSubmit || reviewer === null || sendingRef.current) return;
     sendingRef.current = true;
-    setStatus({ kind: "sending" });
+    updateForm({ status: { kind: "sending", mode } });
     const result = await send({
       environmentId: threadRef.environmentId,
       input: {
@@ -356,7 +363,7 @@ function ReviewAskEditor({
       state.settle(result.value);
       return;
     }
-    setStatus(failureStatus(result));
+    updateForm({ status: failureStatus(result, mode) });
   };
 
   const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -377,7 +384,8 @@ function ReviewAskEditor({
         ? null
         : slackOpenUrl({ channelId: reviewer.slackUserId });
 
-  const errorText = (current: Extract<Status, { kind: "error" }>) => {
+  const errorText = (current: Extract<ReviewAskStatus, { kind: "error" }>) => {
+    const drafting = current.mode === "draft";
     switch (current.reason) {
       case "ready-failed":
         return gt("Couldn't mark {ref} ready, so nothing was sent.", { ref });
@@ -386,13 +394,18 @@ function ReviewAskEditor({
       case "disabled":
         return gt("Review asks are off. Turn them on in Settings, Labs.");
       case "slack":
-        return current.detail.length > 0
-          ? gt("Slack refused the message: {detail}", { detail: current.detail })
-          : gt("Slack refused the message.");
+        if (current.detail.length === 0) {
+          return drafting ? gt("Slack refused the draft.") : gt("Slack refused the message.");
+        }
+        return drafting
+          ? gt("Slack refused the draft: {detail}", { detail: current.detail })
+          : gt("Slack refused the message: {detail}", { detail: current.detail });
       case "draft-exists":
       case "not-found":
       case "other":
-        return gt("Couldn't send the ask. Nothing went out.");
+        return drafting
+          ? gt("Couldn't save the draft. Nothing was saved.")
+          : gt("Couldn't send the ask. Nothing went out.");
     }
   };
 
@@ -402,7 +415,7 @@ function ReviewAskEditor({
       size="icon-xs"
       aria-label={gt("Copy message")}
       title={gt("Copy message")}
-      onClick={() => copyToClipboard(message, undefined)}
+      onClick={() => copyToClipboard(shownMessage, undefined)}
     >
       {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
     </Button>
@@ -434,9 +447,13 @@ function ReviewAskEditor({
       >
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 flex-none" />
         <span>
-          {gt(
-            "Slack didn't confirm the send. Check Slack before you send again, so it doesn't go out twice.",
-          )}
+          {status.mode === "draft"
+            ? gt(
+                "Slack didn't confirm the draft. Check your Slack drafts before you save again, so you don't end up with two.",
+              )
+            : gt(
+                "Slack didn't confirm the send. Check Slack before you send again, so it doesn't go out twice.",
+              )}
         </span>
       </span>
     ) : status.kind === "error" ? (
@@ -445,7 +462,17 @@ function ReviewAskEditor({
       </span>
     ) : (
       <span role="status" className="min-w-0 flex-1 text-secondary-label">
-        {busy ? gt("Sending…") : gt("Sends as you, from your Slack account.")}
+        {status.kind === "sending" ? (
+          status.mode === "draft" ? (
+            gt("Saving draft…")
+          ) : (
+            gt("Sending…")
+          )
+        ) : slackSignInNeeded && !isMenuOpen ? (
+          <SlackNotConnectedSentence reason="unauthenticated" command={slackCommand} />
+        ) : (
+          gt("Sends as you, from your Slack account.")
+        )}
       </span>
     );
 
@@ -533,7 +560,7 @@ function ReviewAskEditor({
               aria-label={gt("Hide the ask")}
               title={gt("Hide the ask")}
               disabled={busy}
-              onClick={cancel}
+              onClick={() => leave(state.hideEditor)}
             >
               <ChevronDownIcon className="size-3.5" />
             </Button>
@@ -542,7 +569,7 @@ function ReviewAskEditor({
         <div className="grid grid-rows-[1fr] transition-[grid-template-rows,opacity] duration-200 ease-(--ease-drawer) starting:grid-rows-[0fr] starting:opacity-0 motion-reduce:transition-none">
           <div className="min-h-0 overflow-hidden">
             <ComposerBanner.Body className="pe-3">
-              <div className="grid grid-cols-[--spacing(11)_minmax(0,1fr)] items-center gap-2 pt-1.5 pb-2 text-xs">
+              <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2 pt-1.5 pb-2 text-xs">
                 <span id={toLabelId} className="text-secondary-label">
                   {gt("To", { $context: "label, the person the review ask goes to" })}
                 </span>
@@ -555,7 +582,7 @@ function ReviewAskEditor({
                   itemToStringLabel={(option) => option.name}
                   isItemEqualToValue={(a, b) => a.key === b.key}
                   onOpenChange={(open, details) => {
-                    if (open) setMenuOpen(true);
+                    if (open) openMenu();
                     else if (details.reason !== "item-press") closeMenu();
                   }}
                   onValueChange={onPick}
@@ -587,7 +614,10 @@ function ReviewAskEditor({
                       placeholder={gt("Search people in Slack")}
                       value={query}
                       maxLength={SLACK_SEARCH_MAX_LENGTH}
-                      onChange={(event) => setQuery(event.target.value)}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        setPendingGitlabUsername(null);
+                      }}
                     />
                     <ComboboxList>
                       {suggestionsLoading ? (
@@ -655,8 +685,7 @@ function ReviewAskEditor({
                       (candidate) => whereKey(candidate.where) === key,
                     );
                     if (option === undefined) return;
-                    setPickedWhere(option.where);
-                    resetStatus();
+                    updateForm({ where: option.where, ...resetStatus() });
                   }}
                 >
                   <SelectTrigger
@@ -693,13 +722,20 @@ function ReviewAskEditor({
                 </label>
                 <Textarea
                   id={messageId}
-                  value={message}
-                  maxLength={MESSAGE_MAX_LENGTH}
+                  value={shownMessage}
+                  // The limit is on what Slack gets, where the mention is its id.
+                  maxLength={MESSAGE_MAX_LENGTH - (message.length - shownMessage.length)}
                   spellCheck={false}
                   disabled={busy}
                   onChange={(event) => {
-                    setEdited(event.target.value);
-                    resetStatus();
+                    const typed = event.target.value;
+                    updateForm({
+                      // The text names this reviewer, so later suggestions must not swap them.
+                      picked: reviewer,
+                      message:
+                        shownMention === null ? typed : typed.replaceAll(shownMention, mention!),
+                      ...resetStatus(),
+                    });
                   }}
                   onKeyDown={onMessageKeyDown}
                 />
@@ -710,7 +746,7 @@ function ReviewAskEditor({
                       <Checkbox
                         checked={markReady}
                         disabled={busy}
-                        onCheckedChange={(checked) => setMarkReady(checked === true)}
+                        onCheckedChange={(checked) => updateForm({ markReady: checked === true })}
                       />
                       {gt("Mark {ref} ready first", { ref })}
                     </label>
