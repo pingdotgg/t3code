@@ -733,7 +733,7 @@ describe("authenticated environment HTTP requests", () => {
   );
 
   it.effect(
-    "checks the HTTP origin on transport failure across direct callers, not on HTTP status responses or stalled DPoP renewal",
+    "checks the HTTP origin when a request cannot reach it, not on HTTP status responses or failed credential renewal",
     () =>
       Effect.gen(function* () {
         const checks = yield* Ref.make(0);
@@ -809,8 +809,7 @@ describe("authenticated environment HTTP requests", () => {
         expect(renewalHarness.calls).toEqual([]);
         expect(yield* Ref.get(checks)).toBe(1);
 
-        // Direct DPoP renewal talks directly to the environment's HTTP origin:
-        // transport errors and timeouts must trigger failover, while auth errors must not.
+        // A failed credential renewal belongs to the HTTP operation and must never replace the socket.
         const directPrepared: PreparedConnection = {
           ...PREPARED,
           httpAuthorization: {
@@ -876,7 +875,7 @@ describe("authenticated environment HTTP requests", () => {
             }),
           ),
         );
-        expect(yield* Ref.get(checks)).toBe(2);
+        expect(yield* Ref.get(checks)).toBe(1);
 
         const directTimeoutFiber = yield* runDirectRenewal(() => Effect.never).pipe(
           Effect.forkChild,
@@ -884,7 +883,7 @@ describe("authenticated environment HTTP requests", () => {
         yield* TestClock.adjust("1 second");
         const directTimeout = yield* Fiber.join(directTimeoutFiber);
         expect(directTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
-        expect(yield* Ref.get(checks)).toBe(3);
+        expect(yield* Ref.get(checks)).toBe(1);
 
         // A blocked registry lease lock must not delay the caller's timeout, and the detached lookup is bounded.
         const lookupStarted = yield* Deferred.make<void>();

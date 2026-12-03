@@ -12,11 +12,7 @@ import { withRelayClientTracing } from "@t3tools/shared/relayTracing";
 import { FetchHttpClient, HttpClientError, type HttpMethod } from "effect/http";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import type {
-  ConnectionAttemptError,
-  PreparedConnection,
-  PreparedHttpAuthorization,
-} from "../connection/model.ts";
+import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
@@ -129,13 +125,6 @@ function isHttpOriginTransportFailure(error: RemoteEnvironmentRequestError): boo
     (error._tag === "RemoteEnvironmentAuthFetchError" &&
       HttpClientError.isHttpClientError(error.cause) &&
       error.cause.reason._tag === "TransportError")
-  );
-}
-
-function isDirectDpopOriginTransportFailure(error: ConnectionAttemptError): boolean {
-  return (
-    error._tag === "ConnectionTransientError" &&
-    (error.reason === "network" || error.reason === "timeout")
   );
 }
 
@@ -265,18 +254,9 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           });
         const direct = authorization.directConnection;
         if (direct !== undefined) {
-          requestInFlight = true;
-          const renewed = yield* remote.value
+          authorization = yield* remote.value
             .authorizeDirectDpopHttp(direct, rejectedAccessToken)
-            .pipe(Effect.result);
-          requestInFlight = false;
-          if (Result.isFailure(renewed)) {
-            if (isDirectDpopOriginTransportFailure(renewed.failure)) {
-              yield* reportHttpOriginTransportFailure(httpBaseUrl);
-            }
-            return yield* authFetchError(renewed.failure);
-          }
-          authorization = renewed.success;
+            .pipe(Effect.mapError(authFetchError));
         } else {
           const current = yield* remote.value
             .authorizeDpopHttp({
