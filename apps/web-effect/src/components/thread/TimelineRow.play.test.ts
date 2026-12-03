@@ -59,7 +59,9 @@ const row = projectThreadSnapshot(attachmentMessage).rows.find(
   (candidate) => candidate._tag === "UserMessage",
 )!;
 
-it.effect("draws a sent message's references as chips and opens its images in the lightbox", () =>
+// The message's chips draw in its markdown, which this host does not render; the
+// story test drives their presses.
+it.effect("opens a sent message's images in the lightbox", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Hosted, {
       row,
@@ -73,28 +75,10 @@ it.effect("draws a sent message's references as chips and opens its images in th
       cwd: "/repo",
     });
 
-    yield* play.expect(Locator.text("t3-context://", { exact: false })).toBeAbsent();
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "File attachment, notes.pdf, 1.2 MB" }))
-      .toExist();
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "Preview preview-annotation-sidebar.png" }))
-      .toBeAbsent();
-
-    // apps/web ImageChipButton: the chip shows the tile's minted URL as its thumbnail.
-    const imageChip = HtmlLocator.role("button", { name: "Image attachment, b.png, 2 KB" });
-    yield* play
-      .expect(Locator.inside(imageChip, Locator.tag("img")))
-      .toHaveAttribute("src", "/assets/b");
-    yield* play.click(imageChip);
+    yield* play.click(HtmlLocator.role("button", { name: "Preview b.png" }));
     yield* play.expect(Locator.text("b.png (2/2)")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Previous media" }));
     yield* play.expect(Locator.text("a.png (1/2)")).toExist();
-
-    yield* play.click(
-      HtmlLocator.role("button", { name: "Preview annotation, Sidebar feedback. Show details" }),
-    );
-    yield* play.expect(Locator.text("Leave more space by the sidebar")).toExist();
   }).pipe(
     Effect.provide(
       LayersFixtures.makeTestWith(

@@ -317,3 +317,18 @@
   text-decoration-thickness: 1px;
   text-underline-offset: 0.2em;
 }
+
+/* apps/web's sent messages (`user-message-markdown`). */
+.t3-words-markdown.t3-chat-markdown.user-message-markdown ol {
+  list-style-type: decimal;
+}
+/* Spaces typed at a line's start, which Markdown would drop. pre-wrap so a wide indent wraps;
+   not selectable, so a copy carries the text as it was written. */
+.t3-words-markdown.t3-chat-markdown.user-message-markdown [data-leading-whitespace] {
+  white-space: pre-wrap;
+  user-select: none;
+}
+.t3-words-markdown.t3-chat-markdown.user-message-markdown :not(pre) > code {
+  background: color-mix(in srgb, var(--contrast-message-foreground) 10%, transparent);
+  color: var(--contrast-message-foreground);
+}

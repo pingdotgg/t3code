@@ -7,6 +7,7 @@ import {
   type SourceControlIcon,
 } from "@t3tools/client-runtime/source-control-clients";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import {
   chatMarkdownClipboardPayload,
   serializeCodeBlockToMarkdown,
@@ -47,13 +48,13 @@ import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
 import * as ThreadApi from "../services/ThreadApi.ts";
 import { Menu } from "../ui/index.ts";
+import * as Toast from "../ui/Toast.ts";
 import { fileTypeIconStyle } from "../ui/fileTypeIcon.ts";
 import {
   fileChipCopyText,
   fileChipElement,
   fileChipGesture,
   fileChipLabels,
-  fileChipMenuItems,
   opensInFilesTab,
   fileChipTarget,
   FileChipTarget,
@@ -62,6 +63,12 @@ import {
   type FileChipGesture,
 } from "./markdown/fileLinks.ts";
 import { replaceWithCitationCard } from "./markdown/citations.ts";
+import { breakSoftLines, drawContextChips, MarkdownContextChip } from "./markdown/contextChips.ts";
+import {
+  fileMenuItems,
+  withoutTrailingSeparator,
+  type FileMenuContext,
+} from "./markdown/fileMenu.ts";
 import {
   appliedSyntaxThemeName,
   resolveSyntaxThemeName,
@@ -149,16 +156,24 @@ export function markdownMathRanges(text: string): Array<{ start: number; end: nu
 const renderedHtmlCache = new Map<string, string>();
 const MAX_RENDERED_CACHE = 300;
 
-/** `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. */
-export function renderWordsHtml(markdown: string, sourcePositions = false): string {
-  const key = sourcePositions ? `\u0000${markdown}` : markdown;
+/**
+ * `sourcePositions` adds Words' `data-sourcepos`, which editable task lists read. `userMessage`
+ * renders as apps/web's sent messages: raw HTML stays text, a single `~` stays text and the
+ * spaces typed at a line's start are kept.
+ */
+export function renderWordsHtml(
+  markdown: string,
+  sourcePositions = false,
+  userMessage = false,
+): string {
+  const key = `${sourcePositions ? "\u0000" : ""}${userMessage ? "\u0001" : ""}${markdown}`;
   const cached = renderedHtmlCache.get(key);
   if (cached !== undefined) {
     renderedHtmlCache.delete(key);
     renderedHtmlCache.set(key, cached);
     return cached;
   }
-  const html = renderUncachedWordsHtml(markdown, sourcePositions);
+  const html = renderUncachedWordsHtml(markdown, sourcePositions, userMessage);
   if (renderedHtmlCache.size >= MAX_RENDERED_CACHE) {
     const oldest = renderedHtmlCache.keys().next().value;
     if (oldest !== undefined) renderedHtmlCache.delete(oldest);
@@ -167,7 +182,11 @@ export function renderWordsHtml(markdown: string, sourcePositions = false): stri
   return html;
 }
 
-function renderUncachedWordsHtml(markdown: string, sourcePositions: boolean): string {
+function renderUncachedWordsHtml(
+  markdown: string,
+  sourcePositions: boolean,
+  userMessage: boolean,
+): string {
   if (!ensureWordsInitialized()) {
     return `<p>${markdown
       .replaceAll("&", "&amp;")
@@ -180,15 +199,16 @@ function renderUncachedWordsHtml(markdown: string, sourcePositions: boolean): st
       math: true,
       incomplete: true,
       ...(sourcePositions ? { sourcePositions: true } : {}),
+      ...(userMessage ? { escapeHtml: true, singleTilde: false, leadingWhitespace: true } : {}),
     });
     const rawHtml = decoder.decode(bytes);
     return DOMPurify.sanitize(rawHtml, {
       USE_PROFILES: { html: true, svg: true, svgFilters: true },
       ADD_ATTR: ["target", "rel", "class"],
-      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads, and
-      // `t3-citation:`, a quoted response.
+      // DOMPurify's own list plus `t3-thread:`, the links agents write to other threads,
+      // `t3-citation:`, a quoted response, and `t3-context:`, a sent message's context chip.
       ALLOWED_URI_REGEXP:
-        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread|t3-citation):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+        /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|matrix|t3-thread|t3-citation|t3-context):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     });
   } catch {
     return `<p>${markdown
@@ -980,6 +1000,10 @@ const MarkdownArgs = {
   /** The thread's checkout: workspace-relative file paths resolve against it. */
   cwd: Schema.optional(Schema.String),
   environmentLabels: Schema.optional(EnvironmentLabels),
+  /** A sent message: see `renderWordsHtml`, and soft line breaks break. */
+  userMessage: Schema.optional(Schema.Boolean),
+  /** How the message's `t3-context:` links draw. */
+  contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
 };
 
 interface MarkdownInput {
@@ -991,6 +1015,8 @@ interface MarkdownInput {
   readonly environmentLabels?: Readonly<Record<string, string>> | undefined;
   /** apps/web's onTaskListChange: task checkboxes stay enabled and report their marker. */
   readonly editableTasks?: boolean | undefined;
+  readonly userMessage?: boolean | undefined;
+  readonly contextChips?: ReadonlyArray<MarkdownContextChip> | undefined;
 }
 
 function openThreadLink(event: Event, threadPath: string) {
@@ -1155,7 +1181,14 @@ function renderMarkdown(
   const blocks = (() => {
     // Parsed inert first, so a host path in an image never loads from the app's origin.
     const template = document.createElement("template");
-    template.innerHTML = renderWordsHtml(input.markdown, input.editableTasks === true);
+    template.innerHTML = renderWordsHtml(
+      input.markdown,
+      input.editableTasks === true,
+      input.userMessage === true,
+    );
+    // Ahead of images: a context reference written as an image is a chip, not a picture.
+    if (input.userMessage === true) breakSoftLines(template.content);
+    drawContextChips(template.content, input.contextChips ?? []);
     prepareImages(template.content, input.cwd, handlers.images !== null, resolve);
     node.replaceChildren(template.content);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
@@ -1213,7 +1246,14 @@ const sameInput = (a: MarkdownInput, b: MarkdownInput) =>
   a.changeRequest?.url === b.changeRequest?.url &&
   a.cwd === b.cwd &&
   a.editableTasks === b.editableTasks &&
-  sameLabels(a.environmentLabels, b.environmentLabels);
+  sameLabels(a.environmentLabels, b.environmentLabels) &&
+  a.userMessage === b.userMessage &&
+  sameChips(a.contextChips, b.contextChips);
+
+const sameChips = (
+  a: ReadonlyArray<MarkdownContextChip> | undefined,
+  b: ReadonlyArray<MarkdownContextChip> | undefined,
+) => a === b || JSON.stringify(a ?? []) === JSON.stringify(b ?? []);
 
 /** `changes`, plus `null` when the syntax colors change under drawn code blocks. */
 const withCodeRedraws = <A>(node: HTMLElement, changes: Stream.Stream<A>) =>
@@ -1315,7 +1355,8 @@ type DrawEvent =
   | { readonly _tag: "images"; readonly requests: ReadonlyArray<ImageRequest> }
   | { readonly _tag: "gallery"; readonly gallery: LightboxGallery }
   | { readonly _tag: "changeRequest"; readonly url: string }
-  | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean };
+  | { readonly _tag: "task"; readonly markerOffset: number; readonly checked: boolean }
+  | { readonly _tag: "context"; readonly contextId: string; readonly anchorId: string };
 
 /** `MountWordsMarkdown` that reports presses to `ChatMarkdown`, and shows which table copied. */
 const DrawChatMarkdown = Mount.makeStream(
@@ -1437,6 +1478,20 @@ const DrawChatMarkdown = Mount.makeStream(
             offer({ _tag: "changeRequest", url: link.href });
             return;
           }
+          const context =
+            event.target instanceof Element
+              ? event.target.closest<HTMLElement>("[data-context-chip]")
+              : null;
+          if (context !== null) {
+            event.preventDefault();
+            event.stopPropagation();
+            offer({
+              _tag: "context",
+              contextId: context.dataset.contextChip ?? "",
+              anchorId: context.id,
+            });
+            return;
+          }
           const target = chipFor(event);
           if (target === undefined) return;
           event.preventDefault();
@@ -1489,7 +1544,7 @@ const DrawChatMarkdown = Mount.makeStream(
   },
 );
 
-const TableFormat = Schema.Literals(["markdown", "csv", "html", "chat"]);
+const TableFormat = Schema.Literals(["markdown", "csv", "html", "chat", "png"]);
 
 /**
  * What `ChatMarkdown` leaves to its owner. `path` is the absolute path without its position, with
@@ -1514,6 +1569,10 @@ export const ChatMarkdownEvents = UiSchema.TaggedEnum({
   /** A plain click on a pull request or issue link, which the owner may open beside the thread. */
   RequestedOpenChangeRequest: { url: Schema.String },
   /** With `editableTasks`: a task checkbox toggled; `markerOffset` is its `[ ]` in the markdown. */
+  /** An HTML or PDF file opened in the thread's integrated browser; only with `canOpenInBrowser`. */
+  RequestedOpenInBrowser: { path: Schema.String },
+  /** A pressable context chip; `anchorId` is its element's, for a popover over it. */
+  PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
   ToggledTask: { markerOffset: Schema.Number, checked: Schema.Boolean },
 });
 export type ChatMarkdownEvents = typeof ChatMarkdownEvents.Type;
@@ -1533,12 +1592,14 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
   },
   ClosedFileMenu: {},
   PickedFileAction: { value: Schema.String },
+  FailedDownloadFile: { message: Schema.String },
   PressedRunCommand: { command: Schema.String },
   PressedChangeRequestLink: { url: Schema.String },
   StartedFileChipDrag: { path: Schema.String },
   RequestedImages: { requests: Schema.Array(ImageRequestSchema) },
   ResolvedImages: { images: ImageUrls },
   PressedImage: { gallery: LightboxGallery },
+  PressedContextChip: { contextId: Schema.String, anchorId: Schema.String },
 });
 
 const CopyTable = Command.make(
@@ -1564,6 +1625,38 @@ const CopyTable = Command.make(
       }),
     ),
 );
+
+/** apps/web MarkdownTable's "Copy as PNG": the drawn table, painted from its computed layout. */
+const CopyTablePng = Command.make(
+  "t3/markdown/CopyTablePng",
+  { args: { anchorId: Schema.String } },
+  ({ anchorId }) =>
+    Effect.tryPromise({
+      try: () => {
+        // The table lives in the markdown mount's DOM, beside its copy button.
+        const table = document
+          .getElementById(anchorId)
+          ?.closest(".t3-chat-table")
+          ?.querySelector("table");
+        if (table == null) return Promise.reject(new Error("The table left the page."));
+        const image = import("./tablePng.ts").then((module) => module.renderTablePng(table));
+        // The clipboard can refuse before it reads the image; its rejection then reports the copy.
+        void image.catch(() => undefined);
+        // Safari rejects a clipboard write that starts after an await, so hand it the promise.
+        return navigator.clipboard.write([new ClipboardItem({ "image/png": image })]);
+      },
+      catch: () => "clipboard unavailable",
+    }).pipe(
+      Effect.match({
+        onSuccess: () => ChatMarkdownMessage.CompletedCopyTable({ anchorId }),
+        onFailure: () => Component.noop,
+      }),
+    ),
+);
+
+// Insecure origins (plain http over a LAN or tailnet) have no async clipboard for images.
+const canCopyPng = () =>
+  typeof ClipboardItem !== "undefined" && typeof navigator.clipboard?.write === "function";
 
 const CopyPath = Command.make(
   "t3/markdown/CopyPath",
@@ -1651,8 +1744,33 @@ class PreviewMedia extends Command.Service<PreviewMedia>()("t3/markdown/PreviewM
   );
 }
 
-const withoutTrailingSeparator = (path: string) =>
-  path.length > 1 ? path.replace(/[\\/]+$/, "") : path;
+/** apps/web useFileDownload: the file from the host, saved under its own name. */
+class DownloadFile extends Command.Service<DownloadFile>()("t3/markdown/DownloadFile", {
+  args: { cwd: Schema.String, path: Schema.String },
+  success: Schema.Union([ChatMarkdownMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return ({ cwd, path }) =>
+        api.assetUrl({ _tag: "draft-workspace-file", cwd, path, disposition: "attachment" }).pipe(
+          Effect.match({
+            onSuccess: (url) => {
+              const anchor = document.createElement("a");
+              anchor.href = url;
+              anchor.download = path.split(/[\\/]/).at(-1) || path;
+              anchor.click();
+              return Component.noop;
+            },
+            onFailure: (error) =>
+              ChatMarkdownMessage.FailedDownloadFile({
+                message: ThreadApi.threadApiErrorText(error),
+              }),
+          }),
+        );
+    }),
+  );
+}
 
 const openFileEvent = (target: FileChipTarget) =>
   ChatMarkdownEvents.RequestedOpenFile({
@@ -1673,6 +1791,25 @@ const defaultRevealKind = (): FileManagerRevealKind => {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform.toLowerCase();
   return platform.includes("mac") ? "finder" : platform.includes("win") ? "file-explorer" : "files";
 };
+
+const fileMenuContext = (
+  props: {
+    readonly actions?: boolean | undefined;
+    readonly threadId?: ThreadId | undefined;
+    readonly revealKind?: FileManagerRevealKind | undefined;
+    readonly cwd?: string | undefined;
+    readonly canOpenInBrowser?: boolean | undefined;
+  },
+  resolve: M,
+): FileMenuContext => ({
+  actions: props.actions === true,
+  canPreview: props.threadId !== undefined,
+  revealKind: props.revealKind ?? defaultRevealKind(),
+  canOpenInBrowser: props.canOpenInBrowser === true,
+  cwd: props.cwd,
+  macHost: typeof navigator !== "undefined" && isMacPlatform(navigator.platform),
+  resolve,
+});
 
 /**
  * apps/web ChatMarkdown's prose: markdown drawn into one element, whose tables' copy buttons
@@ -1700,6 +1837,11 @@ export const ChatMarkdown = Html.component({
     environmentLabels: Schema.optional(EnvironmentLabels),
     /** apps/web's onTaskListChange: task checkboxes toggle as `ToggledTask` events. */
     editableTasks: Schema.optional(Schema.Boolean),
+    /** The owner can show files in the thread's integrated browser, for `RequestedOpenInBrowser`. */
+    canOpenInBrowser: Schema.optional(Schema.Boolean),
+    /** A sent message, which renders as apps/web's: see `MarkdownArgs.userMessage`. */
+    userMessage: Schema.optional(Schema.Boolean),
+    contextChips: Schema.optional(Schema.Array(MarkdownContextChip)),
   }),
   model: Schema.Struct({
     menu: Schema.NullOr(TableCopy),
@@ -1721,6 +1863,9 @@ export const ChatMarkdown = Html.component({
       PickedTableFormat: ($, { format }) => {
         const menu = $.model.menu;
         if (menu === null) return $;
+        if (format === "png") {
+          return $.evolve({ menu: () => null }).run(CopyTablePng.make({ anchorId: menu.anchorId }));
+        }
         return $.evolve({ menu: () => null }).run(
           CopyTable.make({
             anchorId: menu.anchorId,
@@ -1740,12 +1885,10 @@ export const ChatMarkdown = Html.component({
         $.model.copied === anchorId ? $.evolve({ copied: () => null }) : $,
       PressedFileChip: ($, { target, gesture, x, y }) => {
         if (gesture === "menu" || $.props.actions !== true) {
-          const items = fileChipMenuItems(target, {
-            actions: $.props.actions === true,
-            canPreview: $.props.threadId !== undefined,
-            revealKind: $.props.revealKind ?? defaultRevealKind(),
-            resolve: messagesFor($.reads.i18n.locale),
-          });
+          const items = fileMenuItems(
+            target,
+            fileMenuContext($.props, messagesFor($.reads.i18n.locale)),
+          );
           return $.evolve({ fileMenu: () => target }).run(
             ...nativeMenu(
               items.map((item) => ({ id: item.value, label: item.label })),
@@ -1766,8 +1909,22 @@ export const ChatMarkdown = Html.component({
       ClosedFileMenu: ($) => $.evolve({ fileMenu: () => null }),
       PickedFileAction: ($, { value }) => {
         const target = $.model.fileMenu;
-        if (target === null || !isFileChipMenuAction(value)) return $;
+        if (target === null) return $;
         const closed = $.evolve({ fileMenu: () => null });
+        if (value === "open-in-browser") {
+          return closed.emit(
+            ChatMarkdownEvents.RequestedOpenInBrowser({
+              path: withoutTrailingSeparator(target.path),
+            }),
+          );
+        }
+        if (value === "download") {
+          const cwd = $.props.cwd;
+          return cwd === undefined
+            ? closed
+            : closed.run(DownloadFile.make({ cwd, path: withoutTrailingSeparator(target.path) }));
+        }
+        if (!isFileChipMenuAction(value)) return $;
         switch (value) {
           case "files":
             return closed.emit(openFileEvent(target));
@@ -1800,6 +1957,18 @@ export const ChatMarkdown = Html.component({
             );
         }
       },
+      FailedDownloadFile: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: "markdown-file-download",
+            variant: "error",
+            title: m(msg("Could not download file")),
+            description: message || m(msg("Please try again.")),
+          }),
+        );
+      },
       PressedRunCommand: ($, { command }) =>
         $.props.actions === true
           ? $.emit(ChatMarkdownEvents.RequestedRunInTerminal({ command }))
@@ -1816,6 +1985,8 @@ export const ChatMarkdown = Html.component({
       },
       ResolvedImages: ($, { images }) => $.evolve({ images: (prev) => ({ ...prev, ...images }) }),
       PressedImage: ($, { gallery }) => $.run(ShowLightbox.make(gallery)),
+      PressedContextChip: ($, { contextId, anchorId }) =>
+        $.emit(ChatMarkdownEvents.PressedContextChip({ contextId, anchorId })),
     },
     view: (h, model) => {
       const props = h.props;
@@ -1839,6 +2010,8 @@ export const ChatMarkdown = Html.component({
             ...(props.changeRequest ? { changeRequest: props.changeRequest } : {}),
             ...(props.cwd ? { cwd: props.cwd } : {}),
             ...(props.environmentLabels ? { environmentLabels: props.environmentLabels } : {}),
+            ...(props.userMessage === true ? { userMessage: true } : {}),
+            ...(props.contextChips ? { contextChips: props.contextChips } : {}),
           }).pipe(
             Mount.map((event) => {
               switch (event._tag) {
@@ -1861,6 +2034,11 @@ export const ChatMarkdown = Html.component({
                   return ChatMarkdownMessage.PressedImage({ gallery: event.gallery });
                 case "changeRequest":
                   return ChatMarkdownMessage.PressedChangeRequestLink({ url: event.url });
+                case "context":
+                  return ChatMarkdownMessage.PressedContextChip({
+                    contextId: event.contextId,
+                    anchorId: event.anchorId,
+                  });
                 case "task":
                   return ChatMarkdownMessage.ToggledTaskCheckbox({
                     markerOffset: event.markerOffset,
@@ -1879,16 +2057,9 @@ export const ChatMarkdown = Html.component({
               { value: "csv", label: m(msg("Copy as CSV")) },
               { value: "html", label: m(msg("Copy as HTML")) },
               { value: "chat", label: m(msg("Copy for chat apps")) },
+              ...(canCopyPng() ? [{ value: "png", label: m(msg("Copy as PNG")) }] : []),
             ];
-      const fileItems =
-        fileMenu === null
-          ? []
-          : fileChipMenuItems(fileMenu, {
-              actions,
-              canPreview: props.threadId !== undefined,
-              revealKind: props.revealKind ?? defaultRevealKind(),
-              resolve: m,
-            });
+      const fileItems = fileMenu === null ? [] : fileMenuItems(fileMenu, fileMenuContext(props, m));
       // One wrapper whether or not a menu shows, so opening it never remounts the markdown.
       return h.div.class("contents").children(
         body,
@@ -1907,7 +2078,9 @@ export const ChatMarkdown = Html.component({
               onPick: (value) =>
                 ChatMarkdownMessage.PickedTableFormat({
                   format:
-                    value === "csv" || value === "html" || value === "chat" ? value : "markdown",
+                    value === "csv" || value === "html" || value === "chat" || value === "png"
+                      ? value
+                      : "markdown",
                 }),
             }),
             view: (parts) =>
@@ -1946,6 +2119,7 @@ export const ChatMarkdown = Html.component({
     Component.provide([
       ResolveMarkdownImages.layer,
       PreviewMedia.layer,
+      DownloadFile.layer,
       ShowNativeMenu.layer,
       ShowLightbox.layer,
     ]),

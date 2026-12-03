@@ -5,6 +5,7 @@ import { Story } from "effect/ui/testing";
 
 import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
 import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
+import { TimelineRowEvents } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -104,6 +105,23 @@ describe("ThreadTimeline", () => {
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadTimeline, { ...props, rows: [] });
       assert.strictEqual(s.model.placement, "placed");
+    }),
+  );
+
+  it.effect("keeps a full-screen app's row until it leaves full screen", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadTimeline, props);
+      const entered = TimelineRowEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: true });
+      s.send(ThreadTimelineMessage.EmittedRow({ event: entered })).emitted(
+        ThreadTimelineEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: true }),
+      );
+      assert.strictEqual(s.model.fullscreenRowId, "m-2");
+
+      const left = TimelineRowEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: false });
+      s.send(ThreadTimelineMessage.EmittedRow({ event: left })).emitted(
+        ThreadTimelineEvents.ChangedAppFullscreen({ rowId: "m-2", fullscreen: false }),
+      );
+      assert.isNull(s.model.fullscreenRowId);
     }),
   );
 });

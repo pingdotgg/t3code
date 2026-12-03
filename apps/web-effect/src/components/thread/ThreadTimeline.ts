@@ -68,6 +68,8 @@ export const ThreadTimelineProps = Schema.Struct({
   cwd: Schema.optional(Schema.String),
   /** The thread's environment, where work entries read their full output; none for a guest. */
   environmentId: Schema.optional(EnvironmentId),
+  /** The owner can show HTML and PDF files in the thread's integrated browser. */
+  canOpenInBrowser: Schema.optional(Schema.Boolean),
   /**
    * A selector for the element that scrolls the list. Without one the list looks for the nearest
    * scrolling ancestor, reading each ancestor's computed style on every sync.
@@ -170,7 +172,15 @@ interface TimelineLayout {
   readonly itemKeyOfRow: ReadonlyMap<string, string>;
   /** Steers straight after another of the user's steers: only the first is marked. */
   readonly continuesSteer: ReadonlySet<string>;
+  /** The user's own messages with one of theirs just after or before, which share corners. */
+  readonly groupedWithNext: ReadonlySet<string>;
+  readonly groupedWithPrevious: ReadonlySet<string>;
+  /** An approval or an answer is pending, which an MCP app leaves full screen for. */
+  readonly awaitingUser: boolean;
 }
+
+const isOwnMessage = (row: ThreadRow | undefined) =>
+  row?._tag === "UserMessage" && row.attribution === null;
 
 const isOwnSteer = (row: ThreadRow | undefined) =>
   row?._tag === "UserMessage" &&
@@ -206,8 +216,14 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
   const itemKeyOfRow = new Map<string, string>();
   // apps/web MessagesTimeline.logic continuesSteer.
   const continuesSteer = new Set<string>();
+  // apps/web MessagesTimeline.logic groupedWithNext / groupedWithPrevious.
+  const groupedWithNext = new Set<string>();
+  const groupedWithPrevious = new Set<string>();
   rows.forEach((row, at) => {
     if (isOwnSteer(row) && isOwnSteer(rows[at - 1])) continuesSteer.add(row.id);
+    if (!isOwnMessage(row)) return;
+    if (isOwnMessage(rows[at + 1])) groupedWithNext.add(row.id);
+    if (isOwnMessage(rows[at - 1])) groupedWithPrevious.add(row.id);
   });
   let index = 0;
   while (index < rows.length) {
@@ -234,9 +250,30 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
     }
     items.push({ _tag: "Fold", header: current, folded });
   }
-  const layout = { items, keys, itemKeyOfRow, continuesSteer };
+  const layout = {
+    items,
+    keys,
+    itemKeyOfRow,
+    continuesSteer,
+    groupedWithNext,
+    groupedWithPrevious,
+    awaitingUser: rowsAwaitUser(rows),
+  };
   layoutCache.set(rows, layout);
   return layout;
+}
+
+/** apps/web ChatView's awaitingUser: a pending approval, question or secret request. */
+function rowsAwaitUser(rows: ReadonlyArray<ThreadRow>) {
+  return rows.some(
+    (row) =>
+      row._tag === "ApprovalRequest" ||
+      (row._tag === "SecretRequest" && row.pending) ||
+      (row._tag === "WorkGroup" &&
+        row.entries.some(
+          (entry) => entry.itemType === "user_input_request" && entry.status === "running",
+        )),
+  );
 }
 
 /** apps/web MessagesTimeline spaces rows by kind, not with one gap. */
@@ -247,6 +284,11 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
       return "pb-1.5";
     case "Status":
       return "";
+    case "Thinking":
+      return "pb-2";
+    case "UserMessage":
+      // apps/web: the user's own messages in a row sit close.
+      return isOwnMessage(row) && isOwnMessage(next) ? "pb-1" : "pb-4";
     case "WorkGroup":
     case "Notification":
       return next?._tag === "WorkGroup" || next?._tag === "Notification" ? "pb-1" : "pb-2";
@@ -277,7 +319,8 @@ function row(
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
-  const continuesSteer = timelineLayout(props.rows).continuesSteer.has(value.id);
+  const layout = timelineLayout(props.rows);
+  const continuesSteer = layout.continuesSteer.has(value.id);
   return TimelineRow(h, {
     key: value.id,
     props: {
@@ -292,9 +335,13 @@ function row(
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",
       ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
+      ...(props.canOpenInBrowser === true ? { canOpenInBrowser: true } : {}),
       // Only an app row reads it, so a switch re-renders no other row.
       ...(value._tag === "McpApp" && props.onScreen === false ? { onScreen: false } : {}),
+      ...(value._tag === "McpApp" && layout.awaitingUser ? { awaitingUser: true } : {}),
       ...(continuesSteer ? { continuesSteer: true } : {}),
+      ...(layout.groupedWithNext.has(value.id) ? { groupedWithNext: true } : {}),
+      ...(layout.groupedWithPrevious.has(value.id) ? { groupedWithPrevious: true } : {}),
       ...(props.citation?.rowId === value.id
         ? { citedPlanOpen: collapsedCitation !== props.citation.nonce }
         : {}),
@@ -429,6 +476,8 @@ export const ThreadTimeline = Html.component({
      * reported settling, so its first painted frame is where it lands.
      */
     placement: Schema.Literals(["waiting", "scrolling", "placed"]),
+    /** apps/web fullscreenAppRowId: the app or page row in full screen stays rendered. */
+    fullscreenRowId: Schema.NullOr(Schema.String),
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
@@ -440,6 +489,7 @@ export const ThreadTimeline = Html.component({
     opening: null,
     reopened: model.reopened + 1,
     placement: "waiting" as const,
+    fullscreenRowId: null,
   }),
 }).make({
   init: ($) => ({
@@ -452,6 +502,7 @@ export const ThreadTimeline = Html.component({
         : { nonce: $.props.scrollRequest.nonce, rowId: $.props.resume },
     placement: $.props.rows.length === 0 ? "placed" : "waiting",
     reopened: 0,
+    fullscreenRowId: null,
     released: false,
   }),
   update: {
@@ -475,7 +526,12 @@ export const ThreadTimeline = Html.component({
           })
         : event._tag === "ToggledDisclosure"
           ? $.evolve({ followHeld: true })
-          : $.emit(event),
+          : event._tag === "ChangedAppFullscreen"
+            ? $.evolve({
+                fullscreenRowId: (current) =>
+                  event.fullscreen ? event.rowId : current === event.rowId ? null : current,
+              }).emit(event)
+            : $.emit(event),
     NavigatedUp: ($) =>
       $.model.released
         ? $
@@ -514,6 +570,9 @@ export const ThreadTimeline = Html.component({
     const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
     const hits = findInRows(props.rows, props.findQuery).rowIds;
     const target = scrollTarget(props, model, itemKeyOfRow);
+    const fullscreenKey =
+      model.fullscreenRowId === null ? undefined : itemKeyOfRow.get(model.fullscreenRowId);
+    const fullscreenIndex = fullscreenKey === undefined ? -1 : keys.indexOf(fullscreenKey);
     const anchorKey = props.anchorRowId == null ? undefined : itemKeyOfRow.get(props.anchorRowId);
     const scrollContainer = props.scrollContainer ?? null;
     const gapsByKey = new Map<string | null, Array<string>>();
@@ -576,6 +635,7 @@ export const ThreadTimeline = Html.component({
             model.followHeld || anchorKey !== undefined
               ? false
               : { threshold: FOLLOW_THRESHOLD_PX },
+          ...(fullscreenIndex < 0 ? {} : { sticky: [fullscreenIndex] }),
           scrollTo: {
             target:
               target.key === undefined

@@ -8,8 +8,12 @@ import {
   deriveThreadStructureRuntime,
   notificationChildThreadId,
   deriveProviderSubagentStatus,
+  deriveProviderExtensionStatuses,
 } from "@t3tools/client-runtime/state/thread-execution";
+import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { resolveModelSwitchChange } from "@t3tools/client-runtime/handoff";
+import { rewindFileRestore } from "@t3tools/client-runtime/state/thread-repositories";
 import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
@@ -19,7 +23,10 @@ import {
   turnItemIsWorkspacePreparation,
   workspacePreparationRetryRunIds,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
-import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import {
+  commandDisplayText,
+  commandProgramName,
+} from "@t3tools/client-runtime/work-log/command-label";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -35,7 +42,9 @@ import {
   contextCompactionLabel,
   contextCompactionTokenCounts,
   commandlessCommandLabel,
+  genericCommandStatusLabel,
   liveActivityToolStatus,
+  liveThoughtLine,
   normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -48,6 +57,8 @@ import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-lo
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
+  isThreadMoveMessage,
+  type ModelSelection,
   missingWorkspacePath,
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2ThreadProjection,
@@ -58,10 +69,12 @@ import {
   parseGoalCommand,
   OrchestrationV2ExecutionNode,
   CheckpointId,
+  EnvironmentId,
   ThreadId,
   CheckpointScopeId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   TurnItemId,
   ProviderThreadId,
   ThreadGuestShare,
@@ -159,15 +172,33 @@ export const WorkEntry = Schema.Struct({
   fetch: Schema.NullOr(
     Schema.Struct({ threadId: ThreadId, itemId: TurnItemId, revision: Schema.String }),
   ),
+  /** A thread this entry created, which its "Open chat" opens. */
+  createdThread: Schema.optional(
+    Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
+  ),
 });
 export type WorkEntry = typeof WorkEntry.Type;
 
 const FoldId = Schema.NullOr(Schema.String);
 
+export const ResponseSubagent = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  /** A task sent to a linked environment: its thread lives there. */
+  environmentId: Schema.optional(EnvironmentId),
+});
+export type ResponseSubagent = typeof ResponseSubagent.Type;
+
 export const RewindTarget = Schema.Struct({
   checkpointId: CheckpointId,
   scopeId: CheckpointScopeId,
   canRestoreFiles: Schema.Boolean,
+  /**
+   * The thread's own snapshot is missing but its task folder's repositories have one: they can
+   * restore if the task folder at this path does not keep the project as a worktree (apps/web
+   * rewindFileRestore).
+   */
+  repositoriesFrom: Schema.optional(Schema.String),
 });
 export type RewindTarget = typeof RewindTarget.Type;
 
@@ -252,9 +283,15 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** Who sent it when not the user: another agent's message folds to one line. */
     attribution: Schema.NullOr(Schema.Literals(["automation", "agent", "t3code", "guest"])),
     sender: Schema.NullOr(Schema.String),
+    /** Another agent's thread here that sent it, which its fold opens. */
+    senderThreadId: Schema.optional(ThreadId),
+    /** The scheduled task an automation's message came from: its title sums the message up. */
+    scheduledTaskId: Schema.optional(ScheduledTaskId),
     intent: Schema.String,
     /** A steer the agent has not read yet. */
     unread: Schema.Boolean,
+    /** apps/web UserMessageProjectedStatus: a status other than done or waiting, as a pill. */
+    projectedStatus: Schema.optional(Schema.String),
     rewind: Schema.NullOr(RewindTarget),
   },
   AssistantMessage: {
@@ -272,6 +309,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** Its run drew an HTML render or app, so an empty reply is not "(empty response)". */
     embedsResult: Schema.Boolean,
     canFork: Schema.Boolean,
+    /** The subagents whose results it reported on, which a reply to it names. */
+    replySubagents: Schema.optional(Schema.Array(ResponseSubagent)),
   },
   WorkGroup: {
     id: Schema.String,
@@ -349,12 +388,15 @@ export const ThreadRow = UiSchema.TaggedEnum({
     foldId: FoldId,
     label: Schema.String,
     detail: Schema.String,
-    icon: Schema.Literals(["stop", "fork", "sideChat", "bot"]),
+    /** `none` draws no icon, as apps/web's model switch. */
+    icon: Schema.Literals(["stop", "fork", "sideChat", "bot", "eraser", "monitorUp", "none"]),
     /** The thread its action opens; the divider is plain when null. */
     threadId: Schema.NullOr(ThreadId),
     actionLabel: Schema.String,
     /** A worktree preparation that stopped and can run again (apps/web V2LifecycleRow Retry). */
     retryRunId: Schema.optional(RunId),
+    /** False when `detail` is stored copy that follows the label without a "·". */
+    detailSeparator: Schema.optional(Schema.Boolean),
   },
   Notice: {
     id: Schema.String,
@@ -463,6 +505,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     /** A failed worktree preparation that can run again. */
     retryRunId: Schema.optional(RunId),
   },
+  /** apps/web ThinkingTimelineRow: the running turn has nothing else live to show. */
+  Thinking: { id: Schema.String },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
     id: Schema.String,
@@ -566,6 +610,10 @@ export const ThreadMeta = Schema.Struct({
   ),
   /** The agent's open questions, oldest first; the composer asks the first. */
   pendingQuestions: Schema.Array(PendingQuestion),
+  /** The provider session's extension status lines (apps/web deriveProviderExtensionStatuses). */
+  extensionStatuses: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })),
+  /** The thread's worktree is still being made, or failed before its first run started. */
+  worktreePending: Schema.Boolean,
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -596,6 +644,8 @@ export const emptyThreadMeta: ThreadMeta = {
   earlierError: null,
   historyGaps: [],
   pendingQuestions: [],
+  extensionStatuses: [],
+  worktreePending: false,
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -942,6 +992,145 @@ export function workEntryLabel(entry: WorkEntry, resolve: M, workspaceRoot?: str
   return displayLabel(presentationEntry(item, resolve), resolve, workspaceRoot || undefined);
 }
 
+type SubagentChild = {
+  readonly threadId: ThreadId;
+  readonly environmentId?: EnvironmentId;
+  readonly title: string | null;
+};
+
+/**
+ * apps/web readResponseSubagents: the subagents a response reported on. A result reaches the
+ * thread as a message from the subagent's thread or a completion notice, so the inputs just
+ * before the response decide it.
+ */
+function responseSubagents(
+  projection: OrchestrationV2ThreadProjection,
+  itemId: string,
+): ReadonlyArray<ResponseSubagent> {
+  const items = projection.visibleTurnItems;
+  const isInput = (index: number) => {
+    const type = items[index]?.item.type;
+    return type === "user_message" || type === "notification";
+  };
+  let index = items.findIndex((projected) => projected.sourceItemId === itemId) - 1;
+  while (index >= 0 && !isInput(index)) index -= 1;
+  if (index < 0) return [];
+
+  const byTask = new Map<string, SubagentChild>();
+  const local = new Map<string, SubagentChild>();
+  const remember = (
+    taskId: string,
+    childThreadId: ThreadId | null,
+    remote:
+      | {
+          readonly threadId: ThreadId;
+          readonly environmentId: EnvironmentId;
+          readonly title?: string | undefined;
+        }
+      | undefined,
+    title: string | null,
+  ) => {
+    if (childThreadId !== null) {
+      const child = { threadId: childThreadId, title };
+      byTask.set(taskId, child);
+      local.set(childThreadId, child);
+    } else if (remote) {
+      byTask.set(taskId, {
+        threadId: remote.threadId,
+        environmentId: remote.environmentId,
+        title: title ?? remote.title ?? null,
+      });
+    }
+  };
+  for (const { item } of items) {
+    if (item.type === "subagent") {
+      remember(item.subagentId, item.childThreadId, item.remoteChild, null);
+    }
+  }
+  for (const subagent of projection.subagents) {
+    remember(subagent.id, subagent.childThreadId, subagent.remoteChild, subagent.title);
+  }
+
+  const found = new Map<string, SubagentChild>();
+  const add = (child: SubagentChild | undefined) => {
+    if (child) found.set(`${child.environmentId ?? ""}:${child.threadId}`, child);
+  };
+  for (; index >= 0 && isInput(index); index -= 1) {
+    const item = items[index]!.item;
+    if (item.type === "notification") {
+      if ("childThreadId" in item.source && item.source.childThreadId !== undefined) {
+        const threadId = item.source.childThreadId;
+        add(local.get(threadId) ?? { threadId, title: null });
+      }
+      for (const taskId of "taskIds" in item.source ? item.source.taskIds : []) {
+        add(byTask.get(taskId));
+      }
+    } else if (item.type === "user_message") {
+      const message = projection.messages.find(({ id }) => id === item.messageId);
+      for (const taskId of message?.delegatedCompletion?.taskIds ?? []) add(byTask.get(taskId));
+      // A sender counts only as this thread's subagent: a child's first message comes from its parent.
+      if (item.senderThreadId !== undefined) add(local.get(item.senderThreadId));
+    }
+  }
+  // apps/web falls back to the thread's shell title, which the timeline does not hold.
+  return [...found.values()].map(({ title, ...child }) => ({
+    ...child,
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the reply record sent to the agent, as apps/web's
+    title: title?.trim() || "Agent",
+  }));
+}
+
+/** apps/web liveWorkEntryLabel: a live entry in the present tense, such as "Running ls". */
+export function liveWorkEntryLabel(
+  entry: WorkEntry,
+  resolve: M,
+  workspaceRoot: string,
+  active: boolean,
+): string {
+  const item = itemByEntry.get(entry);
+  if (item === undefined) return entry.label;
+  const presentation = presentationEntry(item, resolve);
+  const status = liveActivityToolStatus(presentation.toolLifecycleStatus, active);
+  if (presentation.itemType === "reasoning") {
+    return (
+      presentation.detail?.trim().replace(/\s+/g, " ") ||
+      (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought")))
+    );
+  }
+  const tool = resolveWorkEntryToolPresentation(
+    { ...presentation, toolLifecycleStatus: status },
+    undefined,
+    resolve,
+  );
+  if (tool) return tool.displayName;
+  const command = presentation.command?.trim();
+  if (command) {
+    const program = commandProgramName(command);
+    if (program == null) return genericCommandStatusLabel(status, resolve);
+    return resolve(
+      status === "inProgress"
+        ? msg`Running ${{ program }}`
+        : status === "failed"
+          ? msg`Failed ${{ program }}`
+          : status === "declined"
+            ? msg`Declined ${{ program }}`
+            : status === "stopped"
+              ? msg`Stopped ${{ program }}`
+              : msg`Ran ${{ program }}`,
+    );
+  }
+  return (
+    commandlessCommandLabel(presentation, status, resolve) ??
+    displayLabel(presentation, resolve, workspaceRoot || undefined)
+  );
+}
+
+/** apps/web's live thought preview: the reasoning's first sentence or bold heading, as text. */
+export function liveThoughtPreview(entry: WorkEntry): string {
+  // apps/web THOUGHT_PREVIEW_SOURCE_MAX_LENGTH bounds what is read.
+  return liveThoughtLine(entry.output.slice(0, 8_192));
+}
+
 /** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
 export function workGroupSummary(
   row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
@@ -1006,6 +1195,11 @@ function workEntryFor(
   switch (item.type) {
     case "reasoning":
       return { ...base, output: item.text };
+    case "thread_created":
+      return {
+        ...base,
+        createdThread: { threadId: item.targetThreadId, title: item.title?.trim() || null },
+      };
     case "command_execution":
       return { ...base, output: item.output ?? "" };
     case "dynamic_tool":
@@ -1078,6 +1272,11 @@ const workCache = new WeakMap<
   { readonly presentation: WorkLogPresentationEntry; readonly entry: WorkEntry }
 >();
 const rowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
+const dividerCaches = {
+  "fresh-session": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
+  "model-switch": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
+  "thread-move": new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>(),
+};
 const extraRowCache = new WeakMap<object, { readonly sig: string; readonly row: ThreadRow }>();
 const foldedRowCache = new WeakMap<
   ThreadRow,
@@ -1592,14 +1791,73 @@ export function projectThreadSnapshot(
               : rewind.ordinalByRun.get(previousRunId);
           const checkpoint = ordinal === undefined ? undefined : rewind.byOrdinal(ordinal);
           if (checkpoint) {
+            // The server refuses file restore outside an isolated worktree.
+            const worktreePath = projection.thread.worktreePath;
+            const restore =
+              worktreePath === null
+                ? null
+                : rewindFileRestore({
+                    projection,
+                    checkpoint,
+                    taskFolder: { projectIsWorktree: false },
+                  });
             target = {
               checkpointId: checkpoint.id,
               scopeId: checkpoint.scopeId,
-              canRestoreFiles: checkpoint.status === "ready",
+              canRestoreFiles: restore === "files",
+              ...(restore === "repositories" && worktreePath !== null
+                ? { repositoriesFrom: worktreePath }
+                : {}),
             };
           }
         }
         if (runId !== null && local) previousRunId = runId;
+        // apps/web UserMessageRow: a fresh session and a model switch each draw a divider above.
+        const divider = (
+          key: keyof typeof dividerCaches,
+          fields: Partial<Extract<ThreadRow, { _tag: "Divider" }>>,
+        ) =>
+          entries.push({
+            kind: "user",
+            ...time,
+            steer: false,
+            row: cached(dividerCaches[key], item, key, () =>
+              ThreadRow.Divider({
+                id: `${key}:${item.id}`,
+                foldId: null,
+                label: "",
+                detail: "",
+                icon: "none",
+                threadId: null,
+                actionLabel: "",
+                ...fields,
+              }),
+            ),
+          });
+        if (item.freshContext === true) {
+          divider("fresh-session", { label: msg("New session"), icon: "eraser" });
+        }
+        const modelChange =
+          item.modelSwitch === undefined ? null : resolveModelSwitchChange(item.modelSwitch, []);
+        if (item.modelSwitch !== undefined && modelChange !== null) {
+          // The catalog names models; the timeline has none, so the slug stands in.
+          const describe = (selection: ModelSelection, effort: string | undefined) =>
+            [modelChange.modelChanged ? selection.model : null, effort].filter(Boolean).join(" ");
+          const { from, to } = item.modelSwitch;
+          divider("model-switch", {
+            label: `${describe(from, modelChange.effort?.from)} → ${describe(to, modelChange.effort?.to)}`,
+          });
+        }
+        // apps/web ThreadMovedRow: a moved thread's first message is where it picks up.
+        if (isThreadMoveMessage({ id: item.messageId, linkedSender: item.linkedSender })) {
+          divider("thread-move", {
+            label: msg("Thread moved"),
+            detail: msg("from another machine"),
+            detailSeparator: false,
+            icon: "monitorUp",
+          });
+          continue;
+        }
         const text = item.text || messageText.get(item.messageId) || "";
         const presentation = resolveUserMessagePresentation({
           id: item.messageId,
@@ -1610,7 +1868,7 @@ export function projectThreadSnapshot(
           scheduledTaskId: item.scheduledTaskId,
           context: item.context,
         });
-        const sig = `${text.length}:${item.status}:${target?.checkpointId ?? ""}:${target?.canRestoreFiles ?? ""}`;
+        const sig = `${text.length}:${item.status}:${target?.checkpointId ?? ""}:${target?.canRestoreFiles ?? ""}:${target?.repositoriesFrom ?? ""}`;
         entries.push({
           kind: "user",
           ...time,
@@ -1628,8 +1886,19 @@ export function projectThreadSnapshot(
               guest: item.context?.guest?.name ?? null,
               attribution: presentation.attribution,
               sender: item.linkedSender?.title?.trim() || null,
+              ...(item.linkedSender === undefined && item.senderThreadId !== undefined
+                ? { senderThreadId: item.senderThreadId }
+                : {}),
+              ...(presentation.scheduledTaskId === undefined
+                ? {}
+                : { scheduledTaskId: presentation.scheduledTaskId }),
               intent: item.inputIntent,
               unread: item.status === "pending",
+              ...(item.status === "completed" ||
+              item.status === "pending" ||
+              item.status === "waiting"
+                ? {}
+                : { projectedStatus: item.status }),
               rewind: target,
             }),
           ),
@@ -1639,6 +1908,7 @@ export function projectThreadSnapshot(
       case "assistant_message": {
         const text = item.text || messageText.get(item.messageId) || "";
         const embedsResult = runId !== null && embeddedResultRuns.has(runId);
+        const replySubagents = item.streaming ? [] : responseSubagents(projection, item.id);
         entries.push({
           kind: "assistant",
           ...time,
@@ -1646,7 +1916,7 @@ export function projectThreadSnapshot(
           row: cached(
             rowCache,
             item,
-            `${text.length}:${item.status}:${iso(item.updatedAt)}:${embedsResult}`,
+            `${text.length}:${item.status}:${iso(item.updatedAt)}:${embedsResult}:${JSON.stringify(replySubagents)}`,
             () =>
               ThreadRow.AssistantMessage({
                 id: item.id,
@@ -1660,6 +1930,7 @@ export function projectThreadSnapshot(
                 status: item.status,
                 embedsResult,
                 canFork: local && runId !== null && !item.streaming,
+                ...(replySubagents.length > 0 ? { replySubagents } : {}),
               }),
           ),
         });
@@ -2123,6 +2394,19 @@ export function projectThreadSnapshot(
     );
   }
 
+  // apps/web's thinking row: the running turn shows nothing live, no reply streams and nothing
+  // waits on the user.
+  if (activeRun && activeRun.status !== "preparing" && compactingOnReturn === null) {
+    const last = rows.at(-1);
+    const live =
+      last !== undefined &&
+      ((last._tag === "WorkGroup" && last.live) ||
+        (last._tag === "AssistantMessage" && last.streaming));
+    const awaiting =
+      pendingRequests.size > 0 || rows.some((row) => row._tag === "SecretRequest" && row.pending);
+    if (!live && !awaiting) rows.push(ThreadRow.Thinking({ id: `thinking:${activeRun.id}` }));
+  }
+
   const settledAt =
     projection.thread.settledOverride === "settled" ? iso(projection.thread.settledAt) : null;
   const snoozedUntil = iso(projection.thread.snoozedUntil) || null;
@@ -2208,6 +2492,11 @@ export function projectThreadSnapshot(
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
       pendingQuestions: pendingQuestionsOf(projection),
+      extensionStatuses: deriveProviderExtensionStatuses(projection),
+      worktreePending: orchestrationV2WorktreePending(
+        projection.thread.worktreePath,
+        projection.runs,
+      ),
     },
   };
 }

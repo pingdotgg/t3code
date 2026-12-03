@@ -6,7 +6,7 @@ import { Locator } from "effect/ui/testing";
 
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import { PlayWhileVisible } from "./mounts.ts";
-import { TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
+import { MeasureTallEnoughToFold, TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
 
@@ -84,12 +84,14 @@ describe("TimelineRow", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });
       s.expect(Locator.text("Steer · waiting to be read")).toExist();
+      s.expectMount(MeasureTallEnoughToFold());
       const continued = yield* HtmlScene.make(TimelineRow, {
         ...base,
         row: steer,
         continuesSteer: true,
       });
       continued.expect(Locator.text("Steer · waiting to be read")).toBeAbsent();
+      continued.expectMount(MeasureTallEnoughToFold());
     }),
   );
 

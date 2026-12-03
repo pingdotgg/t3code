@@ -6,7 +6,12 @@ import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
 import { mFallback } from "gt-i18n";
 
-import { projectThreadSnapshot, ThreadRow, workEntryLabel } from "./timeline.ts";
+import {
+  liveWorkEntryLabel,
+  projectThreadSnapshot,
+  ThreadRow,
+  workEntryLabel,
+} from "./timeline.ts";
 import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
 
 const decodeRuntimeRequest = Schema.decodeUnknownSync(
@@ -278,4 +283,60 @@ it("asks an open question in the composer and notes it in the timeline", () => {
     row._tag === "WorkGroup" ? row.entries.map((entry) => mFallback(entry.label)) : [],
   );
   assert.include(labels, "Input requested");
+});
+
+it("a running turn shows its running tool live, and thinking once nothing runs", () => {
+  const running = (status: "running" | "completed") => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user")],
+    messages: [message("msg-user", "run-1", "List the files")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "List the files",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(1, { id: "cmd-1", type: "command_execution", input: "ls src", status }),
+    ],
+  });
+
+  const live = projectThreadSnapshot(running("running")).rows;
+  const group = live.find((row) => row._tag === "WorkGroup");
+  assert.isTrue(group?._tag === "WorkGroup" && group.live);
+  assert.strictEqual(
+    group?._tag === "WorkGroup" ? liveWorkEntryLabel(group.entries[0]!, mFallback, "", true) : "",
+    "Running ls",
+  );
+  assert.isFalse(live.some((row) => row._tag === "Thinking"));
+
+  assert.strictEqual(projectThreadSnapshot(running("completed")).rows.at(-1)?._tag, "Thinking");
+});
+
+it("a message that starts a fresh session is headed by a New session divider", () => {
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    messages: [message("msg-user", "run-1", "Start over")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "Start over",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        freshContext: true,
+      }),
+    ],
+  }).rows;
+  const at = rows.findIndex((row) => row._tag === "UserMessage");
+  const divider = rows[at - 1];
+  assert.strictEqual(divider?._tag === "Divider" ? mFallback(divider.label) : "", "New session");
 });

@@ -1,4 +1,4 @@
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
@@ -7,6 +7,8 @@ import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/t
 import { attachmentMessage } from "../../domain/thread/timeline.test-fixtures.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
+import { ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
+import { McpAppEvent } from "./frames.ts";
 import { TimelineRow, TimelineRowEvents, TimelineRowMessage } from "./TimelineRow.ts";
 
 const threadId = ThreadId.make("thread-1");
@@ -120,6 +122,122 @@ describe("TimelineRow", () => {
       s.send(TimelineRowMessage.ClosedSavePlan({ lastPath: "docs/ship-it.md" }));
       assert.isFalse(s.model.savingPlan);
       assert.strictEqual(s.model.lastPlanPath, "docs/ship-it.md");
+    }),
+  );
+});
+
+describe("TimelineRow user message", () => {
+  it.effect("a thread chip in the message's markdown opens that thread", () =>
+    Effect.gen(function* () {
+      const other = ThreadId.make("thread-2");
+      const s = yield* Story.make(TimelineRow, {
+        ...props,
+        row: ThreadRow.UserMessage({
+          id: "u1",
+          messageId: "u1",
+          runId: null,
+          text: "See [Plan](t3-context://v1/thread/thread_plan)",
+          createdAt: "",
+          attachments: [],
+          images: [],
+          context: [
+            {
+              id: "thread_plan",
+              kind: "thread",
+              label: "Plan",
+              detail: "",
+              threadId: other,
+              attachmentId: null,
+              screenshot: null,
+              heading: "",
+            },
+          ],
+          guest: null,
+          attribution: null,
+          sender: null,
+          intent: "turn_start",
+          unread: false,
+          rewind: null,
+        }),
+      });
+      s.send(
+        TimelineRowMessage.EmittedMarkdown({
+          event: ChatMarkdownEvents.PressedContextChip({
+            contextId: "thread_plan",
+            anchorId: "t3-context-chip-1",
+          }),
+        }),
+      ).emitted(TimelineRowEvents.RequestedOpenThread({ threadId: other }));
+    }),
+  );
+});
+
+describe("TimelineRow assistant message", () => {
+  it.effect("a reply names the response by its opening, as apps/web's", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, {
+        ...props,
+        environmentId: memoryEnvironmentId,
+        row: ThreadRow.AssistantMessage({
+          id: "answer-1",
+          messageId: "msg-answer",
+          foldId: null,
+          runId: null,
+          text: "  Added clamp to src/math.ts.",
+          streaming: false,
+          createdAt: "",
+          updatedAt: "",
+          status: "completed",
+          embedsResult: false,
+          canFork: false,
+        }),
+      });
+      s.send(TimelineRowMessage.PressedReply()).emitted(
+        TimelineRowEvents.RequestedReply({
+          citation: {
+            version: 1,
+            environmentId: memoryEnvironmentId,
+            threadId,
+            messageId: MessageId.make("msg-answer"),
+            text: "Added clamp to src/math.ts.",
+            start: 1,
+            end: 28,
+            prefix: " ",
+            suffix: "",
+          },
+          itemId: TurnItemId.make("answer-1"),
+          subagents: [],
+        }),
+      );
+    }),
+  );
+});
+
+describe("TimelineRow MCP app", () => {
+  it.effect("hands the app's approved message and its full screen to the thread", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, {
+        ...props,
+        row: ThreadRow.McpApp({
+          id: "app-1",
+          foldId: null,
+          threadId,
+          itemId: TurnItemId.make("item-app"),
+          revision: "r1",
+          server: "figma",
+          appJson: "{}",
+        }),
+      });
+      s.send(
+        TimelineRowMessage.EmittedMcpApp({
+          event: McpAppEvent.RequestedSendMessage({ text: "Make it blue" }),
+        }),
+      ).emitted(TimelineRowEvents.RequestedSendAppMessage({ text: "Make it blue" }));
+      s.send(
+        TimelineRowMessage.EmittedMcpApp({
+          event: McpAppEvent.ChangedFullscreen({ fullscreen: true }),
+        }),
+      ).emitted(TimelineRowEvents.ChangedAppFullscreen({ rowId: "app-1", fullscreen: true }));
     }),
   );
 });
