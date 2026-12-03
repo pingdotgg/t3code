@@ -2764,6 +2764,57 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
   await vi.waitFor(() => expect(firstVisibleRow()).toBe(saved));
 });
 
+it.each(["Next sheet", "Previous sheet"] as const)(
+  "keeps keyboard focus in the spreadsheet preview when %s reaches the end of the workbook",
+  async (label) => {
+    const sheet = (name: string) =>
+      `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>${name} data</text:p></table:table-cell></table:table-row></table:table>`;
+    const file = await new JSZip()
+      .file(
+        "content.xml",
+        `<office:document>${sheet("Overview")}${sheet("Details")}</office:document>`,
+      )
+      .generateAsync({ type: "blob" });
+    await using screen = await render(
+      <div style={{ display: "flex", height: 400, width: 600 }}>
+        <AttachmentFilePreview
+          name="report.ods"
+          mimeType="application/octet-stream"
+          sizeBytes={file.size}
+          file={file}
+        />
+      </div>,
+    );
+    await expect
+      .element(screen.getByText("Overview data", { exact: true }), { timeout: 10_000 })
+      .toBeVisible();
+    if (label === "Previous sheet") {
+      await screen.getByRole("button", { name: "Next sheet", exact: true }).click();
+      await expect.element(screen.getByText("Details data", { exact: true })).toBeVisible();
+    }
+    const button = screen.getByRole("button", { name: label, exact: true });
+    (button.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(button).toBeDisabled();
+    await expect
+      .element(
+        screen.getByText(label === "Next sheet" ? "Details data" : "Overview data", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    // Chromium moves focus off a disabled button at its next rendering update.
+    await expect.element(button).not.toHaveFocus();
+    const preview = button.element().closest(".flex-col");
+    expect(
+      preview?.contains(document.activeElement)
+        ? "Focus is in the preview"
+        : "Focus left the preview",
+    ).toBe("Focus is in the preview");
+    expect(document.activeElement?.matches(":focus-visible")).toBe(true);
+  },
+);
+
 it("labels a blank OpenDocument sheet name with its numbered fallback", async () => {
   const sheet = (name: string) =>
     `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>${name}</text:p></table:table-cell></table:table-row></table:table>`;
