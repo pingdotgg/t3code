@@ -96,7 +96,9 @@ it("tells the model what a card's reply holds", () => {
     const schema = advertisedJsonSchema(tool) as { properties: Record<string, object> };
     expect(schema.properties.reply, tool.name).toMatchObject({
       maxLength: 2000,
-      description: expect.stringContaining("teach what this card tests"),
+      description: expect.stringContaining(
+        "teach the idea this card tests, why it holds and the facts it needs",
+      ),
     });
     expect(schema.properties.source, tool.name).toMatchObject({
       maxLength: 500,

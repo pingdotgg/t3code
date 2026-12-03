@@ -29,6 +29,7 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `kind`: `bad` reproduces a mistake, `guard` protects correct behavior, `control` is ordinary work.
 - `experience`: the real mistake, in a sentence. `source`: where it happened.
 - `setup`: the fake thread, its `world` (repo, branch, files, PRs, pages), `priorTurns`, and `mocks` for tool results. With `world.backgroundTasks`, `t3_background_wait` answers from T3's own handler and ThreadManagementService, so its result and errors are the checkout's; a prior wait with `"result": "default"` gets that result too.
+- `setup.lessonNudge: true` uses the server's lesson-card nudge as the prompt and retains assistant teaching after the last learner prior turn as shown text.
 - `setup.prepBrief` builds the course prep thread's prompt with the server's `makePrepBrief`. In `expect.calls` and `expect.order`, `tool#N` selects the Nth call of that tool. `expect.before` lists `{first, then}` calls: `first` must happen, and before any call matching `then`.
 - `setup.sideChatOpening`: a lesson summary, highlight, lesson and side-chat ids; the runner builds the first-turn opening through the server renderers.
 - `setup.priorTurns[].toolCalls[].resultFile`: load a repository-relative file as the tool result instead of copying its contents into the case. An empty `prompt` resumes a top-level thread after its last prior tool result without adding a user message. Side-chat and subagent setups require a nonempty prompt.

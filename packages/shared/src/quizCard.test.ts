@@ -212,6 +212,92 @@ describe("quiz cards", () => {
       cardReplyProblem({ reply: "Short.", purpose: "opening-check", shownBefore: 0 }),
     ).toBeUndefined();
   });
+  it.each([
+    [String.raw`$\vec F_{\text{net}} = m\vec a$`, true],
+    [String.raw`$F_N = mg\cos\theta$`, true],
+    [String.raw`$f = \mu F_N$`, true],
+    [String.raw`$W\sin\theta + f = ma$`, true],
+    [String.raw`$|\vec F| = \sqrt{F_x^2 + F_y^2}$`, true],
+    [String.raw`$A_i = r_i - \bar r$`, true],
+    [String.raw`$v_{avg} = \frac{\Delta x}{\Delta t}$`, true],
+    ["$x(t) = b t^2$", true],
+    ["$T = 0.7$", false],
+    [String.raw`$\sin 37^\circ = 0.6$`, false],
+    ["$x(t) = 4t - t^2$", false],
+    [String.raw`$y(t) = t^3 - \frac{1}{4}t^4$`, false],
+    ["$x(t) = t^2$", false],
+    [String.raw`$\bar r = (1+1+0+0)/4 = 0.5$`, false],
+    ["$Q = 0.9$", false],
+    [String.raw`$R = 10\,\text{k}\Omega$`, false],
+    ["$x > 0$", false],
+    ["The normal force balances the part of weight pushing into the ramp.", false],
+    ["F = ma", false],
+    [String.raw`\(f = \mu F_N\)`, true],
+    [String.raw`\[f = \mu F_N\]`, true],
+    [String.raw`$$f = \mu F_N$$`, true],
+  ])(
+    "refuses a number reply that restates a general formula: %s (refused: %s)",
+    (reply, refused) => {
+      const problem = cardReplyProblem({
+        reply,
+        numberCard: true,
+        shownBefore: 250,
+        shownText: reply,
+      });
+      if (refused) expect(problem).toMatch(/restates a formula/u);
+      else expect(problem).toBeUndefined();
+    },
+  );
+  it("lets a number reply teach a formula first, and refuses one restated from earlier in the lesson", () => {
+    const reply = String.raw`Friction is $f = \mu F_N$. A crate with $F_N = 50$ N slides on a floor with $\mu = 0.3$.`;
+    expect(cardReplyProblem({ reply, numberCard: true, shownBefore: 250 })).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        reply,
+        numberCard: true,
+        shownBefore: 250,
+        earlierText: String.raw`Friction opposes sliding: $f = \mu F_N$.`,
+      }),
+    ).toMatch(/restates a formula/u);
+    expect(
+      cardReplyProblem({
+        reply: String.raw`The part into the ramp is $W_\perp = W\cos\theta$. A 2 kg block sits on a 30° ramp.`,
+        numberCard: true,
+        shownBefore: 250,
+        shownText: String.raw`The part along the ramp is $W_\parallel = W\sin\theta$.`,
+      }),
+    ).toBeUndefined();
+  });
+  it("allows formulas outside a number reply or with an explain-back purpose", () => {
+    const formula = String.raw`$f = \mu F_N$`;
+    expect(
+      cardReplyProblem({
+        reply: formula,
+        answers: ["Cannot tell"],
+        quiz: { question: "Which block slides?", wrongOptions: ["Both", "Neither"] },
+        shownBefore: 250,
+        shownText: formula,
+      }),
+    ).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        reply: formula,
+        numberCard: true,
+        purpose: "explain-back",
+        shownBefore: 0,
+        shownText: formula,
+      }),
+    ).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        reply: "A new ramp has a steeper angle.",
+        numberCard: true,
+        verdict: formula,
+        shownText: formula,
+        shownBefore: 250,
+      }),
+    ).toBeUndefined();
+  });
   it("requires a visible verdict after an answered card", () => {
     expect(
       cardReplyProblem({
@@ -340,6 +426,13 @@ describe("quiz cards", () => {
     ).toBeUndefined();
     expect(
       cardReplyProblem({
+        ...quiz("What does the gate select?", "Amber lantern", ["Silver compass", "Copper anchor"]),
+        reply: "Apply the selection rule to this new case.",
+        shownText: "The amber lantern marks the exit.",
+      }),
+    ).toMatch(/points to its right option/u);
+    expect(
+      cardReplyProblem({
         ...quiz(
           "A task builder is packaging a routing task. A check needs a regulator's datasheet, and there's the original fully routed board. Where do these two go?",
           "Datasheet in environment/input, original board in tests/reference",
@@ -456,6 +549,31 @@ describe("quiz cards", () => {
         shownBefore: 250,
       }),
     ).toMatch(/stated/u);
+  });
+  it.each([
+    ["gets reward exactly 0.", "0", true],
+    ["4/2 = 2", "2", true],
+    [String.raw`$\frac{4}{2} = 2$`, "2", true],
+    ["$T = 2$", "2", false],
+    ["A cart of mass $m = 2$ kg is pushed by $F = 4$ N.", "2", false],
+    ["$v(t) = 2t$", "2", false],
+    ["a gap of 2", "2", false],
+    ["4 = 20", "2", false],
+    ["5/2 = 2.5", "2", false],
+    ["5/2 = 2,5", "2", false],
+    ["4/2 ≈ **2**", "2", true],
+    [String.raw`$4/2 \approx 2$`, "2", true],
+    ["equals _2_", "2", true],
+    ["equal to 2", "2", true],
+    ["3 − 5 = −2", "-2", true],
+    ["1 – 3 = –2", "−2", true],
+    ["exactly 12", "12", true],
+  ])("checks short results in shown text: %s (answer %s)", (shownText, answer, refused) => {
+    const input = { reply: "Try a new case.", answers: [answer], shownBefore: 250 };
+    const problem = cardReplyProblem({ ...input, shownText });
+    if (refused) expect(problem).toMatch(/stated just above/u);
+    else expect(problem).toBeUndefined();
+    expect(cardReplyProblem({ ...input, previousText: shownText })).toBeUndefined();
   });
   it("refuses a rule copied from the reply, but not one sharing only repeated words", () => {
     expect(

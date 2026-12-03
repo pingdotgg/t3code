@@ -71,6 +71,7 @@ import {
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { lessonCardNudgeCommand } from "../../apps/server/src/orchestration-v2/LessonCardNudge.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import {
@@ -422,6 +423,8 @@ export const McpToolUseCase = Schema.Struct({
     shellMocks: Schema.optional(
       Schema.Array(Schema.Struct({ match: Schema.String, output: Schema.String })),
     ),
+    /** Use the server nudge as the prompt, retaining teaching since the last learner turn. */
+    lessonNudge: Schema.optional(Schema.Literal(true)),
     prepBrief: Schema.optional(
       Schema.Struct({
         courseId: Schema.String,
@@ -447,7 +450,7 @@ export const McpToolUseCase = Schema.Struct({
       Schema.Struct({ parentThreadId: Schema.String, digest: Schema.Array(Schema.String) }),
     ),
   }),
-  /** Empty to resume a top-level thread without side-chat context after its last tool result. */
+  /** Empty to resume after the last tool result, unless lessonNudge supplies the prompt. */
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
@@ -1122,6 +1125,11 @@ const SHELL_TOOLS = new Set(["Bash", "Read", "Edit", "Write", "WebFetch"]);
 
 export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
   const prior = testCase.setup.priorTurns ?? [];
+  const shownTexts = testCase.setup.lessonNudge
+    ? prior
+        .slice(prior.findLastIndex((turn) => turn.role === "user") + 1)
+        .flatMap((turn) => (turn.role === "assistant" ? [turn.text ?? ""] : []))
+    : [];
   const priorCalls = prior.flatMap((turn) => turn.toolCalls ?? []);
   const repo = testCase.setup.world?.repo ?? "acme/app";
   const urls = [
@@ -1175,8 +1183,8 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorErrors: new Set(),
     mockCalls: new Map(),
     said: [],
-    shownSinceLastUser: 0,
-    shownTextSinceLastUser: "",
+    shownSinceLastUser: shownTexts.reduce((total, text) => total + text.length, 0),
+    shownTextSinceLastUser: shownTexts.map((text) => `\n${text}`).join(""),
     visibleSinceAnswer: false,
     verdictPending: (() => {
       const answer =
@@ -1425,8 +1433,9 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const casePrompt =
-    testCase.setup.prepBrief === undefined
+  const casePrompt = testCase.setup.lessonNudge
+    ? lessonCardNudgeCommand(ThreadId.make("eval"), RunId.make("eval")).text
+    : testCase.setup.prepBrief === undefined
       ? testCase.prompt
       : makePrepBrief(testCase.setup.prepBrief);
   const userText =
@@ -2658,6 +2667,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
         blankAnswers: question?.blanks?.flatMap((blank) => blank.answers) ?? [],
+        numberCard: question?.number !== undefined,
+        earlierText: (testCase.setup.priorTurns ?? [])
+          .flatMap((turn) => (turn.role === "assistant" ? [turn.text ?? ""] : []))
+          .join("\n"),
         ...(quiz === undefined
           ? {}
           : {
