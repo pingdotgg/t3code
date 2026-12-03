@@ -1007,6 +1007,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectModelSelection: activeProjectDefaultModelSelection,
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
+    // A replayed question session offers the project's model, never the replay provider.
     candidateInstanceIds: replayQuestionSession
       ? [activeProjectDefaultModelSelection?.instanceId ?? null]
       : [
@@ -3472,6 +3473,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       openModelPicker: openModelPickerStable,
       stepReasoningEffort: (direction) => {
+        // Questions are answered in the thread, so an open question does not block effort steps.
         if (noProviderAvailable || isEditingQueuedMessage) {
           return;
         }
