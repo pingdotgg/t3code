@@ -438,6 +438,66 @@ describe("GitHubRest", () => {
     },
   );
 
+  it.live("sends a host's requests through the proxy git has for it", () =>
+    Effect.gen(function* () {
+      const tunnels: Array<string | undefined> = [];
+      const proxy = NodeHttp.createServer();
+      proxy.on("connect", (request, socket) => {
+        tunnels.push(request.url);
+        socket.end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+      });
+      yield* Effect.acquireRelease(
+        Effect.promise(
+          () => new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", () => resolve())),
+        ),
+        () => Effect.promise(() => new Promise<void>((resolve) => proxy.close(() => resolve()))),
+      );
+      const address = proxy.address();
+      if (address === null || typeof address === "string") throw new Error("no proxy port");
+      const directory = yield* Effect.acquireRelease(
+        Effect.promise(() => NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "gh-proxy-"))),
+        (directory) =>
+          Effect.promise(() => NodeFSP.rm(directory, { recursive: true, force: true })),
+      );
+      // A repository-local `http.<url>.proxy`, read the same way as the global one git users set.
+      yield* Effect.promise(async () => {
+        await NodeFSP.mkdir(NodePath.join(directory, ".git", "objects"), { recursive: true });
+        await NodeFSP.mkdir(NodePath.join(directory, ".git", "refs"), { recursive: true });
+        await NodeFSP.writeFile(NodePath.join(directory, ".git", "HEAD"), "ref: refs/heads/main\n");
+        await NodeFSP.writeFile(
+          NodePath.join(directory, ".git", "config"),
+          `[core]\n\trepositoryformatversion = 0\n[http "https://git.acme.test"]\n\tproxy = http://127.0.0.1:${address.port}\n`,
+        );
+      });
+      const directRequests: Array<string> = [];
+      const fallback = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          directRequests.push(request.url);
+          return Effect.succeed(HttpClientResponse.fromWeb(request, json({ login: "direct" })));
+        }),
+      );
+      const client = GitHubHttpClient.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            fallback,
+            TestSourceControlHost.layerWithRealGit().pipe(Layer.provide(NodeServices.layer)),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const api = yield* HttpClient.HttpClient;
+        yield* Effect.ignore(api.get("https://git.acme.test/api/v3/user"));
+        yield* Effect.ignore(api.get("https://api.github.com/user"));
+      }).pipe(
+        Effect.provide(client),
+        Effect.provideService(HostProcess.WorkingDirectory, directory),
+      );
+      expect(tunnels).toEqual(["git.acme.test:443"]);
+      expect(directRequests).toEqual(["https://api.github.com/user"]);
+    }),
+  );
+
   it.effect("traces the operation, path and quota, never the query string or the token", () => {
     const spans: Array<Tracer.NativeSpan> = [];
     const tracer = Tracer.make({
