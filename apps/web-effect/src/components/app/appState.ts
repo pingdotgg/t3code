@@ -1,6 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
@@ -8,7 +7,7 @@ import { ProjectItem, sameThreadRef, ShellState, ThreadItem, threadRefOf } from 
 import { AppRoute, threadRoute } from "../../routes.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import type { AppModel } from "./appSchema.ts";
-import type { ThreadNotification, ThreadNotificationKind } from "./ThreadNotifications.ts";
+import type { AppState } from "./appShells.ts";
 
 /** The page origin's environment, once the registry has reported it. */
 export const primaryEnvironmentOf = (
@@ -37,7 +36,7 @@ export const activeThreadOf = (
 };
 
 /** The last open thread that still exists, else the newest one: where "home" leads. */
-export const homeRoute = (model: AppModel): AppRoute => {
+export const homeRoute = (model: AppState): AppRoute => {
   const last = model.lastActiveThread;
   const target =
     last !== null && model.threads.some((t) => sameThreadRef(threadRefOf(t), last))
@@ -99,44 +98,6 @@ export const rightPanelOpen = (model: AppModel): boolean => {
   return key !== null && model.rightPanelOpenByThread[key] === true;
 };
 
-const notificationKindOf = (
-  thread: ThreadItem,
-  prev: ThreadItem,
-): ThreadNotificationKind | null => {
-  if (thread.hasPendingApproval && !prev.hasPendingApproval) {
-    return thread.pendingRequestKind === "user_input" ? "input" : "approval";
-  }
-  // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
-  const completed =
-    thread.latestRunCompletedAt != null &&
-    thread.latestRunCompletedAt !== prev.latestRunCompletedAt &&
-    thread.status !== "interrupted" &&
-    thread.status !== "cancelled" &&
-    !thread.hasPendingApproval;
-  return completed ? "completion" : null;
-};
-
-/** The first thread, other than the open one, that newly finished or started waiting on the user. */
-export function notificationOf(
-  threads: ReadonlyArray<ThreadItem>,
-  prevByKey: ReadonlyMap<string, ThreadItem>,
-  activeThread: ScopedThreadRef | null,
-  current: ThreadNotification | null,
-): ThreadNotification | null {
-  if (prevByKey.size === 0) return current;
-  for (const thread of threads) {
-    const ref = threadRefOf(thread);
-    if (sameThreadRef(ref, activeThread)) continue;
-    const prev = prevByKey.get(threadKey(ref));
-    if (prev === undefined) continue;
-    const kind = notificationKindOf(thread, prev);
-    if (kind !== null) {
-      return { seq: (current?.seq ?? 0) + 1, thread: ref, title: thread.title, kind };
-    }
-  }
-  return current;
-}
-
 /** apps/web's expectedHosts: each project's change-request host, once per host. */
 export function expectedPullRequestHosts(
   projects: ReadonlyArray<ProjectItem>,
@@ -163,7 +124,7 @@ export const terminalOpenOf = (model: AppModel): boolean => {
  * so a paged-out thread never borrows another project's name and checkout.
  */
 export function threadContextOf(
-  model: Pick<AppModel, "threads" | "archivedThreads" | "projects" | "unlistedThread">,
+  model: Pick<AppState, "threads" | "archivedThreads" | "projects" | "unlistedThread">,
   ref: ScopedThreadRef,
 ) {
   const item =
@@ -184,9 +145,3 @@ export function threadContextOf(
         null);
   return { item, unlisted, project, title: item?.title ?? unlisted?.title ?? null };
 }
-
-/** Below md the sidebar overlays the page, so it starts closed and closes once a thread opens. */
-export const narrowViewport = () =>
-  typeof window !== "undefined" &&
-  typeof window.matchMedia === "function" &&
-  window.matchMedia("(max-width: 767px)").matches;

@@ -1,4 +1,5 @@
 import { Component } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import type { Html } from "effect/ui/html";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
@@ -6,42 +7,32 @@ import type { EnvironmentId, ScopedProjectRef, ScopedThreadRef } from "@t3tools/
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
 
-import { APP_SHORTCUT_COMMANDS } from "../../lib/keybindings.ts";
-import { groupProjects } from "../../lib/projectGroups.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
-  type ProjectItem,
   projectRefOf,
   sameProjectRef,
   sameThreadRef,
-  type ThreadItem,
   threadRefOf,
 } from "../../model.ts";
-import type { GroupedThread } from "../../lib/projectGroups.ts";
 
-import { Button, Confirm } from "../../ui/index.ts";
+import { Button, Confirm, Spinner, Tooltip } from "../../ui/index.ts";
 import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
 import { PairingScreen } from "../PairingScreen.ts";
-import { KeybindingListener, Sidebar } from "../Sidebar.ts";
-import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
-import { SidebarToggle, sidebarToggleTitle, Tip } from "../sidebar/sidebarVisuals.ts";
+import { Sidebar } from "../Sidebar.ts";
+import { SidebarToggle, sidebarToggleTitle } from "../sidebar/sidebarVisuals.ts";
 import { AppRoute } from "../../routes.ts";
 import type { ThreadViewEvents, ThreadViewProps } from "../ThreadView.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
-import { AppMessage, type AppModel } from "./appSchema.ts";
+import { AppMessage } from "./appSchema.ts";
+import { type AppState, groupedShells, shellArgs } from "./appShells.ts";
 import { ThreadNotifications } from "./ThreadNotifications.ts";
 import { ThreadViews } from "./ThreadViews.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
-import {
-  activeThreadOf,
-  expectedPullRequestHosts,
-  rightPanelOpen,
-  terminalOpenOf,
-  threadContextOf,
-} from "./appState.ts";
+import { activeThreadOf, expectedPullRequestHosts, threadContextOf } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
+import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
 import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
@@ -49,52 +40,9 @@ import { SshPasswordPromptDialog } from "../desktop/SshPasswordPromptDialog.ts";
 // The page's own name (index.html), as apps/web's not-found page names APP_DISPLAY_NAME.
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
-const APP_COMMANDS = [...APP_SHORTCUT_COMMANDS];
-const APP_COMMANDS_WITHOUT_FIND = APP_COMMANDS.filter((command) => command !== "chat.find");
-// The Workflows page's right panel holds its run, so the page owns the toggle there.
-const WORKFLOWS_COMMANDS = APP_COMMANDS_WITHOUT_FIND.filter(
-  (command) => command !== "rightPanel.toggle",
-);
-
 /** A linked-thread route's environment, `LINK_HERE` being the primary until App resolves it. */
 const hereOr = (environmentId: EnvironmentId | typeof LINK_HERE, primaryId: EnvironmentId) =>
   environmentId === LINK_HERE ? primaryId : environmentId;
-
-let lastRows: {
-  readonly grouped: object;
-  readonly archived: ReadonlyArray<ThreadItem>;
-  readonly result: ReturnType<typeof computeRows>;
-} | null = null;
-
-const computeRows = (
-  grouped: {
-    readonly projects: ReadonlyArray<ProjectItem>;
-    readonly threads: ReadonlyArray<GroupedThread<ThreadItem>>;
-  },
-  archived: ReadonlyArray<ThreadItem>,
-) => ({
-  projects: grouped.projects.map(sidebarProjectOf),
-  threads: grouped.threads.map(sidebarThreadOf),
-  archivedThreads: archived.map(sidebarThreadOf),
-});
-
-/** The sidebar's and palette's rows, kept equal across renders that change neither list. */
-function sidebarRowsOf(
-  grouped: Parameters<typeof computeRows>[0],
-  archived: ReadonlyArray<ThreadItem>,
-) {
-  if (lastRows !== null && lastRows.grouped === grouped && lastRows.archived === archived) {
-    return lastRows.result;
-  }
-  const result = computeRows(grouped, archived);
-  lastRows = { grouped, archived, result };
-  return result;
-}
-
-const findablePage = (model: AppModel) =>
-  activeThreadOf(model) !== null ||
-  model.route._tag === "PullRequests" ||
-  model.route._tag === "Issues";
 
 // Pages most visits never open load as their own chunks; the import() is Component.lazy's API.
 const ConnectAgentView = Component.lazy("ConnectAgentView", () =>
@@ -137,14 +85,10 @@ const NewThreadView = Component.lazy("NewThreadView", () =>
   import("../NewThreadView.ts").then((module) => module.NewThreadView),
 );
 
-// The palette and its settings search load on its first open; once loaded it stays mounted, so
-// it keeps its state and its close transition.
-let commandPaletteLoaded = false;
+// The palette and its settings search load on its first open; App keeps it mounted after that,
+// so it keeps its state and its close transition.
 const CommandPalette = Component.lazy("CommandPalette", () =>
-  import("../CommandPalette.ts").then((module) => {
-    commandPaletteLoaded = true;
-    return module.CommandPalette;
-  }),
+  import("../CommandPalette.ts").then((module) => module.CommandPalette),
 );
 
 // The hosted app's T3 Connect pages: CLI sign-in and agent approval.
@@ -182,7 +126,10 @@ export const preloadPages = Effect.promise(() =>
   ),
 );
 
-export function AppView(h: Html.H<AppMessage>, model: AppModel) {
+export function AppView(
+  h: Html.H<AppMessage>,
+  model: AppState & { readonly sidebarOpen: boolean },
+) {
   const m = messagesFor(model.locale);
   if (model.authState === "checking") {
     return h.div
@@ -191,15 +138,17 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
   }
 
   if (model.route._tag === "Guest") {
-    return GuestView(h, { props: { theme: model.theme } });
+    return GuestView(h, { fallback: pageFallback(h, m), props: { theme: model.theme } });
   }
 
   if (model.route._tag === "ConnectAgent") {
-    return ConnectAgentView(h, {});
+    return ConnectAgentView(h, { fallback: pageFallback(h, m) });
   }
 
-  if (model.route._tag === "ConnectCli") return ConnectCliAuthView(h, {});
-  if (model.route._tag === "ApproveAgent") return ApproveAgentView(h, {});
+  if (model.route._tag === "ConnectCli")
+    return ConnectCliAuthView(h, { fallback: pageFallback(h, m) });
+  if (model.route._tag === "ApproveAgent")
+    return ApproveAgentView(h, { fallback: pageFallback(h, m) });
 
   if (model.authState === "needs-pairing") {
     return PairingScreen(h, {
@@ -211,6 +160,7 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
   // apps/web renders onboarding full-page, outside the app shell.
   if (model.route._tag === "Welcome") {
     return WelcomeView(h, {
+      fallback: pageFallback(h, m),
       onEmit: (event) =>
         event._tag === "Finished"
           ? AppMessage.RequestedGoHome()
@@ -229,6 +179,8 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
       ? (environmentId ?? null)
       : null;
   const settingsEnvironmentId = connectedOr(model.settingsEnvironmentId);
+  const workflowsEnvironmentOf = (environmentId: EnvironmentId | undefined) =>
+    connectedOr(environmentId) ?? primaryId;
   // The environments a page can switch to.
   const connectedEnvironments = model.environments
     .filter((env) => env.primary || env.phase === "connected")
@@ -238,10 +190,7 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
     .filter((env) => env.primary || env.phase === "connected")
     .map((env) => ({ environmentId: env.environmentId, label: env.label, address: env.address }));
   // Sidebar and palette show one row per project group, so a repository on two machines is one.
-  const rows = sidebarRowsOf(
-    groupProjects(model.projects, model.threads, model.projectGrouping, primaryId),
-    model.archivedThreads,
-  );
+  const { rows } = groupedShells(model.shells, model.projectGrouping, primaryId);
   const modelOptionsFor = (environmentId: EnvironmentId) =>
     environmentId === primaryId
       ? model.modelOptions
@@ -262,15 +211,6 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
 
   const projectOf = (ref: ScopedProjectRef) =>
     model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
-  const workflowsEnvironmentId =
-    model.route._tag === "Workflows" ? (connectedOr(model.route.search.env) ?? primaryId) : null;
-  const linked =
-    model.route._tag === "LinkedThread" && primaryId !== null
-      ? {
-          viaEnvironmentId: hereOr(model.route.params.viaEnvironmentId, primaryId),
-          linkedEnvironmentId: hereOr(model.route.params.linkedEnvironmentId, primaryId),
-        }
-      : null;
 
   // The shown thread first, then the recent ones App keeps bound.
   const threadViewRefs: ReadonlyArray<ScopedThreadRef> = [
@@ -384,6 +324,26 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
     }
   };
 
+  const page: PageContext = {
+    m,
+    primaryId,
+    settingsEnvironmentId,
+    connectedEnvironments,
+    draftEnvironments,
+    listFind,
+    workflowsEnvironmentOf,
+    launchMessage: (project, prompt) => {
+      const proj = projectOf(project);
+      const fallbackOpt = model.modelOptions[0];
+      return AppMessage.RequestedLaunchThread({
+        project,
+        provider: proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
+        model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
+        prompt,
+      });
+    },
+  };
+
   return h.div
     .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
     .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
@@ -395,19 +355,20 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
             "fixed left-[calc(var(--workspace-controls-left)+1px)] top-3 z-30 flex items-center [-webkit-app-region:no-drag]",
           )
           .children(
-            Tip(h, {
-              id: "sidebar-toggle",
-              open: model.tooltip,
+            Tooltip.Trigger(h, {
+              key: "sidebar-toggle",
               label: sidebarToggleTitle(m),
               side: "bottom",
-              onOpen: (id) => AppMessage.RequestedTooltip({ id }),
-              onClose: (id) => AppMessage.DismissedTooltip({ id }),
-              element: SidebarToggle(h, {
-                label: m(msg("Toggle main sidebar")),
-                open: false,
-                onBackdrop: false,
-                onPress: AppMessage.RequestedToggleSidebar(),
-              }),
+              sideOffset: 4,
+              render: (trigger) =>
+                trigger(
+                  SidebarToggle(h, {
+                    label: m(msg("Toggle main sidebar")),
+                    open: false,
+                    onBackdrop: false,
+                    onPress: AppMessage.RequestedToggleSidebar(),
+                  }),
+                ),
             }),
           ),
       model.sidebarOpen &&
@@ -417,6 +378,7 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
             threads: rows.threads,
             archivedThreads: rows.archivedThreads,
             olderSettled: model.olderSettled,
+            primaryEnvironmentId: primaryId,
             environmentLabel: model.serverSummary?.environmentLabel,
             selectedThread: activeThread,
             activeRouteTag: model.route._tag,
@@ -518,7 +480,6 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
             }),
           model.error !== null &&
             // Once the supervisor reports, transport trouble shows in the banners above.
-            (primaryEnvironment !== undefined || model.connectionStatus !== "disconnected") &&
             h.div
               .class("border-b border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
               .children(model.error),
@@ -553,265 +514,12 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
               return ref === undefined ? undefined : threadViewMessageOf(ref, event);
             },
           }),
-          model.route._tag === "Settings" || model.route._tag === "SettingsSection"
-            ? [
-                SettingsView(h, {
-                  props: {
-                    section:
-                      model.route._tag === "SettingsSection"
-                        ? model.route.params.section
-                        : "general",
-                    serverSummary: model.serverSummary,
-                    projectScope:
-                      model.route._tag === "SettingsSection"
-                        ? (model.route.search.project ?? null)
-                        : null,
-                    // All environments' projects, or the chosen one's.
-                    projects:
-                      settingsEnvironmentId === null
-                        ? model.projects
-                        : model.projects.filter((p) => p.environmentId === settingsEnvironmentId),
-                    theme: model.theme,
-                    palette: model.palette,
-                    inAppNotifications: model.inAppNotifications,
-                    jump:
-                      request?.ask._tag === "JumpToSetting"
-                        ? { seq: request.seq, targetId: request.ask.targetId }
-                        : null,
-                    scope: settingsEnvironmentId,
-                    environments: model.environments
-                      .filter((env) => env.primary || env.phase === "connected")
-                      .map((env) => ({
-                        environmentId: env.environmentId,
-                        label: env.label,
-                        primary: env.primary,
-                        address: env.address,
-                      })),
-                  },
-                  onEmit: (event) => {
-                    switch (event._tag) {
-                      case "SelectedSection":
-                        return AppMessage.RequestedSettingsSection({ section: event.section });
-                      case "SelectedTheme":
-                        return AppMessage.SelectedTheme({ theme: event.theme });
-                      case "SelectedPalette":
-                        return AppMessage.SelectedPalette({ palette: event.palette });
-                      // The form saves the client setting itself; App hears it from there.
-                      case "ToggledInAppNotifications":
-                        return undefined;
-                      case "RequestedBack":
-                        return AppMessage.RequestedGoHome();
-                      case "SelectedEnvironment":
-                        return AppMessage.RequestedSettingsEnvironment({
-                          environmentId: event.environmentId,
-                        });
-                      case "HandledJump":
-                        return AppMessage.HandledRequest({ seq: event.seq });
-                    }
-                  },
-                }),
-              ]
-            : model.route._tag === "PullRequests"
-              ? PullRequestsView(h, {
-                  props: {
-                    theme: model.theme,
-                    route: model.route,
-                    environments: model.environments
-                      .filter((env) => env.primary || env.phase === "connected")
-                      .map((env) => ({
-                        environmentId: env.environmentId,
-                        label: env.label,
-                        primary: env.primary,
-                        projectIds: model.projects
-                          .filter((p) => p.environmentId === env.environmentId)
-                          .map((p) => p.id),
-                      })),
-                    expectedHosts: expectedPullRequestHosts(model.projects),
-                    findRequest: listFind("PullRequests"),
-                  },
-                  onEmit: (event) => {
-                    if (event._tag === "HandledFindRequest")
-                      return AppMessage.HandledRequest({ seq: event.seq });
-                    if (event._tag === "RequestedOpenThread")
-                      return AppMessage.SelectedThread({ thread: event.thread });
-                    const ref = event.project;
-                    if (event._tag === "RequestedCheckoutThread")
-                      return AppMessage.RequestedCheckoutThread({
-                        project: ref,
-                        branch: event.branch,
-                        worktreePath: event.worktreePath,
-                        prompt: event.prompt,
-                      });
-                    const proj = projectOf(ref);
-                    const fallbackOpt = model.modelOptions[0];
-                    return AppMessage.RequestedLaunchThread({
-                      project: ref,
-                      provider:
-                        proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-                      model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-                      prompt: event.prompt,
-                    });
-                  },
-                })
-              : model.route._tag === "Issues"
-                ? IssuesView(h, {
-                    props: {
-                      theme: model.theme,
-                      route: model.route,
-                      projects: model.projects,
-                      labelEnvironments: connectedEnvironments.length > 1,
-                      findRequest: listFind("Issues"),
-                    },
-                    onEmit: (event) => {
-                      if (event._tag === "HandledFindRequest")
-                        return AppMessage.HandledRequest({ seq: event.seq });
-                      if (event._tag === "RequestedOpenThread")
-                        return AppMessage.SelectedThread({ thread: event.thread });
-                      if (event._tag === "RequestedOpenCommandPalette")
-                        return AppMessage.RequestedOpenCommandPaletteWithQuery({
-                          query: event.query,
-                          linkedThreads: event.linkedThreads,
-                        });
-                      const ref = event.project;
-                      const proj = projectOf(ref);
-                      const fallbackOpt = model.modelOptions[0];
-                      return AppMessage.RequestedLaunchThread({
-                        project: ref,
-                        provider:
-                          proj?.defaultProvider ?? fallbackOpt?.provider ?? DEV_REPLAY_PROVIDER,
-                        model: proj?.defaultModel ?? fallbackOpt?.model ?? "showcase",
-                        prompt: event.prompt,
-                      });
-                    },
-                  })
-                : model.route._tag === "Usage" && primaryId !== null
-                  ? [
-                      UsageView(h, {
-                        props: {
-                          primaryEnvironmentId: primaryId,
-                          selectedEnvironmentIds: model.usageEnvironmentIds,
-                          environments: connectedEnvironments,
-                        },
-                        onEmit: (event) =>
-                          event._tag === "RequestedClose"
-                            ? AppMessage.RequestedGoHome()
-                            : AppMessage.RequestedUsageEnvironments({
-                                environmentIds: event.environmentIds,
-                              }),
-                      }),
-                    ]
-                  : model.route._tag === "Workflows" && workflowsEnvironmentId !== null
-                    ? WorkflowsView(h, {
-                        props: {
-                          theme: model.theme,
-                          search: model.route.search,
-                          environmentId: workflowsEnvironmentId,
-                          environments: connectedEnvironments,
-                        },
-                        onEmit: (event) =>
-                          event._tag === "RequestedOpenThread"
-                            ? event.via === null
-                              ? AppMessage.SelectedThread({ thread: event.thread })
-                              : AppMessage.RequestedRoute({
-                                  route: AppRoute.LinkedThread({
-                                    params: {
-                                      viaEnvironmentId: event.via,
-                                      linkedEnvironmentId: event.thread.environmentId,
-                                      linkedThreadId: event.thread.threadId,
-                                    },
-                                  }),
-                                })
-                            : event._tag === "RequestedOpenRoute"
-                              ? AppMessage.RequestedRoute({ route: event.route })
-                              : event._tag === "RequestedEnvironment"
-                                ? AppMessage.RequestedWorkflowsEnvironment({
-                                    environmentId: event.environmentId,
-                                  })
-                                : event._tag === "RequestedSearch"
-                                  ? AppMessage.RequestedWorkflowsSearch({
-                                      search: event.search,
-                                      history: event.history,
-                                    })
-                                  : undefined,
-                      })
-                    : (model.route._tag === "NewThread" || model.route._tag === "Draft") &&
-                        primaryId !== null
-                      ? NewThreadView(h, {
-                          // A project picked while /new is open starts a fresh draft for it.
-                          key:
-                            model.route._tag === "Draft"
-                              ? `draft:${model.route.params.draftId}`
-                              : `new:${model.route.search.env ?? ""}:${model.route.search.project ?? ""}:${model.route.search.noProject ?? ""}`,
-                          props: {
-                            projects: model.projects,
-                            modelOptions: model.modelOptions,
-                            primaryEnvironmentId: primaryId,
-                            environments: draftEnvironments,
-                            draftRouting: true,
-                            ...(model.route._tag === "Draft"
-                              ? { draftId: model.route.params.draftId }
-                              : {
-                                  startWithoutProject: model.route.search.noProject === "true",
-                                  ...(model.route.search.branch === undefined
-                                    ? {}
-                                    : { initialBranch: model.route.search.branch }),
-                                  ...(model.route.search.project === undefined
-                                    ? {}
-                                    : {
-                                        initialProject: {
-                                          environmentId: model.route.search.env ?? primaryId,
-                                          projectId: model.route.search.project,
-                                        },
-                                      }),
-                                }),
-                          },
-                          // No outside entry to the sidebar's add-project field yet: the palette
-                          // opens on its "Add project" action instead.
-                          onEmit: (event) =>
-                            event._tag === "RequestedAddProject"
-                              ? AppMessage.RequestedAddProject()
-                              : undefined,
-                        })
-                      : model.route._tag === "LinkedThread" && linked !== null
-                        ? LinkedThreadView(h, {
-                            key: `linked:${linked?.viaEnvironmentId}:${model.route.params.linkedThreadId}`,
-                            props: {
-                              viaEnvironmentId: linked.viaEnvironmentId,
-                              viaLabel:
-                                model.environments.find(
-                                  (env) => env.environmentId === linked.viaEnvironmentId,
-                                )?.label ?? m(msg("this environment")),
-                              linkedEnvironmentId: linked.linkedEnvironmentId,
-                              threadId: model.route.params.linkedThreadId,
-                              theme: model.theme,
-                            },
-                          })
-                        : model.route._tag === "NotFound"
-                          ? h.div
-                              .class(
-                                "flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center",
-                              )
-                              .children(
-                                h.h1
-                                  .class("text-lg font-medium text-foreground")
-                                  .children(m(msg("Page not found"))),
-                                h.p
-                                  .class("max-w-sm text-sm text-muted-foreground")
-                                  .children(
-                                    m(
-                                      msg`This link doesn't point to a page in ${{ appName: APP_NAME }}. Go home to choose a project or start a thread.`,
-                                    ),
-                                  ),
-                                Button(h, {
-                                  onPress: AppMessage.RequestedGoHome(),
-                                }).children(m(msg("Go home"))),
-                              )
-                          : null,
+          pageOf(h, model, page),
         ),
 
       ThreadNotifications(h, {
         props: {
-          notification: model.notification,
+          environments: shellArgs(model),
           activeThread,
           inAppNotifications: model.inAppNotifications,
           notificationMode: model.notificationMode,
@@ -837,22 +545,7 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
             }),
         }),
 
-      KeybindingListener(h, {
-        props: {
-          // Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs.
-          handles: findablePage(model)
-            ? APP_COMMANDS
-            : model.route._tag === "Workflows"
-              ? WORKFLOWS_COMMANDS
-              : APP_COMMANDS_WITHOUT_FIND,
-          terminalOpen: terminalOpenOf(model),
-          usagePageOpen: model.route._tag === "Usage",
-          rightPanelOpen: rightPanelOpen(model),
-        },
-        onEmit: (event) => AppMessage.PressedShortcut({ command: event.command }),
-      }),
-
-      (model.commandPaletteOpen || commandPaletteLoaded) &&
+      model.paletteOpened &&
         CommandPalette(h, {
           props: {
             open: model.commandPaletteOpen,
@@ -945,8 +638,322 @@ export function AppView(h: Html.H<AppMessage>, model: AppModel) {
     );
 }
 
+/** What the routed page needs beyond the Model, derived once per render in `AppView`. */
+interface PageContext {
+  readonly m: ReturnType<typeof messagesFor>;
+  readonly primaryId: EnvironmentId | null;
+  readonly settingsEnvironmentId: EnvironmentId | null;
+  readonly connectedEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly draftEnvironments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+    readonly address: EnvironmentEntry["address"];
+  }>;
+  readonly listFind: (page: "PullRequests" | "Issues") => number | null;
+  readonly workflowsEnvironmentOf: (
+    environmentId: EnvironmentId | undefined,
+  ) => EnvironmentId | null;
+  readonly launchMessage: (project: ScopedProjectRef, prompt: string) => AppMessage;
+}
+
+/** While a page's chunk loads, and if it fails to. */
+const pageFallback =
+  (h: Html.H<AppMessage>, m: PageContext["m"]) => (result: Component.Lazy.Result) =>
+    AsyncResult.isFailure(result)
+      ? h.div
+          .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
+          .attr("role", "alert")
+          .children(
+            h.p.class("text-sm text-muted-foreground").children(m(msg("This page couldn't load."))),
+            Button(h, { size: "sm", onPress: AppMessage.RequestedGoHome() }).children(
+              m(msg("Go home")),
+            ),
+          )
+      : h.div
+          .class("flex flex-1 items-center justify-center")
+          .attr("aria-busy", "true")
+          .children(Spinner(h, { size: 16 }));
+
+/**
+ * The routed page in the shell's main area. Each page is keyed by its path, so a new path mounts
+ * a fresh page and a search change updates it in place. Thread routes draw nothing here: their
+ * views are `ThreadViews`, kept mounted across routes.
+ */
+function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
+  const { m, primaryId } = page;
+  const fallback = pageFallback(h, m);
+  const request = model.request;
+  const settings = (section: string, projectScope: string | null) =>
+    SettingsView(h, {
+      // Settings and its sections are one page: a section change keeps its state.
+      key: "settings",
+      fallback,
+      props: {
+        section,
+        serverSummary: model.serverSummary,
+        projectScope,
+        // All environments' projects, or the chosen one's.
+        projects:
+          page.settingsEnvironmentId === null
+            ? model.projects
+            : model.projects.filter((p) => p.environmentId === page.settingsEnvironmentId),
+        theme: model.theme,
+        palette: model.palette,
+        inAppNotifications: model.inAppNotifications,
+        jump:
+          request?.ask._tag === "JumpToSetting"
+            ? { seq: request.seq, targetId: request.ask.targetId }
+            : null,
+        scope: page.settingsEnvironmentId,
+        environments: model.environments
+          .filter((env) => env.primary || env.phase === "connected")
+          .map((env) => ({
+            environmentId: env.environmentId,
+            label: env.label,
+            primary: env.primary,
+            address: env.address,
+          })),
+      },
+      onEmit: (event) => {
+        switch (event._tag) {
+          case "SelectedSection":
+            return AppMessage.RequestedSettingsSection({ section: event.section });
+          case "SelectedTheme":
+            return AppMessage.SelectedTheme({ theme: event.theme });
+          case "SelectedPalette":
+            return AppMessage.SelectedPalette({ palette: event.palette });
+          // The form saves the client setting itself; App hears it from there.
+          case "ToggledInAppNotifications":
+            return undefined;
+          case "RequestedBack":
+            return AppMessage.RequestedGoHome();
+          case "SelectedEnvironment":
+            return AppMessage.RequestedSettingsEnvironment({
+              environmentId: event.environmentId,
+            });
+          case "HandledJump":
+            return AppMessage.HandledRequest({ seq: event.seq });
+        }
+      },
+    });
+  const newThread = (
+    route: Extract<AppRoute, { readonly _tag: "NewThread" | "Draft" }>,
+    primary: EnvironmentId,
+  ) =>
+    NewThreadView(h, {
+      // A project picked while /new is open starts a fresh draft for it.
+      key:
+        route._tag === "Draft"
+          ? AppRoute.printPath(route)
+          : `${AppRoute.printPath(route)}?${route.search.env ?? ""}:${route.search.project ?? ""}:${route.search.noProject ?? ""}`,
+      fallback,
+      props: {
+        projects: model.projects,
+        modelOptions: model.modelOptions,
+        primaryEnvironmentId: primary,
+        environments: page.draftEnvironments,
+        draftRouting: true,
+        ...(route._tag === "Draft"
+          ? { draftId: route.params.draftId }
+          : {
+              startWithoutProject: route.search.noProject === "true",
+              ...(route.search.branch === undefined ? {} : { initialBranch: route.search.branch }),
+              ...(route.search.project === undefined
+                ? {}
+                : {
+                    initialProject: {
+                      environmentId: route.search.env ?? primary,
+                      projectId: route.search.project,
+                    },
+                  }),
+            }),
+      },
+      // No outside entry to the sidebar's add-project field yet: the palette opens on its
+      // "Add project" action instead.
+      onEmit: (event) =>
+        event._tag === "RequestedAddProject" ? AppMessage.RequestedAddProject() : undefined,
+    });
+  const none = () => null;
+  return AppRoute.match(model.route, {
+    // Full-page routes and redirects draw outside the shell, or not at all.
+    Home: none,
+    Pair: none,
+    Welcome: none,
+    ConnectAgent: none,
+    ConnectCli: none,
+    ApproveAgent: none,
+    Guest: none,
+    ProjectLanding: none,
+    Thread: none,
+    EnvironmentThread: none,
+    Settings: () => settings("general", null),
+    SettingsSection: (route) => settings(route.params.section, route.search.project ?? null),
+    PullRequests: (route) =>
+      PullRequestsView(h, {
+        key: AppRoute.printPath(route),
+        fallback,
+        props: {
+          theme: model.theme,
+          route,
+          environments: model.environments
+            .filter((env) => env.primary || env.phase === "connected")
+            .map((env) => ({
+              environmentId: env.environmentId,
+              label: env.label,
+              primary: env.primary,
+              projectIds: model.projects
+                .filter((p) => p.environmentId === env.environmentId)
+                .map((p) => p.id),
+            })),
+          expectedHosts: expectedPullRequestHosts(model.projects),
+          findRequest: page.listFind("PullRequests"),
+        },
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "HandledFindRequest":
+              return AppMessage.HandledRequest({ seq: event.seq });
+            case "RequestedOpenThread":
+              return AppMessage.SelectedThread({ thread: event.thread });
+            case "RequestedCheckoutThread":
+              return AppMessage.RequestedCheckoutThread({
+                project: event.project,
+                branch: event.branch,
+                worktreePath: event.worktreePath,
+                prompt: event.prompt,
+              });
+            default:
+              return page.launchMessage(event.project, event.prompt);
+          }
+        },
+      }),
+    Issues: (route) =>
+      IssuesView(h, {
+        key: AppRoute.printPath(route),
+        fallback,
+        props: {
+          theme: model.theme,
+          route,
+          projects: model.projects,
+          labelEnvironments: page.connectedEnvironments.length > 1,
+          findRequest: page.listFind("Issues"),
+        },
+        onEmit: (event) => {
+          switch (event._tag) {
+            case "HandledFindRequest":
+              return AppMessage.HandledRequest({ seq: event.seq });
+            case "RequestedOpenThread":
+              return AppMessage.SelectedThread({ thread: event.thread });
+            case "RequestedOpenCommandPalette":
+              return AppMessage.RequestedOpenCommandPaletteWithQuery({
+                query: event.query,
+                linkedThreads: event.linkedThreads,
+              });
+            default:
+              return page.launchMessage(event.project, event.prompt);
+          }
+        },
+      }),
+    Usage: (route) =>
+      primaryId === null
+        ? null
+        : UsageView(h, {
+            key: AppRoute.printPath(route),
+            fallback,
+            props: {
+              primaryEnvironmentId: primaryId,
+              selectedEnvironmentIds: model.usageEnvironmentIds,
+              environments: page.connectedEnvironments,
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedClose"
+                ? AppMessage.RequestedGoHome()
+                : AppMessage.RequestedUsageEnvironments({ environmentIds: event.environmentIds }),
+          }),
+    Workflows: (route) => {
+      const environmentId = page.workflowsEnvironmentOf(route.search.env);
+      return environmentId === null
+        ? null
+        : WorkflowsView(h, {
+            key: AppRoute.printPath(route),
+            fallback,
+            props: {
+              theme: model.theme,
+              search: route.search,
+              environmentId,
+              environments: page.connectedEnvironments,
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedOpenThread":
+                  return event.via === null
+                    ? AppMessage.SelectedThread({ thread: event.thread })
+                    : AppMessage.RequestedRoute({
+                        route: AppRoute.LinkedThread({
+                          params: {
+                            viaEnvironmentId: event.via,
+                            linkedEnvironmentId: event.thread.environmentId,
+                            linkedThreadId: event.thread.threadId,
+                          },
+                        }),
+                      });
+                case "RequestedOpenRoute":
+                  return AppMessage.RequestedRoute({ route: event.route });
+                case "RequestedEnvironment":
+                  return AppMessage.RequestedWorkflowsEnvironment({
+                    environmentId: event.environmentId,
+                  });
+                case "RequestedSearch":
+                  return AppMessage.RequestedWorkflowsSearch({
+                    search: event.search,
+                    history: event.history,
+                  });
+                default:
+                  return undefined;
+              }
+            },
+          });
+    },
+    NewThread: (route) => (primaryId === null ? null : newThread(route, primaryId)),
+    Draft: (route) => (primaryId === null ? null : newThread(route, primaryId)),
+    LinkedThread: (route) => {
+      if (primaryId === null) return null;
+      const viaEnvironmentId = hereOr(route.params.viaEnvironmentId, primaryId);
+      return LinkedThreadView(h, {
+        key: `linked:${viaEnvironmentId}:${route.params.linkedThreadId}`,
+        fallback,
+        props: {
+          viaEnvironmentId,
+          viaLabel:
+            model.environments.find((env) => env.environmentId === viaEnvironmentId)?.label ??
+            m(msg("this environment")),
+          linkedEnvironmentId: hereOr(route.params.linkedEnvironmentId, primaryId),
+          threadId: route.params.linkedThreadId,
+          theme: model.theme,
+        },
+      });
+    },
+    NotFound: () =>
+      h.div
+        .class("flex flex-1 flex-col items-center justify-center gap-4 p-6 text-center")
+        .children(
+          h.h1.class("text-lg font-medium text-foreground").children(m(msg("Page not found"))),
+          h.p
+            .class("max-w-sm text-sm text-muted-foreground")
+            .children(
+              m(
+                msg`This link doesn't point to a page in ${{ appName: APP_NAME }}. Go home to choose a project or start a thread.`,
+              ),
+            ),
+          Button(h, { onPress: AppMessage.RequestedGoHome() }).children(m(msg("Go home"))),
+        ),
+  });
+}
+
 /** apps/web ThreadWorkspaceDialogHost: keyed by thread and mode, so each open starts fresh. */
-function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppModel) {
+function threadWorkspaceDialog(h: Html.H<AppMessage>, model: AppState) {
   const request = model.threadWorkspaceDialog;
   if (request === null) return null;
   const { thread } = request;

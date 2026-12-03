@@ -1,5 +1,5 @@
-import { Command, Component, Router, Subscription } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Command, Component, Head, Router, Subscription } from "effect/ui";
+import { Html, HtmlHead, HtmlSubscription } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -7,7 +7,6 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
@@ -28,11 +27,7 @@ import {
   resolveUiLocale,
 } from "../i18n/messages.ts";
 import { applyT3ThemeColors } from "../lib/theme.ts";
-import {
-  DEFAULT_PROJECT_GROUPING,
-  groupProjects,
-  projectGroupMembers,
-} from "../lib/projectGroups.ts";
+import { projectGroupMembers } from "../lib/projectGroups.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
@@ -61,7 +56,7 @@ import {
   PersistRightPanel,
   PersistTerminalOpen,
   RunThreadAction,
-  storedSidebarOpen,
+  SidebarOpenPreference,
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
@@ -73,22 +68,21 @@ import {
   isActive,
   KEPT_THREAD_VIEWS,
   linkedRedirect,
-  narrowViewport,
-  notificationOf,
   primaryEnvironmentOf,
   rightPanelKey,
   threadContextOf,
 } from "./app/appState.ts";
 import { redirectOf, unlistedThreadStates, windowTitle } from "./app/appRouting.ts";
-import { WorkspaceFocus } from "./app/workspaceFocus.ts";
-import { resolveHandledCommand, setActiveKeybindings } from "../lib/keybindings.ts";
+import { NO_FOCUS_CONTEXT, WorkspaceFocus } from "./app/workspaceFocus.ts";
+import { DEFAULT_RESOLVED_KEYBINDINGS, setActiveKeybindings } from "../lib/keybindings.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { AsyncResult } from "effect/reactivity";
+import { shortcutOf } from "./app/appShortcuts.ts";
 
-const WORKSPACE_FOCUS_COMMANDS: ReadonlySet<string> = new Set([
-  "workspace.focusNext",
-  "workspace.focusPrevious",
-]);
 import * as Option from "effect/Option";
-import { mergedShells } from "./app/appShells.ts";
+import { type AppState, groupedShells, shellArgs, stateOf } from "./app/appShells.ts";
+import { LiveShells } from "../queries/LiveShells.ts";
 import { AppView } from "./app/AppView.ts";
 import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.ts";
 
@@ -110,7 +104,7 @@ export { AppMessage, AppModel, AppProps };
  * apps/web's ThreadVisitWatermark: the open thread's visit tracker runs while the thread is
  * the route, and records only while the page is visible and focused.
  */
-const visitTracker = (model: AppModel) => {
+const visitTracker = (model: AppState) => {
   const active = model.authState === "authenticated" ? activeThreadOf(model) : null;
   if (active === null) return false;
   return Subscription.make("thread-visit", [active.environmentId, active.threadId], () =>
@@ -122,25 +116,18 @@ const visitTracker = (model: AppModel) => {
 const APP_NAME = typeof document === "undefined" ? "T3 Code" : document.title;
 
 /** apps/web's document title: the open thread and its project, or the app alone. */
-const documentTitle = (model: AppModel) => {
+const documentTitle = (model: AppState) => {
   const active = activeThreadOf(model);
   const context = active === null ? null : threadContextOf(model, active);
-  const title = windowTitle({
+  return windowTitle({
     appName: APP_NAME,
     projectTitle: context?.project?.title ?? null,
     threadTitle: context?.title ?? null,
   });
-  return Subscription.make("document-title", [title], () =>
-    Stream.fromEffect(
-      Effect.sync(() => {
-        if (typeof document !== "undefined" && document.title !== title) document.title = title;
-      }),
-    ).pipe(Stream.drain),
-  );
 };
 
 /** The open thread's own load, while the shells do not list it. */
-const unlistedThread = (model: AppModel) => {
+const unlistedThread = (model: AppState) => {
   if (model.authState !== "authenticated" || model.connectionStatus !== "live") return false;
   const active = activeThreadOf(model);
   if (active === null || threadContextOf(model, active).item !== null) return false;
@@ -256,18 +243,29 @@ export const AppNoDeps = Html.component({
   props: AppProps,
   model: AppModel,
   message: AppMessage,
-  // Shells and thread details come back from their streams; every push would otherwise write
-  // them (about 600 kB on real data) into history.state.
-  restore: (model) => ({
-    ...model,
-    // An ask belongs to the moment it was made; Back must not repeat it.
-    request: null,
-    connectionStatus: "connecting",
-    projects: [],
-    threads: [],
-    archivedThreads: [],
-    olderSettled: null,
-  }),
+  // An ask belongs to the moment it was made; Back must not repeat it.
+  restore: (model) => ({ ...model, request: null }),
+  reads: { sidebarOpenPreference: SidebarOpenPreference },
+  queries: {
+    // Pushed shells stay out of history: about 600 kB on real data.
+    shells: {
+      queryMany: LiveShells,
+      args: ({ model }) => shellArgs(model),
+      restore: false,
+      onChange: () => AppMessage.ReceivedShells(),
+    },
+    // The primary server's config: its keymap, with the user's overrides.
+    clientSettings: { query: LiveClientSettings, args: () => ({}), restore: false },
+    config: {
+      query: LiveServerConfig,
+      args: ({ model }) =>
+        Option.match(primaryEnvironmentOf(model), {
+          onNone: () => undefined,
+          onSome: (environmentId) => ({ environmentId }),
+        }),
+      restore: false,
+    },
+  },
 })
   .make({
     init: ($) => {
@@ -278,32 +276,24 @@ export const AppNoDeps = Html.component({
         locale: currentLocale(),
         authState: "checking",
         authReason: "",
-        connectionStatus: "connecting",
         environments: [],
         environmentModels: {},
-        projectGrouping: DEFAULT_PROJECT_GROUPING,
         usageEnvironmentIds: null,
         settingsEnvironmentId: null,
-        projects: [],
-        threads: [],
-        archivedThreads: [],
-        olderSettled: null,
         // A primary-alias `/threads/:id` route is remembered once the primary is known.
         lastActiveThread: $.props.route._tag === "EnvironmentThread" ? $.props.route.params : null,
         keptThreadViews: $.props.route._tag === "EnvironmentThread" ? [$.props.route.params] : [],
-        notification: null,
         modelOptions: [],
         serverSummary: null,
         theme: stored.appearance,
         palette: stored.paletteId,
-        inAppNotifications: false,
-        notificationMode: "off",
-        sidebarOpen: !narrowViewport() && storedSidebarOpen.readOr(true),
-        tooltip: null,
+        overlayOpen: false,
+        narrow: null,
         rightPanelOpenByThread: loadRightPanelOpen(),
         terminalOpenByThread: loadTerminalOpen(),
         unlistedThread: null,
         commandPaletteOpen: false,
+        paletteOpened: false,
         commandPaletteMode: "command",
         commandPaletteWorkspaceFolder: null,
         threadWorkspaceDialog: null,
@@ -311,6 +301,7 @@ export const AppNoDeps = Html.component({
         request: null,
         requestSeq: 0,
         error: null,
+        focus: NO_FOCUS_CONTEXT,
       }).run(CheckAuth.make({}));
       // A route that only forwards does so on load too, not only on navigation.
       const redirect = redirectOf($.props.route);
@@ -392,11 +383,9 @@ export const AppNoDeps = Html.component({
           : step.run(Router.replace(AppRoute, AppRoute.Pair()).pipe(Command.asNoop));
       },
       PairedPairingScreen: ($) =>
-        $.evolve({
-          authState: "authenticated",
-          authReason: "",
-          connectionStatus: "connecting",
-        }).run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
+        $.evolve({ authState: "authenticated", authReason: "" }).run(
+          Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
+        ),
       ChangedEnvironments: ($, { environments }) => {
         // The primary-alias route names its thread once the primary is known.
         const aliased =
@@ -419,47 +408,23 @@ export const AppNoDeps = Html.component({
           ? step
           : step.run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
       },
-      ChangedProjectGrouping: ($, { mode, overrides }) =>
-        $.evolve({
-          projectGrouping: {
-            sidebarProjectGroupingMode: mode,
-            sidebarProjectGroupingOverrides: overrides,
-          },
-        }),
       ReceivedEnvironmentModels: ($, { environmentId, models }) =>
         $.evolve({ environmentModels: (all) => ({ ...all, [environmentId]: models }) }),
-      ReceivedShell: ($, { shell, primaryLive }) => {
+      ReceivedShells: ($) => {
+        const state = stateOf($.model, $.queries);
         const currentRoute = $.model.route;
         // apps/web's index starts a draft in the project with the latest thread activity.
         const landing =
           currentRoute._tag === "Home" || currentRoute._tag === "Pair"
-            ? mostRecentProject(shell)
+            ? mostRecentProject(state)
             : null;
-        const prevByKey = new Map($.model.threads.map((t) => [threadKey(threadRefOf(t)), t]));
-        const notification =
-          $.model.inAppNotifications || $.model.notificationMode !== "off"
-            ? notificationOf(
-                shell.threads,
-                prevByKey,
-                activeThreadOf($.model),
-                $.model.notification,
-              )
-            : $.model.notification;
-        const step = $.evolve({
-          projects: shell.projects,
-          threads: shell.threads,
-          archivedThreads: shell.archivedThreads ?? [],
-          olderSettled: shell.olderSettled ?? null,
-          connectionStatus: primaryLive ? "live" : $.model.connectionStatus,
-          notification,
-          error: null,
-        });
+        const step = $.model.error === null ? $ : $.evolve({ error: null });
         if (
           landing === null &&
           currentRoute._tag === "Home" &&
-          primaryLive &&
-          shell.projects.length === 0 &&
-          shell.threads.length <= 1
+          state.connectionStatus === "live" &&
+          state.projects.length === 0 &&
+          state.threads.length <= 1
         ) {
           return step.run(OpenWelcomeOnFirstRun.make({}));
         }
@@ -476,8 +441,6 @@ export const AppNoDeps = Html.component({
       },
       ReceivedConfig: ($, { models, summary }) =>
         $.evolve({ modelOptions: models, serverSummary: summary }),
-      FailedStream: ($, { message }) =>
-        $.evolve({ connectionStatus: "disconnected", error: message }),
       ReceivedUnlistedThread: ($, { thread }) => {
         const step = $.evolve({ unlistedThread: thread });
         const active = activeThreadOf($.model);
@@ -490,7 +453,7 @@ export const AppNoDeps = Html.component({
           return step;
         // apps/web sends a confirmed-missing thread home, where a draft opens in the project
         // with the latest activity.
-        const landing = mostRecentProject($.model);
+        const landing = mostRecentProject(stateOf($.model, $.queries));
         return step.run(
           Router.replace(
             AppRoute,
@@ -504,7 +467,7 @@ export const AppNoDeps = Html.component({
         $.evolve({
           error: null,
           lastActiveThread: thread,
-          ...(narrowViewport() ? { sidebarOpen: false } : {}),
+          ...($.model.narrow === true ? { overlayOpen: false } : {}),
         }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       // A slow fork must not pull the user out of the chat they opened meanwhile.
       CreatedFork: ($, { source, thread }) => {
@@ -514,16 +477,23 @@ export const AppNoDeps = Html.component({
           : $.evolve({
               error: null,
               lastActiveThread: thread,
-              ...(narrowViewport() ? { sidebarOpen: false } : {}),
+              ...($.model.narrow === true ? { overlayOpen: false } : {}),
             }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop));
       },
       RequestedCreateThread: ($, { project: group }) => {
         // In a group spanning machines, a new thread starts on the open thread's machine when
         // the group has a member there, as apps/web's folder button does.
         const activeEnvironment = activeThreadOf($.model)?.environmentId ?? null;
+        const state = stateOf($.model, $.queries);
+        const row = groupedShells(
+          state.shells,
+          stateOf($.model, $.queries).projectGrouping,
+          Option.getOrNull(primaryEnvironmentOf($.model)),
+        ).groups.projects.find((candidate) => sameProjectRef(projectRefOf(candidate), group));
         const project =
-          projectGroupMembers(group).find((ref) => ref.environmentId === activeEnvironment) ??
-          group;
+          (row === undefined ? [group] : projectGroupMembers(row)).find(
+            (ref) => ref.environmentId === activeEnvironment,
+          ) ?? group;
         // apps/web opens a local draft; the server thread starts with the first send.
         return $.evolve({ error: null, commandPaletteOpen: false }).run(
           Router.push(
@@ -555,31 +525,19 @@ export const AppNoDeps = Html.component({
         ),
       RequestedSettleThread: ($, { thread, nextThread }) => {
         const isCurrent = isActive($.model, thread);
-        const next = $.model.threads.find(
+        const next = stateOf($.model, $.queries).threads.find(
           (t) => !sameThreadRef(threadRefOf(t), thread) && t.settled !== true && !t.snoozedUntil,
         );
         const nextActive =
           nextThread === undefined ? (next === undefined ? null : threadRefOf(next)) : nextThread;
-        const step = $.evolve({
-          threads: (list) =>
-            list.map((t) =>
-              sameThreadRef(threadRefOf(t), thread)
-                ? { ...t, settled: true, snoozedUntil: null }
-                : t,
-            ),
-        }).run(RunThreadAction.make({ thread, action: "settle" }));
+        const step = $.run(RunThreadAction.make({ thread, action: "settle" }));
         if (!isCurrent) return step;
         return nextActive
           ? step.run(Router.push(AppRoute, threadRoute(nextActive)).pipe(Command.asNoop))
           : step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
       },
       RequestedUnsettleThread: ($, { thread }) =>
-        $.evolve({
-          threads: (list) =>
-            list.map((t) =>
-              sameThreadRef(threadRefOf(t), thread) ? { ...t, settled: false, settledAt: null } : t,
-            ),
-        }).run(RunThreadAction.make({ thread, action: "unsettle" })),
+        $.run(RunThreadAction.make({ thread, action: "unsettle" })),
       RequestedArchiveThread: ($, { thread }) => {
         const step = $.run(RunThreadAction.make({ thread, action: "archive" }));
         return isActive($.model, thread)
@@ -607,14 +565,13 @@ export const AppNoDeps = Html.component({
         mode === "directory" || mode === "project-directory"
           ? $.evolve({
               commandPaletteOpen: true,
+              paletteOpened: true,
               commandPaletteMode: "workspace-folder",
               commandPaletteWorkspaceFolder: { thread, mode },
               commandPaletteQuery: null,
             })
           : $.evolve({ threadWorkspaceDialog: { thread, mode } }),
       ClosedThreadWorkspaceDialog: ($) => $.evolve({ threadWorkspaceDialog: null }),
-      ChangedInAppNotifications: ($, { enabled }) => $.evolve({ inAppNotifications: enabled }),
-      ChangedNotificationMode: ($, { mode }) => $.evolve({ notificationMode: mode }),
       RequestedToggleTheme: ($) =>
         $.run(UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" })),
       SelectedTheme: ($, { theme }) => $.run(UpdateTheme.make({ appearanceMode: theme })),
@@ -625,12 +582,11 @@ export const AppNoDeps = Html.component({
         ),
       RequestedToggleSidebar: ($) => {
         // The phone overlay's open state is not the saved desktop preference.
-        const open = !$.model.sidebarOpen;
-        const step = $.evolve({ sidebarOpen: open });
-        return narrowViewport() ? step : step.run(storedSidebarOpen.save(open));
+        // The phone overlay's open state is not the saved desktop preference.
+        return $.model.narrow === true
+          ? $.evolve({ overlayOpen: !$.model.overlayOpen })
+          : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
       },
-      RequestedTooltip: ($, { id }) => $.evolve({ tooltip: id }),
-      DismissedTooltip: ($, { id }) => ($.model.tooltip === id ? $.evolve({ tooltip: null }) : $),
       RequestedToggleDiffPanel: ($) => {
         const key = rightPanelKey($.model);
         if (key === null) return $;
@@ -658,10 +614,14 @@ export const AppNoDeps = Html.component({
       RequestedOpenCommandPalette: ($) =>
         $.evolve({
           commandPaletteOpen: true,
+          paletteOpened: true,
           commandPaletteMode: "command",
           commandPaletteQuery: null,
         }),
       PressedWorkspaceFocusKey: ($, { backward }) => $.run(MoveWorkspaceFocus.make({ backward })),
+      ChangedFocus: ($, { focus }) => $.evolve({ focus }),
+      // Below md the sidebar overlays the page, so it starts closed there.
+      ChangedViewport: ($, { narrow }) => $.evolve({ narrow }),
       // NewThreadView cannot take a branch yet, so the draft opens on the project's default.
       RequestedNewThreadOnBranch: ($, { project }) =>
         $.evolve({ error: null, commandPaletteOpen: false }).run(
@@ -676,6 +636,7 @@ export const AppNoDeps = Html.component({
       RequestedAddProject: ($) =>
         $.evolve({
           commandPaletteOpen: true,
+          paletteOpened: true,
           commandPaletteMode: "add-project",
           commandPaletteQuery: null,
         }),
@@ -707,6 +668,7 @@ export const AppNoDeps = Html.component({
       RequestedOpenCommandPaletteWithQuery: ($, { query, linkedThreads }) =>
         $.evolve({
           commandPaletteOpen: true,
+          paletteOpened: true,
           commandPaletteMode: "command",
           commandPaletteQuery: { query, ...(linkedThreads ? { linkedThreads } : {}) },
         }),
@@ -751,7 +713,9 @@ export const AppNoDeps = Html.component({
             )
           : $,
       RequestedCheckoutThread: ($, { project: ref, branch, worktreePath, prompt }) => {
-        const project = $.model.projects.find((p) => sameProjectRef(projectRefOf(p), ref));
+        const project = stateOf($.model, $.queries).projects.find((p) =>
+          sameProjectRef(projectRefOf(p), ref),
+        );
         const fallback = $.model.modelOptions[0];
         return $.run(
           LaunchCheckoutThread.make({
@@ -786,20 +750,30 @@ export const AppNoDeps = Html.component({
       PressedShortcut: ($, { command }) => {
         switch (command) {
           case "sidebar.toggle": {
-            const open = !$.model.sidebarOpen;
-            const step = $.evolve({ sidebarOpen: open });
-            return narrowViewport() ? step : step.run(storedSidebarOpen.save(open));
+            // The phone overlay's open state is not the saved desktop preference.
+            return $.model.narrow === true
+              ? $.evolve({ overlayOpen: !$.model.overlayOpen })
+              : $.run(SidebarOpenPreference.set(!$.reads.sidebarOpenPreference));
           }
           case "commandPalette.toggle":
             return $.evolve({
               commandPaletteOpen: (open) => !open,
+              paletteOpened: true,
               commandPaletteMode: "command",
               commandPaletteQuery: null,
             });
           case "filePicker.toggle":
-            return $.evolve({ commandPaletteOpen: true, commandPaletteMode: "files" });
+            return $.evolve({
+              commandPaletteOpen: true,
+              paletteOpened: true,
+              commandPaletteMode: "files",
+            });
           case "projectSearch.toggle":
-            return $.evolve({ commandPaletteOpen: true, commandPaletteMode: "contents" });
+            return $.evolve({
+              commandPaletteOpen: true,
+              paletteOpened: true,
+              commandPaletteMode: "contents",
+            });
           case "terminal.toggle": {
             const toggle = terminalToggle($.model);
             return toggle === null
@@ -860,18 +834,18 @@ export const AppNoDeps = Html.component({
           case "chat.new": {
             // apps/web's shouldCreateNewThreadInCurrentProject, over the sidebar's project groups:
             // one open group, or none at all, needs no picker.
-            const groups = groupProjects(
-              $.model.projects,
-              $.model.threads,
-              $.model.projectGrouping,
+            const groups = groupedShells(
+              stateOf($.model, $.queries).shells,
+              stateOf($.model, $.queries).projectGrouping,
               Option.getOrNull(primaryEnvironmentOf($.model)),
-            ).projects;
+            ).groups.projects;
             const open = groups.filter((project) => project.archived !== true).length;
             if (open === 1 || groups.length === 0) {
               return $.run(Router.push(AppRoute, AppRoute.NewThread()).pipe(Command.asNoop));
             }
             return $.evolve({
               commandPaletteOpen: true,
+              paletteOpened: true,
               commandPaletteMode: "new-thread",
               commandPaletteQuery: null,
             });
@@ -881,7 +855,7 @@ export const AppNoDeps = Html.component({
           case "usage.open":
             return $.run(Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop));
           case "theme.select":
-            return $.evolve({ commandPaletteOpen: true });
+            return $.evolve({ commandPaletteOpen: true, paletteOpened: true });
           case "appearance.cycle":
             return $.run(
               UpdateTheme.make({ appearanceMode: $.model.theme === "dark" ? "light" : "dark" }),
@@ -941,7 +915,9 @@ export const AppNoDeps = Html.component({
         if (primary === null) return $;
         const existing =
           findProjectByPath(
-            $.model.projects.filter((project) => project.environmentId === primary),
+            stateOf($.model, $.queries).projects.filter(
+              (project) => project.environmentId === primary,
+            ),
             request.workspaceRoot,
           ) ?? null;
         return $.run(
@@ -973,6 +949,7 @@ export const AppNoDeps = Html.component({
         if (target === "new") {
           return $.evolve({
             commandPaletteOpen: true,
+            paletteOpened: true,
             commandPaletteMode: "new-thread",
             commandPaletteQuery: null,
           });
@@ -990,262 +967,235 @@ export const AppNoDeps = Html.component({
       PressedEscapeOnPullRequests: ($) => $.run(BackInSession.make({})),
       HandledRequest: ($, { seq }) =>
         $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
-      RequestedGoHome: ($) => $.run(Router.push(AppRoute, homeRoute($.model)).pipe(Command.asNoop)),
+      RequestedGoHome: ($) =>
+        $.run(Router.push(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop)),
       SucceededCreateThread: ($, { thread }) =>
         $.run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
       FailedCommand: ($, { message }) => $.evolve({ error: message }),
     },
-    subscriptions: ({ model }) => [
-      Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
-      Subscription.make(
-        "environments",
-        Stream.unwrap(
-          Effect.map(Effect.service(Environments.Environments), (environments) =>
-            environments.entries.pipe(
-              Stream.map((entries) =>
-                AppMessage.ChangedEnvironments({ environments: [...entries] }),
+    subscriptions: ({ model: plain, queries }) => {
+      const model = stateOf(plain, queries);
+      const keybindings = AsyncResult.isSuccess(queries.config)
+        ? queries.config.value.keybindings
+        : DEFAULT_RESOLVED_KEYBINDINGS;
+      return [
+        Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+        Subscription.make(
+          "environments",
+          Stream.unwrap(
+            Effect.map(Effect.service(Environments.Environments), (environments) =>
+              environments.entries.pipe(
+                Stream.map((entries) =>
+                  AppMessage.ChangedEnvironments({ environments: [...entries] }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-      // One config stream per other environment, keyed by its id so adding or removing an
-      // environment leaves the others' running.
-      ...(model.authState === "authenticated"
-        ? model.environments.flatMap((env) =>
-            env.primary
-              ? []
-              : [
-                  Subscription.make(
-                    `config:${env.environmentId}`,
-                    Stream.unwrap(
-                      Effect.map(Effect.service(T3Server.T3Server), (server) =>
-                        server.configStream.pipe(
-                          Stream.map(({ models }) =>
-                            AppMessage.ReceivedEnvironmentModels({
-                              environmentId: env.environmentId,
-                              models: [...models],
-                            }),
+        // One config stream per other environment, keyed by its id so adding or removing an
+        // environment leaves the others' running.
+        ...(model.authState === "authenticated"
+          ? model.environments.flatMap((env) =>
+              env.primary
+                ? []
+                : [
+                    Subscription.make(
+                      `config:${env.environmentId}`,
+                      Stream.unwrap(
+                        Effect.map(Effect.service(T3Server.T3Server), (server) =>
+                          server.configStream.pipe(
+                            Stream.map(({ models }) =>
+                              AppMessage.ReceivedEnvironmentModels({
+                                environmentId: env.environmentId,
+                                models: [...models],
+                              }),
+                            ),
+                            Stream.catch(() => Stream.empty),
                           ),
-                          Stream.catch(() => Stream.empty),
                         ),
-                      ),
-                    ).pipe(streamInEnvironment(env.environmentId)),
-                  ),
-                ],
-          )
-        : []),
-      // One document keydown listener: apps/web's F6 / Shift+F6 workspace focus cycle, and
-      // Escape leaving the pull requests page when nothing on it took the key.
-      HtmlSubscription.onDocument(
-        "keydown",
-        (press) => {
-          if (!press.composing) {
-            const focusCommand = resolveHandledCommand(press, WORKSPACE_FOCUS_COMMANDS);
-            if (focusCommand !== null) {
-              return AppMessage.PressedWorkspaceFocusKey({
-                backward: focusCommand === "workspace.focusPrevious",
-              });
-            }
-          }
-          return model.route._tag === "PullRequests" &&
-            press.key === "Escape" &&
-            !press.defaultPrevented &&
-            !press.repeat &&
-            !press.composing
-            ? AppMessage.PressedEscapeOnPullRequests()
-            : undefined;
-        },
-        { preventDefault: true },
-      ),
-      // Every shortcut resolves against the primary server's keymap, the user's overrides included.
-      Subscription.make(
-        "keybindings",
-        Stream.unwrap(
-          Effect.map(ServerConfig.ServerConfig, (server) =>
-            server.config.pipe(
-              Stream.map((config) => config.keybindings),
-              Stream.changes,
-              Stream.flatMap((keybindings) => {
-                setActiveKeybindings(keybindings);
-                return Stream.empty;
-              }),
+                      ).pipe(streamInEnvironment(env.environmentId)),
+                    ),
+                  ],
+            )
+          : []),
+        // The page's keys: one keydown listener per phase. History runs in the capture phase, before
+        // a focused editor can consume its key, as in apps/web.
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => shortcutOf(model, keybindings, press, "capture"),
+          {
+            preventDefault: true,
+            capture: true,
+          },
+        ),
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => shortcutOf(model, keybindings, press, "bubble"),
+          {
+            preventDefault: true,
+          },
+        ),
+        HtmlSubscription.onMediaQuery("(max-width: 767px)", (narrow) =>
+          AppMessage.ChangedViewport({ narrow }),
+        ),
+        Subscription.make(
+          "focus-context",
+          Stream.unwrap(
+            Effect.map(WorkspaceFocus, (focus) =>
+              focus.context.pipe(
+                Stream.map((context) => AppMessage.ChangedFocus({ focus: context })),
+              ),
             ),
           ),
         ),
-      ),
-      visitTracker(model),
-      unlistedThread(model),
-      documentTitle(model),
-      Subscription.make(
-        "desktop-menu",
-        Stream.unwrap(
-          Effect.map(DesktopShell.DesktopShell, (shell) =>
-            shell.menuActions.pipe(Stream.map(desktopMenuMessage)),
+        // Every shortcut resolves against the primary server's keymap, the user's overrides included.
+        Subscription.make(
+          "keybindings",
+          Stream.unwrap(
+            Effect.map(ServerConfig.ServerConfig, (server) =>
+              server.config.pipe(
+                Stream.map((config) => config.keybindings),
+                Stream.changes,
+                Stream.flatMap((keybindings) => {
+                  setActiveKeybindings(keybindings);
+                  return Stream.empty;
+                }),
+              ),
+            ),
           ),
         ),
-      ),
-      Subscription.make(
-        "desktop-theme",
-        Stream.unwrap(
-          Effect.gen(function* () {
-            const shell = yield* DesktopShell.DesktopShell;
-            if (!shell.available) return Stream.empty;
-            const api = yield* SettingsCoreApi.SettingsCoreApi;
-            return api.themeState.pipe(
-              Stream.map(desktopThemeOf),
-              Stream.changes,
-              Stream.mapEffect(shell.setTheme),
-              Stream.drain,
-            );
-          }),
-        ),
-      ),
-      // The desktop holds links and `t3 <dir>` requests until this client can open them.
-      model.authState === "authenticated" &&
-        model.connectionStatus === "live" &&
+        visitTracker(model),
+        unlistedThread(model),
         Subscription.make(
-          "desktop-links",
+          "desktop-menu",
           Stream.unwrap(
             Effect.map(DesktopShell.DesktopShell, (shell) =>
-              Stream.merge(
-                shell.webLinks.pipe(Stream.map((url) => AppMessage.ReceivedWebLink({ url }))),
-                shell.activationRequests.pipe(
-                  Stream.map((request) => AppMessage.ReceivedAppActivation({ request })),
-                ),
-              ),
+              shell.menuActions.pipe(Stream.map(desktopMenuMessage)),
             ),
           ),
         ),
-      model.authState === "authenticated" &&
         Subscription.make(
-          "shells",
-          mergedShells.pipe(
-            Stream.map((merged) => AppMessage.ReceivedShell(merged)),
-            Stream.catch((message) => Stream.succeed(AppMessage.FailedStream({ message }))),
-          ),
-        ),
-      // The saved `language` client setting, as apps/web reads it; catalogs load before a switch.
-      Subscription.make(
-        "ui-language",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            Stream.zipLatest(api.clientSettings, systemUiLanguageChanges).pipe(
-              Stream.map(([settings, languages]) => resolveUiLocale(settings.language, languages)),
-              Stream.changes,
-              Stream.mapEffect((requested) =>
-                loadLocale(requested).pipe(
-                  Effect.map((loaded) => {
-                    const locale = loaded ? requested : DEFAULT_LOCALE;
-                    if (typeof document !== "undefined") document.documentElement.lang = locale;
-                    return AppMessage.ChangedLocale({ locale });
-                  }),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "theme-store",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            Stream.zipLatest(api.themeState, api.systemDark).pipe(
-              // The whole theme paints in one step, then the components that take it re-render.
-              Stream.mapEffect(([state, systemDark]) => {
-                const resolved = resolveCoreTheme(state, systemDark);
-                const painted = applyT3ThemeColors(
-                  resolved.colors,
-                  resolved.appearance,
-                  resolved.themeId,
-                  resolved.syntax,
-                  { followsSystem: state.appearanceMode === "system" },
-                );
-                const message = AppMessage.ResolvedTheme({
-                  appearance: resolved.appearance,
-                  palette: resolved.paletteId,
-                });
-                return painted === undefined
-                  ? Effect.succeed(message)
-                  : Effect.promise(() => painted).pipe(Effect.as(message));
-              }),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "in-app-notifications",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            api.clientSettings.pipe(
-              Stream.map((settings) => settings.inAppNotificationsEnabled),
-              Stream.changes,
-              Stream.map((enabled) => AppMessage.ChangedInAppNotifications({ enabled })),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "notification-mode",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            api.clientSettings.pipe(
-              Stream.map((settings) => settings.notificationMode),
-              Stream.changes,
-              Stream.map((mode) => AppMessage.ChangedNotificationMode({ mode })),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "project-grouping",
-        Stream.unwrap(
-          Effect.map(Effect.service(SettingsCoreApi.SettingsCoreApi), (api) =>
-            api.clientSettings.pipe(
-              Stream.map((settings) => ({
-                mode: settings.sidebarProjectGroupingMode,
-                overrides: settings.sidebarProjectGroupingOverrides,
-              })),
-              Stream.changesWith(
-                (a, b) =>
-                  a.mode === b.mode && JSON.stringify(a.overrides) === JSON.stringify(b.overrides),
-              ),
-              Stream.map((grouping) => AppMessage.ChangedProjectGrouping(grouping)),
-            ),
-          ),
-        ),
-      ),
-      Subscription.make(
-        "core-appearance",
-        Stream.unwrap(
-          Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            Stream.zipLatest(api.clientSettings, api.devicePreferences).pipe(
-              Stream.mapEffect(([settings, device]) =>
-                Effect.sync(() => applyCoreAppearance(settings, device.typographyAdvanced)),
-              ),
-              Stream.drain,
-            ),
-          ),
-        ),
-      ),
-      model.authState === "authenticated" &&
-        Subscription.make(
-          "config",
+          "desktop-theme",
           Stream.unwrap(
             Effect.gen(function* () {
-              const server = yield* T3Server.T3Server;
-              return server.configStream.pipe(
-                Stream.map(({ models, summary }) =>
-                  AppMessage.ReceivedConfig({ models: [...models], summary }),
-                ),
-                Stream.catch(() => Stream.empty),
+              const shell = yield* DesktopShell.DesktopShell;
+              if (!shell.available) return Stream.empty;
+              const api = yield* SettingsCoreApi.SettingsCoreApi;
+              return api.themeState.pipe(
+                Stream.map(desktopThemeOf),
+                Stream.changes,
+                Stream.mapEffect(shell.setTheme),
+                Stream.drain,
               );
             }),
           ),
         ),
+        // The desktop holds links and `t3 <dir>` requests until this client can open them.
+        model.authState === "authenticated" &&
+          model.connectionStatus === "live" &&
+          Subscription.make(
+            "desktop-links",
+            Stream.unwrap(
+              Effect.map(DesktopShell.DesktopShell, (shell) =>
+                Stream.merge(
+                  shell.webLinks.pipe(Stream.map((url) => AppMessage.ReceivedWebLink({ url }))),
+                  shell.activationRequests.pipe(
+                    Stream.map((request) => AppMessage.ReceivedAppActivation({ request })),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        // The saved `language` client setting, as apps/web reads it; catalogs load before a switch.
+        Subscription.make(
+          "ui-language",
+          Stream.unwrap(
+            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+              Stream.zipLatest(api.clientSettings, systemUiLanguageChanges).pipe(
+                Stream.map(([settings, languages]) =>
+                  resolveUiLocale(settings.language, languages),
+                ),
+                Stream.changes,
+                Stream.mapEffect((requested) =>
+                  loadLocale(requested).pipe(
+                    Effect.map((loaded) =>
+                      AppMessage.ChangedLocale({ locale: loaded ? requested : DEFAULT_LOCALE }),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Subscription.make(
+          "theme-store",
+          Stream.unwrap(
+            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+              Stream.zipLatest(api.themeState, api.systemDark).pipe(
+                // The whole theme paints in one step, then the components that take it re-render.
+                Stream.mapEffect(([state, systemDark]) => {
+                  const resolved = resolveCoreTheme(state, systemDark);
+                  const painted = applyT3ThemeColors(
+                    resolved.colors,
+                    resolved.appearance,
+                    resolved.themeId,
+                    resolved.syntax,
+                    { followsSystem: state.appearanceMode === "system" },
+                  );
+                  const message = AppMessage.ResolvedTheme({
+                    appearance: resolved.appearance,
+                    palette: resolved.paletteId,
+                  });
+                  return painted === undefined
+                    ? Effect.succeed(message)
+                    : Effect.promise(() => painted).pipe(Effect.as(message));
+                }),
+              ),
+            ),
+          ),
+        ),
+        Subscription.make(
+          "core-appearance",
+          Stream.unwrap(
+            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
+              Stream.zipLatest(api.clientSettings, api.devicePreferences).pipe(
+                Stream.mapEffect(([settings, device]) =>
+                  Effect.sync(() => applyCoreAppearance(settings, device.typographyAdvanced)),
+                ),
+                Stream.drain,
+              ),
+            ),
+          ),
+        ),
+        model.authState === "authenticated" &&
+          Subscription.make(
+            "config",
+            Stream.unwrap(
+              Effect.gen(function* () {
+                const server = yield* T3Server.T3Server;
+                return server.configStream.pipe(
+                  Stream.map(({ models, summary }) =>
+                    AppMessage.ReceivedConfig({ models: [...models], summary }),
+                  ),
+                  Stream.catch(() => Stream.empty),
+                );
+              }),
+            ),
+          ),
+      ];
+    },
+    head: ({ model, queries }) => [
+      Head.title(documentTitle(stateOf(model, queries))),
+      HtmlHead.lang(model.locale),
     ],
-    view: (h, model) =>
-      I18n(h, {
+    view: (h, plain) => {
+      const state = stateOf(plain, h.queries);
+      const model = {
+        ...state,
+        // The overlay on a narrow window; wider ones show the saved preference.
+        sidebarOpen: plain.narrow === true ? plain.overlayOpen : h.reads.sidebarOpenPreference,
+      };
+      return I18n(h, {
         key: "i18n",
         props: { locale: model.locale },
         // One element root keeps the view's service requirements a single inferred union.
@@ -1296,12 +1246,13 @@ export const AppNoDeps = Html.component({
             },
             children: [h.div.class("contents").children(AppView(h, model))],
           }),
-      }),
+      });
+    },
   })
   .pipe(
     Component.provide(CheckAuth.layer),
     Component.provide(OpenWelcomeOnFirstRun.layer),
-    Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provide(WorkspaceFocus.layer))),
+    Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
     Component.provide(CreateThread.layer),
     Component.provide(RunThreadAction.layer),
     Component.provide(ForkThread.layer),
@@ -1319,6 +1270,9 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
+    Component.provide(
+      Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
+    ),
   );
 
 /** The app with its domain: one live instance of every service, built while the app is mounted. */

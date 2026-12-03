@@ -2,8 +2,10 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { ScopedThreadRef } from "@t3tools/contracts";
+import { sameThreadRef } from "../../model.ts";
 import { NotificationMode } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -14,24 +16,23 @@ import { isElectron } from "../../lib/desktop.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LucideIcon, Toast } from "../../ui/index.ts";
+import { AsyncResult } from "effect/reactivity";
+
+import { EnvironmentId } from "@t3tools/contracts";
+import { type ThreadItem, threadRefOf } from "../../model.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import {
-  clearPendingNotifications,
-  closeThreadNotification,
   hasDesktopNotifications,
   hasNotificationSound,
-  pageInBackground,
-  playNotificationSound,
-  showSystemNotification,
+  SystemNotifications,
   threadNotificationTag,
-  unlockNotificationAudio,
 } from "./systemNotifications.ts";
 
 export const ThreadNotificationKind = Schema.Literals(["completion", "approval", "input"]);
 export type ThreadNotificationKind = typeof ThreadNotificationKind.Type;
 
-/** One thread event worth a toast; `seq` tells two equal events apart. */
+/** One thread event worth a toast. */
 export const ThreadNotification = Schema.Struct({
-  seq: Schema.Number,
   thread: ScopedThreadRef,
   title: Schema.String,
   kind: ThreadNotificationKind,
@@ -61,13 +62,40 @@ export const threadToastIcon = <M>(h: Html.H<M>, kind: ThreadNotificationKind) =
       ? LucideIcon(h, ShieldQuestion).attr("class", "size-4 text-warning-foreground")
       : LucideIcon(h, MessageCircleQuestion).attr("class", "size-4 text-info-foreground");
 
-const ThreadNotificationsMessage = UiSchema.TaggedEnum({
-  ReceivedNotification: { notification: ThreadNotification },
+export const ThreadNotificationsMessage = UiSchema.TaggedEnum({
+  ReceivedShells: {},
+  CheckedPageInView: { notification: ThreadNotification, inView: Schema.Boolean },
   OpenedThread: { thread: ScopedThreadRef },
   ClickedSystemNotification: { thread: ScopedThreadRef },
   FocusedWindow: {},
   Interacted: {},
 });
+
+/** What a thread showed at the last push: what a new one is compared against. */
+const SeenThread = Schema.Struct({
+  approval: Schema.Boolean,
+  completedAt: Schema.NullOr(Schema.String),
+});
+type SeenThread = typeof SeenThread.Type;
+
+export const notificationKindOf = (
+  thread: ThreadItem,
+  prev: SeenThread,
+): ThreadNotificationKind | null => {
+  if (thread.hasPendingApproval && !prev.approval) {
+    return thread.pendingRequestKind === "user_input" ? "input" : "approval";
+  }
+  // A run that newly completed, as apps/web's coordinator hears it; marking unread is no news.
+  const completed =
+    thread.latestRunCompletedAt != null &&
+    thread.latestRunCompletedAt !== prev.completedAt &&
+    thread.status !== "interrupted" &&
+    thread.status !== "cancelled" &&
+    !thread.hasPendingApproval;
+  return completed ? "completion" : null;
+};
+
+type ThreadNotificationsMessage = typeof ThreadNotificationsMessage.Type;
 
 export const ThreadNotificationsEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { thread: ScopedThreadRef },
@@ -80,87 +108,177 @@ const notificationTitle = (m: ReturnType<typeof messagesFor>, kind: ThreadNotifi
       ? m(msg("Approval needed"))
       : m(msg("Input needed"));
 
-const runSync = (name: string, effect: () => void) =>
-  Command.make(name, { args: {} }, () =>
-    Effect.sync(() => {
-      effect();
-      return Component.noop;
-    }),
+class ClearPending extends Command.Service<ClearPending>()("t3/ClearPendingNotifications", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.clearPending.pipe(Effect.as(Component.noop)),
+    ),
   );
-const ClearPending = runSync("ClearPendingNotifications", clearPendingNotifications);
-const UnlockAudio = runSync("UnlockNotificationAudio", unlockNotificationAudio);
+}
 
-const PlaySound = Command.make(
-  "PlayNotificationSound",
-  { args: { kind: Schema.Literals(["completion", "input"]) } },
-  ({ kind }) =>
-    Effect.sync(() => {
-      void playNotificationSound(kind);
-      return Component.noop;
-    }),
-);
+class UnlockAudio extends Command.Service<UnlockAudio>()("t3/UnlockNotificationAudio", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) => () => notifications.unlockAudio.pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
 
-const CloseThreadNotification = Command.make(
-  "CloseThreadNotification",
-  { args: { thread: ScopedThreadRef } },
-  ({ thread }) =>
-    Effect.sync(() => {
-      closeThreadNotification(threadNotificationTag(thread.environmentId, thread.threadId));
-      return Component.noop;
-    }),
-);
+class PlaySound extends Command.Service<PlaySound>()("t3/PlayNotificationSound", {
+  args: { kind: Schema.Literals(["completion", "input"]) },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ kind }) =>
+          notifications.playSound(kind).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+class CloseThreadNotification extends Command.Service<CloseThreadNotification>()(
+  "t3/CloseThreadNotification",
+  { args: { thread: ScopedThreadRef }, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ thread }) =>
+          notifications
+            .closeThread(threadNotificationTag(thread.environmentId, thread.threadId))
+            .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
+// A toast only while the page is in view, where it would be seen.
+class CheckPageInView extends Command.Service<CheckPageInView>()("t3/CheckPageInView", {
+  args: { notification: ThreadNotification },
+  success: ThreadNotificationsMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ notification }) =>
+          Effect.map(notifications.inBackground, (background) =>
+            ThreadNotificationsMessage.CheckedPageInView({ notification, inView: !background }),
+          ),
+    ),
+  );
+}
 
 // Settles when the notification is clicked (open its thread) or closed (nothing).
-const ShowSystemNotification = Command.make(
-  "ShowSystemNotification",
-  { args: { thread: ScopedThreadRef, title: Schema.String, body: Schema.String } },
-  ({ thread, title, body }) =>
-    Effect.callback<
-      ReturnType<typeof ThreadNotificationsMessage.ClickedSystemNotification> | Component.Noop
-    >((resume) => {
-      const shown = showSystemNotification({
-        title,
-        body,
-        tag: threadNotificationTag(thread.environmentId, thread.threadId),
-        onClick: () =>
-          resume(Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread }))),
-        onClose: () => resume(Effect.succeed(Component.noop)),
-      });
-      if (!shown) resume(Effect.succeed(Component.noop));
-    }),
-);
+class ShowSystemNotification extends Command.Service<ShowSystemNotification>()(
+  "t3/ShowSystemNotification",
+  {
+    args: { thread: ScopedThreadRef, title: Schema.String, body: Schema.String },
+    success: Schema.Union([ThreadNotificationsMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SystemNotifications,
+      (notifications) =>
+        ({ thread, title, body }) =>
+          Effect.callback<ThreadNotificationsMessage | Component.Noop>((resume) => {
+            const shown = notifications.show({
+              title,
+              body,
+              tag: threadNotificationTag(thread.environmentId, thread.threadId),
+              onClick: () =>
+                resume(
+                  Effect.succeed(ThreadNotificationsMessage.ClickedSystemNotification({ thread })),
+                ),
+              onClose: () => resume(Effect.succeed(Component.noop)),
+            });
+            if (!shown) resume(Effect.succeed(Component.noop));
+          }),
+    ),
+  );
+}
 
 /**
  * apps/web's ThreadNotificationCoordinator: App's thread notifications become a sound, an
  * in-app toast while the page is in view, or a browser notification (with a favicon badge)
  * while it is not. A thread's toasts and notification close once that thread is open.
  */
-export const ThreadNotifications = Html.component({
+export const ThreadNotificationsNoDeps = Html.component({
   name: "ThreadNotifications",
   props: Schema.Struct({
-    notification: Schema.NullOr(ThreadNotification),
+    /** The environments whose threads it hears about. */
+    environments: Schema.Array(Schema.Struct({ environmentId: EnvironmentId })),
     activeThread: Schema.NullOr(ScopedThreadRef),
     inAppNotifications: Schema.Boolean,
     notificationMode: NotificationMode,
   }),
-  model: Schema.Struct({ audioUnlocked: Schema.Boolean }),
+  model: Schema.Struct({
+    audioUnlocked: Schema.Boolean,
+    /** Each listed thread at the last push, by `threadKey`. */
+    seen: Schema.Record(Schema.String, SeenThread),
+  }),
   message: ThreadNotificationsMessage,
   events: ThreadNotificationsEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  // Back starts the comparison over rather than replay what was seen.
+  restore: (model) => ({ ...model, seen: {} }),
+  queries: {
+    shells: {
+      queryMany: LiveShells,
+      args: ({ props }) => props.environments,
+      restore: false,
+      onChange: () => ThreadNotificationsMessage.ReceivedShells(),
+    },
+  },
 }).make({
-  init: ($) => $.set({ audioUnlocked: false }),
+  init: ($) => $.set({ audioUnlocked: false, seen: {} }),
   update: {
-    ReceivedNotification: ($, { notification }) => {
+    ReceivedShells: ($) => {
+      const threads = $.queries.shells.flatMap(({ result }) =>
+        AsyncResult.isSuccess(result) ? result.value.threads : [],
+      );
+      const seen: Record<string, SeenThread> = {};
+      for (const thread of threads) {
+        seen[threadKey(threadRefOf(thread))] = {
+          approval: thread.hasPendingApproval === true,
+          completedAt: thread.latestRunCompletedAt ?? null,
+        };
+      }
+      const step = $.evolve({ seen });
+      const enabled = $.props.inAppNotifications || $.props.notificationMode !== "off";
+      if (!enabled || Object.keys($.model.seen).length === 0) return step;
+      // The first thread, other than the open one, that newly finished or started waiting.
+      for (const thread of threads) {
+        const ref = threadRefOf(thread);
+        if (sameThreadRef(ref, $.props.activeThread)) continue;
+        const prev = $.model.seen[threadKey(ref)];
+        if (prev === undefined) continue;
+        const kind = notificationKindOf(thread, prev);
+        if (kind === null) continue;
+        const notification = { thread: ref, title: thread.title, kind };
+        const checked = step.run(CheckPageInView.make({ notification }));
+        return hasNotificationSound($.props.notificationMode)
+          ? checked.run(PlaySound.make({ kind: kind === "completion" ? "completion" : "input" }))
+          : checked;
+      }
+      return step;
+    },
+    CheckedPageInView: ($, { notification, inView }) => {
       const m = messagesFor($.reads.i18n?.locale);
-      const mode = $.props.notificationMode;
       const title = notificationTitle(m, notification.kind);
-      const withSound = hasNotificationSound(mode)
-        ? $.run(
-            PlaySound.make({ kind: notification.kind === "completion" ? "completion" : "input" }),
-          )
-        : $;
-      if ($.props.inAppNotifications && !pageInBackground()) {
-        return withSound.send(
+      if ($.props.inAppNotifications && inView) {
+        return $.send(
           Toast.Owner,
           Toast.add({
             id: toastId(notification.kind, notification.thread),
@@ -170,15 +288,15 @@ export const ThreadNotifications = Html.component({
           }),
         );
       }
-      return hasDesktopNotifications(mode)
-        ? withSound.run(
+      return hasDesktopNotifications($.props.notificationMode)
+        ? $.run(
             ShowSystemNotification.make({
               thread: notification.thread,
               title,
               body: notification.title,
             }),
           )
-        : withSound;
+        : $;
     },
     ClickedSystemNotification: ($, { thread }) =>
       $.emit(ThreadNotificationsEvents.RequestedOpenThread({ thread })),
@@ -191,13 +309,6 @@ export const ThreadNotifications = Html.component({
         .run(CloseThreadNotification.make({ thread })),
   },
   subscriptions: ({ props, model }) => [
-    props.notification !== null &&
-      Subscription.make(
-        `notification:${props.notification.seq}`,
-        Stream.make(
-          ThreadNotificationsMessage.ReceivedNotification({ notification: props.notification }),
-        ),
-      ),
     props.activeThread !== null &&
       Subscription.make(
         `active:${threadKey(props.activeThread)}`,
@@ -233,3 +344,16 @@ export const ThreadNotifications = Html.component({
   ],
   view: (h) => h.span.attr("hidden", "").class("hidden"),
 });
+
+export const ThreadNotifications = ThreadNotificationsNoDeps.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      ClearPending.layer,
+      UnlockAudio.layer,
+      PlaySound.layer,
+      CloseThreadNotification.layer,
+      CheckPageInView.layer,
+      ShowSystemNotification.layer,
+    ).pipe(Layer.provide(SystemNotifications.layer)),
+  ),
+);

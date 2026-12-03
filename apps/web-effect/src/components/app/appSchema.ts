@@ -6,25 +6,16 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { NotificationMode } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
 import { ThemeMode, ThemePaletteId } from "../../lib/theme.ts";
-import {
-  ProjectItem,
-  ProviderModelOption,
-  ServerSummary,
-  ShellState,
-  OlderSettledCut,
-  ThreadItem,
-} from "../../model.ts";
+import { ProviderModelOption, ServerSummary } from "../../model.ts";
 import { AppRoute } from "../../routes.ts";
 import { EnvironmentEntry } from "../../services/Environments.ts";
 import { PaletteLinkedThreads } from "../sidebar/sidebarSchema.ts";
 import { ThreadAsk } from "../thread/messages.ts";
 import { WorkspaceFolderTarget } from "../thread/threadWorkspace.ts";
 import { UnlistedThread } from "./appRouting.ts";
-import { ThreadNotification } from "./ThreadNotifications.ts";
 import type { WorkflowsSearch as WorkflowsSearchType } from "../WorkflowsView.ts";
 
 // Mirrors WorkflowsView's search schema so App doesn't import that module eagerly.
@@ -56,44 +47,25 @@ export const AppModel = Schema.Struct({
   locale: Schema.String,
   authState: Schema.Literals(["checking", "authenticated", "needs-pairing"]),
   authReason: Schema.String,
-  connectionStatus: Schema.String,
   /** Every registered environment and its connection, primary first. */
   environments: Schema.Array(EnvironmentEntry),
   /** The environment the server's Settings pages read and write; `null` is all of them. */
   settingsEnvironmentId: Schema.NullOr(EnvironmentId),
   /** The environments the Usage page adds up; `null` is all of them. */
   usageEnvironmentIds: Schema.NullOr(Schema.Array(EnvironmentId)),
-  /** The sidebar grouping settings: by repository unless the user chose otherwise. */
-  projectGrouping: Schema.Struct({
-    sidebarProjectGroupingMode: Schema.Literals(["repository", "repository_path", "separate"]),
-    sidebarProjectGroupingOverrides: Schema.Record(
-      Schema.String,
-      Schema.Literals(["repository", "repository_path", "separate"]),
-    ),
-  }),
   /** Every environment's model options; the primary's are `modelOptions`. */
   environmentModels: Schema.Record(EnvironmentId, Schema.Array(ProviderModelOption)),
-  projects: Schema.Array(ProjectItem),
-  threads: Schema.Array(ThreadItem),
-  archivedThreads: Schema.Array(ThreadItem),
-  /** The primary shell's older settled threads, which the Settled shelf pages in. */
-  olderSettled: Schema.NullOr(OlderSettledCut),
   lastActiveThread: Schema.NullOr(ScopedThreadRef),
   /** The ThreadView keys (`threadKey`) kept mounted off-screen, newest first. */
   keptThreadViews: Schema.Array(ScopedThreadRef),
-  /** The latest thread event worth a toast; ThreadNotifications posts it. */
-  notification: Schema.NullOr(ThreadNotification),
   modelOptions: Schema.Array(ProviderModelOption),
   serverSummary: Schema.NullOr(ServerSummary),
   theme: Schema.Literals(["dark", "light"]),
   palette: ThemePaletteId,
-  /** The `inAppNotificationsEnabled` client setting, as apps/web's coordinator reads it. */
-  inAppNotifications: Schema.Boolean,
-  /** The `notificationMode` client setting: sounds and browser notifications. */
-  notificationMode: NotificationMode,
-  sidebarOpen: Schema.Boolean,
-  /** The shell control whose tooltip shows, by id. */
-  tooltip: Schema.NullOr(Schema.String),
+  /** Whether the sidebar overlay is open on a narrow window; wider ones show the saved preference. */
+  overlayOpen: Schema.Boolean,
+  /** Whether the window is below md, where the sidebar overlays the page; null until known. */
+  narrow: Schema.NullOr(Schema.Boolean),
   /** Whether each thread's right panel is open, keyed as apps/web's right-panel store keys it. */
   rightPanelOpenByThread: Schema.Record(Schema.String, Schema.Boolean),
   /** Whether each thread's terminal drawer is open, keyed as apps/web's terminal store keys it. */
@@ -101,6 +73,8 @@ export const AppModel = Schema.Struct({
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,
+  /** Set on the palette's first open: it loads then and stays mounted, keeping its state. */
+  paletteOpened: Schema.Boolean,
   commandPaletteMode: Schema.Literals([
     "command",
     "files",
@@ -129,6 +103,12 @@ export const AppModel = Schema.Struct({
   /** The last `seq` given to an ask. */
   requestSeq: Schema.Number,
   error: Schema.NullOr(Schema.String),
+  /** Where focus sits, as keybinding `when` clauses read it. */
+  focus: Schema.Struct({
+    terminalFocus: Schema.Boolean,
+    previewFocus: Schema.Boolean,
+    keybindingCapture: Schema.Boolean,
+  }),
 });
 export type AppModel = typeof AppModel.Type;
 
@@ -140,16 +120,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     reason: Schema.String,
   },
   PairedPairingScreen: {},
-  /** Every environment's shell, merged; `primaryLive` once the primary's has arrived. */
-  ReceivedShell: { shell: ShellState, primaryLive: Schema.Boolean },
+  /** The `shells` query has a new result for an environment. */
+  ReceivedShells: {},
   ChangedEnvironments: { environments: Schema.Array(EnvironmentEntry) },
-  ChangedProjectGrouping: {
-    mode: Schema.Literals(["repository", "repository_path", "separate"]),
-    overrides: Schema.Record(
-      Schema.String,
-      Schema.Literals(["repository", "repository_path", "separate"]),
-    ),
-  },
   ReceivedEnvironmentModels: {
     environmentId: EnvironmentId,
     models: Schema.Array(ProviderModelOption),
@@ -158,7 +131,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     models: Schema.Array(ProviderModelOption),
     summary: ServerSummary,
   },
-  FailedStream: { message: Schema.String },
   ReceivedUnlistedThread: { thread: UnlistedThread },
   SelectedThread: { thread: ScopedThreadRef },
   /** A response fork of `source` finished; it opens only while `source` is still on screen. */
@@ -192,15 +164,11 @@ export const AppMessage = UiSchema.TaggedEnum({
     mode: Schema.Literals(["project", "scratch", "directory", "project-directory"]),
   },
   ClosedThreadWorkspaceDialog: {},
-  ChangedInAppNotifications: { enabled: Schema.Boolean },
-  ChangedNotificationMode: { mode: NotificationMode },
   RequestedToggleTheme: {},
   SelectedTheme: { theme: ThemeMode },
   ResolvedTheme: { appearance: Schema.Literals(["dark", "light"]), palette: ThemePaletteId },
   SelectedPalette: { palette: ThemePaletteId },
   RequestedToggleSidebar: {},
-  RequestedTooltip: { id: Schema.String },
-  DismissedTooltip: { id: Schema.String },
   RequestedToggleDiffPanel: {},
   RequestedToggleTerminal: {},
   RequestedOpenTerminal: {},
@@ -236,6 +204,14 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedSettingsEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
   PressedShortcut: { command: Schema.String },
+  ChangedViewport: { narrow: Schema.Boolean },
+  ChangedFocus: {
+    focus: Schema.Struct({
+      terminalFocus: Schema.Boolean,
+      previewFocus: Schema.Boolean,
+      keybindingCapture: Schema.Boolean,
+    }),
+  },
   /** A desktop application menu action App handles itself, such as "open-settings". */
   ReceivedMenuAction: { action: Schema.String },
   /** A web link the OS handed the desktop app. */

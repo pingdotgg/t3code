@@ -5,6 +5,8 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 const AREA_SELECTOR = "[data-workspace-area]";
 const FOCUS_BOUNDARY_SELECTOR =
@@ -98,9 +100,41 @@ function moveFocus(doc: Document, history: FocusHistory, direction: 1 | -1): boo
  * F6 focus movement. While provided it remembers the last focused element of each area, so a
  * move returns to it.
  */
+/** Where focus sits, as keybinding `when` clauses read it (apps/web's readFocusContext). */
+export interface FocusContext {
+  readonly terminalFocus: boolean;
+  readonly previewFocus: boolean;
+  /** A field recording a keybinding, which global shortcuts must leave alone. */
+  readonly keybindingCapture: boolean;
+}
+
+export const NO_FOCUS_CONTEXT: FocusContext = {
+  terminalFocus: false,
+  previewFocus: false,
+  keybindingCapture: false,
+};
+
+const focusContextOf = (active: Element | null): FocusContext =>
+  active === null
+    ? NO_FOCUS_CONTEXT
+    : {
+        terminalFocus: active.closest("[data-terminal-owner]") !== null,
+        previewFocus: active.closest("[data-preview-tab]") !== null,
+        keybindingCapture: active.closest("[data-keybinding-capture]") !== null,
+      };
+
+const sameFocusContext = (a: FocusContext, b: FocusContext) =>
+  a.terminalFocus === b.terminalFocus &&
+  a.previewFocus === b.previewFocus &&
+  a.keybindingCapture === b.keybindingCapture;
+
 export class WorkspaceFocus extends Context.Service<
   WorkspaceFocus,
-  { readonly move: (direction: 1 | -1) => Effect.Effect<boolean> }
+  {
+    readonly move: (direction: 1 | -1) => Effect.Effect<boolean>;
+    /** The focus context now, then each change of it. */
+    readonly context: Stream.Stream<FocusContext>;
+  }
 >()("@t3tools/web-effect/components/app/workspaceFocus") {
   static readonly layer = Layer.effect(
     WorkspaceFocus,
@@ -110,6 +144,7 @@ export class WorkspaceFocus extends Context.Service<
           move: Effect.fn("WorkspaceFocus.move")(function* () {
             return false;
           }),
+          context: Stream.make(NO_FOCUS_CONTEXT),
         });
       const doc = document;
       const history: FocusHistory = { lastFocused: new Map(), lastArea: undefined };
@@ -124,10 +159,28 @@ export class WorkspaceFocus extends Context.Service<
         Effect.sync(() => doc.addEventListener("focusin", onFocusIn)),
         () => Effect.sync(() => doc.removeEventListener("focusin", onFocusIn)),
       );
+      const context = Stream.callback<FocusContext>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const emit = () => Queue.offerUnsafe(queue, focusContextOf(doc.activeElement));
+            emit();
+            // focusout fires before focus lands; the next focusin reports where it went.
+            doc.addEventListener("focusin", emit);
+            doc.addEventListener("focusout", emit);
+            return emit;
+          }),
+          (emit) =>
+            Effect.sync(() => {
+              doc.removeEventListener("focusin", emit);
+              doc.removeEventListener("focusout", emit);
+            }),
+        ),
+      ).pipe(Stream.changesWith(sameFocusContext));
       return WorkspaceFocus.of({
         move: Effect.fn("WorkspaceFocus.move")(function* (direction: 1 | -1) {
           return moveFocus(doc, history, direction);
         }),
+        context,
       });
     }),
   );

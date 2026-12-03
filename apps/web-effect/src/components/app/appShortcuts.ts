@@ -1,0 +1,80 @@
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import type { Html, HtmlSubscription } from "effect/ui/html";
+
+import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
+import { AppMessage } from "./appSchema.ts";
+import type { AppState } from "./appShells.ts";
+import { activeThreadOf, rightPanelOpen, terminalOpenOf } from "./appState.ts";
+
+/**
+ * The page's shortcut table: the commands App handles, by the page it shows. The sidebar's
+ * thread commands are the sidebar's own; everything else keeps its browser default.
+ */
+const APP_COMMANDS = [...APP_SHORTCUT_COMMANDS];
+
+const WORKSPACE_FOCUS: ReadonlySet<string> = new Set([
+  "workspace.focusNext",
+  "workspace.focusPrevious",
+]);
+const HISTORY: ReadonlySet<string> = new Set(["navigation.back", "navigation.forward"]);
+
+const ALL = new Set(APP_COMMANDS);
+const WITHOUT_FIND = new Set(APP_COMMANDS.filter((command) => command !== "chat.find"));
+// The Workflows page's right panel holds its run, so the page owns the toggle there.
+const WORKFLOWS = new Set([...WITHOUT_FIND].filter((command) => command !== "rightPanel.toggle"));
+
+/** Find belongs to a thread or the PR and issue lists; elsewhere the browser's own find runs. */
+const handledOn = (model: AppState): ReadonlySet<string> =>
+  activeThreadOf(model) !== null ||
+  model.route._tag === "PullRequests" ||
+  model.route._tag === "Issues"
+    ? ALL
+    : model.route._tag === "Workflows"
+      ? WORKFLOWS
+      : WITHOUT_FIND;
+
+type Press = HtmlSubscription.GlobalPayload<Html.KeyPayload>;
+
+/**
+ * The message a document key press sends in `phase`, resolved against the primary server's keymap
+ * with the user's overrides: F6 moves between workspace areas, Escape leaves the pull requests
+ * page when nothing on it took the key, and each page command App handles.
+ */
+export function shortcutOf(
+  model: AppState,
+  keybindings: ResolvedKeybindingsConfig,
+  press: Press,
+  phase: "capture" | "bubble",
+): AppMessage | undefined {
+  if (press.composing) return undefined;
+  const options = {
+    keybindings,
+    context: {
+      terminalFocus: model.focus.terminalFocus,
+      previewFocus: model.focus.previewFocus,
+      terminalOpen: terminalOpenOf(model),
+      usagePageOpen: model.route._tag === "Usage",
+      rightPanelOpen: rightPanelOpen(model),
+    },
+  };
+  if (phase === "bubble") {
+    const focus = resolveHandledCommand(press, WORKSPACE_FOCUS, options);
+    if (focus !== null) {
+      return AppMessage.PressedWorkspaceFocusKey({
+        backward: focus === "workspace.focusPrevious",
+      });
+    }
+  }
+  if (press.defaultPrevented || press.repeat) return undefined;
+  if (phase === "bubble" && model.route._tag === "PullRequests" && press.key === "Escape") {
+    return AppMessage.PressedEscapeOnPullRequests();
+  }
+  if (phase === "capture" && model.focus.keybindingCapture) return undefined;
+  const command = resolveHandledCommand(press, handledOn(model), options);
+  return command === null ||
+    HISTORY.has(command) !== (phase === "capture") ||
+    isShortcutBlockedByOpenLayer(command)
+    ? undefined
+    : AppMessage.PressedShortcut({ command });
+}

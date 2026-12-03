@@ -7,8 +7,10 @@ import {
   type AuthClientMetadata,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
@@ -51,7 +53,15 @@ const AccessView = Schema.Struct({
 type AccessView = typeof AccessView.Type;
 
 const ConnectDeviceNoticesMessage = UiSchema.TaggedEnum({
-  ReceivedAccess: { access: AccessView },
+  /**
+   * `now` (epoch ms) ends expired requests; `seenThrough` is the newest device approval this
+   * client had seen before, `null` on its first look.
+   */
+  ReceivedAccess: {
+    access: AccessView,
+    now: Schema.Number,
+    seenThrough: Schema.NullOr(Schema.Number),
+  },
 });
 
 const ConnectDeviceNoticesModel = Schema.Struct({
@@ -138,9 +148,27 @@ const accessChanges = Stream.unwrap(
       ),
     );
     return Stream.zipLatest(snapshots, config).pipe(
-      Stream.map(([snapshot, { label, approvalRequired }]) =>
-        ConnectDeviceNoticesMessage.ReceivedAccess({
-          access: project(snapshot, label, approvalRequired),
+      Stream.mapEffect(([snapshot, { label, approvalRequired }]) =>
+        Effect.gen(function* () {
+          const access = project(snapshot, label, approvalRequired);
+          const now = yield* Clock.currentTimeMillis;
+          if (access.approvalRequired) {
+            return ConnectDeviceNoticesMessage.ReceivedAccess({ access, now, seenThrough: null });
+          }
+          // Devices approved by hand are already known, so only hosts that skip approval announce;
+          // the watermark moves on as soon as they are announced.
+          const seen: Readonly<Record<string, number>> = Option.getOrElse(
+            yield* seenStore.get,
+            () => ({}),
+          );
+          const seenThrough = seen["primary"];
+          const newest = Math.max(seenThrough ?? 0, ...access.devices.map((d) => d.approvedAtMs));
+          if (seenThrough !== newest) yield* seenStore.set({ ...seen, primary: newest });
+          return ConnectDeviceNoticesMessage.ReceivedAccess({
+            access,
+            now,
+            seenThrough: seenThrough ?? null,
+          });
         }),
       ),
     );
@@ -156,9 +184,8 @@ export const ConnectDeviceNotices = Html.component({
   init: () => ({ shown: [], rendered: {} }),
   subscriptions: () => [Subscription.make("connect-device-access", accessChanges)],
   update: {
-    ReceivedAccess: ($, { access }) => {
+    ReceivedAccess: ($, { access, now, seenThrough }) => {
       const m = messagesFor($.reads.i18n?.locale);
-      const now = Date.now();
       const toasts: Array<ReturnType<typeof Toast.add> | ReturnType<typeof Toast.close>> = [];
       const shown: Array<string> = [];
       // The server publishes no event when a request expires, so each toast ends itself then.
@@ -192,15 +219,11 @@ export const ConnectDeviceNotices = Html.component({
       }
       // Devices approved by hand are already known, so only hosts that skip approval announce.
       if (!access.approvalRequired) {
-        const seen = seenStore.readOr({});
         // client-runtime's unseenConnectDevices over the projected devices.
-        const seenThrough = seen["primary"];
-        const newest = Math.max(seenThrough ?? 0, ...access.devices.map((d) => d.approvedAtMs));
         const unseen =
-          seenThrough === undefined
+          seenThrough === null
             ? []
             : access.devices.filter((device) => device.approvedAtMs > seenThrough);
-        if (seenThrough !== newest) seenStore.write({ ...seen, primary: newest });
         if (unseen.length > 0 && !$.model.shown.includes("new")) {
           shown.push("new");
           const first = unseen[0];

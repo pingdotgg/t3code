@@ -1,7 +1,8 @@
-import { Command, Component, Router } from "effect/ui";
+import { Command, Component, Router, UiAtom } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import {
   EnvironmentId,
   ProjectId,
@@ -10,7 +11,7 @@ import {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 
-import { storedJson } from "../../lib/storage.ts";
+import { storedAtom, storedJson } from "../../lib/storage.ts";
 import { ThemeMode } from "../../lib/theme.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
@@ -124,6 +125,22 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
     action: ThreadAction,
   },
   success: Schema.Union([AppMessage, Component.Noop]),
+  // Settling shows at once; the shell's next push confirms it.
+  optimistic: ({ thread, action }) =>
+    action === "settle" || action === "unsettle"
+      ? [
+          LiveShells.patch({ environmentId: thread.environmentId }, (shell) => ({
+            ...shell,
+            threads: shell.threads.map((t) =>
+              t.id === thread.threadId
+                ? action === "settle"
+                  ? { ...t, settled: true, snoozedUntil: null }
+                  : { ...t, settled: false, settledAt: null }
+                : t,
+            ),
+          })),
+        ]
+      : [],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -345,7 +362,11 @@ export const PersistTerminalOpen = Command.make(
 );
 
 // apps/web's SidebarProvider key, so both apps open with the sidebar as it was left.
-export const storedSidebarOpen = storedJson("chat_thread_sidebar_open", Schema.Boolean);
+/** Whether the sidebar is open on a wide window, as apps/web saves it. */
+export const SidebarOpenPreference = UiAtom.share(
+  storedAtom("chat_thread_sidebar_open", Schema.Boolean, () => true),
+  { name: "SidebarOpenPreference", schema: Schema.Boolean },
+);
 
 /** The Router's index of the current history entry; 0 when this tab opened on it. */
 const sessionIndex = () => {

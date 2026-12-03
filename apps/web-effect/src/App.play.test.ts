@@ -16,12 +16,10 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { threadRefOf } from "./model.ts";
 
 import { AppNoDeps } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
-import { notificationOf } from "./components/app/appState.ts";
+import { notificationKindOf } from "./components/app/ThreadNotifications.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
@@ -501,16 +499,14 @@ it("toasts a newly completed run on another thread, not a thread marked unread",
     id: ThreadId.make("thread-2"),
     latestRunCompletedAt: "2026-11-25T22:05:00.000Z",
   };
-  const doneKey = threadKey(threadRefOf(done));
-  const prev = new Map([[doneKey, { ...done, latestRunCompletedAt: null }]]);
-  assert.deepStrictEqual(notificationOf([done], prev, threadRefOf(base), null), {
-    seq: 1,
-    thread: threadRefOf(done),
-    title: base.title,
-    kind: "completion",
-  });
+  const seenBefore = { approval: false, completedAt: null };
+  assert.strictEqual(notificationKindOf(done, seenBefore), "completion");
+  // Marking the thread unread moves nothing the toast is about.
   const unread = { ...done, lastVisitedAt: "2026-11-25T22:00:00.000Z" };
-  assert.strictEqual(notificationOf([unread], new Map([[doneKey, done]]), null, null), null);
+  assert.strictEqual(
+    notificationKindOf(unread, { approval: false, completedAt: done.latestRunCompletedAt }),
+    null,
+  );
 });
 
 it.effect("Mod+Shift+O starts a thread in the only project without asking which", () =>

@@ -1,79 +1,175 @@
+import type { ProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
+import type { Component } from "effect/ui";
 
-import type { ShellState } from "../../model.ts";
-import * as Environments from "../../services/Environments.ts";
-
-import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
-import * as T3Server from "../../services/T3Server.ts";
+import { DEFAULT_PROJECT_GROUPING, groupProjects } from "../../lib/projectGroups.ts";
+import type { ClientSettings } from "@t3tools/contracts/settings";
+import type { OlderSettledCut, ProjectItem, ShellState, ThreadItem } from "../../model.ts";
+import type { LiveShells } from "../../queries/LiveShells.ts";
+import type { EnvironmentEntry } from "../../services/Environments.ts";
+import { sidebarProjectOf, sidebarThreadOf } from "../sidebar/sidebarLogic.ts";
+import type { AppModel } from "./appSchema.ts";
 import { mergeShells } from "./appState.ts";
 
-/** Restarts the merge only when the set of environments, or how one is shown, changes. */
-const sameEnvironments = (
-  a: ReadonlyArray<Environments.EnvironmentEntry>,
-  b: ReadonlyArray<Environments.EnvironmentEntry>,
-) =>
-  a.length === b.length &&
-  a.every(
-    (entry, index) =>
-      entry.environmentId === b[index]?.environmentId &&
-      entry.label === b[index]?.label &&
-      entry.primary === b[index]?.primary,
-  );
-
-export interface MergedShells {
-  /** Every environment's shell in one list; see `mergeShells`. */
-  readonly shell: ShellState;
-  /** Whether the primary environment's shell has arrived. */
-  readonly primaryLive: boolean;
+/** Every environment's shell as one value; see `mergeShells`. */
+export interface Shells {
+  readonly projects: ReadonlyArray<ProjectItem>;
+  readonly threads: ReadonlyArray<ThreadItem>;
+  readonly archivedThreads: ReadonlyArray<ThreadItem>;
+  /** The primary shell's older settled threads, which the Settled shelf pages in. */
+  readonly olderSettled: OlderSettledCut | null;
+  /** `live` once the primary environment's shell has arrived. */
+  readonly connectionStatus: "live" | "connecting";
 }
 
-/**
- * Every environment's shell, merged as one value. Each shell is client-runtime's shared atom,
- * so restarting the merge when an environment comes or goes re-reads them without a resync.
- */
-export const mergedShells: Stream.Stream<
-  MergedShells,
-  string,
-  Environments.Environments | EnvironmentServices.EnvironmentServices | T3Server.T3Server
-> = Stream.unwrap(
-  Effect.gen(function* () {
-    const environments = yield* Environments.Environments;
-    const primary = yield* T3Server.T3Server;
-    return environments.entries.pipe(
-      Stream.changesWith(sameEnvironments),
-      Stream.switchMap((entries) => {
-        const primaryId = entries.find((env) => env.primary)?.environmentId;
-        const sources = entries.map((env) =>
-          (env.primary
-            ? primary.shellStream
-            : Stream.unwrap(
-                Effect.map(Effect.service(T3Server.T3Server), (server) => server.shellStream),
-              ).pipe(
-                EnvironmentServices.streamInEnvironment(env.environmentId),
-                Stream.catch(() => Stream.empty),
-              )
-          ).pipe(Stream.map((shell) => [env.environmentId, shell] as const)),
-        );
-        return Stream.mergeAll(sources, { concurrency: "unbounded" }).pipe(
-          Stream.mapAccum(
-            (): ReadonlyMap<EnvironmentId, ShellState> => new Map(),
-            (shells, [environmentId, shell]) => {
-              const next = new Map(shells).set(environmentId, shell);
-              const primaryShell = primaryId === undefined ? undefined : next.get(primaryId);
-              const value: MergedShells = {
-                shell: {
-                  ...mergeShells(next, entries),
-                  olderSettled: primaryShell?.olderSettled ?? null,
-                },
-                primaryLive: primaryShell !== undefined,
-              };
-              return [next, [value]] as const;
-            },
-          ),
-        );
-      }),
-    );
-  }),
-);
+/** The Model with the shells the `shells` query holds: what App's view and update read. */
+/** The client settings App reads, from the `clientSettings` query; defaults until it loads. */
+export interface AppSettings {
+  readonly projectGrouping: ProjectGroupingSettings;
+  /** The `inAppNotificationsEnabled` client setting, as apps/web's coordinator reads it. */
+  readonly inAppNotifications: boolean;
+  /** The `notificationMode` client setting: sounds and browser notifications. */
+  readonly notificationMode: ClientSettings["notificationMode"];
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  projectGrouping: DEFAULT_PROJECT_GROUPING,
+  inAppNotifications: false,
+  notificationMode: "off",
+};
+
+const settingsCache = new WeakMap<ClientSettings, AppSettings>();
+
+/** App's settings from the loaded client settings, the same object while they are unchanged. */
+export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unknown>): AppSettings {
+  if (!AsyncResult.isSuccess(result)) return DEFAULT_SETTINGS;
+  const settings = result.value;
+  const cached = settingsCache.get(settings);
+  if (cached !== undefined) return cached;
+  const value: AppSettings = {
+    projectGrouping: {
+      sidebarProjectGroupingMode: settings.sidebarProjectGroupingMode,
+      sidebarProjectGroupingOverrides: settings.sidebarProjectGroupingOverrides,
+    },
+    inAppNotifications: settings.inAppNotificationsEnabled,
+    notificationMode: settings.notificationMode,
+  };
+  settingsCache.set(settings, value);
+  return value;
+}
+
+export type AppState = AppModel & Shells & AppSettings & { readonly shells: Shells };
+
+/** The `shells` query's args: one entry per environment, once signed in. */
+export const shellArgs = (model: Pick<AppModel, "authState" | "environments">) =>
+  model.authState === "authenticated"
+    ? model.environments.map((env) => ({ environmentId: env.environmentId }))
+    : [];
+
+const EMPTY: Shells = {
+  projects: [],
+  threads: [],
+  archivedThreads: [],
+  olderSettled: null,
+  connectionStatus: "connecting",
+};
+
+interface Input {
+  readonly env: EnvironmentEntry;
+  readonly shell: ShellState;
+}
+
+// Projections keyed on the pushed shells, so renders that change neither reuse the same lists
+// and the sidebar's lazy rows stay equal.
+const merged = new WeakMap<ShellState, { inputs: ReadonlyArray<Input>; value: Shells }>();
+
+const sameInputs = (a: ReadonlyArray<Input>, b: ReadonlyArray<Input>) =>
+  a.length === b.length &&
+  a.every(
+    (input, index) =>
+      input.shell === b[index]?.shell &&
+      input.env.environmentId === b[index]?.env.environmentId &&
+      input.env.label === b[index]?.env.label &&
+      input.env.primary === b[index]?.env.primary,
+  );
+
+/** Merges the `shells` query's results in the environments' order, the primary's first. */
+export function shellsOf(
+  results: Component.KeyedResults<typeof LiveShells>,
+  environments: ReadonlyArray<EnvironmentEntry>,
+): Shells {
+  const inputs = environments.flatMap((env): ReadonlyArray<Input> => {
+    const entry = results.find((candidate) => candidate.args.environmentId === env.environmentId);
+    return entry !== undefined && AsyncResult.isSuccess(entry.result)
+      ? [{ env, shell: entry.result.value }]
+      : [];
+  });
+  const first = inputs[0];
+  if (first === undefined) return EMPTY;
+  const cached = merged.get(first.shell);
+  if (cached !== undefined && sameInputs(cached.inputs, inputs)) return cached.value;
+  const primary = inputs.find((input) => input.env.primary);
+  const value: Shells = {
+    ...mergeShells(
+      new Map(inputs.map((input) => [input.env.environmentId, input.shell])),
+      environments,
+    ),
+    olderSettled: primary?.shell.olderSettled ?? null,
+    connectionStatus: primary === undefined ? "connecting" : "live",
+  };
+  merged.set(first.shell, { inputs, value });
+  return value;
+}
+
+/** App's state for `update` and the view: the Model and the merged shells. */
+export const stateOf = (
+  model: AppModel,
+  queries: {
+    readonly shells: Component.KeyedResults<typeof LiveShells>;
+    readonly clientSettings: AsyncResult.AsyncResult<ClientSettings, unknown>;
+  },
+): AppState => {
+  const shells = shellsOf(queries.shells, model.environments);
+  return { ...model, ...shells, ...settingsOf(queries.clientSettings), shells };
+};
+
+const grouped = new WeakMap<
+  Shells,
+  {
+    readonly settings: ProjectGroupingSettings;
+    readonly primaryId: EnvironmentId | null;
+    readonly value: ReturnType<typeof computeGrouped>;
+  }
+>();
+
+const computeGrouped = (
+  shells: Shells,
+  settings: ProjectGroupingSettings,
+  primaryId: EnvironmentId | null,
+) => {
+  const groups = groupProjects(shells.projects, shells.threads, settings, primaryId);
+  return {
+    groups,
+    rows: {
+      projects: groups.projects.map(sidebarProjectOf),
+      threads: groups.threads.map(sidebarThreadOf),
+      archivedThreads: shells.archivedThreads.map(sidebarThreadOf),
+    },
+  };
+};
+
+/** The sidebar's and palette's project groups and rows; a repository on two machines is one. */
+export function groupedShells(
+  shells: Shells,
+  settings: ProjectGroupingSettings,
+  primaryId: EnvironmentId | null,
+) {
+  const cached = grouped.get(shells);
+  if (cached !== undefined && cached.settings === settings && cached.primaryId === primaryId) {
+    return cached.value;
+  }
+  const value = computeGrouped(shells, settings, primaryId);
+  grouped.set(shells, { settings, primaryId, value });
+  return value;
+}
