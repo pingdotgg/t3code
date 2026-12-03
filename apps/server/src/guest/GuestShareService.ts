@@ -8,8 +8,6 @@ import {
   type GuestShareCreateInput,
   type GuestShareCreateResult,
   GuestShareId,
-  isChatReplyTurnItemId,
-  isChatThread,
   type GuestRedeemRequest,
   type GuestStreamEvent,
   type GuestSubmitRequest,
@@ -56,14 +54,7 @@ import {
   projectTurnItemForDetail,
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
-import {
-  isChatVisibleMessage,
-  isChatVisibleStoredEvent,
-  isChatVisibleTurnItem,
-  redactChatThreadStreamItem,
-  redactChatTurnItem,
-} from "../fork/chatMode/ChatFilter.ts";
-import * as ChatHistory from "../fork/chatMode/ChatHistory.ts";
+import * as ChatGuestShare from "../fork/chatMode/ChatGuestShare.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -574,18 +565,17 @@ const make = Effect.gen(function* () {
     const initialView = viewOf(snapshot.projection.thread);
     if (initialView === null) return yield* inactive;
 
-    const chatThread = isChatThread(snapshot.projection.thread);
     const ended: GuestStreamEvent = { type: "ended" };
     const endsShare = endsShareFor(share.id);
     const live = orchestrator
       .streamStoredEventsFrom({
         threadId: thread.id,
         afterSequence: snapshot.snapshotSequence,
-        ...(chatThread ? { predicate: isChatVisibleStoredEvent } : {}),
+        ...ChatGuestShare.liveStreamOptions(snapshot.projection.thread),
       })
       .pipe(
         Stream.map(threadStreamEventItem),
-        chatThread ? Stream.map(redactChatThreadStreamItem) : (stream) => stream,
+        ChatGuestShare.redactLiveStream(snapshot.projection.thread),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),
         coalesceThreadLiveStream,
@@ -616,7 +606,7 @@ const make = Effect.gen(function* () {
     );
     const openingSnapshot = buildBoundedThreadStreamSnapshot({
       snapshotSequence: snapshot.snapshotSequence,
-      window: ChatHistory.chatWindow(snapshot),
+      window: ChatGuestShare.chatWindow(snapshot),
       projection: {
         ...snapshot.projection,
         turnItems: snapshot.projection.turnItems.map(withoutFileText),
@@ -692,9 +682,7 @@ const make = Effect.gen(function* () {
 
   const render = Effect.fn("GuestShareService.render")(function* (session: string, itemId: string) {
     const { thread, item } = yield* threadItem(session, itemId);
-    if (item.type !== "dynamic_tool" || (isChatThread(thread) && item.status !== "completed")) {
-      return yield* unavailable;
-    }
+    if (!ChatGuestShare.canRender(thread, item)) return yield* unavailable;
     const reference = htmlRenderFromToolItem(item);
     const [attachmentId] = threadHtmlRenderAttachmentIds(item.threadId, [item]);
     const path =
@@ -707,17 +695,11 @@ const make = Effect.gen(function* () {
 
   const item = Effect.fn("GuestShareService.item")(function* (session: string, itemId: string) {
     const { thread, item } = yield* threadItem(session, itemId);
-    if (isChatThread(thread)) {
-      if (!isChatVisibleTurnItem(item, { forLive: false })) return yield* unavailable;
-      const cleaned = withoutFileText(item);
-      return {
-        item:
-          cleaned.type === "dynamic_tool"
-            ? redactChatTurnItem(cleaned)
-            : projectTurnItemForDetail(cleaned),
-      };
-    }
-    return { item: projectTurnItemForDetail(withoutFileText(item)) };
+    const projected = ChatGuestShare.projectItem(thread, item, {
+      withoutFileText,
+      projectTurnItemForDetail,
+    });
+    return projected === null ? yield* unavailable : { item: projected };
   });
 
   const history = Effect.fn("GuestShareService.history")(function* (
@@ -740,7 +722,7 @@ const make = Effect.gen(function* () {
     itemId: string,
   ) {
     const { thread, share, item } = yield* threadItem(session, itemId);
-    if (isChatThread(thread) || item.type !== "command_execution") return yield* unavailable;
+    if (!ChatGuestShare.canStreamCommandOutput(thread, item)) return yield* unavailable;
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(thread.id)
       .pipe(Effect.mapError(() => unavailable));
@@ -774,12 +756,11 @@ const make = Effect.gen(function* () {
     const fromShare = share.messages
       .flatMap((message) => (message.status === "dismissed" ? [] : (message.attachments ?? [])))
       .find((candidate) => candidate.id === attachmentId);
-    const chatThread = isChatThread(thread);
     const found =
       fromShare ??
       (yield* orchestrator.getThreadRecords(thread.id, ["messages"]).pipe(
         Effect.map(({ messages }) =>
-          (chatThread ? messages.filter(isChatVisibleMessage) : messages)
+          ChatGuestShare.visibleMessages(thread, messages)
             .flatMap((message) => message.attachments ?? [])
             .find((candidate) => candidate.id === attachmentId),
         ),
@@ -791,22 +772,7 @@ const make = Effect.gen(function* () {
         : yield* orchestrator.getTimelinePage(thread.id, { attachmentId, limit: 1 }).pipe(
             Effect.map(({ items }) =>
               items
-                .flatMap(({ item }) => {
-                  if (item.type === "user_message") {
-                    return !chatThread || isChatVisibleTurnItem(item, { forLive: false })
-                      ? item.attachments
-                      : [];
-                  }
-                  if (
-                    chatThread &&
-                    item.type === "assistant_message" &&
-                    isChatReplyTurnItemId(item.id) &&
-                    isChatVisibleTurnItem(item, { forLive: false })
-                  ) {
-                    return item.attachments ?? [];
-                  }
-                  return [];
-                })
+                .flatMap(({ item }) => ChatGuestShare.attachmentsFromTimelineItem(thread, item))
                 .find((candidate) => candidate.id === attachmentId),
             ),
             Effect.mapError(() => unavailable),

@@ -933,7 +933,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     HostFilesHttp.layer,
-    ChatModeHttp.layer,
+    ChatModeHttp.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

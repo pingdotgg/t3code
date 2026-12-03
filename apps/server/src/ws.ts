@@ -1,7 +1,6 @@
 import {
   AgentToolsListError,
   GitCommandError,
-  isChatThread,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -82,7 +81,6 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
@@ -194,13 +192,7 @@ import {
   projectThreadProjectionForWire,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
-import {
-  filterChatThreadProjection,
-  isChatVisibleStoredEvent,
-  redactChatDomainEvent,
-  redactChatThreadStreamItem,
-} from "./fork/chatMode/ChatFilter.ts";
-import * as ChatHistory from "./fork/chatMode/ChatHistory.ts";
+import * as ChatStream from "./fork/chatMode/ChatStream.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
@@ -998,16 +990,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           }),
       ),
     );
-    const eventStreamFrom = (afterSequence: number, isChat: boolean) =>
+    const eventStreamFrom = (afterSequence: number, chat: ChatStream.ThreadStreamMode) =>
       threadManagement
         .streamStoredEventsFrom({
           threadId: input.threadId,
           afterSequence,
-          ...(isChat ? { predicate: isChatVisibleStoredEvent } : {}),
+          ...chat.streamOptions,
         })
         .pipe(
           Stream.map(threadStreamEventItem),
-          isChat ? Stream.map(redactChatThreadStreamItem) : (stream) => stream,
+          chat.redactLiveStream,
           coalesceThreadLiveStream,
           Stream.mapError(
             (cause) =>
@@ -1019,7 +1011,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           ),
         );
 
-    const loadReplayThrough = (afterSequence: number, throughSequence: number, isChat: boolean) =>
+    const loadReplayThrough = (
+      afterSequence: number,
+      throughSequence: number,
+      chat: ChatStream.ThreadStreamMode,
+    ) =>
       applicationEvents
         .readAgentEvents({
           threadId: input.threadId,
@@ -1030,15 +1026,13 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           skipUnknownEventTypes: true,
         })
         .pipe(
-          isChat ? Stream.filter(isChatVisibleStoredEvent) : (stream) => stream,
-          Stream.map((stored) => {
-            const projected = projectDomainEventForWire(stored.event);
-            return {
-              kind: "event" as const,
-              sequence: stored.sequence,
-              event: isChat ? redactChatDomainEvent(projected) : projected,
-            };
-          }),
+          chat.filterReplayStream,
+          Stream.map((stored) => ({
+            kind: "event" as const,
+            sequence: stored.sequence,
+            event: projectDomainEventForWire(stored.event),
+          })),
+          chat.redactReplayStream,
           Stream.runCollect,
           Effect.map((items) => Array.from(items)),
           Effect.mapError(
@@ -1077,11 +1071,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ),
       );
       const { snapshotSequence } = snapshot;
-      const isChat = isChatThread(snapshot.projection.thread);
+      const chat = ChatStream.forSnapshot(threadManagement, snapshot.projection.thread);
       const snapshotItem = useBoundedSnapshot
         ? buildBoundedThreadStreamSnapshot({
             ...snapshot,
-            window: ChatHistory.chatWindow(snapshot),
+            window: ChatStream.chatWindow(snapshot),
             compactTurnItems: input.acceptCompactTurnItems === true,
             dedupeBodies,
             compactIds: input.acceptCompactIds === true,
@@ -1096,7 +1090,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           })();
       return rpcInitialItems([snapshotItem]).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(snapshotSequence, isChat)),
+        Stream.concat(eventStreamFrom(snapshotSequence, chat)),
         withLiveDedupe,
       );
     });
@@ -1154,43 +1148,24 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       ) {
         return yield* snapshotThenLive();
       }
-      const shell =
-        stats.hasCreateEvent || typeof threadManagement.getThreadShell === "function"
-          ? yield* threadManagement.getThreadShell(input.threadId).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationV2GetThreadProjectionError({
-                    threadId: input.threadId,
-                    message: `Failed to locate orchestration V2 thread ${input.threadId}`,
-                    cause,
-                  }),
-              ),
-            )
-          : null;
-      // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
-      if (stats.hasCreateEvent && shell !== null) {
-        return yield* snapshotThenLive();
+      if (stats.hasCreateEvent) {
+        const shell = yield* threadManagement.getThreadShell(input.threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId: input.threadId,
+                message: `Failed to locate recreated orchestration V2 thread ${input.threadId}`,
+                cause,
+              }),
+          ),
+        );
+        // Retained creation events may describe deleted threads; replace replay only if a snapshot exists.
+        if (shell !== null) return yield* snapshotThenLive();
       }
-      const isChat =
-        shell !== null
-          ? isChatThread(shell)
-          : yield* Effect.gen(function* () {
-              if (typeof threadManagement.getThreadRecords === "function") {
-                const record = yield* threadManagement
-                  .getThreadRecords(input.threadId, [])
-                  .pipe(Effect.option);
-                if (Option.isSome(record)) {
-                  return isChatThread(record.value.thread);
-                }
-              }
-              const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
-              if (Option.isNone(sqlOption)) return false;
-              return yield* ChatHistory.isDeletedOrMissingChatThread(
-                sqlOption.value,
-                input.threadId,
-              ).pipe(Effect.orElseSucceed(() => false));
-            });
-      const replayed = yield* loadReplayThrough(input.afterSequence, highWater, isChat);
+      const chat = yield* ChatStream.forThreadReplay(threadManagement, input.threadId, {
+        hasCreateEvent: stats.hasCreateEvent,
+      });
+      const replayed = yield* loadReplayThrough(input.afterSequence, highWater, chat);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (
         input.afterSequence < highWater &&
@@ -1224,7 +1199,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       }
       return rpcInitialItems(replay).pipe(
         Stream.concat(completionMarker),
-        Stream.concat(eventStreamFrom(highWater, isChat)),
+        Stream.concat(eventStreamFrom(highWater, chat)),
         withLiveDedupe,
       );
     }
@@ -1529,19 +1504,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     );
   },
 );
-
-export function projectLaunchedThreadResultForWire<
-  Result extends { readonly projection: OrchestrationV2ThreadProjection },
->(result: Result): Result {
-  return {
-    ...result,
-    projection: projectThreadProjectionForWire(
-      isChatThread(result.projection.thread)
-        ? filterChatThreadProjection(result.projection)
-        : result.projection,
-    ),
-  };
-}
 
 export const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
@@ -2346,7 +2308,7 @@ export const layerWsRpc = (
                       buildBoundedThreadProjection({
                         projection: projectThreadProjectionForWire(snapshot.projection),
                         snapshotSequence: snapshot.snapshotSequence,
-                        window: ChatHistory.chatWindow(snapshot),
+                        window: ChatStream.chatWindow(snapshot),
                       }).projection,
                   ),
                   Effect.mapError(
@@ -2433,7 +2395,7 @@ export const layerWsRpc = (
                             Effect.ignore,
                           ),
                   ),
-                  Effect.map(projectLaunchedThreadResultForWire),
+                  Effect.map(ChatStream.projectLaunchedThreadResultForWire),
                   Effect.catchTags({
                     AttachmentClaimError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
@@ -2446,8 +2408,7 @@ export const layerWsRpc = (
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
                         projectId: input.projectId,
-                        message:
-                          userFacingDispatchErrorMessage(cause.cause) ?? "Failed to launch thread",
+                        message: "Failed to launch thread",
                         cause,
                       }),
                     ServerRuntimeStartupError: (cause) =>

@@ -75,10 +75,11 @@ import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
-import { projectLaunchedThreadResultForWire, subscribeOrchestrationV2Thread } from "../../ws.ts";
+import { subscribeOrchestrationV2Thread } from "../../ws.ts";
 import { syncChatMessageSearchTriggers } from "../sqliteStartup.ts";
 import { isChatVisibleStoredEvent } from "./ChatFilter.ts";
 import * as ChatHistory from "./ChatHistory.ts";
+import { projectLaunchedThreadResultForWire } from "./ChatStream.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -3249,20 +3250,25 @@ describe("T3-4 Chat server-side filtering", () => {
           threadId: classicId,
           afterSequence: classicAfterSeq,
           requestCompletionMarker: true,
-        }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub));
+        }).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub),
+        );
         const classicItems = yield* classicStream.pipe(
           Stream.takeUntil((item) => item.kind === "synchronized"),
           Stream.runCollect,
           Effect.map((chunk) => Array.from(chunk)),
         );
         assert.equal(getThreadShellCalls, 0, "Classic reconnect must make 0 getThreadShell calls");
-        assert.include(JSON.stringify(classicItems), "CLASSIC_REPLAY_VISIBLE");
+        assert.include(JSON.stringify(classicItems), "ti:reg498:classic:cmd");
+        assert.include(JSON.stringify(classicItems), "echo classic-ok");
 
         const chatStream = yield* subscribeOrchestrationV2Thread({
           threadId: chatId,
           afterSequence: chatAfterSeq,
           requestCompletionMarker: true,
-        }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub));
+        }).pipe(
+          Effect.provideService(ThreadManagementService.ThreadManagementService, countingStub),
+        );
         const chatItems = yield* chatStream.pipe(
           Stream.takeUntil((item) => item.kind === "synchronized"),
           Stream.runCollect,
@@ -3511,7 +3517,10 @@ describe("T3-4 Chat server-side filtering", () => {
           limit: 1,
         });
         assert.equal(chatPage.items.length, 1);
-        assert.equal(chatPage.items[0]?.sourceItemId, TurnItemId.make("turn-item:chat-reply:reg509:1"));
+        assert.equal(
+          chatPage.items[0]?.sourceItemId,
+          TurnItemId.make("turn-item:chat-reply:reg509:1"),
+        );
       }).pipe(Effect.provide(makeLayer("reg509-timeline-att"))),
   );
 });

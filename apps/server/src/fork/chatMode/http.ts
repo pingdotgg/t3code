@@ -58,6 +58,7 @@ import { firstLineTitle } from "../../mcp/firstLineTitle.ts";
 import * as AttachmentClaims from "../../orchestration-v2/AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "../../orchestration-v2/CommandPolicy.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStoreV2 from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../orchestration-v2/ThreadMessageIntake.ts";
@@ -402,115 +403,120 @@ const listThreadsRoute = HttpRouter.add(
   ),
 );
 
-const listMessagesRoute = HttpRouter.add(
-  "GET",
-  CHAT_THREAD_MESSAGES_PATH,
-  catchChatHttpErrors(
-    Effect.gen(function* () {
-      yield* authenticateChatRequest(AuthOrchestrationReadScope);
-      const params = yield* HttpRouter.params;
-      const rawThreadId = params.threadId?.trim() ?? "";
-      if (rawThreadId.length === 0) {
-        return yield* failEnvironmentNotFound("thread_not_found");
-      }
-      const threadId = ThreadId.make(rawThreadId);
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const url = requestUrl(request);
-      if (Option.isNone(url)) {
-        return yield* badRequest("Invalid request URL.");
-      }
-      const limit = yield* parseClampedLimit(url.value.searchParams.get("limit"));
-      const before = nonEmptyQueryParam(url.value.searchParams.get("before"));
-      const after = nonEmptyQueryParam(url.value.searchParams.get("after"));
+const listMessagesRoute = Layer.unwrap(
+  Effect.map(ProjectionStoreV2.ProjectionStoreV2, (projections) =>
+    HttpRouter.add(
+      "GET",
+      CHAT_THREAD_MESSAGES_PATH,
+      catchChatHttpErrors(
+        Effect.gen(function* () {
+          yield* authenticateChatRequest(AuthOrchestrationReadScope);
+          const params = yield* HttpRouter.params;
+          const rawThreadId = params.threadId?.trim() ?? "";
+          if (rawThreadId.length === 0) {
+            return yield* failEnvironmentNotFound("thread_not_found");
+          }
+          const threadId = ThreadId.make(rawThreadId);
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          const url = requestUrl(request);
+          if (Option.isNone(url)) {
+            return yield* badRequest("Invalid request URL.");
+          }
+          const limit = yield* parseClampedLimit(url.value.searchParams.get("limit"));
+          const before = nonEmptyQueryParam(url.value.searchParams.get("before"));
+          const after = nonEmptyQueryParam(url.value.searchParams.get("after"));
 
-      const sql = yield* SqlClient.SqlClient;
-      const { thread, published } = yield* sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const thread = yield* queryChatThreadSummary(sql, threadId);
-            if (thread === null) {
-              return { thread: null, published: null };
-            }
-            const published = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
-              limit,
-              before,
-              after,
-            });
-            return { thread, published };
-          }),
-        )
-        .pipe(
-          NodeSqliteClient.readOnly,
-          Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
-        );
-
-      if (thread === null || published === null || published.kind !== "chat") {
-        return yield* failEnvironmentNotFound("thread_not_found");
-      }
-
-      const allowedSegments = new Set(
-        published.segmentThreadIds
-          .map((id) => toSafeThreadAttachmentSegment(id))
-          .filter((segment): segment is string => segment !== null),
-      );
-
-      const messages = yield* Effect.forEach(
-        published.messages,
-        (message) =>
-          Effect.gen(function* () {
-            const attachments = yield* Effect.forEach(
-              message.attachments,
-              (attachment) =>
-                Effect.gen(function* () {
-                  const segment = parseThreadSegmentFromAttachmentId(attachment.id);
-                  if (segment === null || !allowedSegments.has(segment)) {
-                    return null;
-                  }
-                  const issued = yield* issueAssetUrl({
-                    resource: {
-                      _tag: "attachment",
-                      attachmentId: attachment.id,
-                      fileName: attachment.name,
-                      mimeType: attachment.mimeType,
-                    },
-                  }).pipe(Effect.option);
-                  if (Option.isNone(issued)) {
-                    return null;
-                  }
-                  return {
-                    id: attachment.id,
-                    type: attachment.type,
-                    name: attachment.name,
-                    mimeType: attachment.mimeType,
-                    sizeBytes: attachment.sizeBytes,
-                    assetUrl: issued.value.relativeUrl,
-                  };
-                }),
-              { concurrency: 4 },
-            ).pipe(
-              Effect.map((entries) =>
-                entries.filter((entry): entry is NonNullable<typeof entry> => entry !== null),
-              ),
+          const sql = yield* SqlClient.SqlClient;
+          const { thread, published } = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                const thread = yield* queryChatThreadSummary(sql, threadId);
+                if (thread === null) {
+                  return { thread: null, published: null };
+                }
+                const published = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
+                  limit,
+                  before,
+                  after,
+                  getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
+                });
+                return { thread, published };
+              }),
+            )
+            .pipe(
+              NodeSqliteClient.readOnly,
+              Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
             );
-            return {
-              id: message.id,
-              role: message.role,
-              text: message.text,
-              ...(message.author === undefined ? {} : { author: message.author }),
-              createdAt: message.createdAt,
-              updatedAt: message.updatedAt,
-              ...(message.editedAt === undefined ? {} : { editedAt: message.editedAt }),
-              attachments,
-            };
-          }),
-        { concurrency: 4 },
-      );
 
-      return HttpServerResponse.jsonUnsafe(
-        { thread, messages },
-        { status: 200, headers: NO_STORE },
-      );
-    }),
+          if (thread === null || published === null || published.kind !== "chat") {
+            return yield* failEnvironmentNotFound("thread_not_found");
+          }
+
+          const allowedSegments = new Set(
+            published.segmentThreadIds
+              .map((id) => toSafeThreadAttachmentSegment(id))
+              .filter((segment): segment is string => segment !== null),
+          );
+
+          const messages = yield* Effect.forEach(
+            published.messages,
+            (message) =>
+              Effect.gen(function* () {
+                const attachments = yield* Effect.forEach(
+                  message.attachments,
+                  (attachment) =>
+                    Effect.gen(function* () {
+                      const segment = parseThreadSegmentFromAttachmentId(attachment.id);
+                      if (segment === null || !allowedSegments.has(segment)) {
+                        return null;
+                      }
+                      const issued = yield* issueAssetUrl({
+                        resource: {
+                          _tag: "attachment",
+                          attachmentId: attachment.id,
+                          fileName: attachment.name,
+                          mimeType: attachment.mimeType,
+                        },
+                      }).pipe(Effect.option);
+                      if (Option.isNone(issued)) {
+                        return null;
+                      }
+                      return {
+                        id: attachment.id,
+                        type: attachment.type,
+                        name: attachment.name,
+                        mimeType: attachment.mimeType,
+                        sizeBytes: attachment.sizeBytes,
+                        assetUrl: issued.value.relativeUrl,
+                      };
+                    }),
+                  { concurrency: 4 },
+                ).pipe(
+                  Effect.map((entries) =>
+                    entries.filter((entry): entry is NonNullable<typeof entry> => entry !== null),
+                  ),
+                );
+                return {
+                  id: message.id,
+                  role: message.role,
+                  text: message.text,
+                  ...(message.author === undefined ? {} : { author: message.author }),
+                  createdAt: message.createdAt,
+                  updatedAt: message.updatedAt,
+                  ...(message.editedAt === undefined ? {} : { editedAt: message.editedAt }),
+                  attachments,
+                };
+              }),
+            { concurrency: 4 },
+          );
+
+          return HttpServerResponse.jsonUnsafe(
+            { thread, messages },
+            { status: 200, headers: NO_STORE },
+          );
+        }),
+      ),
+    ),
   ),
 );
 

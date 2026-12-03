@@ -17,7 +17,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
-  RunId,
+  type RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -26,7 +26,6 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type * as SqlError from "effect/sql/SqlError";
 
 import {
   decodeThreadHistoryCursor,
@@ -113,7 +112,6 @@ const decodeTurnItem = Schema.decodeUnknownEffect(
 const decodeConversationMessage = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
-const decodeForkRunIds = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(RunId)));
 const decodeThreadSegmentFields = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
     OrchestrationV2AppThreadJson.mapFields(
@@ -169,7 +167,7 @@ function makeChatForkMarker(input: {
   };
 }
 
-const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
+export const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
   const a = sql.literal(alias);
   return sql`(
     ${a}.type = 'user_message'
@@ -187,7 +185,7 @@ const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") =>
   )`;
 };
 
-const chatVisibleAssistantTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
+export const chatVisibleAssistantTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
   const a = sql.literal(alias);
   return sql`(
     ${a}.type = 'assistant_message'
@@ -254,47 +252,6 @@ export const isChatThreadId = Effect.fn("ChatHistory.isChatThreadId")(function* 
   if (thread.deletedAt !== null) return "not_found" as const;
   return isChatThread(thread) ? ("chat" as const) : ("not_chat" as const);
 });
-
-export const isDeletedOrMissingChatThread = Effect.fn("ChatHistory.isDeletedOrMissingChatThread")(
-  function* (sql: SqlClient.SqlClient, threadId: ThreadId) {
-    const [projectionRow] = yield* sql<{ readonly is_chat: number }>`
-      SELECT CASE
-        WHEN json_valid(payload_json)
-          AND json_type(payload_json, '$.tags') = 'array'
-          AND EXISTS (
-            SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
-            WHERE chat_tag.value = ${CHAT_THREAD_TAG}
-          )
-        THEN 1 ELSE 0
-      END AS is_chat
-      FROM orchestration_v2_projection_threads
-      WHERE thread_id = ${threadId}
-      LIMIT 1
-    `;
-    if (projectionRow !== undefined) {
-      return projectionRow.is_chat === 1;
-    }
-    const [eventRow] = yield* sql<{ readonly is_chat: number }>`
-      SELECT CASE
-        WHEN json_valid(payload_json)
-          AND json_type(payload_json, '$.tags') = 'array'
-          AND EXISTS (
-            SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
-            WHERE chat_tag.value = ${CHAT_THREAD_TAG}
-          )
-        THEN 1 ELSE 0
-      END AS is_chat
-      FROM orchestration_events
-      WHERE application_event_version = 2
-        AND aggregate_kind = 'thread'
-        AND stream_id = ${threadId}
-        AND event_type IN ('thread.deleted', 'thread.created', 'thread.tags-updated')
-      ORDER BY sequence DESC
-      LIMIT 1
-    `;
-    return eventRow?.is_chat === 1;
-  },
-);
 
 export const chatCandidateTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
   const a = sql.literal(alias);
@@ -1160,29 +1117,6 @@ function extractChatMessageAuthor(
 const inheritedChatFork: ForkOf = (thread) =>
   thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true ? thread.forkedFrom : null;
 
-const readChatForkSourceRunIds = Effect.fn("ChatHistory.readForkSourceRunIds")(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-) {
-  const rows = yield* sql<{ readonly run_ids: string }>`
-    SELECT COALESCE(fork.fork_run_ids_json, (
-      SELECT json_group_array(run.run_id)
-      FROM orchestration_v2_projection_runs AS run
-      WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
-        AND run.ordinal <= (
-          SELECT ordinal FROM orchestration_v2_projection_runs
-          WHERE run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
-        )
-        AND NOT COALESCE(
-          run.status = 'rolled_back' AND julianday(run.completed_at) < julianday(fork.created_at), 0
-        )
-    )) AS run_ids
-    FROM orchestration_v2_projection_threads AS fork
-    WHERE fork.thread_id = ${threadId}
-  `;
-  return yield* decodeForkRunIds(rows[0]?.run_ids ?? "[]");
-});
-
 interface PublishedMessageKey {
   readonly ordinal: number;
   readonly turnItemId: string;
@@ -1359,14 +1293,10 @@ export const listChatPublishedMessages = Effect.fn("ChatHistory.listPublishedMes
     readonly limit: number;
     readonly before?: string | undefined;
     readonly after?: string | undefined;
-    readonly getForkSourceRunIds?: ForkSourceRunIds<E> | undefined;
+    readonly getForkSourceRunIds: ForkSourceRunIds<E>;
   },
 ) {
-  const readForkSourceRunIds: ForkSourceRunIds<E | Schema.SchemaError | SqlError.SqlError> = (id) =>
-    options.getForkSourceRunIds !== undefined
-      ? options.getForkSourceRunIds(id)
-      : readChatForkSourceRunIds(sql, id);
-  const result = yield* chatSegments(sql, threadId, inheritedChatFork, readForkSourceRunIds);
+  const result = yield* chatSegments(sql, threadId, inheritedChatFork, options.getForkSourceRunIds);
   if (result.kind !== "chat") return result;
 
   const segmentThreadIds = result.segments.map((segment) => segment.threadId);

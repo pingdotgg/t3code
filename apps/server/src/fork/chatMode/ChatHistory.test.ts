@@ -1200,6 +1200,7 @@ describe("ChatHistory regressions", () => {
           {
             limit: 5,
             before: uninherited.userMessageId,
+            getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
           },
         );
         assert.equal(uninheritedLookup.kind, "chat");
@@ -1243,6 +1244,7 @@ describe("ChatHistory regressions", () => {
         const crossForkDesc = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
           limit: 4,
           before: childIds[2],
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
         });
         assert.equal(crossForkDesc.kind, "chat");
         if (crossForkDesc.kind === "chat") {
@@ -1258,6 +1260,7 @@ describe("ChatHistory regressions", () => {
           limit: 5,
           after: childIds[5],
           before: parentIds[2],
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
         });
         assert.equal(inverted.kind, "chat");
         if (inverted.kind === "chat") {
