@@ -256,7 +256,9 @@ export const make = Effect.fn("UsageApi.make")(function* () {
         yield* client.pipe(
           // apps/web asks for limits only; a full provider refresh re-probes every agent.
           Effect.flatMap((c) => c[WS_METHODS.serverRefreshProviders]({ limitsOnly: true })),
-          Effect.mapError((cause) => new UsageRequestError({ operation: "refreshProviders", cause })),
+          Effect.mapError(
+            (cause) => new UsageRequestError({ operation: "refreshProviders", cause }),
+          ),
           Effect.ensuring(
             Effect.flatMap(Clock.currentTimeMillis, (now) =>
               Ref.set(limitsRefreshAfter, now + LIMITS_REFRESH_MS),
