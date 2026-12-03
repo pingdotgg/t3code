@@ -612,12 +612,12 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
     (value): value is string => typeof value === "string" && value !== "",
   );
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel and IJulia name their default kernels "python3" and "julia-<major>.<minor>".
   const language =
     (
       explicitLanguage ??
-      (typeof kernelspec.name === "string" && kernelspec.name.toLowerCase() === "python3"
-        ? "python"
-        : "")
+      (kernelName === "python3" ? "python" : /^julia-\d/.test(kernelName) ? "julia" : "")
     )
       .replaceAll(/[^a-z\d+#-]/gi, "")
       .slice(0, 40) || "text";
