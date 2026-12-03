@@ -281,7 +281,8 @@ function ExpandedWorkGroupEntries({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the list once the allowance it set has laid out
   useLayoutEffect(() => {
     if (fitsWithAllowance) updateLayout();
-  }, [fitsWithAllowance, updateLayout]);
+    else updateScrollFades();
+  }, [fitsWithAllowance, updateLayout, updateScrollFades]);
 
   const renderEntry = ({ item }: { item: TimelineWorkEntry }) => (
     <SimpleWorkEntryRow key={item.id} workEntry={item} workspaceRoot={workspaceRoot} />
