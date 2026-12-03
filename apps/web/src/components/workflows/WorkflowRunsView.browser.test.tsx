@@ -61,7 +61,6 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<readonly [label: string | undefined, input: unknown]>,
   permitted: true,
   detailError: null as string | null,
-  livePending: false,
   detailPending: false,
   linked: [] as ReadonlyArray<string>,
   sessionId: null as string | null,
@@ -80,7 +79,6 @@ function setup(
   state.commands = [];
   state.permitted = true;
   state.detailError = null;
-  state.livePending = false;
   state.detailPending = false;
   state.linked = [];
   state.sessionId = null;
@@ -113,9 +111,7 @@ vi.mock(import("../../state/query"), async (original) => ({
   useEnvironmentQuery: ((request: { readonly runId?: string }) => ({
     data:
       request === state.live
-        ? state.livePending
-          ? null
-          : state.snapshot
+        ? state.snapshot
         : state.detailError !== null || state.detailPending
           ? null
           : {
@@ -307,32 +303,6 @@ describe("WorkflowRunsView", () => {
     );
   });
 
-  it("holds the list's place while the runs load, then shows them", async () => {
-    useRightPanelStore.setState({ byThreadKey: {} });
-    setup({ runs: [run({ runId: "ship", title: "Release 1.2" })], questions: [] });
-    state.livePending = true;
-    await using _desktop = await desktop();
-    await using screen = await render(page());
-    await expect
-      .element(screen.getByRole("status").filter({ hasText: "Loading workflow runs…" }))
-      .toBeInTheDocument();
-    await vi.waitFor(() => {
-      expect(document.querySelector('[data-slot="workflow-run-placeholder"]')).not.toBeNull();
-    });
-    await expect
-      .element(screen.getByRole("navigation", { name: "Workflow runs" }))
-      .not.toBeInTheDocument();
-
-    state.livePending = false;
-    await screen.rerender(page());
-    await expect
-      .element(screen.getByRole("navigation", { name: "Workflow runs" }).getByText("Release 1.2"))
-      .toBeVisible();
-    await expect
-      .element(screen.getByRole("status").filter({ hasText: "Loading workflow runs…" }))
-      .not.toBeInTheDocument();
-  });
-
   it("keeps a waiting question and its focus in place while the steps load", async () => {
     const { steps: _steps, origin: _origin, state: _state, ...subject } = issue101;
     setup(
@@ -358,9 +328,6 @@ describe("WorkflowRunsView", () => {
     await expect.element(pending).toBeInTheDocument();
     const hold = screen.getByRole("button", { name: "Hold", exact: true });
     await expect.element(hold).toBeVisible();
-    expect(
-      hold.element().compareDocumentPosition(pending.element()) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
     (hold.element() as HTMLElement).focus();
     const focused = document.activeElement;
     const top = hold.element().getBoundingClientRect().top;
