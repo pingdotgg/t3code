@@ -363,8 +363,8 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
-  /** Rows show published chat messages, so zen keeps them all and skips inline Working or Thinking rows. */
-  chatPresentation?: boolean;
+  /** Rows hold only chosen replies, so zen keeps them all. No Working or Thinking row is drawn. */
+  repliesChosen?: boolean;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -414,7 +414,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   findQuery = "",
   activeFindMatch = null,
   findNavigationId = 0,
-  chatPresentation = false,
+  repliesChosen = false,
   latestRun,
   usageLimitRunId = null,
   announcedRun = null,
@@ -616,7 +616,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     (settings) => settings.screenReaderAnnouncements,
   );
   const toolCallVisibility =
-    (findActive || chatPresentation) && preferredToolCallVisibility === "zen"
+    (findActive || repliesChosen) && preferredToolCallVisibility === "zen"
       ? "hideAll"
       : preferredToolCallVisibility;
   const revealedMessageId = citationRequest?.citation.messageId ?? null;
@@ -727,7 +727,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds,
     isWorking,
-    chatPresentation,
+    repliesChosen,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,
@@ -1745,9 +1745,6 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
         <AssistantTimelineRow row={row} />
-      ) : null}
-      {row.kind === "message" && row.message.role === "system" ? (
-        <TimelineSystemDivider label={row.message.text} />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
       {row.kind === "message" ? <SubThreadReplyButton row={row} /> : null}

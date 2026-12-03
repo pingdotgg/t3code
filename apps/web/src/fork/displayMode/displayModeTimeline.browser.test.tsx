@@ -133,7 +133,7 @@ function props(): Omit<TimelineProps, "timelineEntries"> {
 
 async function renderTimeline(
   timelineEntries: TimelineProps["timelineEntries"],
-  chatPresentation = false,
+  repliesChosen = false,
   extra: Partial<TimelineProps> = {},
 ) {
   const container = document.createElement("div");
@@ -143,7 +143,7 @@ async function renderTimeline(
       {...props()}
       {...extra}
       timelineEntries={timelineEntries}
-      chatPresentation={chatPresentation}
+      repliesChosen={repliesChosen}
     />,
     { container },
   );
@@ -222,7 +222,7 @@ describe("display mode timeline", () => {
           userMessage("steer-more", 1, "Run the tests first.", { inputIntent: "steer" }),
         ]),
         isWorking: true,
-        chatPresentation: true,
+        repliesChosen: true,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
       });
@@ -302,13 +302,13 @@ describe("display mode timeline", () => {
     ]);
 
     it("shows each Normal-mode send once in Normal, outside the fold, and as replies in Chat mode", async () => {
-      for (const [mode, chatPresentation] of [
+      for (const [mode, repliesChosen] of [
         [NORMAL_DISPLAY_MODE, false],
         [CHAT_REPLIES_DISPLAY_MODE, true],
       ] as const) {
         await using screen = await renderTimeline(
           [...applyDisplayMode(mode, normalSends)],
-          chatPresentation,
+          repliesChosen,
         );
         await expect.element(screen.getByText("Tests pass, shipping now.")).toBeVisible();
         await expect.element(screen.getByText("It is shipped.")).toBeVisible();
@@ -372,7 +372,7 @@ describe("display mode timeline", () => {
         <MessagesTimeline
           {...props()}
           timelineEntries={[...applyDisplayMode(CHAT_REPLIES_DISPLAY_MODE, rewritten)]}
-          chatPresentation={false}
+          repliesChosen={false}
         />,
       );
       await expect.element(screen.getByText("The build is green again.")).toBeVisible();

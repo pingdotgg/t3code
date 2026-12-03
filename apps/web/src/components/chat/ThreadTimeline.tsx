@@ -13,7 +13,6 @@ import { MessagesTimeline } from "./MessagesTimeline";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { useDisplayModeTimeline } from "../../fork/displayMode/useThreadDisplayMode";
 import { useSubThreadReveal } from "../../fork/subThreads/useSubThreadReveal";
-import type { AnychatSource } from "../../fork/anychat/anychatSource";
 
 /**
  * The timeline with the streamed text. ChatView reads the thread through its quiet
@@ -28,10 +27,8 @@ export function ThreadTimeline({
   activeThreadKey,
   syncing,
   detailLoading,
-  anychat,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
-  anychat: AnychatSource | null;
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
   entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
@@ -50,7 +47,6 @@ export function ThreadTimeline({
     draftEntries === null ? threadDetailRef : null,
     draftEntries ?? serverEntries,
     activeThreadKey,
-    anychat,
   );
   const shown = useSubThreadReveal(threadDetailRef, serverEntries, timelineProps.citationRequest);
   const displayedEntries = resolveThreadSwitchTimeline({
@@ -73,7 +69,7 @@ export function ThreadTimeline({
         syncing={syncing}
         citationRequest={shown.citationRequest}
         timelineEntries={displayedEntries}
-        chatPresentation={repliesChosen}
+        repliesChosen={repliesChosen}
       />
     </ThreadFindTimelineContext>
   );

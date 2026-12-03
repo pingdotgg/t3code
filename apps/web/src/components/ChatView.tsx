@@ -84,7 +84,6 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
-  isAnychatThread,
   type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
@@ -335,7 +334,9 @@ import {
   RevertConfirmHost,
 } from "./chat/ChatOverlayHosts";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
+import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
+import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -443,8 +444,6 @@ import {
   useChatWorkingReserve,
 } from "../fork/displayMode/chatWorkingIndicator.logic";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
-import { ThreadTimeline } from "./chat/ThreadTimeline";
-import { useAnychatChatView } from "../fork/anychat/useAnychatChatView";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -762,6 +761,7 @@ export default function ChatView(props: ChatViewProps) {
       : null
   ) as AssistantCitationRequest | null;
   useSideChatCitationReveal(embedded ? null : routeThreadRef, locationCitation, citationActivation);
+  const citationHistory = useCitedHistory(citationRequest);
   const { resolvedTheme } = useTheme();
   const composerRuntimeMode = useComposerDraftStore(
     (store) => store.getComposerDraft(composerDraftTarget)?.runtimeMode ?? null,
@@ -1213,7 +1213,6 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
-  const isAnychat = isAnychatThread(activeThreadShell?.source);
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -2433,18 +2432,6 @@ export default function ChatView(props: ChatViewProps) {
     return result;
   };
 
-  const anychat = useAnychatChatView({
-    thread: isAnychat ? routeThreadRef : null,
-    citationRequest,
-    working: isWorking,
-    runId: activeActivityRun?.runId ?? null,
-    awaitingUser:
-      activePendingApproval !== null ||
-      activePendingUserInput !== null ||
-      activeThreadShell?.hasPendingUserInput === true,
-    cwd: gitCwd ?? undefined,
-    historyControls: threadHistoryControls,
-  });
   const chatWorkingReserve = useChatWorkingReserve(isServerThread ? routeThreadDetailRef : null);
   const {
     showScrollToBottom,
@@ -3828,7 +3815,6 @@ export default function ChatView(props: ChatViewProps) {
               progressive: serverConfig?.threadFindProgressive === true,
               thread: activeThreadRef,
               enabled: threadFindEnabled,
-              local: anychat.find,
             }}
             store={chatCanvasStore}
             rightPanelOpen={rightPanelOpen}
@@ -3869,7 +3855,6 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  anychat={anychat.source}
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
@@ -3879,12 +3864,12 @@ export default function ChatView(props: ChatViewProps) {
                   entriesInput={timelineEntriesInput}
                   draftEntries={isServerThread ? null : draftTimelineEntries}
                   activeThreadKey={activeThreadKey}
-                  syncing={threadSyncPhase !== null || anychat.syncing}
+                  syncing={threadSyncPhase !== null}
                   detailLoading={threadDetailLoading}
                   citationRequest={citationRequest}
-                  citationHistory={anychat.citationHistory}
+                  citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}
-                  {...(isAnychat ? {} : { onReplyToResponse: replyToResponseStable })}
+                  onReplyToResponse={replyToResponseStable}
                   {...(activeProject && !runsOutsideHostCheckout
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
@@ -3977,14 +3962,12 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
-                  hideEmptyPlaceholder={
-                    isDraftHeroState || threadDetailLoading || anychat.hideEmptyPlaceholder
-                  }
+                  hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
-                  {...(anychat.historyControls === undefined
+                  {...(threadHistoryControls === undefined
                     ? {}
-                    : { historyControls: anychat.historyControls })}
+                    : { historyControls: threadHistoryControls })}
                 />
               </WorkspaceMutationIdContext>
 
@@ -4003,11 +3986,11 @@ export default function ChatView(props: ChatViewProps) {
                 chatMode={chatWorkingReserve > 0}
                 environmentId={environmentId}
                 entries={timelineEntries}
-                working={anychat.working}
+                working={isWorking}
                 localSendPending={isSendBusy}
                 activityRun={activeActivityRun}
                 runtime={activeRuntime}
-                startedAt={isWorking ? activeWorkStartedAt : null}
+                startedAt={activeWorkStartedAt}
                 composerInset={composerTimelineInset}
               />
             </div>

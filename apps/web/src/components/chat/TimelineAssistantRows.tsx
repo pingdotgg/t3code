@@ -26,7 +26,6 @@ import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts"
 import { SubThreadMetaReply, SubThreadReplyLine } from "../../fork/subThreads/SubThreadReplyLine";
 import { AgentMessageDivider } from "../../fork/displayMode/AgentMessageDivider";
 import { EditedMark } from "../../fork/displayMode/EditedMark";
-import { AnychatFileList } from "../../fork/anychat/AnychatFiles";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
@@ -38,9 +37,8 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     row.projectedItem?.item.id,
   );
   const text = liveText ?? row.message.text;
-  const files = row.message.anychatFiles;
   const messageText =
-    !row.message.streaming && !row.suppressEmptyResponse && !files && text.trim().length === 0
+    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
       ? gt`(empty response)`
       : text;
 
@@ -80,7 +78,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             />
           </AssistantCitationSource>
         </div>
-        {files ? <AnychatFileList files={files} fromUser={false} /> : null}
         <EditedMark editedAt={row.message.editedAt} />
         <SubThreadReplyLine rowId={row.id} fromUser={false} />
         {!row.showAssistantMeta && row.projectedItem?.item.status === "interrupted" ? (

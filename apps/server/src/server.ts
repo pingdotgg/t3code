@@ -124,8 +124,6 @@ import * as ServerBrowserStream from "./preview/ServerBrowserStream.ts";
 import * as LastUserInput from "./fork/idleCompaction/lastUserInput.ts";
 import * as PreviewBrowserMode from "./fork/previewBrowserMode.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
-import * as AnychatHttp from "./fork/anychat/http.ts";
-import * as AnychatSync from "./fork/anychat/sync.ts";
 import * as ProcessRunner from "./processRunner.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
@@ -746,7 +744,6 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
-  AnychatSync.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
   layerThreadSettlementWorker,
@@ -935,7 +932,6 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     HostFilesHttp.layer,
-    AnychatHttp.layer,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,

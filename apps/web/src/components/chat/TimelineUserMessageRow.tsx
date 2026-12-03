@@ -36,7 +36,6 @@ import {
 } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
 import { SubThreadReplyLine } from "../../fork/subThreads/SubThreadReplyLine";
-import { AnychatFileList } from "../../fork/anychat/AnychatFiles";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
@@ -660,8 +659,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         ? ""
         : reference.label,
     ).trim() === "";
-  const anychatFilesOnly =
-    row.message.anychatFiles !== undefined && resolvedContext.text.trim() === "";
   const plainText = replaceComposerContextReferences(
     resolvedContext.text,
     (reference) => reference.label,
@@ -994,9 +991,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           item={row.projectedItem?.item}
         />
       ) : null}
-      {row.message.anychatFiles ? (
-        <AnychatFileList files={row.message.anychatFiles} fromUser />
-      ) : null}
       {mediaAboveText ? (
         <div className="flex max-w-[80%] justify-end">
           {/* The heading leads the media so screen readers reach it before the images. */}
@@ -1014,8 +1008,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           BUBBLE_CHIP_CLASS_NAME,
           userMessage.attribution === "guest"
             ? guestBubbleClassName(false)
-            : !mediaOnly && !fileCardsOnly && !audioOnly && !anychatFilesOnly && "bg-message",
-          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && !anychatFilesOnly && "p-3",
+            : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
+          !folded && !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""

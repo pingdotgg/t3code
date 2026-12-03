@@ -39,7 +39,6 @@ import { registerThreadOverlay } from "./threadOverlayRetention";
 import { mediaReferenceFileName } from "@t3tools/client-runtime/media-reference";
 import { mediaMimeType, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useAnychatImageRenewal } from "../../fork/anychat/useAnychatImageRenewal";
 
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
@@ -130,7 +129,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     imageCount > 0 ? (((preview.index + imageOffset) % imageCount) + imageCount) % imageCount : 0;
   const previewItem = preview.images[index];
   const editedImage = editedImages[index];
-  const editedItem =
+  const item =
     previewItem && editedImage
       ? {
           ...previewItem,
@@ -149,7 +148,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
             : {}),
         }
       : previewItem;
-  const { item, onError: onImageError } = useAnychatImageRenewal(editedItem, setFailedImageSrc);
   const source: MediaActionSource = item?.actionsSource ?? {
     kind: item?.type === "video" ? "video" : "image",
     name: item?.name ?? gt`Media`,
@@ -325,7 +323,7 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                 src={item.src}
                 name={item.name}
                 mimeType={itemMimeType(item)}
-                onError={onImageError}
+                onError={() => setFailedImageSrc(item.src)}
                 overlay={
                   editTarget ? (
                     <ImageAnnotationOverlay

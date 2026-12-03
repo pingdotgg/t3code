@@ -249,8 +249,6 @@ function cardRun(entry: TimelineEntry): RunId | null | undefined {
     : undefined;
 }
 
-export const isModeCard = (entry: TimelineEntry): boolean => cardRun(entry) !== undefined;
-
 /**
  * Where each run answers, by run: the first message of its sub-thread, or null for the main list.
  * A run with no key has no loaded entry yet.
@@ -343,9 +341,9 @@ export function applyDisplayMode(
  */
 export function displayModeRows(
   rows: MessagesTimelineRow[],
-  chatPresentation: boolean,
+  repliesChosen: boolean,
 ): MessagesTimelineRow[] {
-  if (!chatPresentation) return rows;
+  if (!repliesChosen) return rows;
   let afterAgent = false;
   return rows.flatMap((row): MessagesTimelineRow[] => {
     if (row.kind === "working" || row.kind === "thinking") return [];

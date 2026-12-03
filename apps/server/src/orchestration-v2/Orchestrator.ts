@@ -211,12 +211,6 @@ import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import type { ShownKey } from "../fork/shownHistory/ShownHistory.ts";
 import { fyiAlreadyPosted, fyiPostRefusal, fyiWakeGate, waitingFyi } from "../fork/fyi/Fyi.ts";
 import {
-  anychatCreatedTags,
-  anychatCreateRejection,
-  anychatMessageRejection,
-  reservedTagRejection,
-} from "../fork/anychat/anychat.ts";
-import {
   isStaleTransientRetry,
   isTransientRetry,
 } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
@@ -4326,14 +4320,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.driver": command.modelSelection.instanceId,
     });
 
-    const anychatRejection = yield* anychatCreateRejection(command);
-    if (anychatRejection !== null) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: anychatRejection,
-      });
-    }
     // Tombstones reserve their ids too; recreating one would overwrite its history.
     const existing = yield* findThread(command.threadId);
     if (existing !== null) {
@@ -4361,7 +4347,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
       activeProviderThreadId: null,
       pullRequests: [],
-      ...anychatCreatedTags(command),
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),
       // Only stamped work names a remote parent, so a client cannot claim one.
       ...(command.linkOrigin === undefined || command.delegatedFrom === undefined
@@ -4745,15 +4730,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Thread ${command.threadId} is deleted.`,
-      });
-    }
-    const reservedTag =
-      command.type === "thread.tag.set" ? reservedTagRejection(command.tag) : null;
-    if (reservedTag !== null) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: reservedTag,
       });
     }
     if (
@@ -17132,14 +17108,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
-        const anychatRefusal = anychatMessageRejection(thread, command);
-        if (anychatRefusal !== null) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: anychatRefusal,
-          });
-        }
         const guestSend =
           command.guestMessageId === undefined
             ? undefined

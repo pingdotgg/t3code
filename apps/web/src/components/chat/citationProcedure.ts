@@ -57,14 +57,6 @@ const UNAVAILABLE = {
   description: msg("It may have been removed. The selected text is still saved in your citation."),
 } as const;
 
-export function reportUnavailableCitation(): void {
-  toastManager.add({
-    type: "warning",
-    title: m(UNAVAILABLE.title),
-    description: m(UNAVAILABLE.description),
-  });
-}
-
 /**
  * Pages history toward the cited message until it is loaded, the thread runs
  * out of history, or loading fails. `readThread` resolves once the thread
