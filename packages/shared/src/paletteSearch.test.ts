@@ -469,6 +469,10 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag', threads)).toHaveLength(4);
     // Whitespace runs in a title do not hide the phrase.
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar  lag")])).toEqual(["Fix sidebar  lag"]);
+    // A vowel sign after the last word continues it.
+    expect(
+      rankTitles('"open किताब"', [thread("Open किताबें"), thread("Open किताब")]),
+    ).toEqual(["Open किताब"]);
     // A long run of quotes inside a query folds at once, and quotes around nothing match nothing.
     const quotes = '"'.repeat(34);
     expect(foldSearchQuery(`a${quotes}x`)).toBe(`a${quotes}x`);

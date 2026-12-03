@@ -487,8 +487,11 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     if (end === -1) continue;
     // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
     while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
+    // A vowel sign continues the word: "किताब" does not end a word in "किताबें".
     const endsWord =
-      end >= text.length || field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!);
+      end >= text.length ||
+      field.wordStarts[end] === 1 ||
+      (!ALPHANUMERIC.test(text[end]!) && !LETTER_MARK.test(text[end]!));
     if (endsWord) return { start, end };
   }
   return null;
