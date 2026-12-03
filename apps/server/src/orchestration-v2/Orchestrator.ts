@@ -5871,6 +5871,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.pull-request.sync": {
+          const branchPullRequest =
+            command.branchPullRequest &&
+            thread.dismissedPullRequests?.some((entry) =>
+              threadPullRequestKeysEqual(
+                entry,
+                legacyThreadPullRequestKey(command.branchPullRequest!),
+              ),
+            )
+              ? null
+              : command.branchPullRequest;
           const linkedPullRequest =
             command.linkedPullRequest &&
             thread.dismissedPullRequests?.some((entry) =>
@@ -5883,7 +5893,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : command.linkedPullRequest;
           return {
             ...thread,
-            branchPullRequest: command.branchPullRequest,
+            branchPullRequest,
             ...(linkedPullRequest === undefined
               ? {}
               : {

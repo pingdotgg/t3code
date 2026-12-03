@@ -4583,7 +4583,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       const projection = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(projection.thread.linkedPullRequest);
       assert.deepEqual(projection.thread.pullRequests, []);
-      assert.deepEqual(projection.thread.branchPullRequest, dismissed);
+      assert.isNull(projection.thread.branchPullRequest);
       assert.isTrue((yield* maintenance.rebuild).valid);
       const rebuilt = yield* orchestrator.getThreadProjection(threadId);
       assert.isNull(rebuilt.thread.linkedPullRequest);
