@@ -14,6 +14,7 @@ import { msg, plural, part, select } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
+import { interleave, part as slot } from "../workflows/workflowUi.ts";
 
 import {
   ArrowDownUp,
@@ -124,8 +125,11 @@ export function CommentCard(
   comment: PullRequestComment,
   theme: "dark" | "light",
   m: M,
+  /** apps/web's Timeline run: no border, and "{name} commented" over the time. */
+  options: { readonly bare?: boolean } = {},
 ) {
   const { detail } = loaded;
+  const bare = options.bare === true;
   const editing = model.editingCommentId === comment.id;
   const editable = canEditPullRequestComment(detail, comment);
   const state = reviewStateLabel(comment.reviewState);
@@ -133,19 +137,29 @@ export function CommentCard(
   return h.article
     .key(comment.id)
     .class(
-      "group rounded-lg border border-border/60 p-3 [contain-intrinsic-block-size:44px] [content-visibility:auto]",
+      bare
+        ? "group px-2 py-2"
+        : "group rounded-lg border border-border/60 p-3 [contain-intrinsic-block-size:44px] [content-visibility:auto]",
     )
     .children(
       h.div.class("mb-2 flex items-center justify-between gap-2 text-[11px]").children(
-        h.span
-          .class("flex min-w-0 items-center gap-2")
-          .children(
-            h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
-            state ? Badge(h, { variant: "outline", size: "sm" }).children(m(state)) : null,
-            comment.path
-              ? h.span.class(`truncate font-mono ${MUTED}`).children(comment.path)
-              : null,
-          ),
+        h.span.class("flex min-w-0 items-center gap-2").children(
+          bare
+            ? h.span.class("text-xs").children(
+                interleave(m(msg`${{ name: slot("name") }} commented`), {
+                  name: h.span
+                    .class("font-medium text-foreground")
+                    .children(ActorLabel(h, comment.author)),
+                }).map((piece) =>
+                  typeof piece === "string"
+                    ? h.span.class("text-muted-foreground").children(piece)
+                    : piece,
+                ),
+              )
+            : h.span.class("font-medium text-foreground").children(ActorLabel(h, comment.author)),
+          state ? Badge(h, { variant: "outline", size: "sm" }).children(m(state)) : null,
+          comment.path ? h.span.class(`truncate font-mono ${MUTED}`).children(comment.path) : null,
+        ),
         h.span.class("flex shrink-0 items-center gap-1").children(
           h.span
             .class(`font-mono ${MUTED}`)

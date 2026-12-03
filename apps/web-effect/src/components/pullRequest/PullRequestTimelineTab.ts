@@ -240,7 +240,9 @@ function CommentsRow(
         ? h.div
             .class("mt-1 space-y-1")
             .children(
-              row.comments.map((comment) => CommentCard(h, model, loaded, comment, theme, m)),
+              row.comments.map((comment) =>
+                CommentCard(h, model, loaded, comment, theme, m, { bare: true }),
+              ),
             )
         : null,
     );
