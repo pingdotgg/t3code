@@ -175,6 +175,8 @@ export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
 
 const PromptRef = Html.ref("ComposerPrompt", "div");
 
+const DRAFT_SAVE_DELAY = "300 millis";
+
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
   args: { cwd: Schema.String, query: Schema.String },
   success: Schema.Union([ComposerMessage, Component.Noop]),
@@ -1707,16 +1709,20 @@ const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) =
   return { commands, fields };
 };
 
-/** Writes the prompt text, keeps the caret where the edit left it, and saves the draft. */
+/**
+ * Writes the prompt text and keeps the caret where the edit left it. Typing saves the draft once
+ * it pauses; any other write saves it now.
+ */
 const writeDraft = (
   $: ComposerStep,
   text: string,
   cursor: number | null,
-  options?: { readonly placeCaret?: boolean },
+  options?: { readonly placeCaret?: boolean; readonly typed?: boolean },
 ) => {
   const key = storageKeyOf($.props);
   const { commands, fields } = triggerSearches($, text, cursor);
-  if (key !== null) {
+  const typed = options?.typed === true;
+  if (key !== null && !typed) {
     commands.push(
       PersistDraft.make({ key, draft: { text, attachments: [...$.model.attachments] } }),
     );
@@ -1725,6 +1731,7 @@ const writeDraft = (
   return $.evolve({
     draft: text,
     cursor,
+    unsavedEdits: typed ? $.model.unsavedEdits + 1 : 0,
     menuIndex: 0,
     dismissedTrigger: null,
     caretClosedTrigger: null,
@@ -1732,6 +1739,22 @@ const writeDraft = (
     historyLoading: null,
     ...fields,
   }).run(...commands);
+};
+
+/** The save of edits the autosave is still waiting on, if any. */
+const pendingDraftSave = ($: ComposerStep) => {
+  const key = storageKeyOf($.props);
+  return key === null || $.model.unsavedEdits === 0
+    ? null
+    : PersistDraft.make({
+        key,
+        draft: { text: $.model.draft, attachments: [...$.model.attachments] },
+      });
+};
+
+const saveDraftNow = ($: ComposerStep) => {
+  const save = pendingDraftSave($);
+  return save === null ? $.model : $.evolve({ unsavedEdits: 0 }).run(save);
 };
 
 const persistAttachments = (
@@ -2228,6 +2251,7 @@ export const ComposerNoDeps = ComposerDef.make({
     return $.set({
       draft: "",
       cursor: null,
+      unsavedEdits: 0,
       attachments: [],
       previews: {},
       uploading: 0,
@@ -2310,7 +2334,7 @@ export const ComposerNoDeps = ComposerDef.make({
           ? value.length
           : Math.max(0, Math.min(value.length, previous + (value.length - $.model.draft.length)));
       // Typing in the prompt returns focus from any open panel.
-      return writeDraft($, value, cursor).evolve({ panel: "none" });
+      return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
     CompletedLoadComposerState: ($, { draft, stash, voiceAvailable }) =>
       $.evolve({
@@ -2325,18 +2349,20 @@ export const ComposerNoDeps = ComposerDef.make({
     EditedPrompt: ($, { value, cursor, textChanged }) => {
       if (!textChanged) return moveCaret($, cursor);
       // Typing in the prompt returns focus from any open panel.
-      return writeDraft($, value, cursor).evolve({
+      return writeDraft($, value, cursor, { typed: true }).evolve({
         panel: "none",
         ...triggerStateAfterEdit(value, cursor, $.model.dismissedTrigger),
       });
     },
     TypedAwayFromPrompt: ($, { key }) => {
       const value = $.model.draft + key;
-      return writeDraft($, value, value.length, { placeCaret: true }).evolve({
+      return writeDraft($, value, value.length, { placeCaret: true, typed: true }).evolve({
         panel: "none",
         ...triggerStateAfterEdit(value, value.length, $.model.dismissedTrigger),
       });
     },
+    PausedTyping: saveDraftNow,
+    HidPage: saveDraftNow,
     PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
     AnchoredCitation: ($, { start }) => $.evolve({ citationAnchor: start }),
@@ -2534,8 +2560,13 @@ export const ComposerNoDeps = ComposerDef.make({
       const next = ($.props.promptHistory ?? []).length - pending.recalled - 1;
       return next >= 0 ? recallPrompt($, next) : loadEarlierPrompts($, pending.recalled);
     },
-    LeftPrompt: ($) =>
-      $.model.historyLoading === null ? $.model : $.evolve({ historyLoading: null }),
+    // Leaving the prompt, such as for another thread, saves what the autosave was waiting on.
+    LeftPrompt: ($) => {
+      const save = pendingDraftSave($);
+      return save === null && $.model.historyLoading === null
+        ? $.model
+        : $.evolve({ historyLoading: null, unsavedEdits: 0 }).run(...(save === null ? [] : [save]));
+    },
     ToggledRuntimeMenu: ($) =>
       $.props.runtimeMode === undefined
         ? $.model
@@ -2976,6 +3007,16 @@ export const ComposerNoDeps = ComposerDef.make({
     },
   },
   subscriptions: ({ props, model }) => [
+    // Typing saves once it pauses: each edit is a new key, which restarts the wait. A closing tab
+    // is hidden first, which saves what is left.
+    model.unsavedEdits > 0 &&
+      Subscription.make("draft-autosave", model.unsavedEdits, () =>
+        Stream.fromEffect(
+          Effect.as(Effect.sleep(DRAFT_SAVE_DELAY), ComposerMessage.PausedTyping()),
+        ),
+      ),
+    model.unsavedEdits > 0 &&
+      HtmlSubscription.onVisibility((visible) => (visible ? undefined : ComposerMessage.HidPage())),
     model.notices.connection !== null &&
       model.notices.connection.canDisconnect &&
       model.disconnectOfferedFor !== model.notices.connection.environmentId &&

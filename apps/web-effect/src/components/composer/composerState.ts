@@ -153,6 +153,8 @@ export type VoiceSetup = typeof VoiceSetup.Type;
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
+  /** Edits typed since the draft was last saved; each one restarts the autosave's wait. */
+  unsavedEdits: Schema.Number,
   attachments: Schema.Array(UploadedAttachment),
   previews: Schema.Record(Schema.String, Schema.String),
   uploading: Schema.Number,
@@ -264,6 +266,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
+  /** No edit for the autosave's wait since the last one. */
+  PausedTyping: {},
+  /** The tab was hidden, which is the last moment a closing tab runs reliably. */
+  HidPage: {},
   /** A printable key pressed with nothing editable focused, which goes into the prompt. */
   TypedAwayFromPrompt: { key: Schema.String },
   PressedEditKey: { text: Schema.String, cursor: Schema.Number },

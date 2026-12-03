@@ -84,7 +84,7 @@ import {
 } from "../domain/composer/composerSchemas.ts";
 import { attachmentContextRecords } from "../domain/composer/composerLogic.ts";
 import { preferredMicrophoneId } from "../domain/composer/microphones.ts";
-import { storedJson, type StoredValue } from "../lib/storage.ts";
+import { storedJson, storedString } from "../lib/storage.ts";
 import type { UploadedAttachment } from "../model.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -362,50 +362,11 @@ const MAX_STASH_ENTRIES = 100;
 const KNOWN_RUNTIME_MODES = new Set<string>(RuntimeMode.literals);
 
 const stashStore = storedJson("t3code.effect.prompt-stash.v1", Schema.Array(StashEntry));
-// One store per draft key, so a keystroke reuses its compiled codec.
-const draftStores = new Map<string, StoredValue<StoredDraft>>();
-const draftStore = (key: string) => {
-  let store = draftStores.get(key);
-  if (store === undefined) {
-    store = storedJson(`t3code.effect.draft.${key}`, StoredDraft);
-    draftStores.set(key, store);
-  }
-  return store;
-};
+// One codec for every draft key, so each read and write reuses its compiled parser.
+const DraftJson = Schema.fromJsonString(StoredDraft);
+const draftStore = (key: string) => storedString(`t3code.effect.draft.${key}`, DraftJson);
 
 const isRuntimeMode = (mode: string): mode is RuntimeModeValue => KNOWN_RUNTIME_MODES.has(mode);
-
-// Typing saves the draft on every key; storage sees one write per pause instead. Module-wide,
-// so every environment's ComposerApi and the sidebar read what is still waiting.
-const DRAFT_WRITE_DELAY = "300 millis";
-const pendingDrafts = new Map<string, StoredDraft>();
-let draftFlushQueued = false;
-
-const flushDraftsNow = () => {
-  for (const [key, draft] of pendingDrafts) {
-    if (draft.text.length === 0 && draft.attachments.length === 0) {
-      Effect.runSync(draftStore(key).remove);
-    } else {
-      draftStore(key).write(draft);
-    }
-  }
-  pendingDrafts.clear();
-};
-
-const flushWhenHidden = () => {
-  if (document.visibilityState === "hidden") flushDraftsNow();
-};
-
-/**
- * Writes the prompt's text straight to storage, keeping the draft's attachments, for a page that
- * is going away before the last key's message ran.
- */
-export const writeDraftTextNow = (key: string, text: string) => {
-  const previous = pendingDrafts.get(key) ?? Option.getOrUndefined(draftStore(key).read());
-  if (previous?.text === text) return;
-  pendingDrafts.set(key, { text, attachments: previous?.attachments ?? [] });
-  flushDraftsNow();
-};
 
 // The diagnosis resolver: each headline is one marked `msg`, which the view resolves in its locale.
 const keepMarked = ((message: string | null | undefined) => message) as M;
@@ -712,36 +673,13 @@ const make = Effect.gen(function* () {
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
   const threadOpens = yield* ThreadOpens;
-  const scope = yield* Effect.scope;
 
-  // A closing tab keeps the last keys typed; the finalizer covers a closing environment.
-  yield* Effect.acquireRelease(
-    Effect.sync(() => {
-      if (typeof window === "undefined") return;
-      window.addEventListener("pagehide", flushDraftsNow);
-      document.addEventListener("visibilitychange", flushWhenHidden);
-    }),
-    () =>
-      Effect.sync(() => {
-        if (typeof window !== "undefined") {
-          window.removeEventListener("pagehide", flushDraftsNow);
-          document.removeEventListener("visibilitychange", flushWhenHidden);
-        }
-        flushDraftsNow();
-      }),
-  );
+  // The composer saves once typing pauses, so each save is one write. An emptied draft leaves
+  // nothing behind.
   const saveDraft = (key: string, draft: StoredDraft) =>
-    Effect.suspend(() => {
-      pendingDrafts.set(key, draft);
-      if (draftFlushQueued) return Effect.void;
-      draftFlushQueued = true;
-      return Effect.sleep(DRAFT_WRITE_DELAY).pipe(
-        Effect.andThen(Effect.sync(flushDraftsNow)),
-        Effect.ensuring(Effect.sync(() => (draftFlushQueued = false))),
-        Effect.forkIn(scope),
-        Effect.asVoid,
-      );
-    });
+    draft.text.length === 0 && draft.attachments.length === 0
+      ? draftStore(key).remove
+      : draftStore(key).set(draft);
 
   const notices = (environmentId: EnvironmentId) => {
     const entry = environments.entries.pipe(
@@ -1400,11 +1338,7 @@ const make = Effect.gen(function* () {
     retryConnection: (environmentId) => environments.retry(environmentId),
     disconnect: (environmentId) => environments.setEnabled(environmentId, false),
     voice,
-    loadDraft: (key) =>
-      Effect.suspend(() => {
-        const pending = pendingDrafts.get(key);
-        return pending === undefined ? draftStore(key).get : Effect.succeedSome(pending);
-      }),
+    loadDraft: (key) => draftStore(key).get,
     saveDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {

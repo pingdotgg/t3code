@@ -571,10 +571,37 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("typing saves the draft once it pauses", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Dra"));
+    yield* TestClock.adjust("200 millis");
+    yield* play.mounted(MountPromptEditor, edited("Draft"));
+    yield* TestClock.adjust("200 millis");
+    yield* expectDraft(play, "");
+
+    yield* TestClock.adjust("100 millis");
+    yield* expectDraft(play, "Draft");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("a printable key pressed with nothing focused goes into the prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Hi"));
+    yield* play.press("!");
+    yield* play.press("x", { editable: true });
+    yield* play.expectIgnored();
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, "Hi!");
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (#46623)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
+    yield* TestClock.adjust("300 millis");
 
     yield* play.press("s", { meta: true, modal: true });
     yield* expectDraft(play, "Draft in composer");
@@ -588,6 +615,7 @@ it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
+    yield* TestClock.adjust("300 millis");
 
     yield* play.press("s", { meta: true, editable: true });
     yield* play.expectIgnored();
