@@ -28,7 +28,12 @@ import {
   skipHidden,
   type Span,
 } from "./sheetSelection.ts";
-import { createWorkerClient, isEngineError, type Method } from "./workerClient.ts";
+import {
+  createWorkerClient,
+  isEngineError,
+  type Method,
+  type WorkerClient,
+} from "./workerClient.ts";
 
 // apps/web's Spreadsheet: its workbook worker paints the visible cells; this window scrolls,
 // selects, copies, follows links, resizes tracks, draws the headers and switches sheets.
@@ -49,7 +54,7 @@ type SheetInfo = {
   readonly initialScrollY: number;
 };
 
-type SheetLayout = {
+export type SheetLayout = {
   readonly info: SheetInfo;
   readonly used: CellRange | undefined;
   readonly merges: ReadonlyArray<CellRange>;
@@ -112,7 +117,7 @@ type SheetMethods = {
   readonly copy: Method<{ readonly sheet: number; readonly range: CellRange }, string | undefined>;
 };
 
-type Engine = ReturnType<typeof createWorkerClient<SheetMethods>>;
+type Engine = WorkerClient<SheetMethods>;
 
 type Painted = { readonly request: FrameRequest; readonly frame: Frame };
 
@@ -1034,6 +1039,132 @@ function mountGrid(
   };
 }
 
+type Resume = {
+  readonly sheet: number;
+  readonly target?: CellAddr | undefined;
+  readonly notice?: string | undefined;
+};
+
+/** The calls a workbook needs to open and switch sheets, so a test can stand in for the worker. */
+export type WorkbookEngine = {
+  readonly open: (
+    bytes: ArrayBuffer,
+    view: WorkbookView,
+    signal: AbortSignal,
+  ) => Promise<SheetMethods["open"]["output"]>;
+  readonly show: (sheet: number, signal: AbortSignal) => Promise<SheetLayout>;
+  readonly failed: () => boolean;
+  readonly close: () => void;
+};
+
+/**
+ * The workbook's worker and its sheet switches. A switch that stopped the worker reopens the
+ * workbook in a new one, on the sheet to show, so the other sheets still open.
+ */
+export function openWorkbook<E extends WorkbookEngine>(options: {
+  readonly start: () => E;
+  readonly bytes: ArrayBuffer;
+  readonly view: WorkbookView;
+  readonly m: M;
+  readonly signal: AbortSignal;
+  readonly opened: (tabs: ReadonlyArray<SheetTab>) => void;
+  readonly showLayout: (engine: E, layout: SheetLayout, target: CellAddr | undefined) => void;
+  readonly notice: (text: string) => void;
+  readonly fail: (cause: unknown) => void;
+}) {
+  const { m, signal } = options;
+  let engine = options.start();
+  let opening = new AbortController();
+  let picking: AbortController | null = null;
+  let active = -1;
+  let tabsShown = false;
+  let reopening = false;
+
+  const open = (resume: Resume | undefined) => {
+    const current = engine;
+    const request = opening;
+    const bytes = options.bytes.slice(0);
+    const live = () => !signal.aborted && !request.signal.aborted;
+    void current
+      .open(bytes, options.view, request.signal)
+      .then(async (opened) => {
+        if (!live()) return;
+        if (!opened) throw new Error(m(msg("This workbook has no visible sheets.")));
+        let layout = opened.layout;
+        let target = resume?.target;
+        let notice = resume?.notice ?? "";
+        if (resume !== undefined && resume.sheet !== layout.info.activeSheet) {
+          const shown = await current.show(resume.sheet, request.signal).catch(() => undefined);
+          if (!live()) return;
+          if (shown !== undefined) layout = shown;
+          else {
+            target = undefined;
+            notice = m(msg("This sheet could not be opened."));
+            // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
+            if (current.failed()) {
+              restart({ sheet: opened.layout.info.activeSheet, notice });
+              return;
+            }
+          }
+        }
+        reopening = false;
+        if (!tabsShown) {
+          tabsShown = true;
+          options.opened(opened.tabs);
+        }
+        active = layout.info.activeSheet;
+        options.showLayout(current, layout, target);
+        options.notice(notice);
+      })
+      .catch((cause: unknown) => {
+        if (live()) options.fail(cause);
+      });
+  };
+
+  const restart = (resume: Resume) => {
+    opening.abort();
+    engine.close();
+    opening = new AbortController();
+    engine = options.start();
+    reopening = true;
+    open(resume);
+  };
+
+  const show = (sheet: number, target?: CellAddr) => {
+    picking?.abort();
+    options.notice("");
+    // A stopped worker is being replaced: the latest selection is where it reopens.
+    if (engine.failed() || reopening) return restart({ sheet, target });
+    if (sheet === active) return;
+    const current = engine;
+    const request = new AbortController();
+    picking = request;
+    void current
+      .show(sheet, request.signal)
+      .then((layout) => {
+        if (request.signal.aborted) return;
+        active = layout.info.activeSheet;
+        options.showLayout(current, layout, target);
+      })
+      .catch(() => {
+        if (request.signal.aborted || signal.aborted) return;
+        const notice = m(msg("This sheet could not be opened."));
+        options.notice(notice);
+        if (current.failed()) restart({ sheet: active, notice });
+      });
+  };
+
+  open(undefined);
+  return {
+    show,
+    close: () => {
+      opening.abort();
+      picking?.abort();
+      engine.close();
+    },
+  };
+}
+
 /** apps/web's Spreadsheet: the workbook worker's sheets as scrolling grids, with sheet tabs. */
 export function mountSpreadsheet(
   node: HTMLElement,
@@ -1046,14 +1177,6 @@ export function mountSpreadsheet(
   const fail = (cause: unknown) => {
     if (!controller.signal.aborted) callbacks.error(cause);
   };
-  const worker = new Worker(
-    new URL(
-      "../../../../../web/src/components/files/office/spreadsheet.worker.ts",
-      import.meta.url,
-    ),
-    { type: "module" },
-  );
-  const engine: Engine = createWorkerClient<SheetMethods>(worker, fail);
   const surface = make("div", "flex min-h-0 flex-1 flex-col");
   const notice = make(
     "div",
@@ -1078,8 +1201,6 @@ export function mountSpreadsheet(
   node.append(surface);
 
   let closeGrid = () => {};
-  let active = -1;
-  let picking: AbortController | null = null;
   let tabs: ReadonlyArray<SheetTab> = [];
   const buttons: Array<HTMLButtonElement> = [];
 
@@ -1088,46 +1209,81 @@ export function mountSpreadsheet(
     status.hidden = text.length === 0;
   };
 
-  const showLayout = (layout: SheetLayout, target?: CellAddr) => {
-    closeGrid();
-    active = layout.info.activeSheet;
-    setStatus("");
-    closeGrid = mountGrid(gridSlot, engine, layout, {
-      m,
-      setNotice: setStatus,
-      initialCell: target,
-      navigate: (name, cell) => {
-        const tab = tabs.find((item) => item.name.toLowerCase() === name.toLowerCase());
-        if (tab) show(tab.index, cell);
-      },
-    });
-    gridSlot.append(status);
-    tabs.forEach((tab, position) => {
-      const button = buttons[position];
-      if (!button) return;
-      const selected = tab.index === active;
-      button.setAttribute("aria-selected", String(selected));
-      button.tabIndex = selected ? 0 : -1;
-    });
-  };
-
-  const show = (sheet: number, target?: CellAddr) => {
-    picking?.abort();
-    notice.hidden = true;
-    if (sheet === active) return;
-    const request = new AbortController();
-    picking = request;
-    void engine
-      .call("show", { sheet }, { signal: request.signal })
-      .then((layout) => {
-        if (!request.signal.aborted) showLayout(layout, target);
-      })
-      .catch(() => {
-        if (request.signal.aborted) return;
-        notice.textContent = m(msg("This sheet could not be opened."));
-        notice.hidden = false;
+  const workbook = openWorkbook({
+    start: () => {
+      const engine: Engine = createWorkerClient<SheetMethods>(
+        new Worker(
+          new URL(
+            "../../../../../web/src/components/files/office/spreadsheet.worker.ts",
+            import.meta.url,
+          ),
+          { type: "module" },
+        ),
+        // A timed-out call fails on its own; the workbook reopens in a new worker.
+        (cause) => {
+          if (!(isEngineError(cause) && cause.code === "office-timeout")) fail(cause);
+        },
+      );
+      return {
+        engine,
+        open: (input, workbookView, signal) =>
+          engine.call("open", { bytes: input, view: workbookView }, { transfer: [input], signal }),
+        show: (sheet, signal) => engine.call("show", { sheet }, { signal }),
+        failed: engine.failed,
+        close: engine.close,
+      };
+    },
+    bytes,
+    view,
+    m,
+    signal: controller.signal,
+    opened: (opened) => {
+      tabs = opened;
+      for (const tab of tabs) {
+        const button = make(
+          "button",
+          "h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground",
+        );
+        button.type = "button";
+        button.setAttribute("role", "tab");
+        button.textContent = tab.name;
+        button.addEventListener("click", () => workbook.show(tab.index));
+        buttons.push(button);
+        tablist.append(button);
+      }
+      callbacks.opened(
+        m(
+          msg`${plural({ count: tabs.length }, { one: part`${{ count: tabs.length }} sheet`, other: part`${{ count: tabs.length }} sheets` })}`,
+        ),
+      );
+    },
+    showLayout: ({ engine }, layout, target) => {
+      closeGrid();
+      setStatus("");
+      closeGrid = mountGrid(gridSlot, engine, layout, {
+        m,
+        setNotice: setStatus,
+        initialCell: target,
+        navigate: (name, cell) => {
+          const tab = tabs.find((item) => item.name.toLowerCase() === name.toLowerCase());
+          if (tab) workbook.show(tab.index, cell);
+        },
       });
-  };
+      gridSlot.append(status);
+      tabs.forEach((tab, position) => {
+        const button = buttons[position];
+        if (!button) return;
+        const selected = tab.index === layout.info.activeSheet;
+        button.setAttribute("aria-selected", String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      });
+    },
+    notice: (text) => {
+      notice.textContent = text;
+      notice.hidden = text.length === 0;
+    },
+    fail,
+  });
 
   tablist.addEventListener("keydown", (event) => {
     const current = buttons.findIndex((button) => button === event.target);
@@ -1145,45 +1301,16 @@ export function mountSpreadsheet(
     if (next < 0) return;
     event.preventDefault();
     const tab = tabs[next];
-    if (tab) show(tab.index);
+    if (tab) workbook.show(tab.index);
     buttons[next]?.focus();
   });
-
-  const buffer = bytes.slice(0);
-  void engine
-    .call("open", { bytes: buffer, view }, { transfer: [buffer], signal: controller.signal })
-    .then((opened) => {
-      if (controller.signal.aborted) return;
-      if (!opened) throw new Error(m(msg("This workbook has no visible sheets.")));
-      tabs = opened.tabs;
-      for (const tab of tabs) {
-        const button = make(
-          "button",
-          "h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground",
-        );
-        button.type = "button";
-        button.setAttribute("role", "tab");
-        button.textContent = tab.name;
-        button.addEventListener("click", () => show(tab.index));
-        buttons.push(button);
-        tablist.append(button);
-      }
-      showLayout(opened.layout);
-      callbacks.opened(
-        m(
-          msg`${plural({ count: tabs.length }, { one: part`${{ count: tabs.length }} sheet`, other: part`${{ count: tabs.length }} sheets` })}`,
-        ),
-      );
-    })
-    .catch(fail);
 
   return {
     scrollTo: () => {},
     close: () => {
       controller.abort();
-      picking?.abort();
       closeGrid();
-      engine.close();
+      workbook.close();
       surface.remove();
     },
   };

@@ -1,0 +1,87 @@
+import { assert, it } from "@effect/vitest";
+
+import { messagesFor } from "../../../i18n/messages.ts";
+import { openWorkbook, type SheetLayout, type WorkbookEngine } from "./spreadsheet.ts";
+
+const layoutOf = (sheet: number): SheetLayout => ({
+  info: {
+    sheetNames: ["Sheet 0", "Sheet 1", "Sheet 2"],
+    activeSheet: sheet,
+    contentWidth: 100,
+    contentHeight: 100,
+    frozenRows: 0,
+    frozenCols: 0,
+    initialScrollX: 0,
+    initialScrollY: 0,
+  },
+  used: undefined,
+  merges: [],
+  hidden: { rows: [], columns: [] },
+  chartWidth: 0,
+  chartHeight: 0,
+});
+
+/** A workbook worker that opens on sheet 0; showing sheet 1 stops it, as a timeout does. */
+const fakeEngine = (): WorkbookEngine => {
+  let failed = false;
+  const stopped = () => Promise.reject(new Error("office-timeout"));
+  return {
+    failed: () => failed,
+    close: () => {
+      failed = true;
+    },
+    open: () =>
+      failed
+        ? stopped()
+        : Promise.resolve({
+            tabs: [0, 1, 2].map((index) => ({ index, name: `Sheet ${index}` })),
+            layout: layoutOf(0),
+          }),
+    show: (sheet) => {
+      if (!failed && sheet !== 1) return Promise.resolve(layoutOf(sheet));
+      failed = true;
+      return stopped();
+    },
+  };
+};
+
+it("other sheets still open after a sheet times out", async () => {
+  const shown: Array<number> = [];
+  const notices: Array<string> = [];
+  let engines = 0;
+  let laidOut = () => {};
+  const nextLayout = () =>
+    new Promise<void>((resolve) => {
+      laidOut = resolve;
+    });
+  const workbook = openWorkbook({
+    start: () => {
+      engines += 1;
+      return fakeEngine();
+    },
+    bytes: new ArrayBuffer(1),
+    view: { digitWidth: 7, themeFonts: { major: "Arial", minor: "Arial" } },
+    m: messagesFor("en"),
+    signal: new AbortController().signal,
+    opened: () => {},
+    showLayout: (_engine, layout) => {
+      shown.push(layout.info.activeSheet);
+      laidOut();
+    },
+    notice: (text) => notices.push(text),
+    fail: (cause) => assert.fail(String(cause)),
+  });
+  await nextLayout();
+  const reopened = nextLayout();
+  workbook.show(1);
+  await reopened;
+  // The stopped worker is replaced, back on the sheet that was shown, with the failure noted.
+  assert.strictEqual(engines, 2);
+  assert.strictEqual(notices.at(-1), "This sheet could not be opened.");
+
+  const switched = nextLayout();
+  workbook.show(2);
+  await switched;
+  assert.deepStrictEqual(shown, [0, 0, 2]);
+  workbook.close();
+});

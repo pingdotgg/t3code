@@ -48,6 +48,8 @@ export type WorkerClient<M extends Methods> = {
       readonly signal?: AbortSignal;
     },
   ) => Promise<M[K]["output"]>;
+  /** Whether the worker stopped answering, so every call fails. */
+  readonly failed: () => boolean;
   readonly close: () => void;
 };
 
@@ -126,6 +128,7 @@ export function createWorkerClient<M extends Methods>(
         worker.postMessage({ id, method, key: options.key, input }, [...(options.transfer ?? [])]);
       });
     },
+    failed: () => failure !== undefined,
     close: () => fail(plainError("The Office engine was closed"), false),
   };
 }
