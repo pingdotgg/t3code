@@ -909,6 +909,7 @@ describe("chunked Markdown footnotes", () => {
     ["a deeper quote", "> [^b]: Quoted note", "\n> > Deeper text", ""],
     ["a following heading", "> [^b]: Quoted note", "\n# Heading", ""],
     ["a later definition", "> [^b]: Quoted note", "\n\n[^c]: Plain note", "\n\n[^c]: Plain note"],
+    ["a quoted second paragraph", "> [^b]: Quoted\n>\n>     note", "", ""],
   ])("collects a footnote definition from %s", (_name, definition, after, collectedAfter) => {
     const source = `Real[^b] and[^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${definition}${after}`;
     const { chunks, definitions, footnotes } = splitMarkdown(source);
@@ -922,6 +923,17 @@ describe("chunked Markdown footnotes", () => {
     const footnotesHtml = (text: string) =>
       /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
     expect(footnotesHtml(section!.text)).toBe(footnotesHtml(source));
+  });
+
+  it.each([
+    ["a fence", "> ```\n> [^b]: fake\n> ```"],
+    ["indented code", ">     [^b]: fake"],
+    ["an HTML block", "> <div>\n> [^b]: fake\n> </div>"],
+  ])("ignores a footnote-like definition in a quoted %s", (_name, quote) => {
+    const { footnotes } = splitMarkdown(
+      `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${quote}`,
+    );
+    expect(footnotes).toBeUndefined();
   });
 
   it.each([" \t", "  \t", "   \t"])(
