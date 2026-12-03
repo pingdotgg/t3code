@@ -644,7 +644,8 @@ export const ForwardMinimapWheel = Mount.make(
 /**
  * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
  * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or
- * focus already inside the thread keeps focus where it is. Runs each time the thread shows.
+ * focus already inside the thread keeps focus where it is, as does a phone-width window, where
+ * apps/web's resting composer hides its prompt. Runs each time the thread shows.
  */
 export const FocusOnEnter = Mount.make(
   "FocusOnEnter",
@@ -683,6 +684,11 @@ export const FocusOnEnter = Mount.make(
           if (active !== from || active?.matches("[data-sidebar-row] input")) return;
           if (active !== null && node.contains(active)) return;
           const next = target();
+          if (
+            next?.matches("[data-composer-prompt]") &&
+            window.matchMedia("(width < 40rem)").matches
+          )
+            return;
           if (next !== null) next.focus({ preventScroll: true });
           else if (left > 0) frame = requestAnimationFrame(() => attempt(left - 1));
         };

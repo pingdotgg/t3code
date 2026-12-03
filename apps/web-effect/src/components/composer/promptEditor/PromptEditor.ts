@@ -4,9 +4,17 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import type { PromptEditorController, PromptEditorEvent, PromptEditorState } from "./core.ts";
+import type {
+  PromptEditorController,
+  PromptEditorEvent as EditorEvent,
+  PromptEditorState,
+} from "./core.ts";
 
-export type { PromptEditorEvent } from "./core.ts";
+/**
+ * What the prompt reports. `Left` is focus leaving it: the host reports it rather than an `on`
+ * handler, which would take every focusout under the composer surface's own handler.
+ */
+export type PromptEditorEvent = EditorEvent | { readonly _tag: "Left" };
 
 // The rich prompt is apps/web's Tiptap editor. Its code is a chunk of its own, loaded once the
 // page is idle, or sooner when the draft has text or the prompt is used.
@@ -136,17 +144,20 @@ export const MountPromptEditor = Mount.makeStream(
           wantsFocus = true;
           start();
         };
+        const onFocusOut = () => emit({ _tag: "Left" });
         yield* Effect.acquireRelease(
           Effect.sync(() => {
             host.addEventListener("focusin", onFirstUse);
             host.addEventListener("pointerdown", onFirstUse);
             host.addEventListener("focus", onHostFocus);
+            host.addEventListener("focusout", onFocusOut);
           }),
           () =>
             Effect.sync(() => {
               host.removeEventListener("focusin", onFirstUse);
               host.removeEventListener("pointerdown", onFirstUse);
               host.removeEventListener("focus", onHostFocus);
+              host.removeEventListener("focusout", onFocusOut);
             }),
         );
 

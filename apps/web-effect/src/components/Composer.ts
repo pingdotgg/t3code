@@ -1082,6 +1082,8 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         value: event.value,
         cursor: event.cursor,
       });
+    case "Left":
+      return ComposerMessage.LeftPrompt();
   }
 };
 
@@ -6806,112 +6808,116 @@ export const ComposerNoDeps = ComposerDef.make({
               .attr("data-chat-composer-mobile-collapsed", resting ? "true" : undefined)
               .children(
                 resting && RestingRow(h, model, props, m, promptText),
-                h.div.class("relative px-4 pb-2 pt-3.5 sm:pt-4", resting ? "hidden" : "").children(
-                  (model.uploadError || model.runtimeError) &&
-                    Alert(h, { variant: "error", size: "sm" })
-                      .class("mb-2")
-                      .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                  question === null && ReplacedAttachmentRow(h, model, m),
-                  AttachmentRow(h, model, props, m),
-                  h.div.class("relative grid text-sm leading-relaxed").children(
-                    h.div
-                      .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
-                      .ref(PromptRef)
-                      // The editor takes these over once it loads; until then the host is the prompt.
-                      .attr("role", "textbox")
-                      .attr("aria-multiline", "true")
-                      .attr("aria-label", promptLabel)
-                      .attr("data-composer-key", composerFocusKey(props))
-                      .attr("data-composer-prompt", "true")
-                      .class(
-                        "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
-                      )
-                      .onMount(
-                        MountPromptEditor({
-                          ...promptEditorArgs(
-                            model,
-                            props,
-                            catalogProvider,
-                            h.reads.i18n.locale,
-                            {
-                              "aria-label": promptLabel,
-                              "data-composer-key": composerFocusKey(props),
-                              "aria-expanded": menuOpen ? "true" : "false",
-                              "aria-autocomplete": "list",
-                            },
-                            h.reads.reviewComments,
-                            m,
+                // Keyed: the resting row coming and going would otherwise rebuild the prompt editor.
+                h.div
+                  .key("body")
+                  .class("relative px-4 pb-2 pt-3.5 sm:pt-4", resting ? "hidden" : "")
+                  .children(
+                    (model.uploadError || model.runtimeError) &&
+                      Alert(h, { variant: "error", size: "sm" })
+                        .class("mb-2")
+                        .children(m(model.uploadError ?? model.runtimeError ?? "")),
+                    question === null && ReplacedAttachmentRow(h, model, m),
+                    AttachmentRow(h, model, props, m),
+                    h.div.class("relative grid text-sm leading-relaxed").children(
+                      h.div
+                        .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
+                        .ref(PromptRef)
+                        // The editor takes these over once it loads; until then the host is the prompt.
+                        .attr("role", "textbox")
+                        .attr("aria-multiline", "true")
+                        .attr("aria-label", promptLabel)
+                        .attr("data-composer-key", composerFocusKey(props))
+                        .attr("data-composer-prompt", "true")
+                        .class(
+                          "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
+                        )
+                        .onMount(
+                          MountPromptEditor({
+                            ...promptEditorArgs(
+                              model,
+                              props,
+                              catalogProvider,
+                              h.reads.i18n.locale,
+                              {
+                                "aria-label": promptLabel,
+                                "data-composer-key": composerFocusKey(props),
+                                "aria-expanded": menuOpen ? "true" : "false",
+                                "aria-autocomplete": "list",
+                              },
+                              h.reads.reviewComments,
+                              m,
+                            ),
+                            // Each question's answer is its own text, with its own undo.
+                            ...(question === null
+                              ? {}
+                              : {
+                                  draftKey: `${composerFocusKey(props)}:question:${question.pending.requestId}:${question.question.id}`,
+                                  value: question.customAnswer,
+                                  cursor: question.draft.cursor,
+                                  disabled: !answerTyping(question, props),
+                                }),
+                          }).pipe(Mount.map(promptEditorMessage)),
+                        )
+                        .on("keydown", keydown, { preventDefault: true }),
+                      // The host shows none of the draft until the editor loads; this holds its text
+                      // and height meanwhile, so a saved draft is there from the first frame.
+                      promptText.length > 0 &&
+                        h.div
+                          .key("draft-preview")
+                          .attr("aria-hidden", "true")
+                          .class(
+                            "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                          )
+                          .children(promptText),
+                      promptText.length === 0 &&
+                        h.div
+                          .key("placeholder")
+                          .attr("aria-hidden", "true")
+                          .class(
+                            "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
+                          )
+                          .children(
+                            question !== null
+                              ? m(questionPlaceholder(question))
+                              : (suggestion ??
+                                  m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER)),
+                            // The placeholder ignores pointer events so clicks reach the editor; only
+                            // this hint opts back in.
+                            suggestion !== null &&
+                              h.button
+                                .attr("type", "button")
+                                .attr("tabindex", "-1")
+                                .attr("aria-label", m(msg("Use suggested prompt")))
+                                .class(
+                                  "pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground",
+                                )
+                                .on("pointerdown", () => undefined, { preventDefault: "always" })
+                                .on("click", ComposerMessage.AcceptedPromptSuggestion())
+                                .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
                           ),
-                          // Each question's answer is its own text, with its own undo.
-                          ...(question === null
-                            ? {}
-                            : {
-                                draftKey: `${composerFocusKey(props)}:question:${question.pending.requestId}:${question.question.id}`,
-                                value: question.customAnswer,
-                                cursor: question.draft.cursor,
-                                disabled: !answerTyping(question, props),
-                              }),
-                        }).pipe(Mount.map(promptEditorMessage)),
-                      )
-                      .on("keydown", keydown, { preventDefault: true })
-                      .on("focusout", ComposerMessage.LeftPrompt()),
-                    // The host shows none of the draft until the editor loads; this holds its text
-                    // and height meanwhile, so a saved draft is there from the first frame.
-                    promptText.length > 0 &&
-                      h.div
-                        .key("draft-preview")
-                        .attr("aria-hidden", "true")
-                        .class(
-                          "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
-                        )
-                        .children(promptText),
-                    promptText.length === 0 &&
-                      h.div
-                        .key("placeholder")
-                        .attr("aria-hidden", "true")
-                        .class(
-                          "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
-                        )
+                    ),
+                    model.citationComment !== null &&
+                      model.citationAnchor === model.citationComment.start &&
+                      h.span
+                        .key("citation-comment")
+                        .class("contents")
                         .children(
-                          question !== null
-                            ? m(questionPlaceholder(question))
-                            : (suggestion ?? m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER)),
-                          // The placeholder ignores pointer events so clicks reach the editor; only
-                          // this hint opts back in.
-                          suggestion !== null &&
-                            h.button
-                              .attr("type", "button")
-                              .attr("tabindex", "-1")
-                              .attr("aria-label", m(msg("Use suggested prompt")))
-                              .class(
-                                "pointer-events-auto ml-2 inline-flex cursor-pointer rounded align-[1px] [&:hover_kbd]:text-foreground",
-                              )
-                              .on("pointerdown", () => undefined, { preventDefault: "always" })
-                              .on("click", ComposerMessage.AcceptedPromptSuggestion())
-                              .children(Kbd(h, { variant: "outline" }).children("⇥ Tab")),
+                          CitationCommentPopover(
+                            h,
+                            m,
+                            model.citationComment,
+                            citationAt(model.draft, model.citationComment.start)?.citation ?? null,
+                            storageKeyOf(props),
+                            {
+                              voice: model.voice,
+                              dictatingHere: model.voiceTarget === "comment",
+                              preview: model.voiceTarget === "comment" ? model.voicePreview : null,
+                              finishShortcut: DICTATION_SHORTCUT,
+                            },
+                          ),
                         ),
                   ),
-                  model.citationComment !== null &&
-                    model.citationAnchor === model.citationComment.start &&
-                    h.span
-                      .key("citation-comment")
-                      .class("contents")
-                      .children(
-                        CitationCommentPopover(
-                          h,
-                          m,
-                          model.citationComment,
-                          citationAt(model.draft, model.citationComment.start)?.citation ?? null,
-                          storageKeyOf(props),
-                          {
-                            voice: model.voice,
-                            dictatingHere: model.voiceTarget === "comment",
-                            preview: model.voiceTarget === "comment" ? model.voicePreview : null,
-                            finishShortcut: DICTATION_SHORTCUT,
-                          },
-                        ),
-                      ),
-                ),
                 model.voicePreview !== null &&
                   (model.voice === "recording" || model.voice === "transcribing") &&
                   LiveTranscript(h, model.voicePreview, m).key("live-transcript"),
