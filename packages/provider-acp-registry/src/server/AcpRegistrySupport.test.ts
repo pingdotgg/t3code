@@ -965,9 +965,24 @@ describe("AcpRegistrySupport", () => {
         cacheDir,
         toolsDir: `${cacheDir}/tools`,
         registryUrl,
+        stateDir: cacheDir,
       });
       const first = yield* resolver.resolve(settings(), "/workspace");
       const second = yield* resolver.resolve(settings(), "/workspace");
+      // T3 Learn: the index and the archive are in the download audit log.
+      const [auditFile] = yield* fileSystem.readDirectory(`${cacheDir}/audit`);
+      const audited = (yield* fileSystem.readFileString(`${cacheDir}/audit/${auditFile}`))
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(audited).toMatchObject([
+        { url: registryUrl, kind: "manifest", status: 200 },
+        {
+          url: archiveUrl,
+          kind: "provider",
+          sha256: "97b29a636d7ddf7bf3567ae4d48c0f2a9b03943fd808b6efbf74f1dd3db131b7",
+        },
+      ]);
 
       expect(first.spawn.command).toBe(second.spawn.command);
       expect(first.spawn.command).toContain(

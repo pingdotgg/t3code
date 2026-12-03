@@ -9,7 +9,7 @@ import * as Schema from "effect/Schema";
 import * as NodeModule from "node:module";
 import type * as Undici from "undici";
 import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
-import { auditDownload, type DownloadAuditContext } from "./downloadAudit.ts";
+import { auditDownload, type DownloadAuditContext } from "@t3tools/shared/downloadAudit";
 
 // undici is external to the CLI bundle; Node single-executables can load it from disk only with require.
 const undici = () => NodeModule.createRequire(import.meta.url)("undici") as typeof Undici;

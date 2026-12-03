@@ -502,9 +502,10 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
           .courseYtDlp;
       if (ytDlp) {
         // Fetched outside the lock: yt-dlp can take minutes.
-        const fetched = yield* fetchYoutubeTranscript(loaded.unit.youtubeId).pipe(
-          Effect.mapError((error) => failure(error.message)),
-        );
+        const fetched = yield* fetchYoutubeTranscript(loaded.unit.youtubeId, {
+          stateDir,
+          courseId: course.id,
+        }).pipe(Effect.mapError((error) => failure(error.message)));
         text = fetched;
         const repaired = yield* locked(
           Effect.gen(function* () {
