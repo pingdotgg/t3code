@@ -9,7 +9,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { memo, useEffect } from "react";
+import { lazy, memo, Suspense, useEffect, type ComponentProps, type ReactNode } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import type { TerminalContextSelection } from "../lib/terminalContext";
@@ -25,8 +25,30 @@ import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadTerminalActions } from "./terminal/useThreadTerminalActions";
-import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import { resolveTerminalWorktreePath } from "./ChatView.logic";
+
+// The drawer brings the terminal emulator with it, so it loads when a terminal first opens.
+const ThreadTerminalDrawer = lazy(() => import("./ThreadTerminalDrawer"));
+
+function PanelTerminalDrawer(props: ComponentProps<typeof ThreadTerminalDrawer>) {
+  return (
+    <Suspense fallback={null}>
+      <ThreadTerminalDrawer {...props} />
+    </Suspense>
+  );
+}
+
+/**
+ * The grid that animates a drawer open. It mounts once the drawer's code is there, so the
+ * animation runs with the drawer in it and the chat does not jump when the code arrives.
+ */
+function DrawerReveal(props: { readonly className: string; readonly children: ReactNode }) {
+  return (
+    <Suspense fallback={null}>
+      <div className={props.className}>{props.children}</div>
+    </Suspense>
+  );
+}
 
 /** Where a drawer or panel opens new terminals when a script run overrides the thread's own. */
 export type PersistentTerminalLaunchContext = {
@@ -199,7 +221,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   }
 
   return (
-    <div
+    <DrawerReveal
       className={cn(
         "grid shrink-0 overflow-clip",
         active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
@@ -239,7 +261,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
           terminalLaunchLocationsById={terminalLaunchLocationsById}
         />
       </div>
-    </div>
+    </DrawerReveal>
   );
 });
 
@@ -339,7 +361,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   if (!project || !cwd) return null;
 
   return (
-    <ThreadTerminalDrawer
+    <PanelTerminalDrawer
       mode="panel"
       visible={visible}
       threadRef={threadRef}
