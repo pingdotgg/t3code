@@ -435,6 +435,10 @@ export function kinWaitingCount(rows: ReadonlyArray<KinWaitingRow>): string | nu
     : KIN_WAITING_COPY.countHeld(rows.length);
 }
 
+/** Why a message can't wait, or null: only text waits, as uploads and doc links are the host's. */
+export const kinWaitingRefusal = (files: number, docLink: boolean) =>
+  files > 0 || docLink ? KIN_WAITING_COPY.onlyText : null;
+
 export const KIN_WAITING_COPY = {
   sendNow: "Send now",
   sendNowDetail: "The agent reads it while it works",

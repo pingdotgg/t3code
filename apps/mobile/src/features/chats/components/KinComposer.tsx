@@ -83,6 +83,7 @@ import {
 import { KIN_MESSAGE_MAX_LENGTH, KIN_COMPOSER_COPY } from "@t3tools/client-runtime/kin/kinOutbox";
 import {
   KIN_WAITING_COPY,
+  kinWaitingRefusal,
   KIN_WAITING_DEFAULT,
   type KinSendChoice,
 } from "@t3tools/client-runtime/kin/kinWaiting";
@@ -397,14 +398,14 @@ export function KinComposer({
     if (body.length === 0 && snapshot.attachments.length === 0) return;
     if (body.length > KIN_MESSAGE_MAX_LENGTH) return;
     if (choice === "wait" && props.waiting !== null) {
-      // A kept message is text only: uploads and doc links are the host's, not this phone's.
-      if (snapshot.attachments.length > 0 || appAtomRegistry.get(pendingAtom) !== null)
-        return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.onlyText });
+      const onlyText = kinWaitingRefusal(
+        snapshot.attachments.length,
+        appAtomRegistry.get(pendingAtom) !== null,
+      );
+      if (onlyText !== null) return setRefused({ text: snapshot.text, why: onlyText });
       // The same guard as Send: a second press while this one saves does nothing.
       setSending(true);
-      const added = await (
-        body.length > 0 ? props.waiting.add(body) : Promise.resolve("notOffered" as const)
-      ).finally(() => setSending(false));
+      const added = await props.waiting.add(body).finally(() => setSending(false));
       // Not saved on this phone: the text stays as typed, and the hint line says so.
       if (added === "notSaved")
         return setRefused({ text: snapshot.text, why: KIN_WAITING_COPY.notKept });
