@@ -8,6 +8,7 @@ import {
   buildFileDiffRenderKey,
   getDiffLineStat,
   getRenderablePatch,
+  getRenderablePatchSections,
   resolveFileDiffPath,
   resolveFileDiffPreviousPath,
 } from "./diffRendering";
@@ -105,6 +106,8 @@ describe("getRenderablePatch", () => {
     ["  const x = 1;\t", "\tconst x=1;", 0, 0],
     ["const x = 1;", "const x = 2;", 1, 1],
     ["const x = 1;", "const x = 1;\n", 1, 0],
+    ["x", "\uFEFFx", 1, 1],
+    ["\uFEFFx", "x", 1, 1],
   ])("filters whitespace in %j to %j", (before, after, additions, deletions) => {
     const patch = [
       "diff --git a/example.ts b/example.ts",
@@ -448,5 +451,42 @@ describe("a file whose name a patch header cannot carry plainly", () => {
 
     expect(resolveFileDiffPath(file)).toBe("new\tname.ts");
     expect(resolveFileDiffPreviousPath(file)).toBe("old\tname.ts");
+  });
+});
+
+describe("getRenderablePatchSections", () => {
+  const patch = (path: string) =>
+    [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "",
+    ].join("\n");
+
+  it("names each repository's files from the shared folder and keeps equal paths apart", () => {
+    const parsed = getRenderablePatchSections(
+      [
+        { key: ".", relativePath: "", diff: patch("README.md") },
+        { key: "/work/api", relativePath: "api", diff: patch("README.md") },
+        { key: "/shared", relativePath: "../shared", diff: patch("src/a.ts") },
+      ],
+      "turn",
+    );
+    expect(parsed?.kind).toBe("files");
+    if (parsed?.kind !== "files") return;
+    expect(parsed.files.map(resolveFileDiffPath)).toEqual([
+      "README.md",
+      "api/README.md",
+      "../shared/src/a.ts",
+    ]);
+    expect(new Set(parsed.files.map((file) => file.cacheKey)).size).toBe(3);
+    expect(new Set(parsed.files.map(buildFileDiffIdentityKey)).size).toBe(3);
+  });
+
+  it("gives nothing when every section is empty", () => {
+    expect(getRenderablePatchSections([{ key: ".", relativePath: "", diff: "" }])).toBeNull();
   });
 });

@@ -58,11 +58,11 @@ the central two thirds of a 288dp canvas, so the Icon Composer exports cannot be
 their rounded-square silhouette gets framed again and the mark is cropped. The Android artwork
 is instead rendered from the same Icon Composer SVG sources by `vp run icons:export:android`:
 
-- `apps/mobile/assets/android-icon-foreground.png`: the transparent Nest mark, sized to stay
-  inside the safe zone
+- `apps/mobile/assets/android-icon-foreground.png` and `android-icon-mark.png`: the transparent
+  Nest mark, sized to stay inside the safe zone for both the adaptive foreground and Android's
+  monochrome themed icon
 - `apps/mobile/assets/android-icon-background-dev.png` and `-nightly.png`: the full-bleed gradient
 - `apps/mobile/assets/android-splash-icon-*.png`: the two layers composed into one 288dp image, so
   the splash mask reproduces the launcher icon's framing.
 
-Rerun the export after changing a layer SVG. `android-icon-mark.png` remains a flat silhouette for
-Android's monochrome themed icon.
+Rerun the export after changing a layer SVG.

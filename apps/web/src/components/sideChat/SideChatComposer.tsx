@@ -223,7 +223,7 @@ export function SideChatComposer(props: {
     countReservedAttachments: () => draft.images.length + countPreparingComposerImages(sideChatKey),
     addComposerImage,
     addComposerImagesToDraft,
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft,
     insertAttachmentReferences: () => false,
   });
@@ -343,7 +343,6 @@ export function SideChatComposer(props: {
     sendInFlight.current = true;
     setSending(true);
     const messageId = newMessageId();
-    // oxlint-disable-next-line react/purity -- dispatch payloads need the creation timestamp
     const createdAt = new Date().toISOString();
     const optimisticMessage: ChatMessage = {
       id: messageId,

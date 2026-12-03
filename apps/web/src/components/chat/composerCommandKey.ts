@@ -6,9 +6,9 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import {
+  type ComposerPromptHistory,
   type ComposerPromptHistoryMentions,
   type ComposerPromptHistoryPosition,
-  buildComposerPromptHistoryEntries,
   stepComposerPromptHistory,
 } from "./composerPromptHistory";
 import {
@@ -17,13 +17,8 @@ import {
   collapseExpandedComposerCursor,
   composerSubmissionIntentForKey,
 } from "../../composer-logic";
-import { type PendingUserInput } from "../../session-logic";
-import {
-  type EnvironmentContextRecord,
-  type PreviewAnnotationPayload,
-  type ThreadContextRecord,
-} from "@t3tools/contracts";
-import { type ReviewCommentContext } from "../../reviewCommentContext";
+import { promptSuggestionToAccept } from "./usePromptSuggestion";
+import { type EnvironmentContextRecord, type ThreadContextRecord } from "@t3tools/contracts";
 import { composerTargetKey } from "../../composerDraftStore";
 import {
   type ComposerListEdit,
@@ -42,27 +37,23 @@ export function composerCommandKeyHandler(input: {
   readonly keybindings: ChatComposerProps["keybindings"];
   readonly getShortcutContext: ChatComposerProps["getShortcutContext"];
   readonly sendShortcut: ChatComposerProps["settings"]["sendShortcut"];
+  readonly composerRichTextEnabled: ChatComposerProps["settings"]["composerRichTextEnabled"];
   readonly routeKind: ChatComposerProps["routeKind"];
   readonly phase: ChatComposerProps["phase"];
   readonly canSteer: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
   readonly isLiteralPendingAnswer: boolean;
-  readonly pendingUserInputs: ReadonlyArray<PendingUserInput>;
-  readonly promptHistoryEntries: ChatComposerProps["promptHistoryEntries"];
+  readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
+  readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
+  readonly pendingPromptHistoryRef: RefObject<{ targetKey: string } | null>;
   readonly promptHistoryPositionRef: RefObject<{
     targetKey: string;
     position: ComposerPromptHistoryPosition;
   } | null>;
   readonly composerDraftTarget: ChatComposerProps["composerDraftTarget"];
   readonly promptRef: ChatComposerProps["promptRef"];
-  readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
-  readonly composerFilesRef: ChatComposerProps["composerFilesRef"];
-  readonly composerTerminalContextsRef: ChatComposerProps["composerTerminalContextsRef"];
-  readonly composerPreviewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
-  readonly composerReviewComments: ReadonlyArray<ReviewCommentContext>;
   readonly composerEditorRef: RefObject<ComposerPromptEditorHandle | null>;
-  readonly composerMenuOpenRef: RefObject<boolean>;
   readonly composerMenuItemsRef: RefObject<ComposerCommandItem[]>;
   readonly activeComposerMenuItemRef: RefObject<ComposerCommandItem | null>;
   readonly setComposerDraftPrompt: (
@@ -104,24 +95,20 @@ export function composerCommandKeyHandler(input: {
     keybindings,
     getShortcutContext,
     sendShortcut,
+    composerRichTextEnabled,
     routeKind,
     phase,
     canSteer,
     followUpBehavior,
     isSoftwareKeyboardOpen,
     isLiteralPendingAnswer,
-    pendingUserInputs,
-    promptHistoryEntries,
+    readPromptHistory,
+    canRecallPromptHistory,
+    pendingPromptHistoryRef,
     promptHistoryPositionRef,
     composerDraftTarget,
     promptRef,
-    composerImagesRef,
-    composerFilesRef,
-    composerTerminalContextsRef,
-    composerPreviewAnnotations,
-    composerReviewComments,
     composerEditorRef,
-    composerMenuOpenRef,
     composerMenuItemsRef,
     activeComposerMenuItemRef,
     setComposerDraftPrompt,
@@ -166,39 +153,62 @@ export function composerCommandKeyHandler(input: {
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
       return false;
     }
-    if (pendingUserInputs.length > 0) return false;
-    if (
-      composerImagesRef.current.length > 0 ||
-      composerFilesRef.current.length > 0 ||
-      composerTerminalContextsRef.current.length > 0 ||
-      composerPreviewAnnotations.length > 0 ||
-      composerReviewComments.length > 0
-    ) {
-      return false;
-    }
+    const edge = direction === "backward" ? "start" : "end";
+    if (!canRecallPromptHistory(promptHistoryTargetKey, edge)) return false;
+    const currentPrompt = promptRef.current;
     const recalled = promptHistoryPositionRef.current;
-    const position = recalled?.targetKey === promptHistoryTargetKey ? recalled.position : null;
-    if (position === null && promptRef.current.length > 0) {
-      return false;
+    const position =
+      recalled?.targetKey === promptHistoryTargetKey && recalled.position.recalled === currentPrompt
+        ? recalled.position
+        : null;
+    if (position === null && currentPrompt.length > 0) return false;
+
+    if (direction === "forward") {
+      pendingPromptHistoryRef.current = null;
+    } else if (pendingPromptHistoryRef.current?.targetKey === promptHistoryTargetKey) {
+      return true;
     }
-    const editor = composerEditorRef.current;
-    if (!editor?.isCaretOnVisualEdge(direction === "backward" ? "start" : "end")) {
-      return false;
-    }
-    const step = stepComposerPromptHistory({
-      direction,
-      // Built on the keypress, not per render: the timeline changes on every streamed delta.
-      entries: buildComposerPromptHistoryEntries(
-        promptHistoryEntries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
-      ),
-      position,
-      currentPrompt: promptRef.current,
-    });
-    if (!step) return false;
-    promptHistoryPositionRef.current = step.position
-      ? { targetKey: promptHistoryTargetKey, position: step.position }
-      : null;
-    replacePromptFromHistory(step.prompt, step.mentions);
+
+    const recallStep = (history: ComposerPromptHistory) => {
+      const step = stepComposerPromptHistory({
+        direction,
+        entries: history.entries,
+        position,
+        currentPrompt,
+      });
+      if (!step) return false;
+      promptHistoryPositionRef.current = step.position
+        ? { targetKey: promptHistoryTargetKey, position: step.position }
+        : null;
+      replacePromptFromHistory(step.prompt, step.mentions);
+      return true;
+    };
+    const history = readPromptHistory();
+    if (recallStep(history)) return true;
+    if (direction === "forward" || history.earlier === null) return false;
+
+    const target = event.target;
+    const request = { targetKey: promptHistoryTargetKey };
+    pendingPromptHistoryRef.current = request;
+    void (async () => {
+      let earlier = history.earlier;
+      while (earlier !== null) {
+        await earlier.load();
+        if (
+          pendingPromptHistoryRef.current !== request ||
+          promptHistoryPositionRef.current !== recalled ||
+          promptRef.current !== currentPrompt ||
+          !(target instanceof HTMLElement) ||
+          target.ownerDocument.activeElement !== target ||
+          !canRecallPromptHistory(promptHistoryTargetKey, edge)
+        )
+          break;
+        const next = readPromptHistory();
+        if (recallStep(next) || next.earlier?.cursor === earlier.cursor) break;
+        earlier = next.earlier;
+      }
+      if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
+    })();
     return true;
   };
 
@@ -206,7 +216,7 @@ export function composerCommandKeyHandler(input: {
     event: KeyboardEvent,
     listEdit: (value: string, start: number, end: number) => ComposerListEdit | null,
   ): boolean => {
-    if (isLiteralPendingAnswer || event.isComposing) return false;
+    if (!composerRichTextEnabled || isLiteralPendingAnswer || event.isComposing) return false;
     const selection = composerEditorRef.current?.readSelectionRange();
     const snapshot = readComposerSnapshot();
     if (!selection || selection.start !== selection.end || snapshot.value !== promptRef.current) {
@@ -236,8 +246,7 @@ export function composerCommandKeyHandler(input: {
       return applyListEdit(event, listOutdentForTab);
     }
     const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive =
-      !isLiteralPendingAnswer && (composerMenuOpenRef.current || trigger !== null);
+    const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
@@ -246,10 +255,13 @@ export function composerCommandKeyHandler(input: {
       }
       if (!menuIsActive) return false;
       dismissComposerTrigger(trigger);
-      composerMenuOpenRef.current = false;
       return true;
     }
-    if (menuIsActive && (submissionIntent === null || submissionIntent === "foreground")) {
+    if (
+      menuIsActive &&
+      !event.shiftKey &&
+      (submissionIntent === null || submissionIntent === "foreground")
+    ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
       if (key === "ArrowDown" && currentItems.length > 0) {
@@ -265,10 +277,10 @@ export function composerCommandKeyHandler(input: {
         return true;
       }
     }
+    const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (
       key === "Tab" &&
-      promptSuggestion !== null &&
-      promptRef.current.length === 0 &&
+      acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&
       !event.altKey &&
@@ -278,7 +290,7 @@ export function composerCommandKeyHandler(input: {
       event.keyCode !== 229
     ) {
       // The typing guard must see this draft, so an approval that lands next is not answered with it.
-      return applyPromptReplacement(0, 0, promptSuggestion);
+      return applyPromptReplacement(0, 0, acceptedSuggestion);
     }
     if ((key === "ArrowUp" || key === "ArrowDown") && submissionIntent === null) {
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);

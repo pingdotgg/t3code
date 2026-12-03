@@ -6,11 +6,14 @@ import type {
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
+  PreviewForwardedShortcut,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { app, shell } from "electron";
 import * as Cause from "effect/Cause";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -210,16 +213,18 @@ const layerBrowserSession = Layer.succeed(
   }),
 );
 
-const layerEnvironment = Layer.succeed(
-  DesktopEnvironment.DesktopEnvironment,
-  DesktopEnvironment.DesktopEnvironment.of({
-    browserArtifactsDir: "/tmp/t3/dev/browser-artifacts",
-    dirname: "/tmp/t3/desktop",
-    path: {
-      join: (...parts: ReadonlyArray<string>) => parts.join("/"),
-    },
-  } as DesktopEnvironment.DesktopEnvironment["Service"]),
-);
+const environmentLayer = (browserArtifactsDir = "/tmp/t3/dev/browser-artifacts") =>
+  Layer.succeed(
+    DesktopEnvironment.DesktopEnvironment,
+    DesktopEnvironment.DesktopEnvironment.of({
+      browserArtifactsDir,
+      dirname: "/tmp/t3/desktop",
+      path: {
+        join: (...parts: ReadonlyArray<string>) => parts.join("/"),
+      },
+    } as DesktopEnvironment.DesktopEnvironment["Service"]),
+  );
+const layerEnvironment = environmentLayer();
 
 const layerFileSystem = FileSystem.layerNoop({
   makeDirectory: (path) =>
@@ -230,9 +235,21 @@ const layerFileSystem = FileSystem.layerNoop({
     Effect.sync(() => {
       writeFile(path, data);
     }),
+  open: (path) =>
+    Effect.succeed({
+      writeAll: (data: Uint8Array) =>
+        Effect.sync(() => {
+          writeFile(path, data);
+        }),
+      stat: Effect.succeed({ type: "File", dev: 1n, ino: Option.some(1n) }),
+    } as unknown as FileSystem.File),
 });
 
-const managerLayer = (platform: NodeJS.Platform = "darwin") =>
+// A real artifact directory, when given, swaps the stubbed file system for a real one.
+const managerLayer = (
+  platform: NodeJS.Platform = "darwin",
+  artifacts?: { readonly directory: string; readonly fileSystem: FileSystem.FileSystem },
+) =>
   PreviewManager.layer.pipe(
     Layer.provideMerge(
       Layer.succeed(DesktopRendererHistory.DesktopRendererHistory, {
@@ -250,8 +267,14 @@ const managerLayer = (platform: NodeJS.Platform = "darwin") =>
         attachGuest: () => () => {},
       }),
     ),
-    Layer.provideMerge(layerEnvironment),
-    Layer.provideMerge(layerFileSystem),
+    Layer.provideMerge(
+      artifacts === undefined ? layerEnvironment : environmentLayer(artifacts.directory),
+    ),
+    Layer.provideMerge(
+      artifacts === undefined
+        ? layerFileSystem
+        : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
+    ),
     Layer.provideMerge(Path.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
@@ -657,13 +680,9 @@ describe("PreviewManager", () => {
         yield* fs.writeFileString(sources[0]!, "first download");
         yield* fs.writeFileString(sources[1]!, "second download");
         const checked = yield* Deferred.make<void>();
-        const finished = makeChangeSignal();
+        const copies: Effect.Effect<void>[] = [];
         let probes = 0;
-        let completions = 0;
-        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {
-          completions += 1;
-          finished.notify();
-        });
+        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {});
         const raceTarget = `${downloads}/${existing ? "report (1).txt" : "report.txt"}`;
         const exists = (target: string) =>
           Effect.gen(function* () {
@@ -688,7 +707,10 @@ describe("PreviewManager", () => {
                 loadFailed: () => {},
                 humanStartedDownload: () => true,
                 agentLedPage: () => false,
-                placeDownload: () => true,
+                placeDownload: (_source, item, copy) => {
+                  if (copy) copies.push(copy(item.getSavePath(), item.getFilename()));
+                  return true;
+                },
               }),
               Layer.mock(PreviewPasskeys.PreviewPasskeys)({
                 bridgeEnabled: false,
@@ -704,7 +726,6 @@ describe("PreviewManager", () => {
         const listener = previewSession.on.mock.calls[0]![1] as (
           event: unknown,
           item: {
-            once: (event: string, done: (event: unknown, state: string) => void) => void;
             getFilename: () => string;
             getSavePath: () => string;
           },
@@ -714,14 +735,14 @@ describe("PreviewManager", () => {
           listener(
             {},
             {
-              once: (_event, done) => done({}, "completed"),
               getFilename: () => "report.txt",
               getSavePath: () => source,
             },
             {},
           );
         }
-        yield* finished.until(() => completions === 2);
+        expect(copies).toHaveLength(sources.length);
+        yield* Effect.all(copies, { concurrency: "unbounded", discard: true });
         const names = yield* fs.readDirectory(downloads);
         expect(names.toSorted()).toEqual(
           existing
@@ -942,6 +963,52 @@ describe("PreviewManager", () => {
           ["preview:thumb-press", "up", 5, 5, 4],
         ]);
       }),
+    ),
+  );
+
+  effectIt.effect.each([
+    [null, "sidebar.toggle"],
+    ["shift+İ", "rightPanel.toggle"],
+    ["shift+'", "rightPanel.toggle"],
+  ] as const)("forwards Turkish Q Shift+i with competing shortcut %s", ([competing, expected]) =>
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const send = vi.fn();
+          Object.assign(preview.webContents, {
+            hostWebContents: { isDestroyed: () => false, send },
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_dotted_i");
+          yield* manager.registerWebview("tab_dotted_i", 42);
+          const shortcuts: PreviewForwardedShortcut[] = [
+            { shortcut: parseKeybindingShortcut("shift+i")!, command: "sidebar.toggle" },
+          ];
+          if (competing) {
+            shortcuts.push({
+              shortcut: parseKeybindingShortcut(competing)!,
+              command: "rightPanel.toggle",
+            });
+          }
+          yield* manager.setForwardedShortcuts(shortcuts);
+          const preventDefault = vi.fn();
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            {
+              type: "keyDown",
+              key: "İ",
+              code: "Quote",
+              shift: true,
+              alt: false,
+              control: false,
+              meta: false,
+            } as never,
+          );
+          expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", expected);
+          expect(preventDefault).toHaveBeenCalledOnce();
+        }),
+      "linux",
     ),
   );
 
@@ -1267,6 +1334,72 @@ describe("PreviewManager", () => {
 
         expect(loadURL).toHaveBeenCalledOnce();
         expect(loadURL).toHaveBeenCalledWith("http://localhost:3200/");
+      }),
+    ),
+  );
+
+  effectIt.effect("preserves postBody on in-place window-open navigations", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const preview = makeFaviconWebContents();
+        const setWindowOpenHandler = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+        Object.assign(preview.webContents, { setWindowOpenHandler });
+        fromId.mockReturnValue(preview.webContents);
+
+        yield* manager.createTab("tab_window_open_post");
+        yield* manager.registerWebview("tab_window_open_post", 42);
+
+        const openWindow = setWindowOpenHandler.mock.calls[0]![0];
+        const detailsBase = {
+          frameName: "",
+          features: "",
+          referrer: { url: "", policy: "default" as const },
+        };
+        const multipartData: Electron.PostBody["data"] = [
+          { type: "rawData", bytes: Buffer.from("a=1") },
+        ];
+
+        expect(
+          openWindow({
+            ...detailsBase,
+            url: "http://localhost:5173/submit",
+            disposition: "foreground-tab",
+            postBody: {
+              contentType: "multipart/form-data",
+              boundary: "----x",
+              data: multipartData,
+            },
+          }),
+        ).toEqual({ action: "deny" });
+        expect(
+          openWindow({
+            ...detailsBase,
+            url: "https://example.com/submit",
+            disposition: "background-tab",
+            postBody: {
+              contentType: "application/x-www-form-urlencoded",
+              data: [],
+            },
+          }),
+        ).toEqual({ action: "deny" });
+        yield* Effect.yieldNow;
+
+        expect(preview.loadURL.mock.calls).toEqual([
+          [
+            "http://localhost:5173/submit",
+            {
+              postData: multipartData,
+              extraHeaders: "content-type: multipart/form-data; boundary=----x",
+            },
+          ],
+          [
+            "https://example.com/submit",
+            {
+              postData: [],
+              extraHeaders: "content-type: application/x-www-form-urlencoded",
+            },
+          ],
+        ]);
       }),
     ),
   );
@@ -1678,6 +1811,30 @@ describe("PreviewManager", () => {
         expect(guest.attach).toHaveBeenCalledTimes(2);
       }),
     ),
+  );
+
+  effectIt.effect(
+    "does not open picture-in-picture against a destroyed webview's WebContents",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const guest = makeAttachingGuest(49);
+          fromId.mockImplementation((id) =>
+            id === 49 && !guest.wc.isDestroyed() ? guest.wc : null,
+          );
+          yield* manager.prepareWebview(guest.wc);
+          yield* manager.createTab("tab_destroyed_guest");
+          yield* manager.registerWebview("tab_destroyed_guest", 49);
+
+          guest.destroy();
+          yield* Effect.yieldNow;
+
+          const pictureInPicture = yield* Effect.flip(
+            manager.openPictureInPicture("tab_destroyed_guest"),
+          ).pipe(Effect.orDie);
+          expect(pictureInPicture._tag).toBe("PreviewWebviewNotInitializedError");
+        }),
+      ),
   );
 
   effectIt.effect("skips a guest destroyed while another guest's session opens", () =>
@@ -2409,16 +2566,85 @@ describe("PreviewManager", () => {
     }).pipe(Effect.provide(managerLayer())),
   );
 
+  effectIt.effect("holds relayed input off a server tab while its annotation is open", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+      const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+      const lines = yield* Queue.unbounded<string>();
+      yield* host.events.pipe(
+        Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
+        Effect.forkScoped,
+      );
+      const contents = Object.assign(
+        makeTestPreviewWebContents(async () => {
+          throw new Error("unused");
+        }, 42),
+        {
+          isDevToolsOpened: () => false,
+          getUserAgent: () => "Electron",
+          isFocused: () => true,
+          focusedFrame: {},
+          once: vi.fn(),
+          ipc: { on: vi.fn(), off: vi.fn(), removeListener: vi.fn() },
+        },
+      );
+      fromId.mockReturnValue(contents);
+      const manager = yield* PreviewManager.PreviewManager;
+      yield* manager.createTab("tab_1", { serverTab });
+      yield* manager.registerWebview("tab_1", 42);
+      expect(yield* Queue.take(lines)).toContain('"type":"attached"');
+      const typeText = (id: number) =>
+        host.handleCommandLine(
+          JSON.stringify({
+            type: "cdp",
+            ...serverTab,
+            message: JSON.stringify({
+              id,
+              method: "Input.insertText",
+              params: { text: "x" },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+      const typed = () =>
+        vi
+          .mocked(contents.debugger.sendCommand)
+          .mock.calls.filter(([method]) => method === "Input.insertText").length;
+
+      const pick = yield* manager.pickElement("tab_1").pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      yield* typeText(1);
+      const refused = yield* Queue.take(lines);
+      expect(refused).toContain('\\"id\\":1');
+      expect(refused).toContain("being annotated");
+      expect(typed()).toBe(0);
+
+      yield* manager.cancelPickElement("tab_1");
+      expect(yield* Fiber.join(pick)).toBeNull();
+      yield* typeText(2);
+      expect(yield* Queue.take(lines)).toContain('\\"id\\":2');
+      expect(typed()).toBe(1);
+    }).pipe(Effect.provide(managerLayer())),
+  );
+
   effectIt.effect(
-    "asks the client to paint a navigated server tab while the agent captures it",
+    "asks the client to paint a navigated server tab while the agent captures it, and to size it for a viewer",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
         const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const windowThrottling = vi.fn<(enabled: boolean) => void>();
+        const mainWebContents = Object.assign(makeTestHostWebContents(), {
+          setBackgroundThrottling: windowThrottling,
+        });
         const contents = Object.assign(
-          makeTestPreviewWebContents(async () => {
-            throw new Error("unused");
-          }, 42),
+          makeTestPreviewWebContents(
+            async () => {
+              throw new Error("unused");
+            },
+            42,
+            mainWebContents,
+          ),
           {
             isDevToolsOpened: () => false,
             getUserAgent: () => "Electron",
@@ -2431,10 +2657,22 @@ describe("PreviewManager", () => {
         ) as unknown as typeof contents.debugger.sendCommand;
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
+        yield* manager.setMainWindow({
+          isDestroyed: () => false,
+          once: vi.fn(),
+          webContents: mainWebContents,
+        } as never);
         const capturing = yield* Queue.unbounded<boolean>();
+        const sizes = yield* Queue.unbounded<PreviewManager.PreviewTabState["viewerSize"]>();
+        let size: PreviewManager.PreviewTabState["viewerSize"] = null;
         yield* manager.subscribeStateChanges((_tabId, state) =>
-          Queue.offer(capturing, state.capturing).pipe(Effect.asVoid),
+          Effect.gen(function* () {
+            yield* Queue.offer(capturing, state.capturing);
+            if (state.viewerSize !== size) yield* Queue.offer(sizes, (size = state.viewerSize));
+          }),
         );
+        const viewerSize = (next: PreviewManager.PreviewTabState["viewerSize"]) =>
+          host.handleCommandLine(JSON.stringify({ type: "viewerSize", ...serverTab, size: next }));
         const attached = yield* Deferred.make<void>();
         yield* host.events.pipe(
           Stream.runForEach((line) =>
@@ -2447,6 +2685,8 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_1", { serverTab });
         yield* manager.registerWebview("tab_1", 42);
         yield* Deferred.await(attached);
+        yield* viewerSize({ width: 1200, height: 900 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1200, height: 900 });
         // Navigating rebuilds the tab's state, which must keep the server tab it answers for.
         yield* manager.navigate("tab_1", "https://example.com/next");
         yield* Queue.clear(capturing);
@@ -2463,9 +2703,19 @@ describe("PreviewManager", () => {
           }),
         );
         expect(yield* Queue.take(capturing)).toBe(true);
+        // A locked or covered window paints a guest it had hidden only while unthrottled.
+        expect(windowThrottling.mock.calls).toEqual([[false]]);
+        expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false]]);
         yield* manager.setCaptureDrawn("tab_1", true);
         screenshot.resolve({ data: "" });
         expect(yield* Queue.take(capturing)).toBe(false);
+        expect(windowThrottling.mock.calls).toEqual([[false], [true]]);
+        expect(contents.setBackgroundThrottling.mock.calls).toEqual([[false], [true]]);
+        // Navigating kept the size, so the next change is the next size.
+        yield* viewerSize({ width: 1000, height: 700 });
+        expect(yield* Queue.take(sizes)).toEqual({ width: 1000, height: 700 });
+        yield* host.handleCommandLine(JSON.stringify({ type: "release", ...serverTab }));
+        expect(yield* Queue.take(sizes)).toBeNull();
       }).pipe(Effect.provide(managerLayer())),
   );
 
@@ -3646,6 +3896,229 @@ describe("PreviewManager", () => {
           height: expectedCrop.height,
         });
       }),
+    );
+  });
+
+  describe("readArtifact", () => {
+    const withArtifactManager = <A, E>(
+      use: (
+        manager: PreviewManager.PreviewManager["Service"],
+        dir: string,
+        fs: FileSystem.FileSystem,
+      ) => Effect.Effect<A, E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner>,
+      wrapFileSystem: (fs: FileSystem.FileSystem) => FileSystem.FileSystem = (fs) => fs,
+    ) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-preview-artifacts-test-" });
+        return yield* Effect.gen(function* () {
+          const manager = yield* PreviewManager.PreviewManager;
+          return yield* use(manager, dir, fs);
+        }).pipe(
+          Effect.provide(
+            managerLayer("darwin", {
+              directory: `${dir}/artifacts`,
+              fileSystem: wrapFileSystem(fs),
+            }),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer), Effect.scoped);
+
+    const failureOf = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.exit(effect).pipe(
+        Effect.map((exit) => {
+          expect(Exit.isFailure(exit)).toBe(true);
+          return Exit.isFailure(exit)
+            ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
+            : undefined;
+        }),
+      );
+
+    effectIt.effect("reads saved screenshots and recordings back by id, repeatedly", () =>
+      withArtifactManager((manager) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array([1, 2, 3]),
+          );
+          const still = yield* setupStill(manager);
+          const screenshot = yield* still.capture;
+
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(Buffer.from(yield* manager.readArtifact(screenshot.id, 1024)).toString()).toBe(
+            "fresh-png",
+          );
+          expect(yield* failureOf(manager.readArtifact(recording.path, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const outside = `${dir}/outside`;
+          yield* fs.makeDirectory(outside);
+          // The link points at the saved file itself, so only refusing the link can reject it.
+          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+          yield* fs.rename(linked.path, `${dir}/saved-capture`);
+          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+
+          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
+          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
+          yield* fs.writeFileString(`${outside}/${name}`, "secret");
+          yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
+          yield* fs.symlink(outside, `${dir}/artifacts`);
+          expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("refuses a saved capture that was truncated after saving", () =>
+      withArtifactManager((manager, _dir, fs) =>
+        Effect.gen(function* () {
+          const recording = yield* manager.saveRecording(
+            "tab_recording",
+            "video/webm",
+            new Uint8Array(10),
+          );
+          yield* fs.truncate(recording.path, 4);
+          expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+            _tag: "PreviewArtifactUnavailableError",
+          });
+        }),
+      ),
+    );
+
+    effectIt.effect("registers the file it wrote, not one put at its path afterwards", () =>
+      withArtifactManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        // Swaps the path for another file after the bytes are written, before registration.
+        (fs) => ({
+          ...fs,
+          open: (path, options) =>
+            fs.open(path, options).pipe(
+              Effect.map((file) => ({
+                ...file,
+                stat: file.stat,
+                writeAll: (data: Uint8Array) =>
+                  file
+                    .writeAll(data)
+                    .pipe(
+                      Effect.andThen(fs.rename(path, `${path}.written`)),
+                      Effect.andThen(fs.writeFileString(path, "swapped")),
+                    ),
+              })),
+            ),
+        }),
+      ),
+    );
+
+    effectIt.effect.each(["screenshot", "recording"] as const)(
+      "fails a %s save whose file does not close, without registering it",
+      (kind) =>
+        withArtifactManager(
+          (manager, dir, fs) =>
+            Effect.gen(function* () {
+              const save =
+                kind === "recording"
+                  ? manager.saveRecording("tab_recording", "video/webm", new Uint8Array([1]))
+                  : Effect.flatMap(setupStill(manager), (still) => still.capture);
+              expect(yield* failureOf(save)).toMatchObject({
+                _tag: "PreviewOperationError",
+                operation:
+                  kind === "recording" ? "saveRecording.writeFile" : "captureScreenshot.writeFile",
+              });
+              const [name] = yield* fs.readDirectory(`${dir}/artifacts`);
+              const artifactId = name!.slice(0, name!.lastIndexOf("."));
+              expect(yield* failureOf(manager.readArtifact(artifactId, 1024))).toMatchObject({
+                _tag: "PreviewArtifactUnavailableError",
+              });
+            }),
+          // Runs before the real close and fails the scope the way a failed close does.
+          (fs) => ({
+            ...fs,
+            open: (path, options) =>
+              fs
+                .open(path, options)
+                .pipe(
+                  Effect.tap(() =>
+                    Effect.addFinalizer(() => Effect.die(new Error("close failed"))),
+                  ),
+                ),
+          }),
+        ),
+    );
+
+    effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "refuses a FIFO put in place of a saved capture without blocking",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array([1]),
+            );
+            yield* fs.remove(recording.path);
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const mkfifo = yield* spawner.spawn(ChildProcess.make("mkfifo", [recording.path]));
+            expect(yield* mkfifo.exitCode).toBe(0);
+            expect(yield* failureOf(manager.readArtifact(recording.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
+    );
+
+    effectIt.effect(
+      "rejects captures over the requested limit or the app ceiling before reading",
+      () =>
+        withArtifactManager((manager, _dir, fs) =>
+          Effect.gen(function* () {
+            const recording = yield* manager.saveRecording(
+              "tab_recording",
+              "video/webm",
+              new Uint8Array(10),
+            );
+            expect(yield* failureOf(manager.readArtifact(recording.id, 5))).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              sizeBytes: 10,
+              maxBytes: 5,
+            });
+            expect(yield* manager.readArtifact(recording.id, 10)).toHaveLength(10);
+
+            yield* fs.truncate(recording.path, 50 * 1024 * 1024 + 1);
+            expect(
+              yield* failureOf(manager.readArtifact(recording.id, Number.MAX_SAFE_INTEGER)),
+            ).toMatchObject({
+              _tag: "PreviewArtifactTooLargeError",
+              maxBytes: 50 * 1024 * 1024,
+            });
+          }),
+        ),
     );
   });
 
