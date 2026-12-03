@@ -337,9 +337,11 @@ export function useThreadActions() {
   const hideThreadMutation = useOrchestrationCommand(threadEnvironment.hide, {
     reportFailure: false,
   });
-  const hideAgainThreadMutation = useOrchestrationCommand(threadEnvironment.hideAgain, {
-    reportFailure: false,
-  });
+  const hideAgainThreadMutation = useOrchestrationCommand(
+    threadEnvironment.hideAgain,
+    { reportFailure: false },
+    threadTriagePermitted,
+  );
   const unhideThreadMutation = useOrchestrationCommand(threadEnvironment.unhide, {
     reportFailure: false,
   });
