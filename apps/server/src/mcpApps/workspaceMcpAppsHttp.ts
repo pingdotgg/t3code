@@ -16,6 +16,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import {
   injectMcpAppCookieBootstrap,
   injectMcpAppCsp,
+  injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
   MCP_APP_EXTENSION_ID,
   MCP_APP_MAX_HTML_BYTES,
@@ -55,6 +56,8 @@ const IMMUTABLE = "private, max-age=31536000, immutable";
 // Matches the iframe's sandbox, so the document gets an opaque origin even when opened directly.
 const UI_DOCUMENT_SANDBOX = "sandbox allow-scripts allow-forms allow-downloads";
 const UI_PATH = "/api/workspace-mcp-apps/ui";
+// Part of every UI URL and of the immutable check. Bump it whenever hardenWorkspaceMcpHtml changes.
+const UI_DOCUMENT_REVISION = "2";
 const TOOL_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 const ROOT_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/index\.html$/i;
 const ITEM_URI_RE = /^ui:\/\/[^/]+\/([^/]+)\/items\/(.+)$/i;
@@ -176,7 +179,7 @@ function workspaceMcpKey(mcpUrl: string): string {
 }
 
 function workspaceMcpUiUrl(slug: string, workspaceKey: string, version?: string): string {
-  const params = new URLSearchParams({ slug, w: workspaceKey });
+  const params = new URLSearchParams({ slug, w: workspaceKey, r: UI_DOCUMENT_REVISION });
   if (version !== undefined) params.set("v", version);
   return `${UI_PATH}?${params.toString()}`;
 }
@@ -246,7 +249,10 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
     return null;
   }
   const csp = Predicate.isObject(metaUi) ? readMcpAppCsp(metaUi.csp) : undefined;
-  return injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp)));
+  // The document bootstrap goes last so it is the document's first script, as upstream applies it.
+  return injectMcpAppDocumentBootstrap(
+    injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(injectMcpAppCsp(html, csp))),
+  );
 }
 
 /** The endpoint `url` names, or null when it is empty or not an http(s) URL. */
@@ -868,7 +874,8 @@ const routes = HttpRouter.use((router) =>
         const immutable =
           result.version !== undefined &&
           requestedVersion === result.version &&
-          params.get("w") === workspaceMcpKey(cfg.mcpUrl);
+          params.get("w") === workspaceMcpKey(cfg.mcpUrl) &&
+          params.get("r") === UI_DOCUMENT_REVISION;
         return HttpServerResponse.text(result.html, {
           contentType: "text/html; charset=utf-8",
           headers: {

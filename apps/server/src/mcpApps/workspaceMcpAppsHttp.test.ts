@@ -9,7 +9,11 @@ import {
   type ManagedPolicyDocument,
   validateManagedServerSettings,
 } from "@t3tools/contracts";
-import { MCP_APP_MAX_HTML_BYTES, MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import {
+  MCP_APP_DOCUMENT_MESSAGE,
+  MCP_APP_MAX_HTML_BYTES,
+  MCP_APP_MIME_TYPE,
+} from "@t3tools/shared/mcpApp";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -96,7 +100,7 @@ describe("workspaceMcpAppsHttp", () => {
         hasSidebarItems: true,
         uri: "ui://executor/fastigheter/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1&r=2",
       },
       {
         slug: "mallar",
@@ -105,12 +109,12 @@ describe("workspaceMcpAppsHttp", () => {
         icon: "app-window",
         uri: "ui://executor/mallar/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1&r=2",
       },
     ]);
   });
 
-  it("hardens MCP App HTML with CSP + theme/cookie bootstraps and rejects oversized payloads", () => {
+  it("hardens MCP App HTML with CSP + document/theme/cookie bootstraps and rejects oversized payloads", () => {
     const hardened = hardenWorkspaceMcpHtml("<!doctype html><html><body>hi</body></html>", {
       csp: { connectDomains: ["https://api.example.test"] },
     });
@@ -118,6 +122,13 @@ describe("workspaceMcpAppsHttp", () => {
     expect(hardened).toContain("connect-src https://api.example.test");
     expect(hardened).toContain("document.documentElement.style.colorScheme");
     expect(hardened).toContain('Object.defineProperty(document,"cookie"');
+    const firstScript = hardened!.slice(hardened!.indexOf("<script>")).split("</script>")[0];
+    expect(firstScript, "the document bootstrap runs before any other script").toContain(
+      MCP_APP_DOCUMENT_MESSAGE,
+    );
+    expect(hardened!.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(
+      hardened!.indexOf("<script>"),
+    );
 
     expect(hardenWorkspaceMcpHtml("   ", undefined)).toBeNull();
     expect(hardenWorkspaceMcpHtml("a".repeat(MCP_APP_MAX_HTML_BYTES + 1), undefined)).toBeNull();
@@ -517,6 +528,8 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
 
       const otherWorkspace = yield* fetchUi(v2Url.replace(/w=[^&]+/, "w=elsewhere"));
       assert.equal(otherWorkspace.cacheControl, "no-store");
+      const olderHardening = yield* fetchUi(v2Url.replace(/r=[^&]+/, "r=1"));
+      assert.equal(olderHardening.cacheControl, "no-store", "a new hardening never reuses a URL");
 
       executor.apps.set("plana-mallar", { html: "<!doctype html><p>unversioned</p>" });
       const unversionedUrl = yield* uiUrlOf("plana-mallar");
