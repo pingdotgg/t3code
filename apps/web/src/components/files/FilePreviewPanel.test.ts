@@ -1995,7 +1995,7 @@ Third}`;
     }
   });
 
-  it("follows EPUB stylesheet imports whose URLs use CSS escapes", async () => {
+  it("follows EPUB stylesheet imports whose URLs use CSS escapes or no leading space", async () => {
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -2008,10 +2008,10 @@ Third}`;
       .file("my style.css", ".imported{color:red}")
       .file(
         "one.xhtml",
-        String.raw`<html><head><style>@import "my style.css"; @import "my\ style.css"; @import url(my\ style.css); @import url(my\20 style.css); @import url("my\20 style.css");</style></head><body><p class="imported">a</p></body></html>`,
+        String.raw`<html><head><style>@import "my style.css"; @import "my\ style.css"; @import url(my\ style.css); @import url(my\20 style.css); @import url("my\20 style.css"); @import"my style.css"; @import'my style.css';</style></head><body><p class="imported">a</p></body></html>`,
       );
     const { styles } = await (await openEpub(archive)).page(0);
-    expect(styles?.map((style) => style.css)).toEqual(Array(5).fill(".imported{color:red}"));
+    expect(styles?.map((style) => style.css)).toEqual(Array(7).fill(".imported{color:red}"));
   });
 
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
