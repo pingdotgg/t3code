@@ -37,8 +37,7 @@ export function truncate(text: string, maxLength = 50): string {
   const characters: string[] = [];
   for (const character of trimmed) {
     characters.push(character);
-    // A joiner exactly at the cutoff may join the next pictograph.
-    if (maxLength >= 0 && characters.length === end + 2) break;
+    if (maxLength >= 0 && characters.length === end + 1) break;
   }
   if (characters.length <= maxLength) {
     return trimmed;
@@ -59,8 +58,8 @@ export function truncate(text: string, maxLength = 50): string {
     end = start;
   }
   while (end > 0) {
-    const joiner = characters[end] === ZWJ ? end : end - 1;
-    if (characters[joiner] !== ZWJ || !PICTOGRAPH.test(characters[joiner + 1] ?? "")) break;
+    const joiner = end - 1;
+    if (characters[joiner] !== ZWJ || !PICTOGRAPH.test(characters[end] ?? "")) break;
 
     let start = joiner - 1;
     while (EMOJI_EXTENDER.test(characters[start] ?? "")) {
