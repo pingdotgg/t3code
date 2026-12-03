@@ -24,6 +24,11 @@ concurrency:
   group: upstream-sync
   cancel-in-progress: false
 
+# bash -eo pipefail: a failed command anywhere in a pipe stops the step.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   merge:
     name: Merge upstream
@@ -76,8 +81,10 @@ jobs:
           if [ "$(git merge-base HEAD upstream/main)" = "$(git rev-parse upstream/main)" ]; then
             echo "upstream/main ($new) is merged already"; exit 0
           fi
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json headRefName \
-            --jq '[.[] | select(.headRefName | startswith("upstream-sync/"))][0].headRefName // ""')
+          # Only this repository's own branches into main count: a fork's pull request named alike doesn't hold the sync.
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 1000 \
+            --json headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("upstream-sync/")))][0].headRefName // ""')
           if [ -n "$open" ]; then echo "$open is still open: one sync at a time"; exit 0; fi
           branch="upstream-sync/$new" main=$(git rev-parse HEAD)
           git switch -c "$branch"
@@ -178,8 +185,15 @@ jobs:
           # A run before may have pushed this branch and stopped before its pull request: the same merge is used as it is;
           # this sync's own merge of the same upstream onto an older main is replaced, with a lease on it; anything else
           # (a person's commit on it) stops the run.
-          existing=$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH" | cut -f1)
-          if [ -n "$existing" ]; then git fetch -q --no-tags origin "$existing"; fi
+          # A lookup that fails stops the run; it never reads as "no branch".
+          found=$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/heads/$BRANCH") || {
+            code=$?; [ "$code" = 2 ] || { echo "couldn't look up $BRANCH (git ls-remote exited $code)" >&2; exit 1; }
+            found=
+          }
+          existing=$(printf '%s' "$found" | cut -f1)
+          if [ -n "$existing" ]; then
+            git fetch -q --no-tags origin "$existing" || { echo "couldn't fetch $BRANCH's $existing" >&2; exit 1; }
+          fi
           parent() { git rev-parse -q --verify "$existing^$1" 2> /dev/null || true; }
           fresh=1
           if [ -n "$existing" ] && [ "$(parent 1)" = "$MAIN" ] && [ "$(parent 2)" = "$UPSTREAM" ]; then
@@ -219,4 +233,7 @@ jobs:
           url=$(gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
             --title "chore: merge upstream/main ${BRANCH#upstream-sync/}" --body-file "$RUNNER_TEMP/body.md")
           echo "$url"
-          if [ "$STATE" = clean ]; then gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --merge; fi
+          # Auto-merge for this head alone: a push to the branch after this doesn't land unseen.
+          if [ "$STATE" = clean ]; then
+            gh pr merge "$url" --repo "$GITHUB_REPOSITORY" --auto --merge --match-head-commit "$(git rev-parse HEAD)"
+          fi
