@@ -35,11 +35,12 @@ printf '%s\n' "$TASK" | timeout 900 "invapp-$INVAPP_ZONE" thread start "$REPO" -
   --title "agent proof $(date -u +%H:%M)" --wait | tail -12
 echo "thread finished in $(($(date +%s) - t0)) s; the repository says:"
 fail=0
-check() { if as bash -c "cd '$REPO' && $2" > /dev/null 2>&1; then echo "  yes: $1"; else echo "  NO: $1"; fail=1; fi; }
+# Each check in a minute at most: what the agent wrote could leave a process running.
+check() { if as timeout 60 bash -c "cd '$REPO' && $2" > /dev/null 2>&1; then echo "  yes: $1"; else echo "  NO: $1"; fail=1; fi; }
 check "hello.mjs prints it (file edit, shell)" 'test "$(node hello.mjs)" = "hello from the zone"'
 check "ms 2.1.3 is installed (package install)" 'test "$(node -p "require(\"ms/package.json\").version")" = 2.1.3'
 check "it works (shell)" 'test "$(node -e "console.log(require(\"ms\")(\"2h\"))")" = 7200000'
 check "a bubblewrap sandbox ran (its own user and network namespaces)" 'grep -qx sandbox-ok sandbox.txt'
 check "a PTY ran (as the app's terminals use)" 'grep -q pty-ok pty.txt'
-check "the commit holds all three (git)" 'test "$(git log -1 --format=%s)" = proof && git show --name-only --format= HEAD | sort | tr "\n" " " | grep -q "hello.mjs package-lock.json package.json"'
+check "the commit holds all three, as they are checked here (git)" 'test "$(git log -1 --format=%s)" = proof && git show --name-only --format= HEAD | sort | tr "\n" " " | grep -q "hello.mjs package-lock.json package.json" && git diff --quiet HEAD -- hello.mjs package.json package-lock.json'
 exit $fail
