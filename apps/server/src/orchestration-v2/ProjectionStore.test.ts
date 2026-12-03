@@ -8966,6 +8966,69 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("lists recent failed latest runs with their root error for network recovery", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("network-recovery");
+      const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const failure = {
+        class: "provider_error" as const,
+        message: "API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)",
+        code: "api_error",
+        retryable: null,
+      };
+      yield* store.apply({
+        id: EventId.make("event:network-recovery:error"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("network-recovery:error"),
+          threadId,
+          runId: original.id,
+          nodeId: original.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed",
+          title: "Provider error",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure,
+        },
+      });
+      const applyRun = (status: typeof original.status) =>
+        store.apply({
+          id: EventId.make(`event:network-recovery:run:${status}`),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...original, status, completedAt: now },
+        });
+      yield* applyRun("failed");
+      const candidate = (yield* store.getNetworkRecoveryCandidates(now)).find(
+        (row) => row.threadId === threadId,
+      );
+      assert.deepEqual(candidate?.failure, failure);
+      assert.equal(candidate?.runId, original.id);
+      assert.equal(candidate?.projectId, ProjectId.make("project:network-recovery"));
+      assert.isUndefined(
+        (yield* store.getNetworkRecoveryCandidates(DateTime.add(now, { seconds: 1 }))).find(
+          (row) => row.threadId === threadId,
+        ),
+      );
+      yield* applyRun("completed");
+      assert.isUndefined(
+        (yield* store.getNetworkRecoveryCandidates(now)).find((row) => row.threadId === threadId),
+      );
+    }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -2433,7 +2433,7 @@ export function MaintenanceSettingsPanel() {
           serverScoped
           settingKeys={["continueThreadsAfterServerUpdate"]}
           description={gt(
-            "Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.",
+            "Automatically resume interrupted threads after an update, crash, machine restart, or lost internet connection on the selected environments.",
           )}
           status={
             !hasServerTargets

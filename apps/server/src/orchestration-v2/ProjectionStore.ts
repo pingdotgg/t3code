@@ -39,6 +39,7 @@ import type {
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
@@ -217,6 +218,16 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "limitRecovery"
   | "snoozedUntil"
 >;
+
+/** A thread whose latest run failed recently, as the network recovery sweep sees it. */
+export interface ProjectionNetworkRecoveryCandidate {
+  readonly threadId: ThreadId;
+  readonly projectId: OrchestrationV2AppThread["projectId"];
+  readonly runId: RunId;
+  readonly run: OrchestrationV2Run;
+  readonly failure: OrchestrationV2ProviderFailure;
+  readonly snoozedUntil: DateTime.Utc | null;
+}
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -714,6 +725,13 @@ export interface ProjectionStoreV2Shape {
   readonly getLimitRecoveryWakeAt: (
     now: DateTime.Utc,
   ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
+  /**
+   * Top-level threads whose latest run failed at or after `since` with nothing queued or waiting
+   * on an answer, with the run's root error. Classifying the error is the caller's job.
+   */
+  readonly getNetworkRecoveryCandidates: (
+    since: DateTime.Utc,
+  ) => Effect.Effect<ReadonlyArray<ProjectionNetworkRecoveryCandidate>, ProjectionStoreV2Error>;
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
@@ -5257,6 +5275,75 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           (value): value is number => value != null,
         );
         return wakes.length === 0 ? null : Math.round(Math.min(...wakes));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getNetworkRecoveryCandidates = Effect.fn("ProjectionStore.getNetworkRecoveryCandidates")(
+      function* (since: DateTime.Utc) {
+        const rows = yield* sql<{
+          readonly thread_payload_json: string;
+          readonly run_payload_json: string;
+          readonly failure_payload_json: string;
+        }>`
+          SELECT t.payload_json AS thread_payload_json, r.payload_json AS run_payload_json,
+            item.payload_json AS failure_payload_json
+          FROM orchestration_v2_projection_runs r
+          INNER JOIN orchestration_v2_projection_threads t ON t.thread_id = r.thread_id
+          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+            SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+            WHERE error.thread_id = r.thread_id AND error.run_id = r.run_id
+              AND error.type = 'error' AND error.status = 'failed'
+              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+            LIMIT 1
+          )
+          WHERE r.status = 'failed'
+            AND julianday(r.completed_at) >= julianday(${DateTime.formatIso(since)})
+            AND t.deleted_at IS NULL
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_valid(item.payload_json)
+            -- latestExecutedRun: the run that ended last (runRanAfter).
+            AND r.run_id = (
+              SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+              WHERE latest.thread_id = r.thread_id
+                AND latest.status <> 'queued'
+                AND NOT (
+                  latest.status = 'cancelled'
+                  AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+                )
+              ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+                latest.ordinal DESC, latest.run_id DESC
+              LIMIT 1
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs queued
+              WHERE queued.thread_id = r.thread_id AND queued.status = 'queued'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = r.thread_id AND request.status = 'pending'
+            )
+          ORDER BY r.thread_id
+        `;
+        const candidates: Array<ProjectionNetworkRecoveryCandidate> = [];
+        for (const row of rows) {
+          const thread = yield* decodeThreadPayload(row.thread_payload_json);
+          if (thread.lineage.relationshipToParent === "subagent") continue;
+          const item = yield* decodeTurnItemPayload(row.failure_payload_json);
+          if (item.type !== "error") continue;
+          const run = yield* decodeRunPayload(row.run_payload_json);
+          candidates.push({
+            threadId: thread.id,
+            projectId: thread.projectId,
+            runId: run.id,
+            run,
+            failure: item.failure,
+            snoozedUntil: thread.snoozedUntil ?? null,
+          });
+        }
+        return candidates;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
@@ -10237,6 +10324,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      getNetworkRecoveryCandidates: readOnReader(getNetworkRecoveryCandidates),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
