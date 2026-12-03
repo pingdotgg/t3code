@@ -100,13 +100,26 @@ const devArt = `<svg data-stage-art="blueprint" class="h-full w-full" fill="none
 <rect width="100%" height="96" fill="url(#stage-bp-paper)"/><rect width="100%" height="96" fill="url(#stage-bp-glows)"/><rect width="100%" height="96" fill="url(#stage-bp-grid-minor)"/><rect width="100%" height="96" fill="url(#stage-bp-grid-major)"/><rect width="100%" height="6" fill="url(#stage-bp-ruler)"/><rect width="100%" height="96" fill="url(#stage-bp-annotations)"/>
 </svg>`;
 
+let drawings = 0;
+
+/**
+ * Each copy gets its own gradient and pattern ids, as apps/web's useId prefix: `url(#id)` resolves
+ * to the document's first match, and a copy in a hidden sidebar or kept-alive thread paints nothing.
+ */
+const uniqueIds = (art: string) => {
+  drawings += 1;
+  return art
+    .replaceAll('id="stage-', `id="art${drawings}-stage-`)
+    .replaceAll("url(#stage-", `url(#art${drawings}-stage-`);
+};
+
 // Html's SVG vocabulary has no filter primitives (feGaussianBlur), so the static art is parsed here.
 const DrawStageArt = Mount.make(
   "DrawStageArt",
   { args: { variant: StageVariant } },
   (node: HTMLElement, { variant }) =>
     Effect.sync(() => {
-      node.innerHTML = variant === "nightly" ? nightlyArt : devArt;
+      node.innerHTML = uniqueIds(variant === "nightly" ? nightlyArt : devArt);
       return Component.noop;
     }),
 );
