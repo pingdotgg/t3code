@@ -619,7 +619,7 @@ it.layer(
         const cwd = location === "subdirectory" ? path.join(worktreePath, "src") : worktreePath;
         const cleanupQueued = yield* Deferred.make<Fiber.Fiber<void>>();
         let creations = 0;
-        const { prepareLaunch, takeRecreated } = yield* Effect.all({
+        const { prepareLaunch, pendingSetup } = yield* Effect.all({
           prepareLaunch: makePrepareTerminalLaunch(() =>
             Effect.succeed({
               id: ThreadId.make("thread-1"),
@@ -628,7 +628,7 @@ it.layer(
               branch: "feature",
             }),
           ),
-          takeRecreated: Effect.map(ThreadWorktreeRestore, (restore) => restore.takeRecreated),
+          pendingSetup: Effect.map(ThreadWorktreeRestore, (restore) => restore.pendingSetup),
         }).pipe(
           Effect.provide(
             Layer.provide(
@@ -687,7 +687,7 @@ it.layer(
         yield* Fiber.join(yield* Deferred.await(cleanupQueued));
         assert.equal(creations, 1);
         expect(
-          yield* takeRecreated({ projectId: ProjectId.make("project-1"), worktreePath }),
+          yield* pendingSetup({ projectId: ProjectId.make("project-1"), worktreePath }),
         ).toMatchObject({ worktreePath });
         assert.equal(ptyAdapter.spawnInputs.length, 1);
         assert.isTrue(yield* fs.exists(cwd));

@@ -208,7 +208,10 @@ export function normalizePreviewUrl(rawUrl: string): string {
     });
   }
   const useHttp = LOOPBACK_PREFIX_PATTERN.test(trimmed);
-  const hasExplicitScheme = URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed);
+  const hasExplicitScheme =
+    URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) ||
+    ((explicitProtocol === "http:" || explicitProtocol === "https:") &&
+      !BARE_HOST_PORT_PATTERN.test(trimmed));
   const candidate = hasExplicitScheme ? trimmed : `${useHttp ? "http" : "https"}://${trimmed}`;
   let parsed: URL;
   try {

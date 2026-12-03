@@ -112,6 +112,7 @@ const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
   options?: {
+    readonly settings?: Record<string, unknown>;
     readonly hiddenThreadTags?: ReadonlyArray<string>;
     readonly shellThreadFamilies?: boolean;
   },
@@ -134,10 +135,12 @@ const makeServerConfig = (
       otlpTracesEnabled: false,
       otlpMetricsEnabled: false,
     },
-    settings:
-      options?.hiddenThreadTags !== undefined
+    settings: {
+      ...options?.settings,
+      ...(options?.hiddenThreadTags !== undefined
         ? { hideTaggedThreads: true, hiddenThreadTags: [...options.hiddenThreadTags] }
-        : {},
+        : {}),
+    },
     threadSnapshotPagination: true,
     threadResumeCompletionMarker: true,
     ...(options?.shellThreadFamilies === undefined
@@ -471,6 +474,10 @@ let pendingDispatches: Array<{
 }> = [];
 let pendingAssetUrls: Array<Deferred.Deferred<AssetCreateUrlResult>> = [];
 let sequence = 1;
+let configGate: Deferred.Deferred<void> | null = null;
+const awaitConfig = Effect.suspend(() =>
+  configGate === null ? Effect.void : Deferred.await(configGate),
+);
 let vcsStatusSubscriber: Queue.Queue<VcsStatusStreamEvent> | null = null;
 type ServerConfigSnapshotEvent = {
   readonly version: 1;
@@ -491,14 +498,20 @@ const pushServerConfigSnapshot = () => {
 };
 
 const subscribeServerConfigStream = () =>
-  subscribe<ServerConfigSnapshotEvent>(
-    [{ version: 1, type: "snapshot", config: serverConfig() }],
-    (queue) => {
-      serverConfigSubscribers.add(queue);
-      return () => {
-        serverConfigSubscribers.delete(queue);
-      };
-    },
+  Stream.unwrap(
+    awaitConfig.pipe(
+      Effect.map(() =>
+        subscribe<ServerConfigSnapshotEvent>(
+          [{ version: 1, type: "snapshot", config: serverConfig() }],
+          (queue) => {
+            serverConfigSubscribers.add(queue);
+            return () => {
+              serverConfigSubscribers.delete(queue);
+            };
+          },
+        ),
+      ),
+    ),
   );
 
 const subscribe = <A>(first: ReadonlyArray<A>, register?: (queue: Queue.Queue<A>) => () => void) =>
@@ -696,9 +709,9 @@ const client = new Proxy(handlers, {
 
 const session: EnvironmentConnectionLease["session"] = {
   client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(serverConfig),
+  initialConfig: awaitConfig.pipe(Effect.map(serverConfig)),
   subscribeServerConfig: subscribeServerConfigStream,
-  ready: Effect.void,
+  ready: awaitConfig,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
   awaitingReply: Effect.succeed(false),
@@ -751,16 +764,20 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly settings?: Record<string, unknown>;
+    readonly holdConfig?: boolean;
     readonly hiddenThreadTags?: ReadonlyArray<string>;
     readonly shellThreadFamilies?: boolean;
   },
 ): Disposable {
   threads = fixtures;
+  configGate = options?.holdConfig === true ? Deferred.makeUnsafe<void>() : null;
   baseServerConfig = {
     ...makeServerConfig(
       options?.providers ?? [CODEX_PROVIDER],
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       {
+        ...(options?.settings === undefined ? {} : { settings: options.settings }),
         ...(options?.hiddenThreadTags === undefined
           ? {}
           : { hiddenThreadTags: options.hiddenThreadTags }),
@@ -800,7 +817,7 @@ export function installFakeEnvironment(
     return realFetch(input, init);
   };
   releaseFirstDiscovery();
-  pushServerConfigSnapshot();
+  if (configGate === null) pushServerConfigSnapshot();
   return {
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
@@ -811,6 +828,7 @@ export function installFakeEnvironment(
       acceptCommands = false;
       projects = [project];
       holdCommand = () => false;
+      configGate = null;
       pendingDispatches = [];
       pendingAssetUrls = [];
     },
@@ -828,6 +846,13 @@ export function setFakeHiddenThreadTags(hiddenThreadTags: ReadonlyArray<string> 
     },
   };
   pushServerConfigSnapshot();
+}
+
+export async function releaseConfig(): Promise<void> {
+  const gate = configGate;
+  if (gate === null) throw new Error("No held config");
+  configGate = null;
+  await Effect.runPromise(Deferred.succeed(gate, undefined));
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */
