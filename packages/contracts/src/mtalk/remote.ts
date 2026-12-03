@@ -153,16 +153,21 @@ export const MtalkProfileConfigureInput = Schema.Struct({
 });
 export type MtalkProfileConfigureInput = typeof MtalkProfileConfigureInput.Type;
 
+export const MtalkFleetExchangePurpose = Schema.Literals(["client", "peer-link"]);
+export type MtalkFleetExchangePurpose = typeof MtalkFleetExchangePurpose.Type;
+
 export const MtalkProfileMintRemotePairingInput = Schema.Struct({
   targetBaseUrl: TrimmedNonEmptyString,
   expectedEnvironmentId: Schema.optionalKey(EnvironmentId),
   clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  purpose: Schema.optionalKey(MtalkFleetExchangePurpose),
 });
 export type MtalkProfileMintRemotePairingInput = typeof MtalkProfileMintRemotePairingInput.Type;
 
 export const MtalkFleetAuthExchangeRequest = Schema.Struct({
   githubAccessToken: TrimmedNonEmptyString,
   clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
+  purpose: Schema.optionalKey(MtalkFleetExchangePurpose),
 });
 export type MtalkFleetAuthExchangeRequest = typeof MtalkFleetAuthExchangeRequest.Type;
 

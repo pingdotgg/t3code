@@ -576,6 +576,7 @@ export async function exchangeGitHubTokenForRemotePairing(
     readonly targetBaseUrl: string;
     readonly githubAccessToken: string;
     readonly clientLabel?: string;
+    readonly purpose?: "client" | "peer-link";
     readonly timeoutMs?: number;
   },
   fetchImpl: typeof fetch = fetch,
@@ -593,6 +594,7 @@ export async function exchangeGitHubTokenForRemotePairing(
       body: JSON.stringify({
         githubAccessToken: input.githubAccessToken,
         ...(input.clientLabel ? { clientLabel: input.clientLabel } : {}),
+        ...(input.purpose ? { purpose: input.purpose } : {}),
       }),
       signal: controller.signal,
     });

@@ -20,10 +20,12 @@ import { Linking, Pressable, View } from "react-native";
 
 import { AppText as Text, AppTextInput } from "../components/ui/AppText";
 import { buildPairingUrl } from "../features/connection/pairing";
+import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 
 const STORAGE_KEY_TOKENS = "mtalk.github.tokens.v1";
 const STORAGE_KEY_PROFILE = "mtalk.github.profile.v1";
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60 * 1000;
+const DEFAULT_GITHUB_CLIENT_ID = (process.env.EXPO_PUBLIC_MTALK_GITHUB_CLIENT_ID ?? "").trim();
 
 interface CachedMobileProfile {
   readonly githubClientId: string;
@@ -40,12 +42,20 @@ export function GitHubFleetSection(props: {
   ) => Promise<{ readonly ok: boolean; readonly error: string | null }>;
 }) {
   const gt = useGT();
-  const [clientId, setClientId] = useState("");
+  const isLight = useAppearancePreferences().themeAppearance === "light";
+  const primaryBtnBg = isLight ? "#111827" : "#f4f4f5";
+  const primaryBtnText = isLight ? "#ffffff" : "#111827";
+
+  const [clientId, setClientId] = useState(DEFAULT_GITHUB_CLIENT_ID);
+  const [showCustomClientId, setShowCustomClientId] = useState(
+    DEFAULT_GITHUB_CLIENT_ID.length === 0,
+  );
   const [profile, setProfile] = useState<CachedMobileProfile | null>(null);
   const [tokens, setTokens] = useState<GitHubAuthTokens | null>(null);
   const [deviceAuth, setDeviceAuth] = useState<GitHubDeviceCodeResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [connectingEnvId, setConnectingEnvId] = useState<string | null>(null);
+  const [connectingAll, setConnectingAll] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
 
   const completeSignIn = useCallback(
@@ -103,7 +113,7 @@ export function GitHubFleetSection(props: {
         if (rawProfile) {
           const parsed = JSON.parse(rawProfile) as CachedMobileProfile;
           setProfile(parsed);
-          setClientId(parsed.githubClientId);
+          if (parsed.githubClientId) setClientId(parsed.githubClientId);
         }
         if (rawTokens) {
           setTokens(JSON.parse(rawTokens) as GitHubAuthTokens);
@@ -247,40 +257,56 @@ export function GitHubFleetSection(props: {
     }
   };
 
+  const handleConnectAll = async () => {
+    if (!profile) return;
+    setConnectingAll(true);
+    try {
+      for (const env of profile.environments) {
+        await handleConnectEnvironment(env);
+      }
+    } finally {
+      setConnectingAll(false);
+    }
+  };
+
   return (
-    <View collapsable={false} className="gap-2">
-      <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-        <T>
-          GitHub Fleet (<Var>{DEFAULT_MTALK_CONFIG_REPO_NAME}</Var>)
-        </T>
-      </Text>
-      <View collapsable={false} className="gap-3 rounded-[26px] bg-grouped-card p-4">
+    <View collapsable={false} className="gap-3">
+      <View collapsable={false} className="gap-4 rounded-[26px] bg-grouped-card p-5">
         {!profile ? (
           <>
-            <Text className="text-xs leading-normal text-foreground-muted">
-              <T>
-                Sign in with your GitHub App to discover and connect all machines from your private{" "}
-                <Var>{DEFAULT_MTALK_CONFIG_REPO_NAME}</Var> repo.
-              </T>
-            </Text>
-            <AppTextInput
-              value={clientId}
-              onChangeText={setClientId}
-              placeholder={gt`GitHub App Client ID (Iv23...)`}
-              autoCapitalize="none"
-              autoCorrect={false}
-              className="rounded-xl border border-border-subtle px-3 py-2.5 text-sm text-foreground"
-            />
+            <View className="gap-1.5">
+              <Text className="text-base font-t3-semibold text-foreground">
+                <T>Sign in with GitHub</T>
+              </Text>
+              <Text className="text-sm leading-normal text-foreground-muted">
+                <T>
+                  Connect once to your private <Var>{DEFAULT_MTALK_CONFIG_REPO_NAME}</Var> repo to
+                  discover all of your Macs and sync routes automatically across Wi-Fi and cellular.
+                </T>
+              </Text>
+            </View>
+
+            {showCustomClientId ? (
+              <AppTextInput
+                value={clientId}
+                onChangeText={setClientId}
+                placeholder={gt`GitHub App Client ID (Iv23...)`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="rounded-xl border border-border-subtle px-3.5 py-3 text-sm text-foreground"
+              />
+            ) : null}
+
             {deviceAuth ? (
-              <View className="gap-1 rounded-xl bg-subtle p-3">
+              <View className="gap-1.5 rounded-2xl bg-subtle p-4">
                 <Text className="text-xs text-foreground-muted">
                   <T>Enter this code in GitHub to authorize:</T>
                 </Text>
-                <Text className="font-mono text-lg font-t3-bold text-foreground">
+                <Text className="font-mono text-2xl font-t3-bold tracking-wider text-foreground">
                   {deviceAuth.userCode}
                 </Text>
                 <Pressable onPress={() => void Linking.openURL(deviceAuth.verificationUri)}>
-                  <Text className="text-xs text-accent underline">
+                  <Text className="text-xs font-t3-medium text-accent underline">
                     <T>
                       Open <Var>{deviceAuth.verificationUri}</Var>
                     </T>
@@ -288,27 +314,41 @@ export function GitHubFleetSection(props: {
                 </Pressable>
               </View>
             ) : (
-              <View className="flex-row flex-wrap items-center gap-3">
+              <View className="gap-3">
                 <Pressable
                   disabled={busy || !clientId.trim()}
                   onPress={() => void handleStartSignIn()}
-                  className="rounded-full bg-foreground px-4 py-2"
+                  style={{
+                    backgroundColor: primaryBtnBg,
+                    opacity: busy || !clientId.trim() ? 0.5 : 1,
+                  }}
+                  className="items-center rounded-full px-5 py-3.5"
                 >
-                  <Text className="text-xs font-t3-semibold text-background">
+                  <Text style={{ color: primaryBtnText }} className="text-sm font-t3-semibold">
                     {busy ? gt`Starting…` : gt`Sign in with GitHub`}
                   </Text>
                 </Pressable>
-                <Pressable
-                  onPress={() =>
-                    void Linking.openURL(buildCreateConfigRepoUrl(DEFAULT_MTALK_CONFIG_REPO_NAME))
-                  }
-                >
-                  <Text className="text-xs text-foreground-muted underline">
-                    <T>
-                      Create <Var>{DEFAULT_MTALK_CONFIG_REPO_NAME}</Var> repo
-                    </T>
-                  </Text>
-                </Pressable>
+
+                <View className="flex-row flex-wrap items-center justify-between gap-2 px-1">
+                  <Pressable
+                    onPress={() =>
+                      void Linking.openURL(buildCreateConfigRepoUrl(DEFAULT_MTALK_CONFIG_REPO_NAME))
+                    }
+                  >
+                    <Text className="text-xs text-foreground-muted underline">
+                      <T>
+                        First time? Create <Var>{DEFAULT_MTALK_CONFIG_REPO_NAME}</Var> repo
+                      </T>
+                    </Text>
+                  </Pressable>
+                  {DEFAULT_GITHUB_CLIENT_ID.length > 0 ? (
+                    <Pressable onPress={() => setShowCustomClientId((v) => !v)}>
+                      <Text className="text-xs text-foreground-muted underline">
+                        {showCustomClientId ? gt`Hide custom app` : gt`Custom GitHub App`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             )}
           </>
@@ -316,7 +356,7 @@ export function GitHubFleetSection(props: {
           <>
             <View className="flex-row items-center justify-between gap-2">
               <View className="flex-1">
-                <Text className="text-sm font-t3-semibold text-foreground">
+                <Text className="text-base font-t3-semibold text-foreground">
                   @{profile.ownerLogin}
                 </Text>
                 <Text className="text-xs text-foreground-muted">
@@ -337,16 +377,35 @@ export function GitHubFleetSection(props: {
               </View>
             </View>
 
+            {profile.environments.length > 1 ? (
+              <Pressable
+                disabled={connectingAll || connectingEnvId !== null}
+                onPress={() => void handleConnectAll()}
+                style={{
+                  backgroundColor: primaryBtnBg,
+                  opacity: connectingAll || connectingEnvId !== null ? 0.5 : 1,
+                }}
+                className="items-center rounded-full px-5 py-3"
+              >
+                <Text style={{ color: primaryBtnText }} className="text-sm font-t3-semibold">
+                  {connectingAll ? gt`Connecting fleet…` : gt`Connect all Macs`}
+                </Text>
+              </Pressable>
+            ) : null}
+
             {profile.environments.length === 0 ? (
-              <Text className="text-xs text-foreground-muted">
-                <T>No fleet machines published yet. Sign in on a Mac to publish its endpoints.</T>
+              <Text className="text-xs leading-normal text-foreground-muted">
+                <T>
+                  No fleet machines published yet. Sign in with GitHub on a Mac to publish its
+                  endpoints automatically.
+                </T>
               </Text>
             ) : (
               <View className="gap-2">
                 {profile.environments.map((env) => (
                   <View
                     key={env.environmentId}
-                    className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3 py-2.5"
+                    className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-3"
                   >
                     <View className="flex-1">
                       <Text className="text-sm font-t3-medium text-foreground">{env.label}</Text>
@@ -355,11 +414,15 @@ export function GitHubFleetSection(props: {
                       </Text>
                     </View>
                     <Pressable
-                      disabled={connectingEnvId === env.environmentId}
+                      disabled={connectingAll || connectingEnvId === env.environmentId}
                       onPress={() => void handleConnectEnvironment(env)}
-                      className="rounded-full bg-foreground px-3.5 py-1.5"
+                      style={{
+                        backgroundColor: primaryBtnBg,
+                        opacity: connectingAll || connectingEnvId === env.environmentId ? 0.5 : 1,
+                      }}
+                      className="rounded-full px-4 py-2"
                     >
-                      <Text className="text-xs font-t3-semibold text-background">
+                      <Text style={{ color: primaryBtnText }} className="text-xs font-t3-semibold">
                         {connectingEnvId === env.environmentId ? gt`Connecting…` : gt`Connect`}
                       </Text>
                     </Pressable>

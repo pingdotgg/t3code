@@ -516,6 +516,7 @@ const make = Effect.fn("FleetProfileService.make")(function* () {
           targetBaseUrl: input.targetBaseUrl,
           githubAccessToken: accessToken,
           ...(input.clientLabel ? { clientLabel: input.clientLabel } : {}),
+          ...(input.purpose ? { purpose: input.purpose } : {}),
         }),
       catch: (cause) =>
         new MtalkRemoteError({

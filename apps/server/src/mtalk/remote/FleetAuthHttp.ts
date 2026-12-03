@@ -56,13 +56,22 @@ const makeAuthExchangeRoute = (profile: FleetProfileService.FleetProfileServiceS
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const environmentId = yield* serverEnvironment.getEnvironmentId;
 
-      const issued = yield* environmentAuth
-        .createPairingLink({
-          scopes: AuthStandardClientScopes,
-          ttl: Duration.minutes(2),
-          label: parsed.value.clientLabel ?? `mTalk Fleet (${verified.ownerLogin})`,
-        })
-        .pipe(Effect.option);
+      const issued =
+        parsed.value.purpose === "peer-link"
+          ? yield* environmentAuth
+              .issuePairingCredential({
+                purpose: "peer-link",
+                access: "full-access",
+                label: parsed.value.clientLabel ?? `mTalk Fleet Peer (${verified.ownerLogin})`,
+              })
+              .pipe(Effect.option)
+          : yield* environmentAuth
+              .createPairingLink({
+                scopes: AuthStandardClientScopes,
+                ttl: Duration.minutes(2),
+                label: parsed.value.clientLabel ?? `mTalk Fleet (${verified.ownerLogin})`,
+              })
+              .pipe(Effect.option);
 
       if (issued._tag === "None") {
         return jsonError(500, "pairing_mint_failed", "Failed to mint pairing credential.");
@@ -72,7 +81,10 @@ const makeAuthExchangeRoute = (profile: FleetProfileService.FleetProfileServiceS
         environmentId,
         label: issued.value.label ?? "mTalk",
         pairingCode: issued.value.credential,
-        expiresAt: DateTime.formatIso(issued.value.expiresAt),
+        expiresAt:
+          typeof issued.value.expiresAt === "string"
+            ? issued.value.expiresAt
+            : DateTime.formatIso(issued.value.expiresAt),
       }).pipe(Effect.option);
 
       if (payload._tag === "None") {

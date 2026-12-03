@@ -27,6 +27,7 @@ import { Input } from "../components/ui/input";
 import { toastManager } from "../components/ui/toast";
 import { connectPairing as connectPairingAtom } from "../connection/onboarding";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import { peerLinkEnvironment } from "../state/peerLinks";
 import { useAtomCommand } from "../state/use-atom-command";
 import { mtalkRemoteEnvironment } from "./remoteState";
 
@@ -72,6 +73,7 @@ export function RemoteFleetPanel() {
   const mintRemotePairing = useAtomCommand(mtalkRemoteEnvironment.profileMintRemotePairing, {
     reportFailure: false,
   });
+  const linkPeerEnvironment = useAtomCommand(peerLinkEnvironment.link, { reportFailure: false });
   const connectPairing = useAtomCommand(connectPairingAtom, { reportFailure: false });
 
   const [tunnel, setTunnel] = useState<MtalkTunnelStatus | null>(null);
@@ -281,6 +283,7 @@ export function RemoteFleetPanel() {
     }
     setConnectingEnvId(env.environmentId);
     let connectedRoutes = 0;
+    let peerLinked = false;
     let lastError: string | null = null;
     try {
       for (const endpoint of ordered) {
@@ -307,11 +310,46 @@ export function RemoteFleetPanel() {
           lastError = String(paired.cause);
         }
       }
+
+      // Unlock cross-Mac Fleet search, Repo Catalog, and delegation automatically via Peer Link.
+      if (connectedRoutes > 0) {
+        for (const endpoint of ordered) {
+          const mintedPeer = await mintRemotePairing({
+            environmentId: primaryEnvironmentId,
+            input: {
+              targetBaseUrl: endpoint.url,
+              expectedEnvironmentId: env.environmentId,
+              clientLabel: gt`mTalk Fleet Peer`,
+              purpose: "peer-link",
+            },
+          });
+          if (mintedPeer._tag === "Failure") continue;
+          const alternates = ordered.map((e) => e.url).filter((u) => u !== endpoint.url);
+          const linked = await linkPeerEnvironment({
+            environmentId: primaryEnvironmentId,
+            input: {
+              url: endpoint.url,
+              ...(alternates.length > 0 ? { alternateUrls: alternates } : {}),
+              pairingCode: mintedPeer.value.pairingCode,
+              access: "full-access",
+              expectedEnvironmentId: env.environmentId,
+              expectedLabel: env.label,
+            },
+          });
+          if (linked._tag === "Success") {
+            peerLinked = true;
+            break;
+          }
+        }
+      }
+
       if (connectedRoutes > 0) {
         toastManager.add({
           type: "success",
           title: gt`Connected to ${{ label: env.label }}`,
-          description: gt`Registered ${{ count: connectedRoutes }} route(s).`,
+          description: peerLinked
+            ? gt`Registered ${{ count: connectedRoutes }} route(s) and linked for Fleet search & delegation.`
+            : gt`Registered ${{ count: connectedRoutes }} route(s).`,
         });
       } else {
         toastManager.add({
@@ -322,6 +360,12 @@ export function RemoteFleetPanel() {
       }
     } finally {
       setConnectingEnvId(null);
+    }
+  };
+
+  const handleConnectAllDiscovered = async () => {
+    for (const env of remoteDiscovered) {
+      await handleConnectDiscovered(env);
     }
   };
 
@@ -463,6 +507,17 @@ export function RemoteFleetPanel() {
           </div>
           {profile?.signedIn ? (
             <div className="flex items-center gap-2">
+              {remoteDiscovered.length > 0 ? (
+                <Button
+                  size="xs"
+                  variant="default"
+                  disabled={connectingEnvId !== null}
+                  onClick={() => void handleConnectAllDiscovered()}
+                >
+                  <Link2Icon className="size-3.5" />
+                  <T>Connect all</T>
+                </Button>
+              ) : null}
               <Button
                 size="xs"
                 variant="outline"

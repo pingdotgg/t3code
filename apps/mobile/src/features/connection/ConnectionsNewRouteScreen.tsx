@@ -101,6 +101,9 @@ function PairingForm({
   const [scannerLocked, setScannerLocked] = useState(false);
   // A good scan parks the camera so it can't re-read the code over later edits.
   const [scanComplete, setScanComplete] = useState(false);
+  const [showManualPairing, setShowManualPairing] = useState(
+    Boolean(routePairingUrl || linked || routeFor),
+  );
 
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
@@ -230,63 +233,75 @@ function PairingForm({
         }}
       >
         <View collapsable={false} className="gap-6.5">
-          <PairingScanCard
-            cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
-            onScan={handleQrScan}
-            onScanPress={() => {
-              void handleScanPress();
-            }}
-          />
+          {!routeFor && !linked ? (
+            <GitHubFleetSection
+              onConnectPairingUrl={(pairingUrl, expectedEnvironmentId) =>
+                onConnectPress(pairingUrl, expectedEnvironmentId)
+              }
+            />
+          ) : null}
 
-          <View collapsable={false} className="gap-2">
-            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
-              <T>Or enter it</T>
-            </Text>
-            <View
-              collapsable={false}
-              className={cn(
-                "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
-                pairingConnectionError ? "border-danger-foreground" : "border-transparent",
-              )}
-            >
-              <PairingInputRow
-                label={gt`Address`}
-                keyboardType="url"
-                placeholder="192.168.1.100:4773"
-                value={hostInput}
-                onChangeText={handleHostChange}
-              />
-              <View className="ml-4 border-t border-border-subtle" />
-              <PairingInputRow
-                label={gt({ context: "pairing code field" })`Code`}
-                placeholder={gt`Pairing code`}
-                returnKeyType="go"
-                value={codeInput}
-                onChangeText={handleCodeChange}
-                onSubmitEditing={() => {
-                  if (!connectDisabled) void handleSubmit();
+          {showManualPairing ? (
+            <>
+              <PairingScanCard
+                cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
+                onScan={handleQrScan}
+                onScanPress={() => {
+                  void handleScanPress();
                 }}
               />
-            </View>
-            <Text
-              accessibilityLiveRegion="polite"
-              className={cn(
-                "px-4 text-sm leading-normal",
-                pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
-              )}
-            >
-              {pairingConnectionError ??
-                (linked
-                  ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`mtalk auth pairing create\`, and enter it here.`
-                  : gt`For machines on your local network, tailnet, or personal Cloudflare Tunnel. The machine keeps its own provider credentials.`)}
-            </Text>
-          </View>
 
-          <GitHubFleetSection
-            onConnectPairingUrl={(pairingUrl, expectedEnvironmentId) =>
-              onConnectPress(pairingUrl, routeFor ?? expectedEnvironmentId)
-            }
-          />
+              <View collapsable={false} className="gap-2">
+                <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+                  <T>Or enter it</T>
+                </Text>
+                <View
+                  collapsable={false}
+                  className={cn(
+                    "overflow-hidden rounded-[26px] border-continuous border bg-grouped-card",
+                    pairingConnectionError ? "border-danger-foreground" : "border-transparent",
+                  )}
+                >
+                  <PairingInputRow
+                    label={gt`Address`}
+                    keyboardType="url"
+                    placeholder="192.168.1.100:4773"
+                    value={hostInput}
+                    onChangeText={handleHostChange}
+                  />
+                  <View className="ml-4 border-t border-border-subtle" />
+                  <PairingInputRow
+                    label={gt({ context: "pairing code field" })`Code`}
+                    placeholder={gt`Pairing code`}
+                    returnKeyType="go"
+                    value={codeInput}
+                    onChangeText={handleCodeChange}
+                    onSubmitEditing={() => {
+                      if (!connectDisabled) void handleSubmit();
+                    }}
+                  />
+                </View>
+                <Text
+                  accessibilityLiveRegion="polite"
+                  className={cn(
+                    "px-4 text-sm leading-normal",
+                    pairingConnectionError ? "text-danger-foreground" : "text-foreground-muted",
+                  )}
+                >
+                  {pairingConnectionError ??
+                    (linked
+                      ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`mtalk auth pairing create\`, and enter it here.`
+                      : gt`For machines on your local network, tailnet, or personal Cloudflare Tunnel. The machine keeps its own provider credentials.`)}
+                </Text>
+              </View>
+            </>
+          ) : (
+            <Pressable onPress={() => setShowManualPairing(true)} className="items-center py-2">
+              <Text className="text-xs text-foreground-muted underline">
+                <T>Manual or QR pairing</T>
+              </Text>
+            </Pressable>
+          )}
 
           {hasCloudPublicConfig() ? <T3ConnectSection /> : null}
         </View>
@@ -381,7 +396,7 @@ function PairingScanCard(props: {
           )}
         </View>
         <Text className={cn("text-center text-sm", light ? "text-black/70" : "text-white/80")}>
-          {gt`Scan the code from ${{ command: "t3 pair" }} or desktop Connections settings`}
+          {gt`Scan the code from ${{ command: "mtalk pair" }} or desktop Connections settings`}
         </Text>
       </View>
     </Pressable>
