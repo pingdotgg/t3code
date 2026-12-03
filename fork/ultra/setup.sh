@@ -2,7 +2,8 @@
 # Makes a zone on the server's machine, as root, once and again after a change (fork/ultra/zone.sh names it). Copy fork/ultra/
 # to a root-owned folder there, then: INVAPP_ZONE=<zone> INVAPP_PORT=<port> [INVAPP_PUBLIC_URL=https://<name>:<port>] bash setup.sh
 # It makes: the zone's user (invz-<zone>, no sudo, no docker, a group of its own), its folder /opt/invz-<zone> with a Node
-# checked by its sum, its egress rule and the unit that loads it, /etc/invz-<zone>/public-url, and the zone's command
+# checked by its sum, its egress rule and the unit that loads it, its loopback rule (loaded by the zone's own unit),
+# /etc/invz-<zone>/public-url, and the zone's command
 # (/usr/local/bin/invapp-<zone>, which runs as the zone's user whoever asks). The builders (invbuild, invrelease) are the
 # machine's already. Nothing of another zone, or of the old fork's live server, is touched. The server's own unit comes with
 # its first release (fork/release-ultra.sh).
@@ -33,9 +34,18 @@ chown -hR root:root "$ZONE_BASE/node-$NODE"; chmod -R go-w,u+rwX,go+rX "$ZONE_BA
 ln -sfnT "node-$NODE" "$ZONE_BASE/node"
 
 umask 022
-# One command a line: under set -e a failure inside an && chain doesn't stop the script.
-sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$HERE/invz-egress.nft" > "$ZONE_ETC/.egress.nft"
-mv "$ZONE_ETC/.egress.nft" "$ZONE_ETC/egress.nft"
+# The mark a zone's loopback connections carry is its own (from its uid), so one zone's rule never judges another's.
+ZONE_UID=$(id -u "$ZONE_USER")
+[ "$ZONE_UID" -ge 1000 ] || { echo "$ZONE_USER is uid $ZONE_UID: not a zone's" >&2; exit 1; }
+MARK=$(printf '0x7a%06x' "$ZONE_UID")
+for rules in egress loopback; do
+  sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" -e "s#@MARK@#$MARK#g" "$HERE/invz-$rules.nft" > "$ZONE_ETC/.$rules.nft"
+  mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nft"
+done
+# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice.
+install -m 755 "$HERE/nft-load.sh" /usr/local/sbin/invz-nft-load
+/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/egress.nft"
+/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/loopback.nft"
 nft -c -f "$ZONE_ETC/egress.nft"
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service"
 mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"

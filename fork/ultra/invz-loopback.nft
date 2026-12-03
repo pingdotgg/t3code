@@ -1,0 +1,13 @@
+# Which loopback listeners a zone's user may reach (user invz-@ZONE@): root's own, /etc/invz-@ZONE@/loopback.nft, loaded through
+# the guard (fork/ultra/nft-load.sh) by the zone's unit before its server starts (fork/ultra/invz.service, ExecStartPre=+),
+# when the unit's cgroup is there to name. A connection the zone's user opened to a loopback ephemeral port is marked
+# @MARK@ (fork/ultra/invz-egress.nft) and lands only on a listener of the zone's own unit: never one of the old fork's live
+# server, another zone or another user, whichever port it holds.
+table inet invz_@ZONE@_lo
+delete table inet invz_@ZONE@_lo
+table inet invz_@ZONE@_lo {
+  chain in {
+    type filter hook input priority 0; policy accept;
+    iifname "lo" ct mark @MARK@ ct direction original socket cgroupv2 level 2 != "system.slice/invz-@ZONE@.service" reject with tcp reset
+  }
+}

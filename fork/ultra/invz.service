@@ -17,6 +17,8 @@ Environment=DO_NOT_TRACK=1
 Environment=NODE_DISABLE_COMPILE_CACHE=1
 # Never without the rule of what this zone may reach (fork/ultra/invz-egress.nft). As root (+), by its whole path.
 ExecStartPre=+/usr/sbin/nft list table inet invz_@ZONE@
+# Its loopback rule names this unit's cgroup, so it is loaded here, where that cgroup is (fork/ultra/invz-loopback.nft).
+ExecStartPre=+/usr/local/sbin/invz-nft-load /etc/invz-@ZONE@/loopback.nft
 ExecStart=/opt/invz-@ZONE@/node/bin/node /opt/invz-@ZONE@/current/apps/server/dist/bin.mjs serve --host 127.0.0.1 --port @PORT@ --no-browser
 Restart=on-failure
 RestartSec=2
@@ -31,6 +33,28 @@ ProtectSystem=strict
 ProtectHome=tmpfs
 BindPaths=/home/invz-@ZONE@
 ReadWritePaths=/home/invz-@ZONE@
+# What a zone's server and its agents never need (systemd-analyze security: 8.1 before these, 2.4 with them). No
+# capabilities; no kernel tunables, modules, logs, clock or hostname; no devices but /dev's basics and PTYs; no realtime,
+# SUID or foreign ABI. The syscall filter is systemd's service set plus @mount: bubblewrap, the sandbox Claude Code (and
+# fork/ultra/tests.sh) use, mounts inside a user namespace of its own. A call outside it fails with EPERM, so a tool can say
+# what it was refused instead of being killed.
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateDevices=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RemoveIPC=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
 MemoryMax=32G
 TasksMax=16384
 CPUWeight=80
