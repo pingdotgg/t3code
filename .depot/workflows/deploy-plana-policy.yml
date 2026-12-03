@@ -59,5 +59,12 @@ jobs:
             args:
               - --filter=t3code-plana-policy...
 
+      - name: Mint Depot OIDC token for Infisical
+        run: |
+          OIDC_TOKEN=$(curl -fsSL -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=infisical" | node -e 'const d = JSON.parse(require("fs").readFileSync(0,"utf8")); if (!d.value) process.exit(1); process.stdout.write(d.value);')
+          echo "::add-mask::${OIDC_TOKEN}"
+          echo "INFISICAL_OIDC_TOKEN=${OIDC_TOKEN}" >> "$GITHUB_ENV"
+
       - name: Deploy Plana Policy stack
         run: vp run --filter t3code-plana-policy deploy --stage ${{ inputs.stage || 'prod' }} --yes --no-input ${{ inputs.force && '--force' || '' }}
