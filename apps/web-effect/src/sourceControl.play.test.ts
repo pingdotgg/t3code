@@ -347,3 +347,49 @@ it.effect("issues: cancelling an edit returns focus to its Edit button", () =>
     assert.deepStrictEqual(focused, ["Edit title", "Edit description"]);
   }).pipe(Effect.provide(testLayer)),
 );
+
+// The memory host answers an issue's first read, then fails every later one.
+const failingRefresh = Layer.effect(
+  SourceControlApi.SourceControlApi,
+  Effect.gen(function* () {
+    const api = yield* SourceControlApi.SourceControlApi;
+    let reads = 0;
+    return SourceControlApi.SourceControlApi.of({
+      ...api,
+      issueDetail: (input) =>
+        reads++ === 0
+          ? api.issueDetail(input)
+          : Effect.fail(
+              new SourceControlApi.SourceControlRequestError({
+                operation: "issueDetail",
+                cause: new Error("tracker offline"),
+              }),
+            ),
+    });
+  }),
+).pipe(Layer.provide(SourceControlApiFixtures.layerMemory));
+
+it.effect("issues: a failed refresh keeps the issue and says why", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+    yield* play.expect(Locator.text("Closes this issue")).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Refresh issue" }));
+    yield* play.expect(Locator.text("Could not refresh this issue")).toExist();
+    yield* play.expect(Locator.text("Issue failed: tracker offline")).toExist();
+    yield* play.expect(Locator.text("Closes this issue")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        ListIssues.layer.pipe(Layer.provideMerge(failingRefresh)),
+        recordingHost,
+        SettingsCoreApiFixtures.layerServerSettingsFromMemory.pipe(
+          Layer.provideMerge(SettingsCoreApiFixtures.layerMemory),
+        ),
+        DesktopShell.layerFor(undefined),
+        Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
+    ),
+  ),
+);

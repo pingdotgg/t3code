@@ -18,6 +18,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
@@ -95,11 +97,11 @@ const CommentForm = Html.ref("IssueCommentForm", "form");
 const RefocusCommentBox = Mount.make(
   "IssueRefocusCommentBox",
   { args: { posting: Schema.Boolean } },
-  (form: HTMLFormElement, _args, changes) =>
+  (box: HTMLTextAreaElement, _args, changes) =>
     Stream.runForEach(changes, ({ posting }) =>
       Effect.sync(() => {
-        if (posting || form.ownerDocument.activeElement !== form) return;
-        form.querySelector("textarea")?.focus({ preventScroll: true });
+        if (posting || box.form === null || box.ownerDocument.activeElement !== box.form) return;
+        box.focus({ preventScroll: true });
       }),
     ).pipe(Effect.as(Component.noop)),
 );
@@ -147,16 +149,18 @@ const ThreadPicker = Schema.Struct({
   linking: Schema.Boolean,
 });
 
+/** Comments read before the issue's first page, for the page whose older cursor is `from`. */
+const OlderComments = Schema.Struct({
+  from: Schema.NullOr(Schema.String),
+  comments: Schema.Array(IssueComment),
+  cursor: Schema.NullOr(Schema.String),
+});
+type OlderComments = typeof OlderComments.Type;
+
 export const IssueDetailPanelModel = Schema.Struct({
   threadPicker: Schema.NullOr(ThreadPicker),
-  loading: Schema.Boolean,
-  refreshing: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-  detail: Schema.NullOr(IssueDetail),
-  olderComments: Schema.Array(IssueComment),
-  olderCursor: Schema.NullOr(Schema.String),
+  older: Schema.NullOr(OlderComments),
   loadingOlder: Schema.Boolean,
-  linkedThreads: LinkedThreads,
   notice: Schema.NullOr(Schema.String),
   writeError: Schema.NullOr(Schema.String),
   pending: Schema.NullOr(Schema.String),
@@ -174,8 +178,7 @@ export const IssueDetailPanelModel = Schema.Struct({
 export type IssueDetailPanelModel = typeof IssueDetailPanelModel.Type;
 
 export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
-  SucceededLoadIssue: { detail: IssueDetail, linkedThreads: LinkedThreads },
-  FailedLoadIssue: { message: Schema.String },
+  ReceivedIssue: { detail: IssueDetail },
   SucceededLoadOlderComments: {
     comments: Schema.Array(IssueComment),
     nextCursor: Schema.NullOr(Schema.String),
@@ -245,12 +248,16 @@ export const IssueDetailPanelEvents = UiSchema.TaggedEnum({
 });
 export type IssueDetailPanelEvents = typeof IssueDetailPanelEvents.Type;
 
+/** Rows and panels that show an issue's detail, as one invalidation target. */
+const IssueDetailTag = Query.Tag("issues/detail");
+
 /** apps/web's issue detail read: a reopened issue paints from it within 30 seconds. */
 class GetIssue extends Query.Service<GetIssue>()("issues/GetIssue", {
   args: { reference: IssueRefArgs },
   success: IssueDetail,
   error: SourceControlApi.SourceControlError,
   staleTime: "30 seconds",
+  tags: [IssueDetailTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
@@ -260,46 +267,71 @@ class GetIssue extends Query.Service<GetIssue>()("issues/GetIssue", {
   );
 }
 
-class LoadIssue extends Command.Service<LoadIssue>()("issues/LoadIssue", {
-  /** `fresh` reads past the client cache: after a write or Refresh, its copy is behind. */
-  args: { reference: IssueRefArgs, fresh: Schema.Boolean },
-  success: IssueDetailPanelMessage,
-  mode: "switch",
-}) {
+/** The T3 threads that link the issue, read each time the panel opens. */
+class GetIssueLinkedThreads extends Query.Service<GetIssueLinkedThreads>()(
+  "issues/GetIssueLinkedThreads",
+  {
+    args: { reference: IssueRefArgs },
+    success: LinkedThreads,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "0 millis",
+    tags: [IssueDetailTag],
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SourceControlApi.SourceControlApi;
-      const context = yield* Effect.context<GetIssue>();
-      return ({ reference, fresh }) =>
-        Effect.all(
-          [
-            fresh
-              ? GetIssue.invalidate({ reference }).pipe(Effect.andThen(GetIssue.get({ reference })))
-              : GetIssue.get({ reference }),
-            api
-              .issueLinkedThreads({
-                tracker: reference.tracker,
-                host: reference.host,
-                scope: reference.scope,
-                key: reference.key,
-              })
-              .pipe(Effect.orElseSucceed(() => ({ threads: [] }))),
-          ],
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.provide(context),
-          Effect.match({
-            onSuccess: ([detail, linked]) =>
-              IssueDetailPanelMessage.SucceededLoadIssue({ detail, linkedThreads: linked.threads }),
-            onFailure: (error) =>
-              IssueDetailPanelMessage.FailedLoadIssue({
-                message: SourceControlApi.describeSourceControlError(error),
-              }),
-          }),
-        );
+      return ({ reference }) =>
+        api
+          .issueLinkedThreads({
+            tracker: reference.tracker,
+            host: reference.host,
+            scope: reference.scope,
+            key: reference.key,
+          })
+          .pipe(Effect.map((linked) => linked.threads));
     }),
-  ).pipe(Layer.provide(GetIssue.layer));
+  );
 }
+
+/** Reads the issue again after a write or Refresh, or only its linked threads after a link. */
+class ReloadIssue extends Command.Service<ReloadIssue>()("issues/ReloadIssue", {
+  args: { reference: IssueRefArgs, detail: Schema.Boolean },
+  success: Component.Noop,
+  invalidates: ({ reference, detail }) =>
+    detail
+      ? [GetIssue.entry({ reference }), GetIssueLinkedThreads.entry({ reference })]
+      : [GetIssueLinkedThreads.entry({ reference })],
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => Effect.succeed(Component.noop)));
+}
+
+type IssueResult = AsyncResult.AsyncResult<IssueDetail, SourceControlApi.SourceControlError>;
+
+/** The issue shown: the latest read, or the one a failed refresh kept. */
+const issueOf = (result: IssueResult): IssueDetail | null =>
+  Option.getOrNull(AsyncResult.value(result));
+
+const failureOf = (result: IssueResult): string | null =>
+  AsyncResult.isFailure(result)
+    ? Option.match(AsyncResult.error(result), {
+        onNone: () => null,
+        onSome: SourceControlApi.describeSourceControlError,
+      })
+    : null;
+
+/** A failed linked-threads read shows no links, as apps/web's. */
+const linkedOf = (
+  result: AsyncResult.AsyncResult<typeof LinkedThreads.Type, SourceControlApi.SourceControlError>,
+) => (AsyncResult.isSuccess(result) ? result.value : []);
+
+/** The older comments read for this page of the issue; a newer page starts over. */
+const olderOf = (older: OlderComments | null, detail: IssueDetail): OlderComments =>
+  older !== null && older.from === detail.commentsCursor
+    ? older
+    : { from: detail.commentsCursor, comments: [], cursor: detail.commentsCursor };
+
+const reload = (reference: IssueRefArgs, detail = true) => ReloadIssue.make({ reference, detail });
 
 class LoadThreadCandidates extends Command.Service<LoadThreadCandidates>()(
   "issues/LoadThreadCandidates",
@@ -613,33 +645,41 @@ export const IssueDetailPanel = Html.component({
   message: IssueDetailPanelMessage,
   events: IssueDetailPanelEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    issue: {
+      query: GetIssue,
+      args: ({ props }) => ({ reference: props.reference }),
+      // The list mirrors each settled read of the issue.
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && !result.waiting
+          ? IssueDetailPanelMessage.ReceivedIssue({ detail: result.value })
+          : undefined,
+    },
+    linkedThreads: {
+      query: GetIssueLinkedThreads,
+      args: ({ props }) => ({ reference: props.reference }),
+    },
+  },
 })
   .make({
-    init: ($) =>
-      $.set({
-        loading: true,
-        refreshing: false,
-        error: null,
-        detail: null,
-        olderComments: [],
-        olderCursor: null,
-        loadingOlder: false,
-        linkedThreads: [],
-        notice: null,
-        writeError: null,
-        pending: null,
-        editingTitle: null,
-        editingBody: null,
-        commentDraft: "",
-        picker: null,
-        pickerQuery: "",
-        pickerError: null,
-        candidates: null,
-        reactionPickerFor: null,
-        stateMenuOpen: false,
-        collapsedSections: [],
-        threadPicker: null,
-      }).run(LoadIssue.make({ reference: $.props.reference, fresh: false })),
+    init: () => ({
+      older: null,
+      loadingOlder: false,
+      notice: null,
+      writeError: null,
+      pending: null,
+      editingTitle: null,
+      editingBody: null,
+      commentDraft: "",
+      picker: null,
+      pickerQuery: "",
+      pickerError: null,
+      candidates: null,
+      reactionPickerFor: null,
+      stateMenuOpen: false,
+      collapsedSections: [],
+      threadPicker: null,
+    }),
     update: {
       ToggledReactionPicker: ($, { subject }) =>
         $.evolve({ reactionPickerFor: (open) => (open === subject ? null : subject) }),
@@ -672,16 +712,8 @@ export const IssueDetailPanel = Html.component({
                 notice: null,
               },
         ),
-      SucceededLoadIssue: ($, { detail, linkedThreads }) =>
-        $.evolve({
-          loading: false,
-          refreshing: false,
-          error: null,
-          detail,
-          linkedThreads,
-          olderComments: [],
-          olderCursor: detail.commentsCursor,
-        }).emit(
+      ReceivedIssue: ($, { detail }) =>
+        $.emit(
           IssueDetailPanelEvents.Changed({
             stateName: detail.state.name,
             stateCategory: detail.state.category,
@@ -689,14 +721,15 @@ export const IssueDetailPanel = Html.component({
             commentCount: detail.commentCount,
           }),
         ),
-      FailedLoadIssue: ($, { message }) =>
-        $.evolve({ loading: false, refreshing: false, error: message }),
-      SucceededLoadOlderComments: ($, { comments, nextCursor }) =>
-        $.evolve({
+      SucceededLoadOlderComments: ($, { comments, nextCursor }) => {
+        const detail = issueOf($.queries.issue);
+        if (detail === null) return $.evolve({ loadingOlder: false });
+        const older = olderOf($.model.older, detail);
+        return $.evolve({
           loadingOlder: false,
-          olderComments: (older) => [...comments, ...older],
-          olderCursor: nextCursor,
-        }),
+          older: { ...older, comments: [...comments, ...older.comments], cursor: nextCursor },
+        });
+      },
       FailedLoadOlderComments: ($, { message }) =>
         $.evolve({
           loadingOlder: false,
@@ -714,7 +747,7 @@ export const IssueDetailPanel = Html.component({
           ...(write._tag === "Comment" ? { commentDraft: "" } : {}),
           ...(write._tag === "Update" && write.title !== null ? { editingTitle: null } : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
-        }).run(LoadIssue.make({ reference: $.props.reference, fresh: true })),
+        }).run(reload($.props.reference)),
       FailedWriteIssue: ($, { write, message }) =>
         $.evolve({
           pending: null,
@@ -724,22 +757,17 @@ export const IssueDetailPanel = Html.component({
       SucceededLoadCandidates: ($, { candidates }) => $.evolve({ candidates, pickerError: null }),
       FailedLoadCandidates: ($, { message }) => $.evolve({ pickerError: message }),
       PressedRefresh: ($) =>
-        $.evolve({ refreshing: true, notice: null, writeError: null }).run(
-          LoadIssue.make({ reference: $.props.reference, fresh: true }),
-        ),
-      PressedRetry: ($) =>
-        $.evolve({ loading: true, error: null }).run(
-          LoadIssue.make({ reference: $.props.reference, fresh: true }),
-        ),
-      PressedLoadOlder: ($) =>
-        $.model.olderCursor === null || $.model.loadingOlder
+        $.evolve({ notice: null, writeError: null }).run(reload($.props.reference)),
+      PressedRetry: ($) => $.run(reload($.props.reference)),
+      PressedLoadOlder: ($) => {
+        const detail = issueOf($.queries.issue);
+        const cursor = detail === null ? null : olderOf($.model.older, detail).cursor;
+        return cursor === null || $.model.loadingOlder
           ? $
           : $.evolve({ loadingOlder: true }).run(
-              LoadOlderComments.make({
-                reference: $.props.reference,
-                cursor: $.model.olderCursor,
-              }),
-            ),
+              LoadOlderComments.make({ reference: $.props.reference, cursor }),
+            );
+      },
       DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
       RequestedOpenStateMenu: ($) => $.evolve({ stateMenuOpen: true }),
       RequestedCloseStateMenu: ($) => $.evolve({ stateMenuOpen: false }),
@@ -749,7 +777,7 @@ export const IssueDetailPanel = Html.component({
             ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id],
         }),
       SelectedIssueState: ($, { state }) => {
-        const detail = $.model.detail;
+        const detail = issueOf($.queries.issue);
         if (!detail || state === detail.state.name || $.model.pending !== null) return $;
         return $.evolve({
           pending: "state",
@@ -777,7 +805,7 @@ export const IssueDetailPanel = Html.component({
           threadPicker: (picker) => (picker === null ? null : { ...picker, candidates }),
         }),
       PickedThread: ($, { threadId }) => {
-        const detail = $.model.detail;
+        const detail = issueOf($.queries.issue);
         const picker = $.model.threadPicker;
         if (detail === null || picker === null || picker.linking) return $;
         const { reference } = $.props;
@@ -797,9 +825,7 @@ export const IssueDetailPanel = Html.component({
         );
       },
       SucceededLinkThread: ($) =>
-        $.evolve({ threadPicker: null }).run(
-          LoadIssue.make({ reference: $.props.reference, fresh: false }),
-        ),
+        $.evolve({ threadPicker: null }).run(reload($.props.reference, false)),
       FailedLinkThread: ($, { message }) =>
         $.evolve({
           threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
@@ -808,7 +834,7 @@ export const IssueDetailPanel = Html.component({
             return failure(m(msg("Could not link the issue")), message, m);
           })(),
         }),
-      PressedEditTitle: ($) => $.evolve({ editingTitle: $.model.detail?.title ?? "" }),
+      PressedEditTitle: ($) => $.evolve({ editingTitle: issueOf($.queries.issue)?.title ?? "" }),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
@@ -822,7 +848,7 @@ export const IssueDetailPanel = Html.component({
       },
       PressedCancelTitle: ($) =>
         $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton)),
-      PressedEditBody: ($) => $.evolve({ editingBody: $.model.detail?.body ?? "" }),
+      PressedEditBody: ($) => $.evolve({ editingBody: issueOf($.queries.issue)?.body ?? "" }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
       PressedSaveBody: ($) => {
         if ($.model.editingBody === null || $.model.pending !== null) return $;
@@ -853,19 +879,21 @@ export const IssueDetailPanel = Html.component({
           );
       },
       ClosedPicker: ($) => $.evolve({ picker: null }),
-      PressedLinkedThreads: ($) =>
-        $.model.detail === null
+      PressedLinkedThreads: ($) => {
+        const detail = issueOf($.queries.issue);
+        return detail === null
           ? $
           : $.emit(
               IssueDetailPanelEvents.RequestedOpenCommandPalette({
-                query: $.model.detail.url,
-                linkedThreads: $.model.linkedThreads.map((thread) => ({
+                query: detail.url,
+                linkedThreads: linkedOf($.queries.linkedThreads).map((thread) => ({
                   thread: { environmentId: thread.environmentId, threadId: thread.id },
                   title: thread.title,
                   archived: thread.archivedAt !== null,
                 })),
               }),
-            ),
+            );
+      },
       PressedOpenPicker: ($, { picker }) =>
         $.model.picker === picker
           ? $
@@ -874,7 +902,7 @@ export const IssueDetailPanel = Html.component({
             ),
       UpdatedPickerQuery: ($, { value }) => $.evolve({ pickerQuery: value }),
       PressedToggleLabel: ($, { name }) => {
-        const detail = $.model.detail;
+        const detail = issueOf($.queries.issue);
         if (!detail) return $;
         const names = detail.labels.map((label) => label.name);
         const labels = names.includes(name) ? names.filter((n) => n !== name) : [...names, name];
@@ -886,7 +914,7 @@ export const IssueDetailPanel = Html.component({
         );
       },
       PressedToggleAssignee: ($, { login }) => {
-        const detail = $.model.detail;
+        const detail = issueOf($.queries.issue);
         if (!detail) return $;
         const logins = detail.assignees.map((assignee) => assignee.login);
         const assignees = logins.includes(login)
@@ -902,13 +930,15 @@ export const IssueDetailPanel = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n?.locale);
-      const detail = model.detail;
+      const result = h.queries.issue;
+      const detail = issueOf(result);
+      const error = failureOf(result);
       if (detail === null) {
-        return model.loading
+        return !AsyncResult.isFailure(result) || result.waiting
           ? IssueDetailGhost(h, h.props.seed ?? null, m)
           : Empty(h, {
               title: m(msg("Could not load this issue")),
-              description: model.error ?? undefined,
+              description: error ?? undefined,
               children: [
                 Button(h, {
                   variant: "outline",
@@ -922,6 +952,8 @@ export const IssueDetailPanel = Html.component({
       const access = issueWriteAccess(detail, true, m);
       const stateChoices = access.states.length > 0 ? detail.states : [];
       const pending = model.pending;
+      const older = olderOf(model.older, detail);
+      const linkedThreads = linkedOf(h.queries.linkedThreads);
       const nowMs = Date.now();
       const issueKey = {
         tracker: h.props.reference.tracker,
@@ -931,7 +963,7 @@ export const IssueDetailPanel = Html.component({
       };
 
       const activity: ReadonlyArray<ActivityEntry> = [
-        ...[...model.olderComments, ...detail.comments].map((comment): ActivityEntry => ({
+        ...[...older.comments, ...detail.comments].map((comment): ActivityEntry => ({
           kind: "comment",
           at: comment.createdAt,
           comment,
@@ -1269,7 +1301,7 @@ export const IssueDetailPanel = Html.component({
                   .children(detail.displayKey, LucideIcon(h, ExternalLink, { size: 10 })),
                 h.span.class("flex-1"),
                 stateControl,
-                model.linkedThreads.length > 0
+                linkedThreads.length > 0
                   ? Button(h, {
                       variant: "ghost",
                       size: "xs",
@@ -1278,14 +1310,12 @@ export const IssueDetailPanel = Html.component({
                       .attr(
                         "aria-label",
                         m(
-                          msg`${plural({ count: model.linkedThreads.length }, { one: part`Linked from ${{ count: model.linkedThreads.length }} thread`, other: part`Linked from ${{ count: model.linkedThreads.length }} threads` })}`,
+                          msg`${plural({ count: linkedThreads.length }, { one: part`Linked from ${{ count: linkedThreads.length }} thread`, other: part`Linked from ${{ count: linkedThreads.length }} threads` })}`,
                         ),
                       )
                       .children(
                         LucideIcon(h, MessageSquare, { size: 14 }),
-                        h.span
-                          .attr("aria-hidden", "true")
-                          .children(String(model.linkedThreads.length)),
+                        h.span.attr("aria-hidden", "true").children(String(linkedThreads.length)),
                       )
                   : null,
                 Tooltip.Trigger(h, {
@@ -1304,19 +1334,19 @@ export const IssueDetailPanel = Html.component({
                 Button(h, {
                   variant: "ghost",
                   size: "icon-xs",
-                  disabled: model.refreshing,
+                  disabled: result.waiting,
                   onPress: Msg.PressedRefresh(),
                 })
                   .attr("aria-label", m(msg("Refresh issue")))
                   .children(LucideIcon(h, RefreshCw, { size: 14 })),
               ),
-              model.error
+              error
                 ? h.div
                     .class("mt-2")
                     .children(
                       Alert(h, { variant: "error", size: "sm" }).children(
                         AlertTitle(h).children(m(msg("Could not refresh this issue"))),
-                        AlertDescription(h).children(model.error),
+                        AlertDescription(h).children(error),
                       ),
                     )
                 : null,
@@ -1527,7 +1557,7 @@ export const IssueDetailPanel = Html.component({
               [],
               [
                 h.div.class("flex flex-col gap-3").children(
-                  model.olderCursor !== null
+                  older.cursor !== null
                     ? Button(h, {
                         size: "sm",
                         variant: "outline",
@@ -1559,7 +1589,6 @@ export const IssueDetailPanel = Html.component({
                   .ref(CommentForm)
                   .attr("tabindex", "-1")
                   .class(COMPOSER_HOST_CLASS, "outline-none")
-                  .onMount(RefocusCommentBox({ posting: pending === "comment" }))
                   .on("submit", Msg.PressedSubmitComment())
                   .children(
                     Textarea(h)
@@ -1575,6 +1604,7 @@ export const IssueDetailPanel = Html.component({
                         "field-sizing-content max-h-64 min-h-[2lh] w-full resize-none border-0 bg-transparent px-3.5 pt-3 pb-1 text-base shadow-none outline-none focus-visible:ring-0 sm:text-sm",
                       )
                       .disabled(!access.comment || pending === "comment")
+                      .onMount(RefocusCommentBox({ posting: pending === "comment" }))
                       .value(model.commentDraft)
                       .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value }))
                       .on("keydown", ({ key, meta, ctrl, shift, composing, repeat }) =>
@@ -1614,7 +1644,8 @@ export const IssueDetailPanel = Html.component({
     },
   })
   .pipe(
-    Component.provide(LoadIssue.layer),
+    Component.provide(Layer.mergeAll(GetIssue.layer, GetIssueLinkedThreads.layer)),
+    Component.provide(ReloadIssue.layer),
     Component.provide(LoadOlderComments.layer),
     Component.provide(WriteIssue.layer),
     Component.provide(LoadIssueCandidates.layer),
