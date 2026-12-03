@@ -1499,8 +1499,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onTitleChange={onRenameTitleChange}
         onCommit={() => onCommitRename(threadRef, renamingTitle)}
         onCancel={onCancelRename}
-        // Card lines clip their overflow, so only padded slim and folder rows can let the frame bleed.
-        className={variant === "card" ? undefined : "-ms-1"}
+        // The field draws no frame (the row's focus ring is outside it), so a card line clipping its
+        // left padding hides nothing and the text stays where the resting title was.
+        className="-ms-1"
       />
     ) : (
       <span
