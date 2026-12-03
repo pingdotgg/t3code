@@ -445,7 +445,7 @@ export interface ChatComposerProps {
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
   readPromptHistory: () => ComposerPromptHistory;
-  hasTimelineEntries: boolean;
+  hasTimelineEntries?: boolean;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
 
@@ -602,7 +602,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThread,
     activeThreadRuns,
     readPromptHistory,
-    hasTimelineEntries,
+    hasTimelineEntries = false,
     forceExpandedOnMobile,
     projectSelectionRequired,
     phase,
