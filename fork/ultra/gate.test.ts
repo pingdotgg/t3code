@@ -235,12 +235,10 @@ for (const [why, env] of [
 // GitHub Actions job sets it. A build checked by fork/check-dist.mjs clears it first, or a CI build carries a feed that a
 // hand build doesn't, and the check fails it (Ultra's first gate on main, 3 Dec).
 NodeTest.test("every build that runs check-dist clears the update feed first", () => {
-  const scripts = NodeChildProcess.execFileSync("git", ["ls-files", "*.sh"], {
-    cwd: FORK,
-    encoding: "utf8",
-  })
-    .split("\n")
-    .filter(Boolean);
+  // The folder itself, not git: a gate runs in an exported tree with no .git (.github/workflows/ultra.yml).
+  const scripts = NodeFS.readdirSync(FORK, { recursive: true, encoding: "utf8" }).filter(
+    (file) => file.endsWith(".sh") && !file.split(NodePath.sep).includes("node_modules"),
+  );
   const builds = scripts.filter((file) =>
     /^\s*node fork\/check-dist\.mjs\b/m.test(
       NodeFS.readFileSync(NodePath.join(FORK, file), "utf8"),
