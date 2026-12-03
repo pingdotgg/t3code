@@ -529,7 +529,10 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
   );
 });
 
-effectIt.live("runs setup after restarting with a checkout left by a failed hook", () =>
+effectIt.live.each([
+  { retry: "after a server restart", markerWriteFails: false },
+  { retry: "in the same process when the marker write fails", markerWriteFails: true },
+])("runs setup for a checkout left by a failed hook $retry", ({ markerWriteFails }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -570,26 +573,31 @@ effectIt.live("runs setup after restarting with a checkout left by a failed hook
 
     const layerRestore = layerThreadWorktreeRestore.pipe(
       Layer.provide(
-        Layer.merge(
+        Layer.mergeAll(
           layerNoTaskFolders,
           Layer.mock(ProjectService.ProjectService)({
             getById: () => Effect.succeedSome({ id: projectId, workspaceRoot } as never),
           }),
+          Layer.succeed(FileSystem.FileSystem, {
+            ...fileSystem,
+            writeFileString: (target, contents, options) =>
+              markerWriteFails &&
+              path.dirname(target) === path.join(config.stateDir, "pending-worktree-setup")
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "writeFileString",
+                      pathOrDescriptor: target,
+                    }),
+                  )
+                : fileSystem.writeFileString(target, contents, options),
+          }),
         ),
       ),
     );
-    const failed = yield* ThreadWorktreeRestore.use(({ restore }) => restore(thread)).pipe(
-      Effect.provide(layerRestore),
-      Effect.flip,
-    );
-    expect(failed).toMatchObject({
-      _tag: "WorktreeRecreateError",
-      cause: { _tag: "GitCommandError", exitCode: 1 },
-    });
-    expect((yield* git(worktreePath, ["branch", "--show-current"])).stdout.trim()).toBe(branch);
-
     const setupFile = path.join(worktreePath, "setup-ready");
-    yield* Effect.gen(function* () {
+    const retry = Effect.gen(function* () {
       const { restore, pendingSetup, runSetupOnce, setupDone } = yield* ThreadWorktreeRestore;
       yield* restore(thread);
       expect(yield* pendingSetup(thread)).toMatchObject({ worktreePath });
@@ -602,7 +610,17 @@ effectIt.live("runs setup after restarting with a checkout left by a failed hook
       );
       yield* restore(thread);
       expect(yield* pendingSetup(thread)).toBeUndefined();
-    }).pipe(Effect.provide(Layer.fresh(layerRestore)));
+    });
+    yield* Effect.gen(function* () {
+      const { restore } = yield* ThreadWorktreeRestore;
+      const failed = yield* restore(thread).pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        _tag: "WorktreeRecreateError",
+        cause: { _tag: "GitCommandError", exitCode: 1 },
+      });
+      expect((yield* git(worktreePath, ["branch", "--show-current"])).stdout.trim()).toBe(branch);
+      yield* markerWriteFails ? retry : retry.pipe(Effect.provide(Layer.fresh(layerRestore)));
+    }).pipe(Effect.provide(layerRestore));
     expect(yield* fileSystem.readFileString(setupFile)).toBe("ready");
   }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerRealGit, ServerSettings.layerTest()))),
 );
