@@ -13,11 +13,11 @@ import { PersistStoredValue } from "../../lib/storage.ts";
 import { DiffPanelNoDeps } from "./DiffPanel.ts";
 import { DiffWhitespaceOverride } from "./diffSession.ts";
 
-const props = (threadId: string) =>
+const props = (threadId: string, turnCount = 1) =>
   ({
     cwd: "/repo/codething-mvp",
     threadId: ThreadId.make(threadId),
-    turnCount: 1,
+    turnCount,
     environmentId: EnvironmentId.make("build-box"),
     timelineFiles: [],
     theme: "dark",
@@ -47,6 +47,25 @@ it.effect("a turn diff that parses into no files shows its raw patch", () =>
       .expect(Locator.text("Unsupported diff format. Showing raw patch."))
       .toExist()
       .expect(Locator.text("Binary files a/logo.png and b/logo.png differ"))
+      .toExist();
+  }),
+);
+
+it.effect("the scope menu has no empty Turn submenu before any turn completes", () =>
+  Effect.gen(function* () {
+    const none = yield* scene(props("thread-no-turns", 0));
+    none
+      .keepPending("gitDiff")
+      .childEmit(Menu, MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }))
+      .keepPending("commits")
+      .expect(HtmlLocator.role("menuitem", { name: "Turn" }))
+      .toBeAbsent();
+    const one = yield* scene(props("thread-one-turn"));
+    one
+      .keepPending("gitDiff")
+      .childEmit(Menu, MenuEvents.RequestedOpen({ triggerId: null, reason: "trigger-press" }))
+      .keepPending("commits")
+      .expect(HtmlLocator.role("menuitem", { name: "Turn" }))
       .toExist();
   }),
 );

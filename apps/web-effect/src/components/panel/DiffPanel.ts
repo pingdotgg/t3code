@@ -1877,7 +1877,9 @@ export const DiffPanelNoDeps = Html.component({
     ];
     const scopeItems = [
       ...topItems.map((item) => ({ ...item, checked: item.value === model.scope })),
-      { value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) },
+      ...(turns.length > 0
+        ? [{ value: "submenu:turns", label: m(msg({ context: "agent turn" })`Turn`) }]
+        : []),
       ...(turnsOnly ? [] : [{ value: "submenu:commits", label: m(msg("Commits")) }]),
     ];
     const turnItems = turns.map((turn) => ({
@@ -1950,48 +1952,58 @@ export const DiffPanelNoDeps = Html.component({
                       .children(h.span.class("truncate").children(item.label)),
                   ),
                 ),
-              Menu.Root(h, {
-                key: "turns-submenu",
-                props: {
-                  open: model.turnMenuOpen,
-                  items: turnItems,
-                  parentItem: "submenu:turns",
-                },
-                onEmit: Menu.events(h, {
-                  onOpen: () => DiffPanelMessage.OpenedTurnMenu(),
-                  onClose: () => DiffPanelMessage.DismissedTurnMenu(),
-                  onPick: pickScope,
-                }),
-                view: (submenu) =>
-                  h.div.class("contents").children(
-                    Menu.SubmenuTrigger(h, menu, submenu, {
-                      value: "submenu:turns",
-                      onOpen: DiffPanelMessage.OpenedTurnMenu(),
-                    }).children(m(msg({ context: "agent turn" })`Turn`), Menu.SubmenuChevron(h)),
-                    Menu.Popup(h, submenu, { maxHeight: "80" }).children(
-                      submenu.radioGroup(h.div).children(
-                        turns.map((turn) =>
-                          Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
-                            .key(String(turn.count))
-                            .children(
-                              h.span
-                                .class("flex w-full items-center gap-2")
+              turns.length === 0
+                ? null
+                : Menu.Root(h, {
+                    key: "turns-submenu",
+                    props: {
+                      open: model.turnMenuOpen,
+                      items: turnItems,
+                      parentItem: "submenu:turns",
+                    },
+                    onEmit: Menu.events(h, {
+                      onOpen: () => DiffPanelMessage.OpenedTurnMenu(),
+                      onClose: () => DiffPanelMessage.DismissedTurnMenu(),
+                      onPick: pickScope,
+                    }),
+                    view: (submenu) =>
+                      h.div.class("contents").children(
+                        Menu.SubmenuTrigger(h, menu, submenu, {
+                          value: "submenu:turns",
+                          onOpen: DiffPanelMessage.OpenedTurnMenu(),
+                        }).children(
+                          m(msg({ context: "agent turn" })`Turn`),
+                          Menu.SubmenuChevron(h),
+                        ),
+                        Menu.Popup(h, submenu, { maxHeight: "80" }).children(
+                          submenu.radioGroup(h.div).children(
+                            turns.map((turn) =>
+                              Menu.RadioItem(h, submenu, { value: `turn:${turn.count}` })
+                                .key(String(turn.count))
                                 .children(
-                                  h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
-                                  turn.completedAt.length > 0
-                                    ? h.span
-                                        .class("ml-auto text-xs tabular-nums text-muted-foreground")
-                                        .children(
-                                          formatShortTimestamp(turn.completedAt, timestampFormat),
-                                        )
-                                    : null,
+                                  h.span
+                                    .class("flex w-full items-center gap-2")
+                                    .children(
+                                      h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
+                                      turn.completedAt.length > 0
+                                        ? h.span
+                                            .class(
+                                              "ml-auto text-xs tabular-nums text-muted-foreground",
+                                            )
+                                            .children(
+                                              formatShortTimestamp(
+                                                turn.completedAt,
+                                                timestampFormat,
+                                              ),
+                                            )
+                                        : null,
+                                    ),
                                 ),
                             ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
-              }),
+                  }),
               turnsOnly
                 ? null
                 : Menu.Root(h, {
