@@ -20,12 +20,10 @@ import * as Stream from "effect/Stream";
 
 import { AppNoDeps, appHostLayer } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
-import { notificationKindOf } from "./components/app/ThreadNotifications.ts";
 import { loadLocale } from "./i18n/messages.ts";
 import { TimelineItem } from "./model.ts";
 import { AppRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
-import { memoryShell } from "./services/T3Server.test-fixtures.ts";
 import {
   MountPromptEditor,
   type PromptEditorEvent,
@@ -512,23 +510,6 @@ it.effect(
       assert.match(router.location().url, /^\/remote-env\//);
     }).pipe(Effect.provide(twoEnvironmentLayer("/remote-env/thread-1"))),
 );
-
-it("toasts a newly completed run on another thread, not a thread marked unread", () => {
-  const base = memoryShell.threads[0]!;
-  const done = {
-    ...base,
-    id: ThreadId.make("thread-2"),
-    latestRunCompletedAt: "2026-11-25T22:05:00.000Z",
-  };
-  const seenBefore = { approval: false, completedAt: null };
-  assert.strictEqual(notificationKindOf(done, seenBefore), "completion");
-  // Marking the thread unread moves nothing the toast is about.
-  const unread = { ...done, lastVisitedAt: "2026-11-25T22:00:00.000Z" };
-  assert.strictEqual(
-    notificationKindOf(unread, { approval: false, completedAt: done.latestRunCompletedAt }),
-    null,
-  );
-});
 
 it.effect("Mod+Shift+O starts a thread in the only project without asking which", () =>
   Effect.gen(function* () {

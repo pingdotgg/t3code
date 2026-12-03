@@ -1,0 +1,177 @@
+import { assert, it } from "@effect/vitest";
+
+import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
+import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
+import { projectThreadSnapshot, ThreadRow } from "./timeline.ts";
+import { at, item, message, projection, run } from "./timeline.test-fixtures.ts";
+
+it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
+  // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
+  const turn = {
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    messages: [message("msg-user", "run-1", "Reply with pong")],
+    visibleTurnItems: [
+      item(0, {
+        id: "user-1",
+        type: "user_message",
+        messageId: "msg-user",
+        inputIntent: "turn_start",
+        text: "Reply with pong",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+      }),
+      item(1, {
+        id: "setup-1",
+        type: "command_execution",
+        title: "Workspace ready",
+        input: "Preparing workspace",
+        output: "Workspace preparation completed.",
+        exitCode: 0,
+      }),
+      item(2, {
+        id: "notice-1",
+        type: "system_notice",
+        level: "warning",
+        message: "The planetscale MCP server is not logged in.",
+        providerThreadId: "provider-thread-1",
+        mcpSignIn: { server: "planetscale" },
+      }),
+      item(3, {
+        id: "answer-1",
+        type: "assistant_message",
+        messageId: "msg-answer",
+        text: "pong",
+        streaming: false,
+      }),
+      item(4, {
+        id: "checkpoint-1",
+        type: "checkpoint",
+        checkpointId: "cp-1",
+        scopeId: "scope-root",
+        files: [],
+      }),
+    ],
+  };
+  const rows = projectThreadSnapshot(turn).rows;
+  assert.isFalse(rows.some((row) => row._tag === "TurnFold"));
+  const notice = rows.find((row) => row._tag === "Notice");
+  assert.strictEqual(notice?._tag === "Notice" ? notice.foldId : "missing", null);
+
+  // Older turns paged in without their run record still fold, as apps/web's do.
+  const paged = { ...projection, runs: [] };
+  assert.isTrue(projectThreadSnapshot(paged).rows.some((row) => row._tag === "TurnFold"));
+});
+
+it("finds matches in rows the virtual list has not rendered", () => {
+  const rows = [
+    ThreadRow.UserMessage({
+      id: "u1",
+      messageId: "u1",
+      runId: null,
+      text: "Add clamp",
+      createdAt: "",
+      attachments: [],
+      images: [],
+      context: [],
+      guest: null,
+      attribution: null,
+      sender: null,
+      intent: "",
+      rewind: null,
+    }),
+    ThreadRow.AssistantMessage({
+      id: "a1",
+      messageId: "a1",
+      foldId: null,
+      runId: null,
+      text: "clamp(1); Clamp(2)",
+      streaming: false,
+      createdAt: "",
+      canFork: false,
+    }),
+  ];
+  const result = findInRows(rows, " CLAMP ");
+  assert.strictEqual(result.total, 3);
+  assert.deepStrictEqual(findMatchAt(result, 2), { rowId: "a1", occurrence: 1 });
+  assert.deepStrictEqual(findMatchAt(result, 0), { rowId: "u1", occurrence: 0 });
+});
+
+it("keeps unchanged rows by identity while a response streams", () => {
+  const streaming = (text: string) =>
+    item(3, {
+      id: "answer-1",
+      type: "assistant_message",
+      messageId: "msg-answer",
+      text,
+      streaming: true,
+    });
+  const withAnswer = (text: string) => ({
+    ...projection,
+    runs: [run("run-1", 1, "running", "msg-user", { completedAt: null })],
+    visibleTurnItems: [...projection.visibleTurnItems.slice(0, 3), streaming(text)],
+  });
+  // The stream replaces only the item that changed; the others keep their identity.
+  const first = withAnswer("Add");
+  const before = projectThreadSnapshot(first);
+  const after = projectThreadSnapshot({
+    ...first,
+    visibleTurnItems: [...first.visibleTurnItems.slice(0, 3), streaming("Added")],
+  });
+  const changed = after.rows.filter((row, index) => row !== before.rows[index]);
+  assert.deepStrictEqual(
+    changed.map((row) => row._tag),
+    ["AssistantMessage", "Working"],
+  );
+});
+
+it("times a notification-started turn from the notification and hides interrupt signals", () => {
+  const notified = (ordinal: number, fields: Projection.TurnItemFields) =>
+    item(ordinal, { ...fields, runId: "run-2" });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [
+      run("run-1", 1, "completed", "msg-user", { workStartedAt: at(0) }),
+      // A notification turn keeps its run's first workStartedAt, minutes before it began.
+      run("run-2", 2, "completed", "msg-user", { workStartedAt: at(0) }),
+      run("run-3", 3, "completed", "msg-user"),
+    ],
+    visibleTurnItems: [
+      ...projection.visibleTurnItems,
+      notified(40, {
+        id: "note-1",
+        type: "notification",
+        source: { kind: "monitor" },
+        outcome: "completed",
+        summary: "#1: checks passed",
+      }),
+      notified(45, { id: "cmd-3", type: "command_execution", input: "gh pr checks", exitCode: 0 }),
+      notified(51, {
+        id: "answer-2",
+        type: "assistant_message",
+        messageId: "msg-answer-2",
+        text: "Merged.",
+        streaming: false,
+      }),
+      item(52, {
+        id: "stop-1",
+        type: "run_interrupt_request",
+        message: "Stopped by user",
+        runId: "run-3",
+      }),
+    ],
+  });
+  const tags = snapshot.rows.map((row) => row._tag);
+  assert.include(tags, "Notification");
+  assert.notInclude(
+    snapshot.rows.flatMap((row) => (row._tag === "Notice" ? [row.message] : [])),
+    "Stopped by user",
+  );
+  const folds = snapshot.rows.filter((row) => row._tag === "TurnFold");
+  // As apps/web: each turn runs from its prompt or notification to its answer.
+  assert.deepStrictEqual(
+    folds.map((row) => row.durationMs),
+    [3000, 11000],
+  );
+});
