@@ -379,111 +379,118 @@ export function AppView(
     .class("relative flex h-full w-full overflow-hidden bg-background text-foreground")
     .attr("data-sidebar-state", model.sidebarOpen ? "expanded" : "collapsed")
     .children(
-      model.sidebarOpen &&
-        Sidebar(h, {
-          props: {
-            projects: rows.projects,
-            threads: rows.threads,
-            archivedThreads: rows.archivedThreads,
-            olderSettled: model.olderSettled,
-            primaryEnvironmentId: primaryId,
-            environmentLabel: model.serverSummary?.environmentLabel,
-            selectedThread: activeThread,
-            activeRouteTag: model.route._tag,
-            connectionStatus: model.connectionStatus,
-            theme: model.theme,
-          },
-          onEmit: (event) => {
-            switch (event._tag) {
-              case "SelectedThread":
-                return AppMessage.SelectedThread({ thread: event.thread });
-              case "RequestedCreateThread":
-                return AppMessage.RequestedCreateThread({
-                  project: event.project,
-                });
-              case "RequestedSettleThread":
-                return AppMessage.RequestedSettleThread({
-                  thread: event.thread,
-                  ...(event.nextThread !== undefined ? { nextThread: event.nextThread } : {}),
-                });
-              case "RequestedUnsettleThread":
-                return AppMessage.RequestedUnsettleThread({
-                  thread: event.thread,
-                });
-              case "RequestedMarkThreadUnread":
-                return AppMessage.RequestedMarkThreadUnread({
-                  thread: event.thread,
-                });
-              case "RequestedForkThread":
-                return AppMessage.RequestedForkThread({ thread: event.thread });
-              case "RequestedCreateThreadOnBranch":
-                return AppMessage.RequestedNewThreadOnBranch({
-                  project: event.project,
-                  branch: event.branch,
-                });
-              case "RequestedOpenProjectSettings":
-                return AppMessage.RequestedSettingsSection({ section: "projects" });
-              case "RequestedArchiveThread":
-                return AppMessage.RequestedArchiveThread({
-                  thread: event.thread,
-                });
-              case "RequestedUnarchiveThread":
-                return AppMessage.RequestedUnarchiveThread({
-                  thread: event.thread,
-                });
-              case "RequestedSnoozeThread":
-                return AppMessage.RequestedSnoozeThread({ thread: event.thread });
-              case "RequestedUnsnoozeThread":
-                return AppMessage.RequestedUnsnoozeThread({
-                  thread: event.thread,
-                });
-              case "RequestedOpenPullRequest":
-                return AppMessage.RequestedOpenPullRequestInThread({
-                  thread: event.thread,
-                  url: event.url,
-                });
-              case "RequestedDeleteThread":
-                return AppMessage.RequestedDeleteThread({ thread: event.thread });
-              case "RequestedTogglePinThread":
-                return AppMessage.RequestedTogglePinThread({
-                  thread: event.thread,
-                  pinned: event.pinned,
-                });
-              case "RequestedToggleTheme":
-                return AppMessage.RequestedToggleTheme();
-              case "RequestedToggleSidebar":
-              // A drag below the minimum collapses it; the sidebar is open while being dragged.
-              case "RequestedCollapseSidebar":
-                return AppMessage.RequestedToggleSidebar();
-              case "RequestedOpenCommandPalette":
-                return AppMessage.RequestedOpenCommandPalette();
-              case "RequestedOpenSettings":
-                return AppMessage.RequestedOpenSettings();
-              case "RequestedGoHome":
-                return AppMessage.RequestedGoHome();
-              case "RequestedNavigate":
-                return AppMessage.RequestedNavigateWorkspace({ target: event.target });
-              case "RequestedAddProject":
-                return AppMessage.RequestedAddProject();
-              case "RequestedMoveThreadWorkspace":
-                return AppMessage.RequestedThreadWorkspace({
-                  thread: event.thread,
-                  mode: "project",
-                });
-              case "RequestedHistory":
-                return AppMessage.PressedShortcut({
-                  command: event.direction === "back" ? "navigation.back" : "navigation.forward",
-                });
-              case "RequestedShowLinkedItems":
-                return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
-              case "RequestedRevealTerminal":
-                return AppMessage.RequestedRevealThreadTerminal({
-                  thread: event.thread,
-                  terminalId: event.terminalId,
-                });
-            }
-          },
-        }),
+      // apps/web keeps the sidebar mounted while collapsed, so its shortcuts (next/previous thread,
+      // jump, settle, pin) still work; hidden, it also drops out of F6.
+      h.div
+        .key("sidebar")
+        .attr("hidden", model.sidebarOpen ? undefined : "")
+        .class("contents")
+        .children(
+          Sidebar(h, {
+            props: {
+              projects: rows.projects,
+              threads: rows.threads,
+              archivedThreads: rows.archivedThreads,
+              olderSettled: model.olderSettled,
+              primaryEnvironmentId: primaryId,
+              environmentLabel: model.serverSummary?.environmentLabel,
+              selectedThread: activeThread,
+              activeRouteTag: model.route._tag,
+              connectionStatus: model.connectionStatus,
+              theme: model.theme,
+            },
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "SelectedThread":
+                  return AppMessage.SelectedThread({ thread: event.thread });
+                case "RequestedCreateThread":
+                  return AppMessage.RequestedCreateThread({
+                    project: event.project,
+                  });
+                case "RequestedSettleThread":
+                  return AppMessage.RequestedSettleThread({
+                    thread: event.thread,
+                    ...(event.nextThread !== undefined ? { nextThread: event.nextThread } : {}),
+                  });
+                case "RequestedUnsettleThread":
+                  return AppMessage.RequestedUnsettleThread({
+                    thread: event.thread,
+                  });
+                case "RequestedMarkThreadUnread":
+                  return AppMessage.RequestedMarkThreadUnread({
+                    thread: event.thread,
+                  });
+                case "RequestedForkThread":
+                  return AppMessage.RequestedForkThread({ thread: event.thread });
+                case "RequestedCreateThreadOnBranch":
+                  return AppMessage.RequestedNewThreadOnBranch({
+                    project: event.project,
+                    branch: event.branch,
+                  });
+                case "RequestedOpenProjectSettings":
+                  return AppMessage.RequestedSettingsSection({ section: "projects" });
+                case "RequestedArchiveThread":
+                  return AppMessage.RequestedArchiveThread({
+                    thread: event.thread,
+                  });
+                case "RequestedUnarchiveThread":
+                  return AppMessage.RequestedUnarchiveThread({
+                    thread: event.thread,
+                  });
+                case "RequestedSnoozeThread":
+                  return AppMessage.RequestedSnoozeThread({ thread: event.thread });
+                case "RequestedUnsnoozeThread":
+                  return AppMessage.RequestedUnsnoozeThread({
+                    thread: event.thread,
+                  });
+                case "RequestedOpenPullRequest":
+                  return AppMessage.RequestedOpenPullRequestInThread({
+                    thread: event.thread,
+                    url: event.url,
+                  });
+                case "RequestedDeleteThread":
+                  return AppMessage.RequestedDeleteThread({ thread: event.thread });
+                case "RequestedTogglePinThread":
+                  return AppMessage.RequestedTogglePinThread({
+                    thread: event.thread,
+                    pinned: event.pinned,
+                  });
+                case "RequestedToggleTheme":
+                  return AppMessage.RequestedToggleTheme();
+                case "RequestedToggleSidebar":
+                // A drag below the minimum collapses it; the sidebar is open while being dragged.
+                case "RequestedCollapseSidebar":
+                  return AppMessage.RequestedToggleSidebar();
+                case "RequestedOpenCommandPalette":
+                  return AppMessage.RequestedOpenCommandPalette();
+                case "RequestedOpenSettings":
+                  return AppMessage.RequestedOpenSettings();
+                case "RequestedGoHome":
+                  return AppMessage.RequestedGoHome();
+                case "RequestedNavigate":
+                  return AppMessage.RequestedNavigateWorkspace({ target: event.target });
+                case "RequestedAddProject":
+                  return AppMessage.RequestedAddProject();
+                case "RequestedMoveThreadWorkspace":
+                  return AppMessage.RequestedThreadWorkspace({
+                    thread: event.thread,
+                    mode: "project",
+                  });
+                case "RequestedHistory":
+                  return AppMessage.PressedShortcut({
+                    command: event.direction === "back" ? "navigation.back" : "navigation.forward",
+                  });
+                case "RequestedShowLinkedItems":
+                  return AppMessage.RequestedShowLinkedItems({ thread: event.thread });
+                case "RequestedRevealTerminal":
+                  return AppMessage.RequestedRevealThreadTerminal({
+                    thread: event.thread,
+                    terminalId: event.terminalId,
+                  });
+              }
+            },
+          }),
+        ),
 
       h.main
         .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none")

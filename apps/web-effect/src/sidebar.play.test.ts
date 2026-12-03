@@ -124,6 +124,21 @@ it.effect("filters threads by search and project, and moves between threads by k
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("thread shortcuts still work while the sidebar is collapsed, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(row("Try Effect UI")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
+    yield* play.expect(row("Try Effect UI")).toBeAbsent();
+
+    // The default keymap's thread.next: Mod+Shift+].
+    const mod = isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true };
+    yield* play.press("}", { ...mod, shift: true });
+    assert.strictEqual(router.location().url, "/local/thread-2");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("runs current-thread actions, submenus and fuzzy thread search from the palette", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
