@@ -16,6 +16,7 @@ const RULES = [
     /\bT3(?: |%20)(?:Code|Connect|Chat)\b|\bT3(?:'s| (?:thread|home|server|tool|turn|MCP)s?)\b/g,
   ],
   ["environment", /\bT3CODE_[A-Z_]+/g],
+  ["scheme", /(?<![\w-])t3code(?:-dev)?:\/\//g],
   ["home", /["'`/]\.t3["'`/]|\$HOME\/\.t3\b/g],
   ["key", /\bpk_(?:live|test)_[A-Za-z0-9]{10,}/g],
 ];

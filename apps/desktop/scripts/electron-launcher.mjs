@@ -17,7 +17,7 @@ const APP_DISPLAY_NAME = isDevelopment ? "Invincible (Dev)" : "Invincible";
 const APP_BUNDLE_ID = isDevelopment
   ? `sh.invincible.desk.dev.${devBundleIdSuffix || "local"}`
   : "sh.invincible.desk";
-const APP_PROTOCOL_SCHEMES = isDevelopment ? ["invapp-dev"] : ["invapp"];
+const APP_PROTOCOL_SCHEMES = isDevelopment ? ["t3code-dev"] : ["t3code"];
 const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,

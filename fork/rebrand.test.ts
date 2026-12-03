@@ -291,11 +291,7 @@ const HOLDS: ReadonlyArray<readonly [string, string]> = [
   ["scripts/dev-runner.ts", "const BASE_SERVER_PORT = 17480;"],
   ["apps/server/src/config.ts", `DEFAULT_PORT = ${SERVER_PORT};`],
   ["apps/desktop/src/app/DesktopApp.ts", `DEFAULT_DESKTOP_BACKEND_PORT = ${SERVER_PORT};`],
-  ["apps/desktop/src/electron/ElectronProtocol.ts", `DESKTOP_PRODUCTION_SCHEME = "${SCHEME}";`],
   ["apps/desktop/scripts/electron-launcher.mjs", `: "${DESKTOP_ID}";`],
-  ["apps/server/src/httpCors.ts", `["${SCHEME}://app", "${SCHEME}-dev://app"]`],
-  ["packages/shared/src/codexAuthHandoff.ts", `"${SCHEME}:"`],
-  ["packages/shared/src/providerAuthReturnUrl.ts", `"${SCHEME}:"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", `"${DESKTOP_ID}"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", 'APP_BASE_NAME = "Invincible";'],
   ["apps/desktop/src/app/DesktopUserData.ts", '{ current: "invincible-app", legacy: "T3 Code (Alpha)" }'],
@@ -415,4 +411,21 @@ NodeTest.test("no T3 Code profile is taken over by what is built: its names are 
     "apps/desktop/src/app/DesktopLegacyLocalStorage.ts",
   ])
     NodeAssert.doesNotMatch(rebrand(read(file), file), /T3 Code|"t3code"/, file);
+});
+
+NodeTest.test("the URL scheme is the fork's in what is built, everywhere upstream spells it", () => {
+  const read = (file: string) =>
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
+  for (const file of [
+    "apps/desktop/src/electron/ElectronProtocol.ts",
+    "apps/server/src/httpCors.ts",
+    "packages/shared/src/remote.ts",
+    "packages/shared/src/promptLinks.ts",
+    "packages/shared/src/codexAuthHandoff.ts",
+    "packages/shared/src/providerAuthReturnUrl.ts",
+  ]) {
+    const built = rebrand(read(file), file);
+    NodeAssert.doesNotMatch(built, /\bt3code(?:-dev)?:/, file);
+    NodeAssert.match(built, new RegExp(`\\b${SCHEME}\\b`), file);
+  }
 });
