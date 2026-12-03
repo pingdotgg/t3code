@@ -1,0 +1,105 @@
+import { RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+
+import { ThreadRow } from "../../domain/thread/timeline.ts";
+import { TimelineRow, TimelineRowEvents } from "./TimelineRow.ts";
+
+const threadId = ThreadId.make("thread-1");
+
+const base = {
+  threadId,
+  theme: "dark" as const,
+  busy: false,
+  findQuery: "",
+  readOnly: false,
+  guestShareId: null,
+  timestampFormat: "locale" as const,
+  cwd: "/repo",
+};
+
+const steer = ThreadRow.UserMessage({
+  id: "u2",
+  messageId: "u2",
+  runId: null,
+  text: "Use the other file",
+  createdAt: "",
+  attachments: [],
+  images: [],
+  context: [],
+  guest: null,
+  attribution: null,
+  sender: null,
+  intent: "steer",
+  unread: true,
+  rewind: null,
+});
+
+const requestId = RuntimeRequestId.make("request-1");
+
+const approval = ThreadRow.ApprovalRequest({
+  id: "approval-1",
+  requestId,
+  requestKind: "command",
+  prompt: "printf 'probe' > out.txt",
+  reason: "",
+  status: "pending",
+  appName: "",
+  options: null,
+  live: true,
+  fullAccessOverride: null,
+  pushHooks: null,
+});
+
+describe("TimelineRow", () => {
+  it.effect("marks a steer the agent has not read yet, and only the first of a run", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, { ...base, row: steer });
+      s.expect(Locator.text("Steer · waiting to be read")).toExist();
+      const continued = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: steer,
+        continuesSteer: true,
+      });
+      continued.expect(Locator.text("Steer · waiting to be read")).toBeAbsent();
+    }),
+  );
+
+  it.effect("asks for approval in the work log and answers from its inline actions", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, { ...base, row: approval });
+      s.expect(Locator.text("Waiting for approval"))
+        .toExist()
+        .click(HtmlLocator.role("button", { name: "Approve" }))
+        .emitted(TimelineRowEvents.DecidedApproval({ requestId, decision: "accept" }))
+        // "Always allow this session" waits behind the "More" menu, as apps/web's.
+        .expect(HtmlLocator.role("button", { name: "Always allow this session" }))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("names the reset time of a usage limit", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        row: ThreadRow.ProviderError({
+          id: "error-1",
+          foldId: null,
+          createdAt: "2026-12-02T10:00:00.000Z",
+          status: "failed",
+          usageLimit: true,
+          resetAt: null,
+          message: "Usage limit reached",
+          detail: "You hit your limit",
+          verificationUrl: null,
+        }),
+      });
+      s.expect(Locator.text("Usage limit reached."))
+        .toExist()
+        .expect(Locator.text("You hit your limit"))
+        .toBeAbsent();
+    }),
+  );
+});

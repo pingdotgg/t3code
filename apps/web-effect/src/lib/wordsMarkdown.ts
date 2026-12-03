@@ -10,6 +10,7 @@ import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import {
   chatMarkdownClipboardPayload,
   serializeCodeBlockToMarkdown,
+  serializeTableElementForChat,
 } from "@t3tools/shared/markdownClipboard";
 import type { DiffsHighlighter, SupportedLanguages } from "@pierre/diffs";
 import { init as initWords, renderToHtml as wordsRenderToHtml } from "@pierre/words/core";
@@ -722,6 +723,9 @@ export const TableCopy = Schema.Struct({
   markdown: Schema.String,
   csv: Schema.String,
   html: Schema.String,
+  /** apps/web "Copy for chat apps": aligned plain text, with a table for rich targets. */
+  chatText: Schema.String,
+  chatHtml: Schema.String,
 });
 export type TableCopy = typeof TableCopy.Type;
 
@@ -753,7 +757,15 @@ function tableFrame(
   button.addEventListener("click", () => {
     const markdown = tableToMarkdown(table);
     if (onCopy !== null) {
-      onCopy({ anchorId: button.id, markdown, csv: tableToCsv(table), html: tableToHtml(table) });
+      const chat = serializeTableElementForChat(table);
+      onCopy({
+        anchorId: button.id,
+        markdown,
+        csv: tableToCsv(table),
+        html: tableToHtml(table),
+        chatText: chat.text,
+        chatHtml: chat.html,
+      });
       return;
     }
     if (typeof navigator === "undefined" || !navigator.clipboard) return;
@@ -1446,7 +1458,7 @@ const DrawChatMarkdown = Mount.makeStream(
   },
 );
 
-const TableFormat = Schema.Literals(["markdown", "csv", "html"]);
+const TableFormat = Schema.Literals(["markdown", "csv", "html", "chat"]);
 
 /**
  * What `ChatMarkdown` leaves to its owner. `path` is the absolute path without its position, with
@@ -1497,16 +1509,16 @@ const ChatMarkdownMessage = UiSchema.TaggedEnum({
 
 const CopyTable = Command.make(
   "t3/markdown/CopyTable",
-  { args: { anchorId: Schema.String, text: Schema.String, html: Schema.Boolean } },
+  { args: { anchorId: Schema.String, text: Schema.String, html: Schema.NullOr(Schema.String) } },
   ({ anchorId, text, html }) =>
     Effect.tryPromise({
       try: () =>
-        html && typeof ClipboardItem !== "undefined"
+        html !== null && typeof ClipboardItem !== "undefined"
           ? navigator.clipboard.write([
               new ClipboardItem({
                 "text/plain": new Blob([text], { type: "text/plain" }),
-                // Rich targets (mail, docs, wikis) paste a real table.
-                "text/html": new Blob([`<meta charset="utf-8">${text}`], { type: "text/html" }),
+                // Rich targets (mail, docs, wikis, chat apps) paste a real table.
+                "text/html": new Blob([html], { type: "text/html" }),
               }),
             ])
           : navigator.clipboard.writeText(text),
@@ -1672,7 +1684,16 @@ export const ChatMarkdown = Html.component({
         const menu = $.model.menu;
         if (menu === null) return $;
         return $.evolve({ menu: () => null }).run(
-          CopyTable.make({ anchorId: menu.anchorId, text: menu[format], html: format === "html" }),
+          CopyTable.make({
+            anchorId: menu.anchorId,
+            text: format === "chat" ? menu.chatText : menu[format],
+            html:
+              format === "html"
+                ? `<meta charset="utf-8">${menu.html}`
+                : format === "chat"
+                  ? menu.chatHtml
+                  : null,
+          }),
         );
       },
       CompletedCopyTable: ($, { anchorId }) =>
@@ -1813,6 +1834,7 @@ export const ChatMarkdown = Html.component({
               { value: "markdown", label: m(msg("Copy as Markdown")) },
               { value: "csv", label: m(msg("Copy as CSV")) },
               { value: "html", label: m(msg("Copy as HTML")) },
+              { value: "chat", label: m(msg("Copy for chat apps")) },
             ];
       const fileItems =
         fileMenu === null
@@ -1840,7 +1862,8 @@ export const ChatMarkdown = Html.component({
               onClose: () => ChatMarkdownMessage.ClosedTableMenu(),
               onPick: (value) =>
                 ChatMarkdownMessage.PickedTableFormat({
-                  format: value === "csv" ? "csv" : value === "html" ? "html" : "markdown",
+                  format:
+                    value === "csv" || value === "html" || value === "chat" ? value : "markdown",
                 }),
             }),
             view: (parts) =>

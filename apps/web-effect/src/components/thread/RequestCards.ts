@@ -25,7 +25,7 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
-import { Check, Link as LinkIcon } from "lucide";
+import { Check, Link as LinkIcon, MessageSquare } from "lucide";
 
 import {
   Alert,
@@ -343,7 +343,8 @@ export const SecretRequestCard = Html.component({
 /** A report the agent drafted for T3 Code's maintainers; nothing is sent until the user says so. */
 export const FeedbackRequestCard = Html.component({
   name: "FeedbackRequestCard",
-  props: ThreadRow.cases.FeedbackRequest,
+  /** `canAnswer`: false for a viewer who can see the report but not send or decline it. */
+  props: Schema.Struct({ ...ThreadRow.cases.FeedbackRequest.fields, canAnswer: Schema.Boolean }),
   model: Schema.Struct({
     includeConversation: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
@@ -371,56 +372,94 @@ export const FeedbackRequestCard = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
       if (!row.pending) return answered(h, m, m(msg("Feedback for the T3 team")), row.statusLabel);
-      const busy = h.isRunning(AnswerFeedback);
+      const disabled = h.isRunning(AnswerFeedback) || !row.canAnswer;
+      // apps/web PendingFeedbackRequest.
       return Card.Root(h)
         .attr("aria-label", m(msg("Feedback for the T3 team")))
-        .class("gap-3 p-4 text-xs")
+        .attr("data-v2-item-type", "feedback_request")
+        .class("min-w-0 gap-3 p-4")
         .children(
           h.div
-            .class("flex items-center gap-2 text-sm font-medium text-foreground")
+            .class("flex min-w-0 flex-col gap-1")
             .children(
-              h.span.class("text-muted-foreground").children(ThreadIcons.send(h, 13)),
-              h.span.children(m(msg("Feedback for the T3 team"))),
+              h.h3
+                .class("flex items-center gap-1.5 text-sm font-medium text-foreground")
+                .children(
+                  h.span
+                    .class("flex shrink-0 text-icon-muted")
+                    .children(LucideIcon(h, MessageSquare, { size: 14 })),
+                  m(msg("Send this report to the T3 team?")),
+                ),
+              h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(
+                    msg(
+                      "This is everything that leaves your machine. Nothing is sent unless you press Send.",
+                    ),
+                  ),
+                ),
             ),
-          h.dl
-            .class("grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5")
-            .children(
-              row.fields.flatMap((field) => [
-                h.dt
-                  .key(`${field.label}:t`)
-                  .class("text-muted-foreground")
-                  .children(m(field.label)),
-                h.dd
-                  .key(`${field.label}:d`)
-                  .class("whitespace-pre-wrap break-words text-foreground")
-                  .children(m(field.value)),
-              ]),
-            ),
-          row.traceSummary.length > 0 &&
-            h.p.class("text-muted-foreground").children(m(row.traceSummary)),
           row.conversationHint !== null &&
-            h.label.class("flex items-start gap-2 text-muted-foreground").children(
+            h.label.class("flex min-w-0 items-center justify-between gap-3").children(
+              h.span
+                .class("flex min-w-0 flex-col")
+                .children(
+                  h.span
+                    .class("text-sm text-foreground")
+                    .children(m(msg("Include the conversation"))),
+                  h.span.class("text-xs text-muted-foreground").children(m(row.conversationHint)),
+                ),
               Switch(h, {
                 checked: model.includeConversation,
                 size: "sm",
+                disabled,
                 label: m(msg("Include the conversation")),
                 onCheckedChange: (checked) => FeedbackCardMessage.ToggledConversation({ checked }),
               }),
-              h.span.children(m(row.conversationHint)),
             ),
-          model.error !== null &&
-            Alert(h, { variant: "error", size: "sm" }).children(m(model.error)),
-          h.div.class("flex justify-end gap-1.5").children(
+          h.div
+            .class("flex min-w-0 flex-col gap-2")
+            .children(
+              h.dl
+                .class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm")
+                .children(
+                  row.fields.flatMap((field) => [
+                    h.dt
+                      .key(`${field.label}:t`)
+                      .class("text-muted-foreground")
+                      .children(m(field.label)),
+                    h.dd
+                      .key(`${field.label}:d`)
+                      .class("min-w-0 wrap-anywhere text-foreground")
+                      .children(m(field.value)),
+                  ]),
+                ),
+              row.traceSummary.length > 0 &&
+                h.p.class("text-xs text-muted-foreground").children(m(row.traceSummary)),
+            ),
+          model.error !== null
+            ? h.p.attr("role", "alert").class("text-xs text-destructive").children(m(model.error))
+            : !row.canAnswer &&
+                h.p
+                  .class("text-xs text-muted-foreground")
+                  .children(
+                    m(
+                      msg(
+                        "Only someone who can run agents on this machine can send or decline it.",
+                      ),
+                    ),
+                  ),
+          h.div.class("flex items-center justify-end gap-2").children(
             Button(h, {
               variant: "ghost-muted",
-              size: "xs",
-              disabled: busy,
+              size: "sm",
+              disabled,
               onPress: FeedbackCardMessage.PressedAnswer({ answer: "decline" }),
             }).children(m(msg("Don't send"))),
             Button(h, {
-              variant: "default",
-              size: "xs",
-              disabled: busy,
+              size: "sm",
+              disabled,
               onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
             }).children(m(msg("Send"))),
           ),

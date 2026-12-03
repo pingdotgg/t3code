@@ -2,7 +2,9 @@ import { assert, it } from "@effect/vitest";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
-import { projectThreadSnapshot, ThreadRow } from "./timeline.ts";
+import { mFallback } from "gt-i18n";
+
+import { projectThreadSnapshot, ThreadRow, workEntryLabel } from "./timeline.ts";
 import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
 
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
@@ -79,6 +81,7 @@ it("finds matches in rows the virtual list has not rendered", () => {
       attribution: null,
       sender: null,
       intent: "",
+      unread: false,
       rewind: null,
     }),
     ThreadRow.AssistantMessage({
@@ -89,6 +92,9 @@ it("finds matches in rows the virtual list has not rendered", () => {
       text: "clamp(1); Clamp(2)",
       streaming: false,
       createdAt: "",
+      updatedAt: "",
+      status: "completed",
+      embedsResult: false,
       canFork: false,
     }),
   ];
@@ -120,9 +126,10 @@ it("keeps unchanged rows by identity while a response streams", () => {
     visibleTurnItems: [...first.visibleTurnItems.slice(0, 3), streaming("Added")],
   });
   const changed = after.rows.filter((row, index) => row !== before.rows[index]);
+  // The working row heads the running turn, as apps/web's, so it sits before the answer.
   assert.deepStrictEqual(
     changed.map((row) => row._tag),
-    ["AssistantMessage", "Working"],
+    ["Working", "AssistantMessage"],
   );
 });
 
@@ -188,5 +195,28 @@ it("shows an annotation's screenshot in its chip, not again beside the message",
   assert.deepStrictEqual(
     row.context.find((chip) => chip.kind === "preview-annotation")?.screenshot?.name,
     "preview-annotation-sidebar.png",
+  );
+});
+
+it("names a read file from the workspace's folder, as apps/web does", () => {
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-user")],
+    visibleTurnItems: [
+      item(0, {
+        id: "read-1",
+        type: "dynamic_tool",
+        toolName: "Read",
+        input: { file_path: "/repos/acme-widgets/package.json" },
+      }),
+    ],
+  });
+  const group = snapshot.rows.find((row) => row._tag === "WorkGroup");
+  assert(group?._tag === "WorkGroup");
+  const [entry] = group.entries;
+  assert(entry !== undefined);
+  assert.strictEqual(
+    workEntryLabel(entry, mFallback, "/repos/acme-widgets"),
+    "Read acme-widgets/package.json",
   );
 });

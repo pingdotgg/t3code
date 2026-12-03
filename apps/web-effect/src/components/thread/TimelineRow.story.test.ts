@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
 import { ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
+import * as Toast from "../../ui/Toast.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { TimelineRow, TimelineRowEvents, TimelineRowMessage } from "./TimelineRow.ts";
 
@@ -12,6 +13,7 @@ const fetch = { threadId, itemId: TurnItemId.make("item-1"), revision: "r1" };
 
 const entry: WorkEntry = {
   id: "cmd-1",
+  createdAt: "",
   itemType: "command_execution",
   label: "Ran ls",
   detail: "",
@@ -82,6 +84,41 @@ describe("TimelineRow", () => {
         TimelineRowEvents.ToggledDisclosure(),
       );
       assert.lengthOf(s.queries.details, 0);
+    }),
+  );
+
+  it.effect("says a copy failed in a toast", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, props);
+      s.send(TimelineRowMessage.FailedCopyText({ kind: "text", message: "Denied" })).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "copy:group:cmd-1",
+          variant: "error",
+          title: "Failed to copy",
+          description: "Denied",
+        }),
+      );
+    }),
+  );
+
+  it.effect("reopens the plan's save dialog at the path it last saved to", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(TimelineRow, {
+        ...props,
+        row: ThreadRow.ProposedPlan({
+          id: "plan-1",
+          foldId: null,
+          markdown: "# Ship it",
+          streaming: false,
+          status: "proposed",
+        }),
+      });
+      s.send(TimelineRowMessage.PickedPlanAction({ action: "save" }));
+      assert.isTrue(s.model.savingPlan);
+      s.send(TimelineRowMessage.ClosedSavePlan({ lastPath: "docs/ship-it.md" }));
+      assert.isFalse(s.model.savingPlan);
+      assert.strictEqual(s.model.lastPlanPath, "docs/ship-it.md");
     }),
   );
 });

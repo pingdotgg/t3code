@@ -29,7 +29,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { msg } from "gt-i18n";
+import { msg, plural, part as gtPart } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import {
   AlarmClock,
@@ -46,21 +46,46 @@ import {
   Hammer,
   Link,
   Smartphone,
+  CalendarClock,
+  Check,
   ChevronDown,
   ChevronRight,
+  Ellipsis,
+  ExternalLink,
+  Eye,
   MessageCircle,
   MessagesSquare,
   Minimize2,
+  Redo2,
   RotateCcw,
+  Shield,
+  SquarePen,
+  Terminal,
+  TriangleAlert,
   Video,
+  Wrench,
+  X,
   Zap,
 } from "lucide";
+import {
+  approvalTextParts,
+  FULL_ACCESS_OVERRIDE_QUESTION,
+  fullAccessOverrideExplanation,
+  PUSH_HOOKS_APPROVAL_LABEL,
+  PUSH_HOOKS_APPROVAL_QUESTION,
+  pushHooksApprovalRows,
+} from "@t3tools/client-runtime/state/thread-requests";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { formatDayAwareTimestamp, formatRelativeTimeLabel } from "../../lib/time.ts";
+import {
+  formatChatTimestampTooltip,
+  formatDayAwareTimestamp,
+  formatRelativeTimeLabel,
+  formatUpcomingTimestamp,
+} from "../../lib/time.ts";
 import { MountPierreDiff } from "../../lib/pierreDiff.ts";
 import { ChatMarkdown, ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";
 import { isThreadActiveStatus } from "../../model.ts";
@@ -71,8 +96,13 @@ import {
   Badge,
   Button,
   Card,
+  Dialog,
   InlineButton,
+  inlineButtonClass,
+  LinkButton,
   LucideIcon,
+  type LucideIconNode,
+  Menu,
   PlainButton,
   Popover,
   Spinner,
@@ -91,6 +121,7 @@ import {
   formatBytes,
   MEDIA_EDGE,
 } from "./userMessageParts.ts";
+import * as Toast from "../../ui/Toast.ts";
 import { Icons } from "../Icons.ts";
 import { QuestionCard } from "../QuestionCard.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
@@ -103,10 +134,12 @@ import {
   type ContextChip,
   type FileRef,
   workEntryLabel,
+  workEntryReadOutput,
   workGroupSummary,
   type WorkEntry,
 } from "../../domain/thread/timeline.ts";
 import { WorkingTimer } from "./WorkingTimer.ts";
+import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
@@ -119,7 +152,7 @@ import {
   splitCitations,
 } from "../../lib/markdown/citations.ts";
 
-// Opened only from a plan card; it loads on first use.
+// Opened only from a plan card's menu; it loads on first use.
 const SavePlanToWorkspace = Component.lazy("SavePlanToWorkspace", () =>
   import("./SavePlan.ts").then((module) => module.SavePlanToWorkspace),
 );
@@ -147,6 +180,8 @@ export const TimelineRowProps = Schema.Struct({
    * row the list remounts keeps what the reader chose; the toggle emits `RequestedCitedPlanOpen`.
    */
   citedPlanOpen: Schema.optional(Schema.Boolean),
+  /** A steer straight after another of the user's steers: only the first carries the marker. */
+  continuesSteer: Schema.optional(Schema.Boolean),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -155,16 +190,21 @@ const ApprovalDecision = Schema.Literals(["accept", "acceptForSession", "decline
 export const TimelineRowMessage = UiSchema.TaggedEnum({
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
-  PressedCopy: { id: Schema.String, text: Schema.String },
-  CompletedCopy: { id: Schema.String },
+  PressedCopy: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
+  SucceededCopyText: { id: Schema.String },
+  FailedCopyText: { kind: Schema.Literals(["text", "plan"]), message: Schema.String },
   ElapsedCopyFeedback: { id: Schema.String },
   PressedRewind: {},
   CancelledRewind: {},
   ConfirmedRewind: { restoreFiles: Schema.Boolean },
   PressedFork: { runId: RunId },
   PressedReply: { text: Schema.String },
-  PressedImplementPlan: { markdown: Schema.String },
-  PressedDownloadPlan: { markdown: Schema.String },
+  OpenedPlanMenu: {},
+  DismissedPlanMenu: {},
+  PickedPlanAction: { action: Schema.String },
+  ClosedSavePlan: { lastPath: Schema.String },
+  OpenedApprovalMenu: {},
+  DismissedApprovalMenu: {},
   PressedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
   SubmittedQuestion: {
     requestId: RuntimeRequestId,
@@ -194,7 +234,6 @@ export const timelineRowEventFields = {
     text: Schema.String,
   },
   RequestedReply: { text: Schema.String },
-  RequestedImplementPlan: { markdown: Schema.String },
   DecidedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
   AnsweredQuestion: {
     requestId: RuntimeRequestId,
@@ -235,39 +274,38 @@ export const TimelineRowEvents = UiSchema.TaggedEnum({
 
 const CopyText = Command.make(
   "t3/thread/CopyText",
-  { args: { id: Schema.String, text: Schema.String } },
-  ({ id, text }) =>
-    Effect.sync(() => {
-      if (typeof navigator !== "undefined" && navigator.clipboard) {
-        void navigator.clipboard.writeText(text);
-      }
-      return TimelineRowMessage.CompletedCopy({ id });
-    }),
+  {
+    args: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
+  },
+  ({ id, text, kind }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(text),
+      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+    }).pipe(
+      Effect.match({
+        onSuccess: () => TimelineRowMessage.SucceededCopyText({ id }),
+        onFailure: (message) => TimelineRowMessage.FailedCopyText({ kind, message }),
+      }),
+    ),
 );
 
+// apps/web useCopyToClipboard with ANCHORED_COPY_TOAST_TIMEOUT_MS.
 const WaitBeforeCopyReset = Command.make(
   "t3/thread/WaitBeforeCopyReset",
   { args: { id: Schema.String } },
   ({ id }) =>
-    Effect.sleep("1500 millis").pipe(Effect.as(TimelineRowMessage.ElapsedCopyFeedback({ id }))),
+    Effect.sleep("1 second").pipe(Effect.as(TimelineRowMessage.ElapsedCopyFeedback({ id }))),
 );
 
 const DownloadPlan = Command.make(
   "t3/thread/DownloadPlan",
   { args: { markdown: Schema.String } },
-  ({ markdown }) => {
-    const slug =
-      (proposedPlanTitle(markdown) ?? "plan")
-        .toLowerCase()
-        .replace(/[`'".,!?()[\]{}]+/g, "")
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "") || "plan";
-    return HtmlFiles.download(
-      new File([`${markdown.trimEnd()}\n`], `${slug}.md`, {
+  ({ markdown }) =>
+    HtmlFiles.download(
+      new File([planExportMarkdown(markdown)], planFileName(markdown), {
         type: "text/markdown;charset=utf-8",
       }),
-    ).pipe(Effect.as(Component.noop));
-  },
+    ).pipe(Effect.as(Component.noop)),
 );
 
 type H = Html.H<TimelineRowMessage>;
@@ -287,15 +325,41 @@ const TimelineRowModel = Schema.Struct({
   expanded: Schema.Record(Schema.String, Schema.Boolean),
   copiedId: Schema.NullOr(Schema.String),
   confirmingRewind: Schema.Boolean,
+  planMenuOpen: Schema.Boolean,
+  approvalMenuOpen: Schema.Boolean,
+  /** The save-to-workspace dialog shows; the path is where it last saved, for the next opening. */
+  savingPlan: Schema.Boolean,
+  lastPlanPath: Schema.String,
 });
 
 const LONG_USER_MESSAGE_CHARS = 900;
 const LONG_USER_MESSAGE_LINES = 14;
-const LONG_PLAN_LINES = 24;
+// apps/web ProposedPlanCard: plans past these fold to a ten-line preview.
+const LONG_PLAN_CHARS = 900;
+const LONG_PLAN_LINES = 20;
+const PLAN_PREVIEW_LINES = 10;
 
 /** A row's timestamp, as apps/web TimelineRowTimestamp. */
 export function formatTime(iso: string, format: TimestampFormat, m: M): string {
   return formatDayAwareTimestamp(iso, format, Date.now(), undefined, m);
+}
+
+/** apps/web TimelineRowTimestamp / the message meta timestamp: the full date on hover. */
+function timestampText(
+  h: H,
+  m: M,
+  iso: string,
+  props: Pick<TimelineRowProps, "timestampFormat">,
+  locale: string | undefined,
+) {
+  const time = formatTime(iso, props.timestampFormat, m);
+  return (
+    time &&
+    h.p
+      .attr("title", formatChatTimestampTooltip(iso, props.timestampFormat, locale, m))
+      .class("text-xs tabular-nums text-muted-foreground")
+      .children(time)
+  );
 }
 
 /** apps/web promptLinkFor: a hosted-app link that starts a thread with this prompt. */
@@ -348,26 +412,27 @@ function toggle(model: Model, id: string, fallback: boolean) {
   return { open, onPress: TimelineRowMessage.ToggledItem({ disclosure: id, open: !open }) };
 }
 
+/** apps/web MessageCopyButton: the label stays put, and it rests on a check while copied. */
 function copyButton(
   h: H,
-  m: M,
   model: Model,
   id: string,
   text: string,
   label: string,
   icon: "copy" | "link" = "copy",
 ) {
-  const name = model.copiedId === id ? m(msg("Copied")) : label;
+  const copied = model.copiedId === id;
   return Button(h, {
     variant: "ghost-muted",
     size: "icon-xs",
-    onPress: TimelineRowMessage.PressedCopy({ id, text }),
+    disabled: copied,
+    onPress: TimelineRowMessage.PressedCopy({ id, text, kind: "text" }),
   })
-    .attr("aria-label", name)
-    .attr("title", name)
+    .attr("aria-label", label)
+    .attr("title", label)
     .children(
-      model.copiedId === id
-        ? Icons.check(h, 12)
+      copied
+        ? h.span.class("inline-flex text-primary").children(LucideIcon(h, Check, { size: 12 }))
         : icon === "link"
           ? LucideIcon(h, Link, { size: 12 })
           : ThreadIcons.copy(h, 12),
@@ -377,8 +442,6 @@ function copyButton(
 // apps/web ACTIONS_REVEAL_CLASS_NAME: row actions show on hover, focus or touch.
 const hoverActions =
   "flex items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
-const timestamp = (h: H, time: string) =>
-  time && h.p.class("text-xs tabular-nums text-muted-foreground").children(time);
 
 type ReferenceChip<C> = (occurrence: ComposerContextReferenceOccurrence, key: string) => C;
 
@@ -549,14 +612,76 @@ function annotationChip(
   });
 }
 
+/** apps/web UserMessageIntentMarker: a steer, and whether the agent has read it yet. */
+function steerMarker(h: H, m: M, row: Extract<ThreadRow, { _tag: "UserMessage" }>) {
+  const label = row.unread
+    ? m(
+        msg`Waiting for the agent to read this. It reads steers between steps, after a running command finishes.`,
+      )
+    : row.intent === "promoted_queued_to_steer"
+      ? m(msg`Originally queued, then promoted to steer the active turn`)
+      : m(msg`Steered the active turn`);
+  return h.div
+    .attr("data-user-message-intent", row.intent)
+    .attr("title", label)
+    .class("me-1 flex items-center justify-end gap-1 text-xs leading-none text-muted-foreground")
+    .children(
+      LucideIcon(h, Redo2, { size: 12 }),
+      row.unread
+        ? m(msg`Steer · waiting to be read`)
+        : m(msg({ context: "noun, a message that steers the running turn" })`Steer`),
+    );
+}
+
+/** apps/web RevertConfirmDialogHost: "Edit from here?", reverting files or not. */
+function rewindDialog(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "UserMessage" }>,
+  rewind: NonNullable<Extract<ThreadRow, { _tag: "UserMessage" }>["rewind"]>,
+) {
+  return Dialog.AlertRoot(h, {
+    key: `rewind:${row.id}`,
+    props: { open: true },
+    onEmit: Dialog.events(h, { onClose: () => TimelineRowMessage.CancelledRewind() }),
+    view: (dialog) =>
+      Dialog.AlertContent(h, dialog, {
+        children: [
+          Dialog.Header(h).children(
+            Dialog.Title(h, dialog).children(m(msg("Edit from here?"))),
+            Dialog.Description(h, dialog).children(
+              m(
+                msg`Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.`,
+              ),
+            ),
+          ),
+          Dialog.Footer(h).children(
+            Button(h, {
+              variant: "outline",
+              onPress: TimelineRowMessage.CancelledRewind(),
+            }).children(m(msg("Cancel"))),
+            Button(h, {
+              variant: "destructive-outline",
+              disabled: !rewind.canRestoreFiles,
+              onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: true }),
+            }).children(m(msg("Revert files too"))),
+            Button(h, {
+              onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: false }),
+            }).children(m(msg("Revert and keep changes"))),
+          ),
+        ],
+      }),
+  });
+}
+
 function renderUserMessage(
   h: H,
   m: M,
   row: Extract<ThreadRow, { _tag: "UserMessage" }>,
   props: TimelineRowProps,
   model: Model,
+  locale: string | undefined,
 ) {
-  const time = formatTime(row.createdAt, props.timestampFormat, m);
   const promptLink = props.readOnly ? null : promptLinkFor(row.text);
   const isLong =
     row.text.length > LONG_USER_MESSAGE_CHARS ||
@@ -565,10 +690,14 @@ function renderUserMessage(
   const collapsed = isLong && !body.open && !matches(props, row.text);
   const isSteer = row.intent === "steer" || row.intent === "promoted_queued_to_steer";
   // apps/web: another agent's message folds to one line so the user's own stay easy to find.
-  const folded = row.attribution === "agent";
+  // apps/web AutomationMessageRow folds an automation's runbook the same way, under its icon.
+  const automation = row.attribution === "automation";
+  const folded = row.attribution === "agent" || automation;
   const fold = toggle(model, "fold", false);
   const foldOpen = fold.open || matches(props, row.text);
-  const sender = row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`);
+  const sender = automation
+    ? m(msg`Automation`)
+    : (row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`));
   const contextById = new Map(row.context.map((chip) => [chip.id, chip]));
   const attachmentOf = (contextId: string) => {
     const chip = contextById.get(contextId);
@@ -875,21 +1004,18 @@ function renderUserMessage(
     .attr("data-timeline-row", "user")
     .attr("data-timeline-row-id", row.id)
     .class("group flex flex-col items-end gap-1")
-    .attr("data-user-message-attribution", folded ? "agent" : undefined)
+    .attr(
+      "data-user-message-attribution",
+      folded ? (automation ? "automation" : "agent") : undefined,
+    )
     .children(
       row.attribution === "t3code" &&
         h.p.class("me-1 text-2xs text-muted-foreground/70").children(m(msg("Sent by T3 Code"))),
-      (isSteer || row.guest !== null) &&
+      row.guest !== null &&
         h.div
           .class("flex items-center gap-1 pr-1 text-[11px] text-muted-foreground")
-          .children(
-            isSteer && Icons.rotateCcw(h, 10),
-            h.span.children(
-              row.guest !== null
-                ? m(msg`${{ name: row.guest }} (guest)`)
-                : m(msg({ context: "noun, a message that steers the running turn" })`Steer`),
-            ),
-          ),
+          .children(h.span.children(m(msg`${{ name: row.guest }} (guest)`))),
+      isSteer && props.continuesSteer !== true && steerMarker(h, m, row),
       mediaAboveText && h.div.class("flex max-w-[80%] justify-end").children(mediaBlock),
       h.div
         .class(
@@ -909,9 +1035,14 @@ function renderUserMessage(
               .children(
                 h.span
                   .class("flex shrink-0 text-muted-foreground")
-                  .children(LucideIcon(h, MessagesSquare, { size: 16 })),
+                  .children(
+                    LucideIcon(h, automation ? CalendarClock : MessagesSquare, { size: 16 }),
+                  ),
                 h.span
-                  .class("shrink-0 text-muted-foreground", row.sender ? "max-w-1/2 truncate" : "")
+                  .class(
+                    "shrink-0 text-muted-foreground",
+                    row.sender && !automation ? "max-w-1/2 truncate" : "",
+                  )
                   .children(sender),
                 h.span.class("min-w-0 flex-1 truncate").children(summary.normalize("NFC")),
                 h.span
@@ -975,63 +1106,44 @@ function renderUserMessage(
                 ),
             ),
         ),
-      model.confirmingRewind && row.rewind !== null
-        ? Card.Root(h)
-            .attr("role", "group")
-            .attr("aria-label", m(msg("Rewind to this message")))
-            .class("max-w-[82%] gap-2 p-3 text-xs")
-            .children(
-              h.p.children(
-                m(msg("Rewind to this message? Everything after it is removed from the thread.")),
+      model.confirmingRewind && row.rewind !== null && rewindDialog(h, m, row, row.rewind),
+      (!folded || foldOpen) &&
+        h.div.class(hoverActions, "w-full max-w-[80%] justify-end gap-x-2 pe-1").children(
+          timestampText(h, m, row.createdAt, props, locale),
+          h.div.class("flex items-center gap-0.5").children(
+            row.rewind !== null &&
+              !props.readOnly &&
+              Button(h, {
+                variant: "ghost",
+                size: "icon-xs",
+                disabled: props.busy,
+                onPress: TimelineRowMessage.PressedRewind(),
+              })
+                .attr("aria-label", m(msg("Edit from here")))
+                .attr("title", m(msg("Edit from here")))
+                .children(ThreadIcons.pencil(h, 12)),
+            copyButton(h, model, row.id, row.text, m(msg("Copy message"))),
+            promptLink !== null &&
+              copyButton(
+                h,
+                model,
+                `${row.id}:prompt-link`,
+                promptLink,
+                m(msg("Copy prompt link")),
+                "link",
               ),
-              h.div.class("flex flex-wrap justify-end gap-1.5").children(
-                Button(h, {
-                  variant: "ghost-muted",
-                  size: "compact",
-                  onPress: TimelineRowMessage.CancelledRewind(),
-                }).children(m(msg("Cancel"))),
-                Button(h, {
-                  variant: "outline",
-                  size: "compact",
-                  onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: false }),
-                }).children(m(msg("Rewind conversation"))),
-                row.rewind.canRestoreFiles &&
-                  Button(h, {
-                    variant: "default",
-                    size: "compact",
-                    onPress: TimelineRowMessage.ConfirmedRewind({ restoreFiles: true }),
-                  }).children(m(msg("Rewind and restore files"))),
-              ),
-            )
-        : h.div.class(hoverActions, "w-full max-w-[80%] justify-end gap-x-2 pe-1").children(
-            timestamp(h, time),
-            h.div.class("flex items-center gap-0.5").children(
-              row.rewind !== null &&
-                !props.readOnly &&
-                Button(h, {
-                  variant: "ghost",
-                  size: "icon-xs",
-                  disabled: props.busy,
-                  onPress: TimelineRowMessage.PressedRewind(),
-                })
-                  .attr("aria-label", m(msg("Edit from here")))
-                  .attr("title", m(msg("Edit from here")))
-                  .children(ThreadIcons.pencil(h, 12)),
-              copyButton(h, m, model, row.id, row.text, m(msg("Copy message"))),
-              promptLink !== null &&
-                copyButton(
-                  h,
-                  m,
-                  model,
-                  `${row.id}:prompt-link`,
-                  promptLink,
-                  m(msg("Copy prompt link")),
-                  "link",
-                ),
-            ),
           ),
+        ),
     );
 }
+
+/** apps/web AssistantStatusBadge: a reply that did not complete says how it ended. */
+const statusBadge = (h: H, status: string) =>
+  h.span
+    .class(
+      "rounded-full border border-border/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground",
+    )
+    .children(status);
 
 function renderAssistantMessage(
   h: H,
@@ -1039,25 +1151,30 @@ function renderAssistantMessage(
   row: Extract<ThreadRow, { _tag: "AssistantMessage" }>,
   props: TimelineRowProps,
   model: Model,
+  locale: string | undefined,
 ) {
-  const time = formatTime(row.createdAt, props.timestampFormat, m);
+  const empty = row.text.trim().length === 0;
+  // apps/web: a finished reply with no text says so, unless its run drew a render or an app.
+  const text = row.streaming
+    ? row.text || "…"
+    : empty && !row.embedsResult
+      ? m(msg`(empty response)`)
+      : row.text;
+  // As apps/web, only a turn's answer carries the meta row, not the messages its fold hides.
+  const meta = row.foldId === null && !row.streaming;
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
     .class("group min-w-0 px-1 py-0.5")
     .children(
-      citationSource(
-        h,
-        row.messageId,
-        markdown(h, row.text || (row.streaming ? "…" : ""), props, { findText: true }),
-      ),
-      // As apps/web, only a turn's answer carries the copy, fork and reply actions, not the
-      // messages its fold hides.
-      row.foldId === null &&
-        !row.streaming &&
-        row.text.length > 0 &&
+      citationSource(h, row.messageId, markdown(h, text, props, { findText: true })),
+      !meta &&
+        row.status === "interrupted" &&
+        h.div.class("mt-1.5 flex").children(statusBadge(h, row.status)),
+      meta &&
         h.div.class(hoverActions, "mt-1.5 gap-2").children(
-          copyButton(h, m, model, row.id, row.text, m(msg("Copy message"))),
+          row.status !== "completed" && statusBadge(h, row.status),
+          !empty && copyButton(h, model, row.id, row.text, m(msg("Copy message"))),
           row.canFork &&
             !props.readOnly &&
             row.runId !== null &&
@@ -1071,6 +1188,7 @@ function renderAssistantMessage(
               .attr("title", m(msg("Fork from this response")))
               .children(ThreadIcons.gitFork(h, 12)),
           !props.readOnly &&
+            !empty &&
             Button(h, {
               variant: "ghost-muted",
               size: "icon-xs",
@@ -1079,7 +1197,7 @@ function renderAssistantMessage(
               .attr("aria-label", m(msg("Reply to this response")))
               .attr("title", m(msg("Reply to this response")))
               .children(ThreadIcons.reply(h, 12)),
-          timestamp(h, time),
+          timestampText(h, m, row.updatedAt, props, locale),
         ),
     );
 }
@@ -1149,12 +1267,7 @@ function statusSuffix(h: H, m: M, entry: WorkEntry) {
   if (isThreadActiveStatus(entry.status)) {
     return h.span.class("shrink-0 text-[11px] text-muted-foreground").children(m(msg("Running…")));
   }
-  if (entry.failed) {
-    return h.span
-      .attr("aria-label", m(msg("Tool call failed")))
-      .class("shrink-0 text-error")
-      .children(ThreadIcons.alert(h, 11));
-  }
+  if (entry.failed) return null;
   if (entry.status === "cancelled" || entry.status === "interrupted") {
     return h.span
       .class("shrink-0 text-[11px] text-muted-foreground")
@@ -1169,8 +1282,38 @@ const WORK_ROW =
   "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
 const WORK_GROUP_HEADER = WORK_ROW.replace("py-0", "py-0.5");
 const WORK_LINE = "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed";
-const workIcon = (h: H, icon: ReturnType<typeof entryIcon>) =>
-  h.span.class("flex size-6 shrink-0 items-center justify-center text-icon-muted").children(icon);
+const workIcon = (h: H, icon: ReturnType<typeof entryIcon>, failed = false) =>
+  h.span
+    .class(
+      "flex size-6 shrink-0 items-center justify-center",
+      // apps/web failedToolIconClassName.
+      failed ? "text-tool-error-icon/40" : "text-icon-muted",
+    )
+    .children(icon);
+
+/** apps/web TimelineRowTimestamp: shows while its row is hovered or focused, unless `always`. */
+function rowTimestamp(
+  h: H,
+  m: M,
+  iso: string,
+  props: Pick<TimelineRowProps, "timestampFormat">,
+  locale: string | undefined,
+  always = false,
+) {
+  const time = iso === "" ? "" : formatTime(iso, props.timestampFormat, m);
+  return (
+    time &&
+    h.span
+      .attr("title", formatChatTimestampTooltip(iso, props.timestampFormat, locale, m))
+      .class(
+        "me-1 shrink-0 whitespace-nowrap rounded-md text-xs tabular-nums text-muted-foreground",
+        always
+          ? "static opacity-100"
+          : "pointer-events-none absolute opacity-0 group-hover/timeline-row:pointer-events-auto group-hover/timeline-row:static group-hover/timeline-row:opacity-100 group-focus-within/timeline-row:pointer-events-auto group-focus-within/timeline-row:static group-focus-within/timeline-row:opacity-100",
+      )
+      .children(time)
+  );
+}
 
 function entryHasDetail(entry: WorkEntry) {
   return (
@@ -1302,22 +1445,30 @@ function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps
   if (entry.itemType === "reasoning") {
     return markdown(h, entry.output, props, { className: "text-[13px] text-muted-foreground" });
   }
+  const read = workEntryReadOutput(entry, props.cwd);
+  if (read !== null) return h.pre.class(DETAIL_PRE).children(read);
   const text = [entry.command ? `$ ${entry.command}` : "", entry.output || entry.detail]
     .filter((part) => part.length > 0)
     .join("\n\n");
   return h.pre.class(DETAIL_PRE).children(text || m(msg("No output.")));
 }
 
-function renderEntry(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
-  const hasDetail = entryHasDetail(entry);
+function renderEntry(
+  h: H,
+  m: M,
+  entry: WorkEntry,
+  props: TimelineRowProps,
+  model: Model,
+  locale: string | undefined,
+) {
+  const hasDetail =
+    entryHasDetail(entry) ||
+    (entry.action === "read" && workEntryReadOutput(entry, props.cwd) !== null);
   const state = toggle(model, `entry:${entry.id}`, false);
   const open = state.open;
-  const name = workEntryLabel(entry, m);
+  const name = workEntryLabel(entry, m, props.cwd);
   const label = h.span
-    .class(
-      "min-w-0 flex-1 truncate text-left",
-      entry.failed ? "text-error" : "text-secondary-label",
-    )
+    .class("min-w-0 flex-1 truncate text-left text-secondary-label")
     .attr("title", name)
     .children(name);
   const additions =
@@ -1334,11 +1485,22 @@ function renderEntry(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, mode
     entry.answer.length > 0 &&
     h.span.class("min-w-0 truncate text-foreground").children(entry.answer);
   const content = [
-    workIcon(h, entryIcon(h, entry)),
+    entry.failed
+      ? workIcon(h, entryIcon(h, entry), true)
+          .attr("role", "img")
+          .attr("aria-label", m(msg("Tool call failed")))
+      : workIcon(h, entryIcon(h, entry)),
     answer ? label.class("flex-none max-w-[60%]") : label,
     answer,
     additions,
     statusSuffix(h, m, entry),
+    rowTimestamp(h, m, entry.createdAt, props, locale),
+    // apps/web: a failed tool call ends in a faint X.
+    entry.failed &&
+      h.span
+        .attr("aria-hidden", "true")
+        .class("flex shrink-0 text-tool-error-icon/40")
+        .children(LucideIcon(h, X, { size: 12 })),
     // apps/web TimelineWorkEntryRow: an expandable row ends in a chevron that turns when open.
     hasDetail &&
       h.span
@@ -1358,6 +1520,10 @@ function renderEntry(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, mode
       hasDetail
         ? PlainButton(h, { onPress: state.onPress })
             .attr("aria-expanded", open ? "true" : "false")
+            .attr(
+              "aria-label",
+              entry.failed ? m(msg`${{ label: name }}, tool call failed`) : undefined,
+            )
             .class(WORK_ROW, "cursor-pointer")
             .children(h.span.class(WORK_LINE).children(...content))
         : h.div.class(WORK_ROW).children(h.span.class(WORK_LINE).children(...content)),
@@ -1373,11 +1539,13 @@ function renderWorkGroup(
   row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
   props: TimelineRowProps,
   model: Model,
+  locale: string | undefined,
 ) {
-  if (row.entries.length === 1) {
+  const [first] = row.entries;
+  if (first !== undefined && row.entries.length === 1) {
     return h.div
       .attr("data-timeline-row", "work")
-      .children(renderEntry(h, m, row.entries[0]!, props, model));
+      .children(renderEntry(h, m, first, props, model, locale));
   }
   const state = toggle(model, "group", row.live);
   const open = state.open;
@@ -1404,6 +1572,7 @@ function renderWorkGroup(
               h.span
                 .class("min-w-0 flex-1 truncate text-secondary-label")
                 .children(workGroupSummary(row, m)),
+              first !== undefined && rowTimestamp(h, m, first.createdAt, props, locale),
             ),
         ),
       open &&
@@ -1413,10 +1582,11 @@ function renderWorkGroup(
           .class(
             "scrollbar-gutter-stable ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
           )
-          .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model))),
+          .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model, locale))),
     );
 }
 
+/** apps/web ProposedPlanCard: long plans fold to a preview; its "…" menu copies, downloads or saves. */
 function renderPlan(
   h: H,
   m: M,
@@ -1424,9 +1594,9 @@ function renderPlan(
   props: TimelineRowProps,
   model: Model,
 ) {
-  const title = proposedPlanTitle(row.markdown) ?? "Plan";
-  const body = stripDisplayedPlanMarkdown(row.markdown);
-  const canCollapse = !row.streaming && body.split("\n").length > LONG_PLAN_LINES;
+  const title = proposedPlanTitle(row.markdown) ?? m(msg("Proposed plan"));
+  const canCollapse =
+    row.markdown.length > LONG_PLAN_CHARS || row.markdown.split("\n").length > LONG_PLAN_LINES;
   const state =
     props.citedPlanOpen === undefined
       ? toggle(model, "plan", false)
@@ -1434,9 +1604,18 @@ function renderPlan(
           open: props.citedPlanOpen,
           onPress: TimelineRowMessage.ToggledCitedPlan({ open: !props.citedPlanOpen }),
         };
+  // A find hit shows the whole plan, so the match is on screen.
   const collapsed = canCollapse && !state.open && !matches(props, row.markdown);
-  const actionable =
-    !props.readOnly && !row.streaming && (row.status === "active" || row.status === "proposed");
+  const canSave = !props.readOnly && props.guestShareId === null && props.cwd.length > 0;
+  const items = [
+    {
+      value: "copy",
+      label: model.copiedId === row.id ? m(msg("Copied!")) : m(msg("Copy to clipboard")),
+    },
+    { value: "download", label: m(msg("Download as markdown")) },
+    { value: "save", label: m(msg("Save to workspace")), disabled: !canSave || model.savingPlan },
+  ];
+  const body = (source: string) => markdown(h, source, props, { findText: true });
   return Card.Root(h, { radius: "large" })
     .attr("data-timeline-row", "plan")
     .attr("data-timeline-row-id", row.id)
@@ -1451,126 +1630,318 @@ function renderPlan(
               .attr("data-thread-find-text", "true")
               .class("truncate")
               .children(title),
-            row.streaming &&
-              h.span.class("text-[11px] text-muted-foreground").children(m(msg("Drafting…"))),
           ),
-        !row.streaming &&
-          h.div
-            .attr("role", "group")
-            .attr("aria-label", m(msg("Plan actions")))
-            .class("flex items-center gap-1")
-            .children(
-              copyButton(
-                h,
-                m,
-                model,
-                row.id,
-                `${row.markdown.trimEnd()}\n`,
-                m(msg("Copy to clipboard")),
-              ),
+        Menu.Root(h, {
+          key: "plan-actions",
+          props: { open: model.planMenuOpen, items, side: "bottom", align: "end" },
+          onEmit: Menu.events(h, {
+            onOpen: () => TimelineRowMessage.OpenedPlanMenu(),
+            onClose: () => TimelineRowMessage.DismissedPlanMenu(),
+            onPick: (action) => TimelineRowMessage.PickedPlanAction({ action }),
+          }),
+          view: (menu) =>
+            h.div.class("contents").children(
               Button(h, {
-                variant: "ghost-muted",
-                size: "micro",
-                onPress: TimelineRowMessage.PressedDownloadPlan({ markdown: row.markdown }),
+                variant: "outline",
+                size: "icon-xs",
+                element: menu.trigger({ element: h.button }),
               })
-                .attr("aria-label", m(msg("Download as markdown")))
-                .attr("title", m(msg("Download as markdown")))
-                .children(Icons.download(h, 11)),
-              !props.readOnly &&
-                props.guestShareId === null &&
-                SavePlanToWorkspace(h, {
-                  key: "save-plan",
-                  props: { markdown: row.markdown, threadId: props.threadId, cwd: props.cwd },
-                }),
+                .attr("aria-label", m(msg("Plan actions")))
+                .children(LucideIcon(h, Ellipsis, { size: 16 })),
+              Menu.Popup(h, menu).children(
+                items.map((item) =>
+                  Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+                ),
+              ),
             ),
+        }),
       ),
-      h.div.class("relative mt-4", collapsed ? "max-h-104 overflow-hidden" : "").children(
-        // Only an expanded plan can be cited, as apps/web's.
-        collapsed
-          ? markdown(h, body, props, { findText: true })
-          : citationSource(h, row.id, markdown(h, body, props, { findText: true })),
-        collapsed &&
-          h.div.class(
-            "pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card to-transparent",
+      h.div.class("mt-4").children(
+        h.div
+          .attr("data-thread-find-fold", collapsed ? "" : undefined)
+          .class("relative", collapsed ? "max-h-104 overflow-hidden" : "")
+          .children(
+            // Only an expanded plan can be cited, as apps/web's.
+            collapsed
+              ? body(collapsedPlanPreview(row.markdown, PLAN_PREVIEW_LINES, m))
+              : citationSource(h, row.id, body(stripDisplayedPlanMarkdown(row.markdown))),
+            collapsed &&
+              h.div.class(
+                "pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-linear-to-t from-card/95 via-card/80 to-transparent",
+              ),
+          ),
+        canCollapse &&
+          h.div.class("mt-4 flex justify-center").children(
+            Button(h, { variant: "outline", size: "sm", onPress: state.onPress })
+              .attr("data-scroll-anchor-ignore", "")
+              .children(state.open ? m(msg("Collapse plan")) : m(msg("Expand plan"))),
           ),
       ),
-      (canCollapse || actionable) &&
-        h.div.class("mt-4 flex items-center justify-center gap-2").children(
-          canCollapse &&
-            Button(h, { variant: "outline", size: "compact", onPress: state.onPress }).children(
-              state.open ? m(msg("Collapse plan")) : m(msg("Expand plan")),
-            ),
-          actionable &&
-            Button(h, {
-              variant: "default",
-              size: "compact",
-              disabled: props.busy,
-              onPress: TimelineRowMessage.PressedImplementPlan({ markdown: row.markdown }),
-            }).children(m(msg("Implement plan"))),
-        ),
+      model.savingPlan &&
+        SavePlanToWorkspace(h, {
+          key: "save-plan",
+          props: {
+            markdown: row.markdown,
+            threadId: props.threadId,
+            cwd: props.cwd,
+            initialPath: model.lastPlanPath,
+          },
+          onEmit: (event) => TimelineRowMessage.ClosedSavePlan({ lastPath: event.lastPath }),
+        }),
     );
 }
 
 // As apps/web TimelinePendingApprovalRow APPROVAL_PRESENTATION.
-const APPROVAL_LABELS: Record<string, { readonly label: string; readonly detail: Marked }> = {
+const APPROVAL_PRESENTATION: Record<
+  string,
+  { readonly icon: LucideIconNode; readonly label: Marked; readonly detail: Marked }
+> = {
   command: {
+    icon: Terminal,
     label: msg("Command approval"),
     detail: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
-  "file-change": { label: msg("File change approval"), detail: msg("File change") },
-  file_change: { label: msg("File change approval"), detail: msg("File change") },
-  "file-read": { label: msg("File read approval"), detail: msg("File to read") },
-  permission: { label: msg("App permission approval"), detail: msg("Permission request") },
-  "mcp-elicitation": { label: msg("App access approval"), detail: msg("App access request") },
+  "file-change": {
+    icon: SquarePen,
+    label: msg("File change approval"),
+    detail: msg("File change"),
+  },
+  "file-read": { icon: Eye, label: msg("File read approval"), detail: msg("File to read") },
+  permission: {
+    icon: Wrench,
+    label: msg("App permission approval"),
+    detail: msg("Permission request"),
+  },
+  "mcp-elicitation": {
+    icon: Hammer,
+    label: msg("App access approval"),
+    detail: msg("App access request"),
+  },
 };
 
+// apps/web ComposerPendingApprovalActions DEFAULT_APPROVAL_OPTIONS, less "Cancel", which the
+// thread's approval command does not take yet.
+const DEFAULT_APPROVAL_OPTIONS: ReadonlyArray<{
+  readonly decision: typeof ApprovalDecision.Type;
+  readonly label: Marked;
+}> = [
+  {
+    decision: "decline",
+    label: msg({ context: "verb, response to an approval request" })`Decline`,
+  },
+  { decision: "acceptForSession", label: msg("Always allow this session") },
+  { decision: "accept", label: msg({ context: "verb, response to an approval request" })`Approve` },
+];
+
+const isApprovalDecision = Schema.is(ApprovalDecision);
+
+/** apps/web ApprovalText: what an approval runs, with characters a screen would not draw named. */
+function approvalText(h: H, m: M, text: string, label: string) {
+  const { parts, tail, hiddenLength } = approvalTextParts(text);
+  const box = (drawn: typeof parts, detail: string, name?: string) =>
+    h.code
+      .attr("aria-label", name)
+      .attr("tabindex", "0")
+      .attr("data-approval-detail", detail)
+      .class(
+        "block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+      )
+      .children(
+        drawn.map((part, index) =>
+          part.named
+            ? h.span
+                .key(String(index))
+                .class("rounded-xs bg-warning-surface text-warning-foreground")
+                .children(part.text)
+            : part.text,
+        ),
+      );
+  if (hiddenLength === 0) return box(parts, "complete", label);
+  const hidden = hiddenLength.toLocaleString();
+  return [
+    box(parts, "cut", label),
+    h.span
+      .class("block font-sans text-xs text-warning-foreground")
+      .children(
+        m(
+          msg`${plural({ count: hiddenLength }, { one: gtPart`… ${{ hidden }} character in the middle is not shown.`, other: gtPart`… ${{ hidden }} characters in the middle are not shown.` })} The text ends with:`,
+        ),
+      ),
+    box(tail, "end"),
+  ];
+}
+
+/** apps/web TimelinePendingApprovalRow: a work-log line asking, with the answers under it. */
 function renderApproval(
   h: H,
   m: M,
   row: Extract<ThreadRow, { _tag: "ApprovalRequest" }>,
   props: TimelineRowProps,
+  model: Model,
 ) {
-  const presentation = APPROVAL_LABELS[row.requestKind];
-  const pending = row.status === "pending";
-  const canAnswer = pending && !props.readOnly;
+  const presentation = APPROVAL_PRESENTATION[row.requestKind];
+  const label =
+    row.pushHooks !== null
+      ? PUSH_HOOKS_APPROVAL_LABEL
+      : (presentation?.label ?? msg("Approval requested"));
+  const canAnswer = row.live && !props.readOnly;
+  const options = (
+    row.options ??
+    DEFAULT_APPROVAL_OPTIONS.map((option) => ({ ...option, label: m(option.label), warning: null }))
+  ).flatMap((option) =>
+    isApprovalDecision(option.decision) ? [{ ...option, decision: option.decision }] : [],
+  );
+  const primary = options.filter(
+    (option) => option.decision === "decline" || option.decision === "accept",
+  );
+  const more = options.filter(
+    (option) => option.decision !== "decline" && option.decision !== "accept",
+  );
   const decide = (decision: typeof ApprovalDecision.Type) =>
     TimelineRowMessage.PressedApproval({ requestId: row.requestId, decision });
-  return Alert(h, { variant: pending ? "warning" : "default", size: "card" })
+  return h.div
+    .attr("role", "group")
+    .attr("aria-label", m(label))
     .attr("data-timeline-row", "approval")
-    .attr("aria-label", m(presentation?.label ?? msg("Approval requested")))
+    .attr("data-v2-item-type", "approval_request")
+    .class(WORK_ROW.replace("py-0", "py-0.5"))
     .children(
-      AlertTitle(h)
-        .class("mb-1.5 flex items-center justify-between")
-        .children(
-          h.span.children(m(presentation?.label ?? msg("Approval requested"))),
-          Badge(h, { variant: pending ? "warning" : "secondary", size: "sm" })
-            .class("uppercase")
-            .children(row.status),
+      h.div.class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed").children(
+        h.span.class("flex size-6 shrink-0 items-center justify-center text-icon-muted").children(
+          LucideIcon(h, row.pushHooks !== null ? Terminal : (presentation?.icon ?? Wrench), {
+            size: 16,
+          }),
         ),
-      presentation && AlertDescription(h).class("text-[11px]").children(m(presentation.detail)),
-      row.prompt.length > 0 &&
-        h.pre
-          .class(
-            "my-2 max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-2.5 font-mono text-[11px] text-foreground",
-          )
-          .children(row.prompt),
-      row.reason.length > 0 && h.p.class("mb-2 text-muted-foreground").children(row.reason),
-      canAnswer &&
-        h.div.class("mt-3 flex flex-wrap gap-2").children(
-          Button(h, { variant: "default", size: "compact", onPress: decide("accept") }).children(
-            m(msg({ context: "verb, response to an approval request" })`Approve`),
+        h.div
+          .class("min-w-0 flex-1 pt-0.5 text-secondary-label")
+          .children(
+            row.pushHooks !== null
+              ? h.span
+                  .class("block min-w-0 text-foreground select-text! wrap-anywhere")
+                  .children(m(PUSH_HOOKS_APPROVAL_QUESTION))
+              : approvalText(
+                  h,
+                  m,
+                  row.prompt || m(presentation?.label ?? msg("Approval requested")),
+                  m(presentation?.detail ?? msg("Approval requested")),
+                ),
           ),
-          Button(h, {
-            variant: "outline",
-            size: "compact",
-            onPress: decide("acceptForSession"),
-          }).children(m(msg("Always allow this session"))),
-          Button(h, {
-            variant: "destructive-outline",
-            size: "compact",
-            onPress: decide("decline"),
-          }).children(m(msg({ context: "verb, response to an approval request" })`Decline`)),
+      ),
+      h.div.class("ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs").children(
+        row.pushHooks !== null &&
+          h.dl.class("grid min-w-0 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5").children(
+            pushHooksApprovalRows(row.pushHooks, m).flatMap((detail, index) => [
+              h.dt.key(`t:${index}`).class("text-muted-foreground").children(detail.label),
+              h.dd
+                .key(`d:${index}`)
+                .class("min-w-0 font-mono text-foreground wrap-anywhere")
+                .children(detail.name ? `${detail.name}: ${detail.code}` : detail.code),
+            ]),
+          ),
+        row.appName && h.span.class("text-muted-foreground wrap-anywhere").children(row.appName),
+        row.reason &&
+          h.span.class("text-muted-foreground select-text wrap-anywhere").children(row.reason),
+        h.div.class("flex flex-wrap items-center gap-x-2 gap-y-1").children(
+          ...(row.live
+            ? [
+                h.span
+                  .key("waiting")
+                  .class("inline-flex items-center gap-1 text-warning")
+                  .children(LucideIcon(h, Shield, { size: 12 }), m(msg("Waiting for approval"))),
+                ...(props.readOnly
+                  ? []
+                  : [
+                      h.span
+                        .key("dot")
+                        .attr("aria-hidden", "true")
+                        .class("text-muted-foreground")
+                        .children("·"),
+                      ...primary.map((option) =>
+                        InlineButton(h, {
+                          tone: option.decision === "accept" ? "default" : "muted",
+                          disabled: !canAnswer,
+                          onPress: decide(option.decision),
+                        })
+                          .key(option.decision)
+                          .attr("title", option.warning ?? undefined)
+                          .attr("aria-description", option.warning ?? undefined)
+                          .children(
+                            option.warning !== null && LucideIcon(h, TriangleAlert, { size: 12 }),
+                            h.span.class("whitespace-normal").children(option.label),
+                          ),
+                      ),
+                      more.length > 0 &&
+                        Menu.Root(h, {
+                          key: "more-approval-options",
+                          props: {
+                            open: model.approvalMenuOpen,
+                            items: more.map((option) => ({
+                              value: option.decision,
+                              label: option.label,
+                            })),
+                            side: "top",
+                            align: "end",
+                          },
+                          onEmit: Menu.events(h, {
+                            onOpen: () => TimelineRowMessage.OpenedApprovalMenu(),
+                            onClose: () => TimelineRowMessage.DismissedApprovalMenu(),
+                            onPick: (value) =>
+                              isApprovalDecision(value)
+                                ? TimelineRowMessage.PressedApproval({
+                                    requestId: row.requestId,
+                                    decision: value,
+                                  })
+                                : undefined,
+                          }),
+                          view: (menu) =>
+                            h.span.class("contents").children(
+                              PlainButton(h, {
+                                props: { disabled: !canAnswer },
+                                element: menu.trigger({ element: h.button }),
+                              })
+                                .class(inlineButtonClass({ tone: "muted" }))
+                                .attr("aria-label", m(msg("More approval options")))
+                                .children(
+                                  m(
+                                    msg({
+                                      context: "button that opens more approval options",
+                                    })`More`,
+                                  ),
+                                ),
+                              Menu.Popup(h, menu, { width: "content" }).children(
+                                more.map((option) =>
+                                  Menu.Item(h, menu, { value: option.decision })
+                                    .key(option.decision)
+                                    .attr("title", option.warning ?? undefined)
+                                    .children(
+                                      option.warning !== null &&
+                                        h.span
+                                          .class("text-warning")
+                                          .children(LucideIcon(h, TriangleAlert, { size: 12 })),
+                                      h.span
+                                        .class("min-w-0 whitespace-normal wrap-break-word")
+                                        .children(option.label),
+                                    ),
+                                ),
+                              ),
+                            ),
+                        }),
+                    ]),
+              ]
+            : [
+                h.span
+                  .class("text-warning")
+                  .children(
+                    m(msg("Provider process is gone. Interrupt or restart the run to respond.")),
+                  ),
+              ]),
+          row.fullAccessOverride !== null &&
+            h.span
+              .attr("title", fullAccessOverrideExplanation(row.fullAccessOverride, m))
+              .class(inlineButtonClass({ tone: "muted" }))
+              .children(m(FULL_ACCESS_OVERRIDE_QUESTION)),
         ),
+      ),
     );
 }
 
@@ -1770,6 +2141,99 @@ function withArrow(h: H, text: string) {
     : [before!.trimEnd(), LucideIcon(h, ArrowRight, { size: 12 }), after.join("→").trimStart()];
 }
 
+/**
+ * apps/web TimelineWorkEntryRow for a provider error: a failed one reads in its tone with the
+ * failure under it and its time always shown; a retry in progress or recovered is a plain line.
+ */
+function renderProviderError(
+  h: H,
+  m: M,
+  row: Extract<ThreadRow, { _tag: "ProviderError" }>,
+  props: TimelineRowProps,
+  locale: string | undefined,
+) {
+  const failed = row.status === "failed";
+  const warning = row.usageLimit && row.status !== "completed";
+  if (!failed) {
+    return h.div
+      .attr("data-timeline-row", "provider-error")
+      .attr("data-v2-item-type", "error")
+      .class(WORK_GROUP_HEADER)
+      .children(
+        h.span.class(WORK_LINE).children(
+          h.span
+            .class(
+              "flex size-6 shrink-0 items-center justify-center",
+              warning ? "text-warning" : "text-muted-foreground",
+            )
+            .children(LucideIcon(h, warning ? CircleAlert : Check, { size: 16 })),
+          h.span
+            .class(
+              "min-w-0 flex-1 truncate",
+              warning ? "font-medium text-warning" : "text-foreground/80",
+            )
+            .attr("title", m(row.message))
+            .children(m(row.message)),
+          rowTimestamp(h, m, row.createdAt, props, locale),
+        ),
+      );
+  }
+  // The reset is in the viewer's zone, named so the time is unambiguous.
+  const timeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const resetTime =
+    row.resetAt === null
+      ? null
+      : `${formatUpcomingTimestamp(row.resetAt, props.timestampFormat, undefined, timeZone, m)} (${timeZone})`;
+  const label = row.usageLimit
+    ? resetTime !== null
+      ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
+      : m(msg`Usage limit reached.`)
+    : m(row.message);
+  return h.div
+    .attr("data-timeline-row", "provider-error")
+    .attr("data-v2-item-type", "error")
+    .class(WORK_GROUP_HEADER)
+    .children(
+      h.div
+        .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed")
+        .children(
+          h.span
+            .class(
+              "flex size-6 shrink-0 items-center justify-center",
+              row.usageLimit ? "text-warning" : "text-destructive",
+            )
+            .children(LucideIcon(h, CircleAlert, { size: 16 })),
+          h.span
+            .class(
+              "min-w-0 flex-1 pt-0.5 text-sm font-medium wrap-anywhere",
+              row.usageLimit ? "text-warning" : "text-destructive",
+            )
+            .children(label),
+          h.span.class("pt-0.5").children(rowTimestamp(h, m, row.createdAt, props, locale, true)),
+        ),
+      !row.usageLimit &&
+        row.detail &&
+        h.p
+          .class(
+            "ms-7 whitespace-pre-wrap break-words py-1 text-sm leading-relaxed text-foreground/80",
+          )
+          .children(row.detail),
+      row.verificationUrl !== null &&
+        h.div
+          .class("ms-7 pb-1")
+          .children(
+            LinkButton(h, { variant: "outline", size: "xs", href: row.verificationUrl }).children(
+              m(msg("Verify Google account")),
+              LucideIcon(h, ExternalLink, { size: 12 }),
+            ),
+          ),
+      // apps/web's workspace-preparation Retry under the failed row.
+      row.retryRunId !== undefined &&
+        !props.readOnly &&
+        h.div.class("ms-7 pb-1").children(retryButton(h, m, row.retryRunId, true)),
+    );
+}
+
 // apps/web ContextCompactionTimelineRow.
 function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
   const failed = row.failure !== null;
@@ -1779,6 +2243,7 @@ function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compactio
   const rule = () => h.span.class("h-px flex-1", failed ? "bg-destructive/30" : "bg-border/70");
   return h.div
     .attr("data-timeline-row", "compaction")
+    .attr("data-active", row.active ? "true" : undefined)
     .attr("role", "separator")
     .attr("aria-label", failed ? `${label}: ${row.failure}` : label)
     .class(
@@ -1965,9 +2430,9 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
   const row = props.row;
   switch (row._tag) {
     case "UserMessage":
-      return renderUserMessage(h, m, row, props, model);
+      return renderUserMessage(h, m, row, props, model, locale);
     case "AssistantMessage":
-      return renderAssistantMessage(h, m, row, props, model);
+      return renderAssistantMessage(h, m, row, props, model, locale);
     case "SentMessage":
       return (
         h.div
@@ -1978,11 +2443,13 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
           .children(citationSource(h, row.id, markdown(h, row.text, props, { findText: true })))
       );
     case "WorkGroup":
-      return renderWorkGroup(h, m, row, props, model);
+      return renderWorkGroup(h, m, row, props, model, locale);
     case "ProposedPlan":
       return renderPlan(h, m, row, props, model);
     case "ApprovalRequest":
-      return renderApproval(h, m, row, props);
+      return renderApproval(h, m, row, props, model);
+    case "ProviderError":
+      return renderProviderError(h, m, row, props, locale);
     case "UserInputRequest":
       return QuestionCard(h, {
         // A read-only viewer sees the questions with their options shut.
@@ -2053,21 +2520,37 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
     case "SecretRequest":
       return SecretRequestCard(h, { props: readOnlyRequest(row, props) });
     case "FeedbackRequest":
-      return FeedbackRequestCard(h, { props: readOnlyRequest(row, props) });
+      return FeedbackRequestCard(h, { props: { ...row, canAnswer: !props.readOnly } });
     case "LinkRequest":
       return LinkRequestCard(h, { props: readOnlyRequest(row, props) });
     case "Working":
+      // apps/web WorkingTimelineRow: a ruled row heading the running turn.
       return h.div
         .attr("data-timeline-row", "working")
         .attr("aria-live", "polite")
-        .class("flex h-6 items-center gap-2 px-1 text-sm text-muted-foreground")
+        .class("border-b border-border/60 pb-2 pt-1")
         .children(
-          row.preparing === true
-            ? h.span.class("shrink-0 whitespace-nowrap").children(m(msg("Setting up worktree…")))
-            : WorkingTimer(h, { props: { startedAt: row.startedAt } }),
-          row.backgroundSetup !== undefined &&
-            !props.readOnly &&
-            backgroundSetupChip(h, m, row.backgroundSetup, props, model),
+          h.div
+            .class(
+              "flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums",
+            )
+            .children(
+              h.span.class("relative shrink-0 overflow-hidden whitespace-nowrap").children(
+                row.preparing === true
+                  ? m(msg("Setting up worktree…"))
+                  : row.compacting
+                    ? h.span.class("inline-flex items-center gap-1.5").children(
+                        LucideIcon(h, Minimize2, { size: 12 }),
+                        WorkingTimer(h, {
+                          props: { startedAt: row.startedAt, activity: "compacting" },
+                        }),
+                      )
+                    : WorkingTimer(h, { props: { startedAt: row.startedAt, activity: "working" } }),
+              ),
+              row.backgroundSetup !== undefined &&
+                !props.readOnly &&
+                backgroundSetupChip(h, m, row.backgroundSetup, props, model),
+            ),
         );
     case "WorktreeSetup":
       return h.div.attr("data-timeline-row", "worktree-setup").children(
@@ -2114,7 +2597,15 @@ export const TimelineRow = Html.component({
   },
 })
   .make({
-    init: () => ({ expanded: {}, copiedId: null, confirmingRewind: false }),
+    init: () => ({
+      expanded: {},
+      copiedId: null,
+      confirmingRewind: false,
+      planMenuOpen: false,
+      approvalMenuOpen: false,
+      savingPlan: false,
+      lastPlanPath: "",
+    }),
     update: {
       ToggledItem: ($, { disclosure, open }) =>
         $.evolve({ expanded: (map) => ({ ...map, [disclosure]: open }) }).emit(
@@ -2136,9 +2627,21 @@ export const TimelineRow = Html.component({
             return $.emit(TimelineRowEvents.RequestedOpenChangeRequest(event));
         }
       },
-      PressedCopy: ($, { id, text }) => $.run(CopyText.make({ id, text })),
-      CompletedCopy: ($, { id }) =>
+      PressedCopy: ($, { id, text, kind }) => $.run(CopyText.make({ id, text, kind })),
+      SucceededCopyText: ($, { id }) =>
         $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
+      FailedCopyText: ($, { kind, message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: `copy:${$.props.row.id}`,
+            variant: "error",
+            title: kind === "plan" ? m(msg`Could not copy plan`) : m(msg("Failed to copy")),
+            description: message,
+          }),
+        );
+      },
       ElapsedCopyFeedback: ($, { id }) =>
         $.model.copiedId === id ? $.evolve({ copiedId: null }) : $,
       PressedRewind: ($) => $.evolve({ confirmingRewind: true }),
@@ -2158,11 +2661,32 @@ export const TimelineRow = Html.component({
       PressedFork: ($, { runId }) => $.emit(TimelineRowEvents.RequestedFork({ runId })),
       PressedReply: ($, { text }) =>
         $.emit(TimelineRowEvents.RequestedReply({ text: replyQuote(text) })),
-      PressedImplementPlan: ($, { markdown }) =>
-        $.emit(TimelineRowEvents.RequestedImplementPlan({ markdown })),
-      PressedDownloadPlan: ($, { markdown }) => $.run(DownloadPlan.make({ markdown })),
+      OpenedPlanMenu: ($) => $.evolve({ planMenuOpen: true }),
+      DismissedPlanMenu: ($) => $.evolve({ planMenuOpen: false }),
+      PickedPlanAction: ($, { action }) => {
+        const row = $.props.row;
+        const step = $.evolve({ planMenuOpen: false });
+        if (row._tag !== "ProposedPlan") return step;
+        switch (action) {
+          case "copy":
+            return step.run(
+              CopyText.make({ id: row.id, text: planExportMarkdown(row.markdown), kind: "plan" }),
+            );
+          case "download":
+            return step.run(DownloadPlan.make({ markdown: row.markdown }));
+          case "save":
+            return step.evolve({ savingPlan: true });
+          default:
+            return step;
+        }
+      },
+      ClosedSavePlan: ($, { lastPath }) => $.evolve({ savingPlan: false, lastPlanPath: lastPath }),
+      OpenedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: true }),
+      DismissedApprovalMenu: ($) => $.evolve({ approvalMenuOpen: false }),
       PressedApproval: ($, { requestId, decision }) =>
-        $.emit(TimelineRowEvents.DecidedApproval({ requestId, decision })),
+        $.evolve({ approvalMenuOpen: false }).emit(
+          TimelineRowEvents.DecidedApproval({ requestId, decision }),
+        ),
       SubmittedQuestion: ($, { requestId, answers }) =>
         $.emit(TimelineRowEvents.AnsweredQuestion({ requestId, answers })),
       DismissedQuestion: ($, { requestId }) =>

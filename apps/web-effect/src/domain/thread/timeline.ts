@@ -33,6 +33,9 @@ import {
 import {
   contextCompactionLabel,
   contextCompactionTokenCounts,
+  commandlessCommandLabel,
+  liveActivityToolStatus,
+  normalizeCompactToolLabel,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolGroupAction,
@@ -63,8 +66,11 @@ import {
   ThreadGuestShare,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   WorktreeSetupSnapshot,
+  ProviderApprovalFullAccessOverride,
+  ProviderApprovalPushHooks,
 } from "@t3tools/contracts";
 import {
+  IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
   resolveUserMessagePresentation,
 } from "@t3tools/client-runtime/user-message";
@@ -92,7 +98,17 @@ import {
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
+import {
+  dynamicToolTitle,
+  formatReadToolLabel,
+  formatSearchToolLabel,
+} from "@t3tools/shared/toolActivityCopy";
+import { formatFilePathPosition, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import {
+  isHostPath,
+  isWindowsAbsolutePath,
+  stripSlashPrefixedWindowsDrive,
+} from "@t3tools/shared/path";
 import { mFallback, msg, plural, part as gtPart } from "gt-i18n";
 import { asText, storedMessages } from "../../i18n/messages.ts";
 import type { M } from "gt-i18n";
@@ -110,6 +126,8 @@ import { countDiffLines } from "../../lib/diffStats.ts";
 
 export const WorkEntry = Schema.Struct({
   id: Schema.String,
+  /** When it started, the row's hover timestamp; empty where nothing says. */
+  createdAt: Schema.String,
   itemType: Schema.String,
   label: Schema.String,
   detail: Schema.String,
@@ -220,6 +238,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     attribution: Schema.NullOr(Schema.Literals(["automation", "agent", "t3code", "guest"])),
     sender: Schema.NullOr(Schema.String),
     intent: Schema.String,
+    /** A steer the agent has not read yet. */
+    unread: Schema.Boolean,
     rewind: Schema.NullOr(RewindTarget),
   },
   AssistantMessage: {
@@ -230,6 +250,12 @@ export const ThreadRow = UiSchema.TaggedEnum({
     text: Schema.String,
     streaming: Schema.Boolean,
     createdAt: Schema.String,
+    /** When it last changed: its timestamp, as apps/web's meta row shows. */
+    updatedAt: Schema.String,
+    /** The item's status; anything but `completed` shows as a badge. */
+    status: Schema.String,
+    /** Its run drew an HTML render or app, so an empty reply is not "(empty response)". */
+    embedsResult: Schema.Boolean,
     canFork: Schema.Boolean,
   },
   WorkGroup: {
@@ -256,6 +282,21 @@ export const ThreadRow = UiSchema.TaggedEnum({
     prompt: Schema.String,
     reason: Schema.String,
     status: Schema.String,
+    appName: Schema.String,
+    /** The provider's own choices, labelled by it; null for the built-in four. */
+    options: Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          decision: Schema.String,
+          label: Schema.String,
+          warning: Schema.NullOr(Schema.String),
+        }),
+      ),
+    ),
+    /** False once the provider process that asked is gone. */
+    live: Schema.Boolean,
+    fullAccessOverride: Schema.NullOr(ProviderApprovalFullAccessOverride),
+    pushHooks: Schema.NullOr(ProviderApprovalPushHooks),
   },
   UserInputRequest: {
     id: Schema.String,
@@ -290,6 +331,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     before: Schema.NullOr(Schema.String),
     after: Schema.NullOr(Schema.String),
     failure: Schema.NullOr(Schema.String),
+    /** Still compacting: the label shimmers. */
+    active: Schema.Boolean,
   },
   /** apps/web TimelineSystemDivider: a ruled, centered lifecycle label. */
   Divider: {
@@ -380,9 +423,13 @@ export const ThreadRow = UiSchema.TaggedEnum({
     local: Schema.Boolean,
     ...RequestState,
   },
+  /**
+   * `compacting`: the turn waits on a compaction before sending, so the row says that instead.
+   */
   Working: {
     id: Schema.String,
     startedAt: Schema.String,
+    compacting: Schema.Boolean,
     /** Worktree setup still running after the agent started, shown as a chip on this row. */
     backgroundSetup: Schema.optional(WorktreeSetupSnapshot),
     /** The run's worktree is still being prepared: the row says so instead of timing work. */
@@ -390,6 +437,23 @@ export const ThreadRow = UiSchema.TaggedEnum({
   },
   /** apps/web WorktreeSetupCard; `embedded` is the folded form once the agent has started. */
   WorktreeSetup: { id: Schema.String, snapshot: WorktreeSetupSnapshot, embedded: Schema.Boolean },
+  /**
+   * apps/web TimelineWorkEntryRow for a provider error: a failed one draws its own work-log line;
+   * a retry in progress or recovered reads as a plain entry. `message` is stored copy.
+   */
+  ProviderError: {
+    id: Schema.String,
+    foldId: FoldId,
+    createdAt: Schema.String,
+    status: Schema.String,
+    usageLimit: Schema.Boolean,
+    resetAt: Schema.NullOr(Schema.String),
+    message: Schema.String,
+    detail: Schema.String,
+    verificationUrl: Schema.NullOr(Schema.String),
+    /** A failed worktree preparation that can run again. */
+    retryRunId: Schema.optional(RunId),
+  },
   /** apps/web ThreadStatusLine: a settled or snoozed thread says so at its end. */
   Status: {
     id: Schema.String,
@@ -709,8 +773,84 @@ function presentationEntry(
   }
 }
 
-function displayLabel(entry: WorkLogPresentationEntry, resolve: M = mFallback): string {
-  if (entry.itemType === "reasoning") {
+const toolDataRecord = (entry: WorkLogPresentationEntry) =>
+  entry.toolData !== null && typeof entry.toolData === "object" && !Array.isArray(entry.toolData)
+    ? (entry.toolData as Record<string, unknown>)
+    : undefined;
+
+/** apps/web MessagesTimeline.logic workEntryReadRawPaths. */
+function readRawPaths(entry: WorkLogPresentationEntry): ReadonlyArray<string> {
+  const changed = entry.changedFiles ?? [];
+  if (changed.length > 0) return changed;
+  const structured = entry.structuredPayload;
+  if (structured?.type === "dynamic_tool") {
+    const paths = collectToolFilePaths({ input: structured.input });
+    if (paths.length > 0) return paths;
+  }
+  const data = toolDataRecord(entry);
+  return collectToolFilePaths(data && "input" in data ? data.input : data);
+}
+
+/** apps/web filePathDisplay formatWorkspaceRelativePath: a path inside the workspace, from its folder. */
+export function formatWorkspaceRelativePath(
+  pathWithPosition: string,
+  workspaceRoot: string | undefined,
+): string {
+  const position = splitFilePathPosition(pathWithPosition);
+  // A POSIX file name may contain `\`, so only Windows roots fold it into a separator.
+  const windows =
+    !workspaceRoot ||
+    isWindowsAbsolutePath(stripSlashPrefixedWindowsDrive(workspaceRoot)) ||
+    workspaceRoot.startsWith("//");
+  const normalize = (path: string) =>
+    windows ? stripSlashPrefixedWindowsDrive(path.replaceAll("\\", "/")) : path;
+  const normalizedPath = normalize(position.path);
+  let displayPath = normalizedPath;
+  if (workspaceRoot) {
+    const root = normalize(workspaceRoot).replace(/\/+$/, "");
+    const label = root.split("/").pop() ?? "";
+    const compared = windows ? normalizedPath.toLowerCase() : normalizedPath;
+    const rootCompared = windows ? root.toLowerCase() : root;
+    if (compared === rootCompared) {
+      displayPath = label;
+    } else if (compared.startsWith(`${rootCompared}/`)) {
+      displayPath = `${label}/${normalizedPath.slice(root.length + 1)}`;
+    } else if (!isHostPath(normalizedPath)) {
+      displayPath = compared.startsWith(`${windows ? label.toLowerCase() : label}/`)
+        ? normalizedPath
+        : `${label}/${normalizedPath.replace(/^\.\/+/, "").replace(/^\/+/, "")}`;
+    }
+  }
+  return formatFilePathPosition({ ...position, path: displayPath });
+}
+
+/** apps/web MessagesTimeline.logic workEntryReadOutput: a read's files, absolute, one per line. */
+export function workEntryReadOutput(entry: WorkEntry, workspaceRoot: string): string | null {
+  const item = itemByEntry.get(entry);
+  if (item === undefined || entry.action !== "read") return null;
+  const root = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+  const paths = [
+    ...new Set(
+      readRawPaths(presentationEntry(item))
+        .map((path) => {
+          const trimmed = path.trim().replaceAll("\\", "/");
+          if (!root || isHostPath(trimmed)) return trimmed;
+          return `${root}/${trimmed.replace(/^\.\//, "").replace(/^\/+/, "")}`;
+        })
+        .filter((path) => path.length > 0),
+    ),
+  ];
+  return paths.length > 0 ? paths.join("\n") : null;
+}
+
+/** apps/web MessagesTimeline.logic workEntryDisplayLabel; paths read from `workspaceRoot`. */
+function displayLabel(
+  entry: WorkLogPresentationEntry,
+  resolve: M = mFallback,
+  workspaceRoot?: string,
+): string {
+  if (entry.itemType === "system_notice") return entry.label;
+  if (entry.itemType === "reasoning" || entry.tone === "thinking") {
     // split/join, not a global replace: V8 returns the replace result as a rope with a node per
     // word, and a long reasoning label held in its row costs ~10x its text.
     return entry.detail?.trim().split(/\s+/).join(" ") || entry.label;
@@ -718,36 +858,64 @@ function displayLabel(entry: WorkLogPresentationEntry, resolve: M = mFallback): 
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   if (entry.command?.trim()) return commandDisplayText(entry.command);
+  const commandless = commandlessCommandLabel(
+    entry,
+    liveActivityToolStatus(entry.toolLifecycleStatus, false),
+    resolve,
+  );
+  if (commandless) return commandless;
   const action = toolGroupAction(entry);
-  if (action === "read") {
-    const [path] = collectToolFilePaths(
-      entry.toolData && typeof entry.toolData === "object"
-        ? (entry.toolData as Record<string, unknown>).input
-        : undefined,
-    );
-    if (path) return formatReadToolLabel(path, 0, resolve);
+  const isSearch = action === "file-search" || action === "code-search" || action === "search";
+  if (isSearch) {
+    const searchLabel =
+      entry.itemType === "file_search"
+        ? entry.label
+        : formatSearchToolLabel(toolDataRecord(entry), resolve);
+    if (searchLabel) return searchLabel;
   }
+  const readPaths =
+    action === "read"
+      ? readRawPaths(entry).map((path) => formatWorkspaceRelativePath(path, workspaceRoot))
+      : [];
+  if (readPaths[0]) return formatReadToolLabel(readPaths[0], readPaths.length - 1, resolve);
+  const item = entry.structuredPayload;
+  const providerRetry = item?.type === "error" && item.retry !== undefined;
+  const title =
+    item?.type === "dynamic_tool"
+      ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
+      : null;
+  if (title) return title;
+  const detail = entry.detail?.trim();
+  const detailIsSearchOutput = isSearch && /[\r\n]/.test(detail ?? "");
+  if (detail && !providerRetry && action !== "read" && !detailIsSearchOutput) return detail;
   const [firstPath] = entry.changedFiles ?? [];
-  if (firstPath && entry.itemType === "file_change") {
-    return entry.changedFiles!.length === 1
-      ? firstPath
+  if (firstPath) {
+    const path = formatWorkspaceRelativePath(firstPath, workspaceRoot);
+    const count = entry.changedFiles!.length - 1;
+    return count === 0
+      ? path
       : resolve(
-          msg`${plural({ count: entry.changedFiles!.length - 1 }, { one: gtPart`${{ path: firstPath }} +${{ count: entry.changedFiles!.length - 1 }} more`, other: gtPart`${{ path: firstPath }} +${{ count: entry.changedFiles!.length - 1 }} more` })}`,
+          msg`${plural({ count }, { one: gtPart`${{ path }} +${{ count }} more`, other: gtPart`${{ path }} +${{ count }} more` })}`,
         );
   }
-  return entry.label;
+  if (action === "read" && !entry.viewedImagePath) return resolve(msg("Read file"));
+  const heading = normalizeCompactToolLabel(entry.toolTitle || entry.label);
+  return `${heading.charAt(0).toUpperCase()}${heading.slice(1)}`;
 }
 
 // The item each projected work entry came from, so labels resolve in the language a row
 // renders in rather than the one it was projected in.
 const itemByEntry = new WeakMap<WorkEntry, OrchestrationV2TurnItem>();
 
-/** A work entry's label in `resolve`'s language; English for an entry with no item behind it. */
-export function workEntryLabel(entry: WorkEntry, resolve: M): string {
+/**
+ * A work entry's label in `resolve`'s language, its paths from the thread's workspace root; English
+ * for an entry with no item behind it.
+ */
+export function workEntryLabel(entry: WorkEntry, resolve: M, workspaceRoot?: string): string {
   const item = itemByEntry.get(entry);
   if (item === undefined || entry.answer.length > 0) return entry.label;
   if (item.type === "web_search" && item.patterns?.length) return entry.label;
-  return displayLabel(presentationEntry(item, resolve), resolve);
+  return displayLabel(presentationEntry(item, resolve), resolve, workspaceRoot || undefined);
 }
 
 /** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
@@ -788,6 +956,7 @@ function workEntryFor(
 ) {
   const base: WorkEntry = {
     id: item.id,
+    createdAt: presentation.createdAt,
     itemType: item.type,
     label: displayLabel(presentation),
     detail: item.type === "reasoning" ? "" : (presentation.detail ?? ""),
@@ -1267,8 +1436,10 @@ export function projectThreadSnapshot(
   };
   const detail = projectThreadDetail(projection, readByThreadView);
   const messageText = new Map(projection.messages.map((m) => [m.id as string, m.text]));
-  const pendingRequests = new Set(
-    projection.runtimeRequests.filter((r) => r.status === "pending").map((r) => r.id as string),
+  const pendingRequests = new Map(
+    projection.runtimeRequests
+      .filter((r) => r.status === "pending")
+      .map((r) => [r.id as string, r]),
   );
   const planStatus = new Map(
     projection.plans.map((plan) => [
@@ -1279,6 +1450,21 @@ export function projectThreadSnapshot(
   const runById = new Map(projection.runs.map((run) => [run.id as string, run]));
   const rewind = rewindTargets(projection);
   const retryableRuns = workspacePreparationRetryRunIds(projection.runs, projection.turnItems);
+  // apps/web MessagesTimeline.logic embeddedResultRunIds: an empty reply beside these says nothing.
+  const embeddedResultRuns = new Set<string>();
+  for (const { item } of projection.visibleTurnItems) {
+    if (
+      item.runId !== null &&
+      item.type === "dynamic_tool" &&
+      ((item.status === "completed" && htmlRenderFromToolItem(item) !== undefined) ||
+        mcpAppFromToolItem(item) !== undefined)
+    ) {
+      embeddedResultRuns.add(item.runId);
+    }
+  }
+  const activeRun = projection.runs.find(
+    (run) => isThreadActiveStatus(run.status) && run.status !== "queued",
+  );
 
   const entries: Array<Entry> = [];
   const interruptedRuns = new Set<string | null>();
@@ -1314,20 +1500,28 @@ export function projectThreadSnapshot(
         // A /compact turn shows as its compaction, or as a bare divider until one lands.
         const command = { role: "user", ...item };
         if (runId !== null && isCompactionCommandMessage(command)) {
-          compactionRuns.set(runId, idleCompactionOf(command) ?? null);
+          const reason = idleCompactionOf(command) ?? null;
+          compactionRuns.set(runId, reason);
+          // apps/web: a /compact turn still running reads "Compacting…" until its compaction lands.
+          const pending = activeRun?.id === runId;
           entries.push({
             kind: "user",
             ...time,
             steer: false,
-            row: cached(rowCache, item, "compaction", () =>
+            row: cached(rowCache, item, pending ? "compacting" : "compaction", () =>
               ThreadRow.Compaction({
                 id: `compaction:${runId}`,
                 foldId: null,
                 title: "",
-                label: msg("Context compaction"),
+                label: pending
+                  ? reason
+                    ? IDLE_COMPACTING_LABELS[reason]
+                    : msg("Compacting context")
+                  : msg("Context compaction"),
                 before: null,
                 after: null,
                 failure: null,
+                active: pending,
               }),
             ),
           });
@@ -1368,7 +1562,7 @@ export function projectThreadSnapshot(
           scheduledTaskId: item.scheduledTaskId,
           context: item.context,
         });
-        const sig = `${text.length}:${target?.checkpointId ?? ""}:${target?.canRestoreFiles ?? ""}`;
+        const sig = `${text.length}:${item.status}:${target?.checkpointId ?? ""}:${target?.canRestoreFiles ?? ""}`;
         entries.push({
           kind: "user",
           ...time,
@@ -1387,6 +1581,7 @@ export function projectThreadSnapshot(
               attribution: presentation.attribution,
               sender: item.linkedSender?.title?.trim() || null,
               intent: item.inputIntent,
+              unread: item.status === "pending",
               rewind: target,
             }),
           ),
@@ -1395,21 +1590,29 @@ export function projectThreadSnapshot(
       }
       case "assistant_message": {
         const text = item.text || messageText.get(item.messageId) || "";
+        const embedsResult = runId !== null && embeddedResultRuns.has(runId);
         entries.push({
           kind: "assistant",
           ...time,
           end: iso(item.updatedAt),
-          row: cached(rowCache, item, String(text.length), () =>
-            ThreadRow.AssistantMessage({
-              id: item.id,
-              messageId: item.messageId,
-              foldId: null,
-              runId,
-              text,
-              streaming: item.streaming,
-              createdAt,
-              canFork: local && runId !== null && !item.streaming,
-            }),
+          row: cached(
+            rowCache,
+            item,
+            `${text.length}:${item.status}:${iso(item.updatedAt)}:${embedsResult}`,
+            () =>
+              ThreadRow.AssistantMessage({
+                id: item.id,
+                messageId: item.messageId,
+                foldId: null,
+                runId,
+                text,
+                streaming: item.streaming,
+                createdAt,
+                updatedAt: iso(item.updatedAt),
+                status: item.status,
+                embedsResult,
+                canFork: local && runId !== null && !item.streaming,
+              }),
           ),
         });
         continue;
@@ -1425,9 +1628,11 @@ export function projectThreadSnapshot(
           }),
         );
         continue;
-      case "approval_request":
-        if (pendingRequests.has(item.requestId)) {
-          card("standalone", "pending", () =>
+      case "approval_request": {
+        const request = pendingRequests.get(item.requestId);
+        if (request !== undefined) {
+          const live = request.responseCapability.type === "live";
+          card("standalone", `pending:${live}`, () =>
             ThreadRow.ApprovalRequest({
               id: item.id,
               requestId: item.requestId,
@@ -1435,11 +1640,22 @@ export function projectThreadSnapshot(
               prompt: item.prompt ?? "",
               reason: item.reason ?? "",
               status: "pending",
+              appName: item.appName ?? "",
+              options:
+                item.options?.map((option) => ({
+                  decision: option.decision,
+                  label: option.label,
+                  warning: option.warning ?? null,
+                })) ?? null,
+              live,
+              fullAccessOverride: item.fullAccessOverride ?? null,
+              pushHooks: item.pushHooks ?? null,
             }),
           );
           continue;
         }
         break;
+      }
       case "user_input_request":
         if (pendingRequests.has(item.requestId)) {
           card("standalone", "pending", () =>
@@ -1489,14 +1705,16 @@ export function projectThreadSnapshot(
           item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE
             ? item.runId
             : null;
-        card("card", retryRunId ?? "", () =>
-          ThreadRow.Notice({
-            inline: false,
-            mcpSignIn: null,
+        card("card", `${item.status}:${retryRunId ?? ""}`, () =>
+          ThreadRow.ProviderError({
             id: item.id,
             foldId: null,
-            tone: item.status === "completed" ? "info" : "error",
+            createdAt,
+            status: item.status,
+            usageLimit: item.failure.class === "usage_limit",
+            resetAt: item.failure.resetAt ?? null,
             ...providerErrorPresentation(item),
+            verificationUrl: item.failure.verificationUrl ?? null,
             ...(retryRunId === null ? {} : { retryRunId }),
           }),
         );
@@ -1581,15 +1799,20 @@ export function projectThreadSnapshot(
           item.status !== "cancelled" &&
           item.status !== "interrupted" &&
           !isThreadActiveStatus(item.status);
+        const active = isThreadActiveStatus(item.status);
         card("card", `${item.status}:${tokens?.after ?? ""}`, () =>
           ThreadRow.Compaction({
             id: item.id,
             foldId: null,
             title: compacted && reason ? IDLE_COMPACTION_TITLES[reason] : "",
-            label: contextCompactionLabel(item, encode),
+            label:
+              active && reason
+                ? IDLE_COMPACTING_LABELS[reason]
+                : contextCompactionLabel(item, encode),
             before: tokens?.before ?? null,
             after: tokens?.after ?? null,
             failure: failed ? item.summary?.trim() || null : null,
+            active,
           }),
         );
         continue;
@@ -1731,14 +1954,20 @@ export function projectThreadSnapshot(
     }
   }
 
-  // A /compact turn whose compaction landed shows only that compaction.
+  // A /compact turn whose compaction landed shows only that compaction. One compacting on return
+  // shows in the working row instead, as apps/web's activeCompactionRunId.
+  const compactingOnReturn =
+    activeRun !== undefined && compactionRuns.get(activeRun.id) === "onReturn"
+      ? activeRun.id
+      : null;
   const shown = entries.filter(
     (entry) =>
       !(
-        entry.kind === "user" &&
+        "row" in entry &&
         entry.row._tag === "Compaction" &&
         entry.runId !== null &&
-        compactedRuns.has(entry.runId)
+        ((entry.kind === "user" && compactedRuns.has(entry.runId)) ||
+          (entry.runId === compactingOnReturn && entry.row.active))
       ),
   );
   entries.length = 0;
@@ -1848,15 +2077,24 @@ export function projectThreadSnapshot(
     });
   }
 
-  const activeRun = projection.runs.find(
-    (run) => isThreadActiveStatus(run.status) && run.status !== "queued",
-  );
   if (activeRun) {
-    rows.push(
+    // apps/web activeTurnHeaderIndex: the row heads the running turn, after the message that
+    // started it (a steer starts none).
+    const boundary = rows.findLastIndex(
+      (row) =>
+        (row._tag === "UserMessage" &&
+          row.intent !== "steer" &&
+          row.intent !== "promoted_queued_to_steer") ||
+        row._tag === "Notification",
+    );
+    rows.splice(
+      boundary + 1,
+      0,
       ThreadRow.Working({
         id: `working:${activeRun.id}`,
         startedAt: iso(activeRun.workStartedAt ?? activeRun.startedAt ?? activeRun.requestedAt),
         ...(activeRun.status === "preparing" ? { preparing: true } : {}),
+        compacting: compactingOnReturn !== null,
       }),
     );
   }
@@ -2036,6 +2274,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
     work.length = 0;
   };
   const blank = {
+    createdAt: "",
     detail: "",
     command: "",
     failed: false,
@@ -2073,6 +2312,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             attribution: null,
             sender: null,
             intent: "turn_start",
+            unread: false,
             rewind: null,
           }),
         ),
@@ -2086,6 +2326,9 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
             text,
             streaming,
             createdAt,
+            updatedAt: createdAt,
+            status: streaming ? "running" : "completed",
+            embedsResult: false,
             canFork: false,
           }),
         ),
@@ -2134,8 +2377,20 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           additions,
           deletions,
         }),
-      // Without a projection the card keeps its resolved status in place.
-      ApprovalRequest: (approval) => pushRow(ThreadRow.ApprovalRequest(approval)),
+      // As the projection path, only a pending approval asks; an answered one leaves no row.
+      ApprovalRequest: (approval) => {
+        if (approval.status !== "pending") return;
+        pushRow(
+          ThreadRow.ApprovalRequest({
+            ...approval,
+            appName: "",
+            options: null,
+            live: true,
+            fullAccessOverride: null,
+            pushHooks: null,
+          }),
+        );
+      },
       UserInputRequest: (request) => pushRow(ThreadRow.UserInputRequest(request)),
       TodoList: ({ id, steps }) =>
         work.push({
@@ -2178,7 +2433,9 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
   }
   flush();
   if (isThreadActiveStatus(detail.status)) {
-    rows.push(ThreadRow.Working({ id: `working:${detail.threadId}`, startedAt: "" }));
+    rows.push(
+      ThreadRow.Working({ id: `working:${detail.threadId}`, startedAt: "", compacting: false }),
+    );
   }
   return { detail, rows, meta: emptyThreadMeta };
 }
@@ -2196,6 +2453,7 @@ export function rowSearchText(row: ThreadRow): string {
         "\n",
       );
     case "Notice":
+    case "ProviderError":
       return `${row.message}\n${row.detail}`;
     case "Notification":
       return row.summary;

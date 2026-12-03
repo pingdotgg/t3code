@@ -16,7 +16,11 @@ const WorkingTimerMessage = UiSchema.TaggedEnum({
 /** Its own component, so the per-second tick repaints only this label, not the timeline. */
 export const WorkingTimer = Html.component({
   name: "WorkingTimer",
-  props: Schema.Struct({ startedAt: Schema.String }),
+  props: Schema.Struct({
+    startedAt: Schema.String,
+    /** apps/web WorkingTimelineRow reads "Compacting for …" while a compaction holds the turn. */
+    activity: Schema.Literals(["working", "compacting"]),
+  }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: WorkingTimerMessage,
   reads: { i18n: I18n },
@@ -38,12 +42,19 @@ export const WorkingTimer = Html.component({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const started = Date.parse(h.props.startedAt);
+    const compacting = h.props.activity === "compacting";
     if (model.now === null || Number.isNaN(started)) {
-      return h.span.class("tabular-nums").children(m(msg("Working...")));
+      return h.span
+        .class("tabular-nums")
+        .children(compacting ? m(msg("Compacting…")) : m(msg("Working...")));
     }
     // apps/web formatWorkingTimerNow: whole seconds under a minute, then a duration.
     const seconds = Math.max(0, Math.floor((model.now - started) / 1000));
     const duration = seconds < 60 ? m(msg`${{ seconds }}s`) : formatDuration(seconds * 1_000, m);
-    return h.span.class("tabular-nums").children(m(msg`Working for ${{ duration }}`));
+    return h.span
+      .class("tabular-nums")
+      .children(
+        compacting ? m(msg`Compacting for ${{ duration }}`) : m(msg`Working for ${{ duration }}`),
+      );
   },
 });

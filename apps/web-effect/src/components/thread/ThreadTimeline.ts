@@ -159,7 +159,14 @@ interface TimelineLayout {
   readonly keys: ReadonlyArray<string>;
   /** A row folded into a turn is reached through its fold's item. */
   readonly itemKeyOfRow: ReadonlyMap<string, string>;
+  /** Steers straight after another of the user's steers: only the first is marked. */
+  readonly continuesSteer: ReadonlySet<string>;
 }
+
+const isOwnSteer = (row: ThreadRow | undefined) =>
+  row?._tag === "UserMessage" &&
+  row.attribution === null &&
+  (row.intent === "steer" || row.intent === "promoted_queued_to_steer");
 
 const inFold = (row: ThreadRow, foldId: string) => "foldId" in row && row.foldId === foldId;
 
@@ -188,6 +195,11 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
   const items: Array<TimelineItem> = [];
   const keys: Array<string> = [];
   const itemKeyOfRow = new Map<string, string>();
+  // apps/web MessagesTimeline.logic continuesSteer.
+  const continuesSteer = new Set<string>();
+  rows.forEach((row, at) => {
+    if (isOwnSteer(row) && isOwnSteer(rows[at - 1])) continuesSteer.add(row.id);
+  });
   let index = 0;
   while (index < rows.length) {
     const current = rows[index]!;
@@ -213,7 +225,7 @@ function timelineLayout(rows: ReadonlyArray<ThreadRow>): TimelineLayout {
     }
     items.push({ _tag: "Fold", header: current, folded });
   }
-  const layout = { items, keys, itemKeyOfRow };
+  const layout = { items, keys, itemKeyOfRow, continuesSteer };
   layoutCache.set(rows, layout);
   return layout;
 }
@@ -235,6 +247,7 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
       return row.foldId === null ? "pb-4" : "pb-2";
     case "SentMessage":
     case "Notice":
+    case "ProviderError":
     case "HtmlRender":
     case "McpApp":
       return "pb-2";
@@ -255,6 +268,7 @@ function row(
   hits: ReadonlySet<string>,
   collapsedCitation: number | null,
 ) {
+  const continuesSteer = timelineLayout(props.rows).continuesSteer.has(value.id);
   return TimelineRow(h, {
     key: value.id,
     props: {
@@ -271,6 +285,7 @@ function row(
       ...(props.environmentId === undefined ? {} : { environmentId: props.environmentId }),
       // Only an app row reads it, so a switch re-renders no other row.
       ...(value._tag === "McpApp" && props.onScreen === false ? { onScreen: false } : {}),
+      ...(continuesSteer ? { continuesSteer: true } : {}),
       ...(props.citation?.rowId === value.id
         ? { citedPlanOpen: collapsedCitation !== props.citation.nonce }
         : {}),
