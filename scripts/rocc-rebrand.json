@@ -666,6 +666,126 @@
       "to": "aria-label=\"rocc\""
     },
     {
+      "id": "home-default-server",
+      "why": "The default data folder is ~/.rocc, not upstream's ~/.t3, so the fork never shares a home with an upstream install.",
+      "files": ["apps/server/src/os-jank.ts"],
+      "from": "return join(yield* HostProcess.HomeDirectory, \".t3\");",
+      "to": "return join(yield* HostProcess.HomeDirectory, \".rocc\");"
+    },
+    {
+      "id": "home-default-sudo",
+      "files": ["apps/server/src/cli/browser.ts"],
+      "from": "return home ? path.join(home, \".t3\")",
+      "to": "return home ? path.join(home, \".rocc\")"
+    },
+    {
+      "id": "home-default-desktop",
+      "files": ["apps/desktop/src/app/DesktopStatePaths.ts"],
+      "from": "input.joinPath(input.homeDirectory, \".t3\"),",
+      "to": "input.joinPath(input.homeDirectory, \".rocc\"),"
+    },
+    {
+      "id": "home-default-desktop-test",
+      "files": ["apps/desktop/src/app/DesktopEnvironment.test.ts"],
+      "regex": "/Users/alice/\\.t3/",
+      "to": "/Users/alice/.rocc/",
+      "count": 2,
+      "appliedRegex": "/Users/alice/\\.rocc/"
+    },
+    {
+      "id": "launcher-name",
+      "why": "The desktop app's command launcher is installed as rocc (rocc.cmd on Windows). It never replaces a rocc command it did not write.",
+      "files": ["apps/desktop/src/app/DesktopCliShim.ts"],
+      "from": "environment.platform === \"win32\" ? \"t3.cmd\" : \"t3\",",
+      "to": "environment.platform === \"win32\" ? \"rocc.cmd\" : \"rocc\","
+    },
+    {
+      "id": "launcher-link-name",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.ts"],
+      "regex": "path\\.join\\(directory, \"t3\"\\)",
+      "to": "path.join(directory, \"rocc\")",
+      "count": 4,
+      "applied": "path.join(directory, \"rocc\")"
+    },
+    {
+      "id": "launcher-windows-names",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.ts"],
+      "from": "[\"t3.cmd\", \"t3.exe\"] : [\"t3\"]",
+      "to": "[\"rocc.cmd\", \"rocc.exe\"] : [\"rocc\"]"
+    },
+    {
+      "id": "launcher-messages",
+      "why": "Settings shows these errors as plain text, outside the i18n rebrand; the logs match.",
+      "files": [
+        "apps/desktop/src/app/DesktopCliCommand.ts",
+        "apps/desktop/src/app/DesktopCliShim.ts"
+      ],
+      "regex": "\\bt3\\b(?= (?:command|launcher|at|to)\\b)|(?<=another )t3\\b",
+      "to": "rocc",
+      "appliedRegex": "rocc (?:command|launcher)"
+    },
+    {
+      "id": "launcher-messages-product",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.ts"],
+      "regex": "T3 Code(?= (?:cannot|leaves|app's))",
+      "to": "rocc",
+      "appliedRegex": "rocc cannot"
+    },
+    {
+      "id": "launcher-test-home",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.test.ts"],
+      "regex": "(?<=[\"/])\\.t3(?=[\"`])",
+      "to": ".rocc",
+      "appliedRegex": "(?<=[\"/])\\.rocc(?=[\"`])"
+    },
+    {
+      "id": "launcher-test-name",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.test.ts"],
+      "regex": "\"(bin/)?t3(\\.cmd)?\"",
+      "to": "\"$1rocc$2\"",
+      "appliedRegex": "\"rocc\""
+    },
+    {
+      "id": "launcher-test-windows",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.test.ts"],
+      "from": ".replace(/[\\\\/]t3\\.cmd$/, \"\")",
+      "to": ".replace(/[\\\\/]rocc\\.cmd$/, \"\")"
+    },
+    {
+      "id": "launcher-test-message",
+      "files": ["apps/desktop/src/app/DesktopCliCommand.test.ts"],
+      "from": "Another t3 command is already in",
+      "to": "Another rocc command is already in"
+    },
+    {
+      "id": "desktop-client-label",
+      "why": "The label the server lists for the desktop app's session.",
+      "files": [
+        "apps/desktop/src/backend/DesktopLocalEnvironmentAuth.ts",
+        "apps/web/src/connection/clientMetadata.ts"
+      ],
+      "from": "label: \"T3 Code Desktop\",",
+      "to": "label: \"rocc Desktop\","
+    },
+    {
+      "id": "triage-command",
+      "why": "`npx t3 triage` downloads and runs upstream's npm package; the fork's own CLI has the command.",
+      "files": [
+        "apps/mobile/src/features/triage/useStartTriage.ts",
+        "apps/web/src/hooks/useStartTriage.ts",
+        "apps/web/src/lib/bootError.ts",
+        "apps/web/src/lib/bootError.test.ts"
+      ],
+      "from": "\"npx t3 triage\"",
+      "to": "\"rocc triage\""
+    },
+    {
+      "id": "artifact-file-name",
+      "files": ["scripts/build-desktop-artifact.ts"],
+      "from": "artifactName: \"T3-Code-${version}-${arch}.${ext}\",",
+      "to": "artifactName: \"rocc-${version}-${arch}.${ext}\","
+    },
+    {
       "id": "wire-about-panel-import",
       "group": "wiring",
       "files": ["apps/desktop/src/electron/ElectronApp.ts"],
@@ -1051,6 +1171,48 @@
         ],
         "regex": "(>\\s*T3 (?:Code|Connect)\\s*<)|((?:aria-label|accessibilityLabel|title|label|alt|placeholder|name|description|text)\\s*[=:]\\s*\\{?\\s*[\"'`]T3 (?:Code|Connect)[\"'`])",
         "allow": "msg\\(|msg`|gt\\(|gt`|\\bm\\(|\\.test\\.|PROPER_NOUNS|\\$\\{\\{ product"
+      },
+      {
+        "id": "home-folder",
+        "why": "The default data folder is ~/.rocc.",
+        "files": [
+          "apps/server/src/os-jank.ts",
+          "apps/server/src/cli/browser.ts",
+          "apps/desktop/src/app/DesktopStatePaths.ts"
+        ],
+        "regex": "[\"']\\.t3[\"']"
+      },
+      {
+        "id": "cli-launcher-name",
+        "why": "The desktop app installs its command as rocc.",
+        "files": [
+          "apps/desktop/src/app/DesktopCliShim.ts",
+          "apps/desktop/src/app/DesktopCliCommand.ts"
+        ],
+        "regex": "\"t3(?:\\.cmd|\\.exe)?\"|\\bt3 (?:command|launcher)\\b|another t3\\b|T3 Code (?:cannot|leaves|app's)"
+      },
+      {
+        "id": "upstream-npx",
+        "why": "`npx t3` runs upstream's npm package instead of this build. Upstream's messages for a home another server owns are no longer shown (the fork shows its own) or are Windows-only (WSL).",
+        "files": [
+          "apps/web/src/**/*.{ts,tsx}",
+          "apps/mobile/src/**/*.{ts,tsx}",
+          "apps/desktop/src/**/*.ts"
+        ],
+        "regex": "npx t3\\b",
+        "allow": "^\\s*//|Another T3 Code server"
+      },
+      {
+        "id": "desktop-artifact-name",
+        "why": "Installer and archive file names.",
+        "files": ["scripts/build-desktop-artifact.ts"],
+        "regex": "T3-Code-\\$\\{version\\}"
+      },
+      {
+        "id": "desktop-client-label",
+        "why": "The desktop session label shown in the server's connections list.",
+        "files": ["apps/desktop/src/**/*.ts", "apps/web/src/**/*.{ts,tsx}"],
+        "regex": "\"T3 Code Desktop\""
       }
     ]
   }
