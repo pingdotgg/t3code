@@ -8,6 +8,7 @@ import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
+  type DesktopUpdateAutomationMode,
   type DesktopUpdateChannel,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -471,6 +472,57 @@ function AboutVersionSection() {
                 </SelectItem>
                 <SelectItem hideIndicator value="nightly">
                   <T>Nightly</T>
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+      ) : null}
+      {hasDesktopBridge && window.desktopBridge?.setUpdateAutomation ? (
+        <SettingsRow
+          {...setting("update-automation")}
+          description={gt`Controls whether updates download automatically and relaunch quietly once windows are hidden and connected machines are idle.`}
+          managed={updatesDenial}
+          control={
+            <Select
+              value={updateState?.quietRelaunch?.automation ?? "notify"}
+              onValueChange={(value) => {
+                const nextMode = value as DesktopUpdateAutomationMode;
+                if (nextMode === (updateState?.quietRelaunch?.automation ?? "notify")) return;
+                void window.desktopBridge?.setUpdateAutomation?.(nextMode).catch((error) => {
+                  toastManager.add({
+                    type: "error",
+                    title: gt`Could not save update automation`,
+                    description:
+                      thrownErrorMessage(error, resolveMessage) ??
+                      gt`An unexpected error occurred.`,
+                  });
+                });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-52"
+                aria-label={gt`Update automation`}
+                disabled={updatesDenial !== undefined}
+              >
+                <SelectValue>
+                  {(updateState?.quietRelaunch?.automation ?? "notify") === "install-when-idle"
+                    ? gt`Install quietly when idle`
+                    : (updateState?.quietRelaunch?.automation ?? "notify") === "download"
+                      ? gt`Download in background`
+                      : gt`Notify only`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem hideIndicator value="notify">
+                  <T>Notify only</T>
+                </SelectItem>
+                <SelectItem hideIndicator value="download">
+                  <T>Download in background</T>
+                </SelectItem>
+                <SelectItem hideIndicator value="install-when-idle">
+                  <T>Install quietly when idle</T>
                 </SelectItem>
               </SelectPopup>
             </Select>

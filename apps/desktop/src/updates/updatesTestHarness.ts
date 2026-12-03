@@ -130,6 +130,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layerWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: () => Effect.die("unexpected BrowserWindow creation"),
     main: Effect.succeedNone,
+    list: Effect.succeed([]),
     currentMainOrFirst: Effect.succeedNone,
     focusedMainOrFirst: Effect.succeedNone,
     setMain: () => Effect.void,
@@ -147,6 +148,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   } satisfies ElectronWindow.ElectronWindow["Service"]);
 
   const layerSshEnvironment = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
+    activeTunnelCount: Effect.succeed(0),
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
     }),
@@ -243,6 +245,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
                     }),
                   ),
                 ),
+          setUpdateAutomation: (mode) =>
+            Effect.sync(() => {
+              const changed = testSettings.updateAutomation !== mode;
+              testSettings = { ...testSettings, updateAutomation: mode };
+              return { settings: testSettings, changed };
+            }),
           setWslBackendEnabled: () => Effect.die("unexpected WSL backend toggle"),
           setWslDistro: () => Effect.die("unexpected WSL distro change"),
           setLocalEnvironmentEnabled: () => Effect.die("unexpected local environment toggle"),
@@ -331,6 +339,10 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     updateRestartMarkers,
     updateInProgressMarker: () =>
       [...updateMarkerContents].find(([path]) => path.endsWith("/desktop-update-in-progress"))?.[1],
+    quietRelaunchMarker: () =>
+      [...updateMarkerContents].find(([path]) =>
+        path.endsWith("/desktop-quiet-relaunch.json"),
+      )?.[1],
     installRecords,
     /** Paths removed behind the app's back, as by a cache cleaner. */
     deletedFiles,

@@ -1,9 +1,13 @@
 import {
   DesktopHostTelemetryMessage,
   type DesktopHostTelemetrySnapshot,
+  type DesktopQuietRestartProbeRequest,
+  type DesktopQuietRestartReleaseRequest,
   type DesktopTelemetryControlMessage,
   type DesktopTelemetryCancelDesktopUpdate,
   type DesktopTelemetryCommitDesktopUpdate,
+  type DesktopTelemetryIdleTransition,
+  type DesktopTelemetryQuietRestartProbeResult,
   type DesktopTelemetryRequestDesktopUpdate,
   type DesktopUpdateStatusReport,
   type HostPowerSnapshot,
@@ -71,9 +75,17 @@ export class DesktopTelemetryPublisher extends Context.Service<
     ) => Effect.Effect<void>;
     readonly removeControlSource: (sourceId: string) => Effect.Effect<void>;
     readonly publishUpdateReport: (report: DesktopUpdateStatusReport) => Effect.Effect<void>;
+    readonly publishQuietRestartProbe: (
+      request: DesktopQuietRestartProbeRequest,
+    ) => Effect.Effect<void>;
+    readonly publishQuietRestartRelease: (
+      request: DesktopQuietRestartReleaseRequest,
+    ) => Effect.Effect<void>;
     readonly updateRequests: Stream.Stream<DesktopTelemetryRequestDesktopUpdate>;
     readonly updateCommits: Stream.Stream<DesktopTelemetryCommitDesktopUpdate>;
     readonly updateCancellations: Stream.Stream<DesktopTelemetryCancelDesktopUpdate>;
+    readonly quietRestartProbeResults: Stream.Stream<DesktopTelemetryQuietRestartProbeResult>;
+    readonly quietRestartIdleTransitions: Stream.Stream<DesktopTelemetryIdleTransition>;
   }
 >()("@t3tools/desktop/telemetry/DesktopTelemetryPublisher") {}
 
@@ -177,6 +189,13 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
   const updateRequestQueue = yield* Queue.unbounded<DesktopTelemetryRequestDesktopUpdate>();
   const updateCommitQueue = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
   const updateCancellationQueue = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
+  const quietRestartOutbound = yield* PubSub.unbounded<
+    DesktopQuietRestartProbeRequest | DesktopQuietRestartReleaseRequest
+  >();
+  const quietRestartProbeResultsPubSub =
+    yield* PubSub.unbounded<DesktopTelemetryQuietRestartProbeResult>();
+  const quietRestartIdleTransitionsPubSub =
+    yield* PubSub.unbounded<DesktopTelemetryIdleTransition>();
 
   const offer = (event: PowerEvent): void => {
     Queue.offerUnsafe(powerEvents, event);
@@ -352,6 +371,10 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
         return Queue.offer(updateCommitQueue, message).pipe(Effect.asVoid);
       case "cancelDesktopUpdate":
         return Queue.offer(updateCancellationQueue, message).pipe(Effect.asVoid);
+      case "quietRestartProbeResult":
+        return PubSub.publish(quietRestartProbeResultsPubSub, message).pipe(Effect.asVoid);
+      case "quietRestartIdleChanged":
+        return PubSub.publish(quietRestartIdleTransitionsPubSub, message).pipe(Effect.asVoid);
       case "serverReady":
         return Effect.void;
     }
@@ -404,7 +427,10 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       type: "desktopTelemetryHello",
       electronPid: process.pid,
     } as const),
-    Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+    Stream.merge(
+      Stream.merge(Stream.merge(snapshots, updateReports), shellEnvironment.updates),
+      Stream.fromPubSub(quietRestartOutbound),
+    ),
   ).pipe(Stream.map((message) => textEncoder.encode(`${encodeMessage(message)}\n`)));
 
   const publishUpdateReport: DesktopTelemetryPublisher["Service"]["publishUpdateReport"] = (
@@ -415,6 +441,12 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
       Effect.asVoid,
     );
 
+  const publishQuietRestartProbe: DesktopTelemetryPublisher["Service"]["publishQuietRestartProbe"] =
+    (request) => PubSub.publish(quietRestartOutbound, request).pipe(Effect.asVoid);
+
+  const publishQuietRestartRelease: DesktopTelemetryPublisher["Service"]["publishQuietRestartRelease"] =
+    (request) => PubSub.publish(quietRestartOutbound, request).pipe(Effect.asVoid);
+
   return DesktopTelemetryPublisher.of({
     latest: Ref.get(latest),
     changes: Stream.fromPubSub(changes),
@@ -422,9 +454,13 @@ export const make = Effect.fn("desktop.telemetryPublisher.make")(function* () {
     handleControlForSource,
     removeControlSource,
     publishUpdateReport,
+    publishQuietRestartProbe,
+    publishQuietRestartRelease,
     updateRequests: Stream.fromQueue(updateRequestQueue),
     updateCommits: Stream.fromQueue(updateCommitQueue),
     updateCancellations: Stream.fromQueue(updateCancellationQueue),
+    quietRestartProbeResults: Stream.fromPubSub(quietRestartProbeResultsPubSub),
+    quietRestartIdleTransitions: Stream.fromPubSub(quietRestartIdleTransitionsPubSub),
   });
 });
 

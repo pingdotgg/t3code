@@ -1062,6 +1062,13 @@ export const make = Effect.gen(function* () {
       firstRevealComplete = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
+      if (yield* Ref.getAndSet(desktopState.suppressInitialReveal, false)) {
+        if (environment.platform === "darwin") {
+          yield* electronApp.hide;
+        }
+        yield* dismissConnectingSplash;
+        return;
+      }
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;

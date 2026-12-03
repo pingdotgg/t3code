@@ -61,9 +61,13 @@ function runRemoteUpdatesTest(
           Effect.sync(() => {
             reports.push(report);
           }),
+        publishQuietRestartProbe: () => Effect.void,
+        publishQuietRestartRelease: () => Effect.void,
         updateRequests: Stream.fromQueue(requests),
         updateCommits: Stream.fromQueue(commits),
         updateCancellations: Stream.fromQueue(cancellations),
+        quietRestartProbeResults: Stream.empty,
+        quietRestartIdleTransitions: Stream.empty,
       });
 
       const updates = yield* DesktopUpdates.DesktopUpdates;
@@ -1013,4 +1017,30 @@ describe("DesktopRemoteUpdates", () => {
       }),
     );
   });
+
+  it.effect(
+    "arms quiet relaunch without waiting for manual commit when installPolicy is when-idle",
+    () => {
+      const harness = makeHarness();
+
+      return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(requests, {
+            ...request("req-when-idle"),
+            installPolicy: "when-idle",
+          });
+          yield* settle;
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* settle;
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* settle;
+
+          const terminals = terminalReports(reports);
+          assert.equal(terminals.length, 1);
+          assert.equal(terminals[0]?.outcome, "ready-to-install");
+          assert.isTrue(terminals[0]?.state.quietRelaunch?.armed);
+        }),
+      );
+    },
+  );
 });

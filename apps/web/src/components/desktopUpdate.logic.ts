@@ -150,6 +150,15 @@ export function getDesktopUpdateButtonTooltip(
       );
     }
     const version = state.downloadedVersion ?? state.availableVersion;
+    if (state.quietRelaunch?.armed) {
+      return version === null
+        ? resolve(
+            msg("Update downloaded. Will relaunch quietly when idle, or click to restart now."),
+          )
+        : resolve(
+            msg`Update ${{ version }} downloaded. Will relaunch quietly when idle, or click to restart now.`,
+          );
+    }
     return version === null
       ? resolve(msg("Update ready downloaded. Click to restart and install."))
       : resolve(msg`Update ${{ version }} downloaded. Click to restart and install.`);
@@ -216,6 +225,21 @@ Any running tasks will be interrupted. Make sure you're ready before continuing.
           "Install update and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
         ),
       );
+}
+
+export function getDesktopQuietRelaunchSummary(
+  state: DesktopUpdateState,
+  resolve: MessageResolver = m,
+): string | null {
+  const quiet = state.quietRelaunch;
+  if (!quiet) return null;
+  if (quiet.pendingBackendRollover) {
+    return resolve(msg("UI updated. Local server will finish updating when idle."));
+  }
+  if (quiet.armed && state.status === "downloaded") {
+    return resolve(msg("Armed to relaunch quietly once hidden and idle."));
+  }
+  return null;
 }
 
 export function getDesktopUpdateActionError(result: DesktopUpdateActionResult): string | null {

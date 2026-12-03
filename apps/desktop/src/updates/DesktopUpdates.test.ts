@@ -1618,4 +1618,59 @@ describe("DesktopUpdates under a managed policy", () => {
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
+
+  it.effect(
+    "installQuiet in ui-only mode writes quiet-relaunch marker and preserves backends and SSH tunnels",
+    () => {
+      const harness = makeHarness();
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+            serverVersion: "1.2.3",
+            serverProtocolVersion: 2,
+          });
+          assert.isTrue(result.accepted);
+          assert.isFalse(result.failed);
+          // UI-only swap must skip closing SSH tunnels and stopping local backends.
+          assert.deepEqual(harness.installSteps, ["quitAndInstall"]);
+          const quietMarker = harness.quietRelaunchMarker();
+          assert.isDefined(quietMarker);
+          assert.equal(JSON.parse(quietMarker ?? "{}").targetVersion, "1.2.4");
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
+    "setAutomationMode persists preference and triggers background download when update is available",
+    () => {
+      const harness = makeHarness();
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          yield* flushCallbacks;
+          assert.equal(harness.downloadCount(), 0);
+
+          const nextState = yield* updates.setAutomationMode("install-when-idle");
+          assert.equal(nextState.quietRelaunch?.automation, "install-when-idle");
+          yield* flushCallbacks;
+          assert.equal(harness.downloadCount(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
 });

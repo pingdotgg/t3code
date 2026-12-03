@@ -193,6 +193,8 @@ export interface SshEnvironmentManagerShape {
   readonly disconnectEnvironment: (
     target: DesktopSshEnvironmentTarget,
   ) => Effect.Effect<void, SshEnvironmentEffectError, SshEnvironmentEffectContext>;
+  /** Number of currently open SSH tunnels managed by this host. */
+  readonly activeTunnelCount: Effect.Effect<number>;
   /** Closes every tunnel, as the manager's scope finalizer does. */
   readonly closeAllTunnels: Effect.Effect<void>;
 }
@@ -2359,10 +2361,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     );
   });
 
+  const activeTunnelCount = Effect.sync(() => tunnels.size);
+
   return SshEnvironmentManager.of({
     ensureEnvironment,
     finishTunnelClaim,
     disconnectEnvironment,
+    activeTunnelCount,
     closeAllTunnels,
   });
 });
