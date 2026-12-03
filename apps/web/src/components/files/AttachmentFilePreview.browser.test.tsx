@@ -1151,18 +1151,19 @@ describe("large text preview recovery", () => {
       }),
     );
     try {
+      using _timers = fakeTimers();
       await using screen = await render(
         <div style={{ display: "flex", height: 600, width: 600 }}>
           <LargeTextViewer src={src} name="events.csv" delimiter="," />
         </div>,
       );
-      await vi.waitFor(
-        () => expect(screen.container.textContent).toContain("5,000 rows · 2 columns"),
-        10_000,
-      );
-      expect(stalledSignals).toHaveLength(1);
+      await vi.waitFor(() => expect(stalledSignals).toHaveLength(1));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
       // The stalled request must release its connection once the worker takes over.
       expect(stalledSignals[0]!.aborted).toBe(true);
+      await vi.waitFor(() =>
+        expect(screen.container.textContent).toContain("5,000 rows · 2 columns"),
+      );
     } finally {
       URL.revokeObjectURL(src);
     }
