@@ -1,0 +1,55 @@
+{
+  "name": "@t3tools/sandbox-core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./SandboxProvider": {
+      "types": "./src/SandboxProvider.ts",
+      "import": "./src/SandboxProvider.ts"
+    },
+    "./daytona/DaytonaV2SandboxPool": {
+      "types": "./src/daytona/DaytonaV2SandboxPool.ts",
+      "import": "./src/daytona/DaytonaV2SandboxPool.ts"
+    },
+    "./daytona/DaytonaV2SandboxProvider": {
+      "types": "./src/daytona/DaytonaV2SandboxProvider.ts",
+      "import": "./src/daytona/DaytonaV2SandboxProvider.ts"
+    },
+    "./daytona/DaytonaV2SandboxBootstrap": {
+      "types": "./src/daytona/DaytonaV2SandboxBootstrap.ts",
+      "import": "./src/daytona/DaytonaV2SandboxBootstrap.ts"
+    },
+    "./bootstrap/sandboxBlueprint": {
+      "types": "./src/bootstrap/sandboxBlueprint.ts",
+      "import": "./src/bootstrap/sandboxBlueprint.ts"
+    },
+    "./provisioning/daytonaOrgScaffold": {
+      "types": "./src/provisioning/daytonaOrgScaffold.ts",
+      "import": "./src/provisioning/daytonaOrgScaffold.ts"
+    },
+    "./wake/SandboxWakeWorker": {
+      "types": "./src/wake/SandboxWakeWorker.ts",
+      "import": "./src/wake/SandboxWakeWorker.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir ."
+  },
+  "dependencies": {
+    "@alchemy.run/archil": "catalog:",
+    "@alchemy.run/cloudflare": "catalog:",
+    "@alchemy.run/daytona-v2": "file:deps/alchemy-daytona-v2-pr3982.tgz",
+    "@alchemy.run/docker": "catalog:",
+    "@distilled.cloud/daytona-v2": "file:deps/distilled-daytona-v2-pr2047.tgz",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "alchemy": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

@@ -13,18 +13,22 @@ import {
   RelayEnvironmentMintResponseProofPayload,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import { RELAY_HEALTH_RESPONSE_TYP, RELAY_MINT_RESPONSE_TYP } from "@t3tools/shared/relayJwt";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as CloudMintSigner from "../auth/CloudMintSigner.ts";
 import * as EnvironmentLinks from "./EnvironmentLinks.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as RelayConfiguration from "../Config.ts";
 import * as EnvironmentConnector from "./EnvironmentConnector.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
@@ -160,6 +164,7 @@ function layerConnectorTest(
   options?: {
     readonly links?: EnvironmentLinks.EnvironmentLinks["Service"];
     readonly allocations?: ManagedEndpointAllocations.ManagedEndpointAllocations["Service"];
+    readonly wakeClient?: EnvironmentWakeClient.EnvironmentWakeClient["Service"];
   },
 ) {
   return EnvironmentConnector.layer.pipe(
@@ -171,6 +176,11 @@ function layerConnectorTest(
         ManagedEndpointAllocations.ManagedEndpointAllocations,
         options?.allocations ?? makeAllocations(),
       ),
+    ),
+    Layer.provide(
+      options?.wakeClient
+        ? Layer.succeed(EnvironmentWakeClient.EnvironmentWakeClient, options.wakeClient)
+        : EnvironmentWakeClient.layerNoop,
     ),
     Layer.provide(RelayConfiguration.layer(settings)),
     Layer.provide(Layer.succeed(HttpClient.HttpClient, HttpClient.make(execute))),
@@ -233,6 +243,35 @@ function makeLinks(
     setHoldWebhooksWhileOffline: () => Effect.void,
     revokeForUser: () => Effect.succeed(false),
   };
+}
+
+/**
+ * Advances TestClock immediately on short retry backoff sleeps (< 2s) so
+ * async crypto/HTTP microtasks never race `TestClock.adjust`, while leaving
+ * outer timeouts (2s / 10s) on the underlying TestClock.
+ */
+function withRecordedRetrySleeps(recordedMs: Array<number>) {
+  return <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    TestClock.testClockWith((testClock) =>
+      effect.pipe(
+        Effect.provideService(Clock.Clock, {
+          currentTimeMillisUnsafe: () => testClock.currentTimeMillisUnsafe(),
+          currentTimeMillis: testClock.currentTimeMillis,
+          currentTimeNanosUnsafe: () => testClock.currentTimeNanosUnsafe(),
+          currentTimeNanos: testClock.currentTimeNanos,
+          monotonicTimeNanosUnsafe: () => testClock.monotonicTimeNanosUnsafe(),
+          monotonicTimeNanos: testClock.monotonicTimeNanos,
+          sleep: (duration) => {
+            const ms = Duration.toMillis(duration);
+            if (ms < 2_000) {
+              recordedMs.push(ms);
+              return testClock.adjust(duration);
+            }
+            return testClock.sleep(duration);
+          },
+        }),
+      ),
+    );
 }
 
 describe("EnvironmentConnector", () => {
@@ -703,5 +742,213 @@ describe("EnvironmentConnector", () => {
         expect(result.cause.toString()).toContain("EnvironmentMintResponseInvalid");
       }
     }).pipe(Effect.provide(layerConnectorTest(execute)));
+  });
+
+  it.effect("does not retry tunnel_down when the default no-op wake client is used", () => {
+    let attempts = 0;
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        attempts += 1;
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("error code: 1033", { status: 530 }),
+        );
+      });
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const result = yield* Effect.result(
+        connector.connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        }),
+      );
+
+      expect(attempts).toBe(1);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "EnvironmentMintRequestFailed",
+          endpointFailure: "tunnel_down",
+        });
+      }
+    }).pipe(Effect.provide(layerConnectorTest(execute)));
+  });
+
+  it.effect(
+    "wakes a sleeping sandbox before minting and retries while cloudflared reconnects",
+    () => {
+      const events: Array<string> = [];
+      let attempts = 0;
+      const execute = (request: HttpClientRequest.HttpClientRequest) =>
+        Effect.sync(() => {
+          attempts += 1;
+          events.push(`mint:${attempts}`);
+          if (attempts === 1) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response("error code: 1033", { status: 530 }),
+            );
+          }
+          if (attempts === 2) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response("bad gateway", { status: 502 }),
+            );
+          }
+          const mintRequest = decodeMintRequestBody(requestBodyText(request));
+          return HttpClientResponse.fromWeb(
+            request,
+            Response.json(signMintResponse(mintRequest), { status: 200 }),
+          );
+        });
+
+      const wakeClient = EnvironmentWakeClient.EnvironmentWakeClient.of({
+        wake: (target) =>
+          Effect.sync(() => {
+            events.push(`wake:${target.environmentId}`);
+            return { outcome: "woken" as const };
+          }),
+        retainIdleTunnel: () => Effect.succeed(true),
+      });
+
+      const retrySleeps: Array<number> = [];
+
+      return Effect.gen(function* () {
+        const connector = yield* EnvironmentConnector.EnvironmentConnector;
+        const result = yield* connector
+          .connect({
+            userId: "user_123",
+            environmentId: "env-connector-test",
+            clientProofKeyThumbprint: "client-proof-key-thumbprint",
+          })
+          .pipe(withRecordedRetrySleeps(retrySleeps));
+
+        expect(events).toEqual(["wake:env-connector-test", "mint:1", "mint:2", "mint:3"]);
+        expect(retrySleeps).toEqual([250, 500]);
+        expect(result).toMatchObject({
+          environmentId: "env-connector-test",
+          credential: "pairing_credential",
+        });
+      }).pipe(Effect.provide(layerConnectorTest(execute, { wakeClient })));
+    },
+  );
+
+  it.effect("retries while the tunnel reconnects when the sandbox is already running", () => {
+    let attempts = 0;
+    const execute = (request: HttpClientRequest.HttpClientRequest) =>
+      Effect.sync(() => {
+        attempts += 1;
+        if (attempts === 1) {
+          return HttpClientResponse.fromWeb(
+            request,
+            new Response("error code: 1033", { status: 530 }),
+          );
+        }
+        const mintRequest = decodeMintRequestBody(requestBodyText(request));
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json(signMintResponse(mintRequest), { status: 200 }),
+        );
+      });
+    const wakeClient = EnvironmentWakeClient.EnvironmentWakeClient.of({
+      wake: () => Effect.succeed({ outcome: "already_running" as const }),
+      retainIdleTunnel: () => Effect.succeed(true),
+    });
+    const retrySleeps: Array<number> = [];
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const result = yield* connector
+        .connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        })
+        .pipe(withRecordedRetrySleeps(retrySleeps));
+
+      expect(attempts).toBe(2);
+      expect(retrySleeps).toEqual([250]);
+      expect(result).toMatchObject({ credential: "pairing_credential" });
+    }).pipe(Effect.provide(layerConnectorTest(execute, { wakeClient })));
+  });
+
+  it.effect("propagates wake failures without attempting the mint request", () => {
+    let mintAttempts = 0;
+    const execute = () =>
+      Effect.sync(() => {
+        mintAttempts += 1;
+        throw new Error("unexpected mint request");
+      });
+
+    const wakeClient = EnvironmentWakeClient.EnvironmentWakeClient.of({
+      wake: (target) =>
+        Effect.fail(
+          new EnvironmentWakeClient.EnvironmentWakeError({
+            environmentId: target.environmentId,
+            reason: "wake_timed_out",
+          }),
+        ),
+      retainIdleTunnel: () => Effect.succeed(true),
+    });
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const result = yield* Effect.result(
+        connector.connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        }),
+      );
+
+      expect(mintAttempts).toBe(0);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure).toMatchObject({
+          _tag: "EnvironmentWakeError",
+          environmentId: "env-connector-test",
+          reason: "wake_timed_out",
+        });
+      }
+    }).pipe(Effect.provide(layerConnectorTest(execute, { wakeClient })));
+  });
+
+  it.effect("does not wake an environment when authorization fails", () => {
+    let wakeCalls = 0;
+    const execute = () => Effect.die("unexpected request");
+    const wakeClient = EnvironmentWakeClient.EnvironmentWakeClient.of({
+      wake: () =>
+        Effect.sync(() => {
+          wakeCalls += 1;
+          return { outcome: "woken" as const };
+        }),
+      retainIdleTunnel: () => Effect.succeed(true),
+    });
+
+    return Effect.gen(function* () {
+      const connector = yield* EnvironmentConnector.EnvironmentConnector;
+      const result = yield* Effect.result(
+        connector.connect({
+          userId: "user_123",
+          environmentId: "env-connector-test",
+          clientProofKeyThumbprint: "client-proof-key-thumbprint",
+        }),
+      );
+
+      expect(wakeCalls).toBe(0);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(isEnvironmentConnectNotAuthorized(result.failure)).toBe(true);
+      }
+    }).pipe(
+      Effect.provide(
+        layerConnectorTest(execute, {
+          allocations: makeAllocations(null),
+          wakeClient,
+        }),
+      ),
+    );
   });
 });
