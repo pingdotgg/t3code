@@ -205,13 +205,14 @@ const joinId = (prefix: string, ...parts: ReadonlyArray<string | number>): strin
 // the one below. Hash long ones to bound the stored id; vendor ids stay well under the limit.
 const MAX_NATIVE_ID_LENGTH = 128;
 
+/** A short, stable key for a synthetic native id built from derived ids. */
+export const digestNativeId = (nativeId: string): string =>
+  NodeCrypto.createHash("sha256").update(nativeId).digest("hex").slice(0, 32);
+
 const nativeIdParts = (label: string, nativeId: string): ReadonlyArray<string> =>
   nativeId.length <= MAX_NATIVE_ID_LENGTH
     ? [label, nativeId]
-    : [
-        `${label}-digest`,
-        NodeCrypto.createHash("sha256").update(nativeId).digest("hex").slice(0, 32),
-      ];
+    : [`${label}-digest`, digestNativeId(nativeId)];
 
 export function deriveThreadFromProviderThread(input: {
   readonly driver: ProviderDriverKind;
