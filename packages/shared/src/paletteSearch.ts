@@ -20,6 +20,7 @@ const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 const COMBINING_ACCENT = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\ufe20-\ufe2f]/;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
+const JOIN_CONTROL = /[\u200C\u200D]/;
 const APOSTROPHE = /['’]/;
 const CURLY_APOSTROPHES = /[\u2018\u2019]/g;
 
@@ -98,6 +99,16 @@ function hasCjkWord(token: string): boolean {
     const code = character.codePointAt(0)!;
     return isCjk(character) || (code >= 0xac00 && code <= 0xd7af);
   });
+}
+
+// "किताब" does not end a word in "किताबें" or "शक्" in "शक्\u200Dति": a vowel sign, or a
+// joiner before a letter, continues the word. Decomposed accents are read as their letter.
+function marksContinueWord(text: string, end: number): boolean {
+  const character = text[end]!;
+  return (
+    (LETTER_MARK.test(character) && !COMBINING_ACCENT.test(character)) ||
+    (JOIN_CONTROL.test(character) && ALPHANUMERIC.test(text[end + 1] ?? ""))
+  );
 }
 
 // "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
@@ -488,7 +499,9 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     // A separate accent belongs to the last word: "cafe" does not end a word in "caféteria".
     while (end < text.length && COMBINING_ACCENT.test(text[end]!)) end++;
     const endsWord =
-      end >= text.length || field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!);
+      end >= text.length ||
+      (!marksContinueWord(text, end) &&
+        (field.wordStarts[end] === 1 || !ALPHANUMERIC.test(text[end]!)));
     if (endsWord) return { start, end };
   }
   return null;
@@ -698,7 +711,11 @@ function makeWordEndCheck(text: string) {
   const isAccent = (index: number) => COMBINING_ACCENT.test(text[index] ?? "");
   return (end: number) => {
     if (!isAccent(end) && !isAccent(end - 1)) {
-      return end >= text.length || !ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end);
+      return (
+        end >= text.length ||
+        (!marksContinueWord(text, end) &&
+          (!ALPHANUMERIC.test(text[end]!) || startsWordAt(text, end)))
+      );
     }
     if (end < run.start || end > run.end) {
       let start = end;
@@ -708,7 +725,9 @@ function makeWordEndCheck(text: string) {
       run = { start, end: after };
     }
     const next = text[run.end];
-    if (next === undefined || !ALPHANUMERIC.test(next)) return true;
+    if (next === undefined) return true;
+    if (marksContinueWord(text, run.end)) return false;
+    if (!ALPHANUMERIC.test(next)) return true;
     // As in `foldSearchField`, the accented letter stands before the next one: "CaféTools".
     return isWordStart(
       text[run.start - 2] ?? "",
