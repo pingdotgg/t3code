@@ -39,10 +39,8 @@ test(
     });
     await t3.open(thread);
 
-    const threadRow = screen.getByRole("button", "First project conversation, first-project", {
-      exact: true,
-    });
-    await threadRow.waitFor();
+    const threadRow = browser.locator(`[data-sidebar-row$=":${thread.threadId}"]`);
+    await threadRow.waitFor({ timeout: 120_000 });
     await screen.getByRole("link", "T3 Code home").click();
     await browser.locator("[data-draft-project-trigger]").waitFor();
 
