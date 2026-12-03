@@ -21,7 +21,11 @@ const MAX_CELLS = 500;
 const MAX_OUTPUTS = 100;
 const MAX_IMAGE_BASE64 = 4 * 1024 * 1024;
 const PAGE = 20;
-const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN =
+  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
+const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 type NotebookOutput = { readonly kind: "text" | "image" | "html"; readonly text: string };
 
@@ -65,9 +69,7 @@ function notebookOutput(value: unknown): NotebookOutput {
   const html = notebookText(data["text/html"]);
   if (html.trim()) return { kind: "html", text: html };
   // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-  const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
-    .replaceAll(NOTEBOOK_OSC_PATTERN, "")
-    .trim();
+  const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
   const raw = notebookText(
     output.text ??
       (plainIsBlank ? undefined : data["text/plain"]) ??
@@ -75,18 +77,20 @@ function notebookOutput(value: unknown): NotebookOutput {
       tracebackLines(output.traceback),
   );
   const text =
-    output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
+    output.output_type === "stream"
+      ? notebookStreamText(raw, notebookPlainText)
+      : notebookPlainText(raw);
   if (text.trim() || output.output_type !== "error") return { kind: "text", text };
   const summary = [output.ename, output.evalue]
     .filter((value): value is string => typeof value === "string")
-    .map((value) => terminalOutputPlainText(value))
+    .map(notebookPlainText)
     .filter((value) => value.trim().length > 0)
     .join(": ");
   return { kind: "text", text: summary };
 }
 
 /** A version 4 notebook's cells, or the failure code apps/web's worker reports. */
-function readNotebook(text: string): Notebook | { readonly code: string } {
+export function readNotebook(text: string): Notebook | { readonly code: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -127,7 +131,7 @@ function readNotebook(text: string): Notebook | { readonly code: string } {
       outputs: groups
         .map((group) =>
           group.kind === "stream"
-            ? { kind: "text" as const, text: notebookStreamText(group.text) }
+            ? { kind: "text" as const, text: notebookStreamText(group.text, notebookPlainText) }
             : notebookOutput(group.output),
         )
         .filter((output) => output.text.trim().length > 0),
