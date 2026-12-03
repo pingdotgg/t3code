@@ -27,7 +27,11 @@ class T3DpopKeysTest {
     val p = BigInteger("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff", 16)
     val y = BigInteger(1, publicKey.copyOfRange(33, 65))
     val negatedY = p.subtract(y).toByteArray().let { bytes ->
-      if (bytes.size > 32) bytes.copyOfRange(bytes.size - 32, bytes.size) else ByteArray(32 - bytes.size) + bytes
+      if (bytes.size > 32) {
+        bytes.copyOfRange(bytes.size - 32, bytes.size)
+      } else {
+        ByteArray(32 - bytes.size) + bytes
+      }
     }
     val negatedPublicKey = publicKey.copyOfRange(0, 33) + negatedY
     assertFalse(T3DpopKeys.matches(privateKey, negatedPublicKey))

@@ -6,7 +6,6 @@ import {
 } from "../features/threads/thread-row-height-cache";
 import type { MobileFontId, MobileMonoFontId } from "../lib/fontFamilies";
 import type { MobileThemeId, MobileThemeMode } from "../lib/mobileTheme";
-import type { WorkspaceSelections } from "./mobile-preferences";
 
 export const BOOT_SNAPSHOT_SCHEMA_VERSION = 1;
 
@@ -26,6 +25,40 @@ export interface BootSnapshotShelfPreferences {
   readonly collapsedProjectGroups?: ReadonlyArray<string>;
 }
 
+export interface BootSnapshotWorkspaceSelections {
+  readonly threads?:
+    | {
+        readonly environmentId: string;
+        readonly threadId: string;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly pullRequests?:
+    | {
+        readonly environmentId: string;
+        readonly projectId: string;
+        readonly repository: string;
+        readonly number: number;
+        readonly host?: string | undefined;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly issues?:
+    | {
+        readonly environmentId: string;
+        readonly projectId: string;
+        readonly tracker: string;
+        readonly host?: string | undefined;
+        readonly scope: string;
+        readonly issueKey: string;
+        readonly key?: string | undefined;
+      }
+    | undefined;
+  readonly settings?: string | undefined;
+  readonly settingsKey?: string | undefined;
+  readonly threadsDraft?: { readonly key: string; readonly params: unknown } | undefined;
+}
+
 export interface BootSnapshotPreferences {
   readonly themeMode?: MobileThemeMode;
   readonly themeId?: MobileThemeId;
@@ -41,7 +74,7 @@ export interface BootSnapshotPreferences {
   readonly language?: string;
   readonly shelfPreferences?: BootSnapshotShelfPreferences;
   readonly threadRowLayout?: Readonly<Record<string, ReadonlyArray<string>>>;
-  readonly workspaceSelections?: WorkspaceSelections;
+  readonly workspaceSelections?: BootSnapshotWorkspaceSelections;
 }
 
 export interface BootSnapshotSyncCursor {
