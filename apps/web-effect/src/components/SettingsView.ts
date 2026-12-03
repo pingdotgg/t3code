@@ -18,6 +18,8 @@ import * as Stream from "effect/Stream";
 import type { M } from "gt-i18n";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
+import { isElectron } from "../lib/desktop.ts";
+import * as DesktopHost from "../services/DesktopHost.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { ThemePaletteId } from "../lib/theme.ts";
@@ -58,13 +60,25 @@ import {
   SETTINGS_SECTION_LABELS,
   searchSettings,
   settingsNavGroups,
+  isSettingsSearchScopeAvailable,
+  settingsSearchTargetScope,
 } from "./settings/CoreSettingsSearch.ts";
 import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
 import { Alert, Breadcrumb, Button, Dialog, Kbd, PlainButton, Settings } from "../ui/index.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsDataAcrossEnvironments from "../services/SettingsDataAcrossEnvironments.ts";
 import * as SettingsDataApi from "../services/SettingsDataApi.ts";
-import { CoreScopeSentence, scopeProjectKey } from "./settings/CoreScopeSentence.ts";
+import {
+  CoreScopeSentence,
+  scopeProjectKey,
+  type ScopeEnvironment,
+} from "./settings/CoreScopeSentence.ts";
+import {
+  CoreScopeNotice,
+  scopeEnvironmentIds,
+  scopeKindOf,
+  type ScopeNoticeTarget,
+} from "./settings/CoreScopeNotice.ts";
 import { AccessEnvironmentPicker } from "./settings/AccessEnvironmentPicker.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
@@ -77,7 +91,16 @@ export const SettingsProps = Schema.Struct({
   inAppNotifications: Schema.Boolean,
   /** A setting to bring into view, from the command palette's settings search. */
   jump: Schema.optional(
-    Schema.NullOr(Schema.Struct({ seq: Schema.Number, targetId: Schema.String })),
+    Schema.NullOr(
+      Schema.Struct({
+        seq: Schema.Number,
+        targetId: Schema.String,
+        /** The checkout a scope notice picked along with the target. */
+        checkout: Schema.optional(Schema.NullOr(Schema.String)),
+        /** A scope notice's environment: only content showing it takes the jump. */
+        environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+      }),
+    ),
   ),
   serverSummary: Schema.NullOr(ServerSummary),
   projects: Schema.Array(ProjectItem),
@@ -212,13 +235,26 @@ export const SettingsModel = Schema.Struct({
   /** The scope sentence's project icons by project id. */
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   restoreConfirmOpen: Schema.Boolean,
+  /** apps/web's isWslSettingsRowVisible, from the desktop's WSL state (Windows desktop only). */
+  wslVisible: Schema.Boolean,
   statusMessage: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
 export type SettingsModel = typeof SettingsModel.Type;
 
 export const SettingsMessage = UiSchema.TaggedEnum({
-  ReceivedJump: { seq: Schema.Number, targetId: Schema.String },
+  ReceivedJump: {
+    seq: Schema.Number,
+    targetId: Schema.String,
+    checkout: Schema.optional(Schema.NullOr(Schema.String)),
+    environmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
+  },
+  /** A scope notice row: the scope that owns the search target, which stays in view. */
+  PickedNoticeScope: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    project: Schema.NullOr(Schema.String),
+    checkout: Schema.NullOr(Schema.String),
+  },
   SelectedEnvironment: { environmentId: Schema.NullOr(EnvironmentId) },
   OpenedScopeMenu: { menu: Schema.Literals(["project", "environment", "checkout"]) },
   OpenedAccessPicker: {},
@@ -238,6 +274,7 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   RevealedScrollTarget: { targetId: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   ReceivedAvailability: { availability: SettingsAvailabilityModel },
+  ReceivedWslVisible: { visible: Schema.Boolean },
   PressedRestoreDefaults: {},
   PressedCancelRestore: {},
   PressedConfirmRestore: {},
@@ -265,7 +302,19 @@ export const SettingsEvents = UiSchema.TaggedEnum(settingsEventFields);
 export type SettingsEvents = typeof SettingsEvents.Type;
 
 /** What the content tells its dialog: the settings events, and a press of the back button. */
-const SettingsContentEvents = UiSchema.TaggedEnum({ ...settingsEventFields, RequestedClose: {} });
+const SettingsContentEvents = UiSchema.TaggedEnum({
+  ...settingsEventFields,
+  RequestedClose: {},
+  /**
+   * A scope notice picked an environment; the dialog keeps the target across the content's
+   * remount for that environment, as apps/web keeps it in the URL hash.
+   */
+  RequestedScopedJump: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    targetId: Schema.String,
+    checkout: Schema.NullOr(Schema.String),
+  },
+});
 type SettingsContentEvents = typeof SettingsContentEvents.Type;
 
 // Clerk's surfaces load with T3 Connect only; the footer is its own chunk.
@@ -409,6 +458,120 @@ const SearchShortcut = Mount.makeStream(
     ),
 );
 
+/** Each environment's agentFeedback capability, once every asked config has loaded. */
+function agentFeedbackSupport(
+  configs: Component.KeyedResults<typeof LiveServerConfig>,
+): ReadonlyMap<EnvironmentId, boolean> | null {
+  if (configs.length === 0) return null;
+  const support = new Map<EnvironmentId, boolean>();
+  for (const entry of configs) {
+    if (AsyncResult.isSuccess(entry.result)) {
+      support.set(
+        entry.args.environmentId,
+        entry.result.value.environment.capabilities.agentFeedback === true,
+      );
+    } else if (AsyncResult.isFailure(entry.result)) {
+      // An environment whose config can't load can't answer for it, as apps/web's unconnected ones.
+      support.set(entry.args.environmentId, false);
+    } else return null;
+  }
+  return support;
+}
+
+/** apps/web's settingsScopeEnvironmentAddress: the host of a URL, or the text as given. */
+function hostOf(address: string) {
+  try {
+    return new URL(address).host || address;
+  } catch {
+    return address;
+  }
+}
+
+/**
+ * apps/web's SettingsScopeBoundary: a search target the picked scope can't show replaces the page
+ * with why, and the scopes that own it; a pick keeps the target. Null shows the page.
+ */
+function searchTargetNotice(
+  h: Html.H<SettingsMessage>,
+  m: M,
+  props: SettingsProps,
+  model: SettingsModel,
+  environments: ReadonlyArray<ScopeEnvironment>,
+  /** Each environment's agentFeedback capability; null until every config has loaded. */
+  capabilities: { readonly agentFeedback: ReadonlyMap<EnvironmentId, boolean> | null },
+) {
+  const target = model.scrollTarget === "" ? null : settingsSearchTargetScope(model.scrollTarget);
+  if (target === null) return null;
+  const scope = {
+    project: props.projectScope ?? null,
+    checkout: model.checkoutScope,
+    environment: scopeKeyOf(props) === "" ? null : (props.scope ?? null),
+  };
+  const kind = scopeKindOf(scope);
+  const title = m(target.title);
+  const notice = (
+    message: string,
+    noticeTarget: ScopeNoticeTarget,
+    eligibleEnvironmentIds?: ReadonlyArray<EnvironmentId>,
+  ) =>
+    CoreScopeNotice(h, m, {
+      message,
+      target: noticeTarget,
+      projects: props.projects,
+      environments,
+      eligibleEnvironmentIds,
+      primaryEnvironmentId: primaryEnvironmentOf(props),
+      project: scope.project,
+      environment: scope.environment,
+      favicons: model.favicons,
+      onPick: (pick) => SettingsMessage.PickedNoticeScope(pick),
+    });
+  if (target.agentFeedbackOnly && capabilities.agentFeedback !== null) {
+    // apps/web's agent feedback availability: every environment in scope must support it.
+    const support = capabilities.agentFeedback;
+    const eligible = environments
+      .map((environment) => environment.environmentId)
+      .filter((id) => support.get(id) === true);
+    const selected = scopeEnvironmentIds(scope, props.projects, environments);
+    if (selected.length === 0 || !selected.every((id) => support.get(id) === true)) {
+      return notice(
+        eligible.length > 0
+          ? m(msg`${{ title }} requires a supporting environment. Choose one to continue.`)
+          : m(
+              msg`${{ title }} requires a supporting environment. Connect or update an environment to continue.`,
+            ),
+        "environment",
+        eligible,
+      );
+    }
+  } else if (target.requiresThreadAutoSettlement) {
+    // apps/web's getThreadAutoSettlementSearchAvailability: the scope's environments must all
+    // be connected ones; only connected environments reach this list.
+    const eligible = environments.map((environment) => environment.environmentId);
+    const selected = scopeEnvironmentIds(scope, props.projects, environments);
+    if (selected.length === 0 || !selected.every((id) => eligible.includes(id))) {
+      return notice(
+        eligible.length > 0
+          ? m(msg`${{ title }} requires a supporting environment. Choose one to continue.`)
+          : m(
+              msg`${{ title }} requires a supporting environment. Connect or update an environment to continue.`,
+            ),
+        "environment",
+        eligible,
+      );
+    }
+  }
+  if (isSettingsSearchScopeAvailable(target.scope, kind)) return null;
+  return notice(
+    m(
+      msg`${{ title }} is not available for the selected target. Choose its owning scope to continue.`,
+    ),
+    target.scope === "environment" || target.scope === "project" || target.scope === "checkout"
+      ? target.scope
+      : "all",
+  );
+}
+
 const SettingsSearchInput = Html.ref("SettingsSearch", "input");
 /** `/` and the find shortcut select the search field's text, as apps/web's does. */
 const focusSearch = [
@@ -464,6 +627,16 @@ const SettingsDef = Html.component({
         return environmentId === null ? undefined : { environmentId };
       },
     },
+    // apps/web reads each environment's capabilities for an agent feedback search target, to
+    // offer the ones that support it.
+    environmentConfigs: {
+      queryMany: LiveServerConfig,
+      args: ({ props, model }) =>
+        model.scrollTarget !== "" &&
+        settingsSearchTargetScope(model.scrollTarget)?.agentFeedbackOnly === true
+          ? (props.environments ?? []).map((env) => ({ environmentId: env.environmentId }))
+          : [],
+    },
     // T3 Connect rows that need the primary's tunnel; older servers imply it from `linked`.
     tunnel: {
       query: GetManagedTunnel,
@@ -487,6 +660,7 @@ function availabilityOf(
   return {
     ...model.availability,
     cloud: hasCloudPublicConfig(),
+    wsl: model.wslVisible,
     managedTunnel:
       state !== null && state.linkRevoked !== true && (state.managedTunnelActive ?? state.linked),
   };
@@ -527,6 +701,7 @@ const SettingsViewBase = SettingsDef.make({
       serverSettings: null,
       favicons: {},
       restoreConfirmOpen: false,
+      wslVisible: false,
       statusMessage: null,
       error: null,
     });
@@ -591,8 +766,36 @@ const SettingsViewBase = SettingsDef.make({
         search: "",
         searchResultIndex: 0,
       }).run(...focusSearch),
-    ReceivedJump: ($, { seq, targetId }) =>
-      $.evolve({ scrollTarget: targetId }).emit(SettingsEvents.HandledJump({ seq })),
+    // Content still showing the old environment leaves a notice's jump for its remount.
+    ReceivedJump: ($, { seq, targetId, checkout, environmentId }) =>
+      environmentId !== undefined && environmentId !== ($.props.scope ?? null)
+        ? $
+        : $.evolve({
+            scrollTarget: targetId,
+            checkoutScope: checkout === undefined ? $.model.checkoutScope : checkout,
+          }).emit(SettingsEvents.HandledJump({ seq })),
+    PickedNoticeScope: ($, { environmentId, project, checkout }) => {
+      const step =
+        project === ($.props.projectScope ?? null)
+          ? $
+          : $.run(
+              Router.patchSearch(
+                AppRoute,
+                AppRoute.SettingsSection({
+                  params: { section: $.props.section },
+                  search: { project: $.props.projectScope ?? undefined },
+                }),
+                { project: project ?? undefined },
+              ).pipe(Command.asNoop),
+            );
+      return step.emit(
+        SettingsContentEvents.RequestedScopedJump({
+          environmentId,
+          targetId: $.model.scrollTarget,
+          checkout,
+        }),
+      );
+    },
     RevealedScrollTarget: ($, { targetId }) =>
       $.model.scrollTarget === targetId ? $.evolve({ scrollTarget: "" }) : $.model,
     HoveredSearchResult: ($, { index }) => {
@@ -615,6 +818,7 @@ const SettingsViewBase = SettingsDef.make({
     },
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
+    ReceivedWslVisible: ($, { visible }) => $.evolve({ wslVisible: visible }),
     PressedRestoreDefaults: ($) => $.evolve({ restoreConfirmOpen: true }),
     PressedCancelRestore: ($) => $.evolve({ restoreConfirmOpen: false }),
     PressedConfirmRestore: ($) =>
@@ -656,6 +860,23 @@ const SettingsViewBase = SettingsDef.make({
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
+    // apps/web's WSL backend row shows once the desktop reports WSL, or a failure to read it;
+    // search offers it on the same terms.
+    isElectron &&
+      Subscription.make(
+        "desktop-wsl-state",
+        Stream.fromEffect(
+          Effect.flatMap(DesktopHost.DesktopHost, (host) => host.wsl.getState).pipe(
+            Effect.match({
+              onSuccess: (state) =>
+                SettingsMessage.ReceivedWslVisible({
+                  visible: state.available || state.enabled || state.wslOnly,
+                }),
+              onFailure: () => SettingsMessage.ReceivedWslVisible({ visible: true }),
+            }),
+          ),
+        ),
+      ),
     // App holds a palette jump until the content reports it, so a remount never repeats one.
     $.props.jump != null &&
       Subscription.make(
@@ -760,8 +981,9 @@ const SettingsViewBase = SettingsDef.make({
     const scopeEnvironments = (h.props.environments ?? []).map((env) => ({
       ...env,
       machine: (env.primary ? machine : null) ?? ("server" as const),
-      address:
+      address: hostOf(
         env.address ?? (env.primary ? globalThis.location?.host : undefined) ?? env.environmentId,
+      ),
     }));
     const accessCandidates = scopeEnvironments.map((env) => ({
       environmentId: env.environmentId,
@@ -783,6 +1005,9 @@ const SettingsViewBase = SettingsDef.make({
             onPick: (environmentId) => SettingsMessage.SelectedEnvironment({ environmentId }),
           })
         : null;
+    const targetNotice = searchTargetNotice(h, m, h.props, model, scopeEnvironments, {
+      agentFeedback: agentFeedbackSupport(h.queries.environmentConfigs),
+    });
     const formProps: CoreFormProps = {
       serverSummary: summary,
       projects: h.props.projects,
@@ -1056,10 +1281,20 @@ const SettingsViewBase = SettingsDef.make({
           )
           .children(
             h.div.class("flex w-full flex-col").children(
-              showScope || accessPicker !== null || model.error || model.statusMessage
+              showScope ||
+                targetNotice !== null ||
+                accessPicker !== null ||
+                model.error ||
+                model.statusMessage
                 ? Settings.Page(h, {
-                    width: settingsSectionWidth(activeSection),
-                    ...settingsScopeSpacing(activeSection, (h.props.projectScope ?? null) !== null),
+                    // apps/web's notice page is readable-width, under the sentence.
+                    width: targetNotice !== null ? undefined : settingsSectionWidth(activeSection),
+                    ...(targetNotice !== null
+                      ? {}
+                      : settingsScopeSpacing(
+                          activeSection,
+                          (h.props.projectScope ?? null) !== null,
+                        )),
                   }).children(
                     accessPicker,
                     !showScope
@@ -1097,9 +1332,10 @@ const SettingsViewBase = SettingsDef.make({
                           resolveCopy(m, model.statusMessage),
                         )
                       : null,
+                    targetNotice,
                   )
                 : null,
-              section,
+              targetNotice !== null ? null : section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",
@@ -1151,8 +1387,20 @@ const SettingsContent = Component.provide(SettingsViewBase, {
   layer: scopeLayer,
 });
 
+const PendingJump = Schema.Struct({
+  seq: Schema.Number,
+  targetId: Schema.String,
+  checkout: Schema.NullOr(Schema.String),
+  environmentId: Schema.NullOr(EnvironmentId),
+});
+
 const SettingsDialogMessage = UiSchema.TaggedEnum({
   RequestedCloseDialog: {},
+  ReportedScopedJump: {
+    environmentId: Schema.NullOr(EnvironmentId),
+    targetId: Schema.String,
+    checkout: Schema.NullOr(Schema.String),
+  },
   SettledClosedDialog: {},
   ReportedContentEvent: { event: SettingsEvents },
 });
@@ -1161,7 +1409,13 @@ type SettingsDialogMessage = typeof SettingsDialogMessage.Type;
 const contentMessage = (event: SettingsContentEvents): SettingsDialogMessage =>
   event._tag === "RequestedClose"
     ? SettingsDialogMessage.RequestedCloseDialog()
-    : SettingsDialogMessage.ReportedContentEvent({ event });
+    : event._tag === "RequestedScopedJump"
+      ? SettingsDialogMessage.ReportedScopedJump({
+          environmentId: event.environmentId,
+          targetId: event.targetId,
+          checkout: event.checkout,
+        })
+      : SettingsDialogMessage.ReportedContentEvent({ event });
 
 // apps/web's AppRouteModal: a full-window dialog that a backdrop press, Escape or the close
 // button dismisses, closing with the popup's fade before the route changes.
@@ -1171,16 +1425,31 @@ const SettingsViewDialog = Html.component({
   model: Schema.Struct({
     /** The dialog plays its exit before App leaves the route. */
     closing: Schema.Boolean,
+    /** A scope notice's target, handed to the content as a jump until it reports it. */
+    pendingJump: Schema.NullOr(PendingJump),
+    /** How many notice jumps were handed over, so each has its own seq. */
+    noticeJumps: Schema.Number,
   }),
   message: SettingsDialogMessage,
   events: SettingsEvents,
   reads: { i18n: I18n },
 }).make({
-  init: () => ({ closing: false }),
+  init: () => ({ closing: false, pendingJump: null, noticeJumps: 0 }),
   update: {
     RequestedCloseDialog: ($) => $.evolve({ closing: true }),
     SettledClosedDialog: ($) => $.emit(SettingsEvents.RequestedBack()),
-    ReportedContentEvent: ($, { event }) => $.emit(event),
+    // Negative, so it never matches one of App's jumps.
+    ReportedScopedJump: ($, { environmentId, targetId, checkout }) =>
+      $.evolve({
+        noticeJumps: $.model.noticeJumps + 1,
+        pendingJump: { seq: -($.model.noticeJumps + 1), targetId, checkout, environmentId },
+      }).emit(SettingsEvents.SelectedEnvironment({ environmentId })),
+    ReportedContentEvent: ($, { event }) =>
+      event._tag === "HandledJump" && event.seq < 0
+        ? $.model.pendingJump?.seq === event.seq
+          ? $.evolve({ pendingJump: null })
+          : $
+        : $.emit(event),
   },
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
@@ -1221,7 +1490,15 @@ const SettingsViewDialog = Html.component({
                         ),
                     ),
                   )
-                  .children(SettingsContent(h, { props: h.props, onEmit: contentMessage })),
+                  .children(
+                    SettingsContent(h, {
+                      props:
+                        model.pendingJump === null
+                          ? h.props
+                          : { ...h.props, jump: model.pendingJump },
+                      onEmit: contentMessage,
+                    }),
+                  ),
               ),
           ) ?? null,
         ),

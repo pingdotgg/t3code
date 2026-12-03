@@ -43,7 +43,7 @@ import {
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { Button, Dialog, LucideIcon, Menu, RadioGroup, Settings } from "../../ui/index.ts";
+import { Button, Dialog, LucideIcon, Menu, RadioGroup, Settings, Tooltip } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
 import { CardLines } from "../sidebar/SidebarRows.ts";
 import { PR_BADGE_ICONS } from "../sidebar/sidebarLinkedItems.ts";
@@ -132,6 +132,7 @@ export const SidebarRowLayoutMessage = UiSchema.TaggedEnum({
     rect: Schema.NullOr(Box),
   },
   PressedRandomize: {},
+  PressedSample: { id: Schema.String },
   PickedEnvironments: { several: Schema.Boolean },
   PressedWidthHandle: { x: Schema.Number },
   MovedWidthHandle: { x: Schema.Number },
@@ -168,13 +169,15 @@ const Model = Schema.Struct({
   announcement: Schema.String,
   /** The item a key moved, focused again where it lands. */
   focusKey: Schema.NullOr(Schema.String),
+  /** The sample thread a click selected, drawn as the sidebar draws the open thread. */
+  selected: Schema.NullOr(Schema.String),
 });
 
 type H = Html.H<SidebarRowLayoutMessage>;
 
 const DoneButton = Html.ref("SidebarRowLayoutDone", "button");
 const LaneRef = Html.ref("SidebarRowLayoutLane", "div");
-const ChipRef = Html.ref("SidebarRowLayoutChip", "span");
+const ChipRef = Html.ref("SidebarRowLayoutChip", "button");
 const PreviewBox = Html.ref("SidebarRowLayoutPreviewBox", "div");
 
 const boxOf = (rect: Option.Option<Html.Rect>): Box | null =>
@@ -286,10 +289,19 @@ export const SidebarRowLayoutSettings = Html.component({
       previewRoom: null,
       announcement: "",
       focusKey: null,
+      selected: null,
     }),
   update: {
     PressedCustomize: ($) =>
-      $.evolve({ open: true, openedAt: Date.now(), announcement: "", focusKey: null }),
+      $.evolve({
+        open: true,
+        openedAt: Date.now(),
+        announcement: "",
+        focusKey: null,
+        selected: null,
+      }),
+    // A click only selects a sample, as apps/web's preview: no row control acts on it.
+    PressedSample: ($, { id }) => $.evolve({ selected: $.model.selected === id ? null : id }),
     PressedDone: ($) => $.evolve({ open: false, formMenu: null, drag: null, widthDrag: null }),
     PressedReset: ($) => $.emit(save(DEFAULT_SIDEBAR_ROW_LAYOUT)),
     // Reset disables itself, which would drop focus out of the dialog.
@@ -713,16 +725,15 @@ function Chip(
   const pressed = drag?.key === token.key;
   const dragging = pressed && drag.active;
   // Keyed by place, so an item a key moved mounts again and FocusOnMount can refocus it.
-  const handle = h.span
+  const handle = h.button
     .ref(ChipRef.at(token.key))
-    .attr("role", "button")
-    .attr("tabindex", "0")
+    .attr("type", "button")
     .attr("aria-label", m(msg`Move ${{ item: name }}`))
     .attr("data-layout-key", token.key)
     .attr("data-layout-item-line", line)
     .class(
-      "cursor-grab touch-none rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
-      spacer ? "flex w-full" : "",
+      "cursor-grab touch-none rounded-md text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring active:cursor-grabbing",
+      spacer ? "flex w-full" : "inline-flex",
       dragging && token.form === null ? "opacity-40" : "",
     )
     .on(
@@ -750,6 +761,16 @@ function Chip(
     .on("pointercancel", () => (pressed ? SidebarRowLayoutMessage.CancelledDrag() : undefined))
     .children(ItemChip(h, m, token, { joined: token.form !== null }));
   const focused = model.focusKey === token.key ? handle.onMount(FocusOnMount({})) : handle;
+  // apps/web names every item but a spacer in a tooltip over its chip; none while dragging.
+  const face = spacer
+    ? focused
+    : Tooltip.Trigger(h, {
+        key: `tip:${token.key}`,
+        label: name,
+        side: "top",
+        disabled: drag?.active === true,
+        control: focused,
+      });
   return h.span
     .key(`${token.key}:${line}:${index}`)
     .class(
@@ -759,7 +780,7 @@ function Chip(
         : "",
       dragging && token.form !== null ? "opacity-40" : "",
     )
-    .children(focused, token.form !== null ? FormMenu(h, m, model, token, name) : null);
+    .children(face, token.form !== null ? FormMenu(h, m, model, token, name) : null);
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -1249,11 +1270,14 @@ function Preview(
                   const thread = sampleThread(spec, index, model.openedAt, m);
                   const project = SAMPLE_PROJECTS[spec.project];
                   const woke = spec.status === "woke";
+                  const active = model.selected === thread.id;
+                  const status = resolveThreadStatus(thread);
+                  const isUnread = !active && isUnreadThread(thread);
                   const recede = shouldRecede({
-                    status: resolveThreadStatus(thread),
-                    isUnread: isUnreadThread(thread),
+                    status,
+                    isUnread,
                     isWoke: woke,
-                    isActive: false,
+                    isActive: active,
                     isSelected: false,
                   });
                   const pr = spec.pullRequest;
@@ -1265,13 +1289,15 @@ function Preview(
                     .key(`${thread.id}:${model.seed ?? "examples"}`)
                     .attr("data-preview-row", String(index))
                     .class("list-none py-0.5")
+                    .on("click", () => SidebarRowLayoutMessage.PressedSample({ id: thread.id }))
                     .children(
                       h.div
+                        .attr("data-active", active ? "true" : undefined)
                         .class(
-                          "group relative w-full select-none overflow-hidden rounded-md text-left",
-                          recede
-                            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-                            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+                          "group relative w-full cursor-pointer select-none overflow-hidden rounded-md text-left text-sidebar-foreground",
+                          active
+                            ? "bg-sidebar-row-selected"
+                            : "bg-transparent hover:bg-sidebar-row-hover",
                         )
                         .children(
                           CardLines(
@@ -1287,7 +1313,7 @@ function Preview(
                               driver: props.driver ?? "codex",
                               dark: props.dark,
                               age: shortAge(thread.updatedAt, model.openedAt, m),
-                              isActive: false,
+                              isActive: active,
                               woke,
                               connection: null,
                             },
@@ -1299,7 +1325,9 @@ function Preview(
                                     className,
                                     recede
                                       ? "font-normal text-foreground/75 group-hover:text-foreground"
-                                      : "font-medium text-foreground",
+                                      : status === "failed" && !isUnread && !woke
+                                        ? "font-medium text-foreground/95"
+                                        : "font-medium text-foreground",
                                   )
                                   .children(thread.title),
                               leading: [],

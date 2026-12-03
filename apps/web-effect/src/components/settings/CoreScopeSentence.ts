@@ -85,7 +85,7 @@ export function scopeProjectKey(project: ProjectItem): string {
   );
 }
 
-function scopeProjectChoices(
+export function scopeProjectChoices(
   projects: ReadonlyArray<ProjectItem>,
   primaryEnvironmentId: EnvironmentId | null,
 ) {

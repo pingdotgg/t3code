@@ -3,6 +3,7 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -22,6 +23,7 @@ import { loadLocale } from "./i18n/messages.ts";
 import { AppRoute } from "./routes.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
 const testLayer = LayersFixtures.makeTest({ url: "/settings" });
 
@@ -74,6 +76,60 @@ it.effect("search finds a setting on another page; settings there save and reset
     yield* chat.click(reset);
     yield* chat.expect(reset).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect(
+  "a search target its scope can't show offers the owning scope, then comes into view",
+  () =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("local");
+      const play = yield* HtmlPlay.make(SettingsHarness, {
+        ...props("diagnostics"),
+        environments: [
+          { environmentId, label: "Laptop", primary: true, address: "http://laptop:3773" },
+        ],
+        jump: { seq: 1, targetId: "telemetry-export" },
+      });
+      yield* play
+        .expect(
+          Locator.text(
+            "OpenTelemetry export is not available for the selected target. Choose its owning scope to continue.",
+          ),
+        )
+        .toExist();
+      // apps/web lists each environment by name and host.
+      yield* play.expect(Locator.text("laptop:3773")).toExist();
+      yield* play.click(Locator.text("Laptop"));
+      assert.deepStrictEqual(play.root.emitted.at(-1), {
+        _tag: "SelectedEnvironment",
+        environmentId,
+      });
+    }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("an agent feedback target asks for an environment that supports it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, {
+      ...props("labs"),
+      environments: [
+        { environmentId: EnvironmentId.make("local"), label: "Laptop", primary: true },
+      ],
+      jump: { seq: 1, targetId: "agent-feedback" },
+    });
+    yield* play
+      .expect(
+        Locator.text(
+          "Agent feedback requires a supporting environment. Connect or update an environment to continue.",
+        ),
+      )
+      .toExist();
+    yield* play.expect(Locator.text("Laptop")).toBeAbsent();
+  }).pipe(
+    // The memory server never sends a config; this one reports no agentFeedback capability.
+    Effect.provide(
+      Layer.merge(testLayer, ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig())),
+    ),
+  ),
 );
 
 it.effect("keybindings record a shortcut, build a when clause, and reset to default", () =>
@@ -211,9 +267,13 @@ it.effect("voice loads the environment's models and downloads one", () =>
       ),
     );
     yield* play.expect(HtmlLocator.label("Transcription language")).toExist();
-    yield* play.click(HtmlLocator.label("Download Large"));
-    yield* play.click(HtmlLocator.label("Use Large"));
-    yield* play.expect(HtmlLocator.label("Use Large")).toBeAbsent();
+    // apps/web's model cards: the only downloadable model, then the only one to switch to.
+    yield* play.click(Locator.text("Download", { exact: true }));
+    yield* play.click(Locator.text("Use model", { exact: true }));
+    // Large is now selected; the previous model is installed, so it offers "Use model".
+    yield* play.expect(Locator.text("Download", { exact: true })).toBeAbsent();
+    yield* play.expect(Locator.text("Selected", { exact: true })).toExist();
+    yield* play.expect(Locator.text("Use model", { exact: true })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 

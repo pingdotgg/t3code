@@ -1,4 +1,4 @@
-// Generated from apps/web/src/components/settings/settingsSearch.ts (web, non-desktop items).
+// Generated from apps/web/src/components/settings/settingsSearch.ts; desktop-only items carry `desktopOnly`.
 // Keybinding rows are added at runtime from STATIC_KEYBINDING_COMMANDS.
 // Every msg() keeps apps/web's text and $context byte for byte, so its translations apply.
 // Plain-string search terms list host names, which stay English.
@@ -12,6 +12,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "storage-worktree-keep-when",
     title: msg("Keep worktrees with local changes"),
     to: "worktrees",
+    scope: "project-defaults",
     targetId: "storage-worktrees",
     searchTerms: [
       msg(
@@ -23,13 +24,16 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "storage-delete-now",
     title: msg("Delete now"),
     to: "maintenance",
+    scope: "environment-defaults",
     searchTerms: [msg("storage cleanup run now results report removed kept failed")],
   },
   {
     id: "storage-worktrees",
     title: msg("Worktree cleanup"),
     to: "worktrees",
+    scope: "project-defaults",
     searchTerms: [
+      msg("Delete worktrees with deleted threads"),
       msg(
         "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees retention days project inherit off custom",
       ),
@@ -39,12 +43,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "storage-worktrees-location",
     title: msg("Worktree location"),
     to: "worktrees",
+    scope: "environment-defaults",
     searchTerms: [msg("worktree location folder directory path drive external disk")],
   },
   {
     id: "storage-artifacts",
     title: msg("Artifacts and logs"),
     to: "maintenance",
+    scope: "environment-defaults",
     searchTerms: [
       msg(
         "disk storage delete old browser artifacts screenshots captures rotated logs cleanup retention",
@@ -55,24 +61,31 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "project-defaults",
     title: msg("Project defaults and overrides"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("model workspace environments projects inheritance checkout")],
   },
   {
     id: "project-overview",
     title: msg("Project overview"),
     to: "projects",
-    searchTerms: [msg("name icon emoji image checkout remove delete")],
+    searchTerms: [
+      msg("Pin"),
+      msg("Pinned projects come first in project pickers."),
+      msg("name icon emoji image checkout remove delete"),
+    ],
   },
   {
     id: "default-model",
     title: msg("Default model"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("new thread project provider reasoning effort")],
   },
   {
     id: "fallback-model",
     title: msg("Fallback model"),
     to: "threads",
+    scope: "environment-defaults",
     searchTerms: [msg("fallback agent provider out of usage new threads")],
     requires: ["environmentOnly"],
   },
@@ -80,6 +93,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "default-permissions",
     title: msg("Permissions"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [
       msg("new thread default runtime mode supervised approvals auto accept edits full access"),
     ],
@@ -230,6 +244,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "snooze-options",
     title: msg("Snooze options"),
     to: "threads",
+    scope: "environment-defaults",
     searchTerms: [msg("snooze presets times later tonight tomorrow next week remind")],
     requires: ["environmentOnly"],
   },
@@ -298,24 +313,28 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "guest-links",
     title: msg("Guest links"),
     to: "labs",
+    scope: "environment",
     searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
   },
   {
     id: "linked-environments-beta",
     title: msg("Linked environments"),
     to: "labs",
+    scope: "environment",
     searchTerms: [msg("beta link another machine vps peer agents work there delegate")],
   },
   {
     id: "workflows-beta",
     title: msg("Workflows"),
     to: "labs",
+    scope: "environment",
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
     id: "workflow-skipped-runs",
     title: msg("Skipped runs kept"),
     to: "labs",
+    scope: "environment",
     targetId: "workflows-beta",
     searchTerms: [msg("workflow history retention delete old skipped runs webhook")],
   },
@@ -323,12 +342,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "labs",
+    scope: "environment",
     searchTerms: [msg("beta tab autocomplete predict next message claude codex ghost text")],
   },
   {
     id: "simlock-hosts",
     title: msg("Simlock device hosts (alpha)"),
     to: "labs",
+    scope: "environment",
     searchTerms: [
       msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
     ],
@@ -337,6 +358,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "worktree-fast-checkout",
     title: msg("Fast worktree checkout"),
     to: "labs",
+    scope: "environment",
     searchTerms: [msg("beta fast worktree checkout clone apfs copy-on-write cache macos speed")],
     requires: ["fastWorktreeCheckoutOnly"],
   },
@@ -372,13 +394,18 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "speech-dictionary",
     title: msg("Dictionary"),
     to: "voice",
-    searchTerms: [msg("speech voice transcription vocabulary names glossary alias")],
+    searchTerms: [
+      msg("Your dictionary"),
+      msg("speech voice transcription vocabulary names glossary alias"),
+    ],
   },
   {
     id: "speech-project-dictionary",
     title: msg("Project dictionary"),
     to: "voice",
+    scope: "project-defaults",
     searchTerms: [
+      msg("Shared dictionary"),
       msg("speech voice transcription vocabulary shared dictionary team environment glossary"),
     ],
   },
@@ -386,6 +413,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "speech-post-processing-model",
     title: msg("Cleanup model"),
     to: "voice",
+    scope: "environment",
     searchTerms: [msg("speech voice transcript cleanup provider model post-processing")],
   },
   {
@@ -452,6 +480,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "auto-settle-inactive-threads",
     title: msg("Auto-settle inactive threads"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("sidebar inactivity days no activity automatically")],
     requires: ["requiresThreadAutoSettlement"],
   },
@@ -459,12 +488,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "compact-idle-threads",
     title: msg("Compact idle threads"),
     to: "providers",
+    scope: "environment-defaults",
     searchTerms: [msg("claude context compaction idle cache tokens usage summary resume")],
   },
   {
     id: "auto-settle-merged-threads",
     title: msg("Auto-settle merged threads"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("pull request merge closed automatically sidebar")],
     requires: ["requiresThreadAutoSettlement"],
   },
@@ -472,6 +503,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "keep-threads-with-pull-requests",
     title: msg("Keep threads with a PR"),
     to: "threads",
+    scope: "project-defaults",
     targetId: "auto-settle-inactive-threads",
     searchTerms: [msg("pull request inactivity auto-settle merge close sidebar")],
     requires: ["requiresThreadAutoSettlement"],
@@ -480,6 +512,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "days-before-auto-settle",
     title: msg("Days of inactivity before auto-settle"),
     to: "threads",
+    scope: "project-defaults",
     targetId: "auto-settle-inactive-threads",
     searchTerms: [msg("thread timeout activity sidebar")],
     requires: ["requiresThreadAutoSettlement"],
@@ -516,6 +549,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "response-streaming",
     title: msg("Response streaming"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("output token paragraph buffered wait turn legacy")],
   },
   {
@@ -582,6 +616,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "provider-update-checks",
     title: msg("Provider update checks"),
     to: "maintenance",
+    scope: "environment-defaults",
     searchTerms: [
       msg("installed cli versions newer available codex claude cursor grok fx kiro opencode"),
     ],
@@ -590,6 +625,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "continue-threads-after-server-update",
     title: msg("Continue threads after restarts"),
     to: "maintenance",
+    scope: "project-defaults",
     searchTerms: [
       msg(
         "resume running active interrupted work restart reboot machine crash desktop update automatically",
@@ -600,12 +636,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "keep-awake-while-agents-work",
     title: msg("Keep awake while agents work"),
     to: "maintenance",
+    scope: "environment-defaults",
     searchTerms: [msg("caffeinate sleep prevent stay awake power laptop lid inhibit")],
   },
   {
     id: "background-activity",
     title: msg("Background activity"),
     to: "maintenance",
+    scope: "environment-defaults",
     searchTerms: [
       msg(
         "balanced performance battery saver advanced git fetch provider health refresh host power monitor idle policy",
@@ -616,30 +654,35 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "new-threads",
     title: msg("New threads"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("default workspace mode draft local worktree")],
   },
   {
     id: "worktree-submodules",
     title: msg("Submodules"),
     to: "worktrees",
+    scope: "project-defaults",
     searchTerms: [msg("git submodule init recursive top-level none worktree t3.json")],
   },
   {
     id: "start-from-origin",
     title: msg("Start from remote"),
     to: "worktrees",
+    scope: "project-defaults",
     searchTerms: [msg("new worktrees start remote origin latest fetched branch local")],
   },
   {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
     to: "threads",
+    scope: "environment-defaults",
     searchTerms: [msg("base directory folder browser path home")],
   },
   {
     id: "ghq-clone-layout",
     title: msg("Clone into host folders"),
     to: "threads",
+    scope: "environment-defaults",
     searchTerms: [msg("ghq clone destination host owner repository root layout")],
   },
   {
@@ -677,12 +720,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("generated thread titles source control content default provider")],
   },
   {
     id: "thread-title-instructions",
     title: msg("Thread title instructions"),
     to: "threads",
+    scope: "project-defaults",
     searchTerms: [msg("generated thread titles prompt custom style naming rename regenerate")],
   },
   {
@@ -728,6 +773,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "telemetry-export",
     title: msg("OpenTelemetry export"),
     to: "diagnostics",
+    scope: "environment",
     targetId: "telemetry-export",
     searchTerms: [msg("OTel OTLP telemetry export endpoints logs traces metrics Grafana")],
   },
@@ -735,18 +781,31 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "diagnostics",
     title: msg("Diagnostics"),
     to: "maintenance",
-    searchTerms: [msg("logs traces processes resource history failures spans cpu memory")],
+    searchTerms: [
+      msg("logs traces processes resource history failures spans cpu memory"),
+      msg("Live Processes"),
+      msg("Latest Failures"),
+      msg("Most Common Failures"),
+      msg("Slowest Spans"),
+      msg("Top Span Names"),
+    ],
   },
   {
     id: "agent-feedback",
     title: msg("Agent feedback"),
     to: "labs",
+    scope: "environment-defaults",
     searchTerms: [
       msg("report bug problem t3 team send feedback agents tools automatic when i ask"),
     ],
     requires: ["agentFeedbackOnly"],
   },
-  { id: "open-source-licenses", title: msg("Open source licenses"), to: "about" },
+  {
+    id: "open-source-licenses",
+    title: msg("Open source licenses"),
+    to: "about",
+    searchTerms: [msg("Third-party notices")],
+  },
   {
     id: "keybindings",
     title: msg("Keybindings"),
@@ -797,6 +856,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Providers"),
     to: "providers",
     searchTerms: [
+      msg("ChatGPT account"),
       msg(
         "agents cli codex claude cursor grok fx kiro opencode antigravity google sign in sign out install subscription instances authentication api key models configuration binary path config directory codex_home shadow home endpoint arguments environment variables display name accent color custom favorite hidden auto compact native sessions import resume",
       ),
@@ -838,6 +898,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "agent-browser-access",
     title: msg("Agent browser access"),
     to: "browser",
+    scope: "project-defaults",
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
@@ -939,12 +1000,14 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "automatic-pull",
     title: msg("Automatically pull"),
     to: "source-control",
+    scope: "project-defaults",
     searchTerms: [msg("auto pull default branch current checkout fast forward upstream")],
   },
   {
     id: "remove-agent-credits-on-merge",
     title: msg("Remove agent credits when merging"),
     to: "source-control",
+    scope: "project-defaults",
     searchTerms: [
       "pull request GitHub GitLab Bitbucket Azure DevOps squash co-authored-by attribution claude codex generated",
     ],
@@ -953,18 +1016,21 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "pull-request-merge-method",
     title: msg("Default merge method"),
     to: "source-control",
+    scope: "project-defaults",
     searchTerms: [msg("pull request merge squash rebase last selected")],
   },
   {
     id: "issue-trackers",
     title: msg("Issue trackers"),
     to: "source-control",
+    scope: "environment-defaults",
     searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
   },
   {
     id: "source-control",
     title: msg("Source control"),
     to: "source-control",
+    scope: "environment-defaults",
     searchTerms: [
       "version control git GitHub GitLab Bitbucket Azure DevOps hosting integrations credentials scan server environment",
     ],
@@ -973,6 +1039,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "git-fetch-interval",
     title: msg("Git fetch interval"),
     to: "maintenance",
+    scope: "environment-defaults",
     targetId: "background-activity",
     searchTerms: [
       msg("automatic remote branch refresh background credentials security keys seconds off"),
@@ -983,6 +1050,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "worktree-branch-naming",
     title: msg("Worktree branch naming"),
     to: "worktrees",
+    scope: "project-defaults",
     searchTerms: [msg("static semantic prefix custom prompt instructions feat fix refactor chore")],
     requires: ["environmentOnly"],
   },
@@ -1033,6 +1101,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "source-control-writer-model",
     title: msg("Source control writer model"),
     to: "source-control",
+    scope: "project-defaults",
     searchTerms: [
       msg("override generated commit change request pr titles descriptions branch bookmark"),
     ],
@@ -1049,6 +1118,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "review-guide-model",
     title: msg("Review guide model"),
     to: "source-control",
+    scope: "project-defaults",
     targetId: "review-guides",
     searchTerms: [msg("pull request pr guided review guide brief maintainer")],
     requires: ["environmentOnly"],
@@ -1057,6 +1127,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "review-guide-instructions",
     title: msg("Review guide instructions"),
     to: "source-control",
+    scope: "project-defaults",
     targetId: "review-guides",
     searchTerms: [msg("pull request pr guided review guide preferences taste prompt custom")],
     requires: ["environmentOnly"],
@@ -1065,6 +1136,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     id: "project-actions",
     title: msg("Actions"),
     to: "projects",
+    scope: "project-defaults",
     searchTerms: [msg("commands scripts setup run dev server checkout worktree t3.json import")],
   },
   {
@@ -1081,6 +1153,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("machine glyph sidebar mac mini studio laptop desktop server cloud vm")],
   },
   {
+    id: "local-environment",
+    title: msg("Local environment"),
+    to: "connections",
+    searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
+    requires: ["desktopOnly"],
+  },
+  {
     id: "network-access",
     title: msg("Network access"),
     to: "access",
@@ -1095,6 +1174,33 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     targetId: "connections-environment",
     searchTerms: [msg("serve magicdns endpoint remote secure network")],
     requires: ["desktopOnly", "localBackendManagementOnly"],
+  },
+  {
+    id: "wsl-backend",
+    title: msg("WSL backend"),
+    to: "access",
+    searchTerms: [
+      msg(
+        "windows subsystem linux distro second server projects stop windows backend restart wsl only",
+      ),
+    ],
+    requires: ["desktopOnly", "windowsOnly", "localBackendManagementOnly", "wslAvailableOnly"],
+  },
+  {
+    id: "t3-connect",
+    title: msg("T3 Connect"),
+    to: "access",
+    targetId: "connections-environment",
+    searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit t3 chat")],
+    requires: ["localEnvironmentOnly", "desktopOnly", "cloudOnly"],
+  },
+  {
+    id: "mcp-url",
+    title: msg("MCP URL"),
+    to: "access",
+    targetId: "connections-environment",
+    searchTerms: [msg("outside agents chatgpt claude codex hosted bot oauth server address copy")],
+    requires: ["localEnvironmentOnly"],
   },
   {
     id: "connect-device-approval",

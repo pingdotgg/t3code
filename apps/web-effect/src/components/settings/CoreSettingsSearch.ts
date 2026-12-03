@@ -26,6 +26,72 @@ export interface CoreSettingsSearchEntry {
   readonly secondary?: boolean;
   /** Availability flags from apps/web's settingsSearch.ts; every one must hold for the row to show. */
   readonly requires?: ReadonlyArray<SettingsRequirement>;
+  /** The scope that owns the setting, when it differs from its page's. */
+  readonly scope?: SettingsSearchScope;
+}
+
+/** apps/web's SettingsSearchScope: which "Applying settings for" targets can show a setting. */
+export type SettingsSearchScope =
+  | "environment"
+  | "environment-defaults"
+  | "project-defaults"
+  | "project"
+  | "checkout"
+  | "connections";
+
+/** What the scope sentence has picked, as apps/web's ResolvedSettingsScope kinds. */
+export type SettingsScopeKind = "all" | "environment" | "project" | "checkout";
+
+// apps/web's SETTINGS_CATEGORY_SCOPES: a page's own scope, for settings without one.
+const SECTION_SCOPES: Readonly<Record<string, SettingsSearchScope>> = {
+  diagnostics: "environment",
+  projects: "project",
+  "source-control": "environment-defaults",
+  worktrees: "project-defaults",
+  connections: "connections",
+  access: "connections",
+  archived: "project-defaults",
+};
+
+/**
+ * apps/web's getSettingsSearchTargetScope: the setting a search target names (by id, else by the
+ * row it jumps to), with the scope that owns it.
+ */
+export function settingsSearchTargetScope(targetId: string) {
+  const item =
+    SETTINGS_SEARCH_ITEMS.find((candidate) => candidate.id === targetId) ??
+    SETTINGS_SEARCH_ITEMS.find((candidate) => candidate.targetId === targetId);
+  return item === undefined
+    ? null
+    : {
+        title: item.title,
+        scope: item.scope ?? SECTION_SCOPES[item.to] ?? null,
+        requiresThreadAutoSettlement: (item.requires ?? []).includes(
+          "requiresThreadAutoSettlement",
+        ),
+        agentFeedbackOnly: (item.requires ?? []).includes("agentFeedbackOnly"),
+      };
+}
+
+/** apps/web's isSettingsSearchScopeAvailable. */
+export function isSettingsSearchScopeAvailable(
+  required: SettingsSearchScope | null,
+  kind: SettingsScopeKind,
+): boolean {
+  switch (required) {
+    case null:
+    case "connections":
+      return true;
+    case "environment":
+    case "checkout":
+      return required === kind;
+    case "project":
+      return kind === "project" || kind === "checkout";
+    case "environment-defaults":
+      return kind === "environment" || kind === "all";
+    case "project-defaults":
+      return true;
+  }
 }
 
 export type SettingsRequirement =
@@ -45,7 +111,8 @@ export type SettingsRequirement =
   | "releaseChannelOnly"
   | "desktopOnly"
   | "requiresThreadAutoSettlement"
-  | "macOnly";
+  | "macOnly"
+  | "windowsOnly";
 
 /**
  * What the connected environment and this build offer. The web build has no desktop
@@ -57,6 +124,8 @@ export interface SettingsAvailability {
   readonly cloud?: boolean | undefined;
   /** The primary environment's T3 Connect tunnel is on. */
   readonly managedTunnel?: boolean | undefined;
+  /** The desktop reports WSL (or failed to read it), as apps/web's isWslSettingsRowVisible. */
+  readonly wsl?: boolean | undefined;
   readonly agentFeedback: boolean;
   readonly fastWorktreeCheckout: boolean;
   readonly textGenerators: boolean;
@@ -82,6 +151,8 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return true;
     case "macOnly":
       return typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+    case "windowsOnly":
+      return typeof navigator !== "undefined" && /^win(dows)?/i.test(navigator.platform);
     case "agentFeedbackOnly":
       return availability.agentFeedback;
     case "fastWorktreeCheckoutOnly":
@@ -101,6 +172,7 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
     case "desktopOnly":
       return isElectron;
     case "wslAvailableOnly":
+      return availability.wsl === true;
     case "peerLinksOnly":
       return false;
   }
