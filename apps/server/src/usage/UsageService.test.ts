@@ -15,6 +15,8 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  EventId,
+  ProjectId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -43,6 +45,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -255,7 +258,11 @@ const layerService = (input: {
     Layer.provideMerge(AntigravityUsage.layer),
     Layer.provideMerge(MuseUsageHome.layer),
     Layer.provideMerge(ProviderHostLive.layer),
-    Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+    Layer.provideMerge(
+      Layer.merge(CodexUsageHistory.layer, ProjectStore.layer).pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
     Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
     Layer.provideMerge(
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -1735,6 +1742,7 @@ describe("UsageService", () => {
         ["~/ignored-pi", NodePath.join(home, "absolute-sessions"), "absolute-sessions", undefined],
         ["~/ignored-pi", NodePath.join(home, "spaced-sessions "), "spaced-sessions ", undefined],
         ["~/ignored-pi", undefined, "launch-sessions", "--session-dir ~/launch-sessions"],
+        ["~/ignored-pi", undefined, "project/.pi-history ", "--session-dir '.pi-history '"],
         [
           "~/ignored-pi",
           undefined,
@@ -1781,14 +1789,41 @@ describe("UsageService", () => {
           );
         });
         yield* Effect.gen(function* () {
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          // Relative session directories resolve against each project T3 launches Pi in.
+          for (const name of ["other-project", "project"]) {
+            const projectId = ProjectId.make(name);
+            yield* projects.apply({
+              sequence: 0,
+              eventId: EventId.make(`created:${name}`),
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: "2026-08-01T00:00:00.000Z",
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId,
+                title: name,
+                workspaceRoot: NodePath.join(home, name),
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-08-01T00:00:00.000Z",
+                updatedAt: "2026-08-01T00:00:00.000Z",
+              },
+            });
+          }
           const service = yield* UsageService.make;
           const summary = yield* service.readSummary(WINDOW);
           const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(pi.length, 1);
           assert.strictEqual(pi[0]?.totals.uncachedInputTokens, 7);
           assert.strictEqual(
-            summary.sources.find((source) => source.fingerprint.provider === "pi")?.fingerprint
-              .resolvedHomePath,
+            summary.sources.find(
+              (source) => source.fingerprint.provider === "pi" && source.scannedFiles > 0,
+            )?.fingerprint.resolvedHomePath,
             dir,
           );
         }).pipe(

@@ -126,7 +126,11 @@ export type ProviderUsageReader<Config, R> =
       /** A `refreshing` entry is not scanned; it reports its source as still being located. */
       readonly directories: (
         instance: ProviderUsageInstance<Config>,
-        options: { readonly awaitRefresh: boolean },
+        options: {
+          readonly awaitRefresh: boolean;
+          /** Absolute project folders, for tools that resolve relative paths against their launch folder. */
+          readonly workspaceRoots?: ReadonlyArray<string>;
+        },
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;

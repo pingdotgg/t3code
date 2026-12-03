@@ -33,6 +33,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
@@ -180,6 +181,7 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
+  const projectStore = yield* ProjectStore.ProjectStoreV2;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -407,20 +409,35 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Deleted projects still left their history on disk.
+  const workspaceRoots = projectStore.list({ includeDeleted: true }).pipe(
+    Effect.map((projects) => [
+      ...new Set(
+        projects
+          .map((project) => project.workspaceRoot)
+          .filter((root) => path.isAbsolute(root))
+          .map((root) => path.resolve(root)),
+      ),
+    ]),
+    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+  );
+
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
   const accessRequests = Effect.fn("UsageService.accessRequests")(function* (
     settings: ServerSettingsValue,
   ) {
     const requests: Array<UsageAccessRequest> = [];
+    const roots = yield* workspaceRoots;
     for (const driver of BUILT_IN_USAGE_DRIVERS) {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
         const paths =
           reader.kind === "transcripts"
-            ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
-                entry.refreshing ? [] : [entry.dir],
-              )
+            ? (yield* reader.directories(instance, {
+                awaitRefresh: false,
+                workspaceRoots: roots,
+              })).flatMap((entry) => (entry.refreshing ? [] : [entry.dir]))
             : [];
         requests.push({
           instanceId: instance.instanceId,
@@ -441,11 +458,12 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
+    const roots = yield* workspaceRoots;
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
         const directories = yield* Effect.forEach(
           yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh }),
+          (instance) => reader.directories(instance, { awaitRefresh, workspaceRoots: roots }),
         );
         return {
           provider: reader.provider,
