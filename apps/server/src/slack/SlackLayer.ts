@@ -22,6 +22,7 @@ import * as SlackLocalState from "./SlackLocalState.ts";
 import * as SlackReads from "./SlackReads.ts";
 import * as SlackSearchBudget from "./SlackSearchBudget.ts";
 import * as SlackService from "./SlackService.ts";
+import * as SlackWriter from "./SlackWriter.ts";
 
 export const SLACK_FIXTURE_ENV = "T3CODE_DEV_SLACK_FIXTURE";
 
@@ -29,7 +30,7 @@ const decodeFixture = Schema.decodeUnknownOption(SlackFixture.SlackFixtureState)
 const fixtureConfig = Config.option(Config.String(SLACK_FIXTURE_ENV));
 
 export const layer: Layer.Layer<
-  SlackService.SlackService,
+  SlackService.SlackService | SlackWriter.SlackWriter,
   never,
   | ServerConfig.ServerConfig
   | ServerSettingsService
@@ -115,6 +116,6 @@ export const layer: Layer.Layer<
         );
         return service;
       }),
-    ).pipe(Layer.provide(readsAndActivity));
+    ).pipe(Layer.provide(readsAndActivity), Layer.merge(SlackWriter.layer({ command })));
   }),
 );

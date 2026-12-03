@@ -733,7 +733,7 @@ it.effect.each([
 );
 
 it("offers only read-only Slack tools", () => {
-  expect(Object.keys(SlackToolkit.tools), "The Slack toolkit is read-only by design").toEqual([
+  expect(Object.keys(SlackToolkit.tools).sort(), "Slack writes require a user action").toEqual([
     "t3_slack_read",
     "t3_slack_search",
   ]);

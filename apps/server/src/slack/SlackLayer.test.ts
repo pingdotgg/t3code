@@ -41,6 +41,7 @@ import * as SlackLocalState from "./SlackLocalState.ts";
 import * as SlackReads from "./SlackReads.ts";
 import * as SlackSearchBudget from "./SlackSearchBudget.ts";
 import * as SlackService from "./SlackService.ts";
+import * as SlackWriter from "./SlackWriter.ts";
 
 const connected = { _tag: "connected", userId: "U0000000001", teamId: "T0000000001" };
 const missingTool = { _tag: "not-connected", reason: "missing-tool", command: "mcp-gateway" };
@@ -117,6 +118,9 @@ function setup(
     ),
     openWithSettings: Layer.build(slackLayer).pipe(
       Effect.map(Context.get(SlackService.SlackService)),
+    ),
+    openWriterWithSettings: Layer.build(slackLayer).pipe(
+      Effect.map(Context.get(SlackWriter.SlackWriter)),
     ),
   };
 }
@@ -260,6 +264,41 @@ const searchGateway = Effect.sync(() => {
 });
 
 it.layer(NodeServices.layer)("Slack layer", (it) => {
+  it.effect("provides the writer alongside fixture reads and uses the current command", () =>
+    Effect.gen(function* () {
+      const runtime = setup({
+        dev: true,
+        fixture: "connected",
+        run: () =>
+          Effect.succeed({
+            code: ChildProcessSpawner.ExitCode(0),
+            stdout: '{"ok":true,"ts":"1700000001.000002"}',
+            stderr: "",
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          }),
+      });
+      const settings = yield* ServerSettingsService.pipe(
+        Effect.provide(ServerSettingsService.layerTest({ slack: { command: "original-gateway" } })),
+      );
+      const writer = yield* runtime.openWriterWithSettings.pipe(
+        Effect.provideService(ServerSettingsService, settings),
+      );
+      expect(runtime.calls).toEqual([]);
+      yield* settings.updateSettings({ slack: { command: "updated-gateway" } });
+      expect(yield* writer.postMessage({ channelId: "C0000000001", text: "Review?" })).toEqual({
+        ts: "1700000001.000002",
+        permalink: null,
+      });
+      expect(runtime.calls.map(({ command, args }) => [command, args[1]])).toEqual([
+        ["updated-gateway", "slack_post_message"],
+      ]);
+    }),
+  );
+
   it.effect("serves connected fixture Activity and reads through the public service", () =>
     Effect.gen(function* () {
       const runtime = setup({ dev: true, fixture: "connected" });

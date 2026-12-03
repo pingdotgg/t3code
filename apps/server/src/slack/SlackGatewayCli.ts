@@ -18,7 +18,7 @@ import {
   type SlackToolResponse,
 } from "./SlackGateway.ts";
 
-const decodeJson = decodeJsonResult(Schema.Unknown);
+export const decodeJson = decodeJsonResult(Schema.Unknown);
 const encodeJson = Schema.encodeResult(Schema.fromJsonString(Schema.Unknown));
 const windowsShellShim = /\.(?:bat|cmd)[\\/]*$/i;
 const isRetryDelay = Schema.is(NonNegativeInt);
@@ -50,7 +50,7 @@ const isSlackFailure = Schema.is(
 const gatewayFrame = /<untrusted(?:\s[^>]*)?>([\s\S]*?)<\/untrusted>/g;
 const gatewayOpeningTag = /<untrusted(?:\s[^>]*)?>/;
 
-function stripGatewayFrames(input: unknown): unknown {
+export function stripGatewayFrames(input: unknown): unknown {
   const pending: object[] = [];
   const copy = (value: unknown): unknown => {
     if (typeof value === "string") {
@@ -80,7 +80,7 @@ function stripGatewayFrames(input: unknown): unknown {
   return result;
 }
 
-function resultError(body: unknown, message: string): SlackError | undefined {
+export function resultError(body: unknown, message: string): SlackError | undefined {
   if (!isSlackFailure(body)) return undefined;
 
   switch (body.error) {
@@ -108,7 +108,7 @@ function resultError(body: unknown, message: string): SlackError | undefined {
   }
 }
 
-function processError(tool: SlackReadTool, cause: ProcessRunner.ProcessRunError): SlackError {
+function processError(tool: string, cause: ProcessRunner.ProcessRunError): SlackError {
   if (
     cause._tag === "ProcessSpawnError" &&
     cause.cause instanceof PlatformError.PlatformError &&
@@ -134,8 +134,32 @@ function processError(tool: SlackReadTool, cause: ProcessRunner.ProcessRunError)
   });
 }
 
-export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
+export function decodeGatewayStderr(output: string): unknown {
+  const stderr = output.trimEnd();
+  if (stderr === "") return undefined;
+
+  const lineStart = Math.max(stderr.lastIndexOf("\n"), stderr.lastIndexOf("\r")) + 1;
+  const lastLine = decodeJson(stderr.slice(lineStart));
+  return Result.isSuccess(lastLine) ? lastLine.success : undefined;
+}
+
+export function exitError(code: number | null, message: string): SlackError {
+  switch (code) {
+    case 2:
+      return new SlackError({ reason: "unauthenticated", message });
+    case 3:
+      return new SlackError({ reason: "not-found", message });
+    case 5:
+      return new SlackError({ reason: "unavailable", message });
+    default:
+      return new SlackError({ reason: "failed", message });
+  }
+}
+
+// The read and write adapters own the spans for gateway calls.
+export const makeProcess = Effect.fnUntraced(function* (options: {
   readonly command: Effect.Effect<string>;
+  readonly tools: ReadonlyArray<string>;
 }) {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const spawns = yield* Semaphore.make(4);
@@ -152,11 +176,8 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
       : resolved.then(direct);
   };
 
-  const call = Effect.fn("SlackGatewayCli.call")(function* <T extends SlackReadTool>(
-    tool: T,
-    args: SlackToolArgs[T],
-  ): Effect.fn.Return<SlackToolResponse<T>, SlackError> {
-    if (!SLACK_READ_TOOLS.includes(tool)) {
+  return Effect.fnUntraced(function* (tool: string, args: unknown) {
+    if (!options.tools.includes(tool)) {
       return yield* new SlackError({
         reason: "failed",
         message: "Slack CLI call refused for an unsupported tool (no exit code).",
@@ -199,7 +220,20 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
         message: `Slack CLI call to ${tool} timed out (no exit code).`,
       });
     }
+    return output;
+  });
+});
 
+export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
+  readonly command: Effect.Effect<string>;
+}) {
+  const run = yield* makeProcess({ command: options.command, tools: SLACK_READ_TOOLS });
+
+  const call = Effect.fn("SlackGatewayCli.call")(function* <T extends SlackReadTool>(
+    tool: T,
+    args: SlackToolArgs[T],
+  ): Effect.fn.Return<SlackToolResponse<T>, SlackError> {
+    const output = yield* run(tool, args);
     const { code } = output;
     const message = `Slack CLI call to ${tool} failed (exit code ${code ?? "unavailable"}).`;
     const stdout = decodeJson(output.stdout);
@@ -208,33 +242,14 @@ export const make = Effect.fn("SlackGatewayCli.make")(function* (options: {
       if (error !== undefined) return yield* error;
     }
 
-    const stderr = output.stderr.trimEnd();
-    if (stderr !== "") {
-      const lineStart = Math.max(stderr.lastIndexOf("\n"), stderr.lastIndexOf("\r")) + 1;
-      const lastLine = decodeJson(stderr.slice(lineStart));
-      if (Result.isSuccess(lastLine)) {
-        const error = resultError(lastLine.success, message);
-        if (error !== undefined) return yield* error;
-      }
-    }
+    const stderrError = resultError(decodeGatewayStderr(output.stderr), message);
+    if (stderrError !== undefined) return yield* stderrError;
 
-    switch (code) {
-      case 0: {
-        if (Result.isSuccess(stdout)) {
-          const decoded = decodeResponse[tool](stripGatewayFrames(stdout.success));
-          if (Result.isSuccess(decoded)) return decoded.success;
-        }
-        return yield* new SlackError({ reason: "failed", message });
-      }
-      case 2:
-        return yield* new SlackError({ reason: "unauthenticated", message });
-      case 3:
-        return yield* new SlackError({ reason: "not-found", message });
-      case 5:
-        return yield* new SlackError({ reason: "unavailable", message });
-      default:
-        return yield* new SlackError({ reason: "failed", message });
+    if (code === 0 && Result.isSuccess(stdout)) {
+      const decoded = decodeResponse[tool](stripGatewayFrames(stdout.success));
+      if (Result.isSuccess(decoded)) return decoded.success;
     }
+    return yield* exitError(code, message);
   });
 
   return SlackGateway.of({ call });
