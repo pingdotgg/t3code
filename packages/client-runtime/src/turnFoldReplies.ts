@@ -18,8 +18,7 @@ export type TurnFoldReplyEntry =
   | { readonly kind: "question-answer" }
   | { readonly kind: "interactive-pause" }
   | { readonly kind: "reasoning" }
-  | { readonly kind: "tool"; readonly toolName?: string | undefined }
-  | { readonly kind: "other" };
+  | { readonly kind: "work"; readonly toolName?: string | undefined };
 
 type AssistantReply = Extract<TurnFoldReplyEntry, { readonly kind: "assistant" }>;
 
@@ -53,8 +52,31 @@ function isThinReply(text: string): boolean {
   );
 }
 
+const INTERACTIVE_REQUEST_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "user_input_request",
+  "approval_request",
+  "secret_request",
+  "link_request",
+  "feedback_request",
+  "handoff_request",
+]);
+
+/** How a non-reply turn item counts between two replies. Anything unlisted is work. */
+export function turnItemFoldReplyEntry(
+  item: OrchestrationV2TurnItem | undefined,
+): TurnFoldReplyEntry {
+  if (item?.type === "reasoning") return { kind: "reasoning" };
+  if (item !== undefined && INTERACTIVE_REQUEST_TYPES.has(item.type)) {
+    return { kind: "interactive-pause" };
+  }
+  return {
+    kind: "work",
+    toolName: item?.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
+  };
+}
+
 function toolMatches(entry: TurnFoldReplyEntry, pattern: RegExp): boolean {
-  return entry.kind === "tool" && entry.toolName !== undefined && pattern.test(entry.toolName);
+  return entry.kind === "work" && entry.toolName !== undefined && pattern.test(entry.toolName);
 }
 
 /** The reply reached by walking back from `index` past reasoning and whatever `skip` accepts. */
@@ -112,7 +134,6 @@ export function selectRetainedTurnFoldAssistantIds(
   if (!isThinReply(terminalText)) return retained;
   let housekeepingTools = 0;
   const reply = replyBefore(entries, terminalIndex, (skipped) => {
-    if (skipped.kind === "other") return true;
     if (skipped.kind === "assistant") return skipped.text.trim().length < MIN_ANSWER_LENGTH;
     if (!toolMatches(skipped, HOUSEKEEPING_TOOL_RE)) return false;
     housekeepingTools += 1;

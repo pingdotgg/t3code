@@ -2,6 +2,7 @@ import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
@@ -1133,14 +1134,6 @@ function withoutSupersededBlankReplies(
   return kept.length === timelineEntries.length ? timelineEntries : kept;
 }
 
-/** The run of a card that never folds but is still work between two replies. */
-function timelineEntryCardRunId(entry: TimelineEntry): RunId | null | undefined {
-  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
-    return entry.runId;
-  }
-  return entry.kind === "proposed-plan" ? entry.proposedPlan.runId : undefined;
-}
-
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
     if (isBlankSettledReply(entry.message)) return null;
@@ -1157,33 +1150,9 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
   if (entry.kind === "work") {
     if (entry.entry.questionAnswer !== undefined) return { kind: "question-answer" };
     if (entry.entry.itemType === "reasoning") return { kind: "reasoning" };
-    const item = entry.entry.projectedItem?.item;
-    if (item?.type === "user_input_request" || item?.type === "approval_request") {
-      return { kind: "interactive-pause" };
-    }
-    if (item?.type === "dynamic_tool") {
-      return { kind: "tool", toolName: item.toolName ?? undefined };
-    }
-    if (item?.type === "todo_list" || workLogEntryIsToolLike(entry.entry)) {
-      return { kind: "tool" };
-    }
-    return { kind: "other" };
+    return turnItemFoldReplyEntry(entry.entry.projectedItem?.item);
   }
-  if (entry.kind === "event") {
-    const itemType = entry.projectedItem.item.type;
-    if (
-      itemType === "secret_request" ||
-      itemType === "link_request" ||
-      itemType === "feedback_request" ||
-      itemType === "handoff_request"
-    ) {
-      return { kind: "interactive-pause" };
-    }
-    if (itemType === "subagent") {
-      return { kind: "tool" };
-    }
-  }
-  return timelineEntryCardRunId(entry) === undefined ? { kind: "other" } : { kind: "tool" };
+  return turnItemFoldReplyEntry(entry.kind === "event" ? entry.projectedItem.item : undefined);
 }
 
 interface TurnGroup {
@@ -1283,15 +1252,12 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
 function deriveFoldRetainedAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
+  // Cards and events that never fold are still work in the response they sit in.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
-    (entry, runlessKey, responseKey) => {
-      const cardRunId = timelineEntryCardRunId(entry);
-      return (
-        timelineEntryFoldRunId(entry, runlessKey) ??
-        (cardRunId === undefined ? null : (cardRunId ?? responseKey))
-      );
-    },
+    (entry, runlessKey, responseKey) =>
+      timelineEntryFoldRunId(entry, runlessKey) ??
+      (entry.kind === "work" || entry.kind === "message" ? null : responseKey),
   );
   const retained = new Set<string>();
   for (const group of groupsByRunId.values()) {

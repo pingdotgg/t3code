@@ -1,21 +1,37 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { selectRetainedTurnFoldAssistantIds, type TurnFoldReplyEntry } from "./turnFoldReplies.ts";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "./turnFoldReplies.ts";
 
 describe("turnFoldReplies", () => {
+  it("counts a turn item as work unless it is reasoning or an interactive request", () => {
+    const entry = (item: object) => turnItemFoldReplyEntry(item as never);
+    expect(entry({ type: "reasoning" })).toEqual({ kind: "reasoning" });
+    expect(entry({ type: "secret_request" })).toEqual({ kind: "interactive-pause" });
+    expect(entry({ type: "dynamic_tool", toolName: "watch_pull_request" })).toEqual({
+      kind: "work",
+      toolName: "watch_pull_request",
+    });
+    expect(entry({ type: "a_future_item_type" }).kind).toBe("work");
+    expect(turnItemFoldReplyEntry(undefined).kind).toBe("work");
+  });
+
   it("keeps the assistant context immediately before an answered question", () => {
     const entries: TurnFoldReplyEntry[] = [
       { kind: "assistant", id: "early", text: "Checking the codebase." },
-      { kind: "tool" },
+      { kind: "work" },
       {
         kind: "assistant",
         id: "context",
         text: "The pin icon is just the hover button on the highlighted row.",
       },
       { kind: "reasoning" },
-      { kind: "tool", toolName: "AskUserQuestion" },
+      { kind: "work", toolName: "AskUserQuestion" },
       { kind: "question-answer" },
-      { kind: "tool" },
+      { kind: "work" },
       { kind: "assistant", id: "final", text: "Sol round 2 is running." },
     ];
     expect([...selectRetainedTurnFoldAssistantIds(entries)]).toEqual(["context"]);
@@ -28,10 +44,10 @@ describe("turnFoldReplies", () => {
         id: "m1",
         text: "Please create the Cloudflare API token with the link and paste it below.",
       },
-      { kind: "tool", toolName: "mcp__t3-code__request_secret" },
+      { kind: "work", toolName: "mcp__t3-code__request_secret" },
       { kind: "interactive-pause" },
       { kind: "steer" },
-      { kind: "tool" },
+      { kind: "work" },
       { kind: "assistant", id: "m2", text: "DNS is live over HTTPS." },
     ];
     expect([...selectRetainedTurnFoldAssistantIds(pauseSteer)]).toEqual(["m1"]);
@@ -50,7 +66,7 @@ describe("turnFoldReplies", () => {
       id: "answer",
       text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
     } as const;
-    const watch = { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" } as const;
+    const watch = { kind: "work", toolName: "mcp__t3-code__watch_pull_request" } as const;
     const retained = (...entries: TurnFoldReplyEntry[]) => [
       ...selectRetainedTurnFoldAssistantIds([
         ...entries,
@@ -60,7 +76,7 @@ describe("turnFoldReplies", () => {
 
     it("keeps the answer when only housekeeping separates them", () => {
       expect(retained(answer, watch)).toEqual(["answer"]);
-      expect(retained(answer, { kind: "reasoning" }, { kind: "other" })).toEqual(["answer"]);
+      expect(retained(answer, { kind: "reasoning" })).toEqual(["answer"]);
       expect(
         retained(answer, watch, { kind: "assistant", id: "note", text: "The watch is on." }),
       ).toEqual(["answer"]);
@@ -84,10 +100,10 @@ describe("turnFoldReplies", () => {
 
     it("leaves the answer folded when the sign-off is not what hid it", () => {
       const cases: Record<string, TurnFoldReplyEntry[]> = {
-        "real work ran in between": [answer, { kind: "tool" }],
+        "real work ran in between": [answer, { kind: "work" }],
         "a delegation ran in between": [
           answer,
-          { kind: "tool", toolName: "mcp__t3-code__delegate_task" },
+          { kind: "work", toolName: "mcp__t3-code__delegate_task" },
         ],
         "too many housekeeping tools ran in between": [answer, watch, watch, watch, watch, watch],
         "the provider tagged it as commentary": [{ ...answer, phase: "commentary" }, watch],

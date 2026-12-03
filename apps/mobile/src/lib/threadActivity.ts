@@ -5,6 +5,7 @@ import type {
 import { linkRequestTargetName } from "@t3tools/client-runtime/link-request";
 import {
   selectRetainedTurnFoldAssistantIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
@@ -1280,41 +1281,13 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
     ];
   }
   if (entry.type === "activity-group") {
-    return entry.activities.map((activity): TurnFoldReplyEntry => {
-      if (activity.workEntry.questionAnswer !== undefined) return { kind: "question-answer" };
-      const item = activity.projectedItem.item;
-      if (item.type === "reasoning") return { kind: "reasoning" };
-      if (
-        item.type === "user_input_request" ||
-        item.type === "approval_request" ||
-        item.type === "secret_request" ||
-        item.type === "link_request" ||
-        item.type === "feedback_request" ||
-        item.type === "handoff_request"
-      ) {
-        return { kind: "interactive-pause" };
-      }
-      if (item.type === "dynamic_tool") {
-        return { kind: "tool", toolName: item.toolName ?? undefined };
-      }
-      if (
-        item.type === "command_execution" ||
-        item.type === "file_change" ||
-        item.type === "file_search" ||
-        item.type === "web_search" ||
-        item.type === "subagent" ||
-        item.type === "todo_list" ||
-        item.type === "proposed_plan"
-      ) {
-        return { kind: "tool" };
-      }
-      return { kind: "other" };
-    });
+    return entry.activities.map((activity) =>
+      activity.workEntry.questionAnswer !== undefined
+        ? { kind: "question-answer" }
+        : turnItemFoldReplyEntry(activity.projectedItem.item),
+    );
   }
-  if (entry.type === "html-render" || entry.type === "mcp-app" || entry.type === "sent-message") {
-    return [{ kind: "tool" }];
-  }
-  return [{ kind: "other" }];
+  return [turnItemFoldReplyEntry(undefined)];
 }
 
 interface FeedRunGroup {
