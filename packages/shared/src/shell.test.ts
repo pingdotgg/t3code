@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
   pathSetup,
   pathSetupCommand,
   CommandAvailability,
@@ -71,6 +72,21 @@ const withWindowsEnvironmentMocks = <A, E, R>(
     ),
     Effect.provideService(CommandAvailability, commandAvailable),
   );
+
+describe("buildEnvironmentCaptureCommand", () => {
+  it.each([
+    ["/usr/bin/fish", "/usr/bin:/tmp/dir\\", "'/usr/bin:/tmp/dir\\\\'"],
+    ["/usr/bin/fish", "/usr/bin:/tmp/a\\\\b\\'c", "'/usr/bin:/tmp/a\\\\\\\\b\\\\\\'c'"],
+    ["/bin/sh", "/usr/bin:/tmp/a\\\\b\\'c\\", "'/usr/bin:/tmp/a\\\\b\\'\\''c\\'"],
+  ])("quotes the inherited PATH for %s (%s)", (shell, inheritedPath, quotedPath) => {
+    vi.stubEnv("PATH", inheritedPath);
+    try {
+      expect(buildEnvironmentCaptureCommand(shell, ["PATH"])).toContain(` t3 ${quotedPath}); `);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe("readEnvironmentFromLoginShell", () => {
   // Opt in with an explicit binary, like the provider live probes; CI need not install Nu.
