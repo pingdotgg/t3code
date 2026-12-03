@@ -23,6 +23,7 @@ import {
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import type {
   EnvironmentId,
+  HostPressure,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RemoteTaskChild,
   OrchestrationV2ThreadShell,
@@ -31,10 +32,15 @@ import type {
   TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentProjects } from "./projects";
-import { environmentPresentations } from "./presentation";
+import {
+  environmentHostPressureAtom,
+  environmentHostPressuresAtom,
+  environmentPresentations,
+} from "./presentation";
 import { environmentServerConfigsAtom } from "./server";
 import {
   allEnvironmentProjectSnapshotsReadyAtom,
@@ -105,9 +111,34 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
-/** Providers are left out; read them with `useEnvironmentProviders()`. */
+const loadedServerConfigEnvironmentIdsAtom = Atom.make((get) => {
+  const configs = get(environmentPresentations.serverConfigsAtom);
+  const previous = Option.getOrNull(get.self<ReadonlySet<EnvironmentId>>());
+  if (
+    previous !== null &&
+    previous.size === configs.size &&
+    [...previous].every((environmentId) => configs.has(environmentId))
+  ) {
+    return previous;
+  }
+  return new Set(configs.keys());
+}).pipe(Atom.withLabel("web-loaded-server-config-environment-ids"));
+
+/** Providers and host pressure are left out; read them with their dedicated hooks. */
 export function useServerConfigs() {
   return useAtomValue(environmentPresentations.serverConfigsAtom);
+}
+
+export function useLoadedServerConfigEnvironmentIds(): ReadonlySet<EnvironmentId> {
+  return useAtomValue(loadedServerConfigEnvironmentIdsAtom);
+}
+
+export function useHostPressures(): ReadonlyMap<EnvironmentId, HostPressure> {
+  return useAtomValue(environmentHostPressuresAtom);
+}
+
+export function useHostPressure(environmentId: EnvironmentId): HostPressure | undefined {
+  return useAtomValue(environmentHostPressureAtom(environmentId));
 }
 
 export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
