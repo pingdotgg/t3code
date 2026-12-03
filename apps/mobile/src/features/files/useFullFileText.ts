@@ -1,5 +1,6 @@
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { decodeFullFileText } from "@t3tools/shared/filePreview";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -26,7 +27,7 @@ const fullFileTextAtom = Atom.family((key: string) => {
           // fetch buffers the whole body, so a response without a length is refused, not trusted.
           const length = Number(response.headers["content-length"] ?? Number.NaN);
           return Number.isFinite(length) && length <= MOBILE_FULL_FILE_MAX_BYTES
-            ? response.text
+            ? Effect.map(response.arrayBuffer, (bytes) => decodeFullFileText(new Uint8Array(bytes)))
             : Effect.succeed(null);
         }),
         Effect.provideService(FetchHttpClient.RequestInit, { cache: "no-store" }),

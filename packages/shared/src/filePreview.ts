@@ -208,6 +208,11 @@ function decodeBoundedText(bounded: Uint8Array, truncated: boolean) {
   return null;
 }
 
+/** A whole file's text read as the preview reads it, or as UTF-8 with replacement characters. */
+export function decodeFullFileText(bytes: Uint8Array) {
+  return decodeBoundedText(bytes, false) ?? new TextDecoder().decode(bytes);
+}
+
 export function decodeFilePreviewText(bytes: Uint8Array, truncated = false) {
   const bounded = bytes.subarray(0, FILE_TEXT_PREVIEW_MAX_BYTES);
   if (bounded.some((byte) => byte === 0))

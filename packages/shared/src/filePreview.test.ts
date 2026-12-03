@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filePreviewKind,
   decodeFilePreviewText,
+  decodeFullFileText,
   epubPreviewRequest,
   epubPreviewUrl,
   FILE_TEXT_PREVIEW_MAX_BYTES,
@@ -243,6 +244,12 @@ describe("attachment preview classification", () => {
     expect(decodeFilePreviewText(new TextEncoder().encode("// 中文注释\n")).text).toBe(
       "// 中文注释\n",
     );
+  });
+  it("reads a whole file as GB18030 like its preview, or as UTF-8 when it is neither", () => {
+    const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 4).fill(0x61);
+    bytes.set([0xd6, 0xd0, 0xce, 0xc4], FILE_TEXT_PREVIEW_MAX_BYTES);
+    expect(decodeFullFileText(bytes).endsWith("a中文")).toBe(true);
+    expect(decodeFullFileText(new Uint8Array([0x61, 0xff]))).toBe("a�");
   });
   it("drops a GBK character split by the preview boundary", () => {
     const bytes = new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES + 1).fill(0x61);
