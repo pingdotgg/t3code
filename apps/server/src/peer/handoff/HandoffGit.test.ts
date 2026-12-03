@@ -130,6 +130,19 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
     ),
   );
 
+  it.effect("moves a checkout that holds linked worktrees inside it", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const { laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["worktree", "add", "--quiet", "-b", "side", ".claude/worktrees/side"]);
+
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "nested-worktree", outDir });
+        assert.isString(packed.snapshot);
+      }),
+    ),
+  );
+
   it.effect("refuses a bundle from an older peer that contains a submodule", () =>
     Effect.scoped(
       Effect.gen(function* () {
