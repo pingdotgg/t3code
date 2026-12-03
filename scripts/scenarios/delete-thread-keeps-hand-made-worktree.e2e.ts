@@ -40,7 +40,8 @@ test(
     const dialog = screen.getByRole("alertdialog");
     await dialog.getByText("Delete thread", { exact: false }).waitFor();
     await dialog.getByRole("button", "Confirm", { exact: true }).tap();
-    // A user who answers yes to the worktree question still keeps work T3 Code did not create.
+    // The worktree question comes before the thread is deleted, so once the empty thread shows
+    // the choice is final: without it nothing ever asks to remove the worktree.
     const worktreeQuestion = dialog.getByText("Delete the worktree too?", { exact: false });
     const deleted = screen.getByRole("heading", /^What should we build in/);
     await expect
@@ -48,10 +49,8 @@ test(
       .toBe(true);
     if (await worktreeQuestion.isVisible()) {
       await app.screenshot("worktree-question-for-hand-made-worktree");
-      await dialog.getByRole("button", "Confirm", { exact: true }).tap();
     }
-    await deleted.waitFor();
-    await runPromise(Effect.sleep("2 seconds"));
+    expect(await worktreeQuestion.isVisible()).toBe(false);
 
     await app.screenshot("after-deleting-the-thread");
     const contents = await runPromise(
