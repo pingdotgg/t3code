@@ -12077,6 +12077,7 @@
   "c721b2d1d3a71b6e": "Database previews are limited to 100 tables.",
   "1dee3d6aebe912dd": "Text previews support files up to 256 MB.",
   "b32ba29fde7513d2": "This file contains binary data.",
+  "1739c231b22644c5": "This file is not UTF-8 text. Open it in another app to view its contents.",
   "6899ece6b5c96d88": "A line or record exceeds the 1 MB preview limit.",
   "01747e7d54d77bcd": "Text previews support up to 5 million rows.",
   "ff20cd8ef9ef937b": "The file download was incomplete. Close it and try again.",
@@ -14937,7 +14938,16 @@
   "739c6af9b23c2762": "Could not disable auto-merge",
   "4567f447ab644255": "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
   "5aeab156de5a401f": "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
-  "359ab84295216d99": ["Closed ", ["closed"], " of ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " of ", ["total"], " pull request"],
+        "other": ["Closed ", ["closed"], " of ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -20770,7 +20780,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Update ready to download",
   "bf9b64067962d8fa": "What's changed",
   "bfb881c6040ecffa": [
     "Changes in ",
@@ -21473,6 +21482,7 @@
   "e9fa2a9e07bc739a": "Open on its own page",
   "8d190462c2dd9550": "Close the pane",
   "c39d3d15fe08b066": "This run no longer lists it.",
+  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
   "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
@@ -21936,5 +21946,19 @@
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
   "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "dbdefddd97dbdbac": "Move thread",
+  "1d45e88138b4a837": "Update ready to download",
+  "f44a122983fb1952": "Update ready to install",
+  "c8bac68c57d8335f": [
+    "Servers to",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }

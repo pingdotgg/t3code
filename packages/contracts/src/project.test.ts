@@ -3,7 +3,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CommandId, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { VcsStatusInput } from "./git.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import {
+  TaskFolderRepository,
+  WorkspaceAddTaskFolderRepositoryInput,
+  WorkspaceListFoldersResult,
+} from "./workspaceFolders.ts";
 
 import {
   ProjectFaviconPath,
@@ -15,6 +22,7 @@ import {
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectMutation,
+  ProjectTrackedFolders,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
@@ -47,6 +55,7 @@ describe("project RPC errors", () => {
   it("keeps whitespace in file paths across the wire", () => {
     const roundTrip = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]) =>
       Schema.decodeUnknownSync(schema)(Schema.encodeSync(schema)(value));
+    const storedRepositories = Schema.fromJsonString(Schema.Array(TaskFolderRepository));
 
     for (const relativePath of [" ", " report.txt", "report.txt\t"]) {
       const cwd = "/workspace";
@@ -66,6 +75,28 @@ describe("project RPC errors", () => {
         }).relativePath,
       ).toBe(relativePath);
       expect(roundTrip(ProjectWriteFileResult, { relativePath }).relativePath).toBe(relativePath);
+      const folderPath = `${cwd}/${relativePath}`;
+      const folder = { path: folderPath, name: "deps" };
+      expect(roundTrip(ProjectTrackedFolders, [folder])).toEqual([folder]);
+      const listing = { folders: [{ ...folder, state: "plain" as const }] };
+      expect(roundTrip(WorkspaceListFoldersResult, listing)).toEqual(listing);
+      const addRepository = { threadId: ThreadId.make("thread-1"), repositoryPath: folderPath };
+      expect(roundTrip(WorkspaceAddTaskFolderRepositoryInput, addRepository)).toEqual(
+        addRepository,
+      );
+      const repositories = [
+        { repositoryPath: folderPath, worktreePath: `/task/${relativePath}`, name: folder.name },
+      ];
+      expect(roundTrip(storedRepositories, repositories)).toEqual(repositories);
+      const status = { cwd: repositories[0]!.worktreePath };
+      expect(roundTrip(VcsStatusInput, status)).toEqual(status);
+      const untrack = {
+        type: "project.update" as const,
+        commandId: CommandId.make("untrack-folder"),
+        projectId: ProjectId.make("project-1"),
+        untrackFolders: [folderPath],
+      };
+      expect(roundTrip(ProjectMutation, untrack)).toEqual(untrack);
       for (const FileError of [ProjectReadFileError, ProjectWriteFileError]) {
         const error = new FileError({
           cwd,

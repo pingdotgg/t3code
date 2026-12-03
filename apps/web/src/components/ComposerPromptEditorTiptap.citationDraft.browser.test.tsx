@@ -179,6 +179,8 @@ it("undoes the last comment change after saving the comment unchanged", async ()
   await expect.element(comment).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
+  // Tiptap's focus command returns DOM focus to the editor a frame after the popup closes.
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard(undo);
 
   await expect.element(screen.getByRole("status")).toHaveAttribute("data-prompt", promptBefore);
@@ -253,4 +255,19 @@ it("cancels a new citation while dictation makes the composer read-only", async 
 
   await expect.element(page.getByLabelText("Comment on selected text")).not.toBeInTheDocument();
   expect(screen.container.querySelector("output")?.dataset.prompt).toBe("See ");
+});
+
+it("focuses the citation comment button on Shift+Tab after saving a citation comment", async () => {
+  const editorRef = createRef<ComposerPromptEditorHandle>();
+  await using screen = await render(<Composer question={false} editorRef={editorRef} />);
+  const comment = page.getByLabelText("Comment on selected text");
+
+  await screen.getByRole("button", { name: "Add comment to citation" }).click();
+  await expect.element(comment).toHaveFocus();
+  await userEvent.keyboard("check{Enter}");
+  await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("composer-editor")).toHaveFocus();
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+
+  await expect.element(screen.getByRole("button", { name: "Edit citation comment" })).toHaveFocus();
 });
