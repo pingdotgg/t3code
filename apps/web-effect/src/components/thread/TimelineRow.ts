@@ -1310,6 +1310,10 @@ const statusBadge = (h: H, status: string) =>
     )
     .children(status);
 
+/** As apps/web, only a run's settled answer carries the meta row, not the messages before it. */
+export const assistantShowsMeta = (row: Extract<ThreadRow, { _tag: "AssistantMessage" }>) =>
+  row.foldId === null && !row.streaming && row.showMeta !== false;
+
 function renderAssistantMessage(
   h: H,
   m: M,
@@ -1325,8 +1329,7 @@ function renderAssistantMessage(
     : empty && !row.embedsResult
       ? m(msg`(empty response)`)
       : row.text;
-  // As apps/web, only a turn's answer carries the meta row, not the messages its fold hides.
-  const meta = row.foldId === null && !row.streaming && row.showMeta !== false;
+  const meta = assistantShowsMeta(row);
   return h.div
     .attr("data-timeline-row", "assistant")
     .attr("data-timeline-row-id", row.id)
@@ -1440,11 +1443,11 @@ function statusSuffix(h: H, m: M, entry: WorkEntry) {
   return null;
 }
 
-// apps/web WorkLogButton / WorkLogLine.
-// Entries sit in a grouped list (py-0); a group's own header keeps py-0.5.
+// apps/web WorkLogButton / WorkLogLine: a row on its own keeps py-0.5; entries listed in an open
+// group sit close (py-0).
 const WORK_ROW =
-  "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
-const WORK_GROUP_HEADER = WORK_ROW.replace("py-0", "py-0.5");
+  "group/timeline-row relative w-full min-w-0 rounded-md px-0.5 py-0.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+const WORK_ROW_TIGHT = WORK_ROW.replace("py-0.5", "py-0");
 const WORK_LINE = "flex min-h-6 min-w-0 select-none items-center gap-1.5 text-sm leading-relaxed";
 const workIcon = (h: H, icon: ReturnType<typeof entryIcon>, failed = false) =>
   h.span
@@ -1634,7 +1637,9 @@ function renderEntry(
   props: TimelineRowProps,
   model: Model,
   locale: string | undefined,
+  grouped = true,
 ) {
+  const rowClass = grouped ? WORK_ROW_TIGHT : WORK_ROW;
   const hasDetail =
     entryHasDetail(entry) ||
     (entry.action === "read" && workEntryReadOutput(entry, props.cwd) !== null);
@@ -1716,9 +1721,9 @@ function renderEntry(
               "aria-label",
               entry.failed ? m(msg`${{ label: name }}, tool call failed`) : undefined,
             )
-            .class(WORK_ROW, "cursor-pointer")
+            .class(rowClass, "cursor-pointer")
             .children(h.span.class(WORK_LINE).children(...content))
-        : h.div.class(WORK_ROW).children(h.span.class(WORK_LINE).children(...content)),
+        : h.div.class(rowClass).children(h.span.class(WORK_LINE).children(...content)),
       hasDetail &&
         open &&
         h.div.class("pb-1 pl-6").children(renderEntryDetail(h, m, entry, props, model)),
@@ -1738,7 +1743,7 @@ function renderWorkGroup(
   if (first !== undefined && row.entries.length === 1) {
     return h.div
       .attr("data-timeline-row", "work")
-      .children(renderEntry(h, m, first, props, model, locale));
+      .children(renderEntry(h, m, first, props, model, locale, false));
   }
   const state = toggle(model, "group", false);
   const open = state.open;
@@ -1756,7 +1761,7 @@ function renderWorkGroup(
             ? m(msg`${{ label: workGroupSummary(row, m) }}, tool call failed`)
             : workGroupSummary(row, m),
         )
-        .class(WORK_GROUP_HEADER, "cursor-pointer")
+        .class(WORK_ROW, "cursor-pointer")
         .children(
           h.span
             .class(WORK_LINE)
@@ -1789,23 +1794,28 @@ function liveActivityRow(
     readonly shimmer: boolean;
   },
 ) {
+  // apps/web LiveActivityContent draws a WorkLogRow, padded as a row on its own.
   const line = (highlighted: boolean) =>
     h.span
-      .class(WORK_LINE)
+      .class("block", WORK_ROW)
       .children(
         h.span
-          .class(
-            "flex size-6 shrink-0 items-center justify-center",
-            highlighted ? "text-foreground" : "text-icon-muted",
-          )
-          .children(options.icon()),
-        h.span
-          .class(
-            "block min-w-0 truncate",
-            highlighted ? "text-foreground" : "text-secondary-label",
-            options.active && !options.shimmer ? "live-tool-shine" : "",
-          )
-          .children(options.label),
+          .class(WORK_LINE)
+          .children(
+            h.span
+              .class(
+                "flex size-6 shrink-0 items-center justify-center",
+                highlighted ? "text-foreground" : "text-icon-muted",
+              )
+              .children(options.icon()),
+            h.span
+              .class(
+                "block min-w-0 truncate",
+                highlighted ? "text-foreground" : "text-secondary-label",
+                options.active && !options.shimmer ? "live-tool-shine" : "",
+              )
+              .children(options.label),
+          ),
       );
   const holder =
     "relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed";
@@ -1818,17 +1828,14 @@ function liveActivityRow(
 
 /** apps/web ThinkingTimelineRow. */
 function renderThinking(h: H, m: M) {
-  return h.div
-    .attr("data-timeline-row", "thinking")
-    .class(WORK_ROW)
-    .children(
-      liveActivityRow(h, {
-        icon: () => ThreadIcons.brain(h, 16),
-        label: m(msg("Thinking")),
-        active: true,
-        shimmer: true,
-      }),
-    );
+  return h.div.attr("data-timeline-row", "thinking").children(
+    liveActivityRow(h, {
+      icon: () => ThreadIcons.brain(h, 16),
+      label: m(msg("Thinking")),
+      active: true,
+      shimmer: true,
+    }),
+  );
 }
 
 /**
@@ -2124,7 +2131,7 @@ function renderApproval(
     .attr("aria-label", m(label))
     .attr("data-timeline-row", "approval")
     .attr("data-v2-item-type", "approval_request")
-    .class(WORK_ROW.replace("py-0", "py-0.5"))
+    .class(WORK_ROW)
     .children(
       h.div.class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed").children(
         h.span.class("flex size-6 shrink-0 items-center justify-center text-icon-muted").children(
@@ -2406,7 +2413,7 @@ function renderNotification(
   return h.div
     .attr("data-timeline-row", "notification")
     .attr("data-timeline-row-id", row.id)
-    .class(WORK_GROUP_HEADER)
+    .class(WORK_ROW)
     .children(
       h.span.class(WORK_LINE).children(
         h.span
@@ -2473,7 +2480,7 @@ function renderProviderError(
     return h.div
       .attr("data-timeline-row", "provider-error")
       .attr("data-v2-item-type", "error")
-      .class(WORK_GROUP_HEADER)
+      .class(WORK_ROW)
       .children(
         h.span.class(WORK_LINE).children(
           h.span
@@ -2507,7 +2514,7 @@ function renderProviderError(
   return h.div
     .attr("data-timeline-row", "provider-error")
     .attr("data-v2-item-type", "error")
-    .class(WORK_GROUP_HEADER)
+    .class(WORK_ROW)
     .children(
       h.div
         .class("flex min-h-6 min-w-0 items-start gap-1.5 text-sm leading-relaxed")

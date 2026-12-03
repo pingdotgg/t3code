@@ -16,6 +16,7 @@ import { AnchorEndSpace, TrackTimelineNavigation } from "./mounts.ts";
 import { findInRows } from "./threadFind.ts";
 import { ThreadRow } from "../../domain/thread/timeline.ts";
 import {
+  assistantShowsMeta,
   formatTime,
   TimelineRow,
   TimelineRowEvents,
@@ -295,7 +296,8 @@ function rowSpacing(row: ThreadRow, next: ThreadRow | undefined): string {
     case "Divider":
       return "pb-2";
     case "AssistantMessage":
-      return row.foldId === null ? "pb-4" : "pb-2";
+      // apps/web: pb-4 only above an answer's meta row.
+      return assistantShowsMeta(row) ? "pb-4" : "pb-2";
     case "SentMessage":
     case "Notice":
     case "ProviderError":
