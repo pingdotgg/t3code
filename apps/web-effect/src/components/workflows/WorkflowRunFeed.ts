@@ -31,6 +31,7 @@ import {
   type WorkflowRun,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
+import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -44,7 +45,10 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import { GetWorkflowRun } from "../../queries/GetWorkflowRun.ts";
+import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { LiveShells } from "../../queries/LiveShells.ts";
 import { LiveWorkflowRuns } from "../../queries/LiveWorkflowRuns.ts";
+import { ProviderGlyph } from "../sidebar/sidebarVisuals.ts";
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Alert, Button, Input, LinkButton, LucideIcon, PlainButton } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -235,6 +239,15 @@ export const WorkflowRunFeed = Html.component({
   queries: {
     runs: {
       query: LiveWorkflowRuns,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    // apps/web's agent cards name the thread's model and show its provider's mark.
+    shells: {
+      query: LiveShells,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    config: {
+      query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
     detail: {
@@ -677,10 +690,31 @@ export const WorkflowRunFeed = Html.component({
       const AgentCard = (beat: WorkflowBeat) => {
         const under = beat.status === "running";
         const summary = workflowAgentSummary(beat);
+        const agentThread =
+          beat.thread === null ||
+          (beat.thread.environmentId !== null &&
+            beat.thread.environmentId !== undefined &&
+            beat.thread.environmentId !== h.props.environmentId)
+            ? undefined
+            : Option.getOrUndefined(AsyncResult.value(h.queries.shells))?.threads.find(
+                (thread) => thread.id === beat.thread?.threadId,
+              );
+        const driver =
+          agentThread === undefined
+            ? undefined
+            : Option.getOrUndefined(AsyncResult.value(h.queries.config))?.providers.find(
+                (provider) => provider.instanceId === agentThread.provider,
+              )?.driver;
+        // The model while it works, or when it said nothing, as apps/web's card notes it.
+        const modelNote =
+          agentThread !== undefined && (under || summary.said === null)
+            ? formatModelSlugName(agentThread.model)
+            : null;
         const start = summary.said === null ? null : workflowSaidStart(summary.said, SAID_SHOWN);
         const expandKey = `said:${beat.name}`;
         const all = model.expanded[expandKey] === true;
         const sub = [
+          modelNote,
           under ? m(msg("working")) : null,
           formatDuration(elapsedOf(beat)),
           beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
@@ -701,9 +735,11 @@ export const WorkflowRunFeed = Html.component({
           .class("min-w-0")
           .children(
             CardHead({
-              mark: h.span
-                .class(under ? "text-info" : "text-muted-foreground")
-                .children(Icons.sparkles(h, 15)),
+              mark:
+                ProviderGlyph(h, driver, h.props.theme === "dark") ??
+                h.span
+                  .class(under ? "text-info" : "text-muted-foreground")
+                  .children(Icons.sparkles(h, 15)),
               name: beat.name,
               sub,
               action:
@@ -1250,6 +1286,8 @@ export const WorkflowRunFeed = Html.component({
   })
   .pipe(
     Component.provide(ResumeWorkflowRun.layer),
+    Component.provide(LiveShells.layer),
+    Component.provide(LiveServerConfig.layer),
     Component.provide(CancelWorkflowRun.layer),
     Component.provide(AnswerWorkflowQuestion.layer),
   );
