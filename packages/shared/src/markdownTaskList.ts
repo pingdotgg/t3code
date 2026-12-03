@@ -16,6 +16,7 @@ function plainText(node: Nodes, inHtmlAnchor = false): string {
     return "\u2028";
   }
   if (node.type === "html") {
+    // Mirrors mobile's markdownWithHtml: these tags end the paragraph unless inside a link label.
     return !inHtmlAnchor && /^<(?:\/?(?:p|div|details)\b|summary\b|\/summary\s*>)/i.test(node.value)
       ? "\0"
       : "";
