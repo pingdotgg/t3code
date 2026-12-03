@@ -449,7 +449,7 @@ interface AcpPromptOutcomeFailure {
 
 type AcpPromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
-  options?: { readonly retired?: boolean },
+  options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
 export interface AcpAdapterV2Flavor {
@@ -793,6 +793,11 @@ export interface AcpAdapterV2Flavor {
    * agent request, tool or subagent is open, and replaces the agent before the next turn.
    */
   readonly promptInactivityTimeout?: Duration.Input;
+  /**
+   * Recycles the live ACP runtime before starting a new turn once its uptime reaches this age,
+   * provided the agent can resume sessions and no background work or wake traffic is pending.
+   */
+  readonly maxRuntimeAgeBeforeTurn?: Duration.Input;
   /** Grok can retain task_already_running until process exit. */
   readonly restartRuntimeAfterInterrupt?: boolean;
   /** Prompt failures after which the agent process keeps failing until replaced. */
@@ -2030,6 +2035,8 @@ interface ActiveAcpTurn {
   promptSequence: number;
   /** The turn already resent a prompt after a resumable outcome failure. */
   outcomeResumed: boolean;
+  /** Whether the current prompt received any model/tool/plan output update. */
+  promptReceivedOutput: boolean;
   /** Clock millis just before `session/prompt` was handed to the runtime. */
   promptSentAt: number | null;
   /** Completed when an update after dispatch matches `cancelAfterPromptStarts.isStart`. */
@@ -2992,6 +2999,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.compactSession !== undefined ||
           flavor.compactViaAdvertisedCommand === true;
         const runtimeRestartRequired = yield* Ref.make(false);
+        const runtimeStartedAt = yield* Ref.make<number | null>(null);
         const runtimeTeardownState = yield* Ref.make<AcpRuntimeTeardownState>({ _tag: "Idle" });
         const runtimeCallbackGeneration = yield* Ref.make(0);
         const runtimeCallbackGenerationCounter = yield* Ref.make(0);
@@ -3465,6 +3473,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.promptInactivityTimeout === undefined
             ? undefined
             : Duration.toMillis(flavor.promptInactivityTimeout);
+        const maxRuntimeAgeBeforeTurnMillis =
+          flavor.maxRuntimeAgeBeforeTurn === undefined
+            ? undefined
+            : Duration.toMillis(flavor.maxRuntimeAgeBeforeTurn);
         // Each runtime owns its unanswered agent requests, so a dead process's leftovers
         // and late callbacks never reach its replacement.
         let openAgentRequests = new Set<string>();
@@ -7562,14 +7574,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
             return;
           }
-          if (
-            update.sessionUpdate !== "tool_call_update" &&
-            update.sessionUpdate !== "plan" &&
-            update.sessionUpdate !== "plan_update" &&
-            update.sessionUpdate !== "plan_removed" &&
-            acpRootSessionUpdateIngestsOutput(notification)
-          ) {
-            yield* emitProviderRetry(context, "completed");
+          if (acpRootSessionUpdateIngestsOutput(notification)) {
+            context.promptReceivedOutput = true;
+            if (
+              update.sessionUpdate !== "tool_call_update" &&
+              update.sessionUpdate !== "plan" &&
+              update.sessionUpdate !== "plan_update" &&
+              update.sessionUpdate !== "plan_removed"
+            ) {
+              yield* emitProviderRetry(context, "completed");
+            }
           }
           if (
             context.outgoingPrompt !== undefined &&
@@ -9277,6 +9291,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               Effect.provideService(AgentScope, agentScope),
               Effect.provideService(AgentScopeThreadId, threadId ?? undefined),
             );
+          yield* Ref.set(runtimeStartedAt, yield* Clock.currentTimeMillis);
         });
 
         const startAcpRuntime = Effect.fnUntraced(function* (
@@ -9413,6 +9428,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   runtimeScope = replacementScope;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
+                  yield* Ref.set(runtimeStartedAt, yield* Clock.currentTimeMillis);
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
                   prepareTerminalEnvironment(
                     yield* readMcpContext(threadId),
@@ -10752,9 +10768,42 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const restartRuntimeAfterTeardownIfRequired = Effect.fnUntraced(function* (
           threadId: ThreadId | null,
+          resumeSessionId?: string,
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
-          if (!restartRequired) return false;
+          if (!restartRequired) return undefined;
+          if (resumeSessionId !== undefined && (canLoadSession || canResumeSession)) {
+            const initialFailure = yield* Ref.modify(initialSessionActivationFailure, (failure) =>
+              failure?.sessionId === resumeSessionId ? [failure.error, null] : [undefined, failure],
+            );
+            if (initialFailure !== undefined) {
+              return yield* initialFailure;
+            }
+            const mcpContext = yield* readMcpContext(threadId);
+            prepareTerminalEnvironment(mcpContext, resumeSessionId);
+            yield* reportStartupPhase("launch");
+            yield* reportStartupPhase("resume");
+            const activated = yield* startAcpRuntime(threadId, resumeSessionId).pipe(
+              Effect.onError(() => reportStartupPhase(undefined)),
+            );
+            yield* Ref.set(runtimeRestartRequired, false);
+            yield* reportStartupPhase(undefined);
+            yield* Ref.set(activeSessionId, activated.sessionId);
+            yield* Ref.set(loadingSessionId, null);
+            yield* setActiveSessionSetup(activated);
+            rememberTerminalEnvironment(activated.sessionId, yield* readMcpContext(threadId));
+            yield* resetPublishedCatalogKey;
+            yield* Ref.set(activeSelection, null);
+            yield* Ref.set(activeInteractionMode, null);
+            // A failed prompt may have been dropped, so the fresh runtime sends T3's notes again.
+            yield* Ref.set(promptInstructionStates, new Map());
+            yield* Ref.set(promptRuntimeInstructions, new Map());
+            yield* Ref.set(deliveredAppContext, new Map());
+            yield* Ref.set(compactionMarkers, new Map());
+            yield* Ref.set(completedCompactionIds, new Set());
+            yield* Ref.set(snapshot, emptySnapshotState());
+            return { restarted: true as const, activated };
+          }
           yield* reportStartupPhase("launch");
           yield* restartAcpRuntime(threadId).pipe(
             Effect.onError(() => reportStartupPhase(undefined)),
@@ -10772,7 +10821,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(compactionMarkers, new Map());
           yield* Ref.set(completedCompactionIds, new Set());
           yield* Ref.set(snapshot, emptySnapshotState());
-          return true;
+          return { restarted: true as const, activated: undefined };
         });
 
         const commitAcpAppContext = Effect.fnUntraced(function* (input: {
@@ -10918,7 +10967,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason === "error" ||
                     result.stopReason === "cancelled"
                       ? undefined
-                      : yield* settle.checkPromptOutcome(result);
+                      : yield* settle.checkPromptOutcome(result, {
+                          receivedOutput: context.promptReceivedOutput,
+                        });
                   const hiddenFailure = outcome === "completed" ? undefined : outcome;
                   const resumeWith = hiddenFailure?.resumeWith;
                   if (
@@ -11099,12 +11150,56 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             // load/resume can invoke client methods; install the incoming policy before activation.
             latestRuntimePolicy = turnInput.runtimePolicy;
             const requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
-            const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
+            const shouldRecycleStaleRuntime =
+              maxRuntimeAgeBeforeTurnMillis !== undefined &&
+              (canLoadSession || canResumeSession) &&
+              !(yield* Ref.get(runtimeRestartRequired)) &&
+              !acpIsProviderContinuationMessage(turnInput.message)
+                ? yield* continuationPermit.withPermit(
+                    Effect.gen(function* () {
+                      const startedAtMillis = yield* Ref.get(runtimeStartedAt);
+                      if (
+                        startedAtMillis === null ||
+                        (yield* Clock.currentTimeMillis) - startedAtMillis <
+                          maxRuntimeAgeBeforeTurnMillis
+                      ) {
+                        return false;
+                      }
+                      const hasIdleOutlivingSubagents = [...idleOutlivingSubagents.values()].some(
+                        (entries) => entries.size > 0,
+                      );
+                      return (
+                        !(yield* Ref.get(continuationRequested)) &&
+                        (yield* Ref.get(wakeBuffer)).length === 0 &&
+                        (yield* Ref.get(runningBackgroundTaskIds)).size === 0 &&
+                        (yield* Ref.get(detachedBackgroundCommands)).size === 0 &&
+                        (yield* Ref.get(detachedUnawaitedTools)).size === 0 &&
+                        (yield* Ref.get(carryoverSubagents)) === null &&
+                        !hasIdleOutlivingSubagents
+                      );
+                    }),
+                  )
+                : false;
+            if (shouldRecycleStaleRuntime) {
+              yield* Ref.set(runtimeRestartRequired, true);
+            }
+            const restartResult = yield* restartRuntimeAfterTeardownIfRequired(
               turnInput.threadId,
+              requestedSessionId,
             );
+            const restarted = restartResult !== undefined;
             const needsSessionActivation =
-              (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
-            if (needsSessionActivation) {
+              restartResult?.activated === undefined &&
+              ((yield* Ref.get(activeSessionId)) !== requestedSessionId || restarted);
+            if (restartResult?.activated !== undefined) {
+              yield* configureSession(
+                restartResult.activated,
+                turnInput.modelSelection,
+                turnInput.runtimePolicy,
+              );
+              yield* Ref.set(activeSelection, turnInput.modelSelection);
+              yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+            } else if (needsSessionActivation) {
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
               yield* Ref.set(activeSessionId, activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
@@ -11284,6 +11379,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               foregroundIdle: yield* Deferred.make<void>(),
               promptSequence: 0,
               outcomeResumed: false,
+              promptReceivedOutput: false,
               promptSentAt: null,
               promptStarted,
               promptUsage: undefined,
@@ -11624,6 +11720,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.foregroundIdle = yield* Deferred.make<void>();
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
+                  context.promptReceivedOutput = false;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -11955,9 +12052,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const restorePreviousItemIdentity = Effect.sync(() => {
                     itemIdentityVersion = previousItemIdentityVersion;
                   });
-                  const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-                    threadInput.providerThread.appThreadId,
-                  ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
+                  const restartAfterInterrupt =
+                    (yield* restartRuntimeAfterTeardownIfRequired(
+                      threadInput.providerThread.appThreadId,
+                    ).pipe(Effect.tapError(() => restorePreviousItemIdentity))) !== undefined;
                   if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
                     yield* Ref.set(snapshot, emptySnapshotState());
                     const activated = yield* activateSession(

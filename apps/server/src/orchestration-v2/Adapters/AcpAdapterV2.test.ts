@@ -13962,6 +13962,125 @@ describe("AcpAdapterV2", () => {
         assert.notInclude(prompts.at(-1) ?? "", "external_mcp_app_item-1");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect(
+    "recycles a runtime before a new turn once maxRuntimeAgeBeforeTurn elapses and reports output presence to watchPromptOutcome",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test-max-runtime-age");
+        const threadId = ThreadId.make("thread-acp-max-runtime-age");
+        const promptRuntimes: Array<number> = [];
+        const resumeIds: Array<string | undefined> = [];
+        const receivedOutputs: Array<boolean | undefined> = [];
+        let emitReplyOnNextPrompt = false;
+        const baseMakeRuntime = makeMockRuntime({
+          childProcessSpawner,
+          mockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => {
+            let onUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
+            return {
+              ...runtime,
+              handleSessionUpdate: (handler) =>
+                Effect.sync(() => {
+                  onUpdate = handler;
+                }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+              prompt: () =>
+                Effect.gen(function* () {
+                  promptRuntimes.push(runtimeOrdinal);
+                  if (emitReplyOnNextPrompt && onUpdate !== undefined) {
+                    yield* onUpdate({
+                      sessionId: "mock-session-1",
+                      update: {
+                        sessionUpdate: "agent_message_chunk",
+                        content: { type: "text", text: "ok" },
+                      },
+                    });
+                  }
+                  return { stopReason: "end_turn" as const };
+                }),
+            };
+          },
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            maxRuntimeAgeBeforeTurn: "45 minutes",
+            watchPromptOutcome: () =>
+              Effect.succeed((_result, options) =>
+                Effect.sync(() => {
+                  receivedOutputs.push(options?.receivedOutput);
+                  return undefined;
+                }),
+              ),
+            makeRuntime: (runtimeInput) =>
+              Effect.sync(() => {
+                resumeIds.push(runtimeInput.resumeSessionId);
+              }).pipe(Effect.andThen(baseMakeRuntime(runtimeInput))),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-max-runtime-age"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number, emitReply: boolean) =>
+          Effect.gen(function* () {
+            emitReplyOnNextPrompt = emitReply;
+            yield* session.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            const events = Array.from(
+              yield* session.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+            const terminal = events.at(-1);
+            assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+          });
+
+        // Turn 1: silent prompt on runtime 1.
+        yield* runTurn(1, false);
+        // Turn 2 at +30m (< 45m): reuses runtime 1 and emits assistant output.
+        yield* TestClock.adjust("30 minutes");
+        yield* runTurn(2, true);
+        // Turn 3 at +50m (>= 45m): proactively recycles to runtime 2 with resumeSessionId.
+        yield* TestClock.adjust("20 minutes");
+        yield* runTurn(3, true);
+        // Turn 4 at +10m after recycle (< 45m on runtime 2): stays on runtime 2.
+        yield* TestClock.adjust("10 minutes");
+        yield* runTurn(4, false);
+
+        assert.deepEqual(promptRuntimes, [1, 1, 2, 2]);
+        assert.deepEqual(resumeIds, [undefined, providerThread.nativeThreadRef?.nativeId]);
+        assert.deepEqual(receivedOutputs, [false, true, true, false]);
+      }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 describe("acpPostSettleContinuationOfferEvidence", () => {
