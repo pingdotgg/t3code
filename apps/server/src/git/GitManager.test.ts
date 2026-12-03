@@ -2117,9 +2117,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         const generated: TextGeneration.CommitMessageGenerationInput[] = [];
         const { manager } = yield* makeManager({
+          serverSettings: { sourceControlWritingStyle: { mode: "repo_conventions" } },
           textGeneration: {
             generateCommitMessage: (input) =>
               Effect.sync(() => {
+                expect(input.cwd).not.toBe(cwd);
                 generated.push(input);
                 return { subject: "A layer", body: "", branch: "feature/jm/feature/slice" };
               }),
@@ -2137,7 +2139,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(generated).toHaveLength(2);
         for (const [index, input] of generated.entries()) {
           expect(input.includeBranch).toBe(true);
+          expect(input.branch).toBeNull();
+          expect(input.policy?.inferRepositoryConventions).toBe(false);
           expect(input.policy?.commitInstructions).toContain(policy);
+          expect(input.policy?.commitInstructions).not.toContain("Recent commit subjects");
           expect(input.stagedPatch).toContain(
             `diff --git a/${index === 0 ? "first" : "second"}.txt`,
           );
