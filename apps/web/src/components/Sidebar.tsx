@@ -1680,18 +1680,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const snoozedKeys = snoozedThreadKeysRef.current;
     const anchorKey = routeThreadKey === threadKey ? routeRowThreadKey : null;
     const currentIndex = orderedKeys.indexOf(anchorKey ?? threadKey);
-    const nextCardKeys =
+    const nextCardRefs =
       currentIndex === -1
         ? []
-        : [...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].filter(
-            (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
+        : [...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].flatMap(
+            (key) => {
+              const thread = threadByKeyRef.current.get(key);
+              return thread &&
+                !settledKeys.has(key) &&
+                !snoozedKeys.has(key) &&
+                !coParkingKeys?.has(key)
+                ? [scopeThreadRef(thread.environmentId, thread.id)]
+                : [];
+            },
           );
     return () => {
-      // A planned next thread can be deleted while the park is pending.
-      const nextThread = nextCardKeys
-        .map((key) => threadByKeyRef.current.get(key))
-        .find((thread) => thread !== undefined);
-      if (nextThread) navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id));
+      // Another client can delete, settle or snooze a candidate while the park is pending.
+      const now = new Date().toISOString();
+      const nextRef = nextCardRefs.find((ref) => {
+        const thread = readThreadShell(ref);
+        return (
+          thread !== null &&
+          thread.settledOverride !== "settled" &&
+          !effectiveSnoozed(thread, { now })
+        );
+      });
+      if (nextRef) navigateToThread(nextRef);
       else if (shell) void handleNewThread(scopeProjectRef(shell.environmentId, shell.projectId));
       else void router.navigate({ to: "/" });
     };
