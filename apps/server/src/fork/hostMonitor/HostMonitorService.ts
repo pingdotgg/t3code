@@ -11,6 +11,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeLinuxSampler, resolveLinuxHostInfo, type HostSampler } from "./hostMonitor.linux.ts";
@@ -25,6 +26,7 @@ import {
 export const SAMPLE_INTERVAL_MS = 3_000;
 export const IDLE_PROCESS_INTERVAL_MS = 30_000;
 export const ACTIVE_WINDOW_MS = 15_000;
+const WAKE_WAIT_TIMEOUT_MS = 5_000;
 const UNSUPPORTED_REASON = "System monitor is only supported on Linux hosts.";
 
 export interface HostMonitorShape {
@@ -51,12 +53,16 @@ export const makeWithSampler = Effect.fn("HostMonitorService.make")(function* (o
   readonly serverPid: number;
 }) {
   const clock = yield* Clock.Clock;
+  const scope = yield* Scope.Scope;
   const sampling = yield* Semaphore.make(1);
   let state: HostMonitorState = initialHostMonitorState;
   let activeUntilMonoMs = Number.NEGATIVE_INFINITY;
   let lastVitalsCompletedMonoMs: number | null = null;
   let lastProcessesCompletedMonoMs: number | null = null;
-  let inFlightWake: Deferred.Deferred<void, never> | null = null;
+  let inFlightWake: {
+    readonly deferred: Deferred.Deferred<void, never>;
+    readonly startedMonoMs: number;
+  } | null = null;
   let cachedSnapshot: HostMonitorSnapshot | null = null;
 
   const nowMonotonicMs = (): number => Number(clock.monotonicTimeNanosUnsafe() / 1_000_000n);
@@ -142,23 +148,23 @@ export const makeWithSampler = Effect.fn("HostMonitorService.make")(function* (o
     return processesAge >= IDLE_PROCESS_INTERVAL_MS;
   };
 
-  const getInFlightWake = (): Deferred.Deferred<void, never> | null => inFlightWake;
+  const getInFlightWake = () => inFlightWake;
 
   const getSnapshot: HostMonitorShape["getSnapshot"] = Effect.fnUntraced(function* (input) {
     const nowMonoMs = nowMonotonicMs();
     const wasActive = nowMonoMs < activeUntilMonoMs;
     activeUntilMonoMs = Math.max(activeUntilMonoMs, nowMonoMs + ACTIVE_WINDOW_MS);
 
-    const wakeBeforeMake = getInFlightWake();
-    if (wakeBeforeMake !== null) {
-      yield* Deferred.await(wakeBeforeMake);
-    } else if (needsWake(state, nowMonoMs, wasActive)) {
+    let wake = getInFlightWake();
+    if (wake === null && needsWake(state, nowMonoMs, wasActive)) {
       const deferred = yield* Deferred.make<void, never>();
-      const wakeAfterMake = getInFlightWake();
-      if (wakeAfterMake !== null) {
-        yield* Deferred.await(wakeAfterMake);
-      } else {
-        inFlightWake = deferred;
+      wake = getInFlightWake();
+      if (wake === null) {
+        const startedWake = { deferred, startedMonoMs: nowMonoMs };
+        inFlightWake = startedWake;
+        wake = startedWake;
+        // Run the shared wake scan in the service scope so timing out or disconnecting a caller
+        // never aborts the scan or wedges subsequent callers waiting for a usable snapshot.
         yield* sampling
           .withPermits(1)(
             Effect.suspend(() => {
@@ -187,13 +193,23 @@ export const makeWithSampler = Effect.fn("HostMonitorService.make")(function* (o
             ),
             Effect.ensuring(
               Effect.suspend(() => {
-                if (inFlightWake === deferred) inFlightWake = null;
+                const afterWakeMonoMs = nowMonotonicMs();
+                activeUntilMonoMs = Math.max(activeUntilMonoMs, afterWakeMonoMs + ACTIVE_WINDOW_MS);
+                if (inFlightWake?.deferred === deferred) inFlightWake = null;
                 return Deferred.succeed(deferred, undefined);
               }),
             ),
+            Effect.forkIn(scope),
           );
-        const afterWakeMonoMs = nowMonotonicMs();
-        activeUntilMonoMs = Math.max(activeUntilMonoMs, afterWakeMonoMs + ACTIVE_WINDOW_MS);
+      }
+    }
+
+    if (wake !== null) {
+      const remainingMs = WAKE_WAIT_TIMEOUT_MS - (nowMonotonicMs() - wake.startedMonoMs);
+      if (remainingMs > 0) {
+        yield* Deferred.await(wake.deferred).pipe(
+          Effect.timeoutOption(Duration.millis(remainingMs)),
+        );
       }
     }
 

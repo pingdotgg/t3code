@@ -288,6 +288,57 @@ describe("HostMonitorService", () => {
   );
 
   it.effect(
+    "bounds getSnapshot wake waiting and serves the stored snapshot when a wake scan stalls",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const wakeStarted = yield* Deferred.make<void>();
+          const wakeGate = yield* Deferred.make<void>();
+          const service = yield* makeWithSampler({
+            sample: (scope = "full") =>
+              Effect.gen(function* () {
+                if (scope === "processesOnly") {
+                  yield* Deferred.succeed(wakeStarted, undefined);
+                  yield* Deferred.await(wakeGate);
+                }
+                const monoMs = yield* monotonicMs;
+                return sampleForScope(scope, monoMs, (monoMs / 1000 + 1) * 100, monoMs / 2000);
+              }),
+            serverPid: 1,
+          });
+
+          // Warm up while idle (t=0, t=3s), then stay idle until t=15s so wake is needed.
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(`${SAMPLE_INTERVAL_MS * 5} millis`);
+
+          // Opening /system triggers a stalled wake; caller must unblock after the wake wait bound.
+          const firstFiber = yield* Effect.forkChild(service.getSnapshot({}));
+          yield* Deferred.await(wakeStarted);
+          yield* TestClock.adjust("5 seconds");
+          const first = yield* Fiber.join(firstFiber);
+          expect(first.kind).toBe("snapshot");
+          if (first.kind === "snapshot") {
+            expect(first.snapshot.processes).toHaveLength(1);
+          }
+
+          // Subsequent callers while the wake is still stalled return immediately without waiting.
+          const second = yield* service.getSnapshot({});
+          expect(second.kind).toBe("snapshot");
+
+          // Once the stalled wake finally completes, the next call serves the hydrated snapshot.
+          yield* Deferred.succeed(wakeGate, undefined);
+          yield* Effect.yieldNow;
+          const hydrated = yield* service.getSnapshot({});
+          expect(hydrated.kind).toBe("snapshot");
+          if (hydrated.kind === "snapshot") {
+            expect(hydrated.snapshot.mounts).toHaveLength(1);
+            expect(hydrated.snapshot.processes[0]!.command).toBe("worker --run");
+          }
+        }),
+      ),
+  );
+
+  it.effect(
     "prevents back-to-back scan collisions under 5ms scan duration, 100Hz jiffies, and active 2s polling",
     () =>
       Effect.scoped(

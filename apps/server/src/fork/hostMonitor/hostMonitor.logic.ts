@@ -318,37 +318,143 @@ export interface MountEntry {
   readonly majorMinor: string;
 }
 
+interface ParsedMount extends MountEntry {
+  readonly mountId: number;
+  readonly parentId: number;
+}
+
 function decodeMountField(value: string): string {
   return value.replace(/\\([0-7]{3})/g, (_match, octal: string) =>
     String.fromCharCode(Number.parseInt(octal, 8)),
   );
 }
 
+function isStrictAncestorPath(ancestor: string, descendant: string): boolean {
+  if (ancestor === "/") return descendant !== "/" && descendant.startsWith("/");
+  return (
+    descendant.length > ancestor.length &&
+    descendant.startsWith(ancestor) &&
+    descendant.charCodeAt(ancestor.length) === 0x2f
+  );
+}
+
+function hasStrictAncestorInSet(path: string, paths: ReadonlySet<string>): boolean {
+  if (path === "/") return false;
+  if (paths.has("/")) return true;
+  let slash = path.lastIndexOf("/");
+  while (slash > 0) {
+    if (paths.has(path.slice(0, slash))) return true;
+    slash = path.lastIndexOf("/", slash - 1);
+  }
+  return false;
+}
+
+function selectReachableSiblings(siblings: ReadonlyArray<ParsedMount>): ParsedMount[] {
+  const lastByPath = new Map<string, ParsedMount>();
+  for (const sibling of siblings) {
+    lastByPath.set(sibling.mountPoint, sibling);
+  }
+  const paths = new Set(lastByPath.keys());
+  const reachable: ParsedMount[] = [];
+  for (const sibling of lastByPath.values()) {
+    if (!hasStrictAncestorInSet(sibling.mountPoint, paths)) {
+      reachable.push(sibling);
+    }
+  }
+  return reachable;
+}
+
 /**
- * Local filesystem mounts, shortest path first, so `/` leads its device. Only the last mount on a
- * path is visible, so a remote mount over a local one hides it. An OverlayFS counts only at `/`,
- * the root of a container; elsewhere it is another container's root seen from the host.
+ * Visible local filesystem mounts, shortest path first, so `/` leads its device. Resolves mount
+ * visibility through `mount_id`/`parent_id` ancestry so both direct overmounts and ancestor
+ * overmounts hide covered child mounts. An OverlayFS counts only at `/`, the root of a container;
+ * elsewhere it is another container's root seen from the host.
  */
 export function parseProcMountinfo(text: string): ReadonlyArray<MountEntry> {
-  const visible = new Map<string, MountEntry>();
+  const byId = new Map<number, ParsedMount>();
   for (const line of text.split("\n")) {
     const separator = line.indexOf(" - ");
     if (separator === -1) continue;
     const head = line.slice(0, separator).split(" ");
     const tail = line.slice(separator + 3).split(" ");
+    const mountIdText = head[0];
+    const parentIdText = head[1];
+    const mountId = Number(mountIdText);
+    const parentId = Number(parentIdText);
     const majorMinor = head[2];
     const mountPoint = head[4];
     const fsType = tail[0];
-    if (!majorMinor || !mountPoint || !fsType) continue;
-    const decodedMountPoint = decodeMountField(mountPoint);
-    visible.set(decodedMountPoint, {
-      mountPoint: decodedMountPoint,
+    if (
+      !mountIdText ||
+      !parentIdText ||
+      !Number.isInteger(mountId) ||
+      !Number.isInteger(parentId) ||
+      !majorMinor ||
+      !mountPoint ||
+      !fsType
+    ) {
+      continue;
+    }
+    byId.set(mountId, {
+      mountId,
+      parentId,
+      mountPoint: decodeMountField(mountPoint),
       device: decodeMountField(tail[1] ?? ""),
       fsType,
       majorMinor,
     });
   }
-  const entries = [...visible.values()].filter(
+
+  const roots: ParsedMount[] = [];
+  const childrenByParent = new Map<number, ParsedMount[]>();
+  for (const entry of byId.values()) {
+    if (entry.parentId === entry.mountId || !byId.has(entry.parentId)) {
+      roots.push(entry);
+    } else {
+      const children = childrenByParent.get(entry.parentId);
+      if (children === undefined) childrenByParent.set(entry.parentId, [entry]);
+      else children.push(entry);
+    }
+  }
+
+  const visible: MountEntry[] = [];
+  const visited = new Set<number>();
+  const queue = selectReachableSiblings(roots);
+  while (queue.length > 0) {
+    const current = queue.pop()!;
+    if (visited.has(current.mountId)) continue;
+    visited.add(current.mountId);
+
+    const children = childrenByParent.get(current.mountId);
+    if (children !== undefined && children.length > 0) {
+      let overmount: ParsedMount | null = null;
+      for (const child of children) {
+        if (child.mountPoint === current.mountPoint) {
+          overmount = child;
+        }
+      }
+      if (overmount !== null) {
+        // Direct overmount hides `current` and every mount attached to paths under `current`.
+        queue.push(overmount);
+        continue;
+      }
+      const subChildren = children.filter((child) =>
+        isStrictAncestorPath(current.mountPoint, child.mountPoint),
+      );
+      for (const reachable of selectReachableSiblings(subChildren)) {
+        queue.push(reachable);
+      }
+    }
+
+    visible.push({
+      mountPoint: current.mountPoint,
+      device: current.device,
+      fsType: current.fsType,
+      majorMinor: current.majorMinor,
+    });
+  }
+
+  const entries = visible.filter(
     (entry) =>
       LOCAL_FILESYSTEMS.has(entry.fsType) ||
       (entry.fsType === "overlay" && entry.mountPoint === "/"),
@@ -752,6 +858,48 @@ export function parsePasswd(text: string): ReadonlyMap<number, string> {
     if (name && uid && Number.isInteger(id) && !users.has(id)) users.set(id, name);
   }
   return users;
+}
+
+const AT_NULL = 0n;
+const AT_PAGESZ = 6n;
+const AT_CLKTCK = 17n;
+
+export interface ProcAuxv {
+  readonly pageSize: number | null;
+  readonly clockTicks: number | null;
+}
+
+/** Parses Linux `/proc/self/auxv` `(a_type, a_val)` pairs for `AT_PAGESZ` and `AT_CLKTCK`. */
+export function parseProcAuxv(
+  bytes: Uint8Array,
+  options: { readonly wordBytes: 4 | 8; readonly littleEndian: boolean },
+): ProcAuxv {
+  const { wordBytes, littleEndian } = options;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const entryBytes = wordBytes * 2;
+  let pageSize: number | null = null;
+  let clockTicks: number | null = null;
+
+  for (let offset = 0; offset + entryBytes <= bytes.byteLength; offset += entryBytes) {
+    const type =
+      wordBytes === 8
+        ? view.getBigUint64(offset, littleEndian)
+        : BigInt(view.getUint32(offset, littleEndian));
+    if (type === AT_NULL) break;
+    if (type !== AT_PAGESZ && type !== AT_CLKTCK) continue;
+
+    const rawValue =
+      wordBytes === 8
+        ? view.getBigUint64(offset + wordBytes, littleEndian)
+        : BigInt(view.getUint32(offset + wordBytes, littleEndian));
+    const value = Number(rawValue);
+    if (Number.isSafeInteger(value) && value > 0) {
+      if (type === AT_PAGESZ) pageSize = value;
+      else clockTicks = value;
+    }
+  }
+
+  return { pageSize, clockTicks };
 }
 
 export type HostSampleScope = "vitalsOnly" | "fullIdle" | "full" | "processesOnly" | "metadataOnly";
