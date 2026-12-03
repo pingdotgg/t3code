@@ -40,6 +40,8 @@ describe("parseIgnoreFile", () => {
     expect(decide("\\!bang\n\\#hash\nstar\\*", "starx")).toBeUndefined();
     expect(decide("dist/", "dist")).toBeUndefined();
     expect(decide("dist/", "dist", true)).toBe("ignored");
+    expect(decide("dir\\\\/", "dir\\", true)).toBe("ignored");
+    expect(decide("dir\\\\/", "dir\\")).toBeUndefined();
   });
 
   it("drops trailing spaces unless a backslash escapes them, like git", () => {
