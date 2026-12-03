@@ -464,13 +464,16 @@ export const make = (
           continue;
         }
         if (state[1] !== ".") return false;
-        if (state[0] === "A") {
-          // A rebuilt index stages a nested checkout HEAD lacks afresh; claim drops it for that.
-          if (indexMode === "160000" || entryPath.includes("\uFFFD")) return false;
-          added.push(entryPath);
-        } else if (state[0] === "D") {
+        if (state[0] !== "A" && state[0] !== "D") continue;
+        // U+FFFD marks a name that is not UTF-8, which the checks below could not look up.
+        if (entryPath.includes("\uFFFD")) return false;
+        if (state[0] === "D") {
           deleted.push(entryPath);
+          continue;
         }
+        // A rebuilt index stages a nested checkout HEAD lacks afresh; claim drops it for that.
+        if (indexMode === "160000") return false;
+        added.push(entryPath);
       }
       if (head !== input.head) return false;
       // Status lists a file that came back as untracked, unless it is ignored; add -A stages it

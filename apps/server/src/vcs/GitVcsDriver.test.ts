@@ -3296,6 +3296,43 @@ it.effect("copies a checkpoint only while a capture would record the same files"
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+// Only Linux file systems take a name that is not UTF-8.
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "does not copy a checkpoint over a deleted file whose name is not UTF-8",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-bytes-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const gitWith = (stdin: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "checkpoint-test", cwd, args, stdin });
+      const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+      // Git takes the name's bytes C-quoted. HEAD tracks the file, which is ignored and absent.
+      const quoted = String.raw`"\377.log"`;
+      yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "*.log\n");
+      const blob = (yield* gitWith("tracked\n", ["hash-object", "-w", "--stdin"])).stdout.trim();
+      yield* gitWith(`100644 ${blob}\t${quoted}\n`, ["update-index", "--add", "--index-info"]);
+      yield* git(["commit", "-m", "track a log"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      // Back again: status does not list an ignored file, and the decoded name finds none.
+      yield* gitWith(`${quoted}\n`, ["checkout-index", "--stdin"]);
+      assert.lengthOf(
+        (yield* fileSystem.readDirectory(cwd)).filter((entry) => entry.endsWith(".log")),
+        1,
+      );
+
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref(1),
+          toCheckpointRef: ref(2),
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // The real VCS process, spawning `command` wherever the driver runs git.
 const vcsProcessSpawning = (command: string) =>
   Layer.effect(
