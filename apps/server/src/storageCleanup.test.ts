@@ -3192,7 +3192,7 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.effect("deletes a removed worktree's T3 branch only once the default branch holds it", () =>
+  it.effect("keeps a removed worktree's T3 branch when the repository has no remote", () =>
     runCleanupTest(
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW_MS);
@@ -3203,20 +3203,17 @@ describe("storage cleanup reports and local file policies", () => {
             Effect.map((result) => result.stdout.trim().split("\n")),
           );
         yield* command(worktree, ["branch", "-m", branch]);
-        yield* fs.writeFileString(`${worktree}/tracked.txt`, "unmerged\n");
-        yield* command(worktree, ["commit", "-am", "unmerged"]);
+        yield* fs.writeFileString(`${worktree}/tracked.txt`, "merged\n");
+        yield* command(worktree, ["commit", "-am", "merged"]);
+        yield* command(repo, ["merge", "--ff-only", branch]);
         setThreads([shell({ branch, worktreePath: worktree, archivedAt: at(-DAY_MS) })]);
 
-        const unmerged = yield* service.runNow;
-        expect(unmerged.entries[0]).toMatchObject({ outcome: "removed" });
-        expect(yield* branches()).toEqual(["main", branch]);
-
-        yield* command(repo, ["merge", "--ff-only", branch]);
-        yield* command(repo, ["worktree", "add", worktree, branch]);
-        const merged = yield* service.runNow;
-        expect(merged.entries[0]).toMatchObject({ outcome: "removed" });
+        const report = yield* service.runNow;
+        expect(report.entries[0]).toMatchObject({ outcome: "removed" });
         expect(yield* fs.exists(worktree)).toBe(false);
-        expect(yield* branches()).toEqual(["main"]);
+        // Resume could only rebuild from whichever branch the checkout holds later, so the branch
+        // stays even though the project branch holds its commits.
+        expect(yield* branches()).toEqual(["main", branch]);
       }),
     ),
   );
