@@ -385,6 +385,61 @@ export function buildProjectMenuItems(
   ];
 }
 
+/** apps/web's unsent draft menu. */
+export function buildDraftMenuItems(
+  input: {
+    readonly hasPath: boolean;
+    readonly hasBranch: boolean;
+    readonly hasProject: boolean;
+  },
+  resolve: M = mFallback,
+): ReadonlyArray<SidebarMenuItem> {
+  return [
+    {
+      id: "copy",
+      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
+      icon: "copy",
+      disabled: !input.hasPath && !input.hasBranch,
+      children: [
+        ...(input.hasPath
+          ? [
+              {
+                id: "copy-path",
+                label: resolve(msg({ context: "copy the file path" })`Path`),
+                icon: "folder" as const,
+              },
+            ]
+          : []),
+        ...(input.hasBranch
+          ? [
+              {
+                id: "copy-branch",
+                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
+                icon: "branch" as const,
+              },
+            ]
+          : []),
+      ],
+    },
+    ...(input.hasProject
+      ? [
+          {
+            id: "project-settings",
+            label: resolve(msg("Project settings")),
+            icon: "settings" as const,
+          },
+        ]
+      : []),
+    {
+      id: "discard",
+      label: resolve(msg("Discard draft")),
+      icon: "trash",
+      destructive: true,
+      separatorBefore: true,
+    },
+  ];
+}
+
 export function findMenuItem(
   items: ReadonlyArray<SidebarMenuItem>,
   id: string,

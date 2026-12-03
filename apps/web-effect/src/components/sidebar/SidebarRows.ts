@@ -73,6 +73,7 @@ import {
   wokeAtUnseen,
 } from "./sidebarLogic.ts";
 import { SidebarMessage, type SidebarModel, type SidebarProps } from "./sidebarSchema.ts";
+import { folderRowId, ThreadRowRef, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
 import { type PullRequestBadgePresentation, pullRequestBadge } from "./sidebarPullRequestBadge.ts";
 
 const BADGE_CLASS =
@@ -546,6 +547,7 @@ function rowSurface(
     .attr("role", "button")
     .attr("tabindex", "0")
     .attr("aria-label", label)
+    .ref(ThreadRowRef.at(threadKey(thread.ref)))
     .attr("data-sidebar-row", threadKey(thread.ref))
     .attr("aria-current", view.isActive ? "page" : undefined)
     .on("click", ({ meta, ctrl, shift }) =>
@@ -558,11 +560,22 @@ function rowSurface(
     )
     .on(
       "keydown",
-      ({ key, shift, composing }) =>
-        composing ||
-        !(key === "Enter" || key === " " || key === "F2" || key === "ContextMenu" || key === "F10")
+      (press) =>
+        treeKeyOf(threadKey(thread.ref))(press) ??
+        (press.composing ||
+        !(
+          press.key === "Enter" ||
+          press.key === " " ||
+          press.key === "F2" ||
+          press.key === "ContextMenu" ||
+          press.key === "F10"
+        )
           ? undefined
-          : SidebarMessage.PressedThreadKey({ thread: thread.ref, key, shift }),
+          : SidebarMessage.PressedThreadKey({
+              thread: thread.ref,
+              key: press.key,
+              shift: press.shift,
+            })),
       { preventDefault: true },
     )
     .on(
@@ -1355,8 +1368,10 @@ export function SectionHeader(
     })
     .children(
       PlainButton(h, { onPress: options.onToggle })
+        .ref(TreeButtonRef.at(`shelf:${options.section}`))
         .attr("aria-expanded", options.expanded ? "true" : "false")
         .attr("data-sidebar-row", `shelf:${options.section}`)
+        .on("keydown", treeKeyOf(`shelf:${options.section}`), { preventDefault: true })
         .class(
           "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
           dragging ? "text-sidebar-foreground/80" : "text-sidebar-muted-foreground",
@@ -1419,8 +1434,10 @@ export function FolderHeader(h: H, m: M, folder: FolderPage) {
     .class("group/project-folder relative mt-2 list-none first:mt-0")
     .children(
       PlainButton(h, { onPress: SidebarMessage.ToggledProjectFolder({ project: project.ref }) })
-        .attr("data-sidebar-row", `folder:${projectKey(project.ref)}`)
+        .ref(TreeButtonRef.at(folderRowId(project.ref)))
+        .attr("data-sidebar-row", folderRowId(project.ref))
         .attr("aria-expanded", collapsed ? "false" : "true")
+        .on("keydown", treeKeyOf(folderRowId(project.ref)), { preventDefault: true })
         .attr("aria-label", `${project.title} (${count})`)
         .on(
           "contextmenu",
@@ -1482,7 +1499,11 @@ export function FolderShowMore(h: H, m: M, folder: FolderPage) {
       PlainButton(h, {
         onPress: SidebarMessage.PressedFolderShowMore({ project: folder.project.ref }),
       })
-        .attr("data-sidebar-row", `folder:${projectKey(folder.project.ref)}:more`)
+        .ref(TreeButtonRef.at(`${folderRowId(folder.project.ref)}:more`))
+        .attr("data-sidebar-row", `${folderRowId(folder.project.ref)}:more`)
+        .on("keydown", treeKeyOf(`${folderRowId(folder.project.ref)}:more`), {
+          preventDefault: true,
+        })
         .class(
           "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
         )

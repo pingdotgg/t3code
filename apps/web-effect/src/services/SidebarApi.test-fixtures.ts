@@ -64,7 +64,6 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     return ProjectId.make(`project-${input.title}`);
   }),
   updateProject: memoryNoop,
-  removeProject: memoryNoop,
   searchThreadMessages: Effect.fn("SidebarApiMemory.searchThreadMessages")(function* (
     _query: string,
   ) {

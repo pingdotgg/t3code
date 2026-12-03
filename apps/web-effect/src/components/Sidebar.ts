@@ -97,7 +97,6 @@ import {
   ErrorNotice,
   ProjectScopePopover,
   ProjectScopeRow,
-  RenameProjectDialog,
   SidebarContextMenu,
   UndoNotice,
 } from "./sidebar/SidebarOverlays.ts";
@@ -114,7 +113,9 @@ import {
 } from "./sidebar/SidebarRows.ts";
 import {
   EMPTY_OLDER_SETTLED,
+  MAIN_COLUMN_MIN_WIDTH,
   SETTLED_INITIAL_COUNT,
+  SIDEBAR_DEFAULT_WIDTH,
   SidebarEvents,
   SidebarMessage,
   SidebarModel,
@@ -124,8 +125,11 @@ import {
   type UnsentDraft,
 } from "./sidebar/sidebarSchema.ts";
 import { SidebarDef } from "./sidebar/sidebarDef.ts";
+import { listedDrafts, TreeButtonRef, treeKeyOf } from "./sidebar/sidebarTree.ts";
 import {
   clampWidth,
+  maxWidthOf,
+  minWidthOf,
   StoredCollapsedFolders,
   StoredProjectScope,
   StoredSidebarWidth,
@@ -140,6 +144,7 @@ import {
   CreateGuestShare,
   ctxFor,
   ctxOf,
+  discardDraft,
   droppedOnSection,
   droppedOnThread,
   LoadOlderSettled,
@@ -150,7 +155,9 @@ import {
   pressedMenuItem,
   pressedSearchKey,
   pressedShortcut,
+  pressedTreeKey,
   projectMenuAction,
+  revealedSelectedThread,
   resizeByKey,
   RunSidebarOperations,
   runUndo,
@@ -166,6 +173,7 @@ import {
   togglePin,
   toggledFolder,
   toggledShelf,
+  unsentDraftProjectKey,
 } from "./sidebar/sidebarUpdate.ts";
 import { workspaceMoveEnvironments } from "./thread/threadWorkspace.ts";
 
@@ -257,6 +265,54 @@ const readOnlyEnvironments = Stream.unwrap(
   ),
 );
 
+/** apps/web's `isSidebarUtilityPage`: the pages whose footer offers Back instead of its links. */
+const UTILITY_ROUTES: ReadonlySet<string> = new Set([
+  "ProjectLanding",
+  "PullRequests",
+  "Issues",
+  "Workflows",
+]);
+/** Pages Back never returns to: the utility pages, Settings and Usage, and the shell-less ones. */
+const NOT_MAIN_APP_ROUTES: ReadonlySet<string> = new Set([
+  ...UTILITY_ROUTES,
+  "Settings",
+  "SettingsSection",
+  "Usage",
+  "Pair",
+  "Welcome",
+  "ConnectAgent",
+  "ConnectCli",
+  "ApproveAgent",
+  "Guest",
+]);
+
+/** Each page outside the utility pages, as apps/web's `startMainAppLocationTracking` records it. */
+const mainAppPages = Stream.unwrap(
+  Effect.map(Router.Router, (router) =>
+    Stream.concat(Stream.fromEffect(Effect.sync(router.location)), router.changes),
+  ),
+).pipe(
+  Stream.filter((location) => !NOT_MAIN_APP_ROUTES.has(location.route._tag)),
+  Stream.map((location) => location.url),
+  Stream.changes,
+  Stream.map((url) => SidebarMessage.VisitedMainAppPage({ url })),
+);
+
+/** apps/web's footer Back: the last main-app page, or home. */
+export class ReturnToMainApp extends Command.Service<ReturnToMainApp>()("sidebar/ReturnToMainApp", {
+  args: { url: Schema.String },
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) =>
+        ({ url }) =>
+          router.navigate(url).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 /** Uploads dropped files and adds them to the thread's composer draft. */
 export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
   "sidebar/AttachDroppedFiles",
@@ -328,13 +384,14 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
       const composer = yield* ComposerApi.ComposerApi;
       const sessions = yield* listDraftSessions;
       const candidates = [
-        ...keys.map((key) => ({ key, projectKey: undefined })),
+        ...keys.map((key) => ({ key, projectKey: undefined, branch: undefined })),
         ...sessions.map((session) => ({
           key: session.composerKey,
           projectKey: session.projectKey,
+          branch: session.branch,
         })),
       ];
-      const drafts = yield* Effect.forEach(candidates, ({ key, projectKey: ofProject }) =>
+      const drafts = yield* Effect.forEach(candidates, ({ key, projectKey: ofProject, branch }) =>
         composer.loadDraft(key).pipe(
           Effect.map(
             Option.flatMap((draft): Option.Option<UnsentDraft> =>
@@ -344,6 +401,7 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
                     key,
                     ...unsentDraftSummary(draft),
                     ...(ofProject === undefined ? {} : { projectKey: ofProject }),
+                    ...(branch === undefined ? {} : { branch }),
                   }),
             ),
           ),
@@ -354,10 +412,6 @@ const scanUnsentDrafts = (keys: ReadonlyArray<string>) =>
       );
     }),
   );
-
-/** The project an unsent new-thread draft is for: its session's pick, else its `new:` key. */
-const unsentDraftProjectKey = (draft: UnsentDraft) =>
-  draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : undefined);
 
 const THREAD_TRAVERSAL_COMMANDS: ReadonlySet<string> = new Set(["thread.previous", "thread.next"]);
 
@@ -441,45 +495,100 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   rowLayout: settings.sidebarRowLayout,
 });
 
-/** Drags the sidebar's edge: reports each width while the pointer is held, and the last on release. */
+/** apps/web's SIDEBAR_COLLAPSE_DRAG_RATIO: let go below a quarter of the minimum, it closes. */
+const COLLAPSE_DRAG_RATIO = 0.75;
+
+type ResizeDrag =
+  | { readonly _tag: "Resized"; readonly width: number }
+  | { readonly _tag: "Released"; readonly width: number }
+  | { readonly _tag: "Collapsed" };
+
+/**
+ * Drags the sidebar's edge: reports each width while the pointer is held, and the last on release,
+ * or that it was let go far past `minWidth`. The main column keeps its own minimum width.
+ */
 const TrackSidebarResize = Mount.makeStream(
   "TrackSidebarResize",
+  { args: { minWidth: Schema.Number } },
+  (node: HTMLElement, { minWidth: initialMinWidth }, changes) =>
+    Stream.callback<ResizeDrag>(
+      Effect.fnUntraced(function* (queue) {
+        let minWidth = initialMinWidth;
+        yield* Stream.runForEach(changes, (args) =>
+          Effect.sync(() => {
+            minWidth = args.minWidth;
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            let dragging = false;
+            let last: ResizeDrag | null = null;
+            const onDown = (event: PointerEvent) => {
+              if (event.button !== 0) return;
+              dragging = true;
+              last = null;
+              event.preventDefault();
+            };
+            const onMove = (event: PointerEvent) => {
+              if (!dragging) return;
+              const raw = event.clientX - (node.parentElement?.getBoundingClientRect().left ?? 0);
+              last =
+                raw < minWidth * (1 - COLLAPSE_DRAG_RATIO)
+                  ? { _tag: "Collapsed" }
+                  : {
+                      _tag: "Resized",
+                      width: Math.min(
+                        maxWidthOf(minWidth, window.innerWidth),
+                        clampWidth(raw, minWidth),
+                      ),
+                    };
+              if (last._tag === "Resized") Queue.offerUnsafe(queue, last);
+            };
+            const onUp = () => {
+              if (!dragging) return;
+              dragging = false;
+              if (last !== null) {
+                Queue.offerUnsafe(
+                  queue,
+                  last._tag === "Resized" ? { _tag: "Released", width: last.width } : last,
+                );
+              }
+            };
+            node.addEventListener("pointerdown", onDown);
+            window.addEventListener("pointermove", onMove);
+            window.addEventListener("pointerup", onUp);
+            return () => {
+              node.removeEventListener("pointerdown", onDown);
+              window.removeEventListener("pointermove", onMove);
+              window.removeEventListener("pointerup", onUp);
+            };
+          }),
+          (cleanup) => Effect.sync(cleanup),
+        );
+      }),
+    ),
+);
+
+/** Reports the natural width of the header's title, which the sidebar's minimum follows. */
+const MeasureSidebarTitle = Mount.makeStream(
+  "MeasureSidebarTitle",
   { args: {} },
   (node: HTMLElement) =>
-    Stream.callback<{ readonly width: number; readonly released: boolean }>((queue) =>
+    Stream.callback<number>((queue) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          let dragging = false;
-          let last = 0;
-          const onDown = (event: PointerEvent) => {
-            if (event.button !== 0) return;
-            dragging = true;
-            event.preventDefault();
-          };
-          const onMove = (event: PointerEvent) => {
-            if (!dragging) return;
-            last = clampWidth(
-              event.clientX - (node.parentElement?.getBoundingClientRect().left ?? 0),
+          const observer = new ResizeObserver(([entry]) => {
+            Queue.offerUnsafe(
+              queue,
+              Math.ceil(entry?.borderBoxSize[0]?.inlineSize ?? node.offsetWidth),
             );
-            Queue.offerUnsafe(queue, { width: last, released: false });
-          };
-          const onUp = () => {
-            if (!dragging) return;
-            dragging = false;
-            if (last > 0) Queue.offerUnsafe(queue, { width: last, released: true });
-          };
-          node.addEventListener("pointerdown", onDown);
-          window.addEventListener("pointermove", onMove);
-          window.addEventListener("pointerup", onUp);
-          return () => {
-            node.removeEventListener("pointerdown", onDown);
-            window.removeEventListener("pointermove", onMove);
-            window.removeEventListener("pointerup", onUp);
-          };
+          });
+          observer.observe(node);
+          return observer;
         }),
-        (cleanup) => Effect.sync(cleanup),
+        (observer) => Effect.sync(() => observer.disconnect()),
       ),
-    ),
+    ).pipe(Stream.changes),
 );
 
 /** `refs` with `project` added, or taken out when it is there. */
@@ -521,6 +630,12 @@ const openedThreadMenu = (thread: ScopedThreadRef, x: number, y: number) =>
     );
   });
 
+const openedDraftMenu = (draft: string, x: number, y: number) =>
+  SidebarDef.update(($) => {
+    const menu = { target: "draft" as const, draft, x, y, submenu: null };
+    return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
+  });
+
 const nav = (target: Parameters<typeof SidebarEvents.RequestedNavigate>[0]["target"]) =>
   SidebarEvents.RequestedNavigate({ target });
 
@@ -546,7 +661,9 @@ export const SidebarNoDeps = SidebarDef.make({
       undo: null,
       dragging: null,
       jumpHints: false,
+      mainAppUrl: null,
       resizingWidth: null,
+      titleWidth: 0,
       error: null,
       // Like apps/web, no stage artwork or pill until the stored settings arrive.
       settings: { ...settingsOf(DEFAULT_CLIENT_SETTINGS), identificationMode: "none" },
@@ -666,6 +783,7 @@ export const SidebarNoDeps = SidebarDef.make({
       }
       return $.model;
     },
+    PressedTreeKey: ($, { row, key }) => $.combine(pressedTreeKey(row, key)),
     RestedOnThread: ($, { thread }) => $.evolve({ intentThread: thread }),
     DoubleClickedThread: ($, { thread }) => $.combine(startRename(thread)),
     RightClickedThread: ($, { thread, x, y }) => $.combine(openedThreadMenu(thread, x, y)),
@@ -673,6 +791,9 @@ export const SidebarNoDeps = SidebarDef.make({
       const menu = { target: "project" as const, project, x, y, submenu: null };
       return $.evolve({ menu }).run(...nativeSidebarMenu(menuItemsFor(ctxFor($), menu), menu));
     },
+    RightClickedDraft: ($, { key, x, y }) => $.combine(openedDraftMenu(key, x, y)),
+    PressedDraftMenuKey: ($, { key }) =>
+      $.combine(openedDraftMenu(key, sidebarWidthOf($.model, $.reads) - 24, 120)),
     // The native menu answers with a leaf, so the in-page menu's submenu step never runs.
     PickedNativeMenuItem: ($, { menuItemId }) =>
       menuItemId === null
@@ -737,9 +858,18 @@ export const SidebarNoDeps = SidebarDef.make({
     EndedThreadDrag: ($) => $.evolve({ dragging: null }),
     DroppedOnThread: ($, input) => $.combine(droppedOnThread(input)),
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
-    ResizedSidebar: ($, { width }) => $.evolve({ resizingWidth: clampWidth(width) }),
+    ResizedSidebar: ($, { width }) =>
+      $.evolve({ resizingWidth: clampWidth(width, minWidthOf($.model.titleWidth)) }),
     ReleasedSidebarResize: ($, { width }) =>
-      $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(clampWidth(width))),
+      $.evolve({ resizingWidth: null }).run(
+        StoredSidebarWidth.set(clampWidth(width, minWidthOf($.model.titleWidth))),
+      ),
+    ReleasedSidebarCollapse: ($) =>
+      $.evolve({ resizingWidth: null }).emit(SidebarEvents.RequestedCollapseSidebar()),
+    // apps/web forgets the saved width, so the sidebar opens at its default again.
+    DoubleClickedResizeRail: ($) =>
+      $.evolve({ resizingWidth: null }).run(StoredSidebarWidth.set(SIDEBAR_DEFAULT_WIDTH)),
+    MeasuredSidebarTitle: ($, { width }) => $.evolve({ titleWidth: width }),
     PressedResizeKey: ($, { key }) => $.combine(resizeByKey(key)),
     FailedSidebarOperation: ($, { message }) => $.evolve({ error: message }),
     DismissedError: ($) => $.evolve({ error: null }),
@@ -748,6 +878,8 @@ export const SidebarNoDeps = SidebarDef.make({
     PressedOpenCommandPalette: ($) => $.emit(SidebarEvents.RequestedOpenCommandPalette()),
     PressedOpenSettings: ($) => $.emit(SidebarEvents.RequestedOpenSettings()),
     PressedNavigate: ($, { target }) => $.emit(nav(target)),
+    PressedBack: ($) => $.run(ReturnToMainApp.make({ url: $.model.mainAppUrl ?? "/" })),
+    VisitedMainAppPage: ($, { url }) => $.evolve({ mainAppUrl: url }),
     PressedHome: ($) => $.emit(SidebarEvents.RequestedGoHome()),
     PressedHistory: ($, { direction }) => $.emit(SidebarEvents.RequestedHistory({ direction })),
     ChangedClientSettings: ($, { settings }) => $.evolve({ settings }),
@@ -762,10 +894,8 @@ export const SidebarNoDeps = SidebarDef.make({
       $.evolve({ workspaceMoveEnvironments: environmentIds }),
     ChangedHostPressures: ($, { entries }) => $.evolve({ hostPressures: entries }),
     FoundUnsentDrafts: ($, { drafts }) => $.evolve({ drafts }),
-    PressedDiscardDraft: ($, { key }) =>
-      $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
-        RunSidebarOperations.make({ operations: [SidebarOperation.DiscardDraft({ key })] }),
-      ),
+    ChangedSelectedThread: ($, { thread }) => $.combine(revealedSelectedThread(thread)),
+    PressedDiscardDraft: ($, { key }) => $.combine(discardDraft(key)),
     PressedOpenDraft: ($, { key }) => {
       const draftId = draftIdOfComposerKey(key);
       if (draftId !== null) {
@@ -920,6 +1050,12 @@ export const SidebarNoDeps = SidebarDef.make({
       ...props.projects.map((project) => `new:${projectKey(project.ref)}`),
     ];
     const issueLinks = linksToWatch(props.threads);
+    // Search results replace the list, so the reveal waits for the search to end, as in apps/web.
+    const selectedRef = props.selectedThread;
+    const revealThread =
+      selectedRef === null || model.search.trim().length > 0
+        ? undefined
+        : props.threads.find((thread) => sameThreadRef(thread.ref, selectedRef));
     const intentRef = model.intentThread;
     const intent =
       intentRef === null || sameThreadRef(intentRef, props.selectedThread)
@@ -935,6 +1071,10 @@ export const SidebarNoDeps = SidebarDef.make({
         ),
       intent !== null &&
         Subscription.make("threadIntent", threadKey(intent.ref), () => prefetchThread(intent.ref)),
+      revealThread !== undefined &&
+        Subscription.make("revealSelectedThread", threadKey(revealThread.ref), () =>
+          Stream.make(SidebarMessage.ChangedSelectedThread({ thread: revealThread.ref })),
+        ),
       Subscription.make(
         "clientSettings",
         Stream.unwrap(
@@ -962,6 +1102,7 @@ export const SidebarNoDeps = SidebarDef.make({
       // Guest links are a per-environment setting, so each environment's config says.
       Subscription.make("guestSharingEnvironments", guestSharingEnvironments),
       Subscription.make("environmentConnections", environmentConnections),
+      Subscription.make("mainAppPages", mainAppPages),
       Subscription.make("readOnlyEnvironments", readOnlyEnvironments),
       Subscription.make(
         "runningTerminals",
@@ -1084,6 +1225,13 @@ export const SidebarNoDeps = SidebarDef.make({
         partition.snoozed.length ===
       0;
     const keybindings = keybindingsOf(h.queries.config);
+    const configs = h.queries.configs.flatMap((entry) =>
+      AsyncResult.isSuccess(entry.result) ? [entry.result.value] : [],
+    );
+    const pullRequestsSupported = configs.length > 0;
+    const issuesSupported = configs.some(
+      (config) => config.environment.capabilities.issues === true,
+    );
     const undoShortcut = shortcutLabelForCommand("thread.undo", { keybindings });
     const stageLabel = resolveStageLabel(model.environment.serverVersion);
     const stage = resolveStageVariant(stageLabel, model.settings.identificationMode);
@@ -1143,19 +1291,7 @@ export const SidebarNoDeps = SidebarDef.make({
             : null,
         ]
       : [
-          ...DraftBlock(
-            h,
-            model.drafts.filter((draft) => {
-              const ofProject = unsentDraftProjectKey(draft);
-              return (
-                (draft.key.startsWith("new:") || draft.key.startsWith("draft:")) &&
-                (model.projectScope.length === 0 ||
-                  model.projectScope.some((ref) => projectKey(ref) === ofProject))
-              );
-            }),
-            derived.projectByKey,
-            m,
-          ),
+          ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m),
           derived.folders === null &&
           nothingActive &&
           !model.drafts.some(
@@ -1268,6 +1404,11 @@ export const SidebarNoDeps = SidebarDef.make({
                     tone: "sidebar",
                     disabled: model.olderSettled.loading,
                     onPress: SidebarMessage.PressedShowMoreSettled(),
+                    decorate: (press) =>
+                      press
+                        .ref(TreeButtonRef.at("settled:more"))
+                        .attr("data-sidebar-row", "settled:more")
+                        .on("keydown", treeKeyOf("settled:more"), { preventDefault: true }),
                     icon: model.olderSettled.loading
                       ? Spinner(h, { size: 14 })
                       : Icons.chevronDown(h, 14),
@@ -1289,7 +1430,11 @@ export const SidebarNoDeps = SidebarDef.make({
         .attr("data-app-sidebar", "")
         // F6 stops here first, as apps/web's AppSidebarLayout marks it.
         .attrs(workspaceAreaAttrs("sidebar", 0))
-        .attr("style", `width:min(${width}px, 85vw)`)
+        // The main column keeps its own minimum, as apps/web's maximum sidebar width leaves it.
+        .attr(
+          "style",
+          `width:min(${width}px, 85vw, max(${minWidthOf(model.titleWidth)}px, 100vw - ${MAIN_COLUMN_MIN_WIDTH}px))`,
+        )
         .class(
           "relative flex h-full shrink-0 flex-col overflow-hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground",
           // At phone width the sidebar opens over the page, terminal drawer included, as apps/web's
@@ -1305,6 +1450,30 @@ export const SidebarNoDeps = SidebarDef.make({
             )
             .children(
               stage !== null && StageBackdrop(h, stage),
+              // apps/web's SidebarBrandWidthProbe: the title at its natural width, never shown.
+              h.div
+                .attr("aria-hidden", "true")
+                .class(
+                  "pointer-events-none invisible fixed top-0 left-0 flex w-max items-center gap-2 pr-3",
+                )
+                .onMount(
+                  MeasureSidebarTitle().pipe(
+                    Mount.map((width) => SidebarMessage.MeasuredSidebarTitle({ width })),
+                  ),
+                )
+                .children(
+                  h.span.class("ml-[calc(var(--workspace-controls-left)+1px)] size-7 shrink-0"),
+                  h.span
+                    .class(
+                      "ml-[3px] inline-flex items-baseline gap-1 text-sm font-medium tracking-tight",
+                    )
+                    .children(
+                      Icons.wordmark(h, 10),
+                      // oxlint-disable-next-line t3code/no-untranslated-copy -- the second half of the "T3 Code" wordmark
+                      h.span.children("Code"),
+                    ),
+                  isElectron && h.span.class("w-14 shrink-0 max-md:hidden"),
+                ),
               h.div
                 .class(
                   "relative z-10 ml-[calc(var(--workspace-controls-left)+1px)] flex shrink-0 items-center",
@@ -1538,44 +1707,58 @@ export const SidebarNoDeps = SidebarDef.make({
               props: {},
               view: () =>
                 h.div.class("flex w-full min-w-0 flex-row items-center gap-1").children(
-                  sidebarTip(h, {
-                    id: "settings",
-                    label: m(msg("Settings")),
-                    element: SidebarIconButton(h, {
-                      label: m(msg("Settings")),
-                      onPress: SidebarMessage.PressedOpenSettings(),
-                      active:
-                        h.props.activeRouteTag === "Settings" ||
-                        h.props.activeRouteTag === "SettingsSection",
-                    }).children(LucideIcon(h, Settings, { size: 16 })),
-                  }),
-                  sidebarTip(h, {
-                    id: "pull-requests",
-                    label: m(msg("Pull requests")),
-                    element: SidebarIconButton(h, {
-                      label: m(msg("Pull requests")),
-                      onPress: SidebarMessage.PressedNavigate({ target: "pull-requests" }),
-                      active: h.props.activeRouteTag === "PullRequests",
-                    }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
-                  }),
-                  sidebarTip(h, {
-                    id: "issues",
-                    label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
-                    element: SidebarIconButton(h, {
-                      label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
-                      onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
-                      active: h.props.activeRouteTag === "Issues",
-                    }).children(LucideIcon(h, CircleDot, { size: 16 })),
-                  }),
-                  sidebarTip(h, {
-                    id: "usage",
-                    label: m(msg("Usage")),
-                    element: SidebarIconButton(h, {
-                      label: m(msg("Usage")),
-                      onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
-                      active: h.props.activeRouteTag === "Usage",
-                    }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
-                  }),
+                  UTILITY_ROUTES.has(h.props.activeRouteTag)
+                    ? Button(h, {
+                        variant: "ghost",
+                        size: "sm",
+                        onPress: SidebarMessage.PressedBack(),
+                      })
+                        .class("min-w-0 flex-1 justify-start")
+                        .children(LucideIcon(h, ArrowLeft, { size: 16 }), m(msg("Back")))
+                    : [
+                        sidebarTip(h, {
+                          id: "settings",
+                          label: m(msg("Settings")),
+                          element: SidebarIconButton(h, {
+                            label: m(msg("Settings")),
+                            onPress: SidebarMessage.PressedOpenSettings(),
+                            active:
+                              h.props.activeRouteTag === "Settings" ||
+                              h.props.activeRouteTag === "SettingsSection",
+                          }).children(LucideIcon(h, Settings, { size: 16 })),
+                        }),
+                        pullRequestsSupported &&
+                          sidebarTip(h, {
+                            id: "pull-requests",
+                            label: m(msg("Pull requests")),
+                            element: SidebarIconButton(h, {
+                              label: m(msg("Pull requests")),
+                              onPress: SidebarMessage.PressedNavigate({ target: "pull-requests" }),
+                            }).children(LucideIcon(h, GitPullRequestArrow, { size: 16 })),
+                          }),
+                        issuesSupported &&
+                          sidebarTip(h, {
+                            id: "issues",
+                            label: m(
+                              msg({ context: "sidebar link to the list of issues" })`Issues`,
+                            ),
+                            element: SidebarIconButton(h, {
+                              label: m(
+                                msg({ context: "sidebar link to the list of issues" })`Issues`,
+                              ),
+                              onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
+                            }).children(LucideIcon(h, CircleDot, { size: 16 })),
+                          }),
+                        sidebarTip(h, {
+                          id: "usage",
+                          label: m(msg("Usage")),
+                          element: SidebarIconButton(h, {
+                            label: m(msg("Usage")),
+                            onPress: SidebarMessage.PressedNavigate({ target: "usage" }),
+                            active: h.props.activeRouteTag === "Usage",
+                          }).children(LucideIcon(h, ChartNoAxesColumn, { size: 16 })),
+                        }),
+                      ],
                   model.undo !== null ? UndoNotice(h, m, model.undo, undoShortcut) : null,
                   // In a browser it shows only while connected machines or providers can update.
                   SidebarUpdatePill(h, {}),
@@ -1600,12 +1783,15 @@ export const SidebarNoDeps = SidebarDef.make({
                   : undefined,
               { preventDefault: true },
             )
+            .on("dblclick", SidebarMessage.DoubleClickedResizeRail())
             .onMount(
-              TrackSidebarResize().pipe(
-                Mount.map(({ width, released }) =>
-                  released
-                    ? SidebarMessage.ReleasedSidebarResize({ width })
-                    : SidebarMessage.ResizedSidebar({ width }),
+              TrackSidebarResize({ minWidth: minWidthOf(model.titleWidth) }).pipe(
+                Mount.map((drag) =>
+                  drag._tag === "Collapsed"
+                    ? SidebarMessage.ReleasedSidebarCollapse()
+                    : drag._tag === "Released"
+                      ? SidebarMessage.ReleasedSidebarResize({ width: drag.width })
+                      : SidebarMessage.ResizedSidebar({ width: drag.width }),
                 ),
               ),
             ),
@@ -1622,7 +1808,9 @@ export const SidebarNoDeps = SidebarDef.make({
                 ? m(msg("Project actions"))
                 : model.menu.target === "bulk"
                   ? m(msg("Selected threads"))
-                  : m(msg("Thread actions")),
+                  : model.menu.target === "draft"
+                    ? m(msg("Unsent draft"))
+                    : m(msg("Thread actions")),
             ),
           previewThread !== undefined || model.previewThread === null
             ? ThreadPreviewCard(h, m, {
@@ -1665,7 +1853,6 @@ export const SidebarNoDeps = SidebarDef.make({
           model.guestShare !== null && GuestShareDialog(h, m, model.guestShare),
           model.confirm !== null && ConfirmDialog(h, m, model.confirm),
           model.customSnooze !== null && CustomSnoozeDialog(h, m, model.customSnooze),
-          model.renaming?.target === "project" && RenameProjectDialog(h, m, model.renaming.title),
         )
     );
   },
@@ -1673,6 +1860,7 @@ export const SidebarNoDeps = SidebarDef.make({
 
 export const Sidebar = SidebarNoDeps.pipe(
   Component.provide(ShowNativeSidebarMenu.layer),
+  Component.provide(ReturnToMainApp.layer),
   Component.provide(RunSidebarOperations.layer),
   // The message search, from the root's services: the sidebar is under no environment provide.
   Component.provide(SearchThreadMessages.layer),

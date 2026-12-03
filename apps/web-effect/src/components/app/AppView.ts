@@ -452,6 +452,8 @@ export function AppView(
               case "RequestedToggleTheme":
                 return AppMessage.RequestedToggleTheme();
               case "RequestedToggleSidebar":
+              // A drag below the minimum collapses it; the sidebar is open while being dragged.
+              case "RequestedCollapseSidebar":
                 return AppMessage.RequestedToggleSidebar();
               case "RequestedOpenCommandPalette":
                 return AppMessage.RequestedOpenCommandPalette();

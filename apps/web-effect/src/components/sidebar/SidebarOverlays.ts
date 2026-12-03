@@ -46,7 +46,6 @@ import {
 import type { SidebarMenuItem } from "./sidebarMenus.ts";
 import {
   ProjectBadge,
-  RenameInput,
   snoozeTriggerId,
   THREAD_PREVIEW_ID,
   threadOfPreviewTrigger,
@@ -54,6 +53,7 @@ import {
 } from "./SidebarRows.ts";
 import { MenuIcon, ProjectAvatar, ProviderGlyph } from "./sidebarVisuals.ts";
 import { PullRequestMiniList } from "./sidebarLinkedItems.ts";
+import { draftRowId, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
 import {
   SidebarMessage,
   type SidebarMenu,
@@ -144,7 +144,7 @@ export function SidebarContextMenu(
 ) {
   const submenuIds = new Set(items.filter((item) => item.children).map((item) => item.id));
   return Menu.Root(h, {
-    key: `${menu.target}:${menu.target === "project" ? projectKey(menu.project) : threadKey(menu.thread)}`,
+    key: `${menu.target}:${menu.target === "project" ? projectKey(menu.project) : menu.target === "draft" ? menu.draft : threadKey(menu.thread)}`,
     props: {
       open: true,
       items: kitItems(items),
@@ -408,26 +408,20 @@ export function ProjectScopePopover(
 }
 
 export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["confirm"]>) {
-  const removing = confirm.kind === "remove-project";
   const archiving = confirm.kind === "archive-thread";
-  const count =
-    confirm.kind === "remove-project" ? confirm.projects.length : confirm.threads.length;
-  const heading = removing
-    ? m(msg`Remove project "${{ label: confirm.title }}"?`)
-    : archiving
-      ? m(msg`Archive thread "${{ title: confirm.title }}"?`)
-      : count === 1
-        ? m(msg`Delete thread "${{ title: confirm.title }}"?`)
-        : m(
-            msg`${plural({ count }, { one: part`Delete ${{ count }} thread?`, other: part`Delete ${{ count }} threads?` })}`,
-          );
-  const body = removing
-    ? m(msg("Its threads stay in the database; the folder on disk is not touched."))
-    : archiving
-      ? m(msg("You can restore it later from Settings, Archived threads."))
-      : count === 1
-        ? m(msg("This permanently clears conversation history for this thread."))
-        : m(msg("This permanently clears conversation history for these threads."));
+  const count = confirm.threads.length;
+  const heading = archiving
+    ? m(msg`Archive thread "${{ title: confirm.title }}"?`)
+    : count === 1
+      ? m(msg`Delete thread "${{ title: confirm.title }}"?`)
+      : m(
+          msg`${plural({ count }, { one: part`Delete ${{ count }} thread?`, other: part`Delete ${{ count }} threads?` })}`,
+        );
+  const body = archiving
+    ? m(msg("You can restore it later from Settings, Archived threads."))
+    : count === 1
+      ? m(msg("This permanently clears conversation history for this thread."))
+      : m(msg("This permanently clears conversation history for these threads."));
   return Dialog.AlertRoot(h, {
     key: "confirm",
     props: { open: true },
@@ -451,11 +445,9 @@ export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["con
               size: "sm",
               onPress: SidebarMessage.ConfirmedDialog(),
             }).children(
-              removing
-                ? m(msg("Remove"))
-                : archiving
-                  ? m(msg("Archive"))
-                  : m(msg({ context: "verb, delete the thread" })`Delete`),
+              archiving
+                ? m(msg("Archive"))
+                : m(msg({ context: "verb, delete the thread" })`Delete`),
             ),
           ),
         ],
@@ -520,50 +512,6 @@ export function CustomSnoozeDialog(h: H, m: M, custom: NonNullable<SidebarModel[
   });
 }
 
-export function RenameProjectDialog(h: H, m: M, title: string) {
-  return Dialog.Root(h, {
-    key: "rename-project",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => SidebarMessage.CancelledDialog() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "sm",
-        children: [
-          Dialog.Header(h).children(Dialog.Title(h, dialog).children(m(msg("Rename project")))),
-          h.div.class("px-5").children(
-            Input(h, {
-              value: title,
-              size: "sm",
-              onUpdate: (value) => SidebarMessage.UpdatedRenameTitle({ value }),
-            })
-              .ref(RenameInput)
-              .attr("aria-label", m(msg("Project name")))
-              .on(
-                "keydown",
-                ({ key }) =>
-                  key === "Enter" || key === "Escape"
-                    ? SidebarMessage.PressedRenameKey({ key })
-                    : undefined,
-                { preventDefault: true },
-              ),
-          ),
-          Dialog.Footer(h).children(
-            Button(h, {
-              variant: "outline",
-              size: "sm",
-              onPress: SidebarMessage.CancelledDialog(),
-            }).children(m(msg("Cancel"))),
-            Button(h, {
-              size: "sm",
-              onPress: SidebarMessage.PressedRenameKey({ key: "Enter" }),
-            }).children(m(msg("Save"))),
-          ),
-        ],
-      }),
-  });
-}
-
-// Short enough to sit beside the dock icons, as in apps/web's SidebarThreadUndoNotice.
 const UNDO_SUMMARY = {
   Settled: ({ count }: { readonly count: number }) =>
     msg`${plural({ count }, { "=1": "Settled,", other: gtPart`Settled ${{ count }},` })}`,
@@ -963,6 +911,25 @@ export function DraftBlock(
             ),
           title: m(msg("Unsent draft")),
           description: draft.preview || attachments || (project?.title ?? ""),
+          decorate: (press) =>
+            press
+              .ref(TreeButtonRef.at(draftRowId(draft.key)))
+              .attr("data-sidebar-row", draftRowId(draft.key))
+              .on(
+                "keydown",
+                (key) =>
+                  treeKeyOf(draftRowId(draft.key))(key) ??
+                  (key.key === "ContextMenu" || (key.key === "F10" && key.shift)
+                    ? SidebarMessage.PressedDraftMenuKey({ key: draft.key })
+                    : undefined),
+                { preventDefault: true },
+              ),
+          decorateRoot: (root) =>
+            root.on(
+              "contextmenu",
+              ({ x, y }) => SidebarMessage.RightClickedDraft({ key: draft.key, x, y }),
+              { preventDefault: true },
+            ),
           revealActions: true,
           actions: Button(h, {
             variant: "ghost-muted",

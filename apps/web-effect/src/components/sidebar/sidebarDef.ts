@@ -61,6 +61,16 @@ export const SidebarDef = Html.component({
           : { environmentId: props.primaryEnvironmentId },
       restore: false,
     },
+    // apps/web shows Pull requests while any server answers, and Issues when one supports them.
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ({ props }) => {
+        const ids = new Set(props.projects.map((project) => project.environmentId));
+        if (props.primaryEnvironmentId !== null) ids.add(props.primaryEnvironmentId);
+        return [...ids].map((environmentId) => ({ environmentId }));
+      },
+      restore: false,
+    },
   },
   restore: (model) => ({
     ...model,

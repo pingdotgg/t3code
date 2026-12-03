@@ -1,3 +1,4 @@
+import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { Component } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
@@ -6,6 +7,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../i18n/I18n.ts";
+import { PersistStoredValue } from "../lib/storage.ts";
 import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -19,6 +21,7 @@ import {
   StoredWorkingShelf,
 } from "./sidebar/sidebarStored.ts";
 import { sidebarProjectOf, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
+import { ThreadRowRef, TreeButtonRef } from "./sidebar/sidebarTree.ts";
 import { ctxOf, RunSidebarOperations } from "./sidebar/sidebarUpdate.ts";
 import type { SidebarProps } from "./sidebar/sidebarSchema.ts";
 
@@ -81,7 +84,8 @@ const story = () =>
     .shared(StoredSettledShelf, false)
     .shared(StoredSnoozedShelf, false)
     .shared(StoredWorkingShelf, false)
-    .keepPending("config");
+    .keepPending("config")
+    .keepPending("configs");
 
 describe("Sidebar", () => {
   it("opens the thread on its running terminal from the row's terminal badge", () => {
@@ -167,6 +171,67 @@ describe("Sidebar", () => {
     s.send(SidebarMessage.PressedProjectQueryKey({ key: "Enter", shift: false }));
     assert.isFalse(s.model.projectFilterOpen);
     assert.strictEqual(s.model.projectScope.length, 1);
+  });
+
+  it("moves between rows with the arrow keys", () => {
+    // Refs compare by identity, so the focused row is read from the command's ref key.
+    const s = story()
+      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowDown" }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(
+      s.current.pending[0]?.command.args,
+      "ref.key",
+      ThreadRowRef.at(threadKey(second!.ref)).key,
+    );
+    s.resolve(HtmlCommand.Focus, { found: true })
+      .send(SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "End" }))
+      .expectExact(HtmlCommand.Focus);
+    assert.nestedPropertyVal(
+      s.current.pending[0]?.command.args,
+      "ref.key",
+      TreeButtonRef.at("shelf:settled").key,
+    );
+    // A top-level row has no parent to go back to.
+    s.resolve(HtmlCommand.Focus, { found: true }).send(
+      SidebarMessage.PressedTreeKey({ row: threadKey(first!.ref), key: "ArrowLeft" }),
+    );
+    assert.strictEqual(s.current.pending.length, 0);
+  });
+
+  it("widens the project filter when the open thread is outside it", () => {
+    const outside = projects[1]!.ref;
+    const s = story()
+      .send(SidebarMessage.SelectedProjectFilter({ project: outside }))
+      .resolve(PersistStoredValue, Component.noop);
+    assert.deepStrictEqual(s.model.projectScope, [outside]);
+    assert.include(
+      s.subscriptions,
+      `revealSelectedThread:${JSON.stringify(threadKey(first!.ref))}`,
+    );
+    s.send(SidebarMessage.ChangedSelectedThread({ thread: first!.ref })).resolve(
+      PersistStoredValue,
+      Component.noop,
+    );
+    assert.deepStrictEqual(s.model.projectScope, []);
+  });
+
+  it("copies an unsent draft's path and discards it from its menu", () => {
+    const key = `new:${projectKey(projects[0]!.ref)}`;
+    const s = story()
+      .send(SidebarMessage.FoundUnsentDrafts({ drafts: [{ key, preview: "hi", attachments: 0 }] }))
+      .send(SidebarMessage.RightClickedDraft({ key, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "copy-path" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.current.pending[0]?.command.args, {
+      operations: [SidebarOperation.CopyText({ text: projects[0]!.workspaceRoot })],
+    });
+    s.resolve(RunSidebarOperations, Component.noop)
+      .send(SidebarMessage.RightClickedDraft({ key, x: 10, y: 10 }))
+      .send(SidebarMessage.PressedMenuItem({ menuItemId: "discard" }))
+      .expectExact(RunSidebarOperations);
+    assert.deepStrictEqual(s.model.drafts, []);
+    assert.isNull(s.model.menu);
+    s.resolve(RunSidebarOperations, Component.noop);
   });
 
   it("searches messages from two letters on, and keeps a failed search's error", () => {

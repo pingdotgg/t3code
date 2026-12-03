@@ -4,6 +4,7 @@ import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing"
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
@@ -13,6 +14,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 
 const thread = (id: string, title: string, updatedAt: string): ThreadItem => ({
   id: ThreadId.make(id),
@@ -193,4 +195,32 @@ it.effect("snoozes from the clock menu, shares with a guest, and drops files int
     yield* play.click(row("Try Effect UI"));
     yield* play.expect(HtmlLocator.label("Unsent draft")).toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+// A server that answers its config, so the footer offers Pull requests.
+const configuredLayer = LayersFixtures.makeTestWith(
+  { server: { shell }, url: "/threads/thread-1" },
+  Layer.merge(
+    TestGlobalEvents.layer,
+    ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+  ),
+);
+
+it.effect("moves focus between rows by keyboard, and Back leaves a utility page", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+
+    yield* play.keydown(row("Try Effect UI"), "ArrowDown");
+    yield* play.expect(row("Port the sidebar")).toBeFocused();
+    yield* play.keydown(row("Port the sidebar"), "End");
+    yield* play.expect(HtmlLocator.role("button", { name: /^Settled/ })).toBeFocused();
+
+    const sidebar = (name: string) =>
+      Locator.inside(HtmlLocator.label("Sidebar"), HtmlLocator.role("button", { name }));
+    yield* play.click(sidebar("Pull requests"));
+    assert.strictEqual(router.location().route._tag, "PullRequests");
+    yield* play.click(sidebar("Back"));
+    assert.strictEqual(router.location().url, "/threads/thread-1");
+  }).pipe(Effect.provide(configuredLayer)),
 );

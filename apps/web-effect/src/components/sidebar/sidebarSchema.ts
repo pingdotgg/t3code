@@ -72,6 +72,8 @@ export const SidebarMenu = Schema.Union([
     ...MenuAnchor,
   }),
   Schema.Struct({ target: Schema.Literal("project"), project: ScopedProjectRef, ...MenuAnchor }),
+  /** An unsent draft's menu, by its `UnsentDraft` key. */
+  Schema.Struct({ target: Schema.Literal("draft"), draft: Schema.String, ...MenuAnchor }),
 ]);
 export type SidebarMenu = typeof SidebarMenu.Type;
 
@@ -112,6 +114,8 @@ export const UnsentDraft = Schema.Struct({
   attachments: Schema.Number,
   /** A draft session's project (`projectKey`), when it has picked one. */
   projectKey: Schema.optional(Schema.String),
+  /** The branch a draft session picked. */
+  branch: Schema.optional(Schema.String),
 });
 export type UnsentDraft = typeof UnsentDraft.Type;
 
@@ -144,34 +148,20 @@ export const SidebarModel = Schema.Struct({
   foldersShowingAll: Schema.Array(ScopedProjectRef),
   menu: Schema.NullOr(SidebarMenu),
   renaming: Schema.NullOr(
-    Schema.Union([
-      Schema.Struct({
-        target: Schema.Literal("thread"),
-        thread: ScopedThreadRef,
-        title: Schema.String,
-      }),
-      Schema.Struct({
-        target: Schema.Literal("project"),
-        project: ScopedProjectRef,
-        title: Schema.String,
-      }),
-    ]),
+    Schema.Struct({
+      target: Schema.Literal("thread"),
+      thread: ScopedThreadRef,
+      title: Schema.String,
+    }),
   ),
   selection: Schema.Array(ScopedThreadRef),
   selectionAnchor: Schema.NullOr(ScopedThreadRef),
   confirm: Schema.NullOr(
-    Schema.Union([
-      Schema.Struct({
-        kind: Schema.Literals(["delete-threads", "archive-thread"]),
-        threads: Schema.Array(ScopedThreadRef),
-        title: Schema.String,
-      }),
-      Schema.Struct({
-        kind: Schema.Literal("remove-project"),
-        projects: Schema.Array(ScopedProjectRef),
-        title: Schema.String,
-      }),
-    ]),
+    Schema.Struct({
+      kind: Schema.Literals(["delete-threads", "archive-thread"]),
+      threads: Schema.Array(ScopedThreadRef),
+      title: Schema.String,
+    }),
   ),
   customSnooze: Schema.NullOr(
     Schema.Struct({
@@ -192,8 +182,12 @@ export const SidebarModel = Schema.Struct({
   ),
   dragging: Schema.NullOr(Schema.Struct({ thread: ScopedThreadRef, section: Schema.String })),
   jumpHints: Schema.Boolean,
+  /** The last page outside the utility pages (projects, PRs, issues, workflows), for Back. */
+  mainAppUrl: Schema.NullOr(Schema.String),
   /** The width while the edge is dragged; the saved width applies otherwise. */
   resizingWidth: Schema.NullOr(Schema.Number),
+  /** The header's wordmark and buttons at their natural width, which the sidebar never clips. */
+  titleWidth: Schema.Number,
   error: Schema.NullOr(Schema.String),
   settings: SidebarSettings,
   environment: SidebarEnvironment,
@@ -279,10 +273,15 @@ export const SidebarMessage = UiSchema.TaggedEnum({
     shift: Schema.Boolean,
   },
   PressedThreadKey: { thread: ScopedThreadRef, key: Schema.String, shift: Schema.Boolean },
+  /** An arrow, Home or End key on a focused row, by its `data-sidebar-row`. */
+  PressedTreeKey: { row: Schema.String, key: Schema.String },
   DoubleClickedThread: { thread: ScopedThreadRef },
   RestedOnThread: { thread: ScopedThreadRef },
   RightClickedThread: { thread: ScopedThreadRef, x: Schema.Number, y: Schema.Number },
   RightClickedProject: { project: ScopedProjectRef, x: Schema.Number, y: Schema.Number },
+  RightClickedDraft: { key: Schema.String, x: Schema.Number, y: Schema.Number },
+  /** The context-menu key (or Shift+F10) on a focused draft row. */
+  PressedDraftMenuKey: { key: Schema.String },
   PressedMenuItem: { menuItemId: Schema.String },
   DismissedMenu: {},
   /** The desktop's native menu answered: a leaf item's id, or null when dismissed. */
@@ -326,6 +325,10 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   DroppedOnSection: { section: Schema.String, dragged: ScopedThreadRef },
   ResizedSidebar: { width: Schema.Number },
   ReleasedSidebarResize: { width: Schema.Number },
+  /** The edge was let go far past the minimum width, which closes the sidebar as in apps/web. */
+  ReleasedSidebarCollapse: {},
+  DoubleClickedResizeRail: {},
+  MeasuredSidebarTitle: { width: Schema.Number },
   PressedResizeKey: { key: Schema.String },
   FailedSidebarOperation: { message: Schema.String },
   DismissedError: {},
@@ -335,6 +338,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PressedOpenSettings: {},
   PressedHome: {},
   PressedNavigate: { target: NavigateTarget },
+  PressedBack: {},
+  VisitedMainAppPage: { url: Schema.String },
   ChangedClientSettings: { settings: SidebarSettings },
   ChangedEnvironment: { environment: SidebarEnvironment },
   ChangedGuestSharingEnvironments: { environmentIds: Schema.Array(Schema.String) },
@@ -348,6 +353,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedWorkspaceMoveEnvironments: { environmentIds: Schema.Array(Schema.String) },
   ChangedHostPressures: { entries: Schema.Array(HostPressureEntry) },
   FoundUnsentDrafts: { drafts: Schema.Array(UnsentDraft) },
+  /** A thread was opened (or listed once open) while no search replaces the list. */
+  ChangedSelectedThread: { thread: ScopedThreadRef },
   PressedDiscardDraft: { key: Schema.String },
   PressedOpenDraft: { key: Schema.String },
   /** A row's issue badge, or its badge for a stack or several pull requests: the linked items. */
@@ -419,6 +426,8 @@ export const SidebarEvents = UiSchema.TaggedEnum({
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   RequestedToggleTheme: {},
   RequestedToggleSidebar: {},
+  /** Dragging the edge past the minimum width closes the sidebar. */
+  RequestedCollapseSidebar: {},
   RequestedOpenCommandPalette: {},
   /** Opens the command palette's add-project flow (`mode: "add-project"`). */
   RequestedAddProject: {},
@@ -458,20 +467,13 @@ export const SidebarOperation = UiSchema.TaggedEnum({
     repository: Schema.optional(Schema.String),
     environmentId: Schema.optional(EnvironmentId),
   },
-  // A project row's edits apply to every project grouped under it (`members`, itself included),
-  // as apps/web writes them.
-  RenameProject: {
-    project: ScopedProjectRef,
-    members: Schema.Array(ScopedProjectRef),
-    title: Schema.String,
-  },
+  // A project row's pin applies to every project grouped under it (`members`, itself included),
+  // as apps/web writes it.
   PinProject: {
     project: ScopedProjectRef,
     members: Schema.Array(ScopedProjectRef),
     pinned: Schema.Boolean,
   },
-  ArchiveProject: { project: ScopedProjectRef, members: Schema.Array(ScopedProjectRef) },
-  RemoveProject: { project: ScopedProjectRef },
   TurnIntoProject: { thread: ScopedThreadRef },
   CloseGuestShare: { thread: ScopedThreadRef },
   DiscardDraft: { key: Schema.String },
@@ -483,5 +485,7 @@ export const SETTLED_INITIAL_COUNT = 10;
 export const EMPTY_OLDER_SETTLED = { threads: [], remaining: null, loading: false, failed: false };
 export const SETTLED_PAGE_COUNT = 25;
 export const SIDEBAR_DEFAULT_WIDTH = 256;
-export const SIDEBAR_MIN_WIDTH = 220;
-export const SIDEBAR_MAX_WIDTH = 480;
+/** apps/web's THREAD_SIDEBAR_MIN_WIDTH; a wider title raises it. */
+export const SIDEBAR_MIN_WIDTH = 13 * 16;
+/** apps/web's THREAD_MAIN_CONTENT_MIN_WIDTH: the main column never narrows past it. */
+export const MAIN_COLUMN_MIN_WIDTH = 40 * 16;

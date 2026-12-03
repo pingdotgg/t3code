@@ -121,9 +121,7 @@ export const makeOperationRunner = Effect.gen(function* () {
         );
   };
   return (operation: SidebarOperation): Effect.Effect<void, OperationError> =>
-    operation._tag === "RenameProject" ||
-    operation._tag === "PinProject" ||
-    operation._tag === "ArchiveProject"
+    operation._tag === "PinProject"
       ? Effect.forEach(operation.members, (ref) => runOne(operation, { _tag: "Project", ref }), {
           concurrency: "unbounded",
           discard: true,
@@ -223,17 +221,9 @@ function runOperation(
       const draftId = draftIdOfComposerKey(operation.key);
       return draftId === null ? cleared : Effect.andThen(cleared, removeDraftSession(draftId));
     }
-    case "RenameProject":
-      return onProject(target, (projectId) =>
-        api.updateProject({ projectId, title: operation.title }),
-      );
     case "PinProject":
       return onProject(target, (projectId) =>
         api.updateProject({ projectId, pinned: operation.pinned }),
       );
-    case "ArchiveProject":
-      return onProject(target, (projectId) => api.updateProject({ projectId, archived: true }));
-    case "RemoveProject":
-      return onProject(target, (projectId) => api.removeProject(projectId));
   }
 }

@@ -44,6 +44,12 @@ const edited = (value: string): PromptEditorEvent => ({
 
 const button = (name: string) => HtmlLocator.role("button", { name });
 
+// A server that answers its config: apps/web's footer and palette offer Pull requests only then.
+const answeringServerLayer = LayersFixtures.makeTestWith(
+  {},
+  ServerConfigFixtures.makeMemory(ServerConfigFixtures.serverConfig()),
+);
+
 const makeTestLayer = (server?: LayersFixtures.AppTestOptions["server"], url = "/") =>
   LayersFixtures.makeTest({ server, url });
 
@@ -328,7 +334,9 @@ it.effect(
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
       const router = yield* Router.Router;
 
-      // Pull Requests route (master-detail: checks + comments + diff stats + launch review thread)
+      // Pull Requests route (master-detail: checks + comments + diff stats + launch review thread).
+      // The footer offers it once a server's config has loaded, as apps/web.
+      yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Pull requests" }));
       assert.strictEqual(router.location().url, "/pull-requests");
       yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
@@ -339,7 +347,7 @@ it.effect(
       yield* play.press("Escape");
 
       // Issues route (master-detail: body + comments + launch issue thread)
-      yield* play.click(HtmlLocator.role("button", { name: "Issues" }));
+      yield* router.push(AppRoute.Issues());
       assert.strictEqual(router.location().url, "/issues");
       yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
       yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
@@ -351,7 +359,7 @@ it.effect(
       yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
 
       // Usage route (floating modal: metric toggle + close)
-      yield* play.click(HtmlLocator.role("button", { name: "Usage" }));
+      yield* router.push(AppRoute.Usage());
       assert.strictEqual(router.location().url, "/usage");
       // Usage opens on Limits until a tab is picked, as in apps/web.
       yield* play.click(HtmlLocator.role("button", { name: "Cost" }));
@@ -406,7 +414,7 @@ it.effect(
       // Terminal multi-tab
       yield* play.click(HtmlLocator.role("button", { name: /^New Terminal( \(.*\))?$/ }));
       yield* play.expect(HtmlLocator.role("tab", { name: "Terminal 2" })).toExist();
-    }).pipe(Effect.provide(makeTestLayer())),
+    }).pipe(Effect.provide(answeringServerLayer)),
 );
 
 it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR review", () =>
@@ -456,6 +464,7 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
     yield* play.click(button("Close settings"));
 
     // Pull Requests -> Approve & Merge
+    yield* play.expect(HtmlLocator.role("button", { name: "Pull requests" })).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Pull requests" }));
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     // The composer is a popover; its content sits in a dialog the test host never opens.
@@ -472,7 +481,7 @@ it.effect("supports thread snooze/unsnooze, creating issues, settings, and PR re
       Locator.inside(Locator.attr("data-slot", "dialog-popup"), Locator.text("Merge stack")),
     );
     yield* play.expect(Locator.text("Stack merge request completed")).toExist();
-  }).pipe(Effect.provide(makeTestLayer())),
+  }).pipe(Effect.provide(answeringServerLayer)),
 );
 
 /** The primary environment's "Try Effect UI" and a second environment's "Remote work", at `url`. */

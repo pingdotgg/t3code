@@ -108,7 +108,6 @@ const SIDEBAR_FAILURES = {
   addProject: "Add project failed",
   cloneProject: "Clone failed",
   updateProject: "Update project failed",
-  removeProject: "Remove project failed",
   searchThreadMessages: "Search failed",
   closeGuestShare: "Stop sharing failed",
   turnThreadIntoProject: "Could not turn thread into a project",
@@ -132,7 +131,6 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "addProject",
       "cloneProject",
       "updateProject",
-      "removeProject",
       "searchThreadMessages",
       "closeGuestShare",
       "turnThreadIntoProject",
@@ -239,7 +237,6 @@ export class SidebarApi extends Context.Service<
       readonly pinned?: boolean | undefined;
       readonly archived?: boolean | undefined;
     }) => Effect.Effect<void, SidebarError>;
-    readonly removeProject: (projectId: ProjectId) => Effect.Effect<void, SidebarError>;
     readonly searchThreadMessages: (
       query: string,
       options?: {
@@ -464,13 +461,6 @@ const make = Effect.gen(function* () {
         ...(title !== undefined ? { title: title.trim() } : {}),
         ...(pinned !== undefined ? { pinned } : {}),
         ...(archived !== undefined ? { archived } : {}),
-      }));
-    }),
-    removeProject: Effect.fn("SidebarApi.removeProject")(function* (projectId: ProjectId) {
-      yield* mutateProject("removeProject", (commandId) => ({
-        type: "project.delete",
-        commandId,
-        projectId: projectId,
       }));
     }),
     searchThreadMessages: Effect.fn("SidebarApi.searchThreadMessages")(function* (

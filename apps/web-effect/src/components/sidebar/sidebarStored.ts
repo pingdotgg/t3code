@@ -3,7 +3,11 @@ import { UiAtom } from "effect/ui";
 import * as Schema from "effect/Schema";
 
 import { storedAtom, storedJson } from "../../lib/storage.ts";
-import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "./sidebarSchema.ts";
+import {
+  MAIN_COLUMN_MIN_WIDTH,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+} from "./sidebarSchema.ts";
 
 // The sidebar's saved layout, kept in localStorage. The sidebar reads them and writes them with
 // their `set` Commands, so neither `init` nor `update` touches storage.
@@ -37,9 +41,18 @@ export const StoredCollapsedFolders = storedJson(
   Schema.Array(ScopedProjectRef),
 );
 
-export const clampWidth = (width: number) =>
-  Math.round(Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, width)));
+/** apps/web's `resolveThreadSidebarMinimumWidth`: never narrower than the header's title. */
+export const minWidthOf = (titleWidth: number) =>
+  Math.max(SIDEBAR_MIN_WIDTH, Math.ceil(titleWidth));
+
+/** The widest the sidebar may be, as apps/web leaves the main column its own minimum. */
+export const maxWidthOf = (minWidth: number, viewportWidth: number) =>
+  Math.max(minWidth, Math.floor(viewportWidth) - MAIN_COLUMN_MIN_WIDTH);
+
+/** A width no narrower than `minWidth`; the viewport caps it when the sidebar is drawn. */
+export const clampWidth = (width: number, minWidth: number) =>
+  Math.round(Math.max(minWidth, width));
 
 /** A saved width as the sidebar draws it: the default when it was never a usable width. */
-export const storedWidthOf = (stored: number) =>
-  Number.isFinite(stored) && stored > 0 ? clampWidth(stored) : SIDEBAR_DEFAULT_WIDTH;
+export const storedWidthOf = (stored: number, minWidth: number) =>
+  clampWidth(Number.isFinite(stored) && stored > 0 ? stored : SIDEBAR_DEFAULT_WIDTH, minWidth);

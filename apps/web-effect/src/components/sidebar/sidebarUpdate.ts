@@ -33,6 +33,7 @@ import {
   includesProject,
   includesThread,
   inferProjectTitleFromPath,
+  inProjectScope,
   isSnoozedNow,
   moveId,
   resolveAdjacentThread,
@@ -43,6 +44,7 @@ import {
 } from "./sidebarLogic.ts";
 import {
   buildBulkMenuItems,
+  buildDraftMenuItems,
   buildProjectMenuItems,
   buildThreadMenuItems,
   currentSnoozePresets,
@@ -53,6 +55,13 @@ import { makeOperationRunner, operationErrorText } from "./sidebarOperations.ts"
 import { CustomSnoozeInput } from "./SidebarOverlays.ts";
 import { RenameInput } from "./SidebarRows.ts";
 import {
+  listedDrafts,
+  sidebarTreeRows,
+  ThreadRowRef,
+  TreeButtonRef,
+  treeMove,
+} from "./sidebarTree.ts";
+import {
   clampWidth,
   StoredCollapsedFolders,
   StoredProjectScope,
@@ -60,6 +69,7 @@ import {
   StoredSidebarWidth,
   StoredSnoozedShelf,
   StoredWorkingShelf,
+  minWidthOf,
   storedWidthOf,
 } from "./sidebarStored.ts";
 import {
@@ -73,6 +83,7 @@ import {
   SidebarOperation,
   type SidebarProps,
   type UndoStep,
+  type UnsentDraft,
 } from "./sidebarSchema.ts";
 
 // The sidebar's update, as update functions over its definition: each handler in `Sidebar.ts`
@@ -313,6 +324,18 @@ export const scopedTo = (scope: ReadonlyArray<ScopedProjectRef>) =>
     }).run(StoredProjectScope.save(scope));
   });
 
+/**
+ * apps/web's route reveal: history, the palette and links can open a thread the project filter
+ * hides, so the filter widens to every project and the widened filter is saved.
+ */
+export const revealedSelectedThread = (ref: ScopedThreadRef) =>
+  SidebarDef.update(($) => {
+    const thread = $.props.threads.find((candidate) => sameThreadRef(candidate.ref, ref));
+    return thread === undefined || inProjectScope($.model.projectScope, thread.groupProject)
+      ? $.model
+      : $.combine(scopedTo([])).evolve({ selection: [] });
+  });
+
 /** Opens or closes a project's folder and saves which are closed. */
 export const toggledFolder = (project: ScopedProjectRef) =>
   SidebarDef.update(($) => {
@@ -545,36 +568,12 @@ export const commitRename = SidebarDef.update(($) => {
   const ctx = ctxFor($);
   const title = renaming.title.trim();
   if (title.length === 0) {
-    return $.evolve({
-      renaming: null,
-      error:
-        renaming.target === "thread"
-          ? ctx.m(msg("Thread title cannot be empty"))
-          : ctx.m(msg("Project title cannot be empty")),
-    });
+    return $.evolve({ renaming: null, error: ctx.m(msg("Thread title cannot be empty")) });
   }
-  if (renaming.target === "thread") {
-    const current = threadOf(ctx.derived, renaming.thread)?.title;
-    return $.evolve({ renaming: null }).run(
-      ...operationsRun(
-        current === title
-          ? []
-          : [SidebarOperation.RenameThread({ thread: renaming.thread, title })],
-      ),
-    );
-  }
-  const project = projectOf(ctx.derived, renaming.project);
+  const current = threadOf(ctx.derived, renaming.thread)?.title;
   return $.evolve({ renaming: null }).run(
     ...operationsRun(
-      project?.title === title
-        ? []
-        : [
-            SidebarOperation.RenameProject({
-              project: renaming.project,
-              members: project === undefined ? [renaming.project] : membersOf(project),
-              title,
-            }),
-          ],
+      current === title ? [] : [SidebarOperation.RenameThread({ thread: renaming.thread, title })],
     ),
   );
 });
@@ -629,8 +628,43 @@ export const openThreadMenu = (menu: SidebarMenu) =>
     menu.target === "bulk" ? $.evolve({ menu }) : $.evolve({ selection: [], renaming: null, menu }),
   );
 
+/** The project an unsent new-thread draft is for: its session's pick, else its `new:` key. */
+export const unsentDraftProjectKey = (draft: UnsentDraft) =>
+  draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : undefined);
+
+/** An unsent draft by its key, with the project it starts in. */
+function draftOf(ctx: Ctx, key: string) {
+  const draft = ctx.model.drafts.find((candidate) => candidate.key === key);
+  if (draft === undefined) return undefined;
+  const ofProject = unsentDraftProjectKey(draft);
+  return {
+    draft,
+    project: ofProject === undefined ? undefined : ctx.derived.projectByKey.get(ofProject),
+  };
+}
+
+/** Clears an unsent draft and takes its row away at once. */
+export const discardDraft = (key: string) =>
+  SidebarDef.update(($) =>
+    $.evolve({ drafts: (drafts) => drafts.filter((draft) => draft.key !== key) }).run(
+      ...operationsRun([SidebarOperation.DiscardDraft({ key })]),
+    ),
+  );
+
 export function menuItemsFor(ctx: Ctx, menu: SidebarMenu): ReadonlyArray<SidebarMenuItem> {
   const presets = currentSnoozePresets(new Date(ctx.derived.now), ctx.m);
+  if (menu.target === "draft") {
+    const found = draftOf(ctx, menu.draft);
+    if (found === undefined) return [];
+    return buildDraftMenuItems(
+      {
+        hasPath: found.project !== undefined,
+        hasBranch: found.draft.branch !== undefined,
+        hasProject: found.project !== undefined,
+      },
+      ctx.m,
+    );
+  }
   if (menu.target === "project") {
     const project = projectOf(ctx.derived, menu.project);
     return buildProjectMenuItems(
@@ -738,6 +772,7 @@ export const pressedMenuItem = (menuItemId: string, menu?: SidebarMenu) =>
       return $.evolve({ menu: { ...open, submenu: open.submenu === item.id ? null : item.id } });
     }
     if (open.target === "project") return $.combine(projectMenuAction(open.project, menuItemId));
+    if (open.target === "draft") return $.combine(draftMenuAction(open.draft, menuItemId));
     const refs = open.target === "bulk" ? $.model.selection : [open.thread];
     if (menuItemId.startsWith("snooze:")) {
       if (menuItemId === "snooze:custom") {
@@ -899,20 +934,36 @@ export const projectMenuAction = (ref: ScopedProjectRef, menuItemId: string) =>
     }
   });
 
+const draftMenuAction = (key: string, menuItemId: string) =>
+  SidebarDef.update(($) => {
+    const found = draftOf(ctxFor($), key);
+    if (found === undefined) return $.evolve({ menu: null });
+    const { draft, project } = found;
+    switch (menuItemId) {
+      case "copy-path":
+        return $.combine(
+          closeAndRun(project ? [SidebarOperation.CopyText({ text: project.workspaceRoot })] : []),
+        );
+      case "copy-branch":
+        return $.combine(
+          closeAndRun(draft.branch ? [SidebarOperation.CopyText({ text: draft.branch })] : []),
+        );
+      case "project-settings":
+        return project
+          ? $.combine(
+              closeAndEmit(SidebarEvents.RequestedOpenProjectSettings({ project: project.ref })),
+            )
+          : $.evolve({ menu: null });
+      case "discard":
+        return $.combine(discardDraft(key)).evolve({ menu: null });
+      default:
+        return $.evolve({ menu: null });
+    }
+  });
+
 export const confirmDialog = SidebarDef.update(($) => {
   const confirm = $.model.confirm;
   if (confirm === null) return $.model;
-  if (confirm.kind === "remove-project") {
-    return $.combine(
-      scopedTo($.model.projectScope.filter((scoped) => !includesProject(confirm.projects, scoped))),
-    )
-      .evolve({ confirm: null })
-      .run(
-        ...operationsRun(
-          confirm.projects.map((project) => SidebarOperation.RemoveProject({ project })),
-        ),
-      );
-  }
   if (confirm.kind === "archive-thread") {
     const archived = archiveNow($.model.undo, confirm.threads);
     return $.evolve({ confirm: null, undo: archived.undo }).emit(...archived.events);
@@ -1236,9 +1287,33 @@ export const toggledShelf = (shelf: "settled" | "snoozed" | "working") =>
 
 /** The width the sidebar is drawn at: the dragged one, or the saved one. */
 export const sidebarWidthOf = (
-  model: Pick<SidebarModel, "resizingWidth">,
+  model: Pick<SidebarModel, "resizingWidth" | "titleWidth">,
   reads: { readonly storedWidth: number },
-) => model.resizingWidth ?? storedWidthOf(reads.storedWidth);
+) => model.resizingWidth ?? storedWidthOf(reads.storedWidth, minWidthOf(model.titleWidth));
+
+/** Moves focus between rows, or opens and closes a header, as apps/web's sidebar tree. */
+export const pressedTreeKey = (row: string, key: string) =>
+  SidebarDef.update(($) => {
+    const ctx = ctxFor($);
+    const rows = sidebarTreeRows({
+      derived: ctx.derived,
+      model: $.model,
+      drafts: listedDrafts($.model, unsentDraftProjectKey),
+      expanded: $.reads,
+    });
+    const move = treeMove(rows, row, key);
+    if (move === null) return $.model;
+    if (move._tag === "Toggle") {
+      return move.toggle.kind === "folder"
+        ? $.combine(toggledFolder(move.toggle.project))
+        : $.combine(toggledShelf(move.toggle.shelf));
+    }
+    return $.run(
+      move.row.element === "thread"
+        ? HtmlCommand.focus(ThreadRowRef.at(move.row.id), silent)
+        : HtmlCommand.focus(TreeButtonRef.at(move.row.id), silent),
+    );
+  });
 
 export const showMoreSettled = SidebarDef.update(($) => {
   const grow = SidebarDef.update(($) =>
@@ -1254,5 +1329,9 @@ export const resizeByKey = (key: string) =>
   SidebarDef.update(($) => {
     const delta = key === "ArrowLeft" ? -16 : key === "ArrowRight" ? 16 : 0;
     if (delta === 0) return $.model;
-    return $.run(StoredSidebarWidth.set(clampWidth(sidebarWidthOf($.model, $.reads) + delta)));
+    return $.run(
+      StoredSidebarWidth.set(
+        clampWidth(sidebarWidthOf($.model, $.reads) + delta, minWidthOf($.model.titleWidth)),
+      ),
+    );
   });

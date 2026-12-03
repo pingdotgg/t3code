@@ -16,6 +16,7 @@ const DRAFT_COMPOSER_PREFIX = "draft:";
 const DraftSessionHead = Schema.Struct({
   environmentId: EnvironmentId,
   projectId: Schema.NullOr(ProjectId),
+  selectedBranch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export interface DraftSessionRow {
@@ -23,6 +24,7 @@ export interface DraftSessionRow {
   /** The session's composer draft key in ComposerApi. */
   readonly composerKey: string;
   readonly projectKey: string | undefined;
+  readonly branch: string | undefined;
 }
 
 const storageKeys = (): ReadonlyArray<string> => {
@@ -48,6 +50,7 @@ export const listDraftSessions: Effect.Effect<ReadonlyArray<DraftSessionRow>> = 
             session.projectId === null
               ? undefined
               : projectKey({ environmentId: session.environmentId, projectId: session.projectId }),
+          branch: session.selectedBranch ?? undefined,
         },
       ],
     });
