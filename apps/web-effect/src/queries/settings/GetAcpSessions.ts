@@ -1,13 +1,15 @@
 import { Query } from "effect/ui";
 import { EnvironmentId, ProviderInstanceId, ProjectId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { AgentsAcpSessions } from "../../domain/settings/AgentsProvidersModel.ts";
 
 export const AgentsAcpSessionsTag = Query.Tag("settings-agents/acp-sessions");
 
-export class GetAcpSessions extends Query.Service<GetAcpSessions>()(
+/** An ACP agent's native sessions in one project, a page per "Load more". */
+export class GetAcpSessions extends Query.InfiniteService<GetAcpSessions>()(
   "settings-agents/GetAcpSessions",
   {
     args: {
@@ -15,8 +17,12 @@ export class GetAcpSessions extends Query.Service<GetAcpSessions>()(
       instanceId: ProviderInstanceId,
       projectId: ProjectId,
     },
-    success: AgentsAcpSessions,
+    page: AgentsAcpSessions,
+    items: (page) => page.sessions,
+    key: (session) => session.sessionId,
     error: SettingsAgentsApi.SettingsAgentsError,
+    cursor: Schema.String,
+    next: (page) => Option.fromNullishOr(page.nextCursor),
     staleTime: "30 seconds",
     tags: [AgentsAcpSessionsTag],
   },
@@ -24,7 +30,8 @@ export class GetAcpSessions extends Query.Service<GetAcpSessions>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ instanceId, projectId }) => api.listAcpSessions({ instanceId, projectId });
+      return ({ instanceId, projectId }, cursor) =>
+        api.listAcpSessions({ instanceId, projectId, cursor: Option.getOrUndefined(cursor) });
     }),
   );
 }

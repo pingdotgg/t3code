@@ -5,11 +5,14 @@ import {
   EnvironmentId,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
+  readsIdleCompactionModes,
   idleCompactionPatch,
-  ProjectId,
   ProviderInstanceId,
   UsageLimitSourceId,
   type IdleCompactionMode,
+  type ModelSelection,
+  isSecretReference,
+  SecretReference,
   type ServerSettings,
   TextGeneratorConfig,
 } from "@t3tools/contracts";
@@ -34,18 +37,20 @@ import { ProviderIcon } from "../composer/providerIcons.ts";
 import { Icons } from "../Icons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { providerDefinition } from "./AgentsProviderLogic.ts";
-import { AgentsAcpSessionsTag } from "../../queries/settings/GetAcpSessions.ts";
-import { GetAcpSessions } from "../../queries/settings/GetAcpSessions.ts";
 import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
 import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
-import { formatAccessTimestamp, AgentsBanner } from "./AgentsSettingsUi.ts";
+import { AgentsBanner } from "./AgentsSettingsUi.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { SecretSourceInput } from "./SecretSourceInput.ts";
+import { DataModelPicker } from "./DataModelPicker.ts";
+import type { DataModelOption } from "../../services/SettingsDataApi.ts";
+import { pickModelSelection } from "@t3tools/shared/model";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { InheritanceBadge } from "./DataSettingInheritance.ts";
 import { EnvironmentRow, projectScopeMembers } from "./DataProjectScope.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import {
-  Badge,
   Button,
   ConfirmDialog,
   Dialog,
@@ -85,6 +90,10 @@ const UsageSourceDraft = Schema.Struct({
   label: Schema.String,
   /** `Redacted`, so the Router never writes this section's state into history. */
   key: Schema.Redacted(Schema.String),
+  /** A secret provider's reference picked instead of a typed key. */
+  keyReference: Schema.NullOr(SecretReference),
+  /** Whether the picked source and committed key can be saved. */
+  keyValid: Schema.Boolean,
 });
 type UsageSourceDraft = typeof UsageSourceDraft.Type;
 
@@ -126,6 +135,20 @@ class RefreshTextGeneratorModels extends Command.Service<RefreshTextGeneratorMod
   );
 }
 
+/** apps/web's testTextGeneratorModel: has a saved generator's model answer a tiny prompt. */
+export class TestTextGeneratorModel extends Command.Service<TestTextGeneratorModel>()(
+  "settings/AgentsProviderSections/TestTextGeneratorModel",
+  {
+    args: { id: ProviderInstanceId, model: Schema.String },
+    success: Schema.Void,
+    error: SettingsAgentsApi.SettingsAgentsError,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(SettingsAgentsApi.SettingsAgentsApi, (api) => api.testTextGeneratorModel),
+  );
+}
+
 /** Lists a generator's models with unsaved settings, which proves the endpoint and key first. */
 class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
   "settings/AgentsProviderSections/CheckTextGenerator",
@@ -146,38 +169,13 @@ class CheckTextGenerator extends Command.Service<CheckTextGenerator>()(
   );
 }
 
-class RunAcpSessionAction extends Command.Service<RunAcpSessionAction>()(
-  "settings/AgentsProviderSections/RunAcpSessionAction",
-  {
-    args: {
-      action: Schema.Literals(["import", "delete"]),
-      instanceId: ProviderInstanceId,
-      projectId: ProjectId,
-      sessionId: Schema.String,
-      title: Schema.NullOr(Schema.String),
-    },
-    success: Schema.Void,
-    error: SettingsAgentsApi.SettingsAgentsError,
-    invalidates: () => [AgentsAcpSessionsTag],
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ action, instanceId, projectId, sessionId, title }) =>
-        (action === "import"
-          ? api.importAcpSession({ instanceId, projectId, sessionId, title })
-          : api.deleteAcpSession({ instanceId, projectId, sessionId })
-        ).pipe(Effect.asVoid);
-    }),
-  );
-}
-
 const UsageSourcesMessage = UiSchema.TaggedEnum({
   PressedAddSource: { kind: Schema.Literals(["cliproxy", "http"]) },
   ChangedDraftUrl: { value: Schema.String },
   ChangedDraftLabel: { value: Schema.String },
   ChangedDraftKey: { value: Schema.Redacted(Schema.String) },
+  ChangedDraftKeyReference: { secret: Schema.NullOr(SecretReference) },
+  ChangedDraftKeyValidity: { valid: Schema.Boolean },
   PressedCancelDraft: {},
   PressedSaveDraft: {},
   PressedRemove: { id: UsageLimitSourceId },
@@ -213,7 +211,11 @@ function usageSourceId(
 /** apps/web's AddUsageLimitSourceDialog check: an HTTP source needs a credential-free http(s) URL. */
 function canSaveUsageDraft(draft: UsageSourceDraft): boolean {
   const url = draft.url.trim();
-  if (draft.kind === "cliproxy") return url.length > 0 && Redacted.value(draft.key).trim() !== "";
+  if (!draft.keyValid) return false;
+  if (draft.kind === "cliproxy")
+    return (
+      url.length > 0 && (draft.keyReference !== null || Redacted.value(draft.key).trim() !== "")
+    );
   const endpoint = URL.parse(url);
   return (
     endpoint !== null &&
@@ -250,13 +252,29 @@ export const UsageSourcesSettings = Html.component({
   init: () => ({ draft: null, removing: null, error: null }),
   update: {
     PressedAddSource: ($, { kind }) =>
-      $.evolve({ draft: { kind, url: "", label: "", key: Redacted.make("") } }),
+      $.evolve({
+        draft: {
+          kind,
+          url: "",
+          label: "",
+          key: Redacted.make(""),
+          keyReference: null,
+          keyValid: true,
+        },
+      }),
     ChangedDraftUrl: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, url: value }) }),
     ChangedDraftLabel: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, label: value }) }),
     ChangedDraftKey: ($, { value }) =>
       $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, key: value }) }),
+    ChangedDraftKeyReference: ($, { secret }) =>
+      $.evolve({
+        draft: (draft) =>
+          draft === null ? null : { ...draft, keyReference: secret, key: Redacted.make("") },
+      }),
+    ChangedDraftKeyValidity: ($, { valid }) =>
+      $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, keyValid: valid }) }),
     PressedCancelDraft: ($) => $.evolve({ draft: null }),
     PressedSaveDraft: ($) => {
       const draft = $.model.draft;
@@ -271,7 +289,7 @@ export const UsageSourcesSettings = Html.component({
               kind: draft.kind,
               url,
               ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
-              managementKey: Redacted.value(draft.key).trim(),
+              managementKey: draft.keyReference ?? Redacted.value(draft.key).trim(),
               enabled: true,
             },
           },
@@ -294,9 +312,10 @@ export const UsageSourcesSettings = Html.component({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const settings = settingsOf(h.queries.settings);
-    const environmentLabel = AsyncResult.isSuccess(h.queries.environment)
-      ? h.queries.environment.value.environmentLabel
-      : "";
+    const environment = AsyncResult.isSuccess(h.queries.environment)
+      ? h.queries.environment.value
+      : null;
+    const environmentLabel = environment?.environmentLabel ?? "";
     const entries = Record.toEntries(settings?.usageLimitSources ?? {});
     return h.div.class("space-y-2").children(
       Settings.Section(h, {
@@ -368,7 +387,9 @@ export const UsageSourcesSettings = Html.component({
               onCancel: UsageSourcesMessage.PressedCancelRemove(),
             });
       })(),
-      model.draft === null ? null : UsageSourceDialog(h, m, model.draft, environmentLabel),
+      model.draft === null
+        ? null
+        : UsageSourceDialog(h, m, model.draft, environmentLabel, environment),
       model.error === null
         ? null
         : AgentsBanner(h, {
@@ -386,6 +407,7 @@ const UsageSourceDialog = (
   m: Messages,
   draft: UsageSourceDraft,
   environmentLabel: string,
+  environment: AgentsEnvironment | null,
 ) => {
   const http = draft.kind === "http";
   return Dialog.Root(h, {
@@ -421,13 +443,15 @@ const UsageSourceDialog = (
                   autofocus: true,
                   onInput: (value) => UsageSourcesMessage.ChangedDraftUrl({ value }),
                 }),
-                DialogField(h, {
+                SecretField(h, {
+                  key: "usage-source-key",
                   label: http ? m(msg("Bearer token (optional)")) : m(msg("Management key")),
-                  value: Redacted.value(draft.key),
-                  placeholder: m(msg("Not set")),
-                  type: "password",
-                  onInput: (value) =>
+                  value: draft.keyReference ?? Redacted.value(draft.key),
+                  environment,
+                  onValue: (value) =>
                     UsageSourcesMessage.ChangedDraftKey({ value: Redacted.make(value) }),
+                  onSecret: (secret) => UsageSourcesMessage.ChangedDraftKeyReference({ secret }),
+                  onValidity: (valid) => UsageSourcesMessage.ChangedDraftKeyValidity({ valid }),
                 }),
                 DialogField(h, {
                   label: m(msg("Label (optional)")),
@@ -452,6 +476,51 @@ const UsageSourceDialog = (
       }),
   });
 };
+
+/** apps/web's `Label` over a `SecretSourceInput`: a typed key, or a secret provider's reference. */
+const SecretField = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly key: string;
+    readonly label: string;
+    readonly ariaLabel?: string | undefined;
+    readonly value: string | SecretReference;
+    readonly configured?: boolean | undefined;
+    readonly disabled?: boolean | undefined;
+    readonly autofocus?: boolean | undefined;
+    readonly environment: AgentsEnvironment | null;
+    readonly onValue: (value: string) => M;
+    readonly onSecret: (secret: SecretReference | null) => M;
+    readonly onValidity: (valid: boolean) => M;
+  },
+) =>
+  h.div.class("grid gap-1.5").children(
+    h.label
+      .attr("for", options.key)
+      .class("inline-flex items-center gap-2 text-sm/4 font-medium text-foreground")
+      .children(options.label),
+    SecretSourceInput(h, {
+      key: options.key,
+      props: {
+        id: options.key,
+        label: options.ariaLabel ?? options.label,
+        value: options.value,
+        sources: options.environment?.secretSources ?? [],
+        canCheck: options.environment?.secretSourceCheck ?? false,
+        configured: options.configured === true,
+        disabled: options.disabled === true,
+        // apps/web's dialog fields leave the input at its default size.
+        size: "default",
+        autofocus: options.autofocus === true,
+      },
+      onEmit: {
+        ChangedValue: ({ value }) => options.onValue(value),
+        CommittedValue: ({ value }) => options.onValue(value),
+        ChangedSecret: ({ secret }) => options.onSecret(secret),
+        ChangedValidity: ({ valid }) => options.onValidity(valid),
+      },
+    }),
+  );
 
 /** A labelled dialog input, as apps/web's `Label` + `Input` pair; the kit Field links them. */
 const DialogField = <M>(
@@ -519,6 +588,9 @@ const GeneratorDraft = Schema.Struct({
   baseUrl: Schema.String,
   label: Schema.String,
   apiKey: Schema.String,
+  /** A secret provider's reference picked instead of a typed key. */
+  apiKeyReference: Schema.NullOr(SecretReference),
+  keyValid: Schema.Boolean,
   step: Schema.Number,
   checking: Schema.Boolean,
   checkError: Schema.NullOr(Schema.String),
@@ -548,6 +620,8 @@ const TextGeneratorsMessage = UiSchema.TaggedEnum({
     value: Schema.String,
   },
   ChangedDraftApiKey: { value: Schema.Redacted(Schema.String) },
+  ChangedDraftApiKeyReference: { secret: Schema.NullOr(SecretReference) },
+  ChangedDraftKeyValidity: { valid: Schema.Boolean },
   ChangedWizardStep: { step: Schema.Number },
   PressedCancelDraft: {},
   PressedConnect: {},
@@ -569,7 +643,13 @@ const TextGeneratorsMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: { id: ProviderInstanceId },
   RequestedCloseMenu: {},
   PickedMenuItem: { id: ProviderInstanceId, value: Schema.String },
-  ChangedTaskModel: { task: Schema.String, value: Schema.String },
+  PickedTaskModel: { task: Schema.String, instanceId: ProviderInstanceId, model: Schema.String },
+  PressedTestTask: { task: Schema.String },
+  CompletedTestTask: {
+    task: Schema.String,
+    key: Schema.String,
+    error: Schema.NullOr(Schema.String),
+  },
   CompletedSave: { error: Schema.NullOr(Schema.String) },
   DismissedError: {},
 });
@@ -586,26 +666,8 @@ function textGeneratorBrand(config: Pick<TextGeneratorConfig, "kind" | "baseUrl"
   return "openaiCompatible";
 }
 
-// apps/web's AnthropicIcon and OpenRouterIcon (Simple Icons, CC0), which the composer's
-// ProviderIcon doesn't draw: it would show Claude's mark and initials instead.
-const TEXT_GENERATOR_MARKS: Record<string, string> = {
-  anthropic:
-    "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z",
-  openrouter:
-    "M16.778 1.844v1.919q-.569-.026-1.138-.032-.708-.008-1.415.037c-1.93.126-4.023.728-6.149 2.237-2.911 2.066-2.731 1.95-4.14 2.75-.396.223-1.342.574-2.185.798-.841.225-1.753.333-1.751.333v4.229s.768.108 1.61.333c.842.224 1.789.575 2.185.799 1.41.798 1.228.683 4.14 2.75 2.126 1.509 4.22 2.11 6.148 2.236.88.058 1.716.041 2.555.005v1.918l7.222-4.168-7.222-4.17v2.176c-.86.038-1.611.065-2.278.021-1.364-.09-2.417-.357-3.979-1.465-2.244-1.593-2.866-2.027-3.68-2.508.889-.518 1.449-.906 3.822-2.59 1.56-1.109 2.614-1.377 3.978-1.466.667-.044 1.418-.017 2.278.02v2.176L24 6.014Z",
-};
-
-const brandIcon = <M>(h: Html.H<M>, brand: string, displayName: string) => {
-  const mark = TEXT_GENERATOR_MARKS[brand];
-  return mark === undefined
-    ? ProviderIcon(h, { driver: brand, displayName, size: 20 })
-    : h
-        .el("svg")
-        .attrs({ viewBox: "0 0 24 24", width: "20", height: "20", "aria-hidden": "true" })
-        .attr("data-provider-icon", brand)
-        .attr("class", "shrink-0 fill-current text-black dark:text-white")
-        .children(h.el("path").attrs({ d: mark }));
-};
+const brandIcon = <M>(h: Html.H<M>, brand: string, displayName: string) =>
+  ProviderIcon(h, { driver: brand, displayName, size: 20 });
 
 function nextGeneratorId(base: string, settings: ServerSettings, environment: AgentsEnvironment) {
   const taken = new Set<string>([
@@ -626,55 +688,97 @@ function draftConfig(draft: GeneratorDraft, existing: TextGeneratorConfig | unde
     TEXT_GENERATOR_PRESETS[0];
   // A saved literal key arrives redacted; sending the marker back keeps it.
   const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const apiKey = draft.apiKey.trim() || storedKey;
+  const apiKey = draft.apiKeyReference ?? (draft.apiKey.trim() || storedKey);
   const keyRequired = existing === undefined && preset.id !== "custom";
   if (keyRequired && apiKey === "") return null;
   const decoded = decodeTextGenerator({
     kind: existing?.kind ?? preset.kind,
     ...(draft.label.trim() ? { label: draft.label.trim() } : {}),
     baseUrl: draft.baseUrl.trim(),
-    apiKey:
-      typeof existing?.apiKey === "object" && draft.apiKey.trim() === "" ? existing.apiKey : apiKey,
+    apiKey,
     enabled: existing?.enabled ?? true,
   });
   return Option.getOrNull(decoded);
 }
 
 /** "instanceId model" pairs a text task can use, from providers and listed generator models. */
-function taskOptions(
+type TaskKey = (typeof TASKS)[number]["key"];
+
+const taskPatch = (task: TaskKey, selection: ModelSelection): Patch =>
+  task === "textGenerationModelSelection"
+    ? { textGenerationModelSelection: selection }
+    : task === "sourceControlWriterModelSelection"
+      ? { sourceControlWriterModelSelection: selection }
+      : { speechPostProcessingModelSelection: selection };
+
+/**
+ * apps/web's useTextGenerationTargets for the wizard's pickers: providers that write text, then
+ * each enabled generator with the models its API lists (and any model a task already uses).
+ */
+function taskModels(
   environment: AgentsEnvironment | null,
   settings: ServerSettings,
   generatorModels: ReadonlyArray<{
     readonly id: ProviderInstanceId;
     readonly models: ReadonlyArray<{ id: string; name: string }>;
   }>,
+  selections: ReadonlyArray<ModelSelection>,
   resolve: Messages,
-) {
-  const providerOptions = (environment?.providers ?? [])
-    .filter((provider) => provider.enabled)
+): ReadonlyArray<DataModelOption> {
+  const providers = (environment?.providers ?? [])
+    .filter(
+      (provider) =>
+        provider.enabled &&
+        provider.supportsTextGeneration !== false &&
+        !Object.hasOwn(settings.textGenerators, provider.instanceId),
+    )
     .flatMap((provider) =>
-      provider.models.map((model) => ({
-        value: `${provider.instanceId} ${model.slug}`,
-        label: `${provider.displayName ?? providerDefinition(provider.driver)?.label ?? provider.driver} · ${model.name}`,
+      provider.models.map((model): DataModelOption => ({
+        provider: provider.instanceId,
+        providerLabel:
+          provider.displayName ?? providerDefinition(provider.driver)?.label ?? provider.driver,
+        model: model.slug,
+        modelLabel: model.name,
+        supportsTextGeneration: true,
+        descriptors: [],
+        driver: provider.driver,
+        providerHealthy: provider.status === "ready",
+        isCustom: model.isCustom,
       })),
     );
-  const generatorOptions = generatorModels.flatMap(({ id, models }) => {
-    const config = settings.textGenerators[id];
-    return config
-      ? models.map((model) => ({
-          value: `${id} ${model.id}`,
-          label: `${textGeneratorName(config, resolve)} · ${model.name}`,
-        }))
-      : [];
-  });
-  return [...providerOptions, ...generatorOptions];
+  const generators = Record.toEntries(settings.textGenerators)
+    .filter(([, config]) => config.enabled)
+    .flatMap(([id, config]) => {
+      const listed = generatorModels.find((entry) => entry.id === id)?.models ?? [];
+      const selected = selections
+        .filter((selection) => selection.instanceId === id)
+        .map((selection) => selection.model)
+        .filter((model) => !listed.some((entry) => entry.id === model));
+      const label = textGeneratorName(config, resolve);
+      return [...listed, ...selected.map((model) => ({ id: model, name: model }))].map(
+        (model): DataModelOption => ({
+          provider: id,
+          providerLabel: label,
+          model: model.id,
+          modelLabel: model.name,
+          supportsTextGeneration: true,
+          descriptors: [],
+          driver: textGeneratorBrand(config),
+          providerHealthy: true,
+        }),
+      );
+    });
+  return [...providers, ...generators];
 }
 
 const newDraft = (
   fields: Pick<GeneratorDraft, "editingId" | "preset" | "baseUrl" | "label">,
+  apiKeyReference: SecretReference | null = null,
 ): GeneratorDraft => ({
   ...fields,
   apiKey: "",
+  apiKeyReference,
+  keyValid: true,
   step: 0,
   checking: false,
   checkError: null,
@@ -683,15 +787,18 @@ const newDraft = (
 });
 
 const editDraft = (id: ProviderInstanceId, config: TextGeneratorConfig) =>
-  newDraft({
-    editingId: id,
-    preset:
-      TEXT_GENERATOR_PRESETS.find(
-        (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
-      )?.id ?? "custom",
-    baseUrl: config.baseUrl,
-    label: config.label ?? "",
-  });
+  newDraft(
+    {
+      editingId: id,
+      preset:
+        TEXT_GENERATOR_PRESETS.find(
+          (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
+        )?.id ?? "custom",
+      baseUrl: config.baseUrl,
+      label: config.label ?? "",
+    },
+    isSecretReference(config.apiKey) ? config.apiKey : null,
+  );
 
 export const TextGeneratorsModel = Schema.Struct({
   draft: Schema.NullOr(GeneratorDraft),
@@ -702,6 +809,13 @@ export const TextGeneratorsModel = Schema.Struct({
   refreshingModels: Schema.Boolean,
   /** The generator whose "More actions" menu is open. */
   menu: Schema.NullOr(ProviderInstanceId),
+  /** Tasks whose model is answering a test prompt. */
+  testing: Schema.Array(Schema.String),
+  /** Each task's last test, keyed by the "instance:model" it tried. */
+  testResults: Schema.Record(
+    Schema.String,
+    Schema.Struct({ key: Schema.String, error: Schema.NullOr(Schema.String) }),
+  ),
   error: Schema.NullOr(Schema.String),
 });
 type TextGeneratorsModel = typeof TextGeneratorsModel.Type;
@@ -715,6 +829,7 @@ export const restoreTextGenerators = (model: TextGeneratorsModel): TextGenerator
   draft: model.draft === null ? null : { ...model.draft, apiKey: "", checking: false },
   refreshingModels: false,
   menu: null,
+  testing: [],
 });
 
 export const TextGeneratorsSettings = Html.component({
@@ -750,6 +865,8 @@ export const TextGeneratorsSettings = Html.component({
     modelsQuery: "",
     refreshingModels: false,
     menu: null,
+    testing: [],
+    testResults: {},
     error: null,
   }),
   update: {
@@ -789,6 +906,15 @@ export const TextGeneratorsSettings = Html.component({
             ? draft
             : { ...draft, apiKey: Redacted.value(value), checkError: null },
       }),
+    ChangedDraftApiKeyReference: ($, { secret }) =>
+      $.evolve({
+        draft: (draft) =>
+          draft === null || draft.checking
+            ? draft
+            : { ...draft, apiKeyReference: secret, apiKey: "", checkError: null },
+      }),
+    ChangedDraftKeyValidity: ($, { valid }) =>
+      $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, keyValid: valid }) }),
     ChangedWizardStep: ($, { step }) =>
       $.evolve({
         draft: (draft) =>
@@ -891,16 +1017,54 @@ export const TextGeneratorsSettings = Html.component({
         ? $.evolve({ menu: null, draft: editDraft(id, config) })
         : $.evolve({ menu: null });
     },
-    ChangedTaskModel: ($, { task, value }) => {
-      const [instanceId, ...rest] = value.split(" ");
-      const selection =
-        value === "" || instanceId === undefined
-          ? null
-          : // The picker's value is a plain "instanceId model" string.
-            { instanceId: ProviderInstanceId.make(instanceId), model: rest.join(" ") };
-      if (task === "textGenerationModelSelection" && selection === null) return $.model;
-      return $.run(saveGenerators({ [task]: selection } as Patch));
+    PickedTaskModel: ($, { task, instanceId, model }) => {
+      const settings = settingsOf($.queries.settings);
+      const key = TASKS.find((entry) => entry.key === task)?.key;
+      return settings && key
+        ? $.run(
+            saveGenerators(
+              taskPatch(
+                key,
+                pickModelSelection(
+                  settings[key] ?? settings.textGenerationModelSelection,
+                  instanceId,
+                  model,
+                ),
+              ),
+            ),
+          )
+        : $.model;
     },
+    PressedTestTask: ($, { task }) => {
+      const settings = settingsOf($.queries.settings);
+      const key = TASKS.find((entry) => entry.key === task)?.key;
+      if (!settings || !key || $.model.testing.includes(task)) return $.model;
+      const selection = settings[key] ?? settings.textGenerationModelSelection;
+      // Only a text generator's model can be tried cheaply; agents start a whole session.
+      if (!Object.hasOwn(settings.textGenerators, selection.instanceId)) return $.model;
+      const testKey = `${selection.instanceId}:${selection.model}`;
+      return $.evolve({ testing: (testing) => [...testing, task] }).run(
+        TestTextGeneratorModel.make({ id: selection.instanceId, model: selection.model }).pipe(
+          Command.match({
+            onSuccess: () =>
+              TextGeneratorsMessage.CompletedTestTask({ task, key: testKey, error: null }),
+            onFailure: (error) =>
+              TextGeneratorsMessage.CompletedTestTask({
+                task,
+                key: testKey,
+                error:
+                  thrownErrorMessage("cause" in error ? error.cause : error) ??
+                  mFallback(msg("The environment request failed.")),
+              }),
+          }),
+        ),
+      );
+    },
+    CompletedTestTask: ($, { task, key, error }) =>
+      $.evolve({
+        testing: (testing) => testing.filter((entry) => entry !== task),
+        testResults: (results) => ({ ...results, [task]: { key, error } }),
+      }),
     CompletedSave: ($, { error }) => $.evolve({ error }),
     DismissedError: ($) => $.evolve({ error: null }),
   },
@@ -916,31 +1080,91 @@ export const TextGeneratorsSettings = Html.component({
       const result = h.queries.models[index]?.result;
       return result && AsyncResult.isSuccess(result) ? [{ id, models: result.value }] : [];
     });
-    const options = taskOptions(environment, settings, generatorModels, m);
-    const taskPicker = (task: (typeof TASKS)[number]) => {
+    const selections = TASKS.map(
+      (task) => settings[task.key] ?? settings.textGenerationModelSelection,
+    );
+    const models = taskModels(environment, settings, generatorModels, selections, m);
+    // apps/web's TextGenerationTaskPicker: label and status, model picker, Test.
+    const taskRow = (task: (typeof TASKS)[number]) => {
       const own = settings[task.key];
       const selection = own ?? settings.textGenerationModelSelection;
-      const value = selection ? `${selection.instanceId} ${selection.model}` : "";
-      const known = options.some((option) => option.value === value);
-      const follows = task.key !== "textGenerationModelSelection" && own === null;
-      return {
-        follows,
-        control: SettingsSelect(h, {
-          key: `task:${task.key}`,
-          label: m(task.label),
-          width: "w-full sm:w-72",
-          value: follows ? "" : value,
-          options: [
-            ...(task.key === "textGenerationModelSelection"
-              ? []
-              : [{ value: "", label: m(msg("Follow text generation model")) }]),
-            ...(known || value === "" ? [] : [{ value, label: value.replace(" ", " · ") }]),
-            ...options,
-          ],
-          onChange: (next) =>
-            TextGeneratorsMessage.ChangedTaskModel({ task: task.key, value: next }),
-        }),
-      };
+      const testable = Object.hasOwn(settings.textGenerators, selection.instanceId);
+      const testKey = `${selection.instanceId}:${selection.model}`;
+      const result = model.testResults[task.key];
+      const shown = result?.key === testKey ? result : null;
+      const testing = model.testing.includes(task.key);
+      return [
+        h.div
+          .key(`${task.key}:label`)
+          .class("grid min-w-0 gap-0.5 pe-2")
+          .children(
+            h.span.class("text-sm").children(m(task.label)),
+            shown?.error
+              ? h.span.attr("role", "alert").class("text-xs text-destructive").children(shown.error)
+              : shown
+                ? h.span
+                    .attr("role", "status")
+                    .class("text-xs text-muted-foreground")
+                    .children(m(msg`${{ model: selection.model }} answered. It works.`))
+                : own === null
+                  ? h.span
+                      .class("text-xs text-muted-foreground")
+                      .children(m(msg("Follows the text generation model")))
+                  : null,
+          ),
+        h.div
+          .key(`${task.key}:picker`)
+          .class("justify-self-end")
+          .children(
+            DataModelPicker(h, {
+              key: `task:${task.key}`,
+              props: {
+                label: m(task.label),
+                value: { instanceId: selection.instanceId, model: selection.model },
+                models,
+                optionValues: [],
+                showOptions: false,
+                optionsLabel: m(task.label),
+              },
+              onEmit: {
+                PickedModel: ({ instanceId, model: picked }) =>
+                  TextGeneratorsMessage.PickedTaskModel({
+                    task: task.key,
+                    instanceId,
+                    model: picked,
+                  }),
+                ChangedOptions: () => undefined,
+              },
+            }),
+          ),
+        h.div
+          .key(`${task.key}:test`)
+          .class("justify-self-end")
+          .children(
+            testable
+              ? Button(h, {
+                  variant: "outline",
+                  size: "xs",
+                  disabled: testing,
+                  onPress: TextGeneratorsMessage.PressedTestTask({ task: task.key }),
+                })
+                  .attr("aria-busy", testing ? "true" : "false")
+                  .children(
+                    // Keeps the label's width while testing, so the row never reflows.
+                    h.span
+                      .class("relative")
+                      .children(
+                        h.span.class(testing ? "invisible" : "").children(m(msg("Test"))),
+                        testing
+                          ? h.span
+                              .class("absolute inset-0 flex items-center justify-center")
+                              .children(Spinner(h))
+                          : null,
+                      ),
+                  )
+              : null,
+          ),
+      ];
     };
     return h.div.class("space-y-2").children(
       Settings.Section(h, {
@@ -1030,9 +1254,7 @@ export const TextGeneratorsSettings = Html.component({
           }),
         ],
       }),
-      model.draft
-        ? GeneratorWizard(h, model.draft, settings, m, (task) => taskPicker(task).control)
-        : null,
+      model.draft ? GeneratorWizard(h, model.draft, settings, environment, m, taskRow) : null,
       (() => {
         const removingConfig =
           model.removing === null ? undefined : settings.textGenerators[model.removing];
@@ -1264,8 +1486,9 @@ const GeneratorWizard = (
   h: Html.H<GeneratorMsg>,
   draft: GeneratorDraft,
   settings: ServerSettings,
+  environment: AgentsEnvironment | null,
   m: Messages,
-  taskControl: (task: (typeof TASKS)[number]) => View.Child<GeneratorMsg>,
+  taskRow: (task: (typeof TASKS)[number]) => ReadonlyArray<View.Input<GeneratorMsg>>,
 ) => {
   const existing = draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
   const preset =
@@ -1305,7 +1528,7 @@ const GeneratorWizard = (
             ),
             GeneratorSteps(h, m, draft.step),
           ),
-          Dialog.Panel(h).children(
+          Dialog.Panel(h, { variant: "wizard" }).children(
             draft.step === 0
               ? h.form
                   .class("grid gap-4")
@@ -1372,18 +1595,21 @@ const GeneratorWizard = (
                             TextGeneratorsMessage.ChangedDraftField({ field: "baseUrl", value }),
                         })
                       : null,
-                    DialogField(h, {
+                    SecretField(h, {
+                      key: "text-generator-key",
                       label: keyRequired ? m(msg("API key")) : m(msg("API key (optional)")),
-                      value: draft.apiKey,
-                      placeholder:
-                        storedKey !== ""
-                          ? m(msg("Stored secret, enter a new value to replace"))
-                          : m(msg("Not set")),
-                      type: "password",
+                      ariaLabel: m(msg("API key")),
+                      value: draft.apiKeyReference ?? draft.apiKey,
+                      configured: storedKey !== "",
                       disabled: draft.checking,
                       autofocus: existing === undefined && preset.id !== "custom",
-                      onInput: (value) =>
+                      environment,
+                      onValue: (value) =>
                         TextGeneratorsMessage.ChangedDraftApiKey({ value: Redacted.make(value) }),
+                      onSecret: (secret) =>
+                        TextGeneratorsMessage.ChangedDraftApiKeyReference({ secret }),
+                      onValidity: (valid) =>
+                        TextGeneratorsMessage.ChangedDraftKeyValidity({ valid }),
                     }),
                     DialogField(h, {
                       label: m(msg("Name (optional)")),
@@ -1413,17 +1639,10 @@ const GeneratorWizard = (
                         msg`${plural({ count: draft.modelCount }, { one: part`${{ name }} is connected and lists ${{ count: draft.modelCount }} model. Switch any of these to it, or keep what they use now.`, other: part`${{ name }} is connected and lists ${{ count: draft.modelCount }} models. Switch any of these to it, or keep what they use now.` })}`,
                       ),
                     ),
-                  h.div.class("grid gap-4").children(
-                    TASKS.map((task) =>
-                      h.div
-                        .key(task.key)
-                        .class("grid gap-1.5")
-                        .children(
-                          h.span.class("text-sm font-medium").children(m(task.label)),
-                          taskControl(task),
-                        ),
-                    ),
-                  ),
+                  // One grid for all rows, so pickers and Test buttons line up in columns.
+                  h.div
+                    .class("grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-2 gap-y-4")
+                    .children(...TASKS.flatMap(taskRow)),
                 ),
           ),
           Dialog.Footer(h, { variant: "bare" }).children(
@@ -1446,7 +1665,7 @@ const GeneratorWizard = (
                     onPress: TextGeneratorsMessage.PressedCancelDraft(),
                   }).children(m(msg("Cancel"))),
                   Button(h, {
-                    disabled: config === null || draft.checking,
+                    disabled: config === null || !draft.keyValid || draft.checking,
                     onPress: TextGeneratorsMessage.PressedConnect(),
                   }).children(
                     draft.checking
@@ -1615,34 +1834,13 @@ export const ProviderAdvancedSettings = Html.component({
                 }),
                 view: (numberField) =>
                   numberField.root(h.div.class("w-32")).children(
-                    NumberField.Group(
-                      h,
-                      {
-                        ...numberField,
-                        // apps/web names the steppers after the setting, not a bare "Decrease".
-                        decrement: (options) =>
-                          numberField.decrement({
-                            ...options,
-                            element: options.element.attr(
-                              "aria-label",
-                              m(msg("Decrease provider health check interval")),
-                            ),
-                          }),
-                        increment: (options) =>
-                          numberField.increment({
-                            ...options,
-                            element: options.element.attr(
-                              "aria-label",
-                              m(msg("Increase provider health check interval")),
-                            ),
-                          }),
-                      },
-                      {
-                        label: m(msg("Provider health check interval in seconds")),
-                        size: "sm",
-                        resolve: m,
-                      },
-                    ),
+                    NumberField.Group(h, numberField, {
+                      label: m(msg("Provider health check interval in seconds")),
+                      decreaseLabel: m(msg("Decrease provider health check interval")),
+                      increaseLabel: m(msg("Increase provider health check interval")),
+                      size: "sm",
+                      resolve: m,
+                    }),
                   ),
               }),
               h.span.class("text-xs text-muted-foreground").children(m(msg("seconds"))),
@@ -1672,6 +1870,8 @@ export const ProviderAdvancedSettings = Html.component({
               options: IDLE_COMPACTION_MODES.map((mode) => ({
                 value: mode.value,
                 label: m(mode.label),
+                // A server from before modes has only the on/off switch, so it can't store "Never".
+                disabled: mode.value === "off" && !readsIdleCompactionModes(settings),
               })),
               onChange: (mode) => AdvancedMessage.ChangedIdleCompaction({ mode }),
             }),
@@ -1689,189 +1889,10 @@ export const ProviderAdvancedSettings = Html.component({
   },
 });
 
-const AcpSessionsMessage = UiSchema.TaggedEnum({
-  ChangedProject: { projectId: ProjectId },
-  PressedImport: { sessionId: Schema.String, title: Schema.NullOr(Schema.String) },
-  PressedDelete: { sessionId: Schema.String },
-  PressedCancelDelete: {},
-  PressedConfirmDelete: {},
-  CompletedAction: { error: Schema.NullOr(Schema.String) },
-});
-
-export const AcpSessionsSettings = Html.component({
-  name: "AcpSessionsSettings",
-  props: Schema.Struct({
-    environmentId: Schema.NullOr(EnvironmentId),
-    instanceId: ProviderInstanceId,
-    projects: Schema.Array(Schema.Struct({ id: ProjectId, title: Schema.String })),
-  }),
-  model: Schema.Struct({
-    projectId: Schema.NullOr(ProjectId),
-    deleting: Schema.NullOr(Schema.String),
-    pending: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String),
-  }),
-  message: AcpSessionsMessage,
-  reads: { i18n: I18n },
-  queries: {
-    sessions: {
-      query: GetAcpSessions,
-      args: ({ props, model }) => {
-        const projectId = model.projectId ?? props.projects[0]?.id;
-        return projectId === undefined
-          ? undefined
-          : { environmentId: props.environmentId, instanceId: props.instanceId, projectId };
-      },
-    },
-  },
-}).make({
-  init: () => ({ projectId: null, deleting: null, pending: null, error: null }),
-  update: {
-    ChangedProject: ($, { projectId }) => $.evolve({ projectId }),
-    PressedImport: ($, { sessionId, title }) => {
-      const projectId = $.model.projectId ?? $.props.projects[0]?.id;
-      return projectId === undefined
-        ? $.model
-        : $.evolve({ pending: sessionId, error: null }).run(
-            RunAcpSessionAction.make({
-              action: "import",
-              instanceId: $.props.instanceId,
-              projectId,
-              sessionId,
-              title,
-            }).pipe(agentsResult((error) => AcpSessionsMessage.CompletedAction({ error }))),
-          );
-    },
-    PressedDelete: ($, { sessionId }) => $.evolve({ deleting: sessionId }),
-    PressedCancelDelete: ($) => $.evolve({ deleting: null }),
-    PressedConfirmDelete: ($) => {
-      const projectId = $.model.projectId ?? $.props.projects[0]?.id;
-      const sessionId = $.model.deleting;
-      return projectId === undefined || sessionId === null
-        ? $.model
-        : $.evolve({ deleting: null, pending: sessionId }).run(
-            RunAcpSessionAction.make({
-              action: "delete",
-              instanceId: $.props.instanceId,
-              projectId,
-              sessionId,
-              title: null,
-            }).pipe(agentsResult((error) => AcpSessionsMessage.CompletedAction({ error }))),
-          );
-    },
-    CompletedAction: ($, { error }) => $.evolve({ pending: null, error }),
-  },
-  view: (h, model) => {
-    const m = messagesFor(h.reads.i18n.locale);
-    const projectId = model.projectId ?? h.props.projects[0]?.id ?? null;
-    return Settings.Section(h, {
-      title: m(msg("Native sessions")),
-      headerAction:
-        h.props.projects.length > 0
-          ? SettingsSelect(h, {
-              key: "acp-project",
-              label: m(msg("Project")),
-              width: "w-44",
-              value: projectId ?? "",
-              options: h.props.projects.map((project) => ({
-                value: project.id,
-                label: project.title,
-              })),
-              onChange: (next) =>
-                next === "" ? undefined : AcpSessionsMessage.ChangedProject({ projectId: next }),
-            })
-          : undefined,
-      children:
-        projectId === null
-          ? [Settings.Note(h).children(m(msg("Add a project before importing sessions.")))]
-          : AsyncResult.match(h.queries.sessions, {
-              onInitial: () => [
-                Settings.SkeletonRows(h, {
-                  label: m(msg("Loading sessions…")),
-                  controls: ["button", "button"],
-                }),
-              ],
-              onFailure: () => [
-                Settings.Note(h).children(m(msg("This agent can't list its sessions."))),
-              ],
-              onSuccess: ({ value }) => [
-                value.sessions.length === 0
-                  ? Settings.Note(h).children(m(msg("No sessions in this project.")))
-                  : null,
-                ...value.sessions.map((session) =>
-                  h.div.key(session.sessionId).children(
-                    Settings.Row(h, {
-                      title: session.title ?? session.sessionId,
-                      description: `${session.cwd}${session.updatedAt ? ` · ${formatAccessTimestamp(session.updatedAt)}` : ""}`,
-                      badge: session.importedThreadId
-                        ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Imported")))
-                        : undefined,
-                      control:
-                        model.deleting === session.sessionId
-                          ? [
-                              Button(h, {
-                                variant: "ghost-muted",
-                                size: "compact",
-                                onPress: AcpSessionsMessage.PressedCancelDelete(),
-                              }).children(m(msg("Cancel"))),
-                              Button(h, {
-                                variant: "destructive-outline",
-                                size: "compact",
-                                onPress: AcpSessionsMessage.PressedConfirmDelete(),
-                              }).children(m(msg("Delete session"))),
-                            ]
-                          : [
-                              value.canLoad
-                                ? Button(h, {
-                                    variant: "outline",
-                                    size: "compact",
-                                    disabled: model.pending !== null,
-                                    onPress: AcpSessionsMessage.PressedImport({
-                                      sessionId: session.sessionId,
-                                      title: session.title,
-                                    }),
-                                  }).children(
-                                    session.importedThreadId
-                                      ? m(msg("Import again"))
-                                      : m(msg({ context: "verb" })`Import`),
-                                  )
-                                : null,
-                              value.canDelete
-                                ? Button(h, {
-                                    variant: "ghost-destructive",
-                                    size: "compact",
-                                    disabled: model.pending !== null,
-                                    onPress: AcpSessionsMessage.PressedDelete({
-                                      sessionId: session.sessionId,
-                                    }),
-                                  })
-                                    .attr(
-                                      "aria-label",
-                                      m(
-                                        msg`Delete session ${{ name: session.title ?? session.sessionId }}`,
-                                      ),
-                                    )
-                                    .children(
-                                      m(msg({ context: "verb, deletes a session" })`Delete`),
-                                    )
-                                : null,
-                            ],
-                    }),
-                  ),
-                ),
-                model.error
-                  ? h.p.class("px-3 py-2 text-xs text-destructive sm:px-4").children(model.error)
-                  : null,
-              ],
-            }),
-    });
-  },
-});
-
 /** The Commands these sections run; Providers settings provides them with its own. */
 export const AgentsProviderSectionsLayers = [
   SaveServerSettings.layer,
   CheckTextGenerator.layer,
   RefreshTextGeneratorModels.layer,
-  RunAcpSessionAction.layer,
+  TestTextGeneratorModel.layer,
 ] as const;

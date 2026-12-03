@@ -1,6 +1,6 @@
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { openRouterIcon } from "@t3tools/client-runtime/provider-clients";
+import { openRouterIcon, xaiIcon } from "@t3tools/client-runtime/provider-clients";
 import * as Schema from "effect/Schema";
 
 import { Mic, MicOff, Monitor } from "lucide";
@@ -26,6 +26,8 @@ const Choice = Schema.Struct({
   detail: Schema.optional(Schema.String),
   /** The heading of the run of choices this one belongs to, as apps/web's `SelectGroupLabel`. */
   group: Schema.optional(Schema.String),
+  /** Shown but not pickable, as apps/web's `SelectItem disabled`. */
+  disabled: Schema.optional(Schema.Boolean),
 });
 type Choice = typeof Choice.Type;
 
@@ -33,11 +35,15 @@ export const DataSelectProps = Schema.Struct({
   label: Schema.String,
   value: Schema.NullOr(Schema.String),
   placeholder: Schema.optional(Schema.String),
+  /** The placeholder reads as the value, for an action menu such as apps/web's "Copy from…". */
+  placeholderAsValue: Schema.optional(Schema.Boolean),
   choices: Schema.Array(Choice),
   disabled: Schema.optional(Schema.Boolean),
   width: Schema.optional(Schema.String),
   /** Draws each choice's icon, as apps/web's permissions and transcription selects do. */
-  iconSet: Schema.optional(Schema.Literals(["runtime-mode", "voice-destination", "environment"])),
+  iconSet: Schema.optional(
+    Schema.Literals(["runtime-mode", "voice-destination", "environment", "diff-color-scheme"]),
+  ),
 });
 
 export const DataSelectMessage = UiSchema.TaggedEnum({
@@ -56,26 +62,27 @@ const choiceIcon = <M>(h: Html.H<M>, iconSet: "voice-destination" | "environment
 
 const CLOUD_DRIVERS: Record<string, { driver: string; name: string }> = {
   "cloud:openai": { driver: "codex", name: "OpenAI" },
-  "cloud:xai": { driver: "grok", name: "Grok" },
 };
 
-// apps/web's CloudSpeechLogo: OpenAI and Grok draw their provider marks, OpenRouter its own.
+// apps/web's CloudSpeechLogo: OpenAI draws its provider mark; OpenRouter and Grok Voice
+// Transcribe draw their own package marks (ProviderPackageIcon).
+const PACKAGE_ICONS: Record<string, typeof openRouterIcon> = {
+  "cloud:openrouter": openRouterIcon,
+  "cloud:xai": xaiIcon,
+};
+
 const voiceDestinationIcon = <M>(h: Html.H<M>, value: string) => {
   const cloud = CLOUD_DRIVERS[value];
   if (cloud !== undefined) return ProviderIcon(h, { ...cloud, displayName: cloud.name, size: 16 });
-  if (value === "cloud:openrouter") {
+  const icon = PACKAGE_ICONS[value];
+  if (icon !== undefined) {
     return h
       .el("svg")
-      .attrs({ viewBox: openRouterIcon.viewBox, width: "16", height: "16", "aria-hidden": "true" })
+      .attrs({ viewBox: icon.viewBox, width: "16", height: "16", "aria-hidden": "true" })
       .attr("class", "size-4 shrink-0 fill-(--icon-light) dark:fill-(--icon-dark)")
-      .attr(
-        "style",
-        `--icon-light:${openRouterIcon.fill.light};--icon-dark:${openRouterIcon.fill.dark}`,
-      )
+      .attr("style", `--icon-light:${icon.fill.light};--icon-dark:${icon.fill.dark}`)
       .children(
-        openRouterIcon.paths.map((path, index) =>
-          h.el("path").key(String(index)).attrs({ d: path.d }),
-        ),
+        icon.paths.map((path, index) => h.el("path").key(String(index)).attrs({ d: path.d })),
       );
   }
   return h.span.class("inline-flex shrink-0").children(
@@ -84,6 +91,25 @@ const voiceDestinationIcon = <M>(h: Html.H<M>, value: string) => {
     }),
   );
 };
+
+/** apps/web's diff colors trigger: deletion and addition dots, in the scheme's order. */
+const diffColorDots = <M>(h: Html.H<M>, scheme: string) =>
+  h.span
+    .attr("aria-hidden", "true")
+    .class(
+      scheme === "blue-orange" ? "flex shrink-0 flex-row-reverse gap-1" : "flex shrink-0 gap-1",
+    )
+    .children(
+      h.span.class("size-2 rounded-full bg-diff-deletion"),
+      h.span.class("size-2 rounded-full bg-diff-addition"),
+    );
+
+/** The icon a trigger leads with for the picked value, per `iconSet`. */
+const triggerIcon = <M>(
+  h: Html.H<M>,
+  iconSet: "voice-destination" | "environment" | "diff-color-scheme",
+  value: string,
+) => (iconSet === "diff-color-scheme" ? diffColorDots(h, value) : choiceIcon(h, iconSet, value));
 
 /** Consecutive choices that share a `group`, in order; ungrouped choices form their own runs. */
 function choiceRuns(choices: ReadonlyArray<Choice>) {
@@ -109,7 +135,9 @@ export const DataSelectComponent = Html.component({
     RequestedOpenSelect: ($) => $.evolve({ open: true }),
     RequestedCloseSelect: ($) => $.evolve({ open: false }),
     PickedSelectChoice: ($, { value }) =>
-      $.evolve({ open: false }).emit(DataSelectEvents.Picked({ value })),
+      $.props.choices.some((choice) => choice.value === value && choice.disabled === true)
+        ? $.model
+        : $.evolve({ open: false }).emit(DataSelectEvents.Picked({ value })),
   },
   view: (h, model) =>
     Select.Root(h, {
@@ -135,9 +163,11 @@ export const DataSelectComponent = Html.component({
                 width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
                 icon:
                   h.props.iconSet !== undefined && h.props.value !== null
-                    ? choiceIcon(h, h.props.iconSet, h.props.value)
+                    ? triggerIcon(h, h.props.iconSet, h.props.value)
                     : null,
-              }).attr("aria-label", h.props.label)
+              })
+                .attr("aria-label", h.props.label)
+                .class(h.props.placeholderAsValue ? "[&_[data-placeholder]]:text-foreground" : "")
             : select
                 .trigger(
                   h.button.class(
@@ -258,12 +288,16 @@ export const SettingsSelect = <M, V extends string>(
       readonly menuLabel?: string | undefined;
       readonly description?: string | undefined;
       readonly detail?: string | undefined;
+      readonly disabled?: boolean | undefined;
     }>;
     readonly onChange: (value: V) => M | undefined;
     readonly placeholder?: string | undefined;
+    /** The placeholder reads as the value: an action menu with no selection of its own. */
+    readonly placeholderAsValue?: boolean | undefined;
     readonly disabled?: boolean | undefined;
     readonly width?: string | undefined;
-    readonly iconSet?: "runtime-mode" | "environment" | undefined;
+    /** `diff-color-scheme` leads the trigger with the picked scheme's two color dots. */
+    readonly iconSet?: "runtime-mode" | "environment" | "diff-color-scheme" | undefined;
   },
 ) =>
   DataSelectComponent(h, {
@@ -277,16 +311,22 @@ export const SettingsSelect = <M, V extends string>(
         ...(option.menuLabel === undefined ? {} : { menuLabel: option.menuLabel }),
         ...(option.description === undefined ? {} : { description: option.description }),
         ...(option.detail === undefined ? {} : { detail: option.detail }),
+        ...(option.disabled === undefined ? {} : { disabled: option.disabled }),
       })),
       ...(options.iconSet === undefined ? {} : { iconSet: options.iconSet }),
       ...(options.placeholder === undefined ? {} : { placeholder: options.placeholder }),
+      ...(options.placeholderAsValue === undefined
+        ? {}
+        : { placeholderAsValue: options.placeholderAsValue }),
       ...(options.disabled === undefined ? {} : { disabled: options.disabled }),
       ...(options.width === undefined ? {} : { width: options.width }),
     },
     onEmit: {
       Picked: ({ value }) => {
         const picked = options.options.find((option) => option.value === value);
-        return picked === undefined ? undefined : options.onChange(picked.value);
+        return picked === undefined || picked.disabled === true
+          ? undefined
+          : options.onChange(picked.value);
       },
     },
   });

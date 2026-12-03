@@ -1,5 +1,8 @@
 import {
   ACP_REGISTRY_MAX_AGENTS,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  AuthProvidersManageScope,
   ProjectId,
   ProviderInstanceId,
   WS_METHODS,
@@ -11,10 +14,13 @@ import {
   type TextGeneratorConfig,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
+import * as Environments from "../Environments.ts";
+import { desktopBridge } from "../../lib/desktop.ts";
 import * as ServerConfig from "../ServerConfig.ts";
 import * as T3Rpc from "../T3Rpc.ts";
 import { agentsErrorText, type AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
@@ -25,7 +31,10 @@ import {
 } from "../../domain/settings/AgentsServerConfig.ts";
 import type {
   AgentsAcpAgent,
+  AgentsAcpPrepared,
   AgentsAcpSessions,
+  AgentsAcpConfigurableProvider,
+  AgentsAcpImportResult,
   AgentsInstallState,
   AgentsProviderSettings,
   AgentsTextGeneratorModel,
@@ -49,7 +58,12 @@ const PROVIDERS_REQUEST_LABELS = {
   listAcpSessions: msg("Could not list ACP sessions"),
   importAcpSession: msg("Could not import ACP session"),
   deleteAcpSession: msg("Could not delete ACP session"),
+  listAcpProviders: msg("Could not list ACP providers"),
+  setAcpProvider: msg("Could not configure ACP provider"),
+  disableAcpProvider: msg("Could not disable ACP provider"),
+  logoutAcp: msg("Could not log out of ACP agent"),
   listTextGeneratorModels: msg("The model list couldn't load"),
+  testTextGeneratorModel: msg("The environment request failed."),
 } as const;
 
 export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvidersRequestError>()(
@@ -71,7 +85,12 @@ export class AgentsProvidersRequestError extends Schema.TaggedError<AgentsProvid
       "listAcpSessions",
       "importAcpSession",
       "deleteAcpSession",
+      "listAcpProviders",
+      "setAcpProvider",
+      "disableAcpProvider",
+      "logoutAcp",
       "listTextGeneratorModels",
+      "testTextGeneratorModel",
     ]),
     cause: Schema.Defect(),
   },
@@ -100,7 +119,17 @@ export interface AgentsProvidersApi {
   readonly startProviderAuthMethod: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly methodId: string | null;
+    /** Where the provider's sign-in page sends the browser back to, as apps/web passes it. */
+    readonly returnUrl?: string | undefined;
+    /** `client` when the server can't receive the callback itself (a remote environment). */
+    readonly callbackMode?: "client" | "server" | undefined;
   }) => Effect.Effect<AgentsAuthState, AgentsProvidersError>;
+  /** The environment's HTTP address, which decides how a browser sign-in returns. */
+  readonly environmentAddress: Effect.Effect<string | null>;
+  /** This page's URL for a sign-in to return to, pointing back at `instanceId`'s settings. */
+  readonly signInReturnUrl: (instanceId: ProviderInstanceId) => Effect.Effect<string>;
+  /** Opens a provider's sign-in page: the system browser on desktop, a new tab otherwise. */
+  readonly openSignInPage: (url: string) => Effect.Effect<boolean>;
   readonly respondProviderAuth: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly flowId: string;
@@ -129,31 +158,60 @@ export interface AgentsProvidersApi {
   readonly searchAcpRegistry: (
     query: string,
   ) => Effect.Effect<ReadonlyArray<AgentsAcpAgent>, AgentsProvidersError>;
-  readonly prepareAcpAgent: (agentId: string) => Effect.Effect<void, AgentsProvidersError>;
+  readonly prepareAcpAgent: (
+    agentId: string,
+  ) => Effect.Effect<AgentsAcpPrepared, AgentsProvidersError>;
   readonly uninstallAcpManagedBinary: (
     agentId: string,
   ) => Effect.Effect<void, AgentsProvidersError>;
   readonly listAcpSessions: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly projectId: ProjectId;
+    /** The previous page's `nextCursor`; omitted for the first page. */
+    readonly cursor?: string | undefined;
   }) => Effect.Effect<AgentsAcpSessions, AgentsProvidersError>;
   readonly importAcpSession: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly projectId: ProjectId;
     readonly sessionId: string;
     readonly title: string | null;
-  }) => Effect.Effect<void, AgentsProvidersError>;
+    readonly updatedAt?: string | null | undefined;
+  }) => Effect.Effect<AgentsAcpImportResult, AgentsProvidersError>;
   readonly deleteAcpSession: (input: {
     readonly instanceId: ProviderInstanceId;
     readonly projectId: ProjectId;
     readonly sessionId: string;
   }) => Effect.Effect<void, AgentsProvidersError>;
+  readonly listAcpProviders: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId: ProjectId;
+  }) => Effect.Effect<ReadonlyArray<AgentsAcpConfigurableProvider>, AgentsProvidersError>;
+  readonly setAcpProvider: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId: ProjectId;
+    readonly providerId: string;
+    readonly apiType: string;
+    readonly baseUrl: string;
+    /** Write-only; omitted keeps the agent's current headers. */
+    readonly headers?: Readonly<Record<string, string>> | undefined;
+  }) => Effect.Effect<void, AgentsProvidersError>;
+  readonly disableAcpProvider: (input: {
+    readonly instanceId: ProviderInstanceId;
+    readonly projectId: ProjectId;
+    readonly providerId: string;
+  }) => Effect.Effect<void, AgentsProvidersError>;
+  readonly logoutAcp: (instanceId: ProviderInstanceId) => Effect.Effect<void, AgentsProvidersError>;
   readonly listTextGeneratorModels: (input: {
     readonly id: ProviderInstanceId;
     readonly refresh: boolean;
     /** Unsaved settings to check before saving them. */
     readonly config?: TextGeneratorConfig | undefined;
   }) => Effect.Effect<ReadonlyArray<AgentsTextGeneratorModel>, AgentsProvidersError>;
+  /** Has a saved generator's model answer a tiny prompt, which proves key, endpoint and model. */
+  readonly testTextGeneratorModel: (input: {
+    readonly id: ProviderInstanceId;
+    readonly model: string;
+  }) => Effect.Effect<void, AgentsProvidersError>;
 }
 
 export function projectAuthState(state: ProviderAuthState): AgentsAuthState {
@@ -196,11 +254,15 @@ function projectInstallState(state: ProviderInstallState): AgentsInstallState {
     totalBytes: state.totalBytes,
     installedVersion: state.installedVersion,
     message: state.message ?? null,
+    version: state.version,
+    source: state.source ?? null,
+    executablePath: state.executablePath ?? null,
   };
 }
 
 export const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
+  const environments = yield* Environments.Environments;
   const serverConfig = makeAgentsServerConfig((yield* ServerConfig.ServerConfig).config);
   const getClient = rpc.client.pipe(
     Effect.mapError((cause) => new AgentsConnectionError({ source: "rpc", cause })),
@@ -231,12 +293,25 @@ export const make = Effect.gen(function* () {
     );
 
   const api: AgentsProvidersApi = {
-    providerSettings: Effect.map(serverConfig.current, (config) => ({
-      settings: config.settings,
-      managedPolicy: config.managedPolicy ?? null,
-      projectProviderOverrides:
-        config.environment.capabilities.projectProviderInstanceOverrides === true,
-    })),
+    providerSettings: Effect.all([
+      serverConfig.current,
+      // apps/web gates provider edits and ACP session actions on this session's grants.
+      rpc.environmentId.pipe(
+        Effect.flatMap(environments.sessionGrants),
+        Effect.map((grants) => grants.scopes),
+        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+      ),
+    ]).pipe(
+      Effect.map(([config, scopes]) => ({
+        settings: config.settings,
+        managedPolicy: config.managedPolicy ?? null,
+        projectProviderOverrides:
+          config.environment.capabilities.projectProviderInstanceOverrides === true,
+        canManageProviders: scopes.includes(AuthProvidersManageScope),
+        canReadThreads: scopes.includes(AuthOrchestrationReadScope),
+        canOperateThreads: scopes.includes(AuthOrchestrationOperateScope),
+      })),
+    ),
     saveServerSettings: (patch) =>
       serverConfig.saved(
         call("saveServerSettings", (client) => client[WS_METHODS.serverUpdateSettings]({ patch })),
@@ -245,14 +320,36 @@ export const make = Effect.gen(function* () {
       stream("providerAuthUpdates", (client) =>
         client[WS_METHODS.providerAuthSubscribe]({ instanceId }).pipe(Stream.map(projectAuthState)),
       ),
-    startProviderAuthMethod: ({ instanceId, methodId }) =>
+    startProviderAuthMethod: ({ instanceId, methodId, returnUrl, callbackMode }) =>
       call("startProviderAuthMethod", (client) =>
         client[WS_METHODS.providerAuthStart]({
           instanceId,
           ...(methodId === null ? {} : { methodId }),
-          callbackMode: "server",
+          ...(returnUrl === undefined ? {} : { returnUrl }),
+          callbackMode: callbackMode ?? "server",
         }).pipe(Effect.map(projectAuthState)),
       ),
+    signInReturnUrl: (instanceId) =>
+      Effect.sync(() => {
+        const url = new URL(window.location.href);
+        if (url.pathname === "/settings/providers") url.searchParams.set("instanceId", instanceId);
+        return url.toString();
+      }),
+    openSignInPage: (url) => {
+      const bridge = desktopBridge;
+      return bridge === undefined
+        ? Effect.sync(() => window.open(url, "_blank", "noopener,noreferrer") !== null)
+        : Effect.promise(() => bridge.openExternal(url).catch(() => false));
+    },
+    environmentAddress: Effect.gen(function* () {
+      const environmentId = yield* rpc.environmentId;
+      const entries = yield* Stream.runHead(environments.entries);
+      return Option.match(entries, {
+        onNone: () => null,
+        onSome: (list) =>
+          list.find((entry) => entry.environmentId === environmentId)?.address ?? null,
+      });
+    }),
     respondProviderAuth: ({ instanceId, flowId, interactionId, response }) =>
       call("respondProviderAuth", (client) =>
         client[WS_METHODS.providerAuthRespond]({
@@ -308,24 +405,33 @@ export const make = Effect.gen(function* () {
               version: agent.version,
               description: agent.description,
               icon: agent.icon,
-              website: agent.website ?? agent.repository,
+              website: agent.website,
+              repository: agent.repository,
+              distribution: agent.distribution,
             })),
           ),
         ),
       ),
     prepareAcpAgent: (agentId) =>
       call("prepareAcpAgent", (client) =>
-        client[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId }).pipe(Effect.asVoid),
+        client[WS_METHODS.serverPrepareAcpRegistryAgent]({ agentId }).pipe(
+          Effect.map(({ agentId: prepared, version, distribution }) => ({
+            agentId: prepared,
+            version,
+            distribution,
+          })),
+        ),
       ),
     uninstallAcpManagedBinary: (agentId) =>
       call("uninstallAcpManagedBinary", (client) =>
         client[WS_METHODS.serverUninstallAcpRegistryManagedBinary]({ agentId }).pipe(Effect.asVoid),
       ),
-    listAcpSessions: ({ instanceId, projectId }) =>
+    listAcpSessions: ({ instanceId, projectId, cursor }) =>
       call("listAcpSessions", (client) =>
         client[WS_METHODS.serverListAcpRegistrySessions]({
           instanceId,
           projectId,
+          ...(cursor === undefined ? {} : { cursor }),
         }).pipe(
           Effect.map((result) => ({
             sessions: result.sessions.map((session) => ({
@@ -334,20 +440,26 @@ export const make = Effect.gen(function* () {
               title: session.title,
               updatedAt: session.updatedAt,
               importedThreadId: session.importedThreadId,
+              ...(session.nativeHistoryPending === undefined
+                ? {}
+                : { nativeHistoryPending: session.nativeHistoryPending }),
             })),
+            nextCursor: result.nextCursor,
             canLoad: result.canLoad,
+            canResume: result.canResume,
             canDelete: result.canDelete,
           })),
         ),
       ),
-    importAcpSession: ({ instanceId, projectId, sessionId, title }) =>
+    importAcpSession: ({ instanceId, projectId, sessionId, title, updatedAt }) =>
       call("importAcpSession", (client) =>
         client[WS_METHODS.serverImportAcpRegistrySession]({
           instanceId,
           projectId,
           sessionId,
           ...(title ? { title } : {}),
-        }).pipe(Effect.asVoid),
+          ...(updatedAt ? { updatedAt } : {}),
+        }).pipe(Effect.map(({ threadId, imported }) => ({ threadId, imported }))),
       ),
     deleteAcpSession: ({ instanceId, projectId, sessionId }) =>
       call("deleteAcpSession", (client) =>
@@ -357,6 +469,35 @@ export const make = Effect.gen(function* () {
           sessionId,
         }).pipe(Effect.asVoid),
       ),
+    listAcpProviders: ({ instanceId, projectId }) =>
+      call("listAcpProviders", (client) =>
+        client[WS_METHODS.serverListAcpRegistryProviders]({ instanceId, projectId }).pipe(
+          Effect.map((result) => result.providers),
+        ),
+      ),
+    setAcpProvider: ({ instanceId, projectId, providerId, apiType, baseUrl, headers }) =>
+      call("setAcpProvider", (client) =>
+        client[WS_METHODS.serverSetAcpRegistryProvider]({
+          instanceId,
+          projectId,
+          providerId,
+          apiType,
+          baseUrl,
+          ...(headers === undefined ? {} : { headers }),
+        }).pipe(Effect.asVoid),
+      ),
+    disableAcpProvider: ({ instanceId, projectId, providerId }) =>
+      call("disableAcpProvider", (client) =>
+        client[WS_METHODS.serverDisableAcpRegistryProvider]({
+          instanceId,
+          projectId,
+          providerId,
+        }).pipe(Effect.asVoid),
+      ),
+    logoutAcp: (instanceId) =>
+      call("logoutAcp", (client) =>
+        client[WS_METHODS.serverLogoutAcpRegistry]({ instanceId }).pipe(Effect.asVoid),
+      ),
     listTextGeneratorModels: ({ id, refresh, config }) =>
       call("listTextGeneratorModels", (client) =>
         client[WS_METHODS.serverListTextGeneratorModels]({
@@ -364,6 +505,12 @@ export const make = Effect.gen(function* () {
           refresh,
           ...(config === undefined ? {} : { config }),
         }).pipe(Effect.map((result) => result.models)),
+      ),
+    testTextGeneratorModel: ({ id, model }) =>
+      call("testTextGeneratorModel", (client) =>
+        client[WS_METHODS.serverListTextGeneratorModels]({ id, test: true, model }).pipe(
+          Effect.asVoid,
+        ),
       ),
   };
   return api;

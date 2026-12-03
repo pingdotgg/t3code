@@ -1,8 +1,14 @@
 import { UiSchema } from "effect/ui";
-import { ProjectId, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  SecretProviderId,
+  SecretReference as SecretReferenceSchema,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { AgentsAuthState } from "../../domain/settings/AgentsModel.ts";
+import { CustomModelDraft as EditDraft } from "./AgentsCustomModelDraft.ts";
 import { AgentsAcpAgent, AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
 
 const Removal = Schema.Struct({
@@ -24,7 +30,10 @@ const CustomModelDraft = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 
-const AddConfig = Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean]));
+const AddConfig = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.String, Schema.Boolean, SecretReferenceSchema]),
+);
 
 /** One driver's wizard identity and config, kept while another driver is picked (as apps/web). */
 const AddDraft = Schema.Struct({
@@ -81,6 +90,18 @@ export const ProvidersSettingsModel = Schema.Struct({
   addSaving: Schema.Boolean,
   /** The registry instance just created; the wizard's Sign in step runs its sign-in. */
   addCreatedInstanceId: Schema.NullOr(ProviderInstanceId),
+  /** A local ACP command's launch arguments, one per row. */
+  addCommandArgs: Schema.Array(Schema.String),
+  /** A local ACP command's environment; `restore` blanks sensitive values. */
+  addVariables: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      value: Schema.Union([Schema.String, SecretReferenceSchema]),
+      sensitive: Schema.Boolean,
+      /** The source picked on the name line, before a reference for it is committed. */
+      source: Schema.optionalKey(Schema.NullOr(SecretProviderId)),
+    }),
+  ),
   /** The "Add ChatGPT account" step's name while it shows, else null. */
   chatGptAccountName: Schema.NullOr(Schema.String),
   /** The account's new Codex instance once created; the dialog then runs its sign-in. */
@@ -91,10 +112,16 @@ export const ProvidersSettingsModel = Schema.Struct({
   /** Why the registry agent picked last could not be prepared. */
   acpPrepareError: Schema.NullOr(Schema.String),
   removal: Schema.NullOr(Removal),
-  /** Secret provider picked for a field before its reference is typed, keyed by field slot. */
-  secretSource: Schema.Record(Schema.String, Schema.NullOr(SecretProviderId)),
   variableDraft: Schema.NullOr(VariableDraft),
   customModelDraft: Schema.NullOr(CustomModelDraft),
+  /** The saved custom model open in apps/web's CustomModelEditor (name and composer options). */
+  customModelEdit: Schema.NullOr(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      draft: EditDraft,
+      error: Schema.NullOr(Schema.String),
+    }),
+  ),
   modelFilter: Schema.String,
   overrideProjectId: Schema.NullOr(ProjectId),
   /** When the "Checked … ago" label was last brought up to date. */
@@ -110,7 +137,11 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ToggledProviderEnabled: { ...Instance, enabled: Schema.Boolean },
   PressedRefresh: {},
   CompletedRefresh: NullableError,
-  PressedUpdate: { ...Instance, driver: Schema.String },
+  PressedUpdate: {
+    ...Instance,
+    driver: Schema.String,
+    targetVersion: Schema.NullOr(Schema.String),
+  },
   CompletedUpdate: { ...Instance, driver: Schema.String, ...NullableError },
   PressedUpdateAll: {},
   CompletedUpdateAll: {
@@ -123,6 +154,8 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
     ),
   },
   ToggledAdvisory: { key: Schema.String, open: Schema.Boolean },
+  PressedCopyUpdateCommand: { provider: Schema.String, command: Schema.String },
+  CopiedUpdateCommand: { provider: Schema.String },
   FailedCopyUpdateCommand: { provider: Schema.String, message: Schema.String },
   ChangedDisplayName: { ...Instance, value: Schema.String },
   ChangedAccentColor: { ...Instance, value: Schema.String },
@@ -131,18 +164,12 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedRuntimeField: { ...Instance, key: Schema.String, value: Schema.String },
   ToggledRuntimeField: { ...Instance, key: Schema.String, value: Schema.Boolean },
   PressedClearRuntimeField: { ...Instance, key: Schema.String },
-  ChangedSecretSource: {
+  /** A secret field switched to a provider reference, or back to a typed value (null). */
+  ChangedSecret: {
     ...Instance,
     target: SecretTarget,
     key: Schema.String,
-    /** Null picks a typed value. */
-    providerId: Schema.NullOr(SecretProviderId),
-  },
-  ChangedSecretReference: {
-    ...Instance,
-    target: SecretTarget,
-    key: Schema.String,
-    value: Schema.String,
+    secret: Schema.NullOr(SecretReferenceSchema),
   },
   ChangedCommandArgument: { ...Instance, index: Schema.Number, value: Schema.String },
   PressedAddCommandArgument: Instance,
@@ -175,6 +202,10 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedSaveCustomModel: {},
   PressedCancelCustomModel: {},
   PressedRemoveCustomModel: { ...Instance, slug: Schema.String },
+  PressedEditCustomModel: { ...Instance, slug: Schema.String },
+  ChangedCustomModelEdit: { draft: EditDraft, clearError: Schema.Boolean },
+  PressedSaveCustomModelEdit: {},
+  PressedCancelCustomModelEdit: {},
   CompletedSaveSettings: NullableError,
   PressedSignIn: Instance,
   PressedOpenSignIn: Instance,
@@ -214,6 +245,11 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   PressedClearAddAccentColor: {},
   ChangedAddConfigField: { key: Schema.String, value: Schema.String },
   ToggledAddConfigField: { key: Schema.String, value: Schema.Boolean },
+  ChangedAddConfigSecret: { key: Schema.String, value: Schema.Redacted(Schema.String) },
+  ChangedAddConfigSecretReference: {
+    key: Schema.String,
+    secret: Schema.NullOr(SecretReferenceSchema),
+  },
   PressedAcpManual: {},
   PressedAcpLocal: {},
   PressedAcpSearchRegistry: {},
@@ -222,7 +258,21 @@ export const ProvidersSettingsMessage = UiSchema.TaggedEnum({
   ChangedChatGptAccountName: { value: Schema.String },
   RequestedCreateChatGptAccount: {},
   CreatedChatGptAccount: { instanceId: ProviderInstanceId, error: Schema.NullOr(Schema.String) },
+  FailedCreateChatGptAccount: { error: Schema.String },
   PressedCreateProvider: {},
+  PressedAddLocalArgument: {},
+  ChangedLocalArgument: { index: Schema.Number, value: Schema.String },
+  PressedRemoveLocalArgument: { index: Schema.Number },
+  PressedAddLocalVariable: {},
+  ChangedLocalVariableName: { index: Schema.Number, value: Schema.String },
+  ChangedLocalVariableValue: { index: Schema.Number, value: Schema.Redacted(Schema.String) },
+  ChangedLocalVariableSecret: {
+    index: Schema.Number,
+    secret: Schema.NullOr(SecretReferenceSchema),
+  },
+  ToggledLocalVariableSensitive: { index: Schema.Number },
+  PressedRemoveLocalVariable: { index: Schema.Number },
+  ChangedLocalVariableSource: { index: Schema.Number, provider: Schema.NullOr(SecretProviderId) },
   CompletedCreateProvider: { ...Instance, ...NullableError },
   ChangedAcpQuery: { value: Schema.String },
   PressedAddAcpAgent: { agent: AgentsAcpAgent },

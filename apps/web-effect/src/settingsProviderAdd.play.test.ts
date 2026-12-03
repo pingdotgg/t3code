@@ -69,6 +69,11 @@ it.effect("a registry agent goes through Identity to its Sign in step", () =>
     yield* play.expect(HtmlLocator.role("textbox", { name: "Label" })).toHaveValue("Goose");
     yield* play.expect(HtmlLocator.role("button", { name: "Provider, step 1, Goose" })).toExist();
     yield* play.expect(Locator.text("Sign in")).toExist();
+    // The prepared version and distribution, and the registry's source link.
+    yield* play.expect(Locator.text("v1.0.0 · npx")).toExist();
+    yield* play
+      .expect(HtmlLocator.role("link", { name: "Open source for Goose (goose)" }))
+      .toExist();
     yield* play.click(footerButton("Continue to sign-in"));
 
     // The memory server reports every instance signed in, so the step offers Done.
@@ -103,5 +108,37 @@ it.effect("each driver keeps its own label while another is picked", () =>
     yield* play.click(HtmlLocator.role("radio", { name: "Claude" }));
     yield* play.click(footerButton("Next"));
     yield* play.expect(label).toHaveValue("Work");
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("a local ACP command saves its arguments and variables", () =>
+  Effect.gen(function* () {
+    const play = yield* openWizard;
+    yield* play.click(HtmlLocator.role("button", { name: "Show more" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Local ACP command" }));
+    yield* play.type(HtmlLocator.label("Executable"), "my-agent");
+    yield* play.click(HtmlLocator.role("button", { name: "Add argument" }));
+    yield* play.type(HtmlLocator.label("Argument 1"), "--acp");
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "dialog-popup"),
+        HtmlLocator.role("button", { name: "Add variable" }),
+      ),
+    );
+    yield* play.type(HtmlLocator.label("Environment variable name 1"), "API_KEY");
+    yield* play.type(HtmlLocator.label("Environment variable value 1"), "fake-token-123");
+    yield* play.click(footerButton("Next"));
+    yield* play.click(footerButton("Add instance"));
+
+    const saved = yield* (yield* SettingsAgentsApi.SettingsAgentsApi).environment;
+    const instance = Object.values(saved.providerInstances).find(
+      (entry) => entry.driver === "acpRegistry",
+    );
+    assert.deepStrictEqual(instance?.config, {
+      source: "local",
+      commandPath: "my-agent",
+      commandArgs: ["--acp"],
+    });
+    assert.deepStrictEqual(instance?.environment?.[0]?.name, "API_KEY");
   }).pipe(Effect.provide(testLayer())),
 );

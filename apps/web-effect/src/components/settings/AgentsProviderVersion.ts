@@ -21,6 +21,7 @@ export interface ProviderVersionFacts {
         readonly latestVersion: string | null;
         readonly updateCommand: string | null;
         readonly canUpdate: boolean;
+        readonly canInstallVersion?: boolean | undefined;
         readonly message: string | null;
       }
     | null
@@ -195,6 +196,16 @@ export function canUpdateFromSettings(provider: ProviderVersionFacts | undefined
     !latestIsIncompatible(provider) &&
     provider.versionAdvisory?.status === "behind_latest" &&
     provider.versionAdvisory.canUpdate === true
+  );
+}
+
+/** apps/web's canInstallRecommended: the server can install the advisory's recommended version. */
+export function canInstallRecommended(provider: ProviderVersionFacts | undefined): boolean {
+  return (
+    provider !== undefined &&
+    Boolean(provider.compatibilityAdvisory?.message) &&
+    Boolean(provider.compatibilityAdvisory?.recommendedVersion) &&
+    provider.versionAdvisory?.canInstallVersion === true
   );
 }
 

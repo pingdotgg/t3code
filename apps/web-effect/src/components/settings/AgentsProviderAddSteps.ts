@@ -1,11 +1,13 @@
 import type { Html } from "effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
-import { ExternalLink, Plus, Search } from "lucide";
+import { ExternalLink, Lock, LockOpen, Plus, Search, X } from "lucide";
+import * as Redacted from "effect/Redacted";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import {
   ACP_REGISTRY_SEARCH_QUERY_MAX_LENGTH,
+  isSecretReference,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
   type ManagedPolicySummary,
@@ -28,6 +30,7 @@ import {
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
+  isVariableName,
   managedLocks,
   runtimeFields,
   type AgentsRuntimeField,
@@ -40,6 +43,15 @@ import {
   type ProvidersSettingsModel,
 } from "./AgentsProvidersState.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { SecretSourceInput, SecretSourcePicker } from "./SecretSourceInput.ts";
+
+/** The row's source: the one picked beside the name, else its saved reference's. */
+const sourceOf = (variable: ProvidersSettingsModel["addVariables"][number]) =>
+  variable.source !== undefined
+    ? variable.source
+    : typeof variable.value === "string"
+      ? null
+      : variable.value.provider;
 
 // apps/web's AddProviderInstanceDialog Config step, accent picker and AcpRegistrySearchStep.
 
@@ -54,7 +66,7 @@ const FIRST_CLASS_REGISTRY_AGENT_IDS = new Set(
 
 export const LOCAL_ACP_DRAFT: Draft = { source: "local" };
 
-const fieldInvalid = (field: AgentsRuntimeField, value: string | boolean | undefined) =>
+const fieldInvalid = (field: AgentsRuntimeField, value: Draft[string] | undefined) =>
   typeof value === "string" && value.trim().length > 0 && !field.secret && !field.accepts(value);
 
 /** The first Config field whose typed value its schema rejects, or null. */
@@ -174,7 +186,7 @@ const fieldControl = (
   h: H,
   m: M,
   field: AgentsRuntimeField,
-  value: string | boolean | undefined,
+  value: Draft[string] | undefined,
   locked: boolean,
 ) => {
   const key = field.key;
@@ -218,11 +230,59 @@ const fieldControl = (
     invalid: fieldInvalid(field, value),
     disabled: locked,
   })
-    .attr("type", field.control === "password" || field.secret ? "password" : "text")
+    .attr("type", field.control === "password" ? "password" : "text")
     .attr("aria-label", field.label)
     .attr("placeholder", field.placeholder ?? "")
     .attr("spellcheck", "false")
     .attr("autocomplete", "off");
+};
+
+/** apps/web's SecretSettingsControl: a typed key or a secret provider's reference, and Clear. */
+const SecretConfigControl = (
+  h: H,
+  m: M,
+  field: AgentsRuntimeField,
+  value: Draft[string] | undefined,
+  locked: boolean,
+  environment: AgentsEnvironment,
+) => {
+  const key = field.key;
+  const reference = isSecretReference(value) ? value : null;
+  const configured = reference !== null || (typeof value === "string" && value.length > 0);
+  return h.div
+    .class("flex w-full min-w-0 items-start gap-2 @min-[32rem]/settings-row:w-80")
+    .children(
+      h.div.class("min-w-0 flex-1").children(
+        SecretSourceInput(h, {
+          key: `add-config-secret:${key}`,
+          props: {
+            value: reference ?? "",
+            configured: reference === null && configured,
+            sources: environment.secretSources,
+            canCheck: environment.secretSourceCheck,
+            label: field.label,
+            disabled: locked,
+          },
+          onEmit: {
+            ChangedValue: () => undefined,
+            CommittedValue: ({ value: next }) =>
+              Msg.ChangedAddConfigSecret({ key, value: Redacted.make(next) }),
+            ChangedSecret: ({ secret }) => Msg.ChangedAddConfigSecretReference({ key, secret }),
+            ChangedValidity: () => undefined,
+          },
+        }),
+      ),
+      configured
+        ? Button(h, {
+            variant: "ghost-destructive",
+            size: "icon-sm",
+            disabled: locked,
+            onPress: Msg.ChangedAddConfigSecretReference({ key, secret: null }),
+          })
+            .attr("aria-label", m(msg`Clear ${{ field: field.label }}`))
+            .children(LucideIcon(h, X, { size: 14 }))
+        : null,
+    );
 };
 
 /** The driver's settings form over the wizard's draft config. */
@@ -233,11 +293,22 @@ export const AddConfigFields = (
   draft: Draft,
   policy: ManagedPolicySummary | null,
   attempted: boolean,
+  environment: AgentsEnvironment,
 ) => {
   const locks = definition ? managedLocks(policy, definition.driverKind) : null;
   return runtimeFields(definition, draft, m).map((field) => {
     const locked = locks?.configKeys.has(field.key) === true;
     const value = draft[field.key];
+    if (field.secret) {
+      return h.div.key(field.key).children(
+        Settings.Row(h, {
+          title: field.label,
+          description: field.description ?? undefined,
+          status: locked ? locks!.reason : undefined,
+          controls: [SecretConfigControl(h, m, field, value, locked, environment)],
+        }),
+      );
+    }
     return h.div.key(field.key).children(
       Settings.Row(h, {
         title: field.label,
@@ -291,7 +362,8 @@ const isConfiguredAgent = (environment: AgentsEnvironment, agentId: string) =>
       typeof config === "object" &&
       config !== null &&
       "agentId" in config &&
-      config.agentId === agentId
+      config.agentId === agentId &&
+      !("source" in config && config.source === "local")
     );
   });
 
@@ -321,6 +393,7 @@ export const AcpRegistryStep = (
     readonly agents: ReadonlyArray<AgentsAcpAgent> | null;
     readonly refreshing: boolean;
     readonly error: string | null;
+    readonly canManage: boolean;
   },
 ) => {
   const results =
@@ -412,6 +485,8 @@ export const AcpRegistryStep = (
             results.map((agent) => {
               const added = isConfiguredAgent(environment, agent.id);
               const preparing = model.acpPreparing === agent.id;
+              const binary = agent.distribution === "binary";
+              const aboutUrl = agent.website || agent.repository;
               return h.article
                 .key(agent.id)
                 .class("flex min-w-0 items-center justify-between gap-3 py-2.5")
@@ -434,14 +509,14 @@ export const AcpRegistryStep = (
                         ),
                     ),
                   h.div.class("flex shrink-0 items-center gap-1.5").children(
-                    agent.website
+                    aboutUrl
                       ? Tooltip.Trigger(h, {
                           key: `acp-about:${agent.id}`,
                           label: m(msg`About ${{ name: agent.name }}`),
                           render: (trigger) =>
                             trigger(
                               LinkButton(h, {
-                                href: agent.website ?? "",
+                                href: aboutUrl,
                                 variant: "ghost-muted",
                                 size: "icon-xs",
                               }),
@@ -453,7 +528,7 @@ export const AcpRegistryStep = (
                     Button(h, {
                       variant: preparing ? "secondary" : "outline",
                       size: "xs",
-                      disabled: busy || added,
+                      disabled: busy || added || !search.canManage,
                       onPress: Msg.PressedAddAcpAgent({ agent }),
                     })
                       .attr(
@@ -461,14 +536,18 @@ export const AcpRegistryStep = (
                         added
                           ? m(msg`Already added ${{ name: agent.name }}`)
                           : preparing
-                            ? m(msg`Preparing ${{ name: agent.name }}`)
+                            ? binary
+                              ? m(msg`Downloading ${{ name: agent.name }}`)
+                              : m(msg`Preparing ${{ name: agent.name }}`)
                             : m(msg`Add ${{ name: agent.name }}`),
                       )
                       .children(
                         added
                           ? m(msg("Added"))
                           : preparing
-                            ? m(msg("Preparing"))
+                            ? binary
+                              ? m(msg("Downloading"))
+                              : m(msg("Preparing"))
                             : m(msg({ context: "verb, adds an agent" })`Add`),
                       ),
                   ),
@@ -516,7 +595,201 @@ export const AcpManualStep = (
         onPress: Msg.PressedAcpSearchRegistry(),
       }).children(m(msg("Search registry"))),
     ),
-    h.div.children(AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted)),
+    h.div.children(
+      AddConfigFields(h, m, definition, model.addConfig, policy, model.addAttempted, environment),
+      local ? LocalArguments(h, m, model.addCommandArgs) : null,
+      local ? LocalVariables(h, m, model.addVariables, environment) : null,
+    ),
     model.addAttempted ? SelectionError(h, m, model, "") : null,
   );
 };
+
+/** apps/web's ProviderCommandArguments: one literal argument per row. */
+const LocalArguments = (h: H, m: M, args: ReadonlyArray<string>) =>
+  Settings.Row(h, {
+    title: m(msg("Arguments")),
+    description: m(msg("One literal argument per row, in launch order.")),
+    control: Button(h, {
+      variant: "outline",
+      size: "sm",
+      onPress: Msg.PressedAddLocalArgument(),
+    }).children(LucideIcon(h, Plus, { size: 16 }), m(msg("Add argument"))),
+    children:
+      args.length === 0
+        ? []
+        : [
+            h.div.class("mt-3 min-w-0 space-y-2 pb-2").children(
+              args.map((argument, index) =>
+                h.div
+                  .key(String(index))
+                  .class("flex min-w-0 items-center gap-1.5")
+                  .children(
+                    Input(h, {
+                      value: argument,
+                      onUpdate: (value) => Msg.ChangedLocalArgument({ index, value }),
+                      size: "sm",
+                      monospace: true,
+                    })
+                      .attr("aria-label", m(msg`Argument ${{ number: index + 1 }}`))
+                      .attr("spellcheck", "false"),
+                    Button(h, {
+                      variant: "ghost-destructive",
+                      size: "icon-micro",
+                      onPress: Msg.PressedRemoveLocalArgument({ index }),
+                    })
+                      .attr("aria-label", m(msg`Remove argument ${{ number: index + 1 }}`))
+                      .children(LucideIcon(h, X, { size: 12 })),
+                  ),
+              ),
+            ),
+          ],
+  });
+
+const ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER = "VARIABLE_NAME";
+
+/** apps/web's ProviderEnvironmentSection for a new local ACP instance. */
+const LocalVariables = (
+  h: H,
+  m: M,
+  variables: ProvidersSettingsModel["addVariables"],
+  environment: AgentsEnvironment,
+) =>
+  Settings.Row(h, {
+    title: m(msg("Variables")),
+    description: m(msg("API keys, base URLs, and other per-instance CLI settings.")),
+    control: Button(h, {
+      variant: "outline",
+      size: "sm",
+      onPress: Msg.PressedAddLocalVariable(),
+    }).children(LucideIcon(h, Plus, { size: 12 }), m(msg("Add variable"))),
+    children:
+      variables.length === 0
+        ? []
+        : [
+            h.div.class("mt-3 min-w-0 space-y-2 pb-2").children(
+              variables.map((variable, index) => {
+                const label = variable.name || String(index + 1);
+                const valueLabel = m(msg`Environment variable value ${{ number: index + 1 }}`);
+                const valuePlaceholder = m(
+                  msg({ context: "placeholder for an environment variable value" })`value`,
+                );
+                const blocked =
+                  !isVariableName(variable.name) &&
+                  (variable.name.trim().length > 0 || variable.value !== "" || !variable.sensitive);
+                return h.div
+                  .key(String(index))
+                  .class("flex min-w-0 flex-col gap-1.5 rounded-lg border p-2")
+                  .children(
+                    h.div.class("flex min-w-0 items-center gap-1.5").children(
+                      Input(h, {
+                        value: variable.name,
+                        onUpdate: (value) => Msg.ChangedLocalVariableName({ index, value }),
+                        size: "sm",
+                        monospace: true,
+                        invalid: blocked,
+                      })
+                        .class("min-w-0 flex-1")
+                        .attr("placeholder", ENVIRONMENT_VARIABLE_NAME_PLACEHOLDER)
+                        .attr("spellcheck", "false")
+                        .attr(
+                          "aria-label",
+                          m(msg`Environment variable name ${{ number: index + 1 }}`),
+                        ),
+                      // apps/web's row puts the secret source beside the name.
+                      variable.sensitive
+                        ? SecretSourcePicker(h, {
+                            key: `local-variable-source:${index}`,
+                            props: {
+                              sources: environment.secretSources,
+                              label: valueLabel,
+                              provider: sourceOf(variable),
+                            },
+                            onEmit: {
+                              ChangedProvider: ({ provider }) =>
+                                Msg.ChangedLocalVariableSource({ index, provider }),
+                            },
+                          })
+                        : null,
+                      Button(h, {
+                        variant: "ghost-destructive",
+                        size: "icon-micro",
+                        onPress: Msg.PressedRemoveLocalVariable({ index }),
+                      })
+                        .attr("aria-label", m(msg`Remove environment variable ${{ name: label }}`))
+                        .children(LucideIcon(h, X, { size: 12 })),
+                    ),
+                    h.div.class("flex min-w-0 items-start gap-1.5").children(
+                      variable.sensitive
+                        ? h.div.class("min-w-0 flex-1").children(
+                            SecretSourceInput(h, {
+                              key: `local-variable-value:${index}`,
+                              props: {
+                                value: variable.value,
+                                sources: environment.secretSources,
+                                canCheck: environment.secretSourceCheck,
+                                label: valueLabel,
+                                placeholder: valuePlaceholder,
+                                showSource: false,
+                                provider: sourceOf(variable),
+                              },
+                              onEmit: {
+                                ChangedValue: ({ value }) =>
+                                  Msg.ChangedLocalVariableValue({
+                                    index,
+                                    value: Redacted.make(value),
+                                  }),
+                                CommittedValue: ({ value }) =>
+                                  Msg.ChangedLocalVariableValue({
+                                    index,
+                                    value: Redacted.make(value),
+                                  }),
+                                ChangedSecret: ({ secret }) =>
+                                  Msg.ChangedLocalVariableSecret({ index, secret }),
+                                ChangedValidity: () => undefined,
+                              },
+                            }),
+                          )
+                        : Input(h, {
+                            value: typeof variable.value === "string" ? variable.value : "",
+                            onUpdate: (value) =>
+                              Msg.ChangedLocalVariableValue({ index, value: Redacted.make(value) }),
+                            size: "sm",
+                            monospace: true,
+                          })
+                            .class("min-w-0 flex-1")
+                            .attr("autocomplete", "off")
+                            .attr("spellcheck", "false")
+                            .attr("placeholder", valuePlaceholder)
+                            .attr("aria-label", valueLabel),
+                      Tooltip.Trigger(h, {
+                        key: `local-variable-sensitive:${index}`,
+                        label: variable.sensitive
+                          ? m(msg("Sensitive, stored separately"))
+                          : m(msg("Plain text")),
+                        render: (trigger) =>
+                          Button(h, {
+                            variant: "ghost-muted",
+                            size: "icon-micro",
+                            element: trigger(h.button),
+                            onPress: Msg.ToggledLocalVariableSensitive({ index }),
+                          })
+                            .attr("aria-pressed", variable.sensitive ? "true" : "false")
+                            .attr(
+                              "aria-label",
+                              m(msg`Mark environment variable ${{ name: label }} as sensitive`),
+                            )
+                            .children(
+                              LucideIcon(h, variable.sensitive ? Lock : LockOpen, { size: 12 }),
+                            ),
+                      }),
+                    ),
+                  );
+              }),
+              h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(msg("Sensitive values are stored separately and never returned to the app.")),
+                ),
+            ),
+          ],
+  });

@@ -3,6 +3,7 @@ import { mFallback } from "gt-i18n";
 
 import { providerUpdateToast } from "./AgentsProviderUpdates.ts";
 import {
+  canInstallRecommended,
   canUpdateFromSettings,
   providerAdvisory,
   providerRestartNotice,
@@ -69,6 +70,26 @@ describe("providerAdvisory", () => {
       emphasis: "strong",
       isWarning: true,
     });
+  });
+
+  it("installs a recommended version only when the server says it can", () => {
+    const facts = {
+      ...behind,
+      versionAdvisory: { ...behind.versionAdvisory!, canInstallVersion: true },
+      compatibilityAdvisory: {
+        status: "unsupported",
+        message: "Codex 0.172 drops tool calls.",
+        recommendedVersion: "0.175.0",
+        recommendedRange: null,
+      },
+    };
+    expect(canInstallRecommended(facts)).toBe(true);
+    expect(
+      canInstallRecommended({
+        ...facts,
+        versionAdvisory: { ...facts.versionAdvisory, canInstallVersion: false },
+      }),
+    ).toBe(false);
   });
 
   it("an incompatible latest release offers no update", () => {

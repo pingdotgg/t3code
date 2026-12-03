@@ -60,6 +60,9 @@ export const Group = <M>(
     readonly steppers?: boolean | undefined;
     /** Names the input, so the owner can focus it with `HtmlCommand.focus`. */
     readonly ref?: Renderer.Ref<HTMLInputElement> | undefined;
+    /** The steppers' names, as apps/web's "Decrease provider health check interval". */
+    readonly decreaseLabel?: string | undefined;
+    readonly increaseLabel?: string | undefined;
   },
 ) =>
   numberField
@@ -80,7 +83,10 @@ export const Group = <M>(
         : numberField
             .decrement({
               element: h.button
-                .attr("aria-label", (options.resolve ?? mFallback)(msg("Decrease")))
+                .attr(
+                  "aria-label",
+                  options.decreaseLabel ?? (options.resolve ?? mFallback)(msg("Decrease")),
+                )
                 .class(STEP),
             })
             .children(Icons.minus(h, 16)),
@@ -108,7 +114,10 @@ export const Group = <M>(
         : numberField
             .increment({
               element: h.button
-                .attr("aria-label", (options.resolve ?? mFallback)(msg("Increase")))
+                .attr(
+                  "aria-label",
+                  options.increaseLabel ?? (options.resolve ?? mFallback)(msg("Increase")),
+                )
                 .class(STEP),
             })
             .children(Icons.plus(h, 16)),

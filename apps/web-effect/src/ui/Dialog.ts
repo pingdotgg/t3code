@@ -156,13 +156,21 @@ export const Description = <M>(h: Html.H<M>, dialog: Pick<DialogParts, "descript
       .class(mergeClasses("text-sm text-muted-foreground")),
   );
 
-/** The scrolling body between header and footer. */
-export const Panel = <M>(h: Html.H<M>) =>
+/**
+ * The scrolling body between header and footer. `wizard` is apps/web's WizardPanel: a tinted
+ * band whose ring draws the dividers under the steps and above the footer.
+ */
+export const Panel = <M>(
+  h: Html.H<M>,
+  options: { readonly variant?: "default" | "wizard" | undefined } = {},
+) =>
   h.div
     .attr("data-slot", "dialog-panel")
     .class(
       mergeClasses(
-        "min-h-0 flex-1 space-y-4 overflow-y-auto p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
+        options.variant === "wizard"
+          ? "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5"
+          : "min-h-0 flex-1 space-y-4 overflow-y-auto p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-header])]:pt-1 in-[[data-slot=dialog-popup]:has([data-slot=dialog-footer]:not(.border-t))]:pb-1",
       ),
     );
 

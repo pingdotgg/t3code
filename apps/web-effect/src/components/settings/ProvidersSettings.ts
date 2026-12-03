@@ -1,8 +1,7 @@
-import { Command, Component, Subscription } from "effect/ui";
+import { Command, Component, Subscription, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   ClientServerSettingsPatch,
-  isSecretReference,
   resolveOfficialAcpRegistryIconUrl,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,7 +13,8 @@ import {
   type ServerConfig,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { CircleArrowUp, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
+import { CircleArrowUp, Copy, Download, Plus, RefreshCw, TriangleAlert } from "lucide";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as EffectRecord from "effect/Record";
 import * as Redacted from "effect/Redacted";
@@ -33,7 +33,6 @@ import { Icons } from "../Icons.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import {
   AccountRow,
-  CodexSetupRow,
   CommitInput,
   EnvironmentFields,
   InstallRow,
@@ -56,7 +55,6 @@ import {
   movedModelOrder,
   addDialogInstanceId,
   addDialogInstanceIdError,
-  nextInstanceId,
   providerStatusKey,
   providerSummary,
   providerVersionLabel,
@@ -73,17 +71,21 @@ import {
   type AgentsVariable,
 } from "./AgentsProviderLogic.ts";
 import {
-  AcpSessionsSettings,
   AgentsProviderSectionsLayers,
   ProviderAdvancedSettings,
   TextGeneratorsSettings,
   UsageSourcesSettings,
 } from "./AgentsProviderSections.ts";
-import { GetAcpSessions } from "../../queries/settings/GetAcpSessions.ts";
+import { AcpSessionsSettings } from "./AgentsAcpSessions.ts";
 import { GetTextGeneratorModels } from "../../queries/settings/GetTextGeneratorModels.ts";
 import { GetAgentsProviderSettings } from "../../queries/settings/GetAgentsProviderSettings.ts";
 import { SearchAcpRegistry } from "../../queries/settings/SearchAcpRegistry.ts";
 import type { AgentsProviderSettings } from "../../domain/settings/AgentsProvidersModel.ts";
+import {
+  definitionFromDraft,
+  draftFromDefinition,
+  validateDraft,
+} from "./AgentsCustomModelDraft.ts";
 import {
   ProvidersSettingsMessage,
   ProvidersSettingsModel,
@@ -91,7 +93,9 @@ import {
 } from "./AgentsProvidersState.ts";
 import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
+import { CodexManagedRuntime, CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
+  canInstallRecommended,
   canUpdateFromSettings,
   providerAdvisory,
   providerRestartNotice,
@@ -133,7 +137,6 @@ import {
   Alert,
   Badge,
   Button,
-  CopyButton,
   LucideIcon,
   Popover,
   Settings,
@@ -151,7 +154,10 @@ import {
   AgentsSettingsPatch,
   type AgentsEnvironment,
 } from "../../domain/settings/AgentsModel.ts";
-import { AgentsInstallState } from "../../domain/settings/AgentsProvidersModel.ts";
+import {
+  AgentsAcpPrepared,
+  AgentsInstallState,
+} from "../../domain/settings/AgentsProvidersModel.ts";
 import * as Schema from "effect/Schema";
 
 export { ProvidersSettingsMessage, ProvidersSettingsModel };
@@ -196,6 +202,39 @@ class MutateProviderInstance extends Command.Service<MutateProviderInstance>()(
   );
 }
 
+/** apps/web's AddCodexAccountDialog: a managed Codex instance under a fresh `codex_<uuid>` id. */
+class CreateChatGptAccount extends Command.Service<CreateChatGptAccount>()(
+  "settings/ProvidersSettings/CreateChatGptAccount",
+  {
+    args: { displayName: Schema.String },
+    success: ProviderInstanceId,
+    error: SettingsAgentsApi.SettingsAgentsError,
+    invalidates: () => [AgentsEnvironmentTag],
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
+      return Effect.fn("ProvidersSettings.createChatGptAccount")(function* ({ displayName }) {
+        const instanceId = ProviderInstanceId.make(
+          `codex_${yield* Effect.sync(() => SecureRandom.uuidV4Unsafe())}`,
+        );
+        yield* api.mutateProviderInstance({
+          operation: "create",
+          instanceId,
+          instance: {
+            driver: ProviderDriverKind.make("codex"),
+            displayName,
+            enabled: true,
+            config: { enabled: true, setupMode: "managed" },
+          },
+        });
+        return instanceId;
+      });
+    }),
+  );
+}
+
 class RefreshProviders extends Command.Service<RefreshProviders>()(
   "settings/ProvidersSettings/RefreshProviders",
   {
@@ -213,10 +252,30 @@ class RefreshProviders extends Command.Service<RefreshProviders>()(
   );
 }
 
+// `switch`: a repeated press replaces a copy still running.
+const CopyUpdateCommand = Command.make(
+  "settings/ProvidersSettings/CopyUpdateCommand",
+  { args: { command: Schema.String, provider: Schema.String }, mode: "switch" },
+  ({ command, provider }) =>
+    Effect.tryPromise({
+      try: () => navigator.clipboard.writeText(command),
+      catch: (cause) => (cause instanceof Error ? cause.message : "Clipboard unavailable"),
+    }).pipe(
+      Effect.match({
+        onSuccess: () => Msg.CopiedUpdateCommand({ provider }),
+        onFailure: (message) => Msg.FailedCopyUpdateCommand({ provider, message }),
+      }),
+    ),
+);
+
 class UpdateProvider extends Command.Service<UpdateProvider>()(
   "settings/ProvidersSettings/UpdateProvider",
   {
-    args: { driver: Schema.String, instanceId: ProviderInstanceId },
+    args: {
+      driver: Schema.String,
+      instanceId: ProviderInstanceId,
+      targetVersion: Schema.NullOr(Schema.String),
+    },
     success: Schema.Void,
     error: SettingsAgentsApi.SettingsAgentsError,
     invalidates: () => [AgentsEnvironmentTag],
@@ -225,7 +284,10 @@ class UpdateProvider extends Command.Service<UpdateProvider>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return (input) => api.updateProvider(input).pipe(Effect.asVoid);
+      return ({ driver, instanceId, targetVersion }) =>
+        api
+          .updateProvider({ driver, instanceId, targetVersion: targetVersion ?? undefined })
+          .pipe(Effect.asVoid);
     }),
   );
 }
@@ -361,14 +423,14 @@ class PrepareAcpAgent extends Command.Service<PrepareAcpAgent>()(
   "settings/ProvidersSettings/PrepareAcpAgent",
   {
     args: { agentId: Schema.String },
-    success: Schema.Void,
+    success: AgentsAcpPrepared,
     error: SettingsAgentsApi.SettingsAgentsError,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ agentId }) => api.prepareAcpAgent(agentId).pipe(Effect.asVoid);
+      return ({ agentId }) => api.prepareAcpAgent(agentId);
     }),
   );
 }
@@ -494,7 +556,19 @@ const planCreateProvider = (
     model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === null
       ? model.addConfig
       : draftConfig(definition, model.addConfig);
-  const config = model.addDriver === "codex" ? { ...drafted, setupMode: "existing" } : drafted;
+  const local = model.addDriver === ACP_REGISTRY_DRIVER && model.addAcpMode === "local";
+  const config =
+    model.addDriver === "codex"
+      ? { ...drafted, setupMode: "existing" }
+      : local
+        ? { ...drafted, commandArgs: model.addCommandArgs }
+        : drafted;
+  // apps/web publishes only rows with a valid name.
+  const variables = local
+    ? model.addVariables.flatMap((variable) =>
+        isVariableName(variable.name) ? [{ ...variable, name: variable.name.trim() }] : [],
+      )
+    : [];
   const accentColor = normalizeProviderAccentColor(model.addAccentColor);
   return {
     kind: "create",
@@ -506,9 +580,32 @@ const planCreateProvider = (
       ...(label.length > 0 ? { displayName: label } : {}),
       ...(accentColor ? { accentColor } : {}),
       ...(Object.keys(config).length > 0 ? { config } : {}),
+      ...(variables.length > 0 ? { environment: variables } : {}),
     },
   };
 };
+
+/** Typed secret config values never reach history.state; references are not secret. */
+const withoutTypedSecrets = (driver: string, config: ProvidersSettingsModel["addConfig"]) => {
+  const definition = ADDABLE_DRIVERS.find((option) => option.driverKind === driver);
+  const secrets = new Set(
+    runtimeFields(definition, config)
+      .filter((field) => field.secret)
+      .map((field) => field.key),
+  );
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      secrets.has(key) && typeof value === "string" ? "" : value,
+    ]),
+  );
+};
+
+const withVariable = (
+  variables: ProvidersSettingsModel["addVariables"],
+  index: number,
+  patch: Partial<ProvidersSettingsModel["addVariables"][number]>,
+) => variables.map((variable, at) => (at === index ? { ...variable, ...patch } : variable));
 
 const createProvider = (plan: Extract<CreatePlan, { readonly kind: "create" }>) =>
   MutateProviderInstance.make({
@@ -584,9 +681,6 @@ const authStep = (
 
 const AUTH_ACTIVE = new Set(["starting", "waiting", "verifying"]);
 const INSTALL_RUNNING = new Set(["downloading", "extracting", "verifying"]);
-
-const secretSlot = (instanceId: ProviderInstanceId, target: string, key: string) =>
-  `${instanceId}:${target}:${key}`;
 
 /** Writes a secret value or reference into the config key, env field or generic variable. */
 function withSecretValue(
@@ -774,17 +868,23 @@ const ListRow = (
               )
               .children(
                 updating ? null : StatusDot(h, row),
-                h.span
-                  .class("line-clamp-2 [overflow-wrap:anywhere]")
-                  .children(
-                    updating
-                      ? m(
-                          msg`Updating · ${{ progress: row.live?.updateMessage ?? m(msg("Starting update")) }}`,
-                        )
-                      : needsAttention && detail
-                        ? `${summary.headline} · ${detail}`
-                        : summary.headline,
-                  ),
+                StatusDiagnostic(h, {
+                  key: `list-status-diagnostic-${row.instanceId}`,
+                  detail: statusDiagnostic(row, live, summary.detail),
+                  className: "pointer-events-auto line-clamp-2 [overflow-wrap:anywhere]",
+                  inline: true,
+                  children: h.span
+                    .attr("aria-live", "polite")
+                    .children(
+                      updating
+                        ? m(
+                            msg`Updating · ${{ progress: updateProgressOf(m, live, true) ?? m(msg("Starting update")) }}`,
+                          )
+                        : needsAttention && detail
+                          ? `${summary.headline} · ${detail}`
+                          : summary.headline,
+                    ),
+                }),
               ),
           ),
         ),
@@ -881,10 +981,17 @@ const advisoryAction = (
   live: ProviderVersionFacts | undefined,
   advisory: ProviderAdvisory,
 ) =>
-  // "Install vX" needs a target version the update RPC can't take from this page yet.
-  advisory.targetVersion === null && (advisory.isReinstall || canUpdateFromSettings(live))
-    ? Msg.PressedUpdate({ instanceId: row.instanceId, driver: row.driver })
-    : null;
+  advisory.targetVersion !== null
+    ? canInstallRecommended(live)
+      ? Msg.PressedUpdate({
+          instanceId: row.instanceId,
+          driver: row.driver,
+          targetVersion: advisory.targetVersion,
+        })
+      : null
+    : advisory.isReinstall || canUpdateFromSettings(live)
+      ? Msg.PressedUpdate({ instanceId: row.instanceId, driver: row.driver, targetVersion: null })
+      : null;
 
 const updateProgressOf = (m: M, live: ProviderVersionFacts | undefined, updating: boolean) =>
   updating
@@ -1041,14 +1148,22 @@ const AdvisoryPopover = (
                           h.code
                             .class("min-w-0 flex-1 truncate font-mono text-2xs text-foreground")
                             .children(advisory.updateCommand),
-                          CopyButton(h, {
+                          Tooltip.Trigger(h, {
                             key: `copy-update-${key}`,
-                            text: advisory.updateCommand,
-                            label: m(msg("Copy update command")),
-                            tooltip: m(msg("Copy command")),
-                            iconOnly: true,
-                            onFailed: (message) =>
-                              Msg.FailedCopyUpdateCommand({ provider: row.displayName, message }),
+                            label: m(msg("Copy command")),
+                            render: (trigger) =>
+                              Button(h, {
+                                variant: "ghost-muted",
+                                size: "icon-xs",
+                                element: trigger(h.button),
+                                onPress: Msg.PressedCopyUpdateCommand({
+                                  provider: row.displayName,
+                                  command: advisory.updateCommand ?? "",
+                                }),
+                              })
+                                .class("shrink-0")
+                                .attr("aria-label", m(msg("Copy update command")))
+                                .children(LucideIcon(h, Copy, { size: 12 })),
                           }),
                         )
                     : null,
@@ -1070,6 +1185,48 @@ const showsAcpSessions = (
   (live.auth.canLogout === true && live.setup?.canAuthenticate !== true) ||
   live.configurableProviders === true;
 
+/** apps/web's statusDiagnostic: a compatibility problem's full message, behind its short label. */
+const statusDiagnostic = (
+  row: AgentsProviderRow,
+  live: ProviderVersionFacts | undefined,
+  detail: string | null,
+) => {
+  const key = providerStatusKey(row);
+  const compatibility = row.enabled ? live?.compatibilityAdvisory?.status : undefined;
+  return compatibility !== undefined &&
+    compatibility !== "supported" &&
+    compatibility !== "unknown" &&
+    (key === "warning" || key === "error")
+    ? detail
+    : null;
+};
+
+/** apps/web's ProviderStatusDiagnostic: the status line is the tooltip's focusable trigger. */
+const StatusDiagnostic = (
+  h: H,
+  options: {
+    readonly key: string;
+    readonly detail: string | null;
+    readonly className: string;
+    /** The list row's line sits inside a span, so it stays phrasing content. */
+    readonly inline?: boolean;
+    readonly children: View.Content<ProvidersMessage>;
+  },
+) =>
+  options.detail === null
+    ? (options.inline ? h.span : h.div).class(options.className).children(options.children)
+    : Tooltip.Trigger(h, {
+        key: options.key,
+        label: options.detail,
+        render: (trigger) =>
+          trigger(h.button.attr("type", "button"))
+            .class(
+              options.className,
+              "cursor-default text-left outline-none focus-visible:ring-2 focus-visible:ring-ring",
+            )
+            .children(options.children),
+      });
+
 const StatusRow = (
   h: H,
   m: M,
@@ -1090,24 +1247,26 @@ const StatusRow = (
   return Settings.Row(h, {
     title: m(msg("Status")),
     status: [
-      h.div
-        .class("flex min-w-0 flex-wrap items-baseline gap-x-1.5")
-        .attr(
-          "title",
-          advisory?.isWarning && needsAttention ? (summary.detail ?? undefined) : undefined,
-        )
-        .children(
-          row.enabled && row.live?.authStatus === "authenticated" && row.live.authEmail
-            ? [
-                needsAttention ? StatusDot(h, row) : null,
-                h.span
-                  .class("min-w-0 max-w-full")
-                  .children(m(msg`Authenticated as ${{ email: row.live.authEmail }}`)),
-                row.live.authLabel ? h.span.children(`· ${row.live.authLabel}`) : null,
-                detailNode,
-              ]
-            : [StatusDot(h, row), h.span.children(summary.headline), detailNode],
-        ),
+      StatusDiagnostic(h, {
+        key: `status-diagnostic-${row.instanceId}`,
+        detail: statusDiagnostic(row, live, summary.detail),
+        className: "flex min-w-0 flex-wrap items-baseline gap-x-1.5",
+        // `contents` keeps the row's wrapping layout on the parts inside.
+        children: h.span
+          .class("contents")
+          .children(
+            row.enabled && row.live?.authStatus === "authenticated" && row.live.authEmail
+              ? [
+                  needsAttention ? StatusDot(h, row) : null,
+                  h.span
+                    .class("min-w-0 max-w-full")
+                    .children(m(msg`Authenticated as ${{ email: row.live.authEmail }}`)),
+                  row.live.authLabel ? h.span.children(`· ${row.live.authLabel}`) : null,
+                  detailNode,
+                ]
+              : [StatusDot(h, row), h.span.children(summary.headline), detailNode],
+          ),
+      }),
       restartNotice
         ? h.p
             .attr("aria-live", "polite")
@@ -1198,7 +1357,9 @@ const Editor = (
   model: ProvidersSettingsModel,
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
   live: ProviderVersionFacts | undefined,
+  pushed: ServerProvider | undefined,
 ) => {
+  const pushedModels = pushed?.models;
   const version = providerVersionLabel(row.live?.version);
   const updating = model.updating.includes(row.instanceId) || isProviderUpdateRunning(row);
   const advisory = providerAdvisory(live, row.enabled, m);
@@ -1208,9 +1369,29 @@ const Editor = (
     row.driver === "codex" && configValue(row.instance.config, "setupMode") === "managed";
   // apps/web's setup slot: Antigravity and managed Codex get their own setup, others sign in.
   const setupRows = [
-    codexManaged ? CodexSetupRow(h, m, row) : null,
-    row.driver === "antigravity" || codexManaged ? InstallRow(h, m, row, model) : null,
-    row.live && (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
+    // apps/web's CodexSetupSection owns a managed Codex instance's runtime and ChatGPT sign-in.
+    codexManaged
+      ? CodexSetup(h, {
+          key: `codex-setup:${environment.environmentId}:${row.instanceId}`,
+          props: {
+            environmentId: environment.environmentId,
+            instanceId: row.instanceId,
+            provider: codexProviderFacts(row),
+            enabled: row.enabled,
+            readOnly: false,
+            autoStart: false,
+            allowExistingCli: true,
+          },
+          onEmit: (event) =>
+            event._tag === "RequestedExistingCli"
+              ? Msg.ChangedCodexSetupMode({ instanceId: row.instanceId, mode: "existing" })
+              : undefined,
+        })
+      : null,
+    row.driver === "antigravity" ? InstallRow(h, m, row, model) : null,
+    !codexManaged &&
+    row.live &&
+    (row.live.canAuthenticate || (row.driver === "acpRegistry" && row.live.installed))
       ? AccountRow(h, m, row, model, environment.environmentLabel)
       : null,
     ...EnvironmentFields(h, m, row, environment, model, locks),
@@ -1310,12 +1491,23 @@ const Editor = (
             ),
           ],
         })
-      : fields.length > 0 || showsCommandArguments(row.definition, row.instance.config)
-        ? Settings.Section(h, {
-            title: m(msg("Runtime")),
-            children: RuntimeFields(h, m, row, environment, model, locks),
+      : codexManaged
+        ? CodexManagedRuntime(h, {
+            key: `codex-runtime:${row.instanceId}`,
+            props: {
+              environmentId: environment.environmentId,
+              instanceId: row.instanceId,
+              homePath: pushed?.runtimePaths?.homePath ?? null,
+              shadowHomePath: pushed?.runtimePaths?.shadowHomePath ?? null,
+              pathsKnown: pushed?.runtimePaths !== undefined,
+            },
           })
-        : null,
+        : fields.length > 0 || showsCommandArguments(row.definition, row.instance.config)
+          ? Settings.Section(h, {
+              title: m(msg("Runtime")),
+              children: RuntimeFields(h, m, row, environment, model, locks),
+            })
+          : null,
     Settings.Section(h, {
       title: m(msg("Environment")),
       children: [VariablesEditor(h, m, row, environment, model, locks)],
@@ -1330,7 +1522,17 @@ const Editor = (
       ? null
       : Settings.Section(h, {
           title: m(msg("Models")),
-          children: [ModelsList(h, m, row, environment, settings, model)],
+          children: [
+            ModelsList(
+              h,
+              m,
+              row,
+              environment,
+              settings,
+              model,
+              (pushedModels ?? []).filter((entry) => !entry.isCustom),
+            ),
+          ],
         }),
   );
 };
@@ -1350,6 +1552,12 @@ export const restoreProvidersSettings = (
   terminalError: {},
   acpPreparing: null,
   addSaving: false,
+  addVariables: model.addVariables.map((variable) =>
+    variable.sensitive && typeof variable.value === "string"
+      ? { ...variable, value: "" }
+      : variable,
+  ),
+  addConfig: withoutTypedSecrets(model.addDriver, model.addConfig),
   refreshing: false,
   updating: [],
   updatingAll: false,
@@ -1422,6 +1630,7 @@ export const ProvidersSettingsLayers = [
   GetAgentsProviderSettings.layer,
   SearchAcpRegistry.layer,
   MutateProviderInstance.layer,
+  CreateChatGptAccount.layer,
   RefreshProviders.layer,
   UpdateProvider.layer,
   RunProviderAuth.layer,
@@ -1434,7 +1643,6 @@ export const ProvidersSettingsLayers = [
   GetTextGeneratorModels.layer,
   LiveProviderUpdateMachines.layer,
   UpdateAllProviders.layer,
-  GetAcpSessions.layer,
 ] as const;
 
 /** The page without its Layers, for the settings content that provides them. */
@@ -1470,6 +1678,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     addAcpAgent: null,
     addSaving: false,
     addCreatedInstanceId: null,
+    addCommandArgs: [],
+    addVariables: [],
     chatGptAccountName: null,
     chatGptInstanceId: null,
     chatGptCreating: false,
@@ -1477,9 +1687,9 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     acpPreparing: null,
     acpPrepareError: null,
     removal: null,
-    secretSource: {},
     variableDraft: null,
     customModelDraft: null,
+    customModelEdit: null,
     modelFilter: "",
     overrideProjectId: null,
     nowMs: Date.now(),
@@ -1491,6 +1701,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         removal: null,
         variableDraft: null,
         customModelDraft: null,
+        customModelEdit: null,
         modelFilter: "",
       }),
     ToggledProviderEnabled: ($, { instanceId, enabled }) =>
@@ -1504,11 +1715,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
             ),
           ),
     CompletedRefresh: ($, { error }) => $.evolve({ refreshing: false, error }),
-    PressedUpdate: ($, { instanceId, driver }) =>
+    PressedUpdate: ($, { instanceId, driver, targetVersion }) =>
       $.model.updating.includes(instanceId)
         ? $.model
         : $.evolve({ updating: (ids) => [...ids, instanceId] }).run(
-            UpdateProvider.make({ instanceId, driver }).pipe(
+            UpdateProvider.make({ instanceId, driver, targetVersion }).pipe(
               agentsResult((error) => Msg.CompletedUpdate({ instanceId, driver, error })),
             ),
           ),
@@ -1546,6 +1757,20 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         : $.model.advisoryOpen === key
           ? $.evolve({ advisoryOpen: null })
           : $.model,
+    PressedCopyUpdateCommand: ($, { provider, command }) =>
+      $.run(CopyUpdateCommand.make({ command, provider })),
+    CopiedUpdateCommand: ($, { provider }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "provider-update-command-copied",
+          variant: "success",
+          title: m(msg`${{ provider }} update command copied`),
+          description: m(msg("Run it in a terminal when you are ready to update.")),
+        }),
+      );
+    },
     FailedCopyUpdateCommand: ($, { provider, message }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
@@ -1605,56 +1830,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         );
       }),
     PressedClearRuntimeField: ($, { instanceId, key }) =>
+      withRow($, instanceId, (row) => $.run(upsert(row, withConfigValue(row.instance, key, "")))),
+    ChangedSecret: ($, { instanceId, target, key, secret }) =>
       withRow($, instanceId, (row) =>
-        $.evolve({
-          secretSource: (sources) => {
-            const { [secretSlot(instanceId, "config", key)]: _drop, ...rest } = sources;
-            return rest;
-          },
-        }).run(upsert(row, withConfigValue(row.instance, key, ""))),
+        $.run(upsert(row, withSecretValue(row, target, key, secret ?? ""))),
       ),
-    ChangedSecretSource: ($, { instanceId, target, key, providerId }) => {
-      const slot = secretSlot(instanceId, target, key);
-      const step = $.evolve({ secretSource: (sources) => ({ ...sources, [slot]: providerId }) });
-      if (providerId !== null) return step;
-      return withRow($, instanceId, (row) => {
-        const current =
-          target === "config"
-            ? configValue(row.instance.config, key)
-            : key.startsWith("variable:")
-              ? genericVariables(row).find((entry) => `variable:${entry.name}` === key)?.value
-              : row.instance.environment?.find((entry) => entry.name === key)?.value;
-        return typeof current === "object" && current !== null
-          ? step.run(upsert(row, withSecretValue(row, target, key, "")))
-          : step;
-      });
-    },
-    ChangedSecretReference: ($, { instanceId, target, key, value }) =>
-      withRow($, instanceId, (row, environment) => {
-        const slot = secretSlot(instanceId, target, key);
-        const current =
-          target === "config"
-            ? configValue(row.instance.config, key)
-            : key.startsWith("variable:")
-              ? genericVariables(row).find((entry) => `variable:${entry.name}` === key)?.value
-              : row.instance.environment?.find((entry) => entry.name === key)?.value;
-        const provider =
-          $.model.secretSource[slot] ||
-          (isSecretReference(current) ? current.provider : environment.secretProviders[0]?.id);
-        if (!provider) return $.model;
-        const trimmed = value.trim();
-        return $.run(
-          upsert(
-            row,
-            withSecretValue(
-              row,
-              target,
-              key,
-              trimmed.length === 0 ? "" : { provider, reference: trimmed },
-            ),
-          ),
-        );
-      }),
     ChangedCommandArgument: ($, { instanceId, index, value }) =>
       withRow($, instanceId, (row) => {
         const args = [...commandArguments(row.instance.config)];
@@ -1925,6 +2105,43 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         );
       });
     },
+    PressedEditCustomModel: ($, { instanceId, slug }) =>
+      withRow($, instanceId, (row) => {
+        const current = $.model.customModelEdit;
+        if (current?.instanceId === instanceId && current.draft.slug === slug) {
+          return $.evolve({ customModelEdit: null });
+        }
+        const entry = customModels(row).find((model) => model.slug === slug);
+        return entry === undefined
+          ? $.model
+          : $.evolve({
+              customModelEdit: { instanceId, draft: draftFromDefinition(entry), error: null },
+            });
+      }),
+    ChangedCustomModelEdit: ($, { draft, clearError }) =>
+      $.evolve({
+        customModelEdit: (edit) =>
+          edit === null ? null : { ...edit, draft, error: clearError ? null : edit.error },
+      }),
+    PressedCancelCustomModelEdit: ($) => $.evolve({ customModelEdit: null }),
+    PressedSaveCustomModelEdit: ($) => {
+      const edit = $.model.customModelEdit;
+      if (edit === null) return $.model;
+      const problem = validateDraft(edit.draft, messagesFor($.reads.i18n.locale));
+      if (problem !== null) return $.evolve({ customModelEdit: { ...edit, error: problem } });
+      const next = definitionFromDraft(edit.draft);
+      return withRow($, edit.instanceId, (row) =>
+        $.evolve({ customModelEdit: null }).run(
+          upsert(
+            row,
+            withCustomModels(
+              row.instance,
+              customModels(row).map((model) => (model.slug === next.slug ? next : model)),
+            ),
+          ),
+        ),
+      );
+    },
     // apps/web also drops the model from the instance's order and favorites.
     PressedRemoveCustomModel: ($, { instanceId, slug }) =>
       withRow($, instanceId, (row) => {
@@ -1936,6 +2153,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         return $.evolve({
           customModelDraft: (draft) =>
             draft === null || draft.instanceId !== instanceId ? draft : { ...draft, error: null },
+          customModelEdit: (edit) =>
+            edit?.instanceId === instanceId && edit.draft.slug === slug ? null : edit,
         }).run(
           upsert(
             row,
@@ -2114,6 +2333,8 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addAcpAgent: null,
         addSaving: false,
         addCreatedInstanceId: null,
+        addCommandArgs: [],
+        addVariables: [],
         chatGptAccountName: null,
         chatGptInstanceId: null,
         acpQuery: "",
@@ -2137,6 +2358,10 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       $.evolve({ addConfig: (config) => ({ ...config, [key]: value }) }),
     ToggledAddConfigField: ($, { key, value }) =>
       $.evolve({ addConfig: (config) => ({ ...config, [key]: value }) }),
+    ChangedAddConfigSecret: ($, { key, value }) =>
+      $.evolve({ addConfig: (config) => ({ ...config, [key]: Redacted.value(value) }) }),
+    ChangedAddConfigSecretReference: ($, { key, secret }) =>
+      $.evolve({ addConfig: (config) => ({ ...config, [key]: secret ?? "" }) }),
     PressedAcpManual: ($) =>
       $.evolve({
         ...switchAddDriver($.model, ACP_REGISTRY_DRIVER),
@@ -2156,7 +2381,50 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         addLabel: messagesFor($.reads.i18n.locale)(msg("Local ACP")),
         addInstanceId: null,
         addAttempted: false,
+        addCommandArgs: [],
+        addVariables: [],
       }),
+    PressedAddLocalArgument: ($) => $.evolve({ addCommandArgs: (args) => [...args, ""] }),
+    ChangedLocalArgument: ($, { index, value }) =>
+      $.evolve({
+        addCommandArgs: (args) => args.map((arg, at) => (at === index ? value : arg)),
+      }),
+    PressedRemoveLocalArgument: ($, { index }) =>
+      $.evolve({ addCommandArgs: (args) => args.filter((_, at) => at !== index) }),
+    // apps/web adds a variable as sensitive.
+    PressedAddLocalVariable: ($) =>
+      $.evolve({
+        addVariables: (variables) => [...variables, { name: "", value: "", sensitive: true }],
+      }),
+    ChangedLocalVariableName: ($, { index, value }) =>
+      $.evolve({ addVariables: (variables) => withVariable(variables, index, { name: value }) }),
+    ChangedLocalVariableValue: ($, { index, value }) =>
+      $.evolve({
+        addVariables: (variables) =>
+          withVariable(variables, index, { value: Redacted.value(value) }),
+      }),
+    ChangedLocalVariableSecret: ($, { index, secret }) =>
+      $.evolve({
+        addVariables: (variables) => withVariable(variables, index, { value: secret ?? "" }),
+      }),
+    ToggledLocalVariableSensitive: ($, { index }) =>
+      $.evolve({
+        addVariables: (variables) =>
+          withVariable(variables, index, { sensitive: !variables[index]?.sensitive }),
+      }),
+    // Back to a typed value drops a saved reference, as the field's own picker does.
+    ChangedLocalVariableSource: ($, { index, provider }) =>
+      $.evolve({
+        addVariables: (variables) =>
+          withVariable(variables, index, {
+            source: provider,
+            ...(provider === null && typeof variables[index]?.value !== "string"
+              ? { value: "" }
+              : {}),
+          }),
+      }),
+    PressedRemoveLocalVariable: ($, { index }) =>
+      $.evolve({ addVariables: (variables) => variables.filter((_, at) => at !== index) }),
     PressedAcpSearchRegistry: ($) => $.evolve({ addAcpMode: null, addAttempted: false }),
     ChangedAddLabel: ($, { value }) => $.evolve({ addLabel: value }),
     ChangedAddInstanceId: ($, { value }) => $.evolve({ addInstanceId: value }),
@@ -2173,34 +2441,29 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
       const name = $.model.chatGptAccountName?.trim() ?? "";
       if (environment === null || name.length === 0) return $.model;
       if ($.model.chatGptCreating || $.model.chatGptInstanceId !== null) return $.model;
-      const displayName = chatGptAccountLabel(name);
-      const instanceId = nextInstanceId("codex", displayName, environment);
       return $.evolve({ chatGptCreating: true }).run(
-        MutateProviderInstance.make({
-          mutation: {
-            operation: "create",
-            instanceId,
-            instance: {
-              driver: ProviderDriverKind.make("codex"),
-              displayName,
-              enabled: true,
-              config: { enabled: true, setupMode: "managed" },
-            },
-          },
-        }).pipe(agentsResult((error) => Msg.CreatedChatGptAccount({ instanceId, error }))),
+        CreateChatGptAccount.make({ displayName: chatGptAccountLabel(name) }).pipe(
+          Command.match({
+            onSuccess: (instanceId) => Msg.CreatedChatGptAccount({ instanceId, error: null }),
+            onFailure: (error) =>
+              Msg.FailedCreateChatGptAccount({
+                error: SettingsAgentsApi.settingsAgentsErrorText(error),
+              }),
+          }),
+        ),
       );
     },
     // apps/web's AddCodexAccountDialog keeps the dialog open and starts the new account's sign-in.
+    FailedCreateChatGptAccount: ($, { error }) => $.evolve({ chatGptCreating: false, error }),
     CreatedChatGptAccount: ($, { instanceId, error }) =>
       error !== null
         ? $.evolve({ chatGptCreating: false, error })
-        : $.evolve({
+        : // The dialog's CodexSetup installs the runtime and starts the sign-in itself.
+          $.evolve({
             chatGptCreating: false,
             chatGptInstanceId: instanceId,
             selectedInstanceId: instanceId,
-            authPending: instanceId,
-            authWatching: instanceId,
-          }).run(authStep("start", instanceId, undefined)),
+          }),
     // apps/web's resolveWizardNavigation; the registry flow saves where its Sign in step starts.
     ChangedAddStep: ($, { step }) => {
       const model = $.model;
@@ -2279,7 +2542,19 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         ? $.model
         : $.evolve({ acpPreparing: agent.id, acpPrepareError: null }).run(
             PrepareAcpAgent.make({ agentId: agent.id }).pipe(
-              agentsResult((error) => Msg.CompletedPrepareAcp({ agent, error })),
+              // apps/web's applyAcpRegistryPrepareResult: preparing may settle another version.
+              Command.match({
+                onSuccess: ({ agentId, version, distribution }) =>
+                  Msg.CompletedPrepareAcp({
+                    agent: { ...agent, id: agentId, version, distribution },
+                    error: null,
+                  }),
+                onFailure: (error) =>
+                  Msg.CompletedPrepareAcp({
+                    agent,
+                    error: SettingsAgentsApi.settingsAgentsErrorText(error),
+                  }),
+              }),
             ),
           ),
     // apps/web's handleAcpPrepared: the agent is picked and the wizard moves to its Identity.
@@ -2478,6 +2753,11 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
                             model,
                             projects,
                             liveProviderOf(h.queries.config, selected),
+                            AsyncResult.isSuccess(h.queries.config)
+                              ? h.queries.config.value.providers.find(
+                                  (provider) => provider.instanceId === selected.instanceId,
+                                )
+                              : undefined,
                           )
                         : h.div
                             .class("p-6 text-sm text-muted-foreground")

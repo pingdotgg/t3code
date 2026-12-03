@@ -155,7 +155,10 @@ it.effect("providers: toggle, update, add and remove an instance", () =>
     yield* play.click(
       Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Continue")),
     );
-    yield* play.expect(Locator.text("Complete sign-in in the terminal below.")).toExist();
+    // The fixture reports every provider signed in, so the dialog closes as apps/web's does and the
+    // new managed account opens with its ChatGPT account row.
+    yield* play.expect(Locator.text("ChatGPT account")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Change account" })).toExist();
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
@@ -173,7 +176,11 @@ it.effect("access: create a pairing link and revoke other clients", () =>
     yield* play.click(
       Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Create link")),
     );
-    yield* play.expect(Locator.text("code-pairing-1")).toExist();
+    // A loopback page has no link another device can open, and tests have no clipboard, so
+    // the row offers the code to copy by hand, as apps/web does.
+    yield* play.click(HtmlLocator.role("button", { name: "Show code" }));
+    yield* play.expect(HtmlLocator.role("textbox")).toHaveValue("code-pairing-1");
+    yield* play.click(HtmlLocator.role("button", { name: "Done" }));
     yield* play.expect(Locator.text("Phone")).toExist();
     const access = yield* (yield* SettingsAgentsApi.SettingsAgentsApi).access;
     if (access.pairingLinks.at(-1)?.scopes.includes(TERMINAL_OPERATE_SCOPE)) {
@@ -336,34 +343,40 @@ it.effect("devices: add, test, edit and remove an SSH host; check an Expo accoun
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
-it.effect("access shows a QR code and copies; browser search engine needs a valid custom URL", () =>
-  Effect.gen(function* () {
-    const access = yield* mount("access");
-    yield* access.click(HtmlLocator.role("button", { name: "Create link" }));
-    yield* access.click(
-      Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Create link")),
-    );
-    yield* access
-      .expect(HtmlLocator.role("img", { name: "Pairing link. Scan to open on another device" }))
-      .toExist();
-    yield* access.click(HtmlLocator.role("button", { name: "Copy code only" }));
-    yield* access.expect(HtmlLocator.role("button", { name: "Copied" })).toExist();
+it.effect(
+  "access reveals a code to copy by hand; browser search engine needs a valid custom URL",
+  () =>
+    Effect.gen(function* () {
+      const access = yield* mount("access");
+      yield* access.click(HtmlLocator.role("button", { name: "Create link" }));
+      yield* access.click(
+        Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Create link")),
+      );
+      yield* access.click(HtmlLocator.role("button", { name: "Show code" }));
+      yield* access.expect(Locator.text("Pairing code")).toExist();
+      yield* access
+        .expect(
+          Locator.text(
+            "Clipboard copy is unavailable here. Manually copy this code into another client.",
+          ),
+        )
+        .toExist();
 
-    const browser = yield* mount("browser");
-    yield* browser
-      .expect(HtmlLocator.role("combobox", { name: "Search engine" }))
-      .toHaveText("DuckDuckGo");
-    yield* browser.click(HtmlLocator.role("combobox", { name: "Search engine" }));
-    yield* browser.click(HtmlLocator.role("option", { name: "Custom" }));
-    yield* browser
-      .expect(Locator.text("Enter an http or https URL containing %s.", { exact: false }))
-      .toExist();
-    yield* browser.type(HtmlLocator.label("Custom search URL"), "https://example.com/?q=%s");
-    yield* browser.keydown(HtmlLocator.label("Custom search URL"), "Enter");
-    yield* browser
-      .expect(Locator.text("Enter an http or https URL containing %s.", { exact: false }))
-      .toHaveCount(0);
-  }).pipe(Effect.provide(makeTestLayer())),
+      const browser = yield* mount("browser");
+      yield* browser
+        .expect(HtmlLocator.role("combobox", { name: "Search engine" }))
+        .toHaveText("DuckDuckGo");
+      yield* browser.click(HtmlLocator.role("combobox", { name: "Search engine" }));
+      yield* browser.click(HtmlLocator.role("option", { name: "Custom" }));
+      yield* browser
+        .expect(Locator.text("Enter an http or https URL containing %s.", { exact: false }))
+        .toExist();
+      yield* browser.type(HtmlLocator.label("Custom search URL"), "https://example.com/?q=%s");
+      yield* browser.keydown(HtmlLocator.label("Custom search URL"), "Enter");
+      yield* browser
+        .expect(Locator.text("Enter an http or https URL containing %s.", { exact: false }))
+        .toHaveCount(0);
+    }).pipe(Effect.provide(makeTestLayer())),
 );
 
 it.effect("secrets: the remove confirm lists what reads from the provider", () =>
@@ -444,6 +457,20 @@ it.effect("providers: variables, custom models, terminal sign-in and usage sourc
       ),
     );
     yield* play.expect(HtmlLocator.role("button", { name: "Remove gpt-5-experimental" })).toExist();
+
+    // apps/web's CustomModelEditor: rename, refuse an option without an id, then save.
+    yield* play.click(HtmlLocator.role("button", { name: "Edit gpt-5-experimental" }));
+    yield* play.type(
+      Locator.attr("id", "custom-model-name-gpt-5-experimental"),
+      "GPT Experimental",
+    );
+    yield* play.click(HtmlLocator.role("button", { name: "Custom option" }));
+    yield* play.click(Locator.text("Save"));
+    yield* play.expect(Locator.text("Option 1 needs an id.")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Remove option 1" }));
+    yield* play.click(Locator.text("Save"));
+    yield* play.expect(Locator.text("GPT Experimental")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove option 1" })).toHaveCount(0);
     yield* play.click(HtmlLocator.role("button", { name: "Add GPT-5 to favorites" }));
     yield* play
       .expect(HtmlLocator.role("button", { name: "Remove GPT-5 from favorites" }))

@@ -8,19 +8,17 @@ import {
   isSecretReference,
   type ProjectId,
   type ProviderInstanceId,
-  type SecretProviderId,
   type SecretReference,
 } from "@t3tools/contracts";
 
 import { Icons } from "../Icons.ts";
-import type { AgentsEnvironment, AgentsSecretProvider } from "../../domain/settings/AgentsModel.ts";
+import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { MountProviderAuthTerminal } from "./AgentsProviderAuthTerminal.ts";
 import {
   commandArguments,
   configValue,
   displayModels,
   genericVariables,
-  readCodexSetupMode,
   runtimeFields,
   showsCommandArguments,
   type AgentsManagedLocks,
@@ -33,7 +31,10 @@ import {
   type ProvidersSettingsMessage,
   type ProvidersSettingsModel,
 } from "./AgentsProvidersState.ts";
-import { ArrowDown, ArrowUp, Plus, Star, X } from "lucide";
+import { ArrowDown, ArrowUp, Pencil, Plus, Star, X } from "lucide";
+
+import { CustomModelEditor, type CopyFromModel } from "./AgentsCustomModelEditor.ts";
+import { SecretSourceInput } from "./SecretSourceInput.ts";
 
 import { SettingsSelect } from "./DataSelect.ts";
 import {
@@ -91,8 +92,8 @@ const ClearButton = (
     .children(Icons.x(h, 12));
 
 /**
- * A secret field that holds either a typed value or a reference to a secret provider. Typed
- * values are never sent back, so a saved one shows as a placeholder.
+ * apps/web's SecretSourceInput: a typed value or a secret-provider reference. Typed values are
+ * never sent back, so a saved one shows as configured.
  */
 export const SecretSourceControl = (
   h: H,
@@ -103,57 +104,44 @@ export const SecretSourceControl = (
     readonly value: unknown;
     readonly configured: boolean;
     readonly placeholder?: string | null | undefined;
-    readonly providers: ReadonlyArray<AgentsSecretProvider>;
-    readonly pickedSource: SecretProviderId | null | undefined;
-    readonly onSource: (providerId: SecretProviderId | null) => ProvidersSettingsMessage;
+    readonly environment: AgentsEnvironment;
+    /** False for plain secret fields, which apps/web draws with SecretInput. */
+    readonly references: boolean;
     readonly onValue: (value: string) => ProvidersSettingsMessage;
-    readonly onReference: (reference: string) => ProvidersSettingsMessage;
-    readonly onClear: ProvidersSettingsMessage;
+    readonly onSecret: (secret: SecretReference | null) => ProvidersSettingsMessage;
+    readonly onClear: ProvidersSettingsMessage | null;
     readonly disabled?: boolean | undefined;
+    readonly mono?: boolean | undefined;
   },
 ) => {
   const reference: SecretReference | null = isSecretReference(options.value) ? options.value : null;
-  const source = reference?.provider ?? options.pickedSource ?? "";
-  const hasValue = reference !== null || options.configured;
-  return h.div.class("flex w-full min-w-0 items-center gap-2 sm:w-auto").children(
-    options.providers.length > 0
-      ? SettingsSelect(h, {
-          key: `secret-source:${options.slot}`,
-          label: m(msg`${{ label: options.label }} source`),
-          value: source,
-          disabled: options.disabled,
-          options: [
-            {
-              value: "",
-              label: m(msg({ context: "secret source: a value typed in directly" })`Value`),
-            },
-            ...options.providers.map((provider) => ({ value: provider.id, label: provider.label })),
-          ],
-          onChange: (providerId) => options.onSource(providerId === "" ? null : providerId),
-          width: "w-32",
-        })
-      : null,
-    source !== ""
-      ? CommitInput(h, m, {
-          label: options.label,
-          value: reference?.reference ?? "",
-          placeholder: "op://vault/item/field",
-          onCommit: options.onReference,
-          disabled: options.disabled,
-          mono: true,
-        })
-      : CommitInput(h, m, {
-          label: options.label,
-          value: "",
-          type: "password",
-          placeholder: options.configured
-            ? m(msg("Saved. Type to replace."))
-            : (options.placeholder ?? m(msg("Not set"))),
-          onCommit: options.onValue,
-          disabled: options.disabled,
+  return h.div
+    .class("flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56")
+    .children(
+      h.div.class(options.mono ? "min-w-0 flex-1 font-mono" : "min-w-0 flex-1").children(
+        SecretSourceInput(h, {
+          key: `secret:${options.slot}`,
+          props: {
+            value: reference ?? "",
+            sources: options.references ? options.environment.secretSources : [],
+            label: options.label,
+            canCheck: options.environment.secretSourceCheck,
+            configured: options.configured && reference === null,
+            placeholder: options.placeholder ?? null,
+            ...(options.disabled === undefined ? {} : { disabled: options.disabled }),
+          },
+          onEmit: (event) =>
+            event._tag === "CommittedValue"
+              ? options.onValue(event.value)
+              : event._tag === "ChangedSecret"
+                ? options.onSecret(event.secret)
+                : undefined,
         }),
-    hasValue ? ClearButton(h, m, options.label, options.onClear, options.disabled) : null,
-  );
+      ),
+      options.onClear !== null && (reference !== null || options.configured)
+        ? ClearButton(h, m, options.label, options.onClear, options.disabled)
+        : null,
+    );
 };
 
 const secretSlot = (instanceId: ProviderInstanceId, target: string, key: string) =>
@@ -164,8 +152,6 @@ const RuntimeFieldControl = (
   m: M,
   row: AgentsProviderRow,
   field: AgentsRuntimeField,
-  environment: AgentsEnvironment,
-  model: ProvidersSettingsModel,
   locked: boolean,
 ) => {
   const value = configValue(row.instance.config, field.key);
@@ -209,25 +195,6 @@ const RuntimeFieldControl = (
       .value(typeof value === "string" ? value : "")
       .on("change", ({ value: next }) => Msg.ChangedRuntimeField({ instanceId, key, value: next }));
   }
-  if (field.secret || field.acceptsSecretReference) {
-    const slot = secretSlot(instanceId, "config", key);
-    return SecretSourceControl(h, m, {
-      slot,
-      label: field.label,
-      value,
-      configured: typeof value === "string" && value.length > 0,
-      placeholder: field.placeholder,
-      providers: field.acceptsSecretReference ? environment.secretProviders : [],
-      pickedSource: model.secretSource[slot],
-      disabled: locked,
-      onSource: (providerId) =>
-        Msg.ChangedSecretSource({ instanceId, target: "config", key, providerId }),
-      onValue: (next) => Msg.ChangedRuntimeField({ instanceId, key, value: next }),
-      onReference: (next) =>
-        Msg.ChangedSecretReference({ instanceId, target: "config", key, value: next }),
-      onClear: Msg.PressedClearRuntimeField({ instanceId, key }),
-    });
-  }
   return CommitInput(h, m, {
     label: field.label,
     value: typeof value === "string" ? value : "",
@@ -248,13 +215,38 @@ export const RuntimeFields = (
 ) => [
   ...runtimeFields(row.definition, row.instance.config, m).map((field) => {
     const locked = locks?.configKeys.has(field.key) === true;
+    const instanceId = row.instanceId;
+    const key = field.key;
+    const value = configValue(row.instance.config, key);
     return h.div.key(field.key).children(
-      Settings.Row(h, {
-        title: field.label,
-        description: field.description ?? undefined,
-        status: locked ? locks!.reason : undefined,
-        control: RuntimeFieldControl(h, m, row, field, environment, model, locked),
-      }),
+      field.secret || field.acceptsSecretReference
+        ? Settings.Row(h, {
+            title: field.label,
+            description: field.description,
+            status: locked ? locks!.reason : undefined,
+            controls: [
+              SecretSourceControl(h, m, {
+                slot: secretSlot(instanceId, "config", key),
+                label: field.label,
+                value,
+                configured: typeof value === "string" && value.length > 0,
+                placeholder: field.placeholder,
+                environment,
+                references: field.acceptsSecretReference === true,
+                disabled: locked,
+                onValue: (next) => Msg.ChangedRuntimeField({ instanceId, key, value: next }),
+                onSecret: (secret) =>
+                  Msg.ChangedSecret({ instanceId, target: "config", key, secret }),
+                onClear: Msg.PressedClearRuntimeField({ instanceId, key }),
+              }),
+            ],
+          })
+        : Settings.Row(h, {
+            title: field.label,
+            description: field.description ?? undefined,
+            status: locked ? locks!.reason : undefined,
+            control: RuntimeFieldControl(h, m, row, field, locked),
+          }),
     );
   }),
   showsCommandArguments(row.definition, row.instance.config)
@@ -326,63 +318,58 @@ export const EnvironmentFields = (
     const locked =
       locks?.wholeEnvironment === true || locks?.environmentNames.has(field.name) === true;
     const instanceId = row.instanceId;
-    const control =
-      field.sensitive === false
-        ? h.div.class("flex items-center gap-2").children(
-            CommitInput(h, m, {
-              label: field.label,
-              value: typeof variable?.value === "string" ? variable.value : "",
-              placeholder: field.placeholder,
-              disabled: locked,
-              onCommit: (value) =>
-                Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
-            }),
-            variable
-              ? ClearButton(
-                  h,
-                  m,
-                  field.label,
-                  Msg.PressedClearEnvironmentField({ instanceId, name: field.name }),
-                  locked,
-                )
-              : null,
-          )
-        : SecretSourceControl(h, m, {
-            slot: secretSlot(instanceId, "environment", field.name),
-            label: field.label,
-            value: variable?.value,
-            configured:
-              variable?.valueRedacted === true ||
-              (typeof variable?.value === "string" && variable.value.length > 0),
-            placeholder: field.placeholder,
-            providers: environment.secretProviders,
-            pickedSource: model.secretSource[secretSlot(instanceId, "environment", field.name)],
-            disabled: locked,
-            onSource: (providerId) =>
-              Msg.ChangedSecretSource({
-                instanceId,
-                target: "environment",
-                key: field.name,
-                providerId,
-              }),
-            onValue: (value) =>
-              Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
-            onReference: (value) =>
-              Msg.ChangedSecretReference({
-                instanceId,
-                target: "environment",
-                key: field.name,
-                value,
-              }),
-            onClear: Msg.PressedClearEnvironmentField({ instanceId, name: field.name }),
-          });
     return h.div.key(field.name).children(
-      Settings.Row(h, {
-        title: field.label,
-        description: field.description,
-        status: locked ? locks!.reason : undefined,
-        control,
-      }),
+      field.sensitive === false
+        ? Settings.Row(h, {
+            title: field.label,
+            description: field.description,
+            status: locked ? locks!.reason : undefined,
+            control: h.div.class("flex items-center gap-2").children(
+              CommitInput(h, m, {
+                label: field.label,
+                value: typeof variable?.value === "string" ? variable.value : "",
+                placeholder: field.placeholder,
+                disabled: locked,
+                onCommit: (value) =>
+                  Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
+              }),
+              variable
+                ? ClearButton(
+                    h,
+                    m,
+                    field.label,
+                    Msg.PressedClearEnvironmentField({ instanceId, name: field.name }),
+                    locked,
+                  )
+                : null,
+            ),
+          })
+        : Settings.Row(h, {
+            title: field.label,
+            description: field.description,
+            status: locked ? locks!.reason : undefined,
+            controls: [
+              SecretSourceControl(h, m, {
+                slot: secretSlot(instanceId, "environment", field.name),
+                label: field.label,
+                value: variable?.value,
+                configured:
+                  variable?.valueRedacted === true ||
+                  (typeof variable?.value === "string" && variable.value.length > 0),
+                placeholder: field.placeholder,
+                environment,
+                references: true,
+                disabled: locked,
+                onValue: (value) =>
+                  Msg.ChangedEnvironmentField({ instanceId, name: field.name, value }),
+                onSecret: (secret) =>
+                  Msg.ChangedSecret({ instanceId, target: "environment", key: field.name, secret }),
+                onClear: variable
+                  ? Msg.PressedClearEnvironmentField({ instanceId, name: field.name })
+                  : null,
+              }),
+            ],
+          }),
     );
   });
 
@@ -434,28 +421,22 @@ export const VariablesEditor = (
                         configured:
                           variable.valueRedacted === true ||
                           (typeof variable.value === "string" && variable.value.length > 0),
-                        providers: environment.secretProviders,
-                        pickedSource:
-                          model.secretSource[
-                            secretSlot(instanceId, "environment", `variable:${variable.name}`)
-                          ],
+                        placeholder: m(
+                          msg({ context: "placeholder for an environment variable value" })`value`,
+                        ),
+                        environment,
+                        references: true,
                         disabled: locked,
-                        onSource: (providerId) =>
-                          Msg.ChangedSecretSource({
-                            instanceId,
-                            target: "environment",
-                            key: `variable:${variable.name}`,
-                            providerId,
-                          }),
+                        mono: true,
                         onValue: (value) => Msg.ChangedVariableValue({ instanceId, index, value }),
-                        onReference: (value) =>
-                          Msg.ChangedSecretReference({
+                        onSecret: (secret) =>
+                          Msg.ChangedSecret({
                             instanceId,
                             target: "environment",
                             key: `variable:${variable.name}`,
-                            value,
+                            secret,
                           }),
-                        onClear: Msg.ChangedVariableValue({ instanceId, index, value: "" }),
+                        onClear: null,
                       })
                     : CommitInput(h, m, {
                         label: m(msg`Environment variable value ${{ number: index + 1 }}`),
@@ -571,9 +552,12 @@ export const ModelsList = (
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
   model: ProvidersSettingsModel,
+  /** The pushed provider's built-in models, with the options "Copy from…" copies. */
+  builtInModels: ReadonlyArray<CopyFromModel> = [],
 ) => {
   const instanceId = row.instanceId;
   const hidden = environment.hiddenModels[instanceId] ?? [];
+  const editing = model.customModelEdit?.instanceId === instanceId ? model.customModelEdit : null;
   const order = settings?.settings.providerModelPreferences?.[instanceId]?.modelOrder ?? [];
   const favorites = new Set(
     (settings?.settings.favorites ?? [])
@@ -738,6 +722,21 @@ export const ModelsList = (
             : null,
           entry.isCustom
             ? Tooltip.Trigger(h, {
+                key: `edit:${entry.slug}`,
+                label: m(msg("Edit name and options")),
+                render: (trigger) =>
+                  Button(h, {
+                    variant: "ghost-muted",
+                    size: "icon-micro",
+                    element: trigger(h.button),
+                    onPress: Msg.PressedEditCustomModel({ instanceId, slug: entry.slug }),
+                  })
+                    .attr("aria-label", m(msg`Edit ${{ name: entry.slug }}`))
+                    .children(LucideIcon(h, Pencil, { size: 12 })),
+              })
+            : null,
+          entry.isCustom
+            ? Tooltip.Trigger(h, {
                 key: `remove:${entry.slug}`,
                 label: m(msg("Remove custom model")),
                 render: (trigger) =>
@@ -778,20 +777,26 @@ export const ModelsList = (
       );
 
     const startsGroup = index === 0 || groupOf(grouped[index - 1]!) !== group;
-    return h.div
-      .key(`${entry.slug}:group`)
-      .children(
-        startsGroup && favorites.size > 0 && group === "favorite"
-          ? groupLabel(m(msg("Favorites")), index === 0)
-          : null,
-        startsGroup && favorites.size > 0 && group === "visible"
-          ? groupLabel(m(msg({ context: "group of all visible models" })`All`), index === 0)
-          : null,
-        startsGroup && group === "hidden"
-          ? groupLabel(m(msg("Hidden from picker")), index === 0)
-          : null,
-        rowElement,
-      );
+    return h.div.key(`${entry.slug}:group`).children(
+      startsGroup && favorites.size > 0 && group === "favorite"
+        ? groupLabel(m(msg("Favorites")), index === 0)
+        : null,
+      startsGroup && favorites.size > 0 && group === "visible"
+        ? groupLabel(m(msg({ context: "group of all visible models" })`All`), index === 0)
+        : null,
+      startsGroup && group === "hidden"
+        ? groupLabel(m(msg("Hidden from picker")), index === 0)
+        : null,
+      rowElement,
+      entry.isCustom && editing?.draft.slug === entry.slug
+        ? CustomModelEditor(h, m, {
+            driver: row.driver,
+            draft: editing.draft,
+            error: editing.error,
+            builtInModels,
+          })
+        : null,
+    );
   };
   return h.div.class("px-3 py-3 sm:px-4").children(
     h.p
@@ -1184,26 +1189,6 @@ export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersS
         ),
   });
 };
-
-export const CodexSetupRow = (h: H, m: M, row: AgentsProviderRow) =>
-  Settings.Row(h, {
-    title: m(msg("Codex runtime")),
-    description:
-      readCodexSetupMode(row.instance.config) === "managed"
-        ? m(msg("T3 Code downloads and manages Codex, signed in with your ChatGPT subscription."))
-        : m(msg("Uses the Codex CLI installed on this environment and its own sign-in.")),
-    control: SettingsSelect(h, {
-      key: `codex-runtime:${row.instanceId}`,
-      label: m(msg("Codex runtime")),
-      value: readCodexSetupMode(row.instance.config),
-      options: [
-        { value: "existing", label: m(msg("Use existing CLI")) },
-        { value: "managed", label: m(msg("Managed by T3 Code")) },
-      ],
-      onChange: (mode) => Msg.ChangedCodexSetupMode({ instanceId: row.instanceId, mode }),
-      width: "w-48",
-    }),
-  });
 
 export const ProjectOverrideRow = (
   h: H,

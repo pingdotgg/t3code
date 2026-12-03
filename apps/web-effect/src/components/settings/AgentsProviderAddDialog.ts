@@ -8,6 +8,7 @@ import type { M } from "gt-i18n";
 
 import {
   Alert,
+  AnimatedHeight,
   AlertDescription,
   AlertLayout,
   Badge,
@@ -27,6 +28,7 @@ import {
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { AccountRow } from "./AgentsProviderEditor.ts";
+import { CodexSetup, codexProviderFacts } from "./AgentsCodexSetup.ts";
 import {
   ACP_REGISTRY_DRIVER,
   ADD_STEPS,
@@ -250,6 +252,7 @@ const ChatGptAccountDialog = (
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
   inputWidth: string,
+  canManage: boolean,
 ) => {
   const row =
     model.chatGptInstanceId === null
@@ -289,8 +292,23 @@ const ChatGptAccountDialog = (
                   "min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto bg-background/80 px-6 py-5 ring-1 ring-black/5 dark:bg-white/2 dark:ring-white/5",
                 )
                 .children(
+                  // apps/web's AddManagedCodexAccountDialog: the new account's ManagedCodexSetup,
+                  // which installs the runtime and starts its ChatGPT sign-in unasked.
                   row?.live
-                    ? AccountRow(h, m, row, model, environment.environmentLabel)
+                    ? CodexSetup(h, {
+                        key: `codex-setup:${row.instanceId}`,
+                        props: {
+                          environmentId: environment.environmentId,
+                          instanceId: row.instanceId,
+                          provider: codexProviderFacts(row),
+                          enabled: true,
+                          readOnly: !canManage,
+                          autoStart: true,
+                          allowExistingCli: false,
+                        },
+                        onEmit: (event) =>
+                          event._tag === "CancelledSignIn" ? Msg.PressedCancelAdd() : undefined,
+                      })
                     : Settings.Row(h, {
                         title: m(msg("Codex runtime")),
                         description: m(msg("Preparing managed setup.")),
@@ -312,6 +330,7 @@ const ChatGptAccountDialog = (
                       onUpdate: (value) => Msg.ChangedChatGptAccountName({ value }),
                       size: "sm",
                       width: inputWidth,
+                      disabled: model.chatGptCreating,
                     })
                       .attr("type", "text")
                       .attr("aria-label", m(msg("Account name")))
@@ -331,7 +350,7 @@ const ChatGptAccountDialog = (
                     onPress: Msg.PressedCancelAdd(),
                   }).children(m(msg("Cancel"))),
                   Button(h, {
-                    disabled: model.chatGptCreating || name.trim().length === 0,
+                    disabled: model.chatGptCreating || name.trim().length === 0 || !canManage,
                     onPress: Msg.RequestedCreateChatGptAccount(),
                   }).children(
                     model.chatGptCreating ? m(msg("Adding account…")) : m(msg("Continue")),
@@ -366,30 +385,33 @@ const SignInStep = (
       .attr("data-slot", "dialog-panel")
       .class(`${PANEL_CLASS} min-h-72`)
       .children(
-        row?.live && (canAuthenticate || signedIn)
-          ? AccountRow(h, m, row, model, environment.environmentLabel)
-          : Settings.Row(h, {
-              title: m(msg("Account")),
-              description: discovering
-                ? m(msg("Discovering sign-in methods…"))
-                : (state?.message ??
-                  m(
-                    msg(
-                      "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
-                    ),
-                  )),
-              control: discovering
-                ? Button(h, { variant: "outline", size: "sm", disabled: true }).children(
-                    m(msg("Sign in")),
-                  )
-                : row?.live?.documentationUrl
-                  ? LinkButton(h, {
-                      href: row.live.documentationUrl,
-                      variant: "outline",
-                      size: "sm",
-                    }).children(m(msg("Open docs")))
-                  : undefined,
-            }),
+        AnimatedHeight.Root(h, {
+          children:
+            row?.live && (canAuthenticate || signedIn)
+              ? AccountRow(h, m, row, model, environment.environmentLabel)
+              : Settings.Row(h, {
+                  title: m(msg("Account")),
+                  description: discovering
+                    ? m(msg("Discovering sign-in methods…"))
+                    : (state?.message ??
+                      m(
+                        msg(
+                          "No in-app sign-in advertised. Follow the provider's docs to finish setup.",
+                        ),
+                      )),
+                  control: discovering
+                    ? Button(h, { variant: "outline", size: "sm", disabled: true }).children(
+                        m(msg("Sign in")),
+                      )
+                    : row?.live?.documentationUrl
+                      ? LinkButton(h, {
+                          href: row.live.documentationUrl,
+                          variant: "outline",
+                          size: "sm",
+                        }).children(m(msg("Open docs")))
+                      : undefined,
+                }),
+        }),
       ),
     Dialog.Footer(h, { variant: "bare" }).children(
       Button(h, {
@@ -431,31 +453,46 @@ const identityKeydown =
         : Msg.ChangedAddStep({ step: model.addStep + 1 });
 
 /** apps/web's selected-agent heading above the registry flow's Identity step. */
-const SelectedAgent = (h: H, m: M, agent: AgentsAcpAgent) =>
-  h.div
+const SelectedAgent = (h: H, m: M, agent: AgentsAcpAgent) => {
+  const link = (href: string, label: string, text: string) =>
+    h.a
+      .attr("href", href)
+      .attr("target", "_blank")
+      .attr("rel", "noreferrer")
+      .attr("aria-label", label)
+      .class("text-muted-foreground hover:text-foreground")
+      .children(text);
+  return h.div
     .class("mb-4 flex items-start justify-between gap-3 border-b border-border/70 pb-3")
     .children(
       h.div
         .class("min-w-0")
         .children(
           h.p.class("truncate text-sm font-medium text-foreground").children(agent.name),
-          h.p.class("mt-0.5 text-xs text-muted-foreground").children(`v${agent.version}`),
+          h.p
+            .class("mt-0.5 text-xs text-muted-foreground")
+            .children(`v${agent.version} · ${agent.distribution}`),
         ),
-      agent.website
-        ? h.div.class("flex shrink-0 gap-2 text-2xs").children(
-            h.a
-              .attr("href", agent.website)
-              .attr("target", "_blank")
-              .attr("rel", "noreferrer")
-              .attr(
-                "aria-label",
+      h.div
+        .class("flex shrink-0 gap-2 text-2xs")
+        .children(
+          agent.website
+            ? link(
+                agent.website,
                 m(msg`Open documentation for ${{ name: agent.name }} (${{ id: agent.id }})`),
+                m(msg("Docs")),
               )
-              .class("text-muted-foreground hover:text-foreground")
-              .children(m(msg("Docs"))),
-          )
-        : null,
+            : null,
+          agent.repository
+            ? link(
+                agent.repository,
+                m(msg`Open source for ${{ name: agent.name }} (${{ id: agent.id }})`),
+                m(msg({ context: "link to source code" })`Source`),
+              )
+            : null,
+        ),
     );
+};
 
 export const AddProviderDialog = (
   h: H,
@@ -466,6 +503,8 @@ export const AddProviderDialog = (
   acpResults: AsyncResult.AsyncResult<ReadonlyArray<AgentsAcpAgent>, SettingsAgentsError>,
 ) => {
   const policy = settings?.managedPolicy ?? null;
+  // apps/web's AuthProvidersManageScope check; unknown until the settings load.
+  const canManage = settings?.canManageProviders ?? false;
   const allowed = WIZARD_DRIVERS.filter((definition) =>
     driverAllowed(policy, definition.driverKind),
   );
@@ -487,6 +526,7 @@ export const AddProviderDialog = (
       environment,
       model,
       "w-full @min-[32rem]/settings-row:w-44",
+      canManage,
     );
   }
   const isAcp = model.addDriver === ACP_REGISTRY_DRIVER;
@@ -503,166 +543,176 @@ export const AddProviderDialog = (
             .attr("data-slot", "dialog-panel")
             .class(PANEL_CLASS, isAcp && step === 1 ? "min-h-72" : "")
             .children(
-              step === 0
-                ? [
-                    h.div.class("grid gap-2").children(
-                      h.div
-                        .attr("id", "add-instance-driver-label")
-                        .class("text-sm font-medium text-foreground")
-                        .children(m(msg({ context: "wizard step" })`Provider`)),
-                      ProviderOptionGrid(
-                        h,
-                        featured,
-                        model.addDriver,
-                        { labelledBy: "add-instance-driver-label" },
-                        preparing,
-                      ),
-                      MultipleAccountsNote(h, m, model.addDriver, environment),
-                    ),
-                    more.length > 0 || acpAllowed
-                      ? Collapsible.Root(h, {
-                          key: "add-show-more",
-                          props: { open: model.addShowMore },
-                          onEmit: Collapsible.events(h, {
-                            onToggle: () => Msg.ToggledAddShowMore(),
-                          }),
-                          view: (fold) =>
-                            fold.root(h.div).children(
-                              h.div.class("flex pt-2").children(
-                                Button(h, {
-                                  variant: "ghost-muted",
-                                  size: "xs",
-                                  element: fold.trigger(h.button),
-                                }).children(
-                                  model.addShowMore ? m(msg("Show less")) : m(msg("Show more")),
-                                  h.span
-                                    .class(
-                                      "inline-flex transition-transform",
-                                      model.addShowMore ? "rotate-180" : "",
-                                    )
-                                    .children(LucideIcon(h, ChevronDown)),
+              AnimatedHeight.Root(h, {
+                children:
+                  step === 0
+                    ? [
+                        h.div.class("grid gap-2").children(
+                          h.div
+                            .attr("id", "add-instance-driver-label")
+                            .class("text-sm font-medium text-foreground")
+                            .children(m(msg({ context: "wizard step" })`Provider`)),
+                          ProviderOptionGrid(
+                            h,
+                            featured,
+                            model.addDriver,
+                            { labelledBy: "add-instance-driver-label" },
+                            preparing,
+                          ),
+                          MultipleAccountsNote(h, m, model.addDriver, environment),
+                        ),
+                        more.length > 0 || acpAllowed
+                          ? Collapsible.Root(h, {
+                              key: "add-show-more",
+                              props: { open: model.addShowMore },
+                              onEmit: Collapsible.events(h, {
+                                onToggle: () => Msg.ToggledAddShowMore(),
+                              }),
+                              view: (fold) =>
+                                fold.root(h.div).children(
+                                  h.div.class("flex pt-2").children(
+                                    Button(h, {
+                                      variant: "ghost-muted",
+                                      size: "xs",
+                                      element: fold.trigger(h.button),
+                                    }).children(
+                                      model.addShowMore ? m(msg("Show less")) : m(msg("Show more")),
+                                      h.span
+                                        .class(
+                                          "inline-flex transition-transform",
+                                          model.addShowMore ? "rotate-180" : "",
+                                        )
+                                        .children(LucideIcon(h, ChevronDown)),
+                                    ),
+                                  ),
+                                  fold.panel(h.div.class("space-y-4 pt-4"))?.children(
+                                    more.length > 0
+                                      ? ProviderOptionGrid(
+                                          h,
+                                          more,
+                                          model.addDriver,
+                                          { label: m(msg("More providers")) },
+                                          preparing,
+                                        )
+                                      : null,
+                                    acpAllowed
+                                      ? [
+                                          h.div
+                                            .class(
+                                              "flex items-center gap-3 text-xs text-muted-foreground",
+                                            )
+                                            .children(
+                                              h.div
+                                                .attr("aria-hidden", "true")
+                                                .class("flex-1 border-t border-border/70"),
+                                              h.span.children(
+                                                m(msg("Or choose from ACP Registry")),
+                                              ),
+                                              h.div
+                                                .attr("aria-hidden", "true")
+                                                .class("flex-1 border-t border-border/70"),
+                                            ),
+                                          isAcp && model.addAcpMode !== null
+                                            ? AcpManualStep(
+                                                h,
+                                                m,
+                                                model,
+                                                environment,
+                                                definition,
+                                                policy,
+                                              )
+                                            : AcpRegistryStep(h, m, model, environment, {
+                                                canManage,
+                                                agents: AsyncResult.isSuccess(acpResults)
+                                                  ? acpResults.value
+                                                  : null,
+                                                refreshing: acpResults.waiting,
+                                                error: Option.match(AsyncResult.error(acpResults), {
+                                                  onNone: () => null,
+                                                  onSome: settingsAgentsErrorText,
+                                                }),
+                                              }),
+                                        ]
+                                      : null,
+                                  ) ?? null,
+                                ),
+                            })
+                          : null,
+                      ]
+                    : step === 1
+                      ? [
+                          isAcp && model.addAcpMode === null && model.addAcpAgent !== null
+                            ? SelectedAgent(h, m, model.addAcpAgent)
+                            : null,
+                          h.div.children(
+                            Settings.Row(h, {
+                              title: m(msg({ context: "noun, display name" })`Label`),
+                              description: m(msg("Shown in the provider list.")),
+                              control: Input(h, {
+                                value: model.addLabel,
+                                onUpdate: (value) => Msg.ChangedAddLabel({ value }),
+                                size: "sm",
+                                width: inputWidth,
+                              })
+                                .attr("type", "text")
+                                .attr(
+                                  "aria-label",
+                                  m(msg({ context: "noun, display name" })`Label`),
+                                )
+                                .attr("placeholder", m(msg("e.g. Work")))
+                                .on("keydown", identityKeys, { preventDefault: true }),
+                            }),
+                            Settings.Row(h, {
+                              title: m(msg("Instance ID")),
+                              description: m(msg("Letters, digits, '-', or '_'.")),
+                              status:
+                                instanceIdError === null
+                                  ? undefined
+                                  : h.span
+                                      .attr("role", "alert")
+                                      .class("text-destructive")
+                                      .children(instanceIdError),
+                              control: Input(h, {
+                                value: instanceId,
+                                onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
+                                size: "sm",
+                                width: inputWidth,
+                                invalid: instanceIdError !== null,
+                              })
+                                .attr("type", "text")
+                                .attr("aria-label", m(msg("Instance ID")))
+                                .attr("placeholder", `${model.addDriver}_work`)
+                                .on("keydown", identityKeys, { preventDefault: true }),
+                            }),
+                            Settings.Row(h, {
+                              title: m(msg("Accent color")),
+                              description: m(msg("Optional marker shown in the picker.")),
+                              control: AddAccentColorPicker(h, m, model.addAccentColor),
+                            }),
+                          ),
+                        ]
+                      : runtimeFields(definition, model.addConfig, m).length > 0
+                        ? h.div.children(
+                            AddConfigFields(
+                              h,
+                              m,
+                              definition,
+                              model.addConfig,
+                              policy,
+                              model.addAttempted,
+                              environment,
+                            ),
+                          )
+                        : h.p
+                            .class("text-sm text-muted-foreground")
+                            .children(
+                              m(
+                                msg(
+                                  "This driver has no required configuration. You can add the instance now.",
                                 ),
                               ),
-                              fold.panel(h.div.class("space-y-4 pt-4"))?.children(
-                                more.length > 0
-                                  ? ProviderOptionGrid(
-                                      h,
-                                      more,
-                                      model.addDriver,
-                                      { label: m(msg("More providers")) },
-                                      preparing,
-                                    )
-                                  : null,
-                                acpAllowed
-                                  ? [
-                                      h.div
-                                        .class(
-                                          "flex items-center gap-3 text-xs text-muted-foreground",
-                                        )
-                                        .children(
-                                          h.div
-                                            .attr("aria-hidden", "true")
-                                            .class("flex-1 border-t border-border/70"),
-                                          h.span.children(m(msg("Or choose from ACP Registry"))),
-                                          h.div
-                                            .attr("aria-hidden", "true")
-                                            .class("flex-1 border-t border-border/70"),
-                                        ),
-                                      isAcp && model.addAcpMode !== null
-                                        ? AcpManualStep(
-                                            h,
-                                            m,
-                                            model,
-                                            environment,
-                                            definition,
-                                            policy,
-                                          )
-                                        : AcpRegistryStep(h, m, model, environment, {
-                                            agents: AsyncResult.isSuccess(acpResults)
-                                              ? acpResults.value
-                                              : null,
-                                            refreshing: acpResults.waiting,
-                                            error: Option.match(AsyncResult.error(acpResults), {
-                                              onNone: () => null,
-                                              onSome: settingsAgentsErrorText,
-                                            }),
-                                          }),
-                                    ]
-                                  : null,
-                              ) ?? null,
                             ),
-                        })
-                      : null,
-                  ]
-                : step === 1
-                  ? [
-                      isAcp && model.addAcpMode === null && model.addAcpAgent !== null
-                        ? SelectedAgent(h, m, model.addAcpAgent)
-                        : null,
-                      h.div.children(
-                        Settings.Row(h, {
-                          title: m(msg({ context: "noun, display name" })`Label`),
-                          description: m(msg("Shown in the provider list.")),
-                          control: Input(h, {
-                            value: model.addLabel,
-                            onUpdate: (value) => Msg.ChangedAddLabel({ value }),
-                            size: "sm",
-                            width: inputWidth,
-                          })
-                            .attr("type", "text")
-                            .attr("aria-label", m(msg({ context: "noun, display name" })`Label`))
-                            .attr("placeholder", m(msg("e.g. Work")))
-                            .on("keydown", identityKeys, { preventDefault: true }),
-                        }),
-                        Settings.Row(h, {
-                          title: m(msg("Instance ID")),
-                          description: m(msg("Letters, digits, '-', or '_'.")),
-                          status:
-                            instanceIdError === null
-                              ? undefined
-                              : h.span
-                                  .attr("role", "alert")
-                                  .class("text-destructive")
-                                  .children(instanceIdError),
-                          control: Input(h, {
-                            value: instanceId,
-                            onUpdate: (value) => Msg.ChangedAddInstanceId({ value }),
-                            size: "sm",
-                            width: inputWidth,
-                            invalid: instanceIdError !== null,
-                          })
-                            .attr("type", "text")
-                            .attr("aria-label", m(msg("Instance ID")))
-                            .attr("placeholder", `${model.addDriver}_work`)
-                            .on("keydown", identityKeys, { preventDefault: true }),
-                        }),
-                        Settings.Row(h, {
-                          title: m(msg("Accent color")),
-                          description: m(msg("Optional marker shown in the picker.")),
-                          control: AddAccentColorPicker(h, m, model.addAccentColor),
-                        }),
-                      ),
-                    ]
-                  : runtimeFields(definition, model.addConfig, m).length > 0
-                    ? h.div.children(
-                        AddConfigFields(
-                          h,
-                          m,
-                          definition,
-                          model.addConfig,
-                          policy,
-                          model.addAttempted,
-                        ),
-                      )
-                    : h.p
-                        .class("text-sm text-muted-foreground")
-                        .children(
-                          m(
-                            msg(
-                              "This driver has no required configuration. You can add the instance now.",
-                            ),
-                          ),
-                        ),
+              }),
             ),
           Dialog.Footer(h, { variant: "bare" }).children(
             Button(h, {
@@ -693,7 +743,7 @@ export const AddProviderDialog = (
                   }).children(m(msg("Next")))
                 : Button(h, {
                     size: "sm",
-                    disabled: model.addSaving,
+                    disabled: model.addSaving || !canManage,
                     onPress: Msg.PressedCreateProvider(),
                   }).children(
                     model.addSaving

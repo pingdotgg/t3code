@@ -72,6 +72,7 @@ export * as ConfirmDialog from "./ConfirmDialog.ts";
 export * as ContextMenu from "./ContextMenu.ts";
 export * as Dialog from "./Dialog.ts";
 export * as Field from "./Field.ts";
+export * as AnimatedHeight from "./AnimatedHeight.ts";
 export * as InputGroup from "./InputGroup.ts";
 export * as Menu from "./Menu.ts";
 export * as Meter from "./Meter.ts";
