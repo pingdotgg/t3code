@@ -162,6 +162,17 @@ describe("HtmlRender", () => {
         '<svg><title/></svg><div style="height: 100vh">Content</div>',
         '<svg><title data-label="1 > 0" /></svg><style>body{height:100vh}</style>',
         '<svg><title style="height: 100vh"/></svg>',
+        "<svg><title><style>body{min-height:100vh}</style></title></svg>",
+        '<svg><title><div style="height: 100vh">Content</div></title></svg>',
+        '<textarea style="height: 100vh"/>Example</textarea>',
+        '<iframe style="height: 100vh">Fallback</iframe>',
+        "<!example <textarea>><style>main{height:100vh}</style>",
+        '<iframe><textarea>Fallback</iframe><main style="height:100vh">Content</main>',
+        '<svg><![CDATA[</svg><textarea>]]></svg><main style="height:100vh">Content</main>',
+        "<svg><foreignObject><div><![CDATA[text><style>main{height:100vh}</style></div></foreignObject></svg>",
+        '<math><annotation-xml encoding="TEXT/HTML"><div><![CDATA[text><style>main{height:100vh}</style></div></annotation-xml></math>',
+        "<svg><g><div><![CDATA[text><style>main{height:100vh}</style></div>",
+        '<math><svg><title><textarea><div style="height:100vh">Content</div>',
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
@@ -195,6 +206,20 @@ describe("HtmlRender", () => {
       expect(yield* htmlRender.prepare(plaintext)).toContain(plaintext);
       const textarea = `<textarea data-path=/example/>${example}</textarea>`;
       expect(yield* htmlRender.prepare(textarea)).toContain(textarea);
+      const selfClosingTextarea = `<textarea/>${example}</textarea>`;
+      expect(yield* htmlRender.prepare(selfClosingTextarea)).toContain(selfClosingTextarea);
+      const afterSelfClosingSvg = `<svg/><title>${example}</title>`;
+      expect(yield* htmlRender.prepare(afterSelfClosingSvg)).toContain(afterSelfClosingSvg);
+      const svgForeignObject = `<svg><foreignObject><textarea>${example}</textarea></foreignObject></svg>`;
+      expect(yield* htmlRender.prepare(svgForeignObject)).toContain(svgForeignObject);
+      const svgCdata = `<svg><![CDATA[${example}]]></svg>`;
+      expect(yield* htmlRender.prepare(svgCdata)).toContain(svgCdata);
+      for (const tag of ["annotation-xml", "mtext"]) {
+        const mathWithSvg = `<math><${tag}>${svgForeignObject}</${tag}></math>`;
+        expect(yield* htmlRender.prepare(mathWithSvg)).toContain(mathWithSvg);
+      }
+      const afterNestedSvg = `<svg><foreignObject><svg><desc></svg></foreignObject></svg><title>${example}</title>`;
+      expect(yield* htmlRender.prepare(afterNestedSvg)).toContain(afterNestedSvg);
     }).pipe(Effect.provide(layerTest)),
   );
 
