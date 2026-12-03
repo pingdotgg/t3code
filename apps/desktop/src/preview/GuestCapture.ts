@@ -1,10 +1,35 @@
 // @effect-diagnostics globalTimers:off - Electron CDP callbacks run outside the Effect runtime.
+// Electron captures cannot be cancelled when the caller times out or its paint probe fails.
+const pendingNativeCaptures = new WeakMap<Electron.WebContents, Promise<Electron.NativeImage>>();
+
+export const hasPendingGuestCapture = (webContents: Electron.WebContents) =>
+  pendingNativeCaptures.has(webContents);
+
+const captureNativePage = (webContents: Electron.WebContents) => {
+  if (hasPendingGuestCapture(webContents))
+    throw new Error(
+      "A native capture is still in progress on this guest. Try again after it settles.",
+    );
+  const capture = webContents.capturePage(undefined, { stayHidden: true });
+  pendingNativeCaptures.set(webContents, capture);
+  const settled = () => {
+    if (pendingNativeCaptures.get(webContents) === capture)
+      pendingNativeCaptures.delete(webContents);
+  };
+  void capture.then(settled, settled);
+  return capture;
+};
+
 /** Native capture remains available when an occluded guest's CDP capture stops. */
 export const captureGuestPage = async (
   webContents: Electron.WebContents,
   debuggee: Electron.Debugger,
   params: Record<string, unknown>,
 ): Promise<unknown> => {
+  if (hasPendingGuestCapture(webContents))
+    throw new Error(
+      "A native capture is still in progress on this guest. Try again after it settles.",
+    );
   const format = params["format"] ?? "png";
   if (
     Object.keys(params).some(
@@ -45,7 +70,7 @@ export const captureGuestPage = async (
     };
     // A native warmup wakes suspended guests; its pixels can predate the last DOM change.
     await Promise.race([
-      Promise.all([paint(), webContents.capturePage(undefined, { stayHidden: true })]),
+      Promise.all([paint(), captureNativePage(webContents)]),
       new Promise<never>((_, reject) => {
         deadline = setTimeout(
           () => reject(new Error("The screenshot paint boundary timed out.")),
@@ -56,7 +81,7 @@ export const captureGuestPage = async (
   } finally {
     clearTimeout(deadline);
   }
-  const image = await webContents.capturePage(undefined, { stayHidden: true });
+  const image = await captureNativePage(webContents);
   const data =
     format === "jpeg"
       ? image.toJPEG(typeof params["quality"] === "number" ? params["quality"] : 80)
