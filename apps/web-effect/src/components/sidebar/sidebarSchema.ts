@@ -487,5 +487,10 @@ export const SETTLED_PAGE_COUNT = 25;
 export const SIDEBAR_DEFAULT_WIDTH = 256;
 /** apps/web's THREAD_SIDEBAR_MIN_WIDTH; a wider title raises it. */
 export const SIDEBAR_MIN_WIDTH = 13 * 16;
+/**
+ * The widest a saved sidebar width usually is; the row layout editor's preview falls back to
+ * twice this before it has measured its room. The sidebar itself is capped by the viewport.
+ */
+export const SIDEBAR_MAX_WIDTH = 30 * 16;
 /** apps/web's THREAD_MAIN_CONTENT_MIN_WIDTH: the main column never narrows past it. */
 export const MAIN_COLUMN_MIN_WIDTH = 40 * 16;

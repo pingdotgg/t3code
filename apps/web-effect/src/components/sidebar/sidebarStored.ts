@@ -54,5 +54,5 @@ export const clampWidth = (width: number, minWidth: number) =>
   Math.round(Math.max(minWidth, width));
 
 /** A saved width as the sidebar draws it: the default when it was never a usable width. */
-export const storedWidthOf = (stored: number, minWidth: number) =>
+export const storedWidthOf = (stored: number, minWidth: number = SIDEBAR_MIN_WIDTH) =>
   clampWidth(Number.isFinite(stored) && stored > 0 ? stored : SIDEBAR_DEFAULT_WIDTH, minWidth);
