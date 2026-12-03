@@ -1,6 +1,7 @@
 import { Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { LogIn, RotateCw } from "lucide";
@@ -11,16 +12,14 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
 import { LucideIcon } from "../../ui/index.ts";
 import { t3ConnectAccountCustomPages } from "../clerk/accountPages.ts";
-import { OpenCloudSignIn, cloudAuthSubscription } from "../cloud/t3ConnectCommands.ts";
+import { OpenCloudSignIn } from "../cloud/t3ConnectCommands.ts";
+import { LiveCloudAuth } from "../../queries/settings/LiveCloudAuth.ts";
 
 // apps/web's T3ConnectSidebarSignIn and T3ConnectSidebarAvatar in the settings nav footer:
 // "Sign in to T3 Connect" signed out, "Retry T3 Connect" when Clerk failed to load, and Clerk's
 // user button (with the T3 Connect account pages) signed in.
 
-const T3ConnectSidebarFooterMessage = UiSchema.TaggedEnum({
-  ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
-  PressedSignIn: {},
-});
+const T3ConnectSidebarFooterMessage = UiSchema.TaggedEnum({ PressedSignIn: {} });
 
 const MountUserButton = Mount.make(
   "MountUserButton",
@@ -42,25 +41,20 @@ const ROW =
 
 export const T3ConnectSidebarFooter = Html.component({
   name: "T3ConnectSidebarFooter",
-  props: Schema.Struct({ initialAuth: Schema.NullOr(CloudAuth.CloudAuthState) }),
-  model: Schema.Struct({ auth: Schema.NullOr(CloudAuth.CloudAuthState) }),
+  model: Schema.Struct({}),
   message: T3ConnectSidebarFooterMessage,
   reads: { i18n: I18n },
+  queries: { auth: { query: LiveCloudAuth, args: () => ({}) } },
 })
   .make({
-    init: ($) => ({ auth: $.props.initialAuth }),
-    subscriptions: () => [
-      cloudAuthSubscription("t3-connect-auth", (auth) =>
-        T3ConnectSidebarFooterMessage.ReceivedCloudAuth({ auth }),
-      ),
-    ],
+    init: () => ({}),
     update: {
-      ReceivedCloudAuth: ($, { auth }) => $.evolve({ auth }),
       PressedSignIn: ($) => $.run(OpenCloudSignIn.make({})),
     },
-    view: (h, model) => {
+    view: (h) => {
       const m = messagesFor(h.reads.i18n.locale);
-      const status = model.auth?.status ?? "loading";
+      const auth = AsyncResult.isSuccess(h.queries.auth) ? h.queries.auth.value : null;
+      const status = auth?.status ?? "loading";
       const signIn = T3ConnectSidebarFooterMessage.PressedSignIn();
       const row = (icon: typeof LogIn, label: string) =>
         h.div.class("p-2 max-md:hidden").children(
@@ -78,7 +72,7 @@ export const T3ConnectSidebarFooter = Html.component({
         case "signed-in":
           return h.div.class("px-2 pt-1 max-md:hidden").children(
             h.div
-              .key(model.auth?.account?.accountId ?? "account")
+              .key(auth?.account?.accountId ?? "account")
               .class("flex min-h-9 items-center")
               .onMount(MountUserButton({ locale: h.reads.i18n.locale })),
           );
@@ -87,4 +81,4 @@ export const T3ConnectSidebarFooter = Html.component({
       }
     },
   })
-  .pipe(Component.provide([OpenCloudSignIn.layer]));
+  .pipe(Component.provide([OpenCloudSignIn.layer, LiveCloudAuth.layer]));

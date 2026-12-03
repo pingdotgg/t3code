@@ -764,8 +764,7 @@ function RemoveThemeDialog(h: CoreFormH, m: M, label: string) {
   });
 }
 
-function ThemeLibrary(h: CoreFormH, { m, model }: CoreFormContext) {
-  const state = model.theme;
+function ThemeLibrary(h: CoreFormH, { m, model, theme: state }: CoreFormContext) {
   if (state === null) {
     // Same headings, mode cards (wireframe + label) and theme cards as the loaded library.
     return h.div
@@ -917,8 +916,6 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
     readonly description: string;
     readonly resetLabel: string;
     readonly family: FontFamilyKey;
-    /** Code, prompt and terminal rows refuse proportional fonts. */
-    readonly monospace: boolean;
     readonly size: keyof Pick<
       ClientSettings,
       "fontSizeInterface" | "fontSizePrompt" | "fontSizeCode" | "fontSizeTerminal"
@@ -934,10 +931,11 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
   const { m, client, model } = context;
   const family = client[options.family];
   const size = client[options.size];
-  const draftId = `font-${options.family}`;
-  const draft = model.drafts[draftId] ?? family;
+  const edited = model.fonts.edited.includes(options.family);
+  const field = context.fonts[options.family];
+  const draft = edited ? field.value : family;
   const dirty = family !== DEFAULTS[options.family] || size !== DEFAULTS[options.size];
-  const problem = model.fontErrors[options.family];
+  const problem = field._tag === "Invalid" ? field.errors[0] : null;
   return SettingsRow(h, {
     m,
     id: options.id,
@@ -972,14 +970,12 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
         .class(inputClass({ size: "sm" }), "min-w-0 flex-1 sm:w-44")
         .style({ fontFamily: draft.trim() ? draft : "inherit" })
         .value(draft)
-        .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
+        .on("input", ({ value }) =>
+          CoreFormMessage.UpdatedFontFamily({ key: options.family, value }),
+        )
         .on("change", ({ value }) =>
           value.trim() !== family.trim() || problem
-            ? CoreFormMessage.CommittedFontFamily({
-                key: options.family,
-                value,
-                monospace: options.monospace,
-              })
+            ? CoreFormMessage.CommittedFontFamily({ key: options.family })
             : undefined,
         ),
       CoreSelect(h, {
@@ -1013,7 +1009,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Everything outside code blocks and the terminal.")),
           resetLabel: m(msg("Reset interface font to default")),
           family: "fontFamilySans",
-          monospace: false,
           size: "fontSizeInterface",
           sizeLabel: m(msg("Interface font size")),
           min: MIN_INTERFACE_FONT_SIZE,
@@ -1027,7 +1022,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Only the box you write prompts in. Mono works well here.")),
           resetLabel: m(msg("Reset prompt font to default")),
           family: "fontFamilyComposer",
-          monospace: false,
           size: "fontSizePrompt",
           sizeLabel: m(msg("Prompt font size")),
           min: MIN_PROMPT_FONT_SIZE,
@@ -1041,7 +1035,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Code blocks, diffs, and file previews.")),
           resetLabel: m(msg("Reset code font to default")),
           family: "fontFamilyCode",
-          monospace: true,
           size: "fontSizeCode",
           sizeLabel: m(msg("Code font size")),
           min: MIN_CODE_FONT_SIZE,
@@ -1055,7 +1048,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Terminal output, independent from code blocks and diffs.")),
           resetLabel: m(msg("Reset terminal font to default")),
           family: "fontFamilyTerminal",
-          monospace: true,
           size: "fontSizeTerminal",
           sizeLabel: m(msg("Terminal font size")),
           min: MIN_TERMINAL_FONT_SIZE,
@@ -1071,7 +1063,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Everything outside code blocks and the terminal.")),
           resetLabel: m(msg("Reset interface font to default")),
           family: "fontFamilySans",
-          monospace: false,
           size: "fontSizeInterface",
           sizeLabel: m(msg("Interface font size")),
           min: MIN_INTERFACE_FONT_SIZE,
@@ -1089,7 +1080,6 @@ function TypographySection(h: CoreFormH, context: CoreFormContext) {
           description: m(msg("Code blocks, diffs, file previews, and the terminal.")),
           resetLabel: m(msg("Reset monospace font to default")),
           family: "fontFamilyCode",
-          monospace: true,
           size: "fontSizeCode",
           sizeLabel: m(msg("Code font size")),
           min: MIN_CODE_FONT_SIZE,

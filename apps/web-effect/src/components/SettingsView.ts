@@ -1,9 +1,9 @@
 import { msg } from "gt-i18n";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
+import { AsyncResult } from "effect/reactivity";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
-  ClientSettingsSchema,
-  EnvironmentMachineKind,
+  EnvironmentCloudLinkStateResult,
   resolveEnvironmentMachineKind,
   ServerSettings,
   EnvironmentId,
@@ -16,8 +16,6 @@ import * as Stream from "effect/Stream";
 import type { M } from "gt-i18n";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
-import * as CloudAuth from "../services/CloudAuth.ts";
-import { cloudAuthSubscription } from "./cloud/t3ConnectCommands.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { ThemePaletteId } from "../lib/theme.ts";
@@ -29,18 +27,17 @@ import {
   settingsScopeSpacing,
   settingsSectionWidth,
 } from "./settings/sections.ts";
-import * as Environments from "../services/Environments.ts";
-import * as ServerConfig from "../services/ServerConfig.ts";
-import * as T3Connect from "../services/T3Connect.ts";
+import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { LiveTheme } from "../queries/LiveTheme.ts";
+import { GetManagedTunnel } from "../queries/settings/GetManagedTunnel.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import { Icons } from "./Icons.ts";
 import { AboutSettings, WELCOME_SECTION } from "./settings/AboutSettings.ts";
 import { AppearanceSettings } from "./settings/AppearanceSettings.ts";
 import { ChatSettings } from "./settings/ChatSettings.ts";
 import {
-  EMPTY_SETTINGS_SNAPSHOT,
   resolveCopy,
-  SettingsSnapshot,
   type CoreFormEvents,
   type CoreFormProps,
 } from "./settings/CoreSettingsForm.ts";
@@ -49,7 +46,6 @@ import {
   changedDeviceSettingLabels,
   deviceDefaultsPatches,
 } from "./settings/CoreSettingsRestore.ts";
-import { CoreThemeState } from "../domain/settings/CoreThemes.ts";
 import {
   SETTINGS_NAV_LABELS,
   availableSettingsSearchItems,
@@ -89,10 +85,6 @@ export const SettingsProps = Schema.Struct({
   jump: Schema.optional(
     Schema.NullOr(Schema.Struct({ seq: Schema.Number, targetId: Schema.String })),
   ),
-  /** The dialog's settings, which a section mounted later starts from. */
-  initialSettings: Schema.optionalKey(SettingsSnapshot),
-  /** The dialog's T3 Connect sign-in state, so a remounted sidebar footer starts from it. */
-  initialCloudAuth: Schema.optionalKey(CloudAuth.CloudAuthState),
   serverSummary: Schema.NullOr(ServerSummary),
   projects: Schema.Array(ProjectItem),
   /** The environment the server's pages read and write; null is all of them. */
@@ -131,6 +123,14 @@ function scopeKeyOf(props: SettingsProps): ScopeKey {
   const chosen = environments.find((env) => env.environmentId === props.scope);
   if (chosen === undefined) return "";
   return chosen.primary ? PRIMARY_SCOPE : chosen.environmentId;
+}
+
+function primaryEnvironmentOf(props: SettingsProps): EnvironmentId | null {
+  return (
+    (props.environments ?? []).find((env) => env.primary)?.environmentId ??
+    props.serverSummary?.environmentId ??
+    null
+  );
 }
 
 /** The one environment a page acts on, or null when it spans all of them. */
@@ -182,8 +182,6 @@ const SettingsAvailabilityModel = Schema.Struct({
   fastWorktreeCheckout: Schema.Boolean,
   textGenerators: Schema.Boolean,
   secretProviders: Schema.Boolean,
-  cloud: Schema.optional(Schema.Boolean),
-  managedTunnel: Schema.optional(Schema.Boolean),
 });
 
 export const SettingsModel = Schema.Struct({
@@ -196,12 +194,9 @@ export const SettingsModel = Schema.Struct({
   availability: SettingsAvailabilityModel,
   search: Schema.String,
   searchResultIndex: Schema.Number,
+  /** The row a search or palette jump brings into view; cleared once it is in view. */
   scrollTarget: Schema.String,
-  scrollRequest: Schema.Number,
-  clientSettings: Schema.NullOr(ClientSettingsSchema),
   serverSettings: Schema.NullOr(ServerSettings),
-  themeState: Schema.NullOr(CoreThemeState),
-  machine: Schema.NullOr(EnvironmentMachineKind),
   /** The scope sentence's project icons by project id. */
   favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
   restoreConfirmOpen: Schema.Boolean,
@@ -226,13 +221,10 @@ export const SettingsMessage = UiSchema.TaggedEnum({
   /** The pointer entered, or focus reached, a section's nav item. */
   IndicatedSection: { section: Schema.String },
   PickedSearchResult: { id: Schema.String },
-  ReceivedClientSettings: { settings: ClientSettingsSchema },
   ReceivedServerSettings: { settings: ServerSettings },
-  ReceivedThemeState: { theme: CoreThemeState },
-  ReceivedMachineKind: { machine: EnvironmentMachineKind },
+  RevealedScrollTarget: { targetId: Schema.String },
   ReceivedFavicons: { favicons: Schema.Record(Schema.String, Schema.NullOr(Schema.String)) },
   ReceivedAvailability: { availability: SettingsAvailabilityModel },
-  ReceivedManagedTunnel: { active: Schema.Boolean },
   PressedRestoreDefaults: {},
   PressedCancelRestore: {},
   PressedConfirmRestore: {},
@@ -290,40 +282,48 @@ class RestoreDeviceDefaults extends Command.Service<RestoreDeviceDefaults>()(
   );
 }
 
-/** Brings the row a search result names into view once its page has rendered it. */
-const ScrollToSettingsTarget = Mount.makeStream(
-  "ScrollToSettingsTarget",
-  { args: { targetId: Schema.String, request: Schema.Number } },
-  (node: HTMLElement, _args, changes) =>
-    changes.pipe(
-      Stream.filter(({ targetId }) => targetId.length > 0),
-      Stream.mapEffect(({ targetId }) =>
-        Effect.callback<void>((resume) => {
-          const reveal = () => {
-            const target = node.querySelector<HTMLElement>(`[id="${CSS.escape(targetId)}"]`);
-            if (!target) return false;
-            target.scrollIntoView({ block: "center" });
-            target.animate(
-              [{ backgroundColor: "var(--t3-accent-surface)" }, { backgroundColor: "transparent" }],
-              { duration: 1200 },
-            );
-            return true;
-          };
-          if (reveal()) return resume(Effect.void);
-          const observer = new MutationObserver(() => {
-            if (!reveal()) return;
-            observer.disconnect();
-            resume(Effect.void);
-          });
-          observer.observe(node, { childList: true, subtree: true });
-          return Effect.sync(() => observer.disconnect());
-        }).pipe(
-          // The page's rows render once its settings arrive; stop waiting after a few seconds.
-          Effect.timeoutOption("3 seconds"),
-        ),
+/**
+ * Brings the row a search result names into view once its page renders it, then reports it.
+ * The row belongs to the page's own instance, so an `Html.ref` here can't name it (a ref resolves
+ * only within the instance that issues the Command); the mount watches its own subtree instead.
+ * A new target, or none, drops the wait for the last one.
+ */
+const RevealSettingsTarget = Mount.makeStream(
+  "RevealSettingsTarget",
+  { args: { targetId: Schema.String } },
+  (node: HTMLElement, initial, changes) =>
+    Stream.concat(Stream.succeed(initial), changes).pipe(
+      Stream.map(({ targetId }) => targetId),
+      Stream.changes,
+      Stream.switchMap((targetId) =>
+        targetId.length === 0
+          ? Stream.empty
+          : Stream.fromEffect(
+              Effect.callback<string>((resume) => {
+                const reveal = () => {
+                  const target = node.querySelector<HTMLElement>(`[id="${CSS.escape(targetId)}"]`);
+                  if (!target) return false;
+                  target.scrollIntoView({ block: "center" });
+                  target.animate(
+                    [
+                      { backgroundColor: "var(--t3-accent-surface)" },
+                      { backgroundColor: "transparent" },
+                    ],
+                    { duration: 1200 },
+                  );
+                  return true;
+                };
+                if (reveal()) return resume(Effect.succeed(targetId));
+                const observer = new MutationObserver(() => {
+                  if (!reveal()) return;
+                  observer.disconnect();
+                  resume(Effect.succeed(targetId));
+                });
+                observer.observe(node, { childList: true, subtree: true });
+                return Effect.sync(() => observer.disconnect());
+              }),
+            ),
       ),
-      Stream.drain,
-      Stream.map(() => Component.noop),
     ),
 );
 
@@ -372,7 +372,43 @@ const SettingsDef = Html.component({
   events: SettingsContentEvents,
   // Optional so a page renders English when mounted without App, as in its tests.
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    client: { query: LiveClientSettings, args: () => ({}) },
+    theme: { query: LiveTheme, args: () => ({}) },
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) => {
+        const environmentId = scopedEnvironmentOf(props) ?? primaryEnvironmentOf(props);
+        return environmentId === null ? undefined : { environmentId };
+      },
+    },
+    // T3 Connect rows that need the primary's tunnel; older servers imply it from `linked`.
+    tunnel: {
+      query: GetManagedTunnel,
+      args: ({ props }) => {
+        const environmentId = primaryEnvironmentOf(props);
+        return hasCloudPublicConfig() && environmentId !== null ? { environmentId } : undefined;
+      },
+    },
+  },
 });
+
+const loaded = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
+  AsyncResult.isSuccess(result) ? result.value : null;
+
+/** What the server offers, plus T3 Connect and the primary's managed tunnel. */
+function availabilityOf(
+  model: SettingsModel,
+  tunnel: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>,
+) {
+  const state = loaded(tunnel);
+  return {
+    ...model.availability,
+    cloud: hasCloudPublicConfig(),
+    managedTunnel:
+      state !== null && state.linkRevoked !== true && (state.managedTunnelActive ?? state.linked),
+  };
+}
 
 /** Warms a section's reads; the section reads through this content's services. */
 const prefetchSection = (props: SettingsProps, section: string) => {
@@ -389,7 +425,6 @@ const jumpToSearchResult = (picked: CoreSettingsSearchEntry) =>
       search: "",
       searchResultIndex: 0,
       scrollTarget: picked.targetId ?? picked.id,
-      scrollRequest: (request) => request + 1,
     });
     return resolveActiveSection($.props.section) === picked.to
       ? step
@@ -406,11 +441,7 @@ const SettingsViewBase = SettingsDef.make({
       search: "",
       searchResultIndex: 0,
       scrollTarget: "",
-      scrollRequest: 0,
-      clientSettings: $.props.initialSettings?.client ?? null,
       serverSettings: null,
-      themeState: $.props.initialSettings?.theme ?? null,
-      machine: null,
       favicons: {},
       restoreConfirmOpen: false,
       statusMessage: null,
@@ -453,7 +484,7 @@ const SettingsViewBase = SettingsDef.make({
     PressedKeyInSearch: ($, { key }) => {
       const results = searchSettings(
         $.model.search,
-        availableSettingsSearchItems($.model.availability),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
         messagesFor($.reads.i18n?.locale),
       );
       if (key === "Escape") return $.evolve({ search: "", searchResultIndex: 0 });
@@ -475,13 +506,13 @@ const SettingsViewBase = SettingsDef.make({
       }).run(...focusSearch),
     PressedSearchShortcut: ($) => $.run(...focusSearch),
     ReceivedJump: ($, { seq, targetId }) =>
-      $.evolve({ scrollTarget: targetId, scrollRequest: (request) => request + 1 }).emit(
-        SettingsEvents.HandledJump({ seq }),
-      ),
+      $.evolve({ scrollTarget: targetId }).emit(SettingsEvents.HandledJump({ seq })),
+    RevealedScrollTarget: ($, { targetId }) =>
+      $.model.scrollTarget === targetId ? $.evolve({ scrollTarget: "" }) : $.model,
     HoveredSearchResult: ($, { index }) => {
       const result = searchSettings(
         $.model.search,
-        availableSettingsSearchItems($.model.availability),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
         messagesFor($.reads.i18n?.locale),
       )[index];
       const step = $.evolve({ searchResultIndex: index });
@@ -491,15 +522,12 @@ const SettingsViewBase = SettingsDef.make({
     PickedSearchResult: ($, { id }) => {
       const picked = searchSettings(
         $.model.search,
-        availableSettingsSearchItems($.model.availability),
+        availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
         messagesFor($.reads.i18n?.locale),
       ).find((item) => item.id === id);
       return picked ? $.combine(jumpToSearchResult(picked)) : $;
     },
-    ReceivedClientSettings: ($, { settings }) => $.evolve({ clientSettings: settings }),
     ReceivedServerSettings: ($, { settings }) => $.evolve({ serverSettings: settings }),
-    ReceivedThemeState: ($, { theme }) => $.evolve({ themeState: theme }),
-    ReceivedMachineKind: ($, { machine }) => $.evolve({ machine }),
     ReceivedFavicons: ($, { favicons }) => $.evolve({ favicons }),
     PressedRestoreDefaults: ($) => $.evolve({ restoreConfirmOpen: true }),
     PressedCancelRestore: ($) => $.evolve({ restoreConfirmOpen: false }),
@@ -511,19 +539,13 @@ const SettingsViewBase = SettingsDef.make({
     SelectedSection: ($, { section }) =>
       section === WELCOME_SECTION
         ? $.run(Router.push(AppRoute, AppRoute.Welcome()).pipe(Command.asNoop))
-        : $.evolve({ restoreConfirmOpen: false, statusMessage: null, error: null }).emit(
-            SettingsEvents.SelectedSection({ section }),
-          ),
-    ReceivedAvailability: ($, { availability }) =>
-      $.evolve({
-        availability: {
-          ...availability,
-          cloud: hasCloudPublicConfig(),
-          managedTunnel: $.model.availability.managedTunnel ?? false,
-        },
-      }),
-    ReceivedManagedTunnel: ($, { active }) =>
-      $.evolve({ availability: (current) => ({ ...current, managedTunnel: active }) }),
+        : $.evolve({
+            restoreConfirmOpen: false,
+            statusMessage: null,
+            error: null,
+            scrollTarget: "",
+          }).emit(SettingsEvents.SelectedSection({ section })),
+    ReceivedAvailability: ($, { availability }) => $.evolve({ availability }),
     SelectedTheme: ($, { theme }) => $.emit(SettingsEvents.SelectedTheme({ theme })),
     SelectedPalette: ($, { palette }) => $.emit(SettingsEvents.SelectedPalette({ palette })),
     ToggledInAppNotifications: ($) => $.emit(SettingsEvents.ToggledInAppNotifications()),
@@ -569,37 +591,6 @@ const SettingsViewBase = SettingsDef.make({
               ];
         })()),
     Subscription.make(
-      "client-settings",
-      Stream.unwrap(
-        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-          api.clientSettings.pipe(
-            Stream.map((settings) => SettingsMessage.ReceivedClientSettings({ settings })),
-          ),
-        ),
-      ),
-    ),
-    Subscription.make(
-      "machine-kind",
-      Stream.unwrap(
-        Effect.map(ServerConfig.ServerConfig, (server) =>
-          server.config.pipe(
-            Stream.map(resolveEnvironmentMachineKind),
-            Stream.changes,
-            Stream.map((machine) => SettingsMessage.ReceivedMachineKind({ machine })),
-            Stream.catch(() => Stream.empty),
-          ),
-        ),
-      ),
-    ),
-    Subscription.make(
-      "theme-state",
-      Stream.unwrap(
-        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-          api.themeState.pipe(Stream.map((theme) => SettingsMessage.ReceivedThemeState({ theme }))),
-        ),
-      ),
-    ),
-    Subscription.make(
       "server-settings",
       Stream.unwrap(
         Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
@@ -639,31 +630,6 @@ const SettingsViewBase = SettingsDef.make({
         ),
       ),
     ),
-    // T3 Connect rows that need the primary's tunnel; older servers imply it from `linked`.
-    hasCloudPublicConfig()
-      ? Subscription.make(
-          "managed-tunnel",
-          Stream.unwrap(
-            Effect.map(
-              Effect.all([Environments.Environments, T3Connect.T3Connect]),
-              ([environments, connect]) =>
-                Stream.fromEffect(
-                  Effect.flatMap(environments.primaryId, (id) => connect.linkState(id)),
-                ).pipe(
-                  Stream.map((state) =>
-                    SettingsMessage.ReceivedManagedTunnel({
-                      active:
-                        state !== null &&
-                        state.linkRevoked !== true &&
-                        (state.managedTunnelActive ?? state.linked),
-                    }),
-                  ),
-                  Stream.catch(() => Stream.empty),
-                ),
-            ),
-          ),
-        )
-      : null,
     // "/" and Cmd/Ctrl+F jump to the settings search, as SettingsSidebarNav does, but not from
     // behind an open dialog or menu, such as an archived thread's context menu.
     HtmlSubscription.onDocument(
@@ -679,6 +645,7 @@ const SettingsViewBase = SettingsDef.make({
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
+    const availability = availabilityOf(model, h.queries.tunnel);
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
       SETTINGS_DETAIL_PAGE_PARENTS[activeSection] ??
@@ -689,23 +656,22 @@ const SettingsViewBase = SettingsDef.make({
     const showScope = !DEVICE_ONLY_SECTIONS.has(activeSection);
     const query = model.search.trim();
     const results =
-      query.length > 0
-        ? searchSettings(query, availableSettingsSearchItems(model.availability), m)
-        : [];
+      query.length > 0 ? searchSettings(query, availableSettingsSearchItems(availability), m) : [];
     const resultIndex = Math.min(model.searchResultIndex, Math.max(results.length - 1, 0));
     const changedDefaults = changedDeviceSettingLabels({
-      client: model.clientSettings,
+      client: loaded(h.queries.client),
       server: model.serverSettings,
-      theme: model.themeState,
+      theme: loaded(h.queries.theme),
     });
+    const config = loaded(h.queries.config);
+    const machine = config === null ? null : resolveEnvironmentMachineKind(config);
     const formProps: CoreFormProps = {
-      ...(h.props.initialSettings ? { initialSettings: h.props.initialSettings } : {}),
       serverSummary: summary,
       projects: h.props.projects,
       environmentId: scopedEnvironmentOf(h.props),
       projectScope: h.props.projectScope ?? null,
       checkoutScope: model.checkoutScope,
-      machine: model.machine,
+      machine,
       theme: h.props.theme,
       palette: h.props.palette,
       inAppNotifications: h.props.inAppNotifications,
@@ -868,7 +834,7 @@ const SettingsViewBase = SettingsDef.make({
                       ),
                     )
                 : h.div.class("flex flex-col gap-4").children(
-                    settingsNavGroups(model.availability).map((group, groupIndex) =>
+                    settingsNavGroups(availability).map((group, groupIndex) =>
                       h.div
                         .key(group.heading)
                         .class("flex flex-col gap-1")
@@ -922,9 +888,7 @@ const SettingsViewBase = SettingsDef.make({
                   ),
             ),
           hasCloudPublicConfig()
-            ? T3ConnectSidebarFooter(h, {
-                props: { initialAuth: h.props.initialCloudAuth ?? null },
-              })
+            ? T3ConnectSidebarFooter(h, {})
             : h.div.attr("aria-hidden", "true").class("h-3 shrink-0 max-md:hidden"),
         ),
 
@@ -969,10 +933,9 @@ const SettingsViewBase = SettingsDef.make({
             "topbar-scroll-fade min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]",
           )
           .onMount(
-            ScrollToSettingsTarget({
-              targetId: model.scrollTarget,
-              request: model.scrollRequest,
-            }),
+            RevealSettingsTarget({ targetId: model.scrollTarget }).pipe(
+              Mount.map((targetId) => SettingsMessage.RevealedScrollTarget({ targetId })),
+            ),
           )
           .children(
             h.div.class("flex w-full flex-col").children(
@@ -992,7 +955,7 @@ const SettingsViewBase = SettingsDef.make({
                             // Only the primary's server config reaches this page; others read as servers.
                             environments: (h.props.environments ?? []).map((env) => ({
                               ...env,
-                              machine: (env.primary ? model.machine : null) ?? "server",
+                              machine: (env.primary ? machine : null) ?? "server",
                               address:
                                 env.address ??
                                 (env.primary ? globalThis.location?.host : undefined) ??
@@ -1069,7 +1032,7 @@ const SettingsViewBase = SettingsDef.make({
                     projectScope: h.props.projectScope ?? null,
                     checkoutScope: model.checkoutScope,
                     searchTarget: model.scrollTarget,
-                    machine: model.machine,
+                    machine,
                     environmentId: scopedEnvironmentOf(h.props),
                   })
                 : null,
@@ -1101,8 +1064,6 @@ const SettingsDialogMessage = UiSchema.TaggedEnum({
   RequestedCloseDialog: {},
   SettledClosedDialog: {},
   ReportedContentEvent: { event: SettingsEvents },
-  ReceivedSettingsSnapshot: { settings: SettingsSnapshot },
-  ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
 });
 type SettingsDialogMessage = typeof SettingsDialogMessage.Type;
 
@@ -1113,54 +1074,23 @@ const contentMessage = (event: SettingsContentEvents): SettingsDialogMessage =>
 
 // apps/web's AppRouteModal: a full-window dialog that a backdrop press, Escape or the close
 // button dismisses, closing with the popup's fade before the route changes.
-export const SettingsView = Html.component({
+const SettingsViewDialog = Html.component({
   name: "SettingsView",
   props: SettingsProps,
   model: Schema.Struct({
     /** The dialog plays its exit before App leaves the route. */
     closing: Schema.Boolean,
-    /** Read here, where navigation never remounts, so each section starts with them. */
-    settings: SettingsSnapshot,
-    cloudAuth: Schema.NullOr(CloudAuth.CloudAuthState),
   }),
   message: SettingsDialogMessage,
   events: SettingsEvents,
   reads: { i18n: { owner: I18n, optional: true } },
 }).make({
-  init: () => ({ closing: false, settings: EMPTY_SETTINGS_SNAPSHOT, cloudAuth: null }),
+  init: () => ({ closing: false }),
   update: {
-    ReceivedSettingsSnapshot: ($, { settings }) => $.evolve({ settings }),
-    ReceivedCloudAuth: ($, { auth }) => $.evolve({ cloudAuth: auth }),
     RequestedCloseDialog: ($) => $.evolve({ closing: true }),
     SettledClosedDialog: ($) => $.emit(SettingsEvents.RequestedBack()),
     ReportedContentEvent: ($, { event }) => $.emit(event),
   },
-  subscriptions: () => [
-    Subscription.make(
-      "settings-snapshot",
-      Stream.unwrap(
-        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-          Stream.zipLatestAll(
-            api.clientSettings,
-            api.devicePreferences,
-            api.themeState,
-            api.systemDark,
-          ).pipe(
-            Stream.map(([client, device, theme, systemDark]) =>
-              SettingsDialogMessage.ReceivedSettingsSnapshot({
-                settings: { client, device, theme, systemDark },
-              }),
-            ),
-          ),
-        ),
-      ),
-    ),
-    hasCloudPublicConfig()
-      ? cloudAuthSubscription("settings-cloud-auth", (auth) =>
-          SettingsDialogMessage.ReceivedCloudAuth({ auth }),
-        )
-      : null,
-  ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
     return Dialog.Root(h, {
@@ -1199,19 +1129,25 @@ export const SettingsView = Html.component({
                         ),
                     ),
                   )
-                  .children(
-                    SettingsContent(h, {
-                      props: {
-                        ...h.props,
-                        initialSettings: model.settings,
-                        ...(model.cloudAuth ? { initialCloudAuth: model.cloudAuth } : {}),
-                      },
-                      onEmit: contentMessage,
-                    }),
-                  ),
+                  .children(SettingsContent(h, { props: h.props, onEmit: contentMessage })),
               ),
           ) ?? null,
         ),
     });
   },
 });
+
+/**
+ * The content's queries route by `environmentId`, so their Layers are built here, above the
+ * content's keyed environment provide, where the primary's services are the root's own.
+ */
+export const SettingsView = SettingsViewDialog.pipe(
+  Component.provide(
+    Layer.mergeAll(
+      LiveClientSettings.layer,
+      LiveTheme.layer,
+      LiveServerConfig.layer,
+      GetManagedTunnel.layer,
+    ),
+  ),
+);

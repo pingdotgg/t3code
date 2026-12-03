@@ -1711,15 +1711,15 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         ...(destination === "environment" && device.voiceEnvironmentId === server?.environmentId
-          ? model.speech
-            ? SpeechRows(h, context, model.speech)
-            : model.speechError
+          ? context.speech
+            ? SpeechRows(h, context, context.speech)
+            : context.speechError
               ? [
                   SettingsRow(h, {
                     m,
                     id: "speech-models",
                     description: Alert(h, { variant: "error", size: "sm" }).children(
-                      model.speechError,
+                      context.speechError,
                     ),
                     control: Button(h, {
                       variant: "outline",
@@ -1742,10 +1742,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   }),
                 ]
           : []),
-        model.speech && model.speechError
+        context.speech && context.speechError
           ? h.div
               .class("px-3 pb-3 sm:px-4")
-              .children(Alert(h, { variant: "error", size: "sm" }).children(model.speechError))
+              .children(Alert(h, { variant: "error", size: "sm" }).children(context.speechError))
           : null,
       ],
     }),

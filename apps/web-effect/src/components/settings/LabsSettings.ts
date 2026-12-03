@@ -70,7 +70,10 @@ function ServerSwitch(
   });
 }
 
-function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: CoreFormContext) {
+function LabsSettingsView(
+  h: CoreFormH,
+  { m, client, server, model, props, cloudAuthStatus }: CoreFormContext,
+) {
   const settings = server?.settings ?? null;
   const layers = (key: Exclude<keyof ServerSettings, "projectSettingsOverrides">) =>
     InheritanceBadge(h, m, props, settings, key);
@@ -124,7 +127,7 @@ function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: Cor
             : [],
         }),
         // Signed out of T3 Connect, the row offers to sign in instead of its switch.
-        model.cloudAuthStatus === "signed-out"
+        cloudAuthStatus === "signed-out"
           ? SettingsRow(h, {
               m,
               id: "guest-links",

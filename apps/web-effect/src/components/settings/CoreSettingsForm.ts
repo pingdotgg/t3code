@@ -1,16 +1,18 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, Validation, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
   ClientServerSettingsPatch,
   ClientSettingsPatch,
-  ClientSettingsSchema,
   NotificationMode,
   type ClientSettings,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -21,7 +23,13 @@ import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
 import * as DesktopHost from "../../services/DesktopHost.ts";
-import { OpenCloudSignIn, cloudAuthSubscription } from "../cloud/t3ConnectCommands.ts";
+import { OpenCloudSignIn } from "../cloud/t3ConnectCommands.ts";
+import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
+import { LiveDevicePreferences } from "../../queries/LiveDevicePreferences.ts";
+import { LiveTheme } from "../../queries/LiveTheme.ts";
+import { CheckFontFamily } from "../../queries/settings/CheckFontFamily.ts";
+import { GetSpeechCatalog } from "../../queries/settings/GetSpeechCatalog.ts";
+import { LiveCloudAuth } from "../../queries/settings/LiveCloudAuth.ts";
 import {
   CoreDevicePreferences,
   CoreDevicePreferencesPatch,
@@ -50,31 +58,11 @@ import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Settings, Skeleton } from "../../ui/index.ts";
 
 /**
- * One component shape for every core settings page: it follows the device client settings, the
+ * One component shape for every core settings page: it reads the device client settings, the
  * device-local preferences and (when asked) the server's settings, and writes patches back.
  */
-/**
- * The settings a section shows, as the dialog last received them. A section starts from them, so
- * it paints whole on its first frame instead of "Loading settings…" until its own reads arrive.
- */
-export const SettingsSnapshot = Schema.Struct({
-  client: Schema.NullOr(ClientSettingsSchema),
-  device: Schema.NullOr(CoreDevicePreferences),
-  theme: Schema.NullOr(CoreThemeState),
-  systemDark: Schema.Boolean,
-});
-export type SettingsSnapshot = typeof SettingsSnapshot.Type;
-
-export const EMPTY_SETTINGS_SNAPSHOT: SettingsSnapshot = {
-  client: null,
-  device: null,
-  theme: null,
-  systemDark: false,
-};
-
 export const CoreFormProps = Schema.Struct({
   ...SettingsSectionProps.fields,
-  initialSettings: Schema.optionalKey(SettingsSnapshot),
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
   palette: Schema.optionalKey(ThemePaletteId),
   inAppNotifications: Schema.optionalKey(Schema.Boolean),
@@ -88,6 +76,52 @@ export const FontFamilyKey = Schema.Literals([
   "fontFamilyTerminal",
 ]);
 export type FontFamilyKey = typeof FontFamilyKey.Type;
+
+/**
+ * The font families as typed, before they're saved. The device checks each one (installed, and
+ * monospace where asked) as a debounced query; a family it refuses is never saved.
+ */
+export const FontFamilyValidation = Validation.make(
+  {
+    fontFamilySans: {},
+    fontFamilyCode: {},
+    fontFamilyComposer: {},
+    fontFamilyTerminal: {},
+  },
+  { mode: "onBlur" },
+);
+export type FontFamilyForm = typeof FontFamilyValidation.State.Type;
+
+const EMPTY_FONT_FORM = FontFamilyValidation.init({
+  fontFamilySans: "",
+  fontFamilyCode: "",
+  fontFamilyComposer: "",
+  fontFamilyTerminal: "",
+});
+
+/** Code and terminal fonts must be monospace; the interface and prompt fonts need not be. */
+const FONT_IS_MONOSPACE: Readonly<Record<FontFamilyKey, boolean>> = {
+  fontFamilySans: false,
+  fontFamilyCode: true,
+  fontFamilyComposer: false,
+  fontFamilyTerminal: true,
+};
+
+/** The check a typed family needs, or undefined while the field is untouched or empty. */
+const fontCheckArgs = (form: FontFamilyForm, key: FontFamilyKey) => {
+  const family = form.values[key].trim();
+  return form.edited.includes(key) && family.length > 0
+    ? { family, monospace: FONT_IS_MONOSPACE[key] }
+    : undefined;
+};
+
+/** Forgets a field's draft, so it shows the saved value again. */
+const clearFontDraft = (form: FontFamilyForm, key: FontFamilyKey): FontFamilyForm => ({
+  ...form,
+  values: { ...form.values, [key]: "" },
+  edited: form.edited.filter((name) => name !== key),
+  touched: form.touched.filter((name) => name !== key),
+});
 
 /** The import or editor dialog the theme library has open. */
 export const CoreThemeDialog = Schema.Union([
@@ -110,34 +144,28 @@ export const CoreThemeDialog = Schema.Union([
 export type CoreThemeDialog = typeof CoreThemeDialog.Type;
 
 export const CoreFormModel = Schema.Struct({
-  client: Schema.NullOr(ClientSettingsSchema),
-  device: Schema.NullOr(CoreDevicePreferences),
   server: Schema.NullOr(CoreServerState),
   serverError: Schema.NullOr(Schema.String),
   open: Schema.Record(Schema.String, Schema.Boolean),
   drafts: Schema.Record(Schema.String, Schema.String),
   savingServer: Schema.Boolean,
   microphones: Schema.Array(CoreMicrophone),
-  theme: Schema.NullOr(CoreThemeState),
   systemDark: Schema.Boolean,
-  fontErrors: Schema.Record(Schema.String, Schema.String),
+  fonts: FontFamilyValidation.State,
+  /** Fonts committed while their check was still running; each saves once its check passes. */
+  pendingFonts: Schema.Array(FontFamilyKey),
   themeDialog: Schema.NullOr(CoreThemeDialog),
   removeThemeId: Schema.NullOr(Schema.String),
-  speech: Schema.NullOr(CoreSpeechCatalog),
+  /** A speech action's failure; a failed catalog read shows from its query. */
   speechError: Schema.NullOr(Schema.String),
   speechBusy: Schema.Boolean,
-  /** T3 Connect's sign-in state, for pages that follow it; null until known. */
-  cloudAuthStatus: Schema.NullOr(CloudAuth.CloudAuthStatus),
   status: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
 });
 export type CoreFormModel = typeof CoreFormModel.Type;
 
 export const CoreFormMessage = UiSchema.TaggedEnum({
-  ReceivedClientSettings: { settings: ClientSettingsSchema },
-  ReceivedCloudAuthStatus: { status: CloudAuth.CloudAuthStatus },
   PressedCloudSignIn: {},
-  ReceivedDevicePreferences: { preferences: CoreDevicePreferences },
   ReceivedServerState: { state: CoreServerState },
   FailedServerState: { message: Schema.String },
   ChangedClientSettings: { patch: ClientSettingsPatch },
@@ -161,15 +189,11 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   PressedCopy: { text: Schema.String, label: Schema.String },
   SucceededCopyText: { label: Schema.String },
   FailedCopyText: { message: Schema.String },
-  ReceivedThemeState: { state: CoreThemeState },
   ReceivedSystemDark: { dark: Schema.Boolean },
   ChangedThemeState: { patch: CoreThemeStatePatch },
-  CommittedFontFamily: { key: FontFamilyKey, value: Schema.String, monospace: Schema.Boolean },
-  CompletedCheckFontFamily: {
-    key: FontFamilyKey,
-    value: Schema.String,
-    problem: Schema.NullOr(Schema.String),
-  },
+  UpdatedFontFamily: { key: FontFamilyKey, value: Schema.String },
+  CommittedFontFamily: { key: FontFamilyKey },
+  CheckedFontFamily: { key: FontFamilyKey },
   PressedImportTheme: {},
   UpdatedThemeImportText: { value: Schema.String },
   ChoseThemeFile: { file: Schema.instanceOf(File) },
@@ -195,8 +219,6 @@ export const CoreFormMessage = UiSchema.TaggedEnum({
   PressedRemoveTheme: { id: Schema.String },
   PressedConfirmRemoveTheme: {},
   PressedCancelRemoveTheme: {},
-  CompletedLoadSpeech: { catalog: CoreSpeechCatalog },
-  FailedLoadSpeech: { message: Schema.String },
   PressedSpeechAction: { action: CoreSpeechAction },
   PressedRefreshSpeech: {},
   SucceededSpeechAction: {},
@@ -217,7 +239,7 @@ export const CoreFormEvents = UiSchema.TaggedEnum({
 });
 export type CoreFormEvents = typeof CoreFormEvents.Type;
 
-class UpdateClientSettings extends Command.Service<UpdateClientSettings>()(
+export class UpdateClientSettings extends Command.Service<UpdateClientSettings>()(
   "t3/settingsCore/UpdateClientSettings",
   { args: { patch: ClientSettingsPatch }, success: Component.Noop, mode: "queue" },
 ) {
@@ -326,28 +348,6 @@ class UpdateThemeState extends Command.Service<UpdateThemeState>()(
   );
 }
 
-class CheckFontFamily extends Command.Service<CheckFontFamily>()(
-  "t3/settingsCore/CheckFontFamily",
-  {
-    args: { key: FontFamilyKey, value: Schema.String, monospace: Schema.Boolean },
-    success: CoreFormMessage,
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ key, value, monospace }) =>
-        api
-          .checkFontFamily({ family: value, monospace })
-          .pipe(
-            Effect.map((problem) =>
-              CoreFormMessage.CompletedCheckFontFamily({ key, value, problem }),
-            ),
-          );
-    }),
-  );
-}
-
 class ReadThemeFile extends Command.Service<ReadThemeFile>()("t3/settingsCore/ReadThemeFile", {
   args: { file: Schema.instanceOf(File) },
   success: CoreFormMessage,
@@ -401,22 +401,13 @@ class PickThemeFiles extends Command.Service<PickThemeFiles>()("t3/settingsCore/
   );
 }
 
-class LoadSpeech extends Command.Service<LoadSpeech>()("t3/settingsCore/LoadSpeech", {
+/** Reads the speech catalog again, as after the environment installs or removes a model. */
+class RefreshSpeech extends Command.Service<RefreshSpeech>()("t3/settingsCore/RefreshSpeech", {
   args: {},
-  success: CoreFormMessage,
+  success: Component.Noop,
 }) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return () =>
-        api.speechCatalog.pipe(
-          Effect.match({
-            onSuccess: (catalog) => CoreFormMessage.CompletedLoadSpeech({ catalog }),
-            onFailure: (error) =>
-              CoreFormMessage.FailedLoadSpeech({ message: SettingsCoreApi.coreErrorText(error) }),
-          }),
-        );
-    }),
+    Effect.succeed(() => GetSpeechCatalog.invalidate().pipe(Effect.as(Component.noop))),
   );
 }
 
@@ -434,6 +425,8 @@ class RunSpeechAction extends Command.Service<RunSpeechAction>()(
             onFailure: (error) =>
               CoreFormMessage.FailedSpeechAction({ message: SettingsCoreApi.coreErrorText(error) }),
           }),
+          // Either way the catalog may have changed.
+          Effect.tap(() => GetSpeechCatalog.invalidate()),
         );
     }),
   );
@@ -497,7 +490,44 @@ export interface CoreFormContext {
   readonly client: ClientSettings;
   readonly device: CoreDevicePreferences;
   readonly server: CoreServerState | null;
+  /** The theme library, on pages that follow it; null until it arrives. */
+  readonly theme: CoreThemeState | null;
+  /** T3 Connect's sign-in state, on pages that follow it; null until known. */
+  readonly cloudAuthStatus: CloudAuth.CloudAuthState["status"] | null;
+  /** The environment's speech catalog, on pages that load it; null until it arrives. */
+  readonly speech: CoreSpeechCatalog | null;
+  /** Why the catalog couldn't be read, or a speech action failed. */
+  readonly speechError: string | null;
+  /** Each font family field as typed and checked. */
+  readonly fonts: Validation.Validated<FontFamilyForm["values"]>["fields"];
 }
+
+const loaded = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
+  AsyncResult.isSuccess(result) ? result.value : null;
+
+const fontErrors = (result: AsyncResult.AsyncResult<string | null, never>) =>
+  AsyncResult.map(result, (problem) => (problem === null ? [] : [problem]));
+
+type FontChecks = {
+  readonly fontSans: AsyncResult.AsyncResult<string | null, never>;
+  readonly fontCode: AsyncResult.AsyncResult<string | null, never>;
+  readonly fontComposer: AsyncResult.AsyncResult<string | null, never>;
+  readonly fontTerminal: AsyncResult.AsyncResult<string | null, never>;
+};
+
+/** One function derives the font fields for `view` and `update`, as 06_forms/20 has it. */
+const validateFonts = (form: FontFamilyForm, queries: FontChecks) =>
+  FontFamilyValidation.validate(form, {
+    fontFamilySans: fontErrors(queries.fontSans),
+    fontFamilyCode: fontErrors(queries.fontCode),
+    fontFamilyComposer: fontErrors(queries.fontComposer),
+    fontFamilyTerminal: fontErrors(queries.fontTerminal),
+  });
+
+const checkedFont = (key: FontFamilyKey) => (result: AsyncResult.AsyncResult<string | null>) =>
+  AsyncResult.isSuccess(result) && !result.waiting
+    ? CoreFormMessage.CheckedFontFamily({ key })
+    : undefined;
 
 export type CoreFormH = Html.H<CoreFormMessage>;
 
@@ -536,50 +566,66 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
     events: CoreFormEvents,
     // Optional so a page renders English when mounted without App, as in its tests.
     reads: { i18n: { owner: I18n, optional: true } },
+    queries: {
+      client: { query: LiveClientSettings, args: () => ({}) },
+      device: { query: LiveDevicePreferences, args: () => ({}) },
+      theme: { query: LiveTheme, args: () => (options.theme ? {} : undefined) },
+      cloudAuth: { query: LiveCloudAuth, args: () => (options.cloudAuth ? {} : undefined) },
+      speech: { query: GetSpeechCatalog, args: () => (options.speech ? {} : undefined) },
+      fontSans: {
+        query: CheckFontFamily,
+        debounce: "300 millis",
+        args: ({ model }) => fontCheckArgs(model.fonts, "fontFamilySans"),
+        onChange: checkedFont("fontFamilySans"),
+      },
+      fontCode: {
+        query: CheckFontFamily,
+        debounce: "300 millis",
+        args: ({ model }) => fontCheckArgs(model.fonts, "fontFamilyCode"),
+        onChange: checkedFont("fontFamilyCode"),
+      },
+      fontComposer: {
+        query: CheckFontFamily,
+        debounce: "300 millis",
+        args: ({ model }) => fontCheckArgs(model.fonts, "fontFamilyComposer"),
+        onChange: checkedFont("fontFamilyComposer"),
+      },
+      fontTerminal: {
+        query: CheckFontFamily,
+        debounce: "300 millis",
+        args: ({ model }) => fontCheckArgs(model.fonts, "fontFamilyTerminal"),
+        onChange: checkedFont("fontFamilyTerminal"),
+      },
+    },
   })
     .make({
       init: ($) => {
-        const seed = $.props.initialSettings ?? EMPTY_SETTINGS_SNAPSHOT;
         const step = $.set({
-          client: seed.client,
-          device: seed.device,
           server: null,
           serverError: null,
           open: {},
           drafts: {},
           savingServer: false,
           microphones: [],
-          theme: seed.theme,
-          systemDark: seed.systemDark,
-          fontErrors: {},
+          systemDark: false,
+          fonts: EMPTY_FONT_FORM,
+          pendingFonts: [],
           themeDialog: null,
           removeThemeId: null,
-          speech: null,
           speechError: null,
           speechBusy: false,
-          cloudAuthStatus: null,
           status: null,
           error: null,
         });
-        const withMicrophones = options.microphones ? step.run(ListMicrophones.make({})) : step;
-        return options.speech ? withMicrophones.run(LoadSpeech.make({})) : withMicrophones;
+        return options.microphones ? step.run(ListMicrophones.make({})) : step;
       },
       update: {
-        ReceivedClientSettings: ($, { settings }) => $.evolve({ client: settings }),
-        ReceivedCloudAuthStatus: ($, { status }) => $.evolve({ cloudAuthStatus: status }),
         PressedCloudSignIn: ($) => $.run(OpenCloudSignIn.make({})),
-        ReceivedDevicePreferences: ($, { preferences }) => $.evolve({ device: preferences }),
         ReceivedServerState: ($, { state }) => $.evolve({ server: state, serverError: null }),
         FailedServerState: ($, { message }) => $.evolve({ serverError: message }),
         ChangedClientSettings: ($, { patch }) =>
-          $.evolve({
-            client: (client) => (client === null ? client : { ...client, ...patch }),
-            error: null,
-          }).run(UpdateClientSettings.make({ patch })),
-        ChangedDevicePreferences: ($, { patch }) =>
-          $.evolve({
-            device: (device) => (device === null ? device : { ...device, ...patch }),
-          }).run(UpdateDevicePreferences.make({ patch })),
+          $.evolve({ error: null }).run(UpdateClientSettings.make({ patch })),
+        ChangedDevicePreferences: ($, { patch }) => $.run(UpdateDevicePreferences.make({ patch })),
         ChangedServerSettings: ($, { patch }) =>
           $.model.server === null
             ? $
@@ -603,11 +649,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               Object.fromEntries(Object.entries(drafts).filter(([id]) => !clear.includes(id))),
           });
           const withClient =
-            client === undefined || $.model.client === null
+            client === undefined || loaded($.queries.client) === null
               ? cleared
-              : cleared
-                  .evolve({ client: { ...$.model.client, ...client }, error: null })
-                  .run(UpdateClientSettings.make({ patch: client }));
+              : cleared.evolve({ error: null }).run(UpdateClientSettings.make({ patch: client }));
           return server === undefined || $.model.server === null
             ? withClient
             : withClient
@@ -624,18 +668,14 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         SelectedNotificationMode: ($, { mode }) =>
           needsDesktopNotifications(mode)
             ? $.evolve({ status: null }).run(RequestNotificationPermission.make({ mode }))
-            : $.evolve({
-                status: null,
-                client: (client) =>
-                  client === null ? client : { ...client, notificationMode: mode },
-              }).run(UpdateClientSettings.make({ patch: { notificationMode: mode } })),
+            : $.evolve({ status: null }).run(
+                UpdateClientSettings.make({ patch: { notificationMode: mode } }),
+              ),
         CompletedRequestNotificationPermission: ($, { mode, permission }) =>
           permission === "granted"
-            ? $.evolve({
-                status: null,
-                client: (client) =>
-                  client === null ? client : { ...client, notificationMode: mode },
-              }).run(UpdateClientSettings.make({ patch: { notificationMode: mode } }))
+            ? $.evolve({ status: null }).run(
+                UpdateClientSettings.make({ patch: { notificationMode: mode } }),
+              )
             : $.evolve({
                 status:
                   permission === "unsupported"
@@ -654,22 +694,42 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             ),
           }),
         FailedCopyText: ($, { message }) => $.evolve({ error: message }),
-        ReceivedThemeState: ($, { state }) => $.evolve({ theme: state }),
         ReceivedSystemDark: ($, { dark }) => $.evolve({ systemDark: dark }),
-        ChangedThemeState: ($, { patch }) => {
-          if ($.model.theme === null) return $;
-          const next = { ...$.model.theme, ...patch };
-          return $.evolve({ theme: next }).run(UpdateThemeState.make({ patch }));
+        ChangedThemeState: ($, { patch }) =>
+          loaded($.queries.theme) === null ? $ : $.run(UpdateThemeState.make({ patch })),
+        UpdatedFontFamily: ($, { key, value }) =>
+          $.evolve({
+            fonts: FontFamilyValidation.change(key, value),
+            pendingFonts: (pending) => pending.filter((name) => name !== key),
+          }),
+        // Saves a family the device accepts, waits on one it is still checking, and leaves a
+        // refused one unsaved with its error showing.
+        CommittedFontFamily: ($, { key }) => {
+          if (!$.model.fonts.edited.includes(key)) return $;
+          const fonts = FontFamilyValidation.blur($.model.fonts, key);
+          const field = validateFonts(fonts, $.queries).fields[key];
+          if (field._tag === "Validating") {
+            return $.evolve({
+              fonts,
+              pendingFonts: (pending) => [...pending.filter((name) => name !== key), key],
+            });
+          }
+          if (field._tag === "Invalid") return $.evolve({ fonts });
+          const value = fonts.values[key].trim();
+          return $.evolve({ fonts: clearFontDraft(fonts, key) }).run(
+            UpdateClientSettings.make({ patch: { [key]: value } }),
+          );
         },
-        CommittedFontFamily: ($, { key, value, monospace }) =>
-          $.run(CheckFontFamily.make({ key, value: value.trim(), monospace })),
-        CompletedCheckFontFamily: ($, { key, value, problem }) => {
-          const { [key]: _cleared, ...rest } = $.model.fontErrors;
-          if (problem !== null) return $.evolve({ fontErrors: { ...rest, [key]: problem } });
-          return $.evolve({
-            fontErrors: rest,
-            client: (client) => (client === null ? client : { ...client, [key]: value }),
-          }).run(UpdateClientSettings.make({ patch: { [key]: value } }));
+        CheckedFontFamily: ($, { key }) => {
+          if (!$.model.pendingFonts.includes(key)) return $;
+          const field = validateFonts($.model.fonts, $.queries).fields[key];
+          if (field._tag === "Validating") return $;
+          const pendingFonts = $.model.pendingFonts.filter((name) => name !== key);
+          if (field._tag === "Invalid") return $.evolve({ pendingFonts });
+          const value = $.model.fonts.values[key].trim();
+          return $.evolve({ pendingFonts, fonts: clearFontDraft($.model.fonts, key) }).run(
+            UpdateClientSettings.make({ patch: { [key]: value } }),
+          );
         },
         PressedImportTheme: ($) =>
           $.evolve({
@@ -720,7 +780,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           }),
         PressedInstallThemes: ($) => {
           const dialog = $.model.themeDialog;
-          const state = $.model.theme;
+          const state = loaded($.queries.theme);
           if (dialog?._tag !== "Import" || state === null) return $;
           let patch: CoreThemeStatePatch;
           let themes: ReadonlyArray<CoreThemeDefinition> = [];
@@ -730,9 +790,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           } catch (error) {
             return $.evolve({ themeDialog: { ...dialog, error: errorMessage(error) } });
           }
-          const next = { ...state, ...patch };
           return $.evolve({
-            theme: next,
             themeDialog: null,
             status: asText(
               msg`${plural({ count: themes.length }, { "=1": part`${{ label: themes[0]!.label }} added`, other: part`${{ count: themes.length }} themes added` })}`,
@@ -741,7 +799,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         },
         // An Open VSX install replaces the collection it updates, as apps/web's does.
         InstalledThemeCollection: ($, { collectionId, themes }) => {
-          const state = $.model.theme;
+          const state = loaded($.queries.theme);
           if (state === null || themes.length === 0) return $;
           const base = {
             ...state,
@@ -758,9 +816,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
                 dialog?._tag === "Import" ? { ...dialog, error: errorMessage(error) } : dialog,
             });
           }
-          const next = { ...base, ...patch };
           return $.evolve({
-            theme: next,
             themeDialog: null,
             status: asText(
               msg`${plural({ count: themes.length }, { "=1": part`${{ label: themes[0]!.label }} added`, other: part`${{ count: themes.length }} themes added` })}`,
@@ -768,7 +824,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           }).run(UpdateThemeState.make({ patch }));
         },
         PressedCreateTheme: ($, { seedId }) => {
-          const state = $.model.theme;
+          const state = loaded($.queries.theme);
           if (state === null) return $;
           const resolved = resolveCoreTheme(state, $.model.systemDark);
           const seed = findTheme(state, seedId);
@@ -790,7 +846,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           });
         },
         PressedEditTheme: ($, { id }) => {
-          const theme = $.model.theme?.customThemes.find((candidate) => candidate.id === id);
+          const theme = loaded($.queries.theme)?.customThemes.find(
+            (candidate) => candidate.id === id,
+          );
           if (!theme) return $;
           const syntax = editorSyntax(theme, theme.appearance);
           return $.evolve({
@@ -833,7 +891,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           }),
         PressedSaveTheme: ($) => {
           const dialog = $.model.themeDialog;
-          const state = $.model.theme;
+          const state = loaded($.queries.theme);
           if (dialog?._tag !== "Editor" || state === null) return $;
           const name = dialog.name.trim();
           if (name.length === 0 || name.length > 48) {
@@ -865,14 +923,13 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             preference: id,
             halves: { light: null, dark: null },
           };
-          const next = { ...state, ...patch };
-          return $.evolve({ theme: next, themeDialog: null }).run(UpdateThemeState.make({ patch }));
+          return $.evolve({ themeDialog: null }).run(UpdateThemeState.make({ patch }));
         },
         ClosedThemeDialog: ($) => $.evolve({ themeDialog: null }),
         PressedRemoveTheme: ($, { id }) => $.evolve({ removeThemeId: id }),
         PressedCancelRemoveTheme: ($) => $.evolve({ removeThemeId: null }),
         PressedConfirmRemoveTheme: ($) => {
-          const state = $.model.theme;
+          const state = loaded($.queries.theme);
           const id = $.model.removeThemeId;
           if (state === null || id === null) return $;
           const patch: CoreThemeStatePatch = {
@@ -883,32 +940,25 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               dark: state.halves.dark === id ? null : state.halves.dark,
             },
           };
-          const next = { ...state, ...patch };
-          return $.evolve({ theme: next, removeThemeId: null }).run(
-            UpdateThemeState.make({ patch }),
-          );
+          return $.evolve({ removeThemeId: null }).run(UpdateThemeState.make({ patch }));
         },
-        CompletedLoadSpeech: ($, { catalog }) =>
-          $.evolve({ speech: catalog, speechError: null, speechBusy: false }),
-        FailedLoadSpeech: ($, { message }) => $.evolve({ speechError: message, speechBusy: false }),
         PressedSpeechAction: ($, { action }) =>
           $.model.speechBusy
             ? $
             : $.evolve({ speechBusy: true, speechError: null }).run(
                 RunSpeechAction.make({ action }),
               ),
-        PressedRefreshSpeech: ($) =>
-          $.evolve({ speechBusy: true, speechError: null }).run(LoadSpeech.make({})),
-        SucceededSpeechAction: ($) => $.run(LoadSpeech.make({})),
+        PressedRefreshSpeech: ($) => $.evolve({ speechError: null }).run(RefreshSpeech.make({})),
+        SucceededSpeechAction: ($) => $.evolve({ speechBusy: false }),
         FailedSpeechAction: ($, { message }) =>
-          $.evolve({ speechBusy: false, speechError: message }).run(LoadSpeech.make({})),
+          $.evolve({ speechBusy: false, speechError: message }),
         PressedInAppNotifications: ($) => {
-          const client = $.model.client;
+          const client = loaded($.queries.client);
           if (client === null) return $;
           const next = !client.inAppNotificationsEnabled;
-          const step = $.evolve({
-            client: { ...client, inAppNotificationsEnabled: next },
-          }).run(UpdateClientSettings.make({ patch: { inAppNotificationsEnabled: next } }));
+          const step = $.run(
+            UpdateClientSettings.make({ patch: { inAppNotificationsEnabled: next } }),
+          );
           // Keeps App's own flag in step until it reads the client setting.
           return $.props.inAppNotifications !== undefined && $.props.inAppNotifications !== next
             ? step.emit(CoreFormEvents.ToggledInAppNotifications())
@@ -920,21 +970,6 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         DismissedStatus: ($) => $.evolve({ status: null, error: null }),
       },
       subscriptions: () => [
-        options.cloudAuth &&
-          cloudAuthSubscription("cloud-auth", (state) =>
-            CoreFormMessage.ReceivedCloudAuthStatus({ status: state.status }),
-          ),
-        options.theme &&
-          Subscription.make(
-            "theme-state",
-            Stream.unwrap(
-              Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-                api.themeState.pipe(
-                  Stream.map((state) => CoreFormMessage.ReceivedThemeState({ state })),
-                ),
-              ),
-            ),
-          ),
         options.theme &&
           Subscription.make(
             "system-dark",
@@ -946,28 +981,6 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               ),
             ),
           ),
-        Subscription.make(
-          "client-settings",
-          Stream.unwrap(
-            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-              api.clientSettings.pipe(
-                Stream.map((settings) => CoreFormMessage.ReceivedClientSettings({ settings })),
-              ),
-            ),
-          ),
-        ),
-        Subscription.make(
-          "device-preferences",
-          Stream.unwrap(
-            Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-              api.devicePreferences.pipe(
-                Stream.map((preferences) =>
-                  CoreFormMessage.ReceivedDevicePreferences({ preferences }),
-                ),
-              ),
-            ),
-          ),
-        ),
         options.server &&
           Subscription.make(
             "server-state",
@@ -989,7 +1002,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
       ],
       view: (h, model) => {
         const m = messagesFor(h.reads.i18n?.locale);
-        if (model.client === null || model.device === null) {
+        const client = loaded(h.queries.client);
+        const device = loaded(h.queries.device);
+        if (client === null || device === null) {
           return Settings.Page(h).children(
             h.div.class("space-y-2.5").children(
               h.div
@@ -1013,9 +1028,18 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             m,
             model,
             props: h.props,
-            client: model.client,
-            device: model.device,
+            client,
+            device,
             server: model.server,
+            theme: loaded(h.queries.theme),
+            cloudAuthStatus: loaded(h.queries.cloudAuth)?.status ?? null,
+            speech: loaded(h.queries.speech),
+            speechError:
+              model.speechError ??
+              Option.getOrNull(
+                Option.map(AsyncResult.error(h.queries.speech), SettingsCoreApi.coreErrorText),
+              ),
+            fonts: validateFonts(model.fonts, h.queries).fields,
           }),
         );
       },
@@ -1028,10 +1052,19 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
       Component.provide(CopyText.layer),
       Component.provide(ListMicrophones.layer),
       Component.provide(UpdateThemeState.layer),
-      Component.provide(CheckFontFamily.layer),
+      Component.provide(
+        Layer.mergeAll(
+          LiveClientSettings.layer,
+          LiveDevicePreferences.layer,
+          LiveTheme.layer,
+          LiveCloudAuth.layer,
+          GetSpeechCatalog.layer,
+          CheckFontFamily.layer,
+        ),
+      ),
+      Component.provide(RefreshSpeech.layer),
       Component.provide(ReadThemeFile.layer),
       Component.provide(PickThemeFiles.layer),
-      Component.provide(LoadSpeech.layer),
       Component.provide(RunSpeechAction.layer),
       Component.provide(OpenCloudSignIn.layer),
     );
