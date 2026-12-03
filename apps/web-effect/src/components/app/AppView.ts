@@ -194,6 +194,7 @@ export function AppView(
   }
 
   const activeThread = activeThreadOf(model);
+  const phoneOverlay = model.narrow === true && model.overlayOpen;
   const primaryEnvironment = model.environments.find((env) => env.primary);
   const primaryId = primaryEnvironment?.environmentId ?? null;
   // A page's chosen environment falls back to the primary while it is not connected.
@@ -492,7 +493,17 @@ export function AppView(
           }),
         ),
 
+      // apps/web's phone sidebar is a modal sheet: a backdrop that closes it, and the page behind
+      // it inert, so focus stays in the sidebar.
+      phoneOverlay &&
+        h.div
+          .key("sidebar-backdrop")
+          .attr("aria-hidden", "true")
+          .attr("data-slot", "sheet-backdrop")
+          .class("fixed inset-0 z-40 bg-background/60 backdrop-blur-xs md:hidden")
+          .on("click", () => AppMessage.RequestedToggleSidebar()),
       h.main
+        .attr("inert", phoneOverlay ? "" : undefined)
         .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden outline-none")
         .attr("data-app-main", "")
         // A page without a thread is one F6 stop; a thread's view marks its own areas.

@@ -9,7 +9,7 @@ import {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -134,6 +134,31 @@ it.effect("/settings opens General at its own URL, and an unknown section is not
     yield* play.expect(Locator.text("Page not found")).toBeAbsent();
     assert.strictEqual(router.location().url, "/settings/general");
   }).pipe(Effect.provide(makeTestLayer(undefined, "/settings/no-such-section"))),
+);
+
+it.effect("the phone sidebar is a modal sheet: a backdrop and Escape close it, as apps/web", () =>
+  Effect.gen(function* () {
+    yield* TestMediaQueries.set("(max-width: 767px)", true);
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const thread = HtmlLocator.role("button", { name: /^Try Effect UI/ });
+    const backdrop = Locator.attr("data-slot", "sheet-backdrop");
+    // Phones start with the sidebar closed.
+    yield* play.expect(thread).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
+    yield* play.expect(thread).toExist();
+    // The page behind is inert, so focus stays in the sheet.
+    yield* play.expect(Locator.attr("inert", "")).toExist();
+    yield* play.click(backdrop);
+    yield* play.expect(thread).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Toggle main sidebar" }));
+    yield* play.expect(backdrop).toExist();
+    yield* play.press("Escape");
+    yield* play.expect(backdrop).toBeAbsent();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/local/thread-1" }, TestMediaQueries.layer)),
+  ),
 );
 
 // main.ts mounts App over a domain Layer that is still building on App's first render, and App

@@ -71,6 +71,10 @@ export function shortcutOf(
     }
   }
   if (press.defaultPrevented || press.repeat) return undefined;
+  // apps/web's phone sidebar is a sheet, which Escape closes unless something inside took the key.
+  if (phase === "bubble" && model.narrow === true && model.overlayOpen && press.key === "Escape") {
+    return AppMessage.RequestedToggleSidebar();
+  }
   if (phase === "bubble" && model.route._tag === "PullRequests" && press.key === "Escape") {
     return AppMessage.PressedEscapeOnPullRequests();
   }
