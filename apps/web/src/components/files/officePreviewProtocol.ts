@@ -18,8 +18,7 @@ export type OfficeWorkerRequest =
   | PreviewUnlock
   | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
   | { readonly type: "epub-page"; readonly index: number }
-  | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
-  | { readonly type: "sheet-copy"; readonly sheet: number };
+  | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number };
 
 export type NotebookCell = {
   readonly kind: "markdown" | "code" | "raw";
@@ -84,6 +83,8 @@ export type OfficeWorkerResult =
         /** Zero-based sheet positions of the rows and columns shown, when some are hidden. */
         rowIndexes: number[] | undefined;
         columnIndexes: number[] | undefined;
+        /** The whole previewed sheet as TSV, so the first copy gesture can write it. */
+        copyText: string;
       }[];
     }
   | {
@@ -91,5 +92,4 @@ export type OfficeWorkerResult =
       readonly sheet: number;
       readonly index: number;
       readonly rows: string[][];
-    }
-  | { readonly type: "sheet-copy"; readonly sheet: number; readonly text: string };
+    };

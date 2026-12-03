@@ -50,20 +50,9 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     }
     return;
   }
-  if (input.type === "sheet-page" || input.type === "sheet-copy") {
+  if (input.type === "sheet-page") {
     const sheet = workbook[input.sheet];
     if (!sheet) throw new PreviewError({ code: "sheet-unavailable" });
-    if (input.type === "sheet-copy") {
-      const cells = sheet.rows.map((row, index) => {
-        const signedColumns = sheet.signedNumberColumns[index];
-        return row.map((input, column) => ({
-          input,
-          isFormula: signedColumns?.includes(column) ?? false,
-        }));
-      });
-      reply({ type: "sheet-copy", sheet: input.sheet, text: toTsv(cells) });
-      return;
-    }
     reply({
       type: "sheet-page",
       sheet: input.sheet,
@@ -103,9 +92,17 @@ async function handle(input: Exclude<OfficeWorkerRequest, { type: "unlock" }>, p
     workbook = result.sheets;
     reply({
       ...result,
-      sheets: result.sheets.map(({ signedNumberColumns: _signedNumberColumns, ...sheet }) => ({
+      sheets: result.sheets.map(({ signedNumberColumns, ...sheet }) => ({
         ...sheet,
         rows: sheet.rows.slice(0, PREVIEW_PAGE_ROWS),
+        copyText: toTsv(
+          sheet.rows.map((row, index) =>
+            row.map((input, column) => ({
+              input,
+              isFormula: signedNumberColumns[index]?.includes(column) ?? false,
+            })),
+          ),
+        ),
       })),
     });
   } else reply(result);
