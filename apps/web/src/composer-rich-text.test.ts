@@ -114,6 +114,13 @@ describe("composer rich text markdown", () => {
     ]);
   });
 
+  it("keeps a backtick in an HTML attribute from opening a code span", () => {
+    expect(parseInlineMarkdown('<span title="`">note</span> link `code`')).toEqual([
+      { text: '<span title="`">note</span> link ', marks: [] },
+      { text: "code", marks: ["code"] },
+    ]);
+  });
+
   it("maps each source character to its marks, or null for a dropped delimiter", () => {
     const bold = ["bold"];
     expect(inlineMarkdownUnitMarks("**`*` w** \\*")).toEqual([
