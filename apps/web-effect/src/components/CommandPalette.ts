@@ -1,10 +1,12 @@
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { getAddProjectInitialQuery } from "@t3tools/client-runtime/operations/projects";
@@ -70,7 +72,13 @@ import {
   Toast,
 } from "../ui/index.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
-import { CoreThemeHalves, themeDefinitions, themeModes } from "../domain/settings/CoreThemes.ts";
+import {
+  type CoreThemeState,
+  themeDefinitions,
+  themeModes,
+} from "../domain/settings/CoreThemes.ts";
+import { LiveTheme } from "../queries/LiveTheme.ts";
+import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
 import {
   EnvironmentFeatures,
   environmentFeatures,
@@ -160,19 +168,22 @@ const InputMode = Schema.Literals([
   "workspace-folder",
 ]);
 
-/** The installed and environment themes, and which theme each appearance uses. */
-const ThemeLibrary = Schema.Struct({
-  themes: Schema.Array(
-    Schema.Struct({
-      id: Schema.String,
-      label: Schema.String,
-      modes: Schema.Array(Schema.Literals(["light", "dark"])),
-    }),
-  ),
-  preference: Schema.String,
-  halves: CoreThemeHalves,
-});
-type ThemeLibrary = typeof ThemeLibrary.Type;
+/** The installed and environment themes the Change theme submenu lists. */
+const themeLibraries = new WeakMap<
+  CoreThemeState,
+  ReadonlyArray<{ id: string; label: string; modes: ReadonlyArray<"light" | "dark"> }>
+>();
+const themeLibraryOf = (state: CoreThemeState) => {
+  const cached = themeLibraries.get(state);
+  if (cached !== undefined) return cached;
+  const themes = themeDefinitions(state).map((theme) => ({
+    id: theme.id,
+    label: theme.label,
+    modes: themeModes(theme),
+  }));
+  themeLibraries.set(state, themes);
+  return themes;
+};
 
 export const CommandPaletteModel = Schema.Struct({
   query: Schema.String,
@@ -192,10 +203,8 @@ export const CommandPaletteModel = Schema.Struct({
   ),
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(Schema.Struct({ id: EnvironmentId, label: Schema.String })),
-  messageMatches: Schema.Array(ThreadMessageMatch),
-  /** Older settled threads the shell left out that the server matched for `messageMatchQuery`. */
-  searchedOlderThreads: Schema.Array(SidebarThread),
-  messageMatchQuery: Schema.String,
+  /** The time rows are ranked and labelled at, from the clock while the palette is open. */
+  now: Schema.String,
   /** File or content search results for `searchQuery`. */
   searchResults: Schema.Array(
     Schema.Struct({ path: Schema.String, line: Schema.Number, text: Schema.String }),
@@ -206,7 +215,6 @@ export const CommandPaletteModel = Schema.Struct({
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
   linkPullRequestThread: Schema.NullOr(ScopedThreadRef),
-  themeLibrary: Schema.NullOr(ThemeLibrary),
   /** The folder pick's thread while `inputMode` is "workspace-folder", and its move in flight. */
   workspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
   workspaceFolderPending: Schema.Boolean,
@@ -228,11 +236,7 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   PressedItem: { paletteItemId: Schema.String },
   HoveredItem: { index: Schema.Number },
   RequestedCloseDialog: {},
-  FoundThreadMessages: {
-    query: Schema.String,
-    matches: Schema.Array(ThreadMessageMatch),
-    threads: Schema.Array(SidebarThread),
-  },
+  Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
   AddedProject: { project: ScopedProjectRef },
   OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
@@ -257,7 +261,6 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   StartedTriage: { thread: ScopedThreadRef },
   FailedTriage: { description: Schema.String },
   ClosedLinkPullRequest: {},
-  ReceivedThemeLibrary: { library: ThemeLibrary },
   OpenedWorkspaceFolder: { target: WorkspaceFolderTarget },
   SettledWorkspaceFolder: {
     result: Schema.Union([
@@ -335,11 +338,11 @@ class SelectInstalledTheme extends Command.Service<SelectInstalledTheme>()(
 const isPaletteId = Schema.is(ThemePaletteId);
 
 /** What the Change theme submenu marks "Current", as apps/web picks it. */
-const currentThemeIdOf = (library: ThemeLibrary, appearance: "dark" | "light") => {
-  const half = library.halves[appearance];
+const currentThemeIdOf = (state: CoreThemeState, appearance: "dark" | "light") => {
+  const half = state.halves[appearance];
   if (half !== null) return half;
-  const preference = library.preference;
-  return isPaletteId(preference) || library.themes.some((theme) => theme.id === preference)
+  const preference = state.preference;
+  return isPaletteId(preference) || themeLibraryOf(state).some((theme) => theme.id === preference)
     ? preference
     : null;
 };
@@ -436,32 +439,6 @@ export class RestartAgentSession extends Command.Service<RestartAgentSession>()(
                 message: ComposerApi.composerErrorText(error),
               }),
           }),
-        );
-    }),
-  );
-}
-
-export class SearchPaletteMessages extends Command.Service<SearchPaletteMessages>()(
-  "commandPalette/SearchPaletteMessages",
-  {
-    args: { query: Schema.String, olderSettledBefore: Schema.optional(Schema.String) },
-    success: CommandPaletteMessage,
-    mode: "switch",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* SidebarApi.SidebarApi;
-      return ({ query, olderSettledBefore }) =>
-        api.searchThreadMessages(query, { olderSettledBefore }).pipe(
-          Effect.orElseSucceed(() => ({ matches: [], threads: [] })),
-          Effect.map(({ matches, threads }) =>
-            CommandPaletteMessage.FoundThreadMessages({
-              query,
-              matches,
-              threads: threads.map(sidebarThreadOf),
-            }),
-          ),
         );
     }),
   );
@@ -601,6 +578,7 @@ function searchEmptyState(props: CommandPaletteProps, model: CommandPaletteModel
 }
 
 const PaletteInput = Html.ref("CommandPaletteInput", "input");
+const PaletteRowRef = Html.ref("CommandPaletteOption", "button");
 // SidebarApi sends two letters only for titles below the older-settled cut.
 const MESSAGE_SEARCH_MIN_LENGTH = 2;
 
@@ -636,26 +614,79 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
   };
 }
 
-// One update and the render after it ask for the same groups; build them once per inputs.
-let lastGroups: {
-  readonly props: CommandPaletteProps;
-  readonly model: CommandPaletteModel;
-  readonly m: M;
-  readonly groups: ReturnType<typeof buildGroups>;
-} | null = null;
+/** What the palette's queries hold that its rows read. */
+interface PaletteResults {
+  readonly messages: AsyncResult.AsyncResult<
+    SidebarApi.ThreadSearchResults,
+    SidebarApi.SidebarError
+  >;
+  readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
+}
 
-function groupsFor(props: CommandPaletteProps, model: CommandPaletteModel, m: M) {
-  if (lastGroups?.props === props && lastGroups.model === model && lastGroups.m === m) {
-    return lastGroups.groups;
+const NO_MATCHES = { matches: [], threads: [] } as const;
+const searchedThreads = new WeakMap<
+  SidebarApi.ThreadSearchResults,
+  {
+    readonly matches: ReadonlyArray<ThreadMessageMatch>;
+    readonly threads: ReadonlyArray<SidebarThread>;
   }
-  const groups = buildGroups(props, model, m);
-  lastGroups = { props, model, m, groups };
+>();
+
+/** The message search's results for the typed query; a kept result for older args shows none. */
+function messageSearchOf(result: PaletteResults["messages"]) {
+  if (!AsyncResult.isSuccess(result) || result.waiting) return NO_MATCHES;
+  const cached = searchedThreads.get(result.value);
+  if (cached !== undefined) return cached;
+  const search = {
+    matches: result.value.matches,
+    threads: result.value.threads.map(sidebarThreadOf),
+  };
+  searchedThreads.set(result.value, search);
+  return search;
+}
+
+// One update and the render after it ask for the same groups; build them once per Model.
+const builtGroups = new WeakMap<
+  CommandPaletteModel,
+  {
+    readonly props: CommandPaletteProps;
+    readonly m: M;
+    readonly results: PaletteResults;
+    readonly groups: ReturnType<typeof buildGroups>;
+  }
+>();
+
+function groupsFor(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  m: M,
+  results: PaletteResults,
+) {
+  const built = builtGroups.get(model);
+  if (
+    built !== undefined &&
+    built.props === props &&
+    built.m === m &&
+    built.results.messages === results.messages &&
+    built.results.theme === results.theme
+  ) {
+    return built.groups;
+  }
+  const groups = buildGroups(props, model, m, results);
+  builtGroups.set(model, { props, m, results, groups });
   return groups;
 }
 
-function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: M) {
+function buildGroups(
+  props: CommandPaletteProps,
+  model: CommandPaletteModel,
+  m: M,
+  results: PaletteResults,
+) {
   if (model.inputMode !== null) return [];
   if (isSearchMode(model.submenu)) return searchModeGroups(props, model, model.submenu, m);
+  // Rows rank and label by the time, which the clock reports once the palette opens.
+  if (model.now === "") return [];
   const linked =
     props.linkedThreads !== undefined &&
     model.submenu === null &&
@@ -672,23 +703,22 @@ function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: 
       theme: props.theme,
       query: model.query,
       submenu: model.submenu,
-      messageMatches: model.messageMatchQuery === model.query.trim() ? model.messageMatches : [],
-      olderThreads:
-        model.messageMatchQuery === model.query.trim() ? model.searchedOlderThreads : [],
+      messageMatches: messageSearchOf(results.messages).matches,
+      olderThreads: messageSearchOf(results.messages).threads,
       environments: model.environments,
-      now: new Date().toISOString(),
+      now: model.now,
       ...featuresOnScreen(props, model),
       workspaceMovesAvailable:
         model.workspaceMoves?.environmentId === screenEnvironmentId(props) &&
         model.workspaceMoves.canMove,
       palette: props.palette,
       themeMode: props.themeMode,
-      ...(model.themeLibrary === null
-        ? {}
-        : {
-            themes: model.themeLibrary.themes,
-            currentThemeId: currentThemeIdOf(model.themeLibrary, props.theme),
-          }),
+      ...(AsyncResult.isSuccess(results.theme)
+        ? {
+            themes: themeLibraryOf(results.theme.value),
+            currentThemeId: currentThemeIdOf(results.theme.value, props.theme),
+          }
+        : {}),
     },
     m,
   );
@@ -722,6 +752,7 @@ function resolveThreadAction(
   props: CommandPaletteProps,
   ref: ScopedThreadRef,
   action: string,
+  nowIso: string,
 ): Resolution {
   const thread = threadIn(props, ref);
   const events = (...list: ReadonlyArray<CommandPaletteEvents>): Resolution => ({
@@ -733,7 +764,8 @@ function resolveThreadAction(
     operations: list,
   });
   if (action.startsWith("snooze:")) {
-    const now = new Date();
+    // The time the shown presets were built at, so the pick matches its label.
+    const now = new Date(nowIso);
     const picked = pickSnoozePreset({
       shown: currentSnoozePresets(now),
       id: action.slice("snooze:".length),
@@ -801,7 +833,7 @@ function resolveThreadAction(
   }
 }
 
-function resolveAction(props: CommandPaletteProps, action: PaletteAction): Resolution {
+function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: string): Resolution {
   const events = (...list: ReadonlyArray<CommandPaletteEvents>): Resolution => ({
     kind: "events",
     events: list,
@@ -853,7 +885,7 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction): Resol
     case "LinkPullRequest":
       return { kind: "link-pull-request", thread: action.thread };
     case "ThreadAction":
-      return resolveThreadAction(props, action.thread, action.action);
+      return resolveThreadAction(props, action.thread, action.action, now);
     case "Operation":
       return { kind: "operations", operations: [action.operation] };
     case "Submenu":
@@ -879,9 +911,6 @@ const reset = {
   inputEnvironment: null,
   cloneSource: null,
   inputMode: null,
-  messageMatches: [],
-  searchedOlderThreads: [],
-  messageMatchQuery: "",
   searchResults: [],
   searchQuery: "",
   searching: false,
@@ -986,6 +1015,7 @@ function PaletteRow(
   return (
     PlainButton(h, { onPress: CommandPaletteMessage.PressedItem({ paletteItemId: item.id }) })
       .key(item.id)
+      .ref(PaletteRowRef.at(item.id))
       .attr("id", `palette-item-${item.id}`)
       .attr("role", "option")
       .attr("aria-selected", options.active ? "true" : "false")
@@ -1059,12 +1089,53 @@ const CommandPaletteDef = Html.component({
   message: CommandPaletteMessage,
   events: CommandPaletteEvents,
   reads: { i18n: I18n },
+  queries: {
+    // The primary's threads, as the shell lists them; typed text waits for a pause.
+    messages: {
+      query: SearchThreadMessages,
+      debounce: "200 millis",
+      args: ({ props, model }) => {
+        const query = model.query.trim();
+        return !props.open ||
+          props.primaryEnvironmentId == null ||
+          model.inputMode !== null ||
+          model.submenu !== null ||
+          model.query.startsWith(">") ||
+          query.length < MESSAGE_SEARCH_MIN_LENGTH
+          ? undefined
+          : {
+              environmentId: props.primaryEnvironmentId,
+              query,
+              ...(props.olderSettled ? { olderSettledBefore: props.olderSettled.before } : {}),
+            };
+      },
+    },
+    theme: { query: LiveTheme, args: () => ({}) },
+  },
 });
+
+/** Where the selection moved to, kept in view: the input keeps focus, so nothing scrolls it. */
+const revealRow = (id: string | undefined) =>
+  id === undefined
+    ? []
+    : [
+        HtmlCommand.scrollIntoView(PaletteRowRef.at(id), () => Component.noop, {
+          block: "nearest",
+        }),
+      ];
+
+/** The rows the view shows for `$`'s Model, so a key picks what the user sees. */
+const itemsOf = ($: {
+  readonly props: CommandPaletteProps;
+  readonly model: CommandPaletteModel;
+  readonly reads: { readonly i18n: { readonly locale: string } };
+  readonly queries: PaletteResults;
+}) => flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale), $.queries));
 
 const choose = (item: PaletteItem | undefined) =>
   CommandPaletteDef.update(($) => {
     if (!item || item.disabled) return $.model;
-    const resolution = resolveAction($.props, item.action);
+    const resolution = resolveAction($.props, item.action, $.model.now);
     switch (resolution.kind) {
       case "none":
         return $.model;
@@ -1176,12 +1247,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     features: null,
     linkPullRequestThread: null,
     environments: [],
-    themeLibrary: null,
+    now: "",
     workspaceMoves: null,
   }),
   update: {
     UpdatedQuery: ($, { value }) => {
-      const query = value.trim();
       const submenu = $.model.submenu;
       if (isSearchMode(submenu)) {
         const search = searchStep($.props, submenu, value);
@@ -1193,47 +1263,25 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         });
         return search.command === null ? step : step.run(search.command);
       }
-      const step = $.evolve({ query: value, activeIndex: 0, error: null });
-      return $.model.inputMode === null &&
-        $.model.submenu === null &&
-        !value.startsWith(">") &&
-        query.length >= MESSAGE_SEARCH_MIN_LENGTH
-        ? step.run(
-            SearchPaletteMessages.make({
-              query,
-              ...($.props.olderSettled ? { olderSettledBefore: $.props.olderSettled.before } : {}),
-            }),
-          )
-        : step;
+      return $.evolve({ query: value, activeIndex: 0, error: null });
     },
-    FoundThreadMessages: ($, { query, matches, threads }) =>
-      query === $.model.query.trim()
-        ? $.evolve({
-            messageMatches: matches,
-            searchedOlderThreads: threads,
-            messageMatchQuery: query,
-          })
-        : $.model,
+    Ticked: ($, { now }) => $.evolve({ now }),
     MovedSelection: ($, { delta }) => {
-      const count = flattenPalette(
-        groupsFor($.props, $.model, messagesFor($.reads.i18n.locale)),
-      ).length;
+      const items = itemsOf($);
+      const count = items.length;
       if (count === 0) return $.model;
       const from = $.model.activeIndex;
-      return $.evolve({
-        activeIndex: from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count,
-      });
+      const activeIndex = from < 0 ? (delta > 0 ? 0 : count - 1) : (from + delta + count) % count;
+      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
     },
-    PressedHome: ($) => $.evolve({ activeIndex: 0 }),
+    PressedHome: ($) => $.evolve({ activeIndex: 0 }).run(...revealRow(itemsOf($)[0]?.id)),
     HoveredItem: ($, { index }) =>
       index === $.model.activeIndex ? $.model : $.evolve({ activeIndex: index }),
-    PressedEnd: ($) =>
-      $.evolve({
-        activeIndex: Math.max(
-          0,
-          flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale))).length - 1,
-        ),
-      }),
+    PressedEnd: ($) => {
+      const items = itemsOf($);
+      const activeIndex = Math.max(0, items.length - 1);
+      return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
+    },
     PressedEnter: ($) => {
       const mode = $.model.inputMode;
       if (mode === "workspace-folder") return $.combine(submitWorkspaceFolder($.model.query));
@@ -1263,17 +1311,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           .run(RunPaletteOperations.make({ operations: [operation] }))
           .emit(CommandPaletteEvents.RequestedClose());
       }
-      const items = flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale)));
+      const items = itemsOf($);
       return $.combine(choose(items[Math.min($.model.activeIndex, items.length - 1)] ?? items[0]));
     },
     PressedItem: ($, { paletteItemId }) =>
-      $.combine(
-        choose(
-          flattenPalette(groupsFor($.props, $.model, messagesFor($.reads.i18n.locale))).find(
-            (item) => item.id === paletteItemId,
-          ),
-        ),
-      ),
+      $.combine(choose(itemsOf($).find((item) => item.id === paletteItemId))),
     PressedBack: ($) => $.combine(back),
     PressedBackspaceOnEmpty: ($) =>
       $.model.submenu !== null || $.model.inputMode !== null ? $.combine(back) : $.model,
@@ -1342,7 +1384,6 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       );
     },
     ClosedLinkPullRequest: ($) => $.evolve({ linkPullRequestThread: null }),
-    ReceivedThemeLibrary: ($, { library }) => $.evolve({ themeLibrary: library }),
     OpenedWorkspaceFolder: ($, { target }) =>
       $.evolve({
         ...reset,
@@ -1374,28 +1415,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.evolve({ workspaceMoves: { environmentId, canMove } }),
   },
   subscriptions: ({ props }) => [
-    Subscription.make(
-      "themeLibrary",
-      Stream.unwrap(
-        Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-          api.themeState.pipe(
-            Stream.map((state) =>
-              CommandPaletteMessage.ReceivedThemeLibrary({
-                library: {
-                  themes: themeDefinitions(state).map((theme) => ({
-                    id: theme.id,
-                    label: theme.label,
-                    modes: themeModes(theme),
-                  })),
-                  preference: state.preference,
-                  halves: state.halves,
-                },
-              }),
-            ),
+    // Row ages, snooze presets and ranking read the time; it ticks only while the palette shows.
+    props.open &&
+      Subscription.make(
+        "clock",
+        Stream.tick("30 seconds").pipe(
+          Stream.mapEffect(() => Clock.currentTimeMillis),
+          Stream.map((millis) =>
+            CommandPaletteMessage.Ticked({ now: new Date(millis).toISOString() }),
           ),
         ),
       ),
-    ),
     Subscription.make(
       "environments",
       Stream.unwrap(
@@ -1486,7 +1516,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             showClose: false,
             children: [],
           });
-        const groups = groupsFor(h.props, model, m);
+        const groups = groupsFor(h.props, model, m, h.queries);
+        const messageSearchError = Option.match(AsyncResult.error(h.queries.messages), {
+          onNone: () => null,
+          onSome: (error) => m(SidebarApi.sidebarErrorText(error)),
+        });
         const items = flattenPalette(groups);
         const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
@@ -1593,12 +1627,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   ),
               ),
             ),
-            model.error !== null &&
+            (model.error ?? messageSearchError) !== null &&
               !searchMode &&
               h.div
                 .attr("role", "alert")
                 .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
-                .children(model.error),
+                .children(model.error ?? messageSearchError),
             h.div
               .attr("id", "command-palette-results")
               .attr("role", "listbox")
@@ -1624,7 +1658,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                                   : m(msg("Press Enter to create the project.")),
                         )
                     : items.length === 0
-                      ? h.div
+                      ? (searchMode || model.now !== "") &&
+                        h.div
                           .class("px-2 py-4 text-center text-sm text-muted-foreground")
                           .children(
                             searchMode
@@ -1707,7 +1742,8 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(AddPaletteProject.layer),
   Component.provide(PickProjectFolder.layer),
   Component.provide(RestartAgentSession.layer),
-  Component.provide(SearchPaletteMessages.layer),
+  Component.provide(SearchThreadMessages.layer),
+  Component.provide(LiveTheme.layer),
   Component.provide(SearchProjectFiles.layer),
   Component.provide(StartTriage.layer),
   Component.provide(SelectInstalledTheme.layer),
