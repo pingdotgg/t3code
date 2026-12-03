@@ -20,7 +20,8 @@ export const IssuesRouteDef = Route.make("/issues", {
     order: IssueListSort.pipe(Schema.withDecodingDefaultKey(Effect.succeed("updated" as const))),
     q: Schema.optional(Schema.String),
     host: Schema.optional(Schema.String),
-    label: Schema.optional(Schema.String),
+    /** Each label must be on the issue; apps/web keeps at most 20. */
+    label: Schema.optional(Schema.Array(Schema.String)),
     assignee: Schema.optional(Schema.String),
     projectId: Schema.optional(ProjectId),
     hideProjects: Schema.optional(Schema.Array(ProjectId)),

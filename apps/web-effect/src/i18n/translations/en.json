@@ -6056,8 +6056,24 @@
   "74f2a3cac928b01b": "Show all",
   "92e0c20d16914811": "Labels",
   "e339f34bb2e4ad66": "Any",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " label"],
+        "other": [["count"], " labels"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Search labels",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "No labels found",
   "4ca6604763ab9ec4": "Assignee",
   "c6cd4fa0f73cfbee": "Anyone",
+  "fc859072a76ba3d6": "Search people",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "More people exist than are listed here.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6230,11 +6246,9 @@
   "657a770e2786ada1": "All",
   "904ba7dd648e09c0": "All",
   "301b6a247f93d3b3": "Search authors",
-  "dd633616606eb095": "Search labels",
   "20e82b9d9020aa30": "Couldn't search authors on the host",
   "5570e40493f0df67": "Couldn't search labels on the host",
   "f9d5107e259fc26a": "No authors found",
-  "d14bfd1e3c33026c": "No labels found",
   "fe4d961437e66da1": "State",
   "c25af012d8b60677": "Open",
   "bcdbd67c1aa33eca": "Closed",
@@ -7944,11 +7958,9 @@
   "320bac1830ec4217": "Older comments could not be read",
   "8b025c5face1b204": "Could not link the issue",
   "483ba9a20f8226cc": "Could not load this issue",
-  "fc859072a76ba3d6": "Search people",
   "dc0bf5383edd3960": "No label matches that.",
   "863056f6e3edfd60": "Nobody matches that.",
   "d195950285932ca0": "More labels exist than are listed here.",
-  "f68c98020a1dcb99": "More people exist than are listed here.",
   "62f63229f663a83d": "Change labels",
   "9018947918c188ee": "Change assignees",
   "49e9fd60a80f16b4": ["Issue state, ", ["state"]],

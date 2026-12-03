@@ -6210,8 +6210,24 @@
   "74f2a3cac928b01b": "Mostrar todo",
   "92e0c20d16914811": "Etiquetas",
   "e339f34bb2e4ad66": "Cualquiera",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etiqueta"],
+        "other": [["count"], " etiquetas"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Buscar etiquetas",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "No se encontraron etiquetas",
   "4ca6604763ab9ec4": "Asignado",
   "c6cd4fa0f73cfbee": "Cualquiera",
+  "fc859072a76ba3d6": "Buscar personas",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "Hay más personas de las que se muestran aquí.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6383,11 +6399,9 @@
   "657a770e2786ada1": "Todos",
   "904ba7dd648e09c0": "Todas",
   "301b6a247f93d3b3": "Buscar autores",
-  "dd633616606eb095": "Buscar etiquetas",
   "20e82b9d9020aa30": "No se pudieron buscar autores en el host",
   "5570e40493f0df67": "No se pudieron buscar etiquetas en el host",
   "f9d5107e259fc26a": "No se encontraron autores",
-  "d14bfd1e3c33026c": "No se encontraron etiquetas",
   "fe4d961437e66da1": "Estado",
   "c25af012d8b60677": "Abierta",
   "bcdbd67c1aa33eca": "Cerrada",
@@ -8148,11 +8162,9 @@
   "320bac1830ec4217": "No se pudieron leer los comentarios anteriores",
   "8b025c5face1b204": "No se pudo vincular la issue",
   "483ba9a20f8226cc": "No se pudo cargar esta issue",
-  "fc859072a76ba3d6": "Buscar personas",
   "dc0bf5383edd3960": "Ninguna etiqueta coincide.",
   "863056f6e3edfd60": "Nadie coincide con eso.",
   "d195950285932ca0": "Hay más etiquetas de las que se muestran aquí.",
-  "f68c98020a1dcb99": "Hay más personas de las que se muestran aquí.",
   "62f63229f663a83d": "Cambiar etiquetas",
   "9018947918c188ee": "Cambiar asignados",
   "49e9fd60a80f16b4": ["Estado de la issue, ", ["state"]],

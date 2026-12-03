@@ -6161,8 +6161,24 @@
   "74f2a3cac928b01b": "Visa alla",
   "92e0c20d16914811": "Etiketter",
   "e339f34bb2e4ad66": "Alla",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " etikett"],
+        "other": [["count"], " etiketter"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Sök etiketter",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "Inga etiketter hittades",
   "4ca6604763ab9ec4": "Tilldelad",
   "c6cd4fa0f73cfbee": "Vem som helst",
+  "fc859072a76ba3d6": "Sök personer",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "Det finns fler personer än som listas här.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6335,11 +6351,9 @@
   "657a770e2786ada1": "Alla",
   "904ba7dd648e09c0": "Alla",
   "301b6a247f93d3b3": "Sök författare",
-  "dd633616606eb095": "Sök etiketter",
   "20e82b9d9020aa30": "Kunde inte söka efter författare på värden",
   "5570e40493f0df67": "Kunde inte söka efter etiketter på värden",
   "f9d5107e259fc26a": "Inga författare hittades",
-  "d14bfd1e3c33026c": "Inga etiketter hittades",
   "fe4d961437e66da1": "Status",
   "c25af012d8b60677": "Öppen",
   "bcdbd67c1aa33eca": "Stängd",
@@ -8086,11 +8100,9 @@
   "320bac1830ec4217": "Äldre kommentarer kunde inte läsas",
   "8b025c5face1b204": "Kunde inte länka ärendet",
   "483ba9a20f8226cc": "Kunde inte läsa in det här ärendet",
-  "fc859072a76ba3d6": "Sök personer",
   "dc0bf5383edd3960": "Ingen etikett matchar det.",
   "863056f6e3edfd60": "Ingen matchar det.",
   "d195950285932ca0": "Det finns fler etiketter än som listas här.",
-  "f68c98020a1dcb99": "Det finns fler personer än som listas här.",
   "62f63229f663a83d": "Ändra etiketter",
   "9018947918c188ee": "Ändra tilldelade",
   "49e9fd60a80f16b4": ["Ärendestatus, ", ["state"]],

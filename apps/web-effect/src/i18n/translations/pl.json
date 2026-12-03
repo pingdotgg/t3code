@@ -6895,8 +6895,26 @@
   "74f2a3cac928b01b": "Pokaż wszystkie",
   "92e0c20d16914811": "Etykiety",
   "e339f34bb2e4ad66": "Dowolny",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " etykiety"],
+        "many": [["count"], " etykiet"],
+        "one": [["count"], " etykieta"],
+        "other": [["count"], " etykiet"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Szukaj etykiet",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "Nie znaleziono etykiet",
   "4ca6604763ab9ec4": "Przypisany",
   "c6cd4fa0f73cfbee": "Każdy",
+  "fc859072a76ba3d6": "Szukaj osób",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "Istnieje więcej osób niż wymieniono tutaj.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -7075,11 +7093,9 @@
   "657a770e2786ada1": "Wszystkie",
   "904ba7dd648e09c0": "Wszystkie",
   "301b6a247f93d3b3": "Szukaj autorów",
-  "dd633616606eb095": "Szukaj etykiet",
   "20e82b9d9020aa30": "Nie udało się przeszukać autorów na hoście",
   "5570e40493f0df67": "Nie udało się przeszukać etykiet na hoście",
   "f9d5107e259fc26a": "Nie znaleziono autorów",
-  "d14bfd1e3c33026c": "Nie znaleziono etykiet",
   "fe4d961437e66da1": "Stan",
   "c25af012d8b60677": "Otwarte",
   "bcdbd67c1aa33eca": "Zamknięte",
@@ -8859,11 +8875,9 @@
   "320bac1830ec4217": "Nie udało się odczytać starszych komentarzy",
   "8b025c5face1b204": "Nie udało się podlinkować zgłoszenia",
   "483ba9a20f8226cc": "Nie udało się wczytać tego zgłoszenia",
-  "fc859072a76ba3d6": "Szukaj osób",
   "dc0bf5383edd3960": "Żadna etykieta nie pasuje.",
   "863056f6e3edfd60": "Nikt nie pasuje.",
   "d195950285932ca0": "Istnieje więcej etykiet niż wymieniono tutaj.",
-  "f68c98020a1dcb99": "Istnieje więcej osób niż wymieniono tutaj.",
   "62f63229f663a83d": "Zmień etykiety",
   "9018947918c188ee": "Zmień przypisanych",
   "49e9fd60a80f16b4": ["Stan zgłoszenia, ", ["state"]],

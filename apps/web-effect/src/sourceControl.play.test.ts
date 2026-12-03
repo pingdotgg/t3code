@@ -166,6 +166,26 @@ it.effect("pull requests: the typed query filters the rows before the hosts answ
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("issues: the label filter picks several of the tracker's labels, found by search", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("button", { name: /^#98 / })).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
+    // The tracker's labels, not only those the loaded issues carry.
+    yield* play.type(HtmlLocator.label("Search labels"), "ui");
+    yield* play.expect(HtmlLocator.role("menuitemcheckbox", { name: "bug" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "effect-ui" }));
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "ui" }));
+    yield* play
+      .expect(HtmlLocator.role("menuitemcheckbox", { name: "effect-ui", checked: true }))
+      .toExist();
+    yield* play
+      .expect(HtmlLocator.role("menuitemcheckbox", { name: "ui", checked: true }))
+      .toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("issues: detail activity, state changes, labels and comments", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });

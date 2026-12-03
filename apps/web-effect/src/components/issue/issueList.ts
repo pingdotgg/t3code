@@ -1,5 +1,6 @@
 import { Command, Component, Query, Router } from "effect/ui";
 import {
+  IssueCandidates,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
@@ -13,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
-import { IssueRefArgs, IssueScopeArgs, issueRefKey } from "./issueRef.ts";
+import { IssueRefArgs, IssueScopeArgs, issueRefKey, toIssueScopeRef } from "./issueRef.ts";
 import type { IssuesSearch } from "./issuesRoute.ts";
 
 export type IssueSearchPatch = Router.SearchPatch<{ readonly search: IssuesSearch }>;
@@ -27,7 +28,7 @@ export const ListArgs = Schema.Struct({
   sort: IssueListSort,
   projectId: Schema.NullOr(ProjectId),
   host: Schema.String,
-  label: Schema.String,
+  labels: Schema.Array(Schema.String),
   assignee: Schema.String,
   query: Schema.String,
   hiddenProjects: Schema.Array(ProjectId),
@@ -40,7 +41,7 @@ export const listArgsOf = (search: IssuesSearch): ListArgs => ({
   sort: search.order,
   projectId: search.projectId ?? null,
   host: search.host ?? "",
-  label: search.label ?? "",
+  labels: search.label ?? [],
   assignee: search.assignee ?? "",
   query: (search.q ?? "").trim(),
   hiddenProjects: search.hideProjects ?? [],
@@ -62,7 +63,7 @@ function listInput(
           excludeProjectIds: args.hiddenProjects.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS),
         }),
     ...(args.host === "" ? {} : { host: args.host }),
-    ...(args.label === "" ? {} : { labels: [args.label] }),
+    ...(args.labels.length === 0 ? {} : { labels: args.labels }),
     ...(args.assignee === "" ? {} : { assignee: args.assignee }),
     ...(args.query.length === 0 ? {} : { query: args.query }),
     ...(cursors === null ? {} : { cursors }),
@@ -182,8 +183,14 @@ export function pickFilter(
       return isSort(value) ? { order: value } : null;
     case "host":
       return { host: all ? undefined : value };
-    case "label":
-      return { label: all ? undefined : value };
+    case "label": {
+      // A label is a checkbox, as apps/web's: each toggles, and at most 20 apply.
+      const picked = search.label ?? [];
+      const next = picked.includes(value)
+        ? picked.filter((name) => name !== value)
+        : [...picked, value].slice(0, 20);
+      return { label: next.length === 0 ? undefined : next };
+    }
     case "assignee":
       return { assignee: all ? undefined : value };
     case "projects": {
@@ -221,8 +228,9 @@ export const activeFilterCount = (search: IssuesSearch) =>
     search.projectId !== undefined,
     (search.hideProjects ?? []).length > 0,
     search.host !== undefined,
-    search.label !== undefined,
     search.assignee !== undefined,
+    // apps/web counts each label.
+    ...(search.label ?? []),
   ].filter(Boolean).length;
 
 export interface IssueListData {
@@ -286,4 +294,45 @@ export function visibleIssues(data: IssueListData, typedQuery: string, answered:
       ? [...trackerGroups, { key: "other", tracker: null, entries: orphans }]
       : trackerGroups;
   return { needle, groups, visible: groups.flatMap((group) => group.entries) };
+}
+
+/** One tracker scope's labels and people, for the Filters menu's Labels and Assignee submenus. */
+export class GetIssueCandidates extends Query.Service<GetIssueCandidates>()(
+  "issues/GetIssueCandidates",
+  {
+    args: IssueScopeArgs.fields,
+    success: IssueCandidates,
+    error: SourceControlApi.SourceControlError,
+    staleTime: "5 minutes",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      SourceControlApi.SourceControlApi,
+      (api) => (scope) => api.issueCandidates(toIssueScopeRef(scope)),
+    ),
+  );
+}
+
+/**
+ * apps/web's issueFilterLabelChoices / issueFilterAssigneeChoices: picks the tracker didn't offer
+ * lead, so they can still be seen and cleared; then what matches the submenu's search, 30 at most.
+ */
+export function issueFilterChoices<A>(
+  known: ReadonlyArray<A>,
+  picked: ReadonlyArray<string>,
+  query: string,
+  keyOf: (choice: A) => string,
+  fieldsOf: (choice: A) => ReadonlyArray<string | null | undefined>,
+  missing: (key: string) => A,
+): ReadonlyArray<A> {
+  const needle = query.trim().toLowerCase();
+  const knownKeys = new Set(known.map(keyOf));
+  return [...[...new Set(picked)].filter((key) => !knownKeys.has(key)).map(missing), ...known]
+    .filter(
+      (choice) =>
+        needle.length === 0 ||
+        fieldsOf(choice).some((field) => field?.toLowerCase().includes(needle)),
+    )
+    .slice(0, 30);
 }

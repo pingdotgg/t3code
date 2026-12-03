@@ -6214,8 +6214,24 @@
   "74f2a3cac928b01b": "Mostrar tudo",
   "92e0c20d16914811": "Rótulos",
   "e339f34bb2e4ad66": "Qualquer",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " rótulo"],
+        "other": [["count"], " rótulos"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Pesquisar rótulos",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "Nenhum rótulo encontrado",
   "4ca6604763ab9ec4": "Responsável",
   "c6cd4fa0f73cfbee": "Qualquer pessoa",
+  "fc859072a76ba3d6": "Pesquisar pessoas",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "Há mais pessoas do que as listadas aqui.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6388,11 +6404,9 @@
   "657a770e2786ada1": "Todos",
   "904ba7dd648e09c0": "Todos",
   "301b6a247f93d3b3": "Pesquisar autores",
-  "dd633616606eb095": "Pesquisar rótulos",
   "20e82b9d9020aa30": "Não foi possível pesquisar autores no host",
   "5570e40493f0df67": "Não foi possível pesquisar rótulos no host",
   "f9d5107e259fc26a": "Nenhum autor encontrado",
-  "d14bfd1e3c33026c": "Nenhum rótulo encontrado",
   "fe4d961437e66da1": "Estado",
   "c25af012d8b60677": "Aberto",
   "bcdbd67c1aa33eca": "Fechado",
@@ -8146,11 +8160,9 @@
   "320bac1830ec4217": "Não foi possível ler os comentários mais antigos",
   "8b025c5face1b204": "Não foi possível vincular a issue",
   "483ba9a20f8226cc": "Não foi possível carregar esta issue",
-  "fc859072a76ba3d6": "Pesquisar pessoas",
   "dc0bf5383edd3960": "Nenhum rótulo corresponde.",
   "863056f6e3edfd60": "Ninguém corresponde a isso.",
   "d195950285932ca0": "Há mais rótulos do que os listados aqui.",
-  "f68c98020a1dcb99": "Há mais pessoas do que as listadas aqui.",
   "62f63229f663a83d": "Alterar rótulos",
   "9018947918c188ee": "Alterar responsáveis",
   "49e9fd60a80f16b4": ["Estado da issue, ", ["state"]],

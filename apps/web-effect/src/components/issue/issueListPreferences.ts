@@ -60,7 +60,9 @@ export function preferencesOfIssueSearch(
       : {}),
     ...(search.host ? { host: bounded(search.host) } : {}),
     ...(search.q ? { q: bounded(search.q) } : {}),
-    ...(search.label ? { label: [bounded(search.label)] } : {}),
+    ...(search.label && search.label.length > 0
+      ? { label: search.label.map(bounded).slice(0, LABELS_MAX) }
+      : {}),
     ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
     ...(search.order === "created" ? { order: "created" as const } : {}),
   };
@@ -84,7 +86,10 @@ export const issueSearchPatchOfPreferences = (preferences: IssueListPreferences)
   order: preferences.order ?? ("updated" as const),
   q: preferences.q,
   host: preferences.host,
-  label: preferences.label?.[0],
+  label:
+    preferences.label === undefined || preferences.label.length === 0
+      ? undefined
+      : preferences.label,
   assignee: preferences.assignee,
   hideProjects: preferences.hideProjects?.length
     ? preferences.hideProjects.map(([, projectId]) => projectId)

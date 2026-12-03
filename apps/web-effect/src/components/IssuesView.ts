@@ -59,6 +59,8 @@ import {
   entryRef,
   listArgsOf,
   listDataOf,
+  GetIssueCandidates,
+  issueFilterChoices,
   ListIssues,
   pickFilter,
   RefreshIssues,
@@ -69,6 +71,7 @@ import {
   type ListPage,
 } from "./issue/issueList.ts";
 import { IssueRefArgs, issueRefKey } from "./issue/issueRef.ts";
+import { labelColor } from "./pullRequest/pullRequestList.ts";
 import {
   IssueListPreferences,
   issueListPreferencesStore,
@@ -143,6 +146,8 @@ export const IssuesModel = Schema.Struct({
   /** The search while no route is passed in, as in tests and embeddings without a Router. */
   localRoute: IssuesRoutes,
   menu: ListMenuState,
+  /** What was typed in the Labels or Assignee submenu's search field. */
+  optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked issue for the toggle to reopen. */
   panelOpen: Schema.Boolean,
   panelMaximized: Schema.Boolean,
@@ -180,6 +185,7 @@ export const IssuesMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: { menu: Schema.Literals(["filters", "views", "sort", "host"]) },
   RequestedCloseMenu: {},
   OpenedFilterSubmenu: { id: Schema.String },
+  UpdatedOptionQuery: { group: Schema.String, query: Schema.String },
   ClosedFilterSubmenu: {},
   PressedClearFilters: {},
   PressedShowAllProjects: {},
@@ -384,6 +390,18 @@ export const IssuesView = Html.component({
       query: ListIssues,
       args: ($) => ({ filters: listArgsOf({ ...routeOf($).search, q: $.model.sentQuery }) }),
     },
+    // apps/web reads each tracker scope's labels and people once Filters opens.
+    candidates: {
+      queryMany: GetIssueCandidates,
+      args: ($) =>
+        $.model.menu.open !== "filters"
+          ? []
+          : Option.match(AsyncResult.value($.queries.list), {
+              onNone: () => [],
+              onSome: ({ pages }) => pages.find((page) => page.scopes.length > 0)?.scopes ?? [],
+            }),
+      restore: false,
+    },
     // apps/web's issuesSupportedAtom reads each environment's server config.
     configs: {
       queryMany: LiveServerConfig,
@@ -399,6 +417,7 @@ export const IssuesView = Html.component({
     init: ($) => ({
       localRoute: IssuesRoutes.make({ _tag: "Issues", params: {}, search: {} }),
       menu: CLOSED_MENU,
+      optionSearch: { group: "", typed: "" },
       panelOpen: true,
       panelMaximized: false,
       panelWidth: panelWidthStore.readOr(null),
@@ -537,7 +556,8 @@ export const IssuesView = Html.component({
       },
       PickedFilter: ($, { group, value }) => {
         const patch = pickFilter(routeOf($).search, group, value);
-        const menu = group === "projects" ? $.model.menu : CLOSED_MENU;
+        // Checkbox submenus stay open for the next pick.
+        const menu = group === "projects" || group === "label" ? $.model.menu : CLOSED_MENU;
         if (patch === null) return $.evolve({ menu });
         const { localRoute, commands } = navigate($, patch);
         return $.evolve({ localRoute, menu }).run(...commands);
@@ -545,9 +565,17 @@ export const IssuesView = Html.component({
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
       OpenedFilterSubmenu: ($, { id }) =>
-        $.evolve({ menu: (menu) => ({ open: menu.open, submenu: id }) }),
+        $.evolve({
+          menu: (menu) => ({ open: menu.open, submenu: id }),
+          optionSearch: { group: "", typed: "" },
+        }),
       ClosedFilterSubmenu: ($) =>
-        $.evolve({ menu: (menu) => ({ open: menu.open, submenu: null }) }),
+        $.evolve({
+          menu: (menu) => ({ open: menu.open, submenu: null }),
+          optionSearch: { group: "", typed: "" },
+        }),
+      UpdatedOptionQuery: ($, { group, query }) =>
+        $.evolve({ optionSearch: { group, typed: query } }),
       PressedClearFilters: ($) => {
         const { localRoute, commands } = navigate($, CLEAR_FILTERS);
         return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
@@ -624,18 +652,69 @@ export const IssuesView = Html.component({
         onSome: (list) => list.more,
       });
       const hosts = [...new Set(data.trackers.map((tracker) => tracker.host))];
-      const labels = [
-        ...new Set([
-          ...data.entries.flatMap((entry) => entry.labels.map((l) => l.name)),
-          ...(search.label === undefined ? [] : [search.label]),
-        ]),
+      // The trackers' candidates, with the loaded rows' values while they are read.
+      const candidateAnswers = h.queries.candidates.flatMap(({ result }) =>
+        AsyncResult.isSuccess(result) ? [result.value] : [],
+      );
+      const candidatesBusy = h.queries.candidates.some(
+        ({ result }) => AsyncResult.isWaiting(result) || AsyncResult.isInitial(result),
+      );
+      const candidatesFailed =
+        h.queries.candidates.length > 0 &&
+        h.queries.candidates.every(({ result }) => AsyncResult.isFailure(result));
+      const uniqueBy = <A>(items: ReadonlyArray<A>, keyOf: (item: A) => string) => [
+        ...new Map(items.map((item) => [keyOf(item), item])).values(),
       ];
-      const assignees = [
-        ...new Set([
-          ...data.entries.flatMap((entry) => entry.assignees.map((a) => a.login)),
-          ...(search.assignee === undefined ? [] : [search.assignee]),
-        ]),
-      ];
+      const knownLabels = uniqueBy(
+        [
+          ...candidateAnswers.flatMap((answer) =>
+            answer.labels.map((label) => ({
+              name: label.name,
+              color: label.color ?? null,
+              description: label.description ?? null,
+            })),
+          ),
+          ...data.entries.flatMap((entry) =>
+            entry.labels.map((label) => ({
+              name: label.name,
+              color: label.color ?? null,
+              description: null,
+            })),
+          ),
+        ],
+        (label) => label.name,
+      );
+      const knownPeople = uniqueBy(
+        [
+          ...candidateAnswers.flatMap((answer) =>
+            answer.assignees.map((actor) => ({ login: actor.login, name: actor.name ?? null })),
+          ),
+          ...data.entries.flatMap((entry) =>
+            entry.assignees.map((actor) => ({ login: actor.login, name: null })),
+          ),
+        ],
+        (actor) => actor.login,
+      );
+      const typedIn = (group: string) =>
+        model.optionSearch.group === group ? model.optionSearch.typed : "";
+      const pickedLabels = search.label ?? [];
+      const labelChoices = issueFilterChoices(
+        knownLabels,
+        pickedLabels,
+        typedIn("label"),
+        (label) => label.name,
+        (label) => [label.name, label.description],
+        (name) => ({ name, color: null, description: null }),
+      );
+      const peopleChoices = issueFilterChoices(
+        knownPeople,
+        search.assignee === undefined ? [] : [search.assignee],
+        typedIn("assignee"),
+        (actor) => actor.login,
+        (actor) => [actor.login, actor.name],
+        (login) => ({ login, name: null }),
+      );
+      const peopleTruncated = candidateAnswers.some((answer) => answer.truncated);
       const filterCount = activeFilterCount(search);
       const filtered = filterCount > 0 || needle.length > 0;
       const selected = selectedOf(search);
@@ -819,14 +898,34 @@ export const IssuesView = Html.component({
         {
           id: "label",
           label: m(msg("Labels")),
-          value: search.label ?? ALL,
+          value: "",
           icon: Tag,
           separatorBefore: true,
-          summary: search.label ?? m(msg({ context: "no label filter" })`Any`),
-          options: [
-            { value: ALL, label: m(msg({ context: "no label filter" })`Any`), icon: Layers },
-            ...labels.map((label) => ({ value: label, label })),
-          ],
+          summary:
+            pickedLabels.length === 0
+              ? m(msg({ context: "no label filter" })`Any`)
+              : pickedLabels.length === 1
+                ? (pickedLabels[0] ?? "")
+                : m(
+                    msg`${plural({ count: pickedLabels.length }, { one: part`${{ count: pickedLabels.length }} label`, other: part`${{ count: pickedLabels.length }} labels` })}`,
+                  ),
+          checked: pickedLabels,
+          search: {
+            query: typedIn("label"),
+            placeholder: m(msg("Search labels")),
+            busy: candidatesBusy,
+            empty:
+              labelChoices.length > 0 || candidatesBusy
+                ? null
+                : candidatesFailed
+                  ? m(msg("The labels could not be read"))
+                  : m(msg("No labels found")),
+          },
+          options: labelChoices.map((label) => ({
+            value: label.name,
+            label: label.name,
+            dot: labelColor(label.color),
+          })),
         },
         {
           id: "assignee",
@@ -834,13 +933,27 @@ export const IssuesView = Html.component({
           value: search.assignee ?? ALL,
           icon: User,
           summary: search.assignee ?? m(msg({ context: "no assignee filter" })`Anyone`),
+          search: {
+            query: typedIn("assignee"),
+            placeholder: m(msg("Search people")),
+            busy: candidatesBusy,
+            empty:
+              peopleChoices.length === 0 && !candidatesBusy && candidatesFailed
+                ? m(msg("The people could not be read"))
+                : peopleTruncated
+                  ? m(msg("More people exist than are listed here."))
+                  : null,
+          },
           options: [
             {
               value: ALL,
               label: m(msg({ context: "no assignee filter" })`Anyone`),
               icon: Layers,
             },
-            ...assignees.map((login) => ({ value: login, label: login })),
+            ...peopleChoices.map((actor) => ({
+              value: actor.login,
+              label: actor.name === null ? actor.login : `${actor.login} · ${actor.name}`,
+            })),
           ],
         },
       ];
@@ -1133,6 +1246,8 @@ export const IssuesView = Html.component({
                           onOpenSubmenu: (id) => IssuesMessage.OpenedFilterSubmenu({ id }),
                           onCloseSubmenu: IssuesMessage.ClosedFilterSubmenu(),
                           onPick: (group, value) => IssuesMessage.PickedFilter({ group, value }),
+                          onQuery: (group, query) =>
+                            IssuesMessage.UpdatedOptionQuery({ group, query }),
                           m,
                         }),
                         SavedViewsMenu(h, {
@@ -1281,6 +1396,7 @@ export const IssuesView = Html.component({
   })
   .pipe(
     Component.provide(RefreshIssues.layer),
+    Component.provide(GetIssueCandidates.layer),
     Component.provide(LiveServerConfig.layer),
     Component.provide(CopyToClipboard.layer),
     Component.provide(ShowNativeMenu.layer),

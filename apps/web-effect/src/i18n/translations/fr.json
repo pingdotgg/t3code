@@ -6259,8 +6259,24 @@
   "74f2a3cac928b01b": "Tout afficher",
   "92e0c20d16914811": "Libellés",
   "e339f34bb2e4ad66": "Tous",
+  "2b234896c0ffea22": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " libellé"],
+        "other": [["count"], " libellés"]
+      }
+    ]
+  ],
+  "dd633616606eb095": "Rechercher des labels",
+  "f3d6ac07f27ce46f": "The labels could not be read",
+  "d14bfd1e3c33026c": "Aucun label trouvé",
   "4ca6604763ab9ec4": "Assigné",
   "c6cd4fa0f73cfbee": "N’importe qui",
+  "fc859072a76ba3d6": "Rechercher des personnes",
+  "0217eafb20e0c41e": "The people could not be read",
+  "f68c98020a1dcb99": "Il existe plus de personnes que celles listées ici.",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -6433,11 +6449,9 @@
   "657a770e2786ada1": "Tous",
   "904ba7dd648e09c0": "Toutes",
   "301b6a247f93d3b3": "Rechercher des auteurs",
-  "dd633616606eb095": "Rechercher des labels",
   "20e82b9d9020aa30": "Impossible de rechercher des auteurs sur l’hôte",
   "5570e40493f0df67": "Impossible de rechercher des labels sur l’hôte",
   "f9d5107e259fc26a": "Aucun auteur trouvé",
-  "d14bfd1e3c33026c": "Aucun label trouvé",
   "fe4d961437e66da1": "État",
   "c25af012d8b60677": "Ouverte",
   "bcdbd67c1aa33eca": "Fermée",
@@ -8200,11 +8214,9 @@
   "320bac1830ec4217": "Les commentaires plus anciens n’ont pas pu être lus",
   "8b025c5face1b204": "Impossible d’associer le ticket",
   "483ba9a20f8226cc": "Impossible de charger ce ticket",
-  "fc859072a76ba3d6": "Rechercher des personnes",
   "dc0bf5383edd3960": "Aucun label ne correspond.",
   "863056f6e3edfd60": "Personne ne correspond.",
   "d195950285932ca0": "Il existe plus de libellés que ceux listés ici.",
-  "f68c98020a1dcb99": "Il existe plus de personnes que celles listées ici.",
   "62f63229f663a83d": "Modifier les labels",
   "9018947918c188ee": "Modifier les assignés",
   "49e9fd60a80f16b4": ["État du ticket, ", ["state"]],
