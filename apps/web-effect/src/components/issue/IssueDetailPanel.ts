@@ -4,6 +4,7 @@ import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/is
 import {
   IssueCandidates,
   IssueComment,
+  IssueCommentAudience,
   IssueDetail,
   EnvironmentId,
   IssueListEntry,
@@ -78,7 +79,7 @@ import {
   ReactionBar,
 } from "../pullRequest/presentation.ts";
 import { IssueDetailGhost } from "./IssueDetailGhost.ts";
-import { IssueRefArgs, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
+import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 const BODY_SUBJECT = "__body__";
@@ -113,9 +114,37 @@ export const IssueDetailPanelProps = Schema.Struct({
 });
 export type IssueDetailPanelProps = typeof IssueDetailPanelProps.Type;
 
+/** apps/web's IssueCommentDraft: the unsent comment and who it is for. */
+const IssueCommentDraft = Schema.Struct({ body: Schema.String, audience: IssueCommentAudience });
+type IssueCommentDraft = typeof IssueCommentDraft.Type;
+
+// apps/web's commentDrafts atom: in memory, per issue, for as long as the app runs.
+const commentDrafts = new Map<string, IssueCommentDraft>();
+const draftKeyOf = (reference: IssueRefArgs) =>
+  `${reference.environmentId}:${issueRefKey(reference)}`;
+
+export const ReadIssueCommentDraft = Command.make(
+  "ReadIssueCommentDraft",
+  { args: { key: Schema.String } },
+  ({ key }): Effect.Effect<IssueCommentDraft | null> =>
+    Effect.sync(() => commentDrafts.get(key) ?? null),
+);
+
+export const SaveIssueCommentDraft = Command.make(
+  "SaveIssueCommentDraft",
+  { args: { key: Schema.String, draft: Schema.NullOr(IssueCommentDraft) } },
+  ({ key, draft }) =>
+    Effect.sync(() => {
+      if (draft === null || (draft.body === "" && draft.audience === "internal"))
+        commentDrafts.delete(key);
+      else commentDrafts.set(key, draft);
+      return Component.noop;
+    }),
+);
+
 export const IssueWrite = UiSchema.TaggedEnum({
   SetState: { state: Schema.String },
-  Comment: { body: Schema.String },
+  Comment: { body: Schema.String, audience: Schema.optional(IssueCommentAudience) },
   Reaction: {
     subjectId: Schema.NullOr(Schema.String),
     content: IssueReactionContent,
@@ -166,6 +195,9 @@ export const IssueDetailPanelModel = Schema.Struct({
   editingTitle: Schema.NullOr(Schema.String),
   editingBody: Schema.NullOr(Schema.String),
   commentDraft: Schema.String,
+  /** apps/web's comment audience, where the issue keeps internal notes apart (`commentAudiences`). */
+  audience: IssueCommentAudience,
+  audienceMenuOpen: Schema.Boolean,
   picker: Schema.NullOr(Schema.Literals(["labels", "assignees"])),
   pickerQuery: Schema.String,
   pickerError: Schema.NullOr(Schema.String),
@@ -208,6 +240,9 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   PressedSaveBody: {},
   PressedCancelBody: {},
   UpdatedCommentDraft: { value: Schema.String },
+  RestoredCommentDraft: { draft: Schema.NullOr(IssueCommentDraft) },
+  PickedAudience: { audience: Schema.String },
+  ToggledAudienceMenu: { open: Schema.Boolean },
   PressedSubmitComment: {},
   PressedOpenPicker: { picker: Schema.Literals(["labels", "assignees"]) },
   ClosedPicker: {},
@@ -463,7 +498,11 @@ export class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue
             case "SetState":
               return api.setIssueState({ ...ref, state: write.state });
             case "Comment":
-              return api.commentOnIssue({ ...ref, body: write.body });
+              return api.commentOnIssue({
+                ...ref,
+                body: write.body,
+                ...(write.audience === undefined ? {} : { audience: write.audience }),
+              });
             case "Reaction":
               return api.reactToIssue({
                 ...ref,
@@ -661,24 +700,31 @@ export const IssueDetailPanel = Html.component({
   },
 })
   .make({
-    init: () => ({
-      older: null,
-      loadingOlder: false,
-      notice: null,
-      writeError: null,
-      pending: null,
-      editingTitle: null,
-      editingBody: null,
-      commentDraft: "",
-      picker: null,
-      pickerQuery: "",
-      pickerError: null,
-      candidates: null,
-      reactionPickerFor: null,
-      stateMenuOpen: false,
-      collapsedSections: [],
-      threadPicker: null,
-    }),
+    init: ($) =>
+      $.set({
+        older: null,
+        loadingOlder: false,
+        notice: null,
+        writeError: null,
+        pending: null,
+        editingTitle: null,
+        editingBody: null,
+        commentDraft: "",
+        audience: "internal",
+        audienceMenuOpen: false,
+        picker: null,
+        pickerQuery: "",
+        pickerError: null,
+        candidates: null,
+        reactionPickerFor: null,
+        stateMenuOpen: false,
+        collapsedSections: [],
+        threadPicker: null,
+      }).run(
+        ReadIssueCommentDraft.make({ key: draftKeyOf($.props.reference) }).pipe(
+          Command.map((draft) => IssueDetailPanelMessage.RestoredCommentDraft({ draft })),
+        ),
+      ),
     update: {
       ToggledReactionPicker: ($, { subject }) =>
         $.evolve({ reactionPickerFor: (open) => (open === subject ? null : subject) }),
@@ -743,10 +789,15 @@ export const IssueDetailPanel = Html.component({
           pending: null,
           notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
-          ...(write._tag === "Comment" ? { commentDraft: "" } : {}),
+          ...(write._tag === "Comment" ? { commentDraft: "", audience: "internal" as const } : {}),
           ...(write._tag === "Update" && write.title !== null ? { editingTitle: null } : {}),
           ...(write._tag === "Update" && write.body !== null ? { editingBody: null } : {}),
-        }).run(reload($.props.reference)),
+        }).run(
+          reload($.props.reference),
+          ...(write._tag === "Comment"
+            ? [SaveIssueCommentDraft.make({ key: draftKeyOf($.props.reference), draft: null })]
+            : []),
+        ),
       FailedWriteIssue: ($, { write, message }) =>
         $.evolve({
           pending: null,
@@ -865,7 +916,28 @@ export const IssueDetailPanel = Html.component({
       },
       PressedCancelBody: ($) =>
         $.evolve({ editingBody: null }).run(focusEditButton(EditDescriptionButton)),
-      UpdatedCommentDraft: ($, { value }) => $.evolve({ commentDraft: value }),
+      UpdatedCommentDraft: ($, { value }) =>
+        $.evolve({ commentDraft: value }).run(
+          SaveIssueCommentDraft.make({
+            key: draftKeyOf($.props.reference),
+            draft: { body: value, audience: $.model.audience },
+          }),
+        ),
+      // apps/web keeps each issue's unsent comment while the app runs.
+      RestoredCommentDraft: ($, { draft }) =>
+        draft === null || $.model.commentDraft !== ""
+          ? $
+          : $.evolve({ commentDraft: draft.body, audience: draft.audience }),
+      ToggledAudienceMenu: ($, { open }) => $.evolve({ audienceMenuOpen: open }),
+      PickedAudience: ($, { audience }) => {
+        const picked = audience === "public" ? "public" : "internal";
+        return $.evolve({ audience: picked, audienceMenuOpen: false }).run(
+          SaveIssueCommentDraft.make({
+            key: draftKeyOf($.props.reference),
+            draft: { body: $.model.commentDraft, audience: picked },
+          }),
+        );
+      },
       PressedSubmitComment: ($) => {
         if ($.model.commentDraft.trim().length === 0 || $.model.pending !== null) return $;
         return $.evolve({ pending: "comment", notice: null, writeError: null })
@@ -873,7 +945,12 @@ export const IssueDetailPanel = Html.component({
           .run(
             WriteIssue.make({
               reference: $.props.reference,
-              write: IssueWrite.Comment({ body: $.model.commentDraft }),
+              write: IssueWrite.Comment({
+                body: $.model.commentDraft,
+                ...(issueOf($.queries.issue)?.commentAudiences === true
+                  ? { audience: $.model.audience }
+                  : {}),
+              }),
             }),
           );
       },
@@ -1588,7 +1665,13 @@ export const IssueDetailPanel = Html.component({
                 h.form
                   .ref(CommentForm)
                   .attr("tabindex", "-1")
-                  .class(COMPOSER_HOST_CLASS, "outline-none")
+                  .class(
+                    COMPOSER_HOST_CLASS,
+                    "outline-none",
+                    detail.commentAudiences === true && model.audience === "internal"
+                      ? "bg-warning-surface"
+                      : "",
+                  )
                   .on("submit", Msg.PressedSubmitComment())
                   .children(
                     Textarea(h, { appearance: "comment" })
@@ -1612,6 +1695,58 @@ export const IssueDetailPanel = Html.component({
                     h.div
                       .class("flex flex-wrap items-center justify-end gap-2 px-2.5 pb-2.5")
                       .children(
+                        detail.commentAudiences === true
+                          ? Menu.Root(h, {
+                              key: "comment-audience",
+                              props: {
+                                open: model.audienceMenuOpen,
+                                items: [
+                                  { value: "internal", label: m(msg("Internal note")) },
+                                  { value: "public", label: m(msg("Reply to customer")) },
+                                ].map((item) => ({
+                                  ...item,
+                                  checked: item.value === model.audience,
+                                })),
+                                side: "top",
+                                align: "start",
+                              },
+                              onEmit: Menu.events(h, {
+                                onOpen: () => Msg.ToggledAudienceMenu({ open: true }),
+                                onClose: () => Msg.ToggledAudienceMenu({ open: false }),
+                                onPick: (audience) => Msg.PickedAudience({ audience }),
+                              }),
+                              view: (menu) =>
+                                h.div.class("mr-auto contents").children(
+                                  Button(h, {
+                                    size: "xs",
+                                    variant: "ghost",
+                                    disabled: !access.comment || pending === "comment",
+                                    element: menu.trigger({ element: h.button }),
+                                  })
+                                    .class("mr-auto")
+                                    .attr("type", "button")
+                                    .children(
+                                      model.audience === "internal"
+                                        ? m(msg("Internal note"))
+                                        : m(msg("Reply to customer")),
+                                      LucideIcon(h, ChevronDown, { size: 12 }),
+                                    ),
+                                  Menu.Popup(h, menu).children(
+                                    menu.radioGroup(h.div).children(
+                                      (["internal", "public"] as const).map((value) =>
+                                        Menu.RadioItem(h, menu, { value, closeOnClick: true })
+                                          .key(value)
+                                          .children(
+                                            value === "internal"
+                                              ? m(msg("Internal note"))
+                                              : m(msg("Reply to customer")),
+                                          ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            })
+                          : null,
                         // apps/web IssueCommentComposer's send button: muted until it can post.
                         h.button
                           .attr("type", "submit")

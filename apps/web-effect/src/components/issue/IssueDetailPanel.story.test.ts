@@ -2,6 +2,7 @@ import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -11,7 +12,9 @@ import {
   IssueDetailPanelEvents,
   IssueDetailPanelMessage,
   IssueWrite,
+  ReadIssueCommentDraft,
   ReloadIssue,
+  SaveIssueCommentDraft,
   WriteIssue,
 } from "./IssueDetailPanel.ts";
 import { toIssueRef } from "./issueRef.ts";
@@ -34,7 +37,8 @@ it.effect("unassigning removes the person by login, whatever id the tracker give
       ["julius"],
     );
     const s = yield* Story.make(IssueDetailPanel, { reference, theme: "dark" });
-    s.keepPending("linkedThreads")
+    s.resolve(ReadIssueCommentDraft, null)
+      .keepPending("linkedThreads")
       .loaded("issue", detail)
       .emitted(
         IssueDetailPanelEvents.Changed({
@@ -52,4 +56,43 @@ it.effect("unassigning removes the person by login, whatever id the tracker give
     s.resolve(WriteIssue, IssueDetailPanelMessage.SucceededWriteIssue({ write }));
     s.resolve(ReloadIssue, Component.noop);
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
+
+it.effect(
+  "an issue's unsent comment comes back with the panel, and posts to the audience picked",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const detail = { ...(yield* api.issueDetail(toIssueRef(reference))), commentAudiences: true };
+      const s = yield* Story.make(IssueDetailPanel, { reference, theme: "dark" });
+      s.resolve(ReadIssueCommentDraft, { body: "Fixed in 2.0.1", audience: "public" })
+        .keepPending("linkedThreads")
+        .loaded("issue", detail)
+        .emitted(
+          IssueDetailPanelEvents.Changed({
+            stateName: detail.state.name,
+            stateCategory: detail.state.category,
+            title: detail.title,
+            commentCount: detail.commentCount,
+          }),
+        );
+      assert.strictEqual(s.model.commentDraft, "Fixed in 2.0.1");
+      s.send(IssueDetailPanelMessage.PressedSubmitComment()).keepPending(WriteIssue);
+      const post = s.pending.find((entry) => entry.command.name === WriteIssue.key);
+      assert.deepStrictEqual(post?.command.args, {
+        reference,
+        write: IssueWrite.Comment({ body: "Fixed in 2.0.1", audience: "public" }),
+      });
+      // Posted, the issue's draft is gone.
+      s.resolve(HtmlCommand.Focus, { found: true })
+        .resolve(
+          WriteIssue,
+          IssueDetailPanelMessage.SucceededWriteIssue({
+            write: IssueWrite.Comment({ body: "Fixed in 2.0.1", audience: "public" }),
+          }),
+        )
+        .resolve(ReloadIssue, Component.noop)
+        .resolve(SaveIssueCommentDraft, Component.noop);
+      assert.strictEqual(s.model.commentDraft, "");
+    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
