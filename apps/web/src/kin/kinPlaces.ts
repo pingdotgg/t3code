@@ -1,4 +1,5 @@
 import { kinIsDealKey } from "@t3tools/client-runtime/kin/kinDeals";
+import { kinSearchHitRecord } from "@t3tools/client-runtime/kin/kinDocs";
 import { kinInMoney } from "@t3tools/client-runtime/kin/kinMoney";
 import type { KinClientsTab } from "@t3tools/client-runtime/kin/kinWorkClients";
 import {
@@ -10,7 +11,6 @@ import {
   KinRecordKey,
   KinWidgetId,
   type KinMessageLinkTarget,
-  type KinSearchKind,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
@@ -49,32 +49,13 @@ export function kinRecordPlace(to: { readonly kind: KinRecordKind; readonly key:
   }
 }
 
-const SEARCH_HIT_RECORD: Record<Exclude<KinSearchKind, "memory">, KinRecordKind> = {
-  work: "task",
-  contacts: "task",
-  clients: "client",
-  projects: "project",
-  docs: "doc",
-  invoices: "entry",
-  quotes: "entry",
-  expenses: "entry",
-  receipts: "entry",
-};
-
 /** Where a search hit opens, at the doc section found; null for memory, which opens in Settings. */
-export function kinSearchHitPlace(hit: {
-  readonly kind: KinSearchKind;
-  readonly key: KinRecordKey;
-  readonly section: { readonly id: string } | null;
-  readonly clientKey: KinRecordKey | null;
-}) {
-  if (hit.kind === "memory") return null;
-  // A contact has no page of its own: its client's opens.
-  if (hit.kind === "contacts" && hit.clientKey !== null)
-    return kinRecordPlace({ kind: "client", key: hit.clientKey });
-  const place = kinRecordPlace({ kind: SEARCH_HIT_RECORD[hit.kind], key: hit.key });
-  return place.to === KIN_PLACE_PATH.docs && hit.section !== null
-    ? { ...place, search: { ...place.search, section: hit.section.id } }
+export function kinSearchHitPlace(hit: Parameters<typeof kinSearchHitRecord<KinRecordKey>>[0]) {
+  const record = kinSearchHitRecord(hit);
+  if (record === null) return null;
+  const place = kinRecordPlace(record);
+  return place.to === KIN_PLACE_PATH.docs && record.section !== null
+    ? { ...place, search: { ...place.search, section: record.section } }
     : place;
 }
 

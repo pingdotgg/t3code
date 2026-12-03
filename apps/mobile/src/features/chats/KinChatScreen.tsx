@@ -1522,7 +1522,8 @@ function KinChatFeed(props: {
                   onPress: () => workingStop.confirmStop(pillStop, "alert"),
                 },
         };
-  const showScrollToEnd = !followsEnd && rows.length > 0;
+  // One way down at a time: the "New messages" pill does what the round button does, and says why.
+  const showScrollToEnd = !followsEnd && rows.length > 0 && unseen === 0;
   const pillShown = workingStatus !== null || waiting.rows.length > 0;
   const floatingShown = pillShown || showScrollToEnd;
 

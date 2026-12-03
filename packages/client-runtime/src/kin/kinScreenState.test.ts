@@ -270,6 +270,26 @@ describe("chat list rows", () => {
       { kind: "widget_action", body: '{"text":"Tapped \\"Done\\" on the reminder \\"Stretch\\""}' },
       "Done",
     ],
+    // An answered ask card: the answer's words, or (from hosts before they carried them) that it was.
+    [
+      { kind: "widget_action", body: '{"actionId":"submit","ask":true,"answer":"Monday"}' },
+      "Monday",
+    ],
+    [
+      {
+        kind: "widget_action",
+        body: '{"actionId":"choose","ask":true,"answer":"Juniper"}',
+      },
+      "Juniper",
+    ],
+    [
+      { kind: "widget_action", body: '{"actionId":"choose","ask":true,"handled":true}' },
+      "Answered",
+    ],
+    [
+      { kind: "widget_action", body: '{"actionId":"dismiss","ask":true,"handled":true}' },
+      "Dismissed",
+    ],
     [{ kind: "system", widgetId: "memory-changes:lead:1", body: "Remembered: x" }, "Saved a note"],
     [{ kind: "system", widgetId: "deferral:org:1", body: "Deferred to Fri" }, "Set a reminder"],
     [{ kind: "text", body: "**Fixed** `pay`" }, "Fixed pay"],

@@ -13,12 +13,11 @@ import {
   type KinWorkActor,
   type KinWorkHistoryItem,
   kinWhenFormat,
-  kinWhenParts,
 } from "@t3tools/contracts";
 
+import { kinCivilDay, kinCivilDaysBetween } from "./kinDays.ts";
 import { kinWorkActorName, kinWorkChangeText, kinWorkName, type KinWorkNames } from "./kinWork.ts";
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const SUMMARY_MAX = 80;
 const TITLE_MAX = 48;
 
@@ -49,20 +48,6 @@ export interface KinSinceLookedView {
   readonly accessibilityLabel: string;
 }
 
-const civilDay = (year: number, month: number, day: number) =>
-  new Date(Date.UTC(year, month - 1, day));
-
-function dayInZone(date: Date, zone: string | null): Date {
-  const local = civilDay(date.getFullYear(), date.getMonth() + 1, date.getDate());
-  if (zone === null) return local;
-  try {
-    const part = kinWhenParts(date, zone);
-    return civilDay(part.year, part.month, part.day);
-  } catch {
-    return local;
-  }
-}
-
 /**
  * When the person last looked, in words relative to `now` on the reader's calendar:
  * "since earlier today", "since yesterday", "since Tuesday" (2–6 days back), or "since 12 Nov".
@@ -75,9 +60,9 @@ export function kinSinceWhen(
   const date = new Date(lookedAt);
   if (Number.isNaN(date.getTime())) return "since your last visit";
   const zone = names.readerZone ?? names.zone ?? null;
-  const markDay = dayInZone(date, zone);
-  const today = dayInZone(now, zone);
-  const daysAgo = Math.round((today.getTime() - markDay.getTime()) / DAY_MS);
+  const markDay = kinCivilDay(date, zone);
+  const today = kinCivilDay(now, zone);
+  const daysAgo = kinCivilDaysBetween(markDay.getTime(), today.getTime());
   if (daysAgo <= 0) return "since earlier today";
   if (daysAgo === 1) return "since yesterday";
   if (daysAgo <= 6) return `since ${weekdayFormat.format(markDay)}`;

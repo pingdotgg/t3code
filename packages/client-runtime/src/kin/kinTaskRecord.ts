@@ -13,6 +13,7 @@ import {
   type KinRecord,
   type KinRecordDetail,
   type KinRecordWaiting,
+  type KinWorkCommentsResult,
   type KinWorkPrincipal,
 } from "@t3tools/contracts";
 
@@ -169,6 +170,74 @@ export function kinTaskOlder(
   if (earlier !== null) return earlier.changes + earlier.comments;
   if (item.olderComments === true && item.olderCommentCount === undefined) return null;
   return (item.olderChanges ?? 0) + (item.olderCommentCount ?? 0);
+}
+
+/** Pages of a task's notes and changes read before its sheet's, and what the host still holds. */
+export interface KinTaskEarlier {
+  readonly comments: ReadonlyArray<KinRecordComment>;
+  readonly more: boolean;
+  /** Changes before the sheet's, newest first. */
+  readonly changes: ReadonlyArray<KinRecordChange>;
+  readonly olderChanges: number;
+  readonly olderComments: number | null;
+}
+
+/** Earlier pages, then the sheet's notes: a page never repeats one the sheet holds. */
+export function kinTaskNotesJoined(
+  sheet: ReadonlyArray<KinRecordComment>,
+  sheetOlder: boolean,
+  earlier: Pick<KinTaskEarlier, "comments" | "more"> | null,
+) {
+  const first = sheet[0]?.seq;
+  return {
+    comments: [
+      ...(earlier?.comments ?? []).filter((one) => first === undefined || one.seq < first),
+      ...sheet,
+    ],
+    more: earlier === null ? sheetOlder : earlier.more,
+  };
+}
+
+/**
+ * A task's sheet with the pages read before it: its notes and changes, the count for "Earlier
+ * notes", the read for one page back of both, and the pages held once it answers. `shown` is every
+ * note drawn now, so a newer sheet never drops one between the pages and itself.
+ */
+export function kinTaskEarlier(
+  item: Pick<
+    KinRecordDetail,
+    "comments" | "changes" | "olderComments" | "olderCommentCount" | "olderChanges"
+  >,
+  earlier: KinTaskEarlier | null,
+) {
+  const notes = kinTaskNotesJoined(item.comments ?? [], item.olderComments === true, earlier);
+  const changes = [...item.changes, ...(earlier?.changes ?? [])];
+  const last = changes.at(-1);
+  return {
+    ...notes,
+    changes,
+    older:
+      earlier !== null && earlier.olderComments === null && earlier.more
+        ? null
+        : kinTaskOlder(
+            item,
+            earlier && { changes: earlier.olderChanges, comments: earlier.olderComments ?? 0 },
+          ),
+    read: (shown: ReadonlyArray<KinRecordComment>) => ({
+      beforeSeq: notes.more ? (shown[0]?.seq ?? 0) : 0,
+      ...(last === undefined ? {} : { changesBeforeSeq: last.seq }),
+    }),
+    next: (
+      shown: ReadonlyArray<KinRecordComment>,
+      page: KinWorkCommentsResult,
+    ): KinTaskEarlier => ({
+      comments: [...page.comments, ...shown],
+      more: notes.more && page.older,
+      changes: [...(earlier?.changes ?? []), ...(page.changes ?? [])],
+      olderChanges: page.olderChanges ?? 0,
+      olderComments: notes.more ? (page.olderCount ?? null) : 0,
+    }),
+  };
 }
 
 /**

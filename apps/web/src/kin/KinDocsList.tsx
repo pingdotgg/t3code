@@ -79,7 +79,7 @@ import { useNowMinuteMs } from "./useKinClock";
 import { useKinHostAt } from "./useKinHost";
 import { useKinShell } from "./useKinShell";
 import { useKinDocDelete } from "./useKinDocDelete";
-import { toastDocRestored } from "./kinDocDeleteToasts";
+import { toastKinDone } from "./kinUndoToast";
 import {
   useKinDocsList,
   useKinDocsLive,
@@ -765,7 +765,7 @@ export function KinDocsList(
                   ? {
                       onRestore: () =>
                         void deleting.restore(item.row.key).then((why) => {
-                          toastDocRestored(item.row.title, why);
+                          toastKinDone(KIN_DOCS.restoredDoc(item.row.title), why);
                           if (why === null) list.refresh();
                         }),
                       restoring: deleting.busy === item.row.key,

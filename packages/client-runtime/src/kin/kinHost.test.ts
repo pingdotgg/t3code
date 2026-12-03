@@ -283,15 +283,19 @@ describe("resolveKinHost", () => {
       );
     const known: Array<EnvironmentId> = [];
     const { hostAtom } = makeKinHostAtoms({
-      ready: () => true,
-      candidates: (get) =>
-        [b, c].map((environmentId) =>
-          kinHostCandidate(
-            environmentId,
-            get(phases)[environmentId] ?? { phase: "connected", error: null },
+      catalogValueAtom: Atom.make({ isReady: true }),
+      presentationsAtom: Atom.make(
+        (get) =>
+          new Map(
+            [b, c].map((environmentId) => [
+              environmentId,
+              { connection: get(phases)[environmentId] ?? { phase: "connected", error: null } },
+            ]),
           ),
-        ),
-      probe: () => (environmentId) => (environmentId === b ? ready : pending),
+      ),
+      orgs: Atom.family(({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        Atom.make(environmentId === b ? AsyncResult.success(withIdentity) : AsyncResult.initial()),
+      ),
       cachedOrgs: () => () => null,
       savedHostId: () => c,
       markKnown: (environmentId) => known.push(environmentId),

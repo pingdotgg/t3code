@@ -38,6 +38,8 @@ import {
   kinMessageLinks,
   kinNoteMarkdown,
   kinNoteParts,
+  kinFoldDecision,
+  kinFoldTalk,
   kinMarkReadRearms,
   kinRowSeq,
   kinSeqToMarkRead,
@@ -207,6 +209,10 @@ describe("rows", () => {
       open: false,
     });
     expect(fold.type === "fold" && fold.authors).toEqual(["Tech lead", "Agent"]);
+    expect(fold.type === "fold" && [kinFoldTalk(fold), kinFoldDecision(fold)]).toEqual([
+      "Tech lead and Agent talked it over",
+      "Settled on a fixed timeout.",
+    ]);
     expect(fold.key).toBe("fold:run-0");
     // On screen, a folded run counts as seen through its last message.
     expect(kinRowSeq(fold)).toBe(24);
@@ -383,6 +389,7 @@ describe("rows", () => {
             text: 'Tapped "Confirm" on statement st_1. Recorded 1 payment on invoices.',
           }),
         ),
+        tap("ask", JSON.stringify({ actionId: "submit", ask: true, answer: "Monday" })),
         tap("ship", JSON.stringify({ text: 'Chose "Ship it" on "Ship?"' })),
         tap(
           "reminder",

@@ -55,49 +55,22 @@ import type { KinWorkTarget } from "../useKinWork";
 import { KinSettingsField, KinSettingsFormDialog } from "./KinSettingsControls";
 import { KinSettingsLoading, KinSettingsRow, KinSettingsSection } from "./KinSettingsLayout";
 import { runKinCommand } from "@t3tools/client-runtime/kin/kinRunCommand";
+import {
+  kinFollowUpsAtom,
+  useKinHeldShell,
+  type KinHeldShell,
+} from "@t3tools/client-runtime/kin/react/kinShellHooks";
 
-/**
- * The shell as this page holds it: the host's, or a save's answer until `kin.access.me` reads it
- * back, so a switch never flicks back to the tapped-away state. Null while the host hasn't said;
- * undefined from a host older than sections.
- */
 function useHeldShell(target: KinWorkTarget) {
-  const shell = useKinShell(target.environmentId);
-  const set = useKinSectionSet(target);
-  const [saved, setSaved] = useState<KinShell | null>(null);
-  const held =
-    shell === undefined
-      ? undefined
-      : shell === null || (saved !== null && saved.rev > shell.rev)
-        ? saved
-        : shell;
-  return {
-    held,
-    /** Saves one change; the host's words on failure, null once saved. */
-    change: async (from: KinShell, change: KinSectionChange): Promise<string | null> => {
-      const outcome = await set(from, change);
-      if (outcome.ok) {
-        setSaved(outcome.value);
-        // Held follow-ups are worked out at read time, so a switch changes which ones wait.
-        if ("on" in change) appAtomRegistry.refresh(followUpsAtom(target));
-        return null;
-      }
-      // Changed elsewhere: the host's answer is read again, so drop ours.
-      if (outcome.changed) setSaved(null);
-      return outcome.problem;
-    },
-  };
+  return useKinHeldShell(useKinShell(target.environmentId), useKinSectionSet(target), () =>
+    appAtomRegistry.refresh(kinFollowUpsAtom(kinClient, target)),
+  );
 }
-
-type Held = ReturnType<typeof useHeldShell>;
-
-const followUpsAtom = ({ environmentId, orgId }: KinWorkTarget) =>
-  kinClient.followUps({ environmentId, input: { orgId } });
 
 /** One section's switch row in its own card, with its failure said under it, in place. */
 function KinSectionRow(props: {
   readonly id: KinSwitchableSection;
-  readonly held: Held;
+  readonly held: KinHeldShell;
   readonly shell: KinShell;
   /** The section's own name as the title (Sections), or its switch's sentence (its own page). */
   readonly titled: "name" | "sentence";
@@ -190,7 +163,7 @@ function KinPlaceDockRow(props: {
 }
 
 /** Docs is always on: on Sections it has only its place in the phone's dock. */
-function KinDocsDockSection(props: { readonly held: Held; readonly shell: KinShell }) {
+function KinDocsDockSection(props: { readonly held: KinHeldShell; readonly shell: KinShell }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   return (
@@ -234,7 +207,7 @@ export function KinSectionSwitch(props: KinWorkTarget & { readonly id: KinSwitch
 }
 
 /** Clients' own name, as it reads now, with Rename and the way back to Kin's. */
-function KinSectionRenameRow(props: { readonly held: Held; readonly shell: KinShell }) {
+function KinSectionRenameRow(props: { readonly held: KinHeldShell; readonly shell: KinShell }) {
   const words = KIN_SECTIONS_PAGE.rename;
   const renamed = kinSectionRenamed(props.shell);
   const [editing, setEditing] = useState(false);
@@ -359,7 +332,8 @@ export function KinSectionsSettings(props: KinWorkTarget) {
   const held = useHeldShell(props);
   // A failed read says nothing extra; the switches still work.
   const waiting = kinHeldFollowUps(
-    Option.getOrNull(AsyncResult.value(useAtomValue(followUpsAtom(props))))?.followUps ?? [],
+    Option.getOrNull(AsyncResult.value(useAtomValue(kinFollowUpsAtom(kinClient, props))))
+      ?.followUps ?? [],
   );
   // The host sets sections for the owner level only; anyone else reaching the address sees none.
   if (!may) return null;
@@ -478,7 +452,7 @@ export function KinSectionInactive(props: {
  * there is room, and the way out of the sidebar; then the way to show another list as one.
  */
 function KinListSectionsSettings(
-  props: KinWorkTarget & { readonly held: Held; readonly shell: KinShell },
+  props: KinWorkTarget & { readonly held: KinHeldShell; readonly shell: KinShell },
 ) {
   const lists = useKinLists(props, { enabled: true });
   const defs = kinListsOf(lists);
@@ -520,7 +494,7 @@ function KinListSectionsSettings(
 function KinListSectionRows(props: {
   readonly section: KinListSection;
   readonly name: string;
-  readonly held: Held;
+  readonly held: KinHeldShell;
   readonly shell: KinShell;
 }) {
   const { section } = props;
@@ -584,7 +558,7 @@ function KinListSectionRows(props: {
 
 function KinListSectionAdd(props: {
   readonly offered: ReadonlyArray<{ readonly list: string; readonly name: string }>;
-  readonly held: Held;
+  readonly held: KinHeldShell;
   readonly shell: KinShell;
 }) {
   const [picked, setPicked] = useState<string | null>(null);

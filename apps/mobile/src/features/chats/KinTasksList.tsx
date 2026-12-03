@@ -23,6 +23,7 @@ import {
   kinTaskStepStatusShown,
   kinTasksByMove,
   kinTasksDealFacts,
+  kinTasksGroupBy,
   kinTasksGroupedBy,
   kinTasksSharedAbout,
   kinTasksTick,
@@ -284,7 +285,7 @@ export function KinTasksList(
   const counts = list.counts();
   // The same number the dock's Tasks badge shows (`useKinTasksNeedsYou`).
   const needsYou = kinNeedsYouCount({ counts, dealFacts: facts.length });
-  const groupBy = filter.groupBy ?? "me";
+  const groupBy = kinTasksGroupBy(filter);
   const searching = within === undefined && filter.text.trim() !== "";
   const listed: ReadonlyArray<KinTasksItem<KinRecord>> =
     within === undefined &&
@@ -892,7 +893,7 @@ function kinWorkFilterMenu(props: {
             ],
           },
         ];
-  const groupBy = filter.groupBy ?? "me";
+  const groupBy = kinTasksGroupBy(filter);
   return {
     title: KIN_WORK_HOME.filter,
     icon: "line.3.horizontal.decrease.circle" as const,

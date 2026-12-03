@@ -7,6 +7,7 @@ import { KIN_MONEY, type KinListOpen } from "@t3tools/client-runtime/kin/kinMone
 import { kinOutlookView } from "@t3tools/client-runtime/kin/kinMoneyAnswers";
 import {
   KIN_MONEY_HOME,
+  kinMoneyLatePart,
   kinBankHero,
   kinMonthFold,
   kinNextDaysLine,
@@ -67,9 +68,6 @@ export function KinMoneyGroup(props: {
   );
 }
 
-/** Spaces that never break, so "₹1,07,200 overdue" moves to the next line whole. */
-const unbroken = (text: string) => text.replaceAll(" ", " ");
-
 /**
  * A row with its name and line on the left and its exact amounts on the right. The amounts never
  * shrink; the name takes the squeeze, and the line wraps so a status word is never cut.
@@ -102,9 +100,7 @@ export function KinMoneyRow(props: {
           >
             {line}
             {late === null ? null : (
-              <span className="text-destructive-foreground">
-                {line === null ? unbroken(late) : ` · ${unbroken(late)}`}
-              </span>
+              <span className="text-destructive-foreground">{kinMoneyLatePart(line, late)}</span>
             )}
           </span>
         )}

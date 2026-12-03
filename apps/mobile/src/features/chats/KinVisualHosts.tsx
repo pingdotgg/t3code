@@ -1,4 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { kinFailureText } from "@t3tools/client-runtime/kin/kinAnswers";
 import { KIN_VISUAL_HOSTS as COPY } from "@t3tools/client-runtime/kin/kinConnections";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, KinOrgId } from "@t3tools/contracts";
@@ -13,11 +14,6 @@ import { ListRow } from "../../components/ui/ListRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { kinClient } from "./state/kinClient";
-
-const failureText = (result: AsyncResult.AsyncResult<unknown, unknown>, fallback: string) => {
-  const cause = AsyncResult.isFailure(result) ? squashAtomCommandFailure(result) : null;
-  return cause instanceof Error && cause.message !== "" ? cause.message : fallback;
-};
 
 /** The owner's list of outside hosts visuals may load from: see it, add to it, take from it. */
 export function KinVisualHosts(props: {
@@ -46,7 +42,9 @@ export function KinVisualHosts(props: {
       if (on) setDraft("");
       return;
     }
-    setProblem(failureText(result, on ? COPY.addFailed : COPY.removeFailed));
+    setProblem(
+      kinFailureText(squashAtomCommandFailure(result), on ? COPY.addFailed : COPY.removeFailed),
+    );
   };
   const add = () => {
     if (draft.trim() !== "") void change(draft, true);

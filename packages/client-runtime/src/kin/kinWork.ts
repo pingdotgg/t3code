@@ -32,7 +32,6 @@ import {
   KIN_DISMISSED_FIELD,
   KIN_TAKEN_DEFAULT_FIELD,
   kinWhenFormat,
-  kinWhenParts,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -43,6 +42,13 @@ import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runti
 import { KIN_CHECK_CONNECTION, kinFailureText } from "./kinAnswers.ts";
 import type { KinPermission } from "./kinAccess.ts";
 import { kinRetiredAgentIds } from "./kinAgentRetire.ts";
+import {
+  KIN_DAY_MS,
+  kinCivilDate,
+  kinCivilDay,
+  kinCivilDaysBetween,
+  kinDaysBetween,
+} from "./kinDays.ts";
 import type { KinLink } from "./kinHost.ts";
 import { KIN_SCOPE_ALL, kinScopeNote, type KinViewerScope } from "./kinViewerScope.ts";
 import { kinLinkToOpen } from "./kinChatFeed.ts";
@@ -290,8 +296,9 @@ export const kinWorkTitleCount = (title: string): string | null => {
 };
 export const kinWorkTitleTooLong = (title: string) => title.trim().length > KIN_WORK_TITLE_MAX;
 export const KIN_WORK_NOTES_MAX = 4_000;
+/** How long typing pauses before a search box asks the host. */
+export const KIN_TYPING_PAUSE_MS = 250;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Who is who
 
@@ -705,32 +712,17 @@ export const kinWorkClock = (date: Date, zone: string | null) => {
   }
 };
 
-const civilDay = (year: number, month: number, day: number) =>
-  new Date(Date.UTC(year, month - 1, day));
 const civilDayOf = (day: Date) => day.toISOString().slice(0, 10);
-const daysBetween = (from: Date, to: Date) => Math.round((to.getTime() - from.getTime()) / DAY_MS);
 
 /** "today", "tomorrow", "yesterday", "Fri 14 Nov", or "14 Nov 2027" for another year. */
 function kinWorkDay(day: Date, today: Date): string {
-  const days = daysBetween(today, day);
+  const days = kinCivilDaysBetween(today.getTime(), day.getTime());
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
   if (days === -1) return "yesterday";
   return day.getUTCFullYear() === today.getUTCFullYear()
     ? dayFormat.format(day)
     : dayYearFormat.format(day);
-}
-
-/** The calendar day `date` falls on in `zone`, the company's, else on this device. */
-function dayInZone(date: Date, zone: string | null): Date {
-  const local = civilDay(date.getFullYear(), date.getMonth() + 1, date.getDate());
-  if (zone === null) return local;
-  try {
-    const part = kinWhenParts(date, zone);
-    return civilDay(part.year, part.month, part.day);
-  } catch {
-    return local;
-  }
 }
 
 type DueZones = Pick<KinWorkNames, "zone" | "readerZone">;
@@ -747,7 +739,7 @@ export const kinWorkDueText = (
   const due = new Date(record.dueAt);
   if (Number.isNaN(due.getTime())) return null;
   const zone = kinWorkDueZone(record.dueAllDay, names);
-  const day = kinWorkDay(dayInZone(due, zone), dayInZone(now, zone));
+  const day = kinWorkDay(kinCivilDay(due, zone), kinCivilDay(now, zone));
   return record.dueAllDay ? day : `${day}, ${kinWorkClock(due, zone)}`;
 };
 
@@ -761,7 +753,7 @@ export const kinWorkDueDays = (
   const due = new Date(record.dueAt);
   if (Number.isNaN(due.getTime())) return null;
   const zone = kinWorkDueZone(record.dueAllDay, names);
-  return daysBetween(dayInZone(now, zone), dayInZone(due, zone));
+  return kinDaysBetween(now, due, zone);
 };
 
 /** Sentences joined for a label, never doubling the stop a title already ends with. */
@@ -1473,7 +1465,7 @@ const dayFromText = (text: string | null, now: Date, zone: string | null) => {
   const date = new Date(text);
   return Number.isNaN(date.getTime())
     ? null
-    : kinWorkDay(dayInZone(date, zone), dayInZone(now, zone));
+    : kinWorkDay(kinCivilDay(date, zone), kinCivilDay(now, zone));
 };
 
 // History keeps the all-day flag only when it changed; an all-day due is the company day's last millisecond.
@@ -1486,7 +1478,7 @@ const dueSetAllDay = (
   const at = to === null ? Number.NaN : Date.parse(to);
   return (
     !Number.isNaN(at) &&
-    civilDayOf(dayInZone(new Date(at), zone)) !== civilDayOf(dayInZone(new Date(at + 1), zone))
+    civilDayOf(kinCivilDay(new Date(at), zone)) !== civilDayOf(kinCivilDay(new Date(at + 1), zone))
   );
 };
 
@@ -2040,7 +2032,7 @@ export function kinWorkAllDay(
   const date = at === null ? null : new Date(at);
   return date === null || !allDay || Number.isNaN(date.getTime())
     ? null
-    : civilDayOf(dayInZone(date, names.zone));
+    : civilDayOf(kinCivilDay(date, names.zone));
 }
 
 /** What a screen showing one task shows. */
@@ -2276,7 +2268,10 @@ const dayPattern = /^\d{4}-\d{2}-\d{2}$/;
 /** A picked day read back for display: "Fri 14 Nov", counted from today in `zone`, the company's. */
 export function kinWorkDueLabel(day: string, now: Date, zone: string | null = null): string {
   const [year, month, date] = day.split("-").map((part) => Number.parseInt(part, 10));
-  const label = kinWorkDay(civilDay(year ?? 1970, month ?? 1, date ?? 1), dayInZone(now, zone));
+  const label = kinWorkDay(
+    kinCivilDate(year ?? 1970, month ?? 1, date ?? 1),
+    kinCivilDay(now, zone),
+  );
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
@@ -2285,8 +2280,8 @@ export function kinWorkDueChoices(
   now: Date,
   zone: string | null = null,
 ): ReadonlyArray<{ readonly label: string; readonly day: string }> {
-  const today = dayInZone(now, zone);
-  const at = (days: number) => civilDayOf(new Date(today.getTime() + days * DAY_MS));
+  const today = kinCivilDay(now, zone);
+  const at = (days: number) => civilDayOf(new Date(today.getTime() + days * KIN_DAY_MS));
   const weekday = today.getUTCDay();
   const toFriday = 5 - weekday;
   const toMonday = ((8 - weekday) % 7) + (weekday === 1 ? 7 : 0);

@@ -716,6 +716,10 @@ export interface KinOwedRowView {
   readonly open: KinListOpen | null;
 }
 
+/** The red part after a row's line, in spaces that never break so "₹1,07,200 overdue" wraps whole. */
+export const kinMoneyLatePart = (line: string | null, late: string) =>
+  `${line === null ? "" : " · "}${late.replaceAll(" ", "\u00A0")}`;
+
 /** Clients owe you (overdue inside it), then You owe; empty when nothing is owed either way. */
 export function kinOwedRows(
   summary: KinMoneySummary,

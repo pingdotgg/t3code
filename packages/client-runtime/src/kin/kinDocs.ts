@@ -25,6 +25,7 @@ import {
   type KinOrgId,
   type KinPersonId,
   type KinSearchHit,
+  type KinMessageLinkTarget,
   type KinSearchKind,
   type KinSearchResult,
   type KinWidget,
@@ -43,6 +44,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
   isKinChatError,
+  KIN_TYPING_PAUSE_MS,
   kinMidSentence,
   kinWorkFailuresOf,
   kinWorkName,
@@ -52,6 +54,7 @@ import {
 } from "./kinWork.ts";
 import { kinWorkReadState, type KinWorkReadState } from "./kinWorkForms.ts";
 import { kinCount } from "./kinCount.ts";
+import { kinDaysBetween } from "./kinDays.ts";
 import { kinIsMine, type KinMineCount, type KinMineHeld } from "./kinWorkClients.ts";
 import { kinSectionNamed, kinSectionOn } from "./kinShell.ts";
 import type { KinShell } from "@t3tools/contracts";
@@ -284,18 +287,15 @@ const upperFirst = (word: string) => word.charAt(0).toUpperCase() + word.slice(1
 
 // When and who
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const clockFormat = kinWhenFormat("time");
 const dayFormat = kinWhenFormat("date");
 const dayYearFormat = kinWhenFormat("dateYear");
-const startOfDay = (date: Date) =>
-  new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
 /** "today 14:02", "yesterday 09:10", "12 Nov", or "12 Nov 2025" for another year. */
 function kinDocWhen(at: string, now: Date): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return "";
-  const days = Math.round((startOfDay(date) - startOfDay(now)) / DAY_MS);
+  const days = kinDaysBetween(now, date);
   if (days === 0) return `today ${clockFormat.format(date)}`;
   if (days === -1) return `yesterday ${clockFormat.format(date)}`;
   return date.getFullYear() === now.getFullYear()
@@ -1462,6 +1462,38 @@ export interface KinSearchHitView {
   readonly accessibilityLabel: string;
 }
 
+type KinRecordKind = Extract<KinMessageLinkTarget, { readonly _tag: "record" }>["kind"];
+
+const SEARCH_HIT_RECORD: Record<Exclude<KinSearchKind, "memory">, KinRecordKind> = {
+  work: "task",
+  contacts: "task",
+  clients: "client",
+  projects: "project",
+  docs: "doc",
+  invoices: "entry",
+  quotes: "entry",
+  expenses: "entry",
+  receipts: "entry",
+};
+
+/**
+ * The record a search hit opens, a doc at the section found; each app turns it into its own page.
+ * Null for memory, which opens where the owner keeps it.
+ */
+export function kinSearchHitRecord<K extends string>(hit: {
+  readonly kind: KinSearchKind;
+  readonly key: K;
+  readonly section: { readonly id: string } | null;
+  readonly clientKey: K | null;
+}): { readonly kind: KinRecordKind; readonly key: K; readonly section: string | null } | null {
+  if (hit.kind === "memory") return null;
+  // A contact has no page of its own: its client's opens.
+  if (hit.kind === "contacts" && hit.clientKey !== null)
+    return { kind: "client", key: hit.clientKey, section: null };
+  const kind = SEARCH_HIT_RECORD[hit.kind];
+  return { kind, key: hit.key, section: kind === "doc" ? (hit.section?.id ?? null) : null };
+}
+
 /** A snippet is a cut of the source: read as a line of prose, its markdown marks are noise. */
 const snippetText = (snippet: string) =>
   snippet
@@ -1548,7 +1580,6 @@ export const KIN_SEARCH_INITIAL: KinSearchState = {
   failed: null,
 };
 
-const KIN_SEARCH_TYPING_MS = 250;
 /** Hits a search asks for: the host's own default, said so the box knows when it was cut. */
 export const KIN_SEARCH_LIMIT = 20;
 
@@ -1612,7 +1643,7 @@ export function createKinSearch(options: {
     setText: (text: string) => {
       if (text === state.text) return;
       set({ text });
-      queue(KIN_SEARCH_TYPING_MS);
+      queue(KIN_TYPING_PAUSE_MS);
     },
     setClosed: (closed: boolean) => {
       if (closed === state.closed) return;

@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { AuthKinChatScope, EnvironmentAuthorizationError } from "./auth.ts";
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { KinRequestId } from "./kinSchemas.ts";
 import { KinAgentId, KinChatError, KinOrgId, KinPersonId } from "./kinChat.ts";
 import { CanonicalUtcTimestamp, KinMemoryItemId } from "./kinLead.ts";
 import { KinCurrency, KinDay, KinMoney } from "./kinMoney.ts";
@@ -418,7 +419,7 @@ export const KinGoalSaveInput = Schema.Struct({
   startsOn: KinDay,
   dueOn: KinDay,
   state: Schema.optional(Schema.Literals(["open", "done", "dropped"])),
-  clientRequestId: TrimmedNonEmptyString.check(Schema.isMaxLength(120)),
+  clientRequestId: KinRequestId,
 });
 export type KinGoalSaveInput = typeof KinGoalSaveInput.Type;
 

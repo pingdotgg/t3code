@@ -5,7 +5,6 @@ import {
   createKinGitHubRepoActions,
   createKinGitHubAppRepoActions,
   createKinGitHubAppSetupActions,
-  createKinGitHubGuardActions,
   createKinGitHubHookActions,
   createKinGitHubLookActions,
   KIN_GITHUB_APP_SETUP_COPY as SETUP,
@@ -59,6 +58,8 @@ import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
 import { useAtomCommand } from "../state/use-atom-command";
 import { KinConfirm } from "./KinConfirm";
+import { makeKinGitHubHooks } from "@t3tools/client-runtime/kin/react/kinGitHubHooks";
+import { kinHookApp } from "./kinHookApp";
 import { kinClient } from "./kinClient";
 import {
   KinSettingsLoadFailed,
@@ -843,12 +844,7 @@ function WatchedRepos(props: {
   const { environmentId, orgId, status } = props;
   const [open, setOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const reloadRepos = useAtomRefresh(kinClient.githubRepos({ environmentId, input: { orgId } }));
-  const reloadStatus = useAtomRefresh(kinClient.github({ environmentId, input: { orgId } }));
-  const guard = useGuardActions(environmentId, orgId, () => {
-    reloadRepos();
-    reloadStatus();
-  });
+  const guard = useKinGitHubGuard({ environmentId, orgId });
   const watch = status.watch;
   if (watch === undefined) return null;
   return (
@@ -905,33 +901,14 @@ function GuardOutcome(props: { readonly outcome: KinGitHubGuardOutcome | null })
   );
 }
 
-function useGuardActions(environmentId: EnvironmentId, orgId: KinOrgId, refresh: () => void) {
-  const set = useAtomCommand(kinClient.githubGuardSet, { reportFailure: false });
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<KinGitHubGuardOutcome | null>(null);
-  const change = createKinGitHubGuardActions({
-    orgId,
-    set: (input) => set({ environmentId, input }),
-    refresh,
-  });
-  const run = (repos: ReadonlyArray<string>, on: boolean, all = false) => {
-    if (busy || repos.length === 0) return;
-    setBusy(true);
-    setOutcome(null);
-    void change(repos, on, all).then((answer) => {
-      setBusy(false);
-      setOutcome(answer);
-    });
-  };
-  return { busy, outcome, run };
-}
+const { useKinGitHubGuard } = makeKinGitHubHooks(kinHookApp);
 
 /** "N watched repos have main branches that aren't closed to Kin's App", what protecting does, and Protect all. */
 function ProtectAll(props: {
   readonly environmentId: EnvironmentId;
   readonly orgId: KinOrgId;
   readonly open: number;
-  readonly guard: ReturnType<typeof useGuardActions>;
+  readonly guard: ReturnType<typeof useKinGitHubGuard>;
 }) {
   const { environmentId, orgId, guard } = props;
   const reposAtom = kinClient.githubRepos({ environmentId, input: { orgId } });
@@ -980,11 +957,7 @@ function RepoList(props: {
     set: (input) => set({ environmentId, input }),
     refresh: reload,
   });
-  const reloadStatus = useAtomRefresh(kinClient.github({ environmentId, input: { orgId } }));
-  const guard = useGuardActions(environmentId, orgId, () => {
-    reload();
-    reloadStatus();
-  });
+  const guard = useKinGitHubGuard({ environmentId, orgId });
   const canChange = useAtomValue(kinClient.githubReposSet.permissionAtom(environmentId));
   const [triageBusy, setTriageBusy] = useState<ReadonlySet<string>>(() => new Set());
   const repos = Option.getOrNull(AsyncResult.value(result))?.repos ?? null;

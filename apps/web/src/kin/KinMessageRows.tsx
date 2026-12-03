@@ -1,6 +1,8 @@
 import {
   kinBodyMarkdown,
   kinChangedMark,
+  kinFoldDecision,
+  kinFoldTalk,
   kinMessageLabel,
   kinNoteMarkdown,
   kinWithdrawnLine,
@@ -891,25 +893,10 @@ export function KinDayRow(props: { readonly label: string }) {
   );
 }
 
-const joinNames = (names: ReadonlyArray<string>) =>
-  names.length <= 1
-    ? (names[0] ?? "Agents")
-    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
-
-// The decision is markdown; the fold line shows its first line as plain text.
-const firstLine = (markdown: string) =>
-  markdown
-    .split("\n")
-    .find((line) => line.trim().length > 0)
-    ?.replace(/[*_`#>]/g, "")
-    .trim() ?? "";
-
 /** Folded agent talk, as T3's work-group row: who talked, what they settled, how much. */
 export function KinFoldRow(props: { readonly row: FoldRow; readonly onToggle: () => void }) {
   const { row } = props;
-  const decision = row.decision === null ? null : firstLine(row.decision);
-  const talk = row.open ? "are still talking it over" : "talked it over";
-  const label = [`${joinNames(row.authors)} ${talk}`, decision, `${row.count} messages`]
+  const label = [kinFoldTalk(row), kinFoldDecision(row), `${row.count} messages`]
     .filter(Boolean)
     .join(" · ");
   return (

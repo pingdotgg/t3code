@@ -32,13 +32,13 @@ import {
   DialogTitle,
 } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
-import { toastManager } from "../components/ui/toast";
 import { useAtomCommand } from "../state/use-atom-command";
 import { kinClient } from "./kinClient";
 import { useKinFormOpen } from "./kinOverlayParts";
 import { KinSettingsField, KinSettingsFormDialog } from "./settings/KinSettingsControls";
 import { KinSettingsRow } from "./settings/KinSettingsLayout";
 import { KinPeoplePickerList } from "./KinPeoplePicker";
+import { toastKinUndo } from "./kinUndoToast";
 import { useKinWorkDirectory } from "./useKinWork";
 
 /** Away as a profile row: whoever may edit the profile opens it to set a day or say they're back. */
@@ -252,37 +252,23 @@ function KinHandOverDialog(props: {
     const moved = outcome.value.keys;
     props.onDone?.(moved.length);
     props.onClose();
-    const toast = toastManager.add({
-      type: "success",
+    toastKinUndo({
+      title: `${KIN_HAND_OVER.done(moved.length, chosen.name)}${KIN_HAND_OVER.kept(outcome.value.kept)}`,
       // Long enough to read who took how many, and undo a move of many tasks.
       timeout: 15_000,
-      title: `${KIN_HAND_OVER.done(moved.length, chosen.name)}${KIN_HAND_OVER.kept(outcome.value.kept)}`,
-      ...(moved.length === 0
-        ? {}
-        : {
-            actionProps: {
-              children: KIN_HAND_OVER.undo,
-              onClick: () => {
-                toastManager.close(toast);
-                void handOver({
-                  environmentId,
-                  input: { orgId, from: chosen.principal, to: from, keys: moved },
-                }).then((back) =>
-                  toastManager.add(
-                    AsyncResult.isSuccess(back)
-                      ? { type: "success", title: KIN_HAND_OVER.undone }
-                      : {
-                          type: "error",
-                          title: kinFailureText(
-                            squashAtomCommandFailure(back),
-                            KIN_HAND_OVER.failed,
-                          ),
-                        },
-                  ),
-                );
-              },
-            },
-          }),
+      undo:
+        moved.length === 0
+          ? null
+          : () =>
+              handOver({
+                environmentId,
+                input: { orgId, from: chosen.principal, to: from, keys: moved },
+              }).then((back) =>
+                AsyncResult.isSuccess(back)
+                  ? null
+                  : kinFailureText(squashAtomCommandFailure(back), KIN_HAND_OVER.failed),
+              ),
+      undone: KIN_HAND_OVER.undone,
     });
   };
   return (

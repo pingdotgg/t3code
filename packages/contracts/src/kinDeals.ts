@@ -2,7 +2,8 @@ import * as Rpc from "effect/rpc/Rpc";
 import * as Schema from "effect/Schema";
 
 import { AuthKinChatScope, EnvironmentAuthorizationError } from "./auth.ts";
-import { IsoDateTime, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt } from "./baseSchemas.ts";
+import { KinRequestId } from "./kinSchemas.ts";
 import { KinChatError, KinOrgId, KinText, KinTrimmedText } from "./kinChat.ts";
 import { KinDay, KinMoney } from "./kinMoney.ts";
 import {
@@ -34,7 +35,6 @@ export type KinDealState = typeof KinDealState.Type;
 const Title = KinTrimmedText.check(Schema.isMaxLength(280));
 const Source = KinTrimmedText.check(Schema.isMaxLength(120));
 const Reason = KinTrimmedText.check(Schema.isMinLength(1), Schema.isMaxLength(280));
-const RequestId = TrimmedNonEmptyString.check(Schema.isMaxLength(120));
 
 /** The deal's soonest open follow-up of ours. */
 export const KinDealNext = Schema.Struct({
@@ -269,7 +269,7 @@ export const KinDealCreateInput = Schema.Struct({
   quote: Schema.optional(KinRecordKey),
   /** Its first next step, made in the same step. */
   next: Schema.optional(KinDealStepInput),
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinDealCreateInput = typeof KinDealCreateInput.Type;
 
@@ -341,7 +341,7 @@ export const KinDealAddStepInput = Schema.Struct({
   orgId: KinOrgId,
   key: KinRecordKey,
   step: KinDealStepInput,
-  clientRequestId: RequestId,
+  clientRequestId: KinRequestId,
 });
 export type KinDealAddStepInput = typeof KinDealAddStepInput.Type;
 

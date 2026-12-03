@@ -2,6 +2,7 @@ import type { EnvironmentId, KinAttachment } from "@t3tools/contracts";
 
 import * as Effect from "effect/Effect";
 import { prepareTurnAttachments } from "../../../lib/attachmentUpload";
+import { renderPhoto } from "../../../lib/composerImageFit";
 import { uploadComposerAttachmentShared } from "../../../state/composer-attachment-uploads";
 import { beginForegroundHandoff } from "../../../lib/foreground-handoff";
 import { uuidv4 } from "../../../lib/uuid";
@@ -29,20 +30,7 @@ export async function pickKinPicture(environmentId: EnvironmentId): Promise<KinA
   }
   const asset = picked.canceled ? undefined : picked.assets[0];
   if (asset === undefined) return null;
-  const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
-  const source = await ImageManipulator.manipulate(asset.uri).renderAsync();
-  const edge = Math.max(source.width, source.height);
-  const image =
-    edge > PICTURE_EDGE
-      ? await ImageManipulator.manipulate(source)
-          .resize(
-            source.width >= source.height ? { width: PICTURE_EDGE } : { height: PICTURE_EDGE },
-          )
-          .renderAsync()
-      : source;
-  const saved = await image.saveAsync({ format: SaveFormat.JPEG, compress: 0.86 });
-  if (image !== source) image.release();
-  source.release();
+  const saved = await renderPhoto(asset.uri, "jpeg", PICTURE_EDGE);
   const { File } = await import("expo-file-system");
   const sizeBytes = new File(saved.uri).size ?? 0;
   const prepared = await Effect.runPromise(

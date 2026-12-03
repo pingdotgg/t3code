@@ -1,4 +1,5 @@
 // @effect-diagnostics globalDate:off globalTimers:off - Pure view helpers format a mail thread's date, and a held press waits on the device's timer, outside an Effect runtime.
+import { formatAttachmentSize } from "../state/attachments.ts";
 import { kinNow } from "./kinNow.ts";
 import {
   KIN_CHOICE_CARD_ACTION,
@@ -293,11 +294,6 @@ export interface KinSendFromChoice {
 const fromLabel = (address: string, name: string | null | undefined) =>
   name === null || name === undefined || name.trim() === "" ? address : `${name} <${address}>`;
 
-const kb = (bytes: number) =>
-  bytes < 1024 * 1024
-    ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-    : `${(bytes / 1048576).toFixed(1)} MB`;
-
 /**
  * The provider's date of a thread's last message (RFC 2822 from Gmail, ISO from Microsoft), in
  * the reader's zone; null where it gave none we can read. Nothing mailed before 1995 is real.
@@ -390,7 +386,9 @@ function kinSendView(send: KinSendCard, now: Date, confirmId: string | null): Ki
     })),
     attachments: send.attachments.map((file) => ({
       name: file.name,
-      detail: [file.label, kb(file.bytes)].filter((part) => part !== null).join(" · "),
+      detail: [file.label, formatAttachmentSize(file.bytes)]
+        .filter((part) => part !== null)
+        .join(" · "),
     })),
     noBank: send.attachments.some((file) => file.bankMissing === true)
       ? KIN_SEND_COPY.noBank

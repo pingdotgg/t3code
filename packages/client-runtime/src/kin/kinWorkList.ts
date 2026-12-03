@@ -23,6 +23,7 @@ import { AsyncResult, type Atom, type AtomRegistry } from "effect/reactivity";
 import { squashAtomCommandFailure, type AtomCommandResult } from "../state/runtime.ts";
 import {
   isKinChatError,
+  KIN_TYPING_PAUSE_MS,
   KIN_WORK_DEFAULT_FILTER,
   kinWorkByMove,
   kinWorkListQuery,
@@ -47,8 +48,6 @@ export const KIN_WORK_PAGE = 50;
 /** The host refused the read, or no longer finds what it reads: not a failure that may pass. */
 const kinWorkDenied = (error: unknown) =>
   kinWorkRefused(error) || (isKinChatError(error) && error.reason === "not_found");
-/** Typing in the search box reads once the owner pauses, not per letter. */
-const KIN_WORK_TYPING_MS = 250;
 
 /** One filter's rows as far as they have been read, and what is still on its way. */
 export interface KinPagedListState<Filter, Row> {
@@ -109,12 +108,9 @@ export const kinPagedListInitial = emptyState;
 export const KIN_WORK_LIST_INITIAL: KinWorkListState = emptyState(KIN_WORK_DEFAULT_FILTER);
 
 /** One page as any of Work's lists answers with it. */
-export interface KinPage<Row> {
+export type KinPage<Row> = Pick<KinWorkListResult, "total" | "nextCursor" | "seq"> & {
   readonly rows: ReadonlyArray<Row>;
-  readonly total: number;
-  readonly nextCursor: string | null;
-  readonly seq: number;
-}
+};
 
 /** Reads from the top one owner's action may make on its own when the list moves under it. */
 const KIN_LIST_RESTARTS = 2;
@@ -326,7 +322,7 @@ export function createKinPagedList<
         cancelTyping = options.schedule(() => {
           cancelTyping = null;
           void load(KIN_WORK_PAGE);
-        }, KIN_WORK_TYPING_MS);
+        }, KIN_TYPING_PAUSE_MS);
         return;
       }
       shownFor = null;
@@ -830,7 +826,7 @@ export function createKinPickerSearch(options: {
       cancelTyping = options.schedule(() => {
         cancelTyping = null;
         void read(words);
-      }, KIN_WORK_TYPING_MS);
+      }, KIN_TYPING_PAUSE_MS);
     },
     /** Reads what is typed again now, after a failure. */
     retry: () => {
@@ -968,6 +964,11 @@ export function kinPeoplePicker(input: {
   readonly everyone: ReadonlyArray<KinPeoplePickerRow>;
   /** "Everyone else · 28", or "People" with nobody suggested. */
   readonly everyoneTitle: string;
+  /** Suggested, Agents, then everyone else, as drawn: the empty ones left out. */
+  readonly groups: ReadonlyArray<{
+    readonly title: string;
+    readonly rows: ReadonlyArray<KinPeoplePickerRow>;
+  }>;
   /** "No one named …" once typing matches nobody. */
   readonly empty: string | null;
 } {
@@ -1014,14 +1015,20 @@ export function kinPeoplePicker(input: {
     agents: matching(agents),
     everyone: matching(everyone),
   };
-  const none = shown.suggested.length + shown.agents.length + shown.everyone.length === 0;
+  const everyoneTitle =
+    shown.suggested.length === 0
+      ? KIN_PEOPLE_PICKER.people
+      : KIN_PEOPLE_PICKER.everyone(shown.everyone.length);
+  const groups = [
+    { title: KIN_PEOPLE_PICKER.suggested, rows: shown.suggested },
+    { title: KIN_PEOPLE_PICKER.agents, rows: shown.agents },
+    { title: everyoneTitle, rows: shown.everyone },
+  ].filter((group) => group.rows.length > 0);
   return {
     ...shown,
-    everyoneTitle:
-      shown.suggested.length === 0
-        ? KIN_PEOPLE_PICKER.people
-        : KIN_PEOPLE_PICKER.everyone(shown.everyone.length),
-    empty: words !== "" && none ? KIN_PEOPLE_PICKER.nothing(words) : null,
+    everyoneTitle,
+    groups,
+    empty: words !== "" && groups.length === 0 ? KIN_PEOPLE_PICKER.nothing(words) : null,
   };
 }
 
@@ -1058,10 +1065,11 @@ export const kinProjectSuggest = (
 
 /** New task's few likely picks before "Someone else…": the picker's own order, first `count`. */
 export const kinPeoplePickerLikely = (
-  picker: Pick<ReturnType<typeof kinPeoplePicker>, "suggested" | "agents" | "everyone">,
+  picker: Pick<ReturnType<typeof kinPeoplePicker>, "groups">,
   count: number,
 ): ReadonlyArray<KinPeoplePickerRow> =>
-  [...picker.suggested, ...picker.agents, ...picker.everyone]
+  picker.groups
+    .flatMap((group) => group.rows)
     .filter((row) => row.invited !== true)
     .slice(0, count);
 

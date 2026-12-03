@@ -35,6 +35,7 @@ import {
   kinTaskWithChoices,
   kinTaskActivityFold,
   kinTaskDue,
+  kinTaskEarlier,
   kinTaskOlder,
   kinTaskSetLine,
   kinTaskStepsFold,
@@ -927,6 +928,31 @@ describe("a long task folds", () => {
     ).toBe(1);
     expect(kinTaskOlder({ olderComments: true }, null)).toBeNull();
     expect(kinTaskOlder({ olderComments: false }, null)).toBe(0);
+  });
+
+  it("reads one page back of notes and changes, and a newer sheet keeps every note shown", () => {
+    const seqs = (rows: ReadonlyArray<{ readonly seq: number }>) => rows.map((row) => row.seq);
+    const sheet = { comments: [comment({ seq: 5 }), comment({ seq: 6 })], olderComments: true };
+    const first = kinTaskEarlier({ ...sheet, changes: [change({ seq: 9 })] }, null);
+    expect(first.read(first.comments)).toEqual({ beforeSeq: 5, changesBeforeSeq: 9 });
+    const page = { comments: [comment({ seq: 3 }), comment({ seq: 4 })], older: true };
+    const earlier = first.next(first.comments, {
+      ...page,
+      olderCount: 2,
+      changes: [change({ seq: 8 })],
+      olderChanges: 1,
+    });
+    const newer = kinTaskEarlier(
+      { comments: [comment({ seq: 6 }), comment({ seq: 7 })], changes: [change({ seq: 9 })] },
+      earlier,
+    );
+    expect(seqs(newer.comments)).toEqual([3, 4, 5, 6, 7]);
+    expect(seqs(newer.changes)).toEqual([9, 8]);
+    expect(newer.older).toBe(3);
+    expect(newer.read(newer.comments)).toEqual({ beforeSeq: 3, changesBeforeSeq: 8 });
+    // With no notes left, the next read asks for changes only.
+    const done = kinTaskEarlier({ ...sheet, changes: [] }, { ...earlier, more: false });
+    expect(done.read(done.comments).beforeSeq).toBe(0);
   });
 });
 

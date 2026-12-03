@@ -102,7 +102,7 @@ import { kinClient } from "./kinClient";
 import { useNowMinuteMs } from "./useKinClock";
 import { useKinDoc, useKinDocAsk, useKinDocHistory } from "./useKinDocs";
 import { useKinDocDelete } from "./useKinDocDelete";
-import { toastDocDeleted, toastDocRestored } from "./kinDocDeleteToasts";
+import { toastKinDone, toastKinUndo } from "./kinUndoToast";
 import { kinHostConnected } from "./useKinHost";
 import {
   useKinPinnedDocLook,
@@ -357,7 +357,7 @@ export function KinDocPage(
                   aria-busy={deleting.busy !== null}
                   onClick={() =>
                     void deleting.restore(doc.key).then((why) => {
-                      toastDocRestored(doc.title, why);
+                      toastKinDone(KIN_DOCS.restoredDoc(doc.title), why);
                       if (why === null) refresh();
                     })
                   }
@@ -507,7 +507,12 @@ export function KinDocPage(
                   void deleting.remove(doc.key).then((why) => {
                     if (why !== null) return setProblem(why);
                     onGo(null);
-                    toastDocDeleted(doc.title, () => deleting.restore(doc.key));
+                    toastKinUndo({
+                      title: KIN_DOCS.deletedNotice(doc.title),
+                      timeout: 10_000,
+                      undo: () => deleting.restore(doc.key),
+                      undone: KIN_DOCS.restoredDoc(doc.title),
+                    });
                   });
                 }
               : null

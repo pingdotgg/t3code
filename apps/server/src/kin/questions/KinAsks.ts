@@ -1261,7 +1261,11 @@ const make = Effect.gen(function* () {
         clientActionId: input.via === "tap" ? input.clientActionId : null,
       },
     });
-    return { replayed: false as const };
+    const typed = input.words?.trim() || Object.values(values ?? {}).join(", ");
+    return {
+      replayed: false as const,
+      said: typed === "" ? option.label : typed,
+    };
   }, transaction);
 
   const findOwn = Effect.fn("KinAsks.findOwn")(function* (input: {
