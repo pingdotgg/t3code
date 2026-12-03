@@ -49,6 +49,12 @@ const ProfileSettingsFile = Schema.Struct({
   ),
 });
 const encodeProfileSettings = Schema.encodeSync(Schema.fromJsonString(ProfileSettingsFile));
+const AntigravityOAuthTokenFile = Schema.Struct({
+  id_token_email: Schema.optional(Schema.String),
+});
+const decodeAntigravityOAuthTokenFile = Schema.decodeUnknownOption(
+  Schema.fromJsonString(AntigravityOAuthTokenFile),
+);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
 const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 
@@ -107,6 +113,29 @@ const ANTIGRAVITY_PERSONAL_AUTH: AntigravityAuthConfig = {
 export function antigravityAuthUsesBrowser(authMethod: AntigravityAuthMethod): boolean {
   return authMethod === "oauth-personal" || authMethod === "oauth-business";
 }
+
+export function antigravityOAuthTokenPath(path: Path.Path, profileDirectory: string): string {
+  return path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+}
+
+export const readAntigravityAccountEmail = Effect.fn("readAntigravityAccountEmail")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly authMethod: AntigravityAuthMethod;
+  }): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+    if (!antigravityAuthUsesBrowser(input.authMethod)) return undefined;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const contents = yield* fs
+      .readFileString(antigravityOAuthTokenPath(path, input.profileDirectory))
+      .pipe(Effect.orElseSucceed((): string | undefined => undefined));
+    if (contents === undefined) return undefined;
+    const email = Option.getOrUndefined(
+      decodeAntigravityOAuthTokenFile(contents),
+    )?.id_token_email?.trim();
+    return email || undefined;
+  },
+);
 
 export function antigravityAuthLabel(authMethod: AntigravityAuthMethod): string {
   switch (authMethod) {

@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly auth?: { readonly type: string; readonly label: string };
     readonly enabled?: boolean;
     readonly safe?: boolean;
+    readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -157,6 +158,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       ...(options.probeUsage ? { probeUsage: options.probeUsage } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -1192,6 +1194,64 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
       yield* harness.provider.onSessionStarted(started);
       expect((yield* republished)?.usageLimits).toEqual(failed);
+    }),
+  );
+
+  it.effect("publishes, updates, and clears the Google account email across auth transitions", () =>
+    Effect.gen(function* () {
+      const emailRef = yield* Ref.make<string | undefined>("alice@example.com");
+      const harness = yield* makeHarness({
+        auth: { type: "oauth-personal", label: "Google account" },
+        readAccountEmail: Ref.get(emailRef),
+      });
+      yield* harness.initialize;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "unknown",
+        type: "oauth-personal",
+        email: "alice@example.com",
+      });
+
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+        email: "alice@example.com",
+      });
+
+      // A failed health check retains the known account email.
+      yield* Ref.set(
+        harness.probe,
+        Effect.fail(EffectAcpErrors.AcpRequestError.internalError("probe failed")),
+      );
+      expect((yield* harness.provider.snapshot.refresh).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+        email: "alice@example.com",
+      });
+
+      // Signing in as another account replaces the email before the new session starts.
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      yield* Ref.set(emailRef, "bob@example.com");
+      yield* harness.provider.onSignedIn;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.email).toBe("bob@example.com");
+      yield* harness.provider.onSessionStarted(started);
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "authenticated",
+        type: "oauth-personal",
+        label: "Google account",
+        email: "bob@example.com",
+      });
+
+      // Sign-out clears the email and subsequent health checks do not restore it while unauthenticated.
+      yield* harness.provider.onSignedOut;
+      expect((yield* harness.provider.snapshot.getSnapshot).auth).toEqual({
+        status: "unauthenticated",
+      });
+      expect((yield* harness.provider.snapshot.refresh).auth).toEqual({
+        status: "unauthenticated",
+      });
     }),
   );
 });
