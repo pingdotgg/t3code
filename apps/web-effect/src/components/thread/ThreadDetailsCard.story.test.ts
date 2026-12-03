@@ -1,4 +1,5 @@
 import { GitRefName, ThreadId, type VcsStatusResult } from "@t3tools/contracts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -116,15 +117,22 @@ describe("ThreadDetailsCard", () => {
         RunGitAction,
         ThreadDetailsCardMessage.FailedGitAction({ pull: false, message: "hook failed" }),
       )
+        // As apps/web's `data.threadRef`: the toast shows only while its thread is open.
         .sent(
-          Toast.Owner,
-          Toast.add({
-            id: "git-action-failed:/repo",
-            variant: "error",
-            title: "Action failed",
-            description: "hook failed",
-            timeout: 0,
-          }),
+          Toast.ScopedOwner,
+          Toast.addScoped(
+            scopedThreadKey({
+              environmentId: memoryEnvironmentId,
+              threadId: ThreadId.make("thread-1"),
+            }),
+            {
+              id: "git-action-failed:/repo",
+              variant: "error",
+              title: "Action failed",
+              description: "hook failed",
+              timeout: 0,
+            },
+          ),
         )
         .end(RunGitAction);
       assert.isNull(s.model.gitProgress);

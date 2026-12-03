@@ -58,7 +58,15 @@ const HostedThreadView = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => Toast.Provider(h, { children: [ThreadView(h, { props: h.props })] }),
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => ThreadView(h, { props: h.props }),
+            }),
+          ],
+        }),
     }),
 });
 
@@ -76,7 +84,12 @@ const HostedTimeline = Html.component({
       props: {},
       view: () =>
         Toast.Provider(h, {
-          children: [ThreadTimeline(h, { props: h.props, slots: { footer: null } })],
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
+            }),
+          ],
         }),
     }),
 });
@@ -93,7 +106,15 @@ const HostedGuestView = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => Toast.Provider(h, { children: [GuestView(h, { props: h.props })] }),
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => GuestView(h, { props: h.props }),
+            }),
+          ],
+        }),
     }),
 });
 

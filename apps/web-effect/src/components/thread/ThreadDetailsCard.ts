@@ -149,6 +149,7 @@ import {
   featureBranchRefused,
   gitControlFields,
   gitFailureToast,
+  threadToastScope,
   gitRunMessages,
   initialGitControl,
   planGitRun,
@@ -1002,15 +1003,18 @@ export const ThreadDetailsCard = Html.component({
         );
       },
       // As apps/web: a failed commit's typed message waits in the dialog unless a new one started.
-      FailedGitAction: ($, { pull, message }) =>
-        $.evolve({
+      FailedGitAction: ($, { pull, message }) => {
+        const step = $.evolve({
           gitProgress: null,
           commitInFlight: null,
           commitDraft: $.model.commitDraft || ($.model.commitInFlight ?? ""),
-        }).send(
-          Toast.Owner,
-          gitFailureToast(messagesFor($.reads.i18n.locale), $.props.cwd, pull, message),
-        ),
+        });
+        const toast = gitFailureToast(messagesFor($.reads.i18n.locale), $.props.cwd, pull, message);
+        const scope = threadToastScope($.props.environmentId, $.props.threadId);
+        return scope === null
+          ? step.send(Toast.Owner, Toast.add(toast))
+          : step.send(Toast.ScopedOwner, Toast.addScoped(scope, toast));
+      },
       ExpiredGitSuccess: ($, { id }) =>
         id === $.model.gitSuccessId ? $.evolve({ gitSuccess: null }) : $,
       PressedChanges: ($) => $.emit(ThreadDetailsCardEvents.RequestedOpenChanges()),

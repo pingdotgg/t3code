@@ -66,7 +66,15 @@ const HostedComposer = Html.component({
     view: (h) =>
       I18n(h, {
         props: {},
-        view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => Composer(h, { props: h.props }),
+              }),
+            ],
+          }),
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));
@@ -117,7 +125,15 @@ const HostedNewThreadView = Html.component({
     view: (h) =>
       I18n(h, {
         props: {},
-        view: () => Toast.Provider(h, { children: [NewThreadView(h, { props: h.props })] }),
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => NewThreadView(h, { props: h.props }),
+              }),
+            ],
+          }),
       }),
   })
   .pipe(Component.provide(ImageLightbox.layer));

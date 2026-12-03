@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { AsyncResult } from "effect/reactivity";
 import { Html } from "effect/ui/html";
@@ -719,15 +720,23 @@ export const TerminalDrawer = Html.component({
         $.emit(TerminalDrawerEvents.RequestedOpenPreview({ tabId })),
       FailedOpenLink: ($, { message }) => {
         const m = messagesFor($.reads.i18n.locale);
-        return $.send(
-          Toast.Owner,
-          Toast.add({
-            id: `terminal-link:${$.props.threadId}`,
-            variant: "error",
-            title: m(msg("Unable to open link")),
-            description: message.length > 0 ? message : m(msg("An error occurred.")),
-          }),
-        );
+        const toast = {
+          id: `terminal-link:${$.props.threadId}`,
+          variant: "error" as const,
+          title: m(msg("Unable to open link")),
+          description: message.length > 0 ? message : m(msg("An error occurred.")),
+        };
+        // apps/web tags terminal toasts with their thread, so they show only while it's open.
+        const environmentId = $.props.environmentId;
+        return environmentId === undefined
+          ? $.send(Toast.Owner, Toast.add(toast))
+          : $.send(
+              Toast.ScopedOwner,
+              Toast.addScoped(
+                scopedThreadKey({ environmentId, threadId: $.props.threadId }),
+                toast,
+              ),
+            );
       },
     },
     subscriptions: ({ props }) => [

@@ -31,7 +31,15 @@ const HostedThreadView = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => Toast.Provider(h, { children: [ThreadView(h, { props: h.props })] }),
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => ThreadView(h, { props: h.props }),
+            }),
+          ],
+        }),
     }),
 });
 

@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { Command, UiSchema } from "effect/ui";
 import {
   GitStackedAction,
@@ -5,6 +6,7 @@ import {
   WS_METHODS,
   type GitActionProgressEvent,
   type VcsStatusResult,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -362,11 +364,19 @@ export const quickRun = (action: GitRun["action"]): GitRun => ({
   filePaths: null,
 });
 
-export const gitFailureToast = (m: M, cwd: string, pull: boolean, message: string) =>
-  Toast.add({
-    id: `git-action-failed:${cwd}`,
-    variant: "error",
-    title: pull ? m(msg("Pull failed")) : m(msg("Action failed")),
-    description: message.length > 0 ? message : m(msg("An error occurred.")),
-    timeout: 0,
-  });
+export const gitFailureToast = (
+  m: M,
+  cwd: string,
+  pull: boolean,
+  message: string,
+): Toast.ToastInput => ({
+  id: `git-action-failed:${cwd}`,
+  variant: "error",
+  title: pull ? m(msg("Pull failed")) : m(msg("Action failed")),
+  description: message.length > 0 ? message : m(msg("An error occurred.")),
+  timeout: 0,
+});
+
+/** apps/web tags git toasts with the thread (`data.threadRef`): they show only while it's open. */
+export const threadToastScope = (environmentId: EnvironmentId, threadId: ThreadId | null) =>
+  threadId === null ? null : scopedThreadKey({ environmentId, threadId });

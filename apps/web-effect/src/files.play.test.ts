@@ -42,7 +42,15 @@ const HostedDiffView = Html.component({
       I18n(h, {
         props: {},
         // A side chat's composer posts its errors as toasts.
-        view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => DiffView(h, { props: h.props }),
+              }),
+            ],
+          }),
       }),
   })
   .pipe(Component.provide([Confirmations.layer, ImageLightbox.layer]));
@@ -60,7 +68,15 @@ const HostedTerminalDrawer = Html.component({
       I18n(h, {
         props: {},
         // Link failures show as toasts.
-        view: () => Toast.Provider(h, { children: [TerminalDrawer(h, { props: h.props })] }),
+        view: () =>
+          Toast.Provider(h, {
+            children: [
+              Toast.ScopedOwner(h, {
+                props: { scope: null },
+                view: () => TerminalDrawer(h, { props: h.props }),
+              }),
+            ],
+          }),
       }),
   })
   .pipe(Component.provide(LiveServerConfig.layer));

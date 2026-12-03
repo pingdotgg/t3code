@@ -59,7 +59,15 @@ const HostedDiffView = Html.component({
   view: (h) =>
     I18n(h, {
       props: {},
-      view: () => Toast.Provider(h, { children: [DiffView(h, { props: h.props })] }),
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => DiffView(h, { props: h.props }),
+            }),
+          ],
+        }),
     }),
 });
 
