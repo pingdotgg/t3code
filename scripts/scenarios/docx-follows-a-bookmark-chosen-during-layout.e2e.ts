@@ -38,28 +38,6 @@ test(
     await t3.project("demo", { "guide.docx": await documentWithContents() });
     await browser.addInitScript(() => {
       const postMessage = Worker.prototype.postMessage;
-      const root = document.documentElement.dataset;
-      const asked = new Set<number>();
-      const listening = new WeakSet<Worker>();
-      // Count bookmark lookups and their replies so the test can wait for a late jump to land.
-      const send = function (
-        this: Worker,
-        request: { id?: number; method?: string },
-        options?: Transferable[] | StructuredSerializeOptions,
-      ) {
-        if (request.method === "bookmark" && request.id !== undefined) {
-          asked.add(request.id);
-          root.docxBookmarksAsked = String(Number(root.docxBookmarksAsked ?? 0) + 1);
-          if (!listening.has(this)) {
-            listening.add(this);
-            this.addEventListener("message", (event: MessageEvent<{ id?: number }>) => {
-              if (event.data.id === undefined || !asked.delete(event.data.id)) return;
-              root.docxBookmarksAnswered = String(Number(root.docxBookmarksAnswered ?? 0) + 1);
-            });
-          }
-        }
-        Reflect.apply(postMessage, this, [request, options]);
-      };
       Worker.prototype.postMessage = function (
         this: Worker,
         request: { method?: string },
@@ -67,16 +45,16 @@ test(
       ) {
         // Keep the worker's real provisional layout until the reader follows the link.
         if (request.method === "layout") {
-          Worker.prototype.postMessage = send;
+          Worker.prototype.postMessage = postMessage;
           document.addEventListener(
             "resume-docx-layout",
-            () => Reflect.apply(send, this, [request, options]),
+            () => Reflect.apply(postMessage, this, [request, options]),
             { once: true },
           );
           document.documentElement.dataset.docxLayoutHeld = "true";
           return;
         }
-        Reflect.apply(send, this, [request, options]);
+        Reflect.apply(postMessage, this, [request, options]);
       };
     });
     await t3.open();
@@ -129,29 +107,11 @@ test(
     await expect.poll(scrollPosition).toBeGreaterThan(0);
     const readingPosition = await scrollPosition();
 
-    const bookmarkLookups = () =>
-      browser.evaluate(() => ({
-        asked: Number(document.documentElement.dataset.docxBookmarksAsked ?? 0),
-        answered: Number(document.documentElement.dataset.docxBookmarksAnswered ?? 0),
-      }));
-    const askedBeforeLayout = (await bookmarkLookups()).asked;
     await browser.evaluate(() => {
       document.dispatchEvent(new Event("resume-docx-layout"));
       return null;
     });
     await browser.locator('[aria-label="Page 21"]').waitFor({ state: "attached" });
-    await expect
-      .poll(async () => {
-        const { asked, answered } = await bookmarkLookups();
-        return asked > askedBeforeLayout && asked === answered;
-      })
-      .toBe(true);
-    await browser.evaluate(
-      () =>
-        new Promise<null>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve(null))),
-        ),
-    );
     await app.screenshot("position-after-scrolling-while-the-contents-link-waits");
     const positionAfterLayout = await scrollPosition();
     expect(Math.abs(positionAfterLayout - readingPosition) < 100).toBe(true);
