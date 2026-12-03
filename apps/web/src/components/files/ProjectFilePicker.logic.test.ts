@@ -7,6 +7,19 @@ function pathsForQuery(entries: Parameters<typeof getProjectFilePickerMatches>[0
 }
 
 describe("getProjectFilePickerMatches", () => {
+  it("keeps the leading dot of a dotfile query when highlighting", () => {
+    const entries = [{ kind: "file", path: "src/.env.example" }] as const;
+
+    assert.deepEqual(
+      getProjectFilePickerMatches(entries, ".env")[0]?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
+    assert.deepEqual(
+      getProjectFilePickerMatches(entries, "./.env")[0]?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
+  });
+
   it("matches ordered characters while allowing skipped characters", () => {
     const fuzzyEntries = [
       { kind: "file", path: "src/TestFlags.tsx" },

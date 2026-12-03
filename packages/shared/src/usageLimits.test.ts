@@ -59,6 +59,21 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 }
 
 describe("composer usage meter", () => {
+  it("shows the selected Antigravity model family's five-hour allowance", () => {
+    const antigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [
+          { ...window, id: "3p-5h", usedPercent: 75 },
+          { ...window, id: "gemini-5h" },
+        ],
+      },
+    });
+    expect(composerUsageRemaining(antigravity, "gemini-4-carbon")).toBe(60);
+    expect(composerUsageRemaining(antigravity, "claude-opus-5-5")).toBe(25);
+  });
+
   it("shows Go's five-hour allowance only for OpenCode Go models", () => {
     const go = provider({
       driver: ProviderDriverKind.make("opencode"),
@@ -206,6 +221,9 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
+    ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
+    ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "gpt-6-luna", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
     ["opencode", ["budget_model"], "opencode/other", false, ["opencode/limited"], undefined],

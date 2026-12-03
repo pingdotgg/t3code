@@ -29,11 +29,21 @@ function usageWindowAppliesToModel(
   window: ServerProviderUsageWindow,
   model: string,
 ) {
-  return (
-    (window.modelIds === undefined || window.modelIds.includes(model)) &&
-    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? "")) &&
-    (driver !== "opencode" || !window.id.startsWith("go_") || model.startsWith("opencode-go/"))
-  );
+  if (
+    (window.modelIds !== undefined && !window.modelIds.includes(model)) ||
+    (window.providerIds !== undefined && !window.providerIds.includes(model.split("/")[0] ?? ""))
+  ) {
+    return false;
+  }
+  if (driver === "antigravity") {
+    // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+    const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+    const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+    return (
+      pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+    );
+  }
+  return driver !== "opencode" || !window.id.startsWith("go_") || model.startsWith("opencode-go/");
 }
 
 /** Read only the selected instance's own five-hour allowance, never another login's pool. */
