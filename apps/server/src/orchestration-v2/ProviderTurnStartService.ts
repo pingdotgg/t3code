@@ -2496,20 +2496,63 @@ export const layer: Layer.Layer<
       });
       // A late summary carried from a stopped run would repeat the summary that a fresh native
       // thread's opening already carries.
-      const dropRepeatedLateSummary = () => {
-        if (
-          lessonSideChat !== undefined &&
-          sideChatOpeningCarriesSummary(
-            lessonSideChat.opening,
-            [...projection.contextHandoffs, ...effectiveHandoffs],
-            providerThread.id,
-          )
-        ) {
-          effectiveHandoffs = effectiveHandoffs.filter(
-            (handoff) => !isSideChatLateSummaryHandoff(handoff),
-          );
-        }
-      };
+      const dropRepeatedLateSummary = Effect.fn("ProviderTurnStartService.dropRepeatedLateSummary")(
+        function* () {
+          if (
+            lessonSideChat !== undefined &&
+            sideChatOpeningCarriesSummary(
+              lessonSideChat.opening,
+              [...projection.contextHandoffs, ...effectiveHandoffs],
+              providerThread.id,
+            )
+          ) {
+            const dropped = effectiveHandoffs.filter(isSideChatLateSummaryHandoff);
+            if (dropped.length === 0) return;
+            const { contextHandoffs, turnItems } = yield* projectionStore.getThreadRecords(
+              projection.thread.id,
+              ["contextHandoffs", "turnItems"],
+              { turnItemRunIds: dropped.map((handoff) => handoff.targetRunId) },
+            );
+            const undelivered = new Set(
+              contextHandoffs
+                .filter(
+                  (handoff) =>
+                    dropped.some((candidate) => candidate.id === handoff.id) &&
+                    handoff.delivery?.status !== "inline" &&
+                    handoff.delivery?.status !== "injected",
+                )
+                .map((handoff) => handoff.id),
+            );
+            const updatedAt = yield* DateTime.now;
+            const events = yield* Effect.forEach(
+              turnItems.filter(
+                (item) =>
+                  item.type === "handoff" &&
+                  undelivered.has(item.contextHandoffId) &&
+                  item.status !== "cancelled",
+              ),
+              (item) =>
+                Effect.map(
+                  idAllocator.allocate.event({ threadId: projection.thread.id }),
+                  (id): OrchestrationV2DomainEvent => ({
+                    id,
+                    type: "turn-item.updated",
+                    threadId: projection.thread.id,
+                    runId: item.runId ?? undefined,
+                    nodeId: item.nodeId ?? undefined,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: updatedAt,
+                    payload: { ...item, status: "cancelled", updatedAt },
+                  }),
+                ),
+            );
+            if (events.length > 0) yield* eventSink.write({ events });
+            effectiveHandoffs = effectiveHandoffs.filter(
+              (handoff) => !isSideChatLateSummaryHandoff(handoff),
+            );
+          }
+        },
+      );
       if (
         lessonSideChat !== undefined &&
         (providerThread.nativeThreadRef === null || !sameNativeThread) &&
@@ -2538,7 +2581,7 @@ export const layer: Layer.Layer<
       if (lessonSideChatContext !== undefined) {
         yield* addLessonSideChatContext(lessonSideChatContext);
       }
-      dropRepeatedLateSummary();
+      yield* dropRepeatedLateSummary();
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
         contextUsage: handoffUsage,
@@ -3024,7 +3067,7 @@ export const layer: Layer.Layer<
             !effectiveHandoffs.some(isSideChatOpeningHandoff)
           ) {
             yield* addLessonSideChatContext(yield* buildLessonSideChatOpening(lessonSideChat));
-            dropRepeatedLateSummary();
+            yield* dropRepeatedLateSummary();
           }
           // An opening carried from an earlier run is pending again for the fresh thread too.
           yield* mentionSideChatSkills(replacement.nativeThreadRef.nativeId);

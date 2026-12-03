@@ -1,4 +1,6 @@
 import {
+  ContextHandoffId,
+  SIDE_CHAT_SUMMARY_HANDOFF_TITLE,
   MessageId,
   RuntimeRequestId,
   NodeId,
@@ -784,6 +786,27 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("removes a cancelled side-chat handoff from the feed", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("late-summary", "2026-06-20T00:00:02.000Z", 1),
+      type: "handoff",
+      title: SIDE_CHAT_SUMMARY_HANDOFF_TITLE,
+      contextHandoffId: ContextHandoffId.make("late-summary"),
+      fromProviderThreadIds: [],
+      toProviderThreadId: ProviderThreadId.make("provider-thread"),
+      fromProviderInstanceIds: [],
+      toProviderInstanceId: ProviderInstanceId.make("codex"),
+      fromModelSelections: [],
+      toModel: "gpt-5.4",
+      strategy: "manual_context",
+    };
+    const cache = createThreadFeedCache();
+    expect(buildThreadFeed([projected(item, 0)], { cache })).toHaveLength(1);
+    const cancelled = [projected({ ...item, status: "cancelled" }, 0)];
+    expect(buildThreadFeed(cancelled)).toEqual([]);
+    expect(buildThreadFeed(cancelled, { cache })).toEqual([]);
+  });
+
   it("hides a withdrawn reply after its replacement completes", () => {
     const reply = assistantMessage();
     const withdrawn: OrchestrationV2TurnItem = {
