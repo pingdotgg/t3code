@@ -8,11 +8,13 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { AppSidebarLayout } from "../AppSidebarLayout";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => update }));
+vi.mock(import("../Sidebar"), () => ({ default: (() => null) as never }));
 
 const detail: PullRequestDetail = {
   provider: SourceControlProviderKind.make("github"),
@@ -132,4 +134,39 @@ it("Submitting the title returns focus to Edit title", async () => {
     await expect.element(editTitleButton).toHaveFocus();
   }
   expect(update).toHaveBeenCalledOnce();
+});
+
+it("leaves IME Escape in the title editor to the composition", async () => {
+  await using screen = await render(
+    <AppSidebarLayout>
+      <PullRequestTitleEditor
+        environmentId={EnvironmentId.make("environment")}
+        reference={{ projectId: detail.projectId, repository: "owner/repo", number: 1 }}
+        pullRequestKey="owner/repo#1"
+        detail={detail}
+        canWriteSourceControl
+      />
+    </AppSidebarLayout>,
+    { router: "/pull-requests" },
+  );
+  await act(() =>
+    (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
+  );
+  const input = page.getByRole("textbox", { name: "Pull request title" });
+  await expect.element(input).toHaveFocus();
+
+  for (const composing of [{ isComposing: false, keyCode: 229 }, { isComposing: true }]) {
+    const label = JSON.stringify({ key: "Escape", ...composing });
+    const event = new KeyboardEvent("keydown", {
+      key: "Escape",
+      ...composing,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(() => input.element().dispatchEvent(event));
+    expect(screen.router?.state.location.pathname, label).toBe("/pull-requests");
+    expect(event.defaultPrevented, label).toBe(false);
+    await expect.element(input).toBeVisible();
+    await expect.element(input).toHaveFocus();
+  }
 });
