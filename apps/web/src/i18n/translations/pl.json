@@ -942,7 +942,6 @@
   "0b4bb4e046d6fc32": "Limit zapytań",
   "0b4cbe90b5ec4cd8": "Wątek zarchiwizowany, ale nawigacja nie powiodła się",
   "0b4cc8a51ae0f25f": "Zwiń wszystkie foldery",
-  "0b52e7b44f85c726": "Ten mikrofon jest odłączony. Wybierz inny.",
   "0b55e124bf2b5da8": ["Test filtra ", ["number"]],
   "0b5ab0399461fdbd": "Użyj istniejącego",
   "0b5fd614f5e2d41c": "Otwarte",
@@ -17971,7 +17970,6 @@
   "c014d27805c34e8e": ["przypisał ", ["person"]],
   "c01765f188188dcf": "Nie udało się utworzyć adresu URL parowania.",
   "c01870a0f6e931c1": "Dostęp",
-  "c0324e108c6974ad": "Wybrany mikrofon (niedostępny)",
   "c046472a4d7893f5": "zmień kanał aktualizacji na tym komputerze",
   "c048b6296e3ff6f9": "oczekujące",
   "c04f14e1b85eb47f": [
@@ -23126,7 +23124,6 @@
   "f6d06308dde2a062": "Kopiuj",
   "f6d3932712b66fe8": [["label"], ", wywołanie narzędzia nie powiodło się"],
   "f6d726d56ccfbc87": "Niestandardowe uśpienie",
-  "f6d97f9b7f3d8ace": "Wybrany mikrofon (niedostępny)",
   "f6dd82054d2c8b75": [
     "Po zatrzymaniu ",
     ["environment"],

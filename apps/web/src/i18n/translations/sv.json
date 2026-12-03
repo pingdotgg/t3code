@@ -882,7 +882,6 @@
   "0b4bb4e046d6fc32": "Hastighetsbegränsad",
   "0b4cbe90b5ec4cd8": "Tråden arkiverades, men navigeringen misslyckades",
   "0b4cc8a51ae0f25f": "Fäll ihop alla mappar",
-  "0b52e7b44f85c726": "Den mikrofonen är urkopplad. Välj en annan.",
   "0b55e124bf2b5da8": ["Test för filter ", ["number"]],
   "0b5ab0399461fdbd": "Använd befintlig",
   "0b5fd614f5e2d41c": "Öppet",
@@ -16674,7 +16673,6 @@
   "c014d27805c34e8e": ["tilldelade ", ["person"]],
   "c01765f188188dcf": "Det gick inte att skapa parkopplings-URL.",
   "c01870a0f6e931c1": "Åtkomst",
-  "c0324e108c6974ad": "Vald mikrofon (inte tillgänglig)",
   "c046472a4d7893f5": "byt uppdateringsspår på den datorn",
   "c048b6296e3ff6f9": "väntar",
   "c04f14e1b85eb47f": [
@@ -21442,7 +21440,6 @@
   "f6d06308dde2a062": "Kopiera",
   "f6d3932712b66fe8": [["label"], ", verktygsanropet misslyckades"],
   "f6d726d56ccfbc87": "Anpassad snooze",
-  "f6d97f9b7f3d8ace": "Vald mikrofon (inte tillgänglig)",
   "f6dd82054d2c8b75": [
     "När du stoppar skickar ",
     ["environment"],

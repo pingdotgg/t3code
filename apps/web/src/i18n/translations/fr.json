@@ -902,7 +902,6 @@
   "0b4bb4e046d6fc32": "Débit limité",
   "0b4cbe90b5ec4cd8": "Fil archivé, mais la navigation a échoué",
   "0b4cc8a51ae0f25f": "Réduire tous les dossiers",
-  "0b52e7b44f85c726": "Ce micro est débranché. Choisissez-en un autre.",
   "0b55e124bf2b5da8": ["Test du filtre ", ["number"]],
   "0b5ab0399461fdbd": "Utiliser l’existant",
   "0b5fd614f5e2d41c": "Ouvert",
@@ -16854,7 +16853,6 @@
   "c014d27805c34e8e": ["a assigné ", ["person"]],
   "c01765f188188dcf": "Échec de la création de l’URL d’appairage.",
   "c01870a0f6e931c1": "Accès",
-  "c0324e108c6974ad": "Micro sélectionné (indisponible)",
   "c046472a4d7893f5": "changez le canal de mise à jour sur cette machine",
   "c048b6296e3ff6f9": "en attente",
   "c04f14e1b85eb47f": [
@@ -21681,7 +21679,6 @@
   "f6d06308dde2a062": "Copier",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
   "f6d726d56ccfbc87": "Report personnalisé",
-  "f6d97f9b7f3d8ace": "Micro sélectionné (indisponible)",
   "f6dd82054d2c8b75": [
     "Une fois l’enregistrement arrêté, ",
     ["environment"],

@@ -892,7 +892,6 @@
   "0b4bb4e046d6fc32": "Ratenlimit erreicht",
   "0b4cbe90b5ec4cd8": "Thread archiviert, aber die Navigation ist fehlgeschlagen",
   "0b4cc8a51ae0f25f": "Alle Ordner einklappen",
-  "0b52e7b44f85c726": "Dieses Mikrofon ist nicht angeschlossen. Wähle ein anderes.",
   "0b55e124bf2b5da8": ["Test von Filter ", ["number"]],
   "0b5ab0399461fdbd": "Vorhandenes verwenden",
   "0b5fd614f5e2d41c": "Offen",
@@ -16819,7 +16818,6 @@
   "c014d27805c34e8e": ["hat ", ["person"], " zugewiesen"],
   "c01765f188188dcf": "Kopplungs-URL konnte nicht erstellt werden.",
   "c01870a0f6e931c1": "Zugriff",
-  "c0324e108c6974ad": "Ausgewähltes Mikrofon (nicht verfügbar)",
   "c046472a4d7893f5": "Update-Kanal auf diesem Rechner ändern",
   "c048b6296e3ff6f9": "wartet",
   "c04f14e1b85eb47f": [
@@ -21641,7 +21639,6 @@
   "f6d06308dde2a062": "Kopieren",
   "f6d3932712b66fe8": [["label"], ", Tool-Aufruf fehlgeschlagen"],
   "f6d726d56ccfbc87": "Benutzerdefiniert zurückstellen",
-  "f6d97f9b7f3d8ace": "Ausgewähltes Mikrofon (nicht verfügbar)",
   "f6dd82054d2c8b75": [
     "Wenn du stoppst, sendet ",
     ["environment"],
