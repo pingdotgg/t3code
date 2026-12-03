@@ -128,8 +128,10 @@ export type ProviderUsageReader<Config, R> =
         instance: ProviderUsageInstance<Config>,
         options: {
           readonly awaitRefresh: boolean;
-          /** Absolute project folders, for tools that resolve relative paths against their launch folder. */
-          readonly workspaceRoots?: ReadonlyArray<string>;
+          /** Existing directories a relative path names from the folders T3 launches agents in. */
+          readonly resolveLaunchRelative?: (
+            relativePath: string,
+          ) => Effect.Effect<ReadonlyArray<string>>;
         },
       ) => Effect.Effect<
         ReadonlyArray<{

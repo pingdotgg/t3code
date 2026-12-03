@@ -1746,6 +1746,13 @@ describe("UsageService", () => {
         [
           "~/ignored-pi",
           undefined,
+          "worktrees/feature/.pi-worktree-history",
+          "--session-dir .pi-worktree-history",
+        ],
+        ["~/ignored-pi", undefined, "real/pi-history", "--session-dir ../pi-history"],
+        [
+          "~/ignored-pi",
+          undefined,
           "instance-home /launch-sessions",
           "--session-dir ~/launch-sessions",
           "instance-home ",
@@ -1790,8 +1797,21 @@ describe("UsageService", () => {
         });
         yield* Effect.gen(function* () {
           const projects = yield* ProjectStore.ProjectStoreV2;
-          // Relative session directories resolve against each project T3 launches Pi in.
-          for (const name of ["other-project", "project"]) {
+          const sql = yield* SqlClient.SqlClient;
+          // Relative session directories resolve against each real cwd T3 launches Pi in.
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(NodePath.join(home, "real/project"), { recursive: true });
+            await NodeFSP.mkdir(NodePath.join(home, "links"), { recursive: true });
+            await NodeFSP.symlink(
+              NodePath.join(home, "real/project"),
+              NodePath.join(home, "links/project"),
+            ).catch(() => undefined);
+          });
+          for (const [name, root] of [
+            ["other-project", "other-project"],
+            ["project", "project"],
+            ["linked-project", "links/project"],
+          ] as const) {
             const projectId = ProjectId.make(name);
             yield* projects.apply({
               sequence: 0,
@@ -1807,7 +1827,7 @@ describe("UsageService", () => {
               payload: {
                 projectId,
                 title: name,
-                workspaceRoot: NodePath.join(home, name),
+                workspaceRoot: NodePath.join(home, root),
                 defaultModelSelection: null,
                 scripts: [],
                 createdAt: "2026-08-01T00:00:00.000Z",
@@ -1815,15 +1835,28 @@ describe("UsageService", () => {
               },
             });
           }
+          yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: "feature-thread",
+            project_id: "project",
+            title: "Feature",
+            default_provider: "pi",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-01T00:00:00.000Z",
+            deleted_at: "2026-08-02T00:00:00.000Z",
+            payload_json: encodeUnknownJsonString({
+              worktreePath: NodePath.join(home, "worktrees/feature"),
+            }),
+          })}`;
           const service = yield* UsageService.make;
           const summary = yield* service.readSummary(WINDOW);
           const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(pi.length, 1);
           assert.strictEqual(pi[0]?.totals.uncachedInputTokens, 7);
           assert.strictEqual(
-            summary.sources.find(
-              (source) => source.fingerprint.provider === "pi" && source.scannedFiles > 0,
-            )?.fingerprint.resolvedHomePath,
+            summary.sources.find((source) => source.fingerprint.provider === "pi")?.fingerprint
+              .resolvedHomePath,
             dir,
           );
         }).pipe(

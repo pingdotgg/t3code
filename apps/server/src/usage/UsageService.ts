@@ -28,9 +28,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -182,6 +184,7 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const sql = yield* SqlClient.SqlClient;
   const httpClient = yield* HttpClient.HttpClient;
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
@@ -409,35 +412,57 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  // Deleted projects still left their history on disk.
-  const workspaceRoots = projectStore.list({ includeDeleted: true }).pipe(
-    Effect.map((projects) => [
-      ...new Set(
-        projects
-          .map((project) => project.workspaceRoot)
-          .filter((root) => path.isAbsolute(root))
-          .map((root) => path.resolve(root)),
+  // Every cwd T3 launches agents in (thread worktree, else project root); deleted ones left history too.
+  const launchFolders = Effect.gen(function* () {
+    const projects = yield* projectStore.list({ includeDeleted: true });
+    const worktrees = yield* sql<{ readonly worktreePath: string }>`
+      SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
+      FROM orchestration_v2_projection_threads
+      WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
+    `.pipe(NodeSqliteClient.readOnly);
+    const folders = [
+      ...projects.map((project) => project.workspaceRoot),
+      ...worktrees.map((thread) => thread.worktreePath),
+    ].filter((folder) => path.isAbsolute(folder));
+    // Agents resolve `..` from their real cwd, not a symlinked spelling of it.
+    return new Set(
+      yield* Effect.forEach(new Set(folders), (folder) =>
+        fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => path.resolve(folder))),
       ),
-    ]),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+  }).pipe(
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not list project folders for usage history.", cause).pipe(
+        Effect.as(new Set<string>()),
+      ),
+    ),
   );
+
+  const launchRelativeDirectories = (folders: Effect.Effect<ReadonlySet<string>>) =>
+    Effect.fnUntraced(function* (relativePath: string) {
+      const directories = new Set<string>();
+      for (const folder of yield* folders) {
+        const directory = path.resolve(folder, relativePath);
+        const info = yield* fileSystem.stat(directory).pipe(Effect.option);
+        if (Option.isSome(info) && info.value.type === "Directory") directories.add(directory);
+      }
+      return [...directories];
+    });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.
   const accessRequests = Effect.fn("UsageService.accessRequests")(function* (
     settings: ServerSettingsValue,
   ) {
     const requests: Array<UsageAccessRequest> = [];
-    const roots = yield* workspaceRoots;
     for (const driver of BUILT_IN_USAGE_DRIVERS) {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
         const paths =
           reader.kind === "transcripts"
-            ? (yield* reader.directories(instance, {
-                awaitRefresh: false,
-                workspaceRoots: roots,
-              })).flatMap((entry) => (entry.refreshing ? [] : [entry.dir]))
+            ? (yield* reader.directories(instance, { awaitRefresh: false })).flatMap((entry) =>
+                entry.refreshing ? [] : [entry.dir],
+              )
             : [];
         requests.push({
           instanceId: instance.instanceId,
@@ -458,12 +483,12 @@ export const make = Effect.gen(function* () {
     const dirs: Array<TranscriptSource> = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
-    const roots = yield* workspaceRoots;
+    const resolveLaunchRelative = launchRelativeDirectories(yield* Effect.cached(launchFolders));
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
         const directories = yield* Effect.forEach(
           yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh, workspaceRoots: roots }),
+          (instance) => reader.directories(instance, { awaitRefresh, resolveLaunchRelative }),
         );
         return {
           provider: reader.provider,
