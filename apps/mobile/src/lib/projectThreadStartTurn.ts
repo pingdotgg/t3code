@@ -14,6 +14,7 @@ import {
   threadTitleTextFromPrompt,
 } from "@t3tools/client-runtime/operations";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
+import { isImageReferencesOnly } from "@t3tools/shared/composerContextReferences";
 import { trimCutPrefix } from "@t3tools/shared/String";
 import { msg, plural, part } from "gt-react-native";
 
@@ -107,7 +108,10 @@ export function deriveUnsentThreadTitle(
   input: { readonly text: string; readonly attachments: ReadonlyArray<unknown> },
   resolve: MessageResolver = m,
 ): string {
-  if (input.text.trim().length > 0 || input.attachments.length === 0) {
+  if (
+    input.attachments.length === 0 ||
+    (input.text.trim().length > 0 && !isImageReferencesOnly(input.text))
+  ) {
     return deriveThreadTitleFromPrompt(input.text, resolve);
   }
   return resolve(

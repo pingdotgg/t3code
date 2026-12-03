@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { threadTitleTextFromPrompt } from "./threadTitle.ts";
+import { deriveThreadTitleSeed, threadTitleTextFromPrompt } from "./threadTitle.ts";
 
 describe("threadTitleTextFromPrompt", () => {
   it("names a mentioned model by its slug, without the reference syntax", () => {
@@ -16,5 +16,33 @@ describe("threadTitleTextFromPrompt", () => {
     expect(threadTitleTextFromPrompt("Read @\u1109\u1175\u110b\u1161\u11ab/a.txt")).toBe(
       "Read @\uc2dc\uc548/a.txt",
     );
+  });
+});
+
+describe("deriveThreadTitleSeed", () => {
+  it("counts tile-only image attachments alongside an inline image chip without double-counting", () => {
+    expect(
+      deriveThreadTitleSeed({
+        text: "[first.png](t3-context://v1/image/image_one)",
+        attachments: [
+          { type: "image", name: "first.png" },
+          { type: "image", name: "second.png" },
+        ],
+      }),
+    ).toBe("Attached images");
+
+    expect(
+      deriveThreadTitleSeed({
+        text: "[first.png](t3-context://v1/image/image_one)",
+        attachments: [{ type: "image", name: "first.png" }],
+      }),
+    ).toBe("Attached image");
+
+    expect(
+      deriveThreadTitleSeed({
+        text: "[first.png](t3-context://v1/image/image_one)",
+        attachments: [],
+      }),
+    ).toBe("Attached image");
   });
 });

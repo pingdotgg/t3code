@@ -6,6 +6,7 @@ import { serializeComposerMessageForServer } from "./composerContext";
 import {
   buildProjectThreadStartTurnInput,
   deriveThreadTitleFromPrompt,
+  deriveUnsentThreadTitle,
   type ProjectThreadStartTurnSpec,
 } from "./projectThreadStartTurn";
 
@@ -110,5 +111,23 @@ describe("project thread title", () => {
     expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}\u0600\u0661 notes`)).toBe(
       `${"a".repeat(68)}...`,
     );
+  });
+
+  it("counts all attachments for unsent drafts with only an inline image chip", () => {
+    expect(
+      deriveUnsentThreadTitle({
+        text: "![first.png](t3-context://v1/image/image_one)",
+        attachments: [{ name: "first.png" }, { name: "second.png" }],
+      }),
+    ).toBe("2 attachments");
+    expect(deriveUnsentThreadTitle({ text: "", attachments: [{ name: "first.png" }] })).toBe(
+      "1 attachment",
+    );
+    expect(
+      deriveUnsentThreadTitle({
+        text: "Compare ![first.png](t3-context://v1/image/image_one)",
+        attachments: [{ name: "first.png" }, { name: "second.png" }],
+      }),
+    ).toBe("Compare");
   });
 });
