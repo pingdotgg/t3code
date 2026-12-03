@@ -106,8 +106,15 @@ export class HtmlRenderViewportHeightError extends Schema.TaggedError<HtmlRender
 
 // Check stylesheets, style attributes, and scripts (which may write either); skip comments whole.
 // Consume unclosed comments, tags, or quotes through EOF to keep every pattern linear.
-const HTML_CSS_SOURCE =
-  /<!--[\s\S]*?(?:-->|$)|<script(?=[\s/>])((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)(?:>|$)([\s\S]*?)(?:<\/script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:<\/style\s*>|$)|<[a-z]((?:=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)|[^>])*)/gi;
+const HTML_CSS_ATTRIBUTE_VALUE = String.raw`=\s*(?:"[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*)`;
+const HTML_CSS_TAG_ATTRIBUTES = String.raw`(?:${HTML_CSS_ATTRIBUTE_VALUE}|[^>])*`;
+const HTML_TEXT_TAG_ATTRIBUTES = String.raw`(?:${HTML_CSS_ATTRIBUTE_VALUE}|/(?!>)|[^>/])*`;
+const HTML_CSS_SOURCE = new RegExp(
+  String.raw`<!--[\s\S]*?(?:-->|$)|<script(?=[\s/>])(${HTML_CSS_TAG_ATTRIBUTES})(?:>|$)([\s\S]*?)(?:</script\s*>|$)|<style(?=[\s/>])[^>]*(?:>|$)([\s\S]*?)(?:</style\s*>|$)` +
+    String.raw`|<(?<textElement>textarea|title|xmp|noembed|noframes|noscript)(?=[\t\n\f\r />])(${HTML_TEXT_TAG_ATTRIBUTES})(?:/>|(?:>|$)[\s\S]*?(?:</\k<textElement>(?=[\t\n\f\r />])${HTML_CSS_TAG_ATTRIBUTES}(?:>|$)|$))` +
+    String.raw`|<plaintext(?=[\t\n\f\r />])(${HTML_CSS_TAG_ATTRIBUTES})(?:>|$)[\s\S]*$|<[a-z](${HTML_CSS_TAG_ATTRIBUTES})`,
+  "gi",
+);
 // Inside a tag, skip other attributes' quoted values, such as a title that mentions style=.
 // A quote opens a value only right after `=`; an unquoted value such as `it's` or `a="b` runs to a space.
 const TAG_STYLE =
@@ -148,13 +155,16 @@ const findViewportHeight = (source: string, pattern: RegExp) => {
 };
 
 const rejectViewportHeight = (html: string) => {
-  for (const [, scriptTag, script, sheet, tag] of html.matchAll(HTML_CSS_SOURCE)) {
+  for (const [, scriptTag, script, sheet, , textTag, plaintextTag, tag] of html.matchAll(
+    HTML_CSS_SOURCE,
+  )) {
+    const attributes = textTag ?? plaintextTag ?? tag;
     const found =
       script !== undefined
         ? (findViewportHeight(scriptTag ?? "", TAG_STYLE) ??
           findViewportHeight(script, SCRIPT_STYLE))
-        : tag !== undefined
-          ? findViewportHeight(tag, TAG_STYLE)
+        : attributes !== undefined
+          ? findViewportHeight(attributes, TAG_STYLE)
           : findInCss(sheet ?? "");
     if (found !== undefined) return Effect.fail(new HtmlRenderViewportHeightError({ found }));
   }

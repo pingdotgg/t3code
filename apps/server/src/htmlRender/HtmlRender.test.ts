@@ -155,9 +155,16 @@ describe("HtmlRender", () => {
         "<style>.x\\'y{height:100vh;--label:'ok'}</style>",
         `<main style="--a:&quot;'&quot;;height:100vh;--b:&quot;'&quot;">x</main>`,
         `<script>document.write("<style>" + 'main{height:100vh}' + "</style>");</script>`,
+        '<textarea title="1 > 0" style="height: 100vh">Example</textarea>',
+        '<plaintext style="height: 100vh">Example',
+        '<TITLE>Example</title ><div style="height: 100vh">Content</div>',
+        '<textarea-demo style="height: 100vh">Content</textarea-demo>',
+        '<svg><title/></svg><div style="height: 100vh">Content</div>',
+        '<svg><title data-label="1 > 0" /></svg><style>body{height:100vh}</style>',
+        '<svg><title style="height: 100vh"/></svg>',
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
-        expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+        expect(error, page).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
       yield* htmlRender.prepare(
         '<style>main{width:100vw;height:320px}</style><img src="data:image/png;base64,AB1vh+2vh/3vhC">',
@@ -179,6 +186,15 @@ describe("HtmlRender", () => {
       );
       yield* htmlRender.prepare(`<style>${"1".repeat(200_000)}vx</style>`);
       yield* htmlRender.prepare(`<style>p::after{content:"\\"100vh\\""}</style><p>Unit: </p>`);
+      const example = '<div style="height: 100vh">Example</div>';
+      for (const tag of ["textarea", "title", "xmp", "noembed", "noframes", "noscript"]) {
+        const html = `<${tag}></${tag}-example>${example}<style>body{height:100vh}</style></${tag}>`;
+        expect(yield* htmlRender.prepare(html)).toContain(html);
+      }
+      const plaintext = `<plaintext>${example}</plaintext>${example}`;
+      expect(yield* htmlRender.prepare(plaintext)).toContain(plaintext);
+      const textarea = `<textarea data-path=/example/>${example}</textarea>`;
+      expect(yield* htmlRender.prepare(textarea)).toContain(textarea);
     }).pipe(Effect.provide(layerTest)),
   );
 
