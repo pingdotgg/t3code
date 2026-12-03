@@ -17,6 +17,7 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Etag from "effect/http/Etag";
 import * as HttpEffect from "effect/http/HttpEffect";
+import * as HttpMiddleware from "effect/http/HttpMiddleware";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
@@ -461,6 +462,7 @@ describe("HookForwarder", () => {
   it.effect("keeps webhook secrets and sender details out of request spans", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.NativeSpan> = [];
+      const tracedRequests: Array<HttpServerRequest.HttpServerRequest> = [];
       const tracer = Tracer.make({
         span: (options) => {
           const span = new Tracer.NativeSpan(options);
@@ -474,25 +476,39 @@ describe("HookForwarder", () => {
         handler,
         Layer.succeed(Tracer.Tracer, tracer),
       ).pipe(
+        Effect.provideService(HttpMiddleware.TracerHeaderFilter, (name) =>
+          ["cf-connecting-ip", "user-agent", "content-type", "x-gitlab-token"].includes(name),
+        ),
+        Effect.provideService(HttpMiddleware.SpanNameGenerator, (request) => {
+          tracedRequests.push(request);
+          return request.method;
+        }),
         Effect.provideService(
           HttpServerRequest.HttpServerRequest,
           HttpServerRequest.fromWeb(
             new Request(hookUrl("hook-1/super-secret-token", "?sig=also-secret"), {
               method: "POST",
               headers: {
+                "content-type": "application/json",
                 "x-gitlab-token": "header-secret",
                 "cf-connecting-ip": "198.51.100.7",
                 "user-agent": "Webhook test sender",
               },
               body: "{}",
             }),
-          ).modify({ remoteAddress: Option.some("198.51.100.8") }),
+          ).modify({
+            remoteAddress: Option.some("198.51.100.8"),
+            peerAddress: Option.some("198.51.100.9"),
+          }),
         ),
       );
       expect(response.status).toBe(200);
       expect(harness.sent[0]?.url).toContain("super-secret-token");
       expect(harness.sent[0]?.headers["user-agent"]).toBe("Webhook test sender");
       expect(harness.rateLimitKeys).toHaveLength(1);
+      const server = spans.find((span) => span.kind === "server");
+      expect(server?.attributes.get("http.request.header.content-type")).toBe("application/json");
+      expect(server?.attributes.has("http.request.header.cf-connecting-ip")).toBe(false);
       const serialized = spans
         .flatMap((span) => [span.name, ...Array.from(span.attributes.values(), String)])
         .join("\n");
@@ -501,8 +517,11 @@ describe("HookForwarder", () => {
       expect(serialized).not.toContain("header-secret");
       expect(serialized).not.toContain("198.51.100.7");
       expect(serialized).not.toContain("198.51.100.8");
+      expect(serialized).not.toContain("198.51.100.9");
       expect(serialized).not.toContain("Webhook test sender");
-      const server = spans.find((span) => span.kind === "server");
+      expect(tracedRequests).toMatchObject([
+        { remoteAddress: Option.none(), peerAddress: Option.none() },
+      ]);
       expect(server?.attributes.get("url.path")).toBe(`/v1/hooks/${endpointKey}/hook-1/redacted`);
       expect(server?.attributes.get("http.response.status_code")).toBe(200);
     }),
