@@ -20,7 +20,8 @@ export function IssueDetailTitle({ title, children }: { title: string; children?
   return (
     <PullRequestDetailTitleRow className="group mt-1 gap-1">
       <h2 className="min-w-0 flex-1 text-base font-semibold leading-snug">{title}</h2>
-      {children}
+      {/* Editability is only known once detail loads, so the edit button's slot is always held. */}
+      {children ?? <span aria-hidden className="size-7 shrink-0 sm:size-6" />}
     </PullRequestDetailTitleRow>
   );
 }

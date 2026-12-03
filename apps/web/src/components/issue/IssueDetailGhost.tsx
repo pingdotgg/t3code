@@ -15,14 +15,7 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
     >
       {seed ? (
         <>
-          <IssueDetailHeader
-            issue={seed}
-            title={
-              <IssueDetailTitle title={seed.title}>
-                <span aria-hidden className="size-7 shrink-0 sm:size-6" />
-              </IssueDetailTitle>
-            }
-          />
+          <IssueDetailHeader issue={seed} title={<IssueDetailTitle title={seed.title} />} />
           <div className="motion-safe:animate-skeleton px-4 pt-4 pb-4">
             <IssueDetailBodyGhost />
           </div>
