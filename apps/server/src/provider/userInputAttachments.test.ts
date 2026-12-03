@@ -2101,19 +2101,19 @@ describe("question answer paths", () => {
               '<workbook><sheets><sheet name="Inventory _x005F_x0041_" r:id="a"/><sheet name="Budget_x0020_2026" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/second.xml"/><Relationship Id="b" Target="worksheets/first.xml"/><Relationship Id="strings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="../catalog/items.xml"/><Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="../Formatting/Cells.xml"/></Relationships>',
-            "catalog/items.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "catalog/items.xml": "<sst><si><t>Reserved</t></si><si><t>Lantern</t></si></sst>",
             "formatting/cells.xml":
               '<styleSheet><numFmts><numFmt numFmtId=" +00164 " formatCode="yyyy-mm-dd"/></numFmts>' +
               '<cellXfs><xf numFmtId=" -000 "/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="&#x9;0164&#xA;"/></cellXfs>' +
               '<dxfs count="1"><dxf><numFmt numFmtId="0164" formatCode="0.00"/></dxf></dxfs></styleSheet>',
             "xl/worksheets/second.xml":
-              '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1"><v>37</v></c></row></sheetData></worksheet>',
+              '<worksheet><sheetData><row><c r="A1" t="s"><v>0<![CDATA[1]]></v></c><c r="C1"><v>37</v></c><c r="D1" t="s"><v> <![CDATA[1]]></v></c></row></sheetData></worksheet>',
             "xl/worksheets/first.xml":
               '<worksheet><sheetData><row><c t="inlineStr"><is><t>Ferry</t></is></c><c><v>628</v></c><c s="1"><v>45292</v></c><c s="2"><v>0.25</v></c><c s="3"><v>45293</v></c><c s="4"><v>45294</v></c></row></sheetData></worksheet>',
           },
           expected: [
             "## Sheet: Inventory _x0041_",
-            "Lantern\t\t37",
+            "Lantern\t\t37\tLantern",
             "## Sheet: Budget 2026",
             "Ferry\t628\t",
             "45292 [Excel numFmtId=14; date system 1900]",
