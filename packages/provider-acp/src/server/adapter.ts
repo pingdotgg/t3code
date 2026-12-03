@@ -10792,8 +10792,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* reportStartupPhase("launch");
             yield* reportStartupPhase("resume");
             const activated = yield* startAcpRuntime(threadId, resumeSessionId).pipe(
-              Effect.onError(() => reportStartupPhase(undefined)),
+              Effect.onError(() =>
+                Effect.andThen(
+                  reportStartupPhase(undefined),
+                  previousSnapshot === undefined
+                    ? Effect.void
+                    : Ref.set(snapshot, previousSnapshot),
+                ),
+              ),
             );
+            yield* runtime.drainEvents;
             if (
               previousSnapshot !== undefined &&
               activated.sessionId === resumeSessionId &&
