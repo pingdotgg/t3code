@@ -68,8 +68,19 @@ const lastPrintedLines = (output: string): string => {
 
 type Runtime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
-  "initialize" | "authenticate" | "start" | "handleElicitation" | "logout"
+  "initialize" | "authenticate" | "start" | "deleteSession" | "handleElicitation" | "logout"
 >;
+
+// Agents that persist sessions would otherwise list the verification session in native history.
+const verifySession = (runtime: Runtime, mapError: (cause: unknown) => ProviderSetupError) =>
+  runtime.start().pipe(
+    Effect.mapError(mapError),
+    Effect.flatMap((started) =>
+      runtime
+        .deleteSession(started.sessionId)
+        .pipe(Effect.timeoutOption("5 seconds"), Effect.ignore),
+    ),
+  );
 
 export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (options: {
   readonly instanceId: ProviderInstanceId;
@@ -341,17 +352,13 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // the ACP process reads the credentials its login command persisted.
           const verifiedRuntime = yield* makeRuntime(resolved.spawn);
           yield* context.verifying;
-          yield* verifiedRuntime
-            .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure(
-                  "verify",
-                  "The provider could not create a session after terminal sign-in.",
-                  cause,
-                ),
-              ),
-            );
+          yield* verifySession(verifiedRuntime, (cause) =>
+            failure(
+              "verify",
+              "The provider could not create a session after terminal sign-in.",
+              cause,
+            ),
+          );
         } else {
           if (method.type === undefined || method.type === "agent") {
             if (!runtime.authenticate)
@@ -367,13 +374,9 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
           // Legacy env_var methods use the secret-backed environment fields in
           // provider settings. Never send their ID to authenticate.
           yield* context.verifying;
-          yield* runtime
-            .start()
-            .pipe(
-              Effect.mapError((cause) =>
-                failure("verify", "The provider could not create a session after sign-in.", cause),
-              ),
-            );
+          yield* verifySession(runtime, (cause) =>
+            failure("verify", "The provider could not create a session after sign-in.", cause),
+          );
         }
       }),
     );
