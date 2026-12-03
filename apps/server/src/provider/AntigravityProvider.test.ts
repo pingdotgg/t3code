@@ -1104,6 +1104,41 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect(
+    "an explicit limits refresh inside the health-check interval returns fresh limits",
+    () =>
+      Effect.gen(function* () {
+        const window = (usedPercent: number) => ({
+          id: "gemini-weekly",
+          kind: "weekly" as const,
+          label: "Gemini · Weekly",
+          usedPercent,
+        });
+        const usage = yield* Ref.make<ServerProviderUsageLimits>({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [window(99)],
+        });
+        const reads = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          probeUsage: Ref.update(reads, (count) => count + 1).pipe(Effect.andThen(Ref.get(usage))),
+        });
+        const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+        yield* harness.initialize;
+        yield* published;
+        yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+        const drained: ServerProviderUsageLimits = {
+          checkedAt: "2026-10-09T12:01:00.000Z",
+          windows: [window(100)],
+        };
+        yield* Ref.set(usage, drained);
+        // Usage → Limits refresh, a minute after the first read.
+        yield* TestClock.adjust("1 minute");
+        yield* harness.provider.snapshot.refreshUsage!;
+        expect(yield* Ref.get(reads)).toBe(2);
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(drained);
+      }),
+  );
+
   it.effect("a quota read finishing after sign-out cannot restore account limits", () =>
     Effect.gen(function* () {
       const readStarted = yield* Deferred.make<void>();
