@@ -403,10 +403,11 @@ const gitVersionAtLeast = (versionOutput: string, minor: number): boolean => {
 };
 
 // `git fetch --porcelain` (Git 2.41+) prints "<flag> <old> <new> <ref>" for each ref it moves.
+// A remote without a fetch refspec lists FETCH_HEAD, which only a fetch may write.
 const fetchPorcelainRefUpdates = (stdout: string): string[] =>
   stdout.split("\n").flatMap((line) => {
     const { old, next, ref } =
-      /^[ +*t-] (?<old>[0-9a-f]+) (?<next>[0-9a-f]+) (?<ref>\S+)$/.exec(line)?.groups ?? {};
+      /^[ +*t-] (?<old>[0-9a-f]+) (?<next>[0-9a-f]+) (?<ref>refs\/.+)$/.exec(line)?.groups ?? {};
     if (old === undefined || next === undefined || ref === undefined) return [];
     return [/^0+$/.test(next) ? `delete ${ref} ${old}` : `update ${ref} ${next} ${old}`];
   });
