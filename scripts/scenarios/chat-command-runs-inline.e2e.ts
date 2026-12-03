@@ -33,7 +33,7 @@ test(
     await screen.getByRole("button", "Run command", { exact: true }).tap();
     const outputCard = screen.getByRole("region", "Command run", { exact: true });
     await expect(outputCard).toBeVisible();
-    await expect(screen.getByLabel("Command output")).toHaveText("inline command ran");
+    await expect(screen.getByLabel("Command output")).toHaveText("inline command run 1");
     await expect(
       screen.getByRole("button", "Toggle terminal drawer", { exact: true }),
     ).toHaveAttribute("aria-pressed", "false");
@@ -49,7 +49,7 @@ test(
     const runButton = screen.getByRole("button", "Rerun command", { exact: true });
     await expect(runButton).toBeEnabled();
     await runButton.tap();
-    await expect(screen.getByLabel("Command output")).toContainText("inline command ran");
+    await expect(screen.getByLabel("Command output")).toHaveText("inline command run 2");
     await app.screenshot("inline-command-rerun");
     expect(await inlineHeight()).toBeLessThanOrEqual(heightBeforeRerun + 12);
 
@@ -79,12 +79,12 @@ test(
 
     await t3.open(thread);
     await expect(screen.getByRole("region", "Command run", { exact: true })).toBeVisible();
-    await expect(screen.getByLabel("Command output")).toContainText("inline command ran");
+    await expect(screen.getByLabel("Command output")).toHaveText("inline command run 2");
     await app.screenshot("inline-command-restored");
     await screen.getByRole("button", "Dismiss command", { exact: true }).tap();
     await expect(screen.getByRole("region", "Command run", { exact: true })).toBeHidden();
     await screen.getByRole("button", "Run command", { exact: true }).tap();
-    await expect(screen.getByLabel("Command output")).toContainText("inline command ran");
+    await expect(screen.getByLabel("Command output")).toHaveText("inline command run 3");
     await expect(screen.getByRole("button", "Rerun command", { exact: true })).toBeEnabled();
     await screen.getByRole("button", "Open in terminal", { exact: true }).tap();
     await expect(screen.getByLabel("Terminal input")).toBeVisible();

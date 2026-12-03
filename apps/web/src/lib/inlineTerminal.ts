@@ -12,15 +12,45 @@ export function isInlineTerminalId(terminalId: string): boolean {
   return terminalId.startsWith(INLINE_TERMINAL_PREFIX);
 }
 
+function possibleInlineEndMarkerSuffixLength(value: string): number {
+  const prefix = "__T3_INLINE_";
+  const suffix = "_END__";
+  const maxLength = prefix.length + 16 + suffix.length;
+  for (let length = Math.min(value.length, maxLength); length > 0; length -= 1) {
+    const candidate = value.slice(-length);
+    if (prefix.startsWith(candidate)) return length;
+    if (!candidate.startsWith(prefix)) continue;
+    const rest = candidate.slice(prefix.length);
+    const separator = rest.indexOf("_");
+    if (separator === -1) {
+      if (/^[a-z0-9]+$/.test(rest) && rest.length <= 16) return length;
+      continue;
+    }
+    const id = rest.slice(0, separator);
+    const partialSuffix = rest.slice(separator);
+    if (
+      id.length > 0 &&
+      id.length <= 16 &&
+      /^[a-z0-9]+$/.test(id) &&
+      suffix.startsWith(partialSuffix)
+    ) {
+      return length;
+    }
+  }
+  return 0;
+}
+
 /** Removes card framing from the drawer while preserving the live PTY's control sequences. */
 export function createInlineTerminalDisplay() {
   let tail = "";
   let pending = "";
+  let unknownEndPending = "";
   let end = "";
   return (data: string, reset: boolean): string => {
     if (reset) {
       tail = "";
       pending = "";
+      unknownEndPending = "";
       end = "";
     }
     const scanned = tail + data;
@@ -31,13 +61,25 @@ export function createInlineTerminalDisplay() {
       data = scanned.slice(start.index + start[0].length);
       tail = data.slice(-96);
       pending = "";
+      unknownEndPending = "";
       end = `__T3_INLINE_${start[1]}_END__`;
       // Erase startup and wrapper echo without resetting the program's terminal modes.
       prefix = "\u001b[H\u001b[2J\u001b[3J";
     }
     // A retained replay can start after the start marker when old scrollback was trimmed.
-    if (end.length === 0) end = /__T3_INLINE_[a-z0-9]+_END__/.exec(data)?.[0] ?? "";
-    if (end.length === 0) return prefix + data;
+    if (end.length === 0) {
+      const output = unknownEndPending + data;
+      const marker = /__T3_INLINE_[a-z0-9]+_END__/.exec(output);
+      if (marker?.index !== undefined) {
+        unknownEndPending = "";
+        return (
+          prefix + output.slice(0, marker.index) + output.slice(marker.index + marker[0].length)
+        );
+      }
+      const held = possibleInlineEndMarkerSuffixLength(output);
+      unknownEndPending = held > 0 ? output.slice(-held) : "";
+      return prefix + output.slice(0, output.length - held);
+    }
     const output = pending + data;
     const endAt = output.indexOf(end);
     if (endAt !== -1) {
@@ -91,6 +133,27 @@ export function inlineCommandOutputText(raw: string, command: string, cwd: strin
       .text.replace(/\u001b\[[0-9;:]*m/g, "")
       .replace(/^\n+|\n+$/g, "");
   }
+  const retainedEnd = input.indexOf(end);
+  if (retainedEnd !== -1) {
+    const retained = input.slice(0, retainedEnd);
+    const retainedStart = retained.indexOf(start);
+    const startLineEnd =
+      retainedStart === -1 ? -1 : retained.indexOf("\n", retainedStart + start.length);
+    const afterStartMarker =
+      retainedStart === -1 ? 0 : startLineEnd === -1 ? retained.length : startLineEnd + 1;
+    const retainedCommandStart = retained.indexOf(command);
+    const retainedOutputStart =
+      retainedCommandStart === -1
+        ? -1
+        : retained.indexOf("\n", retainedCommandStart + command.length);
+    const output =
+      retainedOutputStart === -1
+        ? retained.slice(afterStartMarker)
+        : retained.slice(retainedOutputStart + 1);
+    return normalizeTerminalOutput(output)
+      .text.replace(/\u001b\[[0-9;:]*m/g, "")
+      .replace(/^\n+|\n+$/g, "");
+  }
   // A framed run has not started while the shell is echoing its wrapper or startup text.
   if (input.includes(start)) return "";
   // Locate the echo before interpreting cursor movement from prompt redraws.
@@ -114,12 +177,12 @@ export function inlineCommandOutputText(raw: string, command: string, cwd: strin
     outputLines[outputLines.length - 1] = finalLine;
   }
   if (/^\s*[$#>%❯›»]\s*$/u.test(finalLine)) outputLines.pop();
-  const pathParts = cwd.replaceAll("\\", "/").split("/").filter(Boolean);
-  const cwdName = pathParts.at(-1);
+  const cwdName = cwd.replaceAll("\\", "/").split("/").filter(Boolean).at(-1);
   if (cwdName) {
     const promptStart = outputLines.findIndex(
       (line, index) =>
         line.includes(cwdName) &&
+        /[\ue0b0-\ue0b3]/u.test(line) &&
         outputLines.slice(index).length <= 3 &&
         (hasPromptLine || hasPromptEnd),
     );

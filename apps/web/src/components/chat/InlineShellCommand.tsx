@@ -167,53 +167,61 @@ export function InlineShellCommand({
     setCollapsed(false);
     setError(null);
     setLaunching(true);
-    await pendingCloseRef.current;
-    setLocallyClosed(false);
-    // Re-run in the existing shell by dropping the rendered history first, so the inline
-    // terminal shows only the latest run instead of a growing history of duplicates.
-    const reuseSession =
-      !locallyClosed &&
-      (summary?.status === "running" || (summary === undefined && localLocation !== null));
-    if (reuseSession) {
-      await actions.clearTerminal(terminalId);
-      const written = await actions.writeToTerminal(
-        terminalId,
-        inlineCommandInput(command, summary?.shell),
-      );
-      if (written?._tag === "Failure") setError(gt`Unable to run command`);
-    } else {
-      const launched = actions.launchTerminal({
-        terminalId,
-        place: () => undefined,
-        size: { cols: 100, rows: 3 },
-      });
-      if (!launched) {
-        setLaunching(false);
-        return;
-      }
-      setLocalLocation(launched.location);
-      const opened = await launched.result;
-      if (opened._tag === "Success") {
-        const sessionAtom = attachedTerminalSessionAtom(threadRef.environmentId, {
-          threadId: threadRef.threadId,
-          terminalId,
-          cwd: launched.location.cwd,
-          ...(launched.location.worktreePath !== null
-            ? { worktreePath: launched.location.worktreePath }
-            : {}),
-          env: actions.runtimeEnvFor(launched.location.worktreePath),
-        });
-        await waitForShellStartup(sessionAtom);
+    try {
+      await pendingCloseRef.current;
+      setLocallyClosed(false);
+      // Re-run in the existing shell by dropping the rendered history first, so the inline
+      // terminal shows only the latest run instead of a growing history of duplicates.
+      const reuseSession =
+        !locallyClosed &&
+        (summary?.status === "running" || (summary === undefined && localLocation !== null));
+      if (reuseSession) {
+        const cleared = await actions.clearTerminal(terminalId);
+        if (cleared?._tag !== "Success") {
+          setError(gt`Unable to run command`);
+          return;
+        }
         const written = await actions.writeToTerminal(
           terminalId,
-          inlineCommandInput(command, opened.value.shell),
+          inlineCommandInput(command, summary?.shell),
         );
-        if (written?._tag === "Failure") setError(gt`Unable to run command`);
+        if (written?._tag !== "Success") setError(gt`Unable to run command`);
       } else {
-        setError(gt`Unable to run command`);
+        const launched = actions.launchTerminal({
+          terminalId,
+          place: () => undefined,
+          size: { cols: 100, rows: 3 },
+        });
+        if (!launched) {
+          setError(gt`Unable to run command`);
+          return;
+        }
+        setLocalLocation(launched.location);
+        const opened = await launched.result;
+        if (opened._tag === "Success") {
+          const sessionAtom = attachedTerminalSessionAtom(threadRef.environmentId, {
+            threadId: threadRef.threadId,
+            terminalId,
+            cwd: launched.location.cwd,
+            ...(launched.location.worktreePath !== null
+              ? { worktreePath: launched.location.worktreePath }
+              : {}),
+            env: actions.runtimeEnvFor(launched.location.worktreePath),
+          });
+          await waitForShellStartup(sessionAtom);
+          const written = await actions.writeToTerminal(
+            terminalId,
+            inlineCommandInput(command, opened.value.shell),
+          );
+          if (written?._tag !== "Success") setError(gt`Unable to run command`);
+        } else {
+          setLocalLocation(null);
+          setError(gt`Unable to run command`);
+        }
       }
+    } finally {
+      setLaunching(false);
     }
-    setLaunching(false);
   };
 
   const close = () => {
