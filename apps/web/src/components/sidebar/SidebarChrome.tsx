@@ -1,11 +1,12 @@
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { useAtomValue } from "@effect/atom-react";
-import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { getClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { shortcutLabelForCommand } from "../../keybindings";
 import {
   navigateHistory,
@@ -14,6 +15,15 @@ import {
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
+import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+import { useComposerDraftStore } from "../../composerDraftStore";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
+import { readProjects, readVisibleThreadShells } from "../../state/entities";
+import { resolveThreadRouteTarget } from "../../threadRoutes";
+import { resolveHomeDraftProject } from "../Sidebar.logic";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -171,6 +181,34 @@ function HistoryNavigationButton({
 
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
+  const router = useRouter();
+  const handleNewThread = useNewThreadHandler();
+  // "/" pushes an entry and then replaces it with the home draft, even when that draft is
+  // already open. From a draft of the home project, open it directly so history stays put.
+  const openHomeDraftInPlace = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const routeParams = router.state.matches[router.state.matches.length - 1]?.params ?? {};
+    const routeTarget = resolveThreadRouteTarget(routeParams);
+    if (routeTarget?.kind !== "draft") return;
+    const draft = useComposerDraftStore.getState().getDraftSession(routeTarget.draftId);
+    const project = resolveHomeDraftProject(readProjects(), readVisibleThreadShells());
+    if (
+      draft === null ||
+      draft.promotedTo != null ||
+      project === null ||
+      draft.logicalProjectKey !==
+        deriveLogicalProjectKeyFromSettings(
+          project,
+          selectProjectGroupingSettings(getClientSettings()),
+        )
+    ) {
+      return;
+    }
+    event.preventDefault();
+    void handleNewThread(scopeProjectRef(project.environmentId, project.id));
+  };
   return (
     <Link
       aria-label={gt`T3 Code home`}
@@ -178,6 +216,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
+      onClick={openHomeDraftInPlace}
       to="/"
     >
       <SidebarBrandMark onBackdrop={onBackdrop} />
