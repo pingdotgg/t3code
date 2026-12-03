@@ -24,6 +24,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import { RpcClientError } from "effect/rpc";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -1009,6 +1010,43 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
       { _tag: "Success", value: { newContents: "github.example.com" } },
     ]);
     expect(calls).toEqual(["github.com", "github.example.com"]);
+  }),
+);
+
+it.effect("resends a diff file read after its connection was lost", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const client = {
+      [WS_METHODS.pullRequestsDiffFileContents]: () =>
+        Effect.gen(function* () {
+          calls += 1;
+          if (calls > 1) return { oldContents: "", newContents: "file" };
+          // The replacement session can arrive before the read fails, while still connected.
+          yield* SubscriptionRef.set(supervisor.session, Option.some(session(client)));
+          return yield* new RpcClientError.RpcClientError({
+            reason: new RpcClientError.RpcClientDefect({
+              message: "socket closed",
+              cause: new Error("socket closed"),
+            }),
+          });
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry, supervisor } = yield* makeTestRuntime(client);
+
+    const result = yield* atoms.diffFileContents.run(registry, {
+      environmentId: TARGET.environmentId,
+      input: {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 1,
+        changeType: "change",
+        oldPath: "src/app.ts",
+        newPath: "src/app.ts",
+      },
+    });
+
+    expect(result).toEqual({ oldContents: "", newContents: "file" });
+    expect(calls).toBe(2);
   }),
 );
 
