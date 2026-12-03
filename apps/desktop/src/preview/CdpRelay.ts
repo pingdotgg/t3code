@@ -281,6 +281,20 @@ export function createCdpRelayConnection(
       skippedFrames.delete(command.sessionId!);
       releaseHeldFramesWithoutHolders();
     }
+    // A frame can load after the snapshot while Playwright's empty world script waits for the reply.
+    if (
+      command.sessionId === PAGE_SESSION_ID &&
+      command.method === "Page.addScriptToEvaluateOnNewDocument" &&
+      command.params?.["source"] === "" &&
+      typeof command.params["worldName"] === "string"
+    ) {
+      return target.send(
+        command.method,
+        { ...command.params, runImmediately: true },
+        undefined,
+        owner,
+      );
+    }
     // The shared debugger keeps Runtime enabled after an earlier connection, and a repeated
     // enable reports no existing contexts; Playwright waits for them, so reset once per connection.
     if (command.method === "Runtime.enable" && child === undefined) {
