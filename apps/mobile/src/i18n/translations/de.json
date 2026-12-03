@@ -5611,6 +5611,8 @@
   "897828fd7229e34a": "Grok, Composer und Auto nutzen dieses Kontingent.",
   "d434264a12bbb47c": "Andere Modelle",
   "8fd193dc021bfb86": "Nutzungskontingent für Modelle von Drittanbietern wie Claude, GPT und Gemini.",
+  "e20c080e1e45a3f1": "Ausgaben",
+  "e905ab928b6dcf73": ["Ausgaben in diesem Abrechnungszeitraum im Verhältnis zu deinem ", ["provider"], "-Ausgabenlimit."],
   "0f3a7823d6ec8641": [["provider"], " auf ", ["environment"]],
   "bab82f0afb2e27af": "Erlaube den Nutzungszugriff, um die Limits dieses Agenten anzuzeigen.",
   "8d4299c18369f2e4": "Dieses Konto hat keine Abonnementlimits.",

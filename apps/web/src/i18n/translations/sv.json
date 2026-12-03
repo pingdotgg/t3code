@@ -2248,6 +2248,8 @@
   "897828fd7229e34a": "Grok, Composer och Auto använder den här kvoten.",
   "d434264a12bbb47c": "Andra modeller",
   "8fd193dc021bfb86": "Användningskvot för tredjepartsmodeller som Claude, GPT och Gemini.",
+  "e20c080e1e45a3f1": "Utgifter",
+  "e905ab928b6dcf73": ["Utgifter under denna faktureringsperiod i förhållande till din utgiftsgräns i ", ["provider"], "."],
   "0f3a7823d6ec8641": [["provider"], " på ", ["environment"]],
   "bab82f0afb2e27af": "Tillåt användningsåtkomst för att visa den här agentens gränser.",
   "8d4299c18369f2e4": "Det här kontot har inga prenumerationsgränser.",

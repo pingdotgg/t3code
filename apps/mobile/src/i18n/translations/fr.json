@@ -5495,6 +5495,8 @@
   "897828fd7229e34a": "Grok, Composer et Auto utilisent ce quota.",
   "d434264a12bbb47c": "Autres modèles",
   "8fd193dc021bfb86": "Quota d’utilisation des modèles tiers comme Claude, GPT et Gemini.",
+  "e20c080e1e45a3f1": "Dépenses",
+  "e905ab928b6dcf73": ["Dépenses de ce cycle de facturation par rapport à votre limite de dépenses ", ["provider"], "."],
   "0f3a7823d6ec8641": [["provider"], " sur ", ["environment"]],
   "bab82f0afb2e27af": "Autorisez l'accès à l'utilisation pour afficher les limites de cet agent.",
   "8d4299c18369f2e4": "Ce compte n’a pas de limites d’abonnement.",
