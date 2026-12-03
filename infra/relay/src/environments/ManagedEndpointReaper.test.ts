@@ -6,6 +6,7 @@ import * as Redacted from "effect/Redacted";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayConfiguration from "../Config.ts";
+import * as EnvironmentWakeClient from "./EnvironmentWakeClient.ts";
 import * as ManagedEndpointAllocations from "./ManagedEndpointAllocations.ts";
 import * as ManagedEndpointProvider from "./ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "./ManagedEndpointReaper.ts";
@@ -78,6 +79,7 @@ function harness(input?: {
   readonly legacyTunnelGraceMinutes?: number;
   readonly releaseDelayMs?: number;
   readonly listDelayMs?: number;
+  readonly retainEnvironmentIds?: ReadonlySet<string>;
 }) {
   const listRequests: ManagedEndpointProvider.ManagedEndpointTunnelListRequest[] = [];
   const deleted: string[] = [];
@@ -256,6 +258,16 @@ function harness(input?: {
           ManagedEndpointProvider.layerTunnelClient(tunnelClient),
           Layer.succeed(ManagedEndpointProvider.ManagedEndpointProvider, provider),
           Layer.succeed(ManagedEndpointAllocations.ManagedEndpointAllocations, allocationService),
+          input?.retainEnvironmentIds
+            ? Layer.succeed(
+                EnvironmentWakeClient.EnvironmentWakeClient,
+                EnvironmentWakeClient.EnvironmentWakeClient.of({
+                  wake: () => Effect.succeed({ outcome: "noop" }),
+                  retainIdleTunnel: (target) =>
+                    Effect.succeed(input.retainEnvironmentIds?.has(target.environmentId) ?? false),
+                }),
+              )
+            : EnvironmentWakeClient.layerNoop,
         ),
       ),
     ),
@@ -733,4 +745,44 @@ describe("ManagedEndpointReaper", () => {
       expect(state.deleted.every((id) => !id.startsWith(`${firstStatus}-`))).toBe(true);
     }).pipe(Effect.provide(state.layer));
   });
+
+  it.effect(
+    "retains tunnels for pauseable sandbox environments even when cleanup is enabled",
+    () => {
+      const sandboxTunnel = tunnel({
+        id: "sandbox-paused-1",
+        suffix: "aaaaaaaaaaaaaaaa",
+        status: "down",
+        timestamp: "2026-08-25T11:00:00.000Z",
+      });
+      const laptopTunnel = tunnel({
+        id: "laptop-down-1",
+        suffix: "bbbbbbbbbbbbbbbb",
+        status: "down",
+        timestamp: "2026-08-25T11:00:00.000Z",
+      });
+      const state = harness({
+        tunnels: [sandboxTunnel, laptopTunnel],
+        allocations: [
+          allocation({ tunnelId: "sandbox-paused-1", recoveryEnabled: true }),
+          allocation({ tunnelId: "laptop-down-1", recoveryEnabled: true }),
+        ],
+        cleanupMode: "enabled",
+        legacyCleanupMode: "enabled",
+        retainEnvironmentIds: new Set(["environment-sandbox-paused-1"]),
+      });
+
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MILLIS);
+        const reaper = yield* ManagedEndpointReaper.ManagedEndpointReaper;
+        expect(yield* reaper.sweep).toMatchObject({
+          scanned: 2,
+          skippedRetained: 1,
+          deleted: 1,
+          failed: 0,
+        });
+        expect(state.deleted).toEqual(["laptop-down-1"]);
+      }).pipe(Effect.provide(state.layer));
+    },
+  );
 });

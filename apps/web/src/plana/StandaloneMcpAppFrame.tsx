@@ -12,6 +12,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { APP_VERSION } from "../branding";
+import { attachMcpAppDocumentLink } from "../components/chat/mcpAppDocumentLink";
 import { Button } from "../components/ui/button";
 import { Spinner } from "../components/ui/spinner";
 import { stackedThreadToast, toastManager } from "../components/ui/toast";
@@ -32,6 +33,7 @@ import {
   type WorkspaceMcpActiveItem,
   type WorkspaceMcpAppPage,
 } from "./workspaceMcpApps";
+import { workspaceMcpFetch } from "./workspaceMcpHttp";
 
 function saveDownloadedBytes(bytes: Uint8Array, name: string, mimeType: string) {
   const copy = new Uint8Array(bytes.byteLength);
@@ -74,6 +76,7 @@ function StandaloneMcpAppFrameInstance({
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const hostRef = useRef<McpAppHost | null>(null);
+  const postRef = useRef<((message: unknown) => void) | null>(null);
   const initializedRef = useRef(false);
   const sentToolInputRef = useRef<string | null>(null);
   const boxSizeRef = useRef<{ width: number; height: number }>({ width: 960, height: 720 });
@@ -178,11 +181,13 @@ function StandaloneMcpAppFrameInstance({
       if (!visible) {
         throw new McpAppHostRefusal({ message: "The app is in the background." });
       }
-      const res = await fetch("/api/workspace-mcp-apps/call-tool", {
+      const res = await workspaceMcpFetch("/api/workspace-mcp-apps/call-tool", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           slug: page.slug,
+          // The workspace this frame's UI was loaded for, which the server checks before dispatch.
+          workspace: new URLSearchParams(page.uiUrl.split("?")[1]).get("w"),
           name: input.name,
           arguments: input.arguments,
         }),
@@ -214,7 +219,7 @@ function StandaloneMcpAppFrameInstance({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the MCP App HTML document from the backend for this keyed frame instance
   useEffect(() => {
     let cancelled = false;
-    void fetch(page.uiUrl)
+    void workspaceMcpFetch(page.uiUrl)
       .then(async (res) => {
         if (!res.ok) {
           const data = (await res.json().catch(() => ({}))) as { error?: string };
@@ -238,10 +243,25 @@ function StandaloneMcpAppFrameInstance({
     };
   }, [page.uiUrl]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the SEP-1865 postMessage bridge to the mounted iframe window
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches the SEP-1865 postMessage bridge to the mounted iframe's document
   useEffect(() => {
-    if (!html) return;
+    const frame = frameRef.current;
+    if (!html || !frame) return;
     initializedRef.current = false;
+    // A confirmation queued on the document port can arrive after unmount.
+    let unmounted = false;
+    const documentLink = attachMcpAppDocumentLink(
+      frame,
+      (data) => {
+        if (unmounted) return;
+        if ((data as { method?: unknown } | null)?.method === "ui/notifications/initialized") {
+          initializedRef.current = true;
+        }
+        host.receive(data);
+      },
+      () => setLoadError("Appen startade utan T3:s dokumentbrygga."),
+    );
+    postRef.current = documentLink.post;
     const host = makeMcpAppHost({
       app: {
         attachmentId: `workspace-mcp-app-${page.slug}`,
@@ -250,9 +270,7 @@ function StandaloneMcpAppFrameInstance({
         resourceUri: page.uri,
       },
       hostVersion: APP_VERSION,
-      post: (message) => {
-        frameRef.current?.contentWindow?.postMessage(message, "*");
-      },
+      post: documentLink.post,
       hostContext: buildHostContext,
       callTool: invokeTool,
       readResource: async ({ uri }) => {
@@ -282,23 +300,13 @@ function StandaloneMcpAppFrameInstance({
     sentToolInputRef.current = JSON.stringify(initialToolInput);
     host.setToolCall({ arguments: initialToolInput, result: undefined });
 
-    const handleMessage = (event: MessageEvent) => {
-      const iframeWindow = frameRef.current?.contentWindow;
-      if (!iframeWindow || event.source !== iframeWindow) return;
-      if (
-        event.data &&
-        typeof event.data === "object" &&
-        (event.data as { method?: unknown }).method === "ui/notifications/initialized"
-      ) {
-        initializedRef.current = true;
-      }
-      host.receive(event.data);
-    };
-    window.addEventListener("message", handleMessage);
+    window.addEventListener("message", documentLink.receive);
 
     return () => {
-      window.removeEventListener("message", handleMessage);
+      unmounted = true;
+      window.removeEventListener("message", documentLink.receive);
       hostRef.current = null;
+      postRef.current = null;
       initializedRef.current = false;
       void host.teardown();
     };
@@ -326,14 +334,11 @@ function StandaloneMcpAppFrameInstance({
     const serialized = JSON.stringify(toolInput);
     if (serialized === sentToolInputRef.current) return;
     sentToolInputRef.current = serialized;
-    frameRef.current?.contentWindow?.postMessage(
-      {
-        jsonrpc: "2.0",
-        method: "ui/notifications/tool-input",
-        params: { arguments: toolInput },
-      },
-      "*",
-    );
+    postRef.current?.({
+      jsonrpc: "2.0",
+      method: "ui/notifications/tool-input",
+      params: { arguments: toolInput },
+    });
   }, [page.slug, page.uri, activeItem, visible]);
 
   const attachFrameBox = (node: HTMLDivElement | null) => {

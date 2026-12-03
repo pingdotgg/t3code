@@ -2,11 +2,18 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it as effectIt } from "@effect/vitest";
 import {
+  type AuthEnvironmentScope,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   DEFAULT_SERVER_SETTINGS,
   type ManagedPolicyDocument,
   validateManagedServerSettings,
 } from "@t3tools/contracts";
-import { MCP_APP_MAX_HTML_BYTES, MCP_APP_MIME_TYPE } from "@t3tools/shared/mcpApp";
+import {
+  MCP_APP_DOCUMENT_MESSAGE,
+  MCP_APP_MAX_HTML_BYTES,
+  MCP_APP_MIME_TYPE,
+} from "@t3tools/shared/mcpApp";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -93,7 +100,7 @@ describe("workspaceMcpAppsHttp", () => {
         hasSidebarItems: true,
         uri: "ui://executor/fastigheter/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=fastigheter&w=w1&r=2",
       },
       {
         slug: "mallar",
@@ -102,12 +109,12 @@ describe("workspaceMcpAppsHttp", () => {
         icon: "app-window",
         uri: "ui://executor/mallar/index.html",
         mimeType: MCP_APP_MIME_TYPE,
-        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1",
+        uiUrl: "/api/workspace-mcp-apps/ui?slug=mallar&w=w1&r=2",
       },
     ]);
   });
 
-  it("hardens MCP App HTML with CSP + theme/cookie bootstraps and rejects oversized payloads", () => {
+  it("hardens MCP App HTML with CSP + document/theme/cookie bootstraps and rejects oversized payloads", () => {
     const hardened = hardenWorkspaceMcpHtml("<!doctype html><html><body>hi</body></html>", {
       csp: { connectDomains: ["https://api.example.test"] },
     });
@@ -115,6 +122,13 @@ describe("workspaceMcpAppsHttp", () => {
     expect(hardened).toContain("connect-src https://api.example.test");
     expect(hardened).toContain("document.documentElement.style.colorScheme");
     expect(hardened).toContain('Object.defineProperty(document,"cookie"');
+    const firstScript = hardened!.slice(hardened!.indexOf("<script>")).split("</script>")[0];
+    expect(firstScript, "the document bootstrap runs before any other script").toContain(
+      MCP_APP_DOCUMENT_MESSAGE,
+    );
+    expect(hardened!.indexOf('http-equiv="Content-Security-Policy"')).toBeLessThan(
+      hardened!.indexOf("<script>"),
+    );
 
     expect(hardenWorkspaceMcpHtml("   ", undefined)).toBeNull();
     expect(hardenWorkspaceMcpHtml("a".repeat(MCP_APP_MAX_HTML_BYTES + 1), undefined)).toBeNull();
@@ -127,12 +141,16 @@ interface McpCall {
   readonly authorization: string | undefined;
 }
 
-const fakeExecutor = (calls: Array<McpCall>) =>
+const fakeExecutor = (calls: Array<McpCall>, answerToolCall?: (attempt: number) => Response) =>
   HttpClient.make((request) => {
     const body =
       request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
     const method = body === "" ? request.method : (JSON.parse(body) as { method: string }).method;
     calls.push({ url: request.url, method, authorization: request.headers.authorization });
+    if (method === "tools/call" && answerToolCall) {
+      const attempt = calls.filter((call) => call.method === "tools/call").length;
+      return Effect.succeed(HttpClientResponse.fromWeb(request, answerToolCall(attempt)));
+    }
     const result =
       method === "resources/list"
         ? {
@@ -163,13 +181,17 @@ const workspaceRoutes = (
   workspaceMcp: typeof DEFAULT_SERVER_SETTINGS.workspaceMcp,
   env: Record<string, string>,
   executor: HttpClient.HttpClient,
+  scopes: ReadonlyArray<AuthEnvironmentScope> = [
+    AuthOrchestrationReadScope,
+    AuthOrchestrationOperateScope,
+  ],
 ) =>
   Effect.gen(function* () {
     const routes = WorkspaceMcpAppsHttp.layer.pipe(
       Layer.provide(ServerSettings.ServerSettingsService.layerTest({ workspaceMcp })),
       Layer.provideMerge(
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateHttpRequest: () => Effect.succeed({} as never),
+          authenticateHttpRequest: () => Effect.succeed({ scopes } as never),
         }),
       ),
       Layer.provide(Layer.succeed(HttpClient.HttpClient, executor)),
@@ -180,7 +202,8 @@ const workspaceRoutes = (
       Effect.sync(() => HttpRouter.toWebHandler(routes, { disableLogger: true })),
       (web) => Effect.promise(() => web.dispose()),
     );
-    return (path: string) => Effect.promise(() => handler(new Request(`http://localhost${path}`)));
+    return (path: string, init?: RequestInit) =>
+      Effect.promise(() => handler(new Request(`http://localhost${path}`, init)));
   });
 
 const readPages = (response: Response) =>
@@ -354,6 +377,112 @@ effectIt.layer(NodeServices.layer)("workspace MCP apps configured by policy", (i
   );
 });
 
+effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
+  const workspaceMcp = { url: "http://executor.test:4799", token: "" };
+  const callToolFrom = (workspace: string) => ({
+    method: "POST",
+    body: JSON.stringify({
+      slug: "plana-mallar",
+      name: "templates.list",
+      arguments: {},
+      workspace,
+    }),
+  });
+  const workspaceOf = (request: (path: string) => Effect.Effect<Response>) =>
+    request("/api/workspace-mcp-apps/pages").pipe(
+      Effect.flatMap(readPages),
+      Effect.map((payload) => new URLSearchParams(payload.pages[0]!.uiUrl.split("?")[1]).get("w")!),
+    );
+
+  it.effect("needs the read scope to list apps and the operate scope to call a tool", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const unscoped = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls), []);
+      assert.equal((yield* unscoped("/api/workspace-mcp-apps/pages")).status, 403);
+
+      const readOnly = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls), [
+        AuthOrchestrationReadScope,
+      ]);
+      assert.equal((yield* readOnly("/api/workspace-mcp-apps/pages")).status, 200);
+      const refused = yield* readOnly(
+        "/api/workspace-mcp-apps/call-tool",
+        callToolFrom(yield* workspaceOf(readOnly)),
+      );
+      assert.equal(refused.status, 403);
+      assert.notInclude(
+        calls.map((call) => call.method),
+        "tools/call",
+        "a refused tool call never reaches the workspace server",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a tool call that the workspace server rejected only once", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(
+        workspaceMcp,
+        {},
+        fakeExecutor(calls, () =>
+          Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } }),
+        ),
+      );
+      const workspace = yield* workspaceOf(request);
+      calls.length = 0;
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callToolFrom(workspace));
+      const outcome = (yield* Effect.promise(() => response.json())) as { isError?: boolean };
+      assert.isTrue(outcome.isError);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["resources/list", "tools/call"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a tool call from a frame loaded for another workspace", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(workspaceMcp, {}, fakeExecutor(calls));
+      const response = yield* request(
+        "/api/workspace-mcp-apps/call-tool",
+        callToolFrom("elsewhere"),
+      );
+      assert.equal(response.status, 409);
+      assert.deepEqual(calls, []);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("re-initializes and retries once when the server forgot the session", () =>
+    Effect.gen(function* () {
+      const calls: Array<McpCall> = [];
+      const request = yield* workspaceRoutes(
+        workspaceMcp,
+        {},
+        fakeExecutor(calls, (attempt) =>
+          attempt === 1
+            ? new Response("", { status: 404 })
+            : Response.json({
+                jsonrpc: "2.0",
+                id: 1,
+                result: { structuredContent: { execution: { value: [{ ok: true, value: 7 }] } } },
+              }),
+        ),
+      );
+      const workspace = yield* workspaceOf(request);
+      calls.length = 0;
+      const response = yield* request("/api/workspace-mcp-apps/call-tool", callToolFrom(workspace));
+      const outcome = (yield* Effect.promise(() => response.json())) as {
+        structuredContent?: unknown;
+      };
+      assert.equal(outcome.structuredContent, 7);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["resources/list", "tools/call", "initialize", "tools/call"],
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
 effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching", (it) => {
   const workspaceMcp = { url: "http://executor.test:4799", token: "" };
 
@@ -370,7 +499,6 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
       const events = yield* request("/api/workspace-mcp-apps/events");
       const reader = events.body!.getReader();
       yield* Effect.promise(() => executor.streamOpened);
-      executor.notifyListChanged();
       yield* readUntil(reader, "resources_changed");
       yield* pages();
       yield* pages();
@@ -434,6 +562,8 @@ effectIt.layer(NodeServices.layer)("workspace MCP app discovery and UI caching",
 
       const otherWorkspace = yield* fetchUi(v2Url.replace(/w=[^&]+/, "w=elsewhere"));
       assert.equal(otherWorkspace.cacheControl, "no-store");
+      const olderHardening = yield* fetchUi(v2Url.replace(/r=[^&]+/, "r=1"));
+      assert.equal(olderHardening.cacheControl, "no-store", "a new hardening never reuses a URL");
 
       executor.apps.set("plana-mallar", { html: "<!doctype html><p>unversioned</p>" });
       const unversionedUrl = yield* uiUrlOf("plana-mallar");
