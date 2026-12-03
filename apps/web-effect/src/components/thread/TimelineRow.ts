@@ -122,7 +122,6 @@ import {
   MEDIA_EDGE,
 } from "./userMessageParts.ts";
 import { Icons } from "../Icons.ts";
-import { QuestionCard } from "../QuestionCard.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
 import { MountHtmlRender, MountMcpApp } from "./frames.ts";
 import { McpSignIn } from "./McpSignIn.ts";
@@ -207,11 +206,6 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   OpenedApprovalMenu: {},
   DismissedApprovalMenu: {},
   PressedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
-  SubmittedQuestion: {
-    requestId: RuntimeRequestId,
-    answers: Schema.Record(Schema.String, Schema.String),
-  },
-  DismissedQuestion: { requestId: RuntimeRequestId },
   PressedOpenThread: { threadId: ThreadId },
   PressedCitation: { path: Schema.String },
   PressedImage: { attachmentId: Schema.String },
@@ -239,11 +233,6 @@ export const timelineRowEventFields = {
   },
   RequestedReply: { text: Schema.String },
   DecidedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
-  AnsweredQuestion: {
-    requestId: RuntimeRequestId,
-    answers: Schema.Record(Schema.String, Schema.String),
-  },
-  DismissedQuestion: { requestId: RuntimeRequestId },
   RequestedOpenThread: { threadId: ThreadId },
   /** A stopped worktree preparation's Retry. */
   RequestedRetryWorkspacePreparation: { runId: RunId },
@@ -2515,22 +2504,6 @@ function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: st
       return renderApproval(h, m, row, props, model);
     case "ProviderError":
       return renderProviderError(h, m, row, props, locale);
-    case "UserInputRequest":
-      return QuestionCard(h, {
-        // A read-only viewer sees the questions with their options shut.
-        props: {
-          requestId: row.requestId,
-          questions: row.questions,
-          status: props.readOnly && row.status === "pending" ? "waiting" : row.status,
-        },
-        onEmit: (event) =>
-          event._tag === "SubmittedAnswers"
-            ? TimelineRowMessage.SubmittedQuestion({
-                requestId: event.requestId,
-                answers: event.answers,
-              })
-            : TimelineRowMessage.DismissedQuestion({ requestId: event.requestId }),
-      });
     case "Subagent":
       return renderSubagent(h, m, row, props, model);
     case "Notice":
@@ -2759,10 +2732,6 @@ export const TimelineRow = Html.component({
         $.evolve({ approvalMenuOpen: false }).emit(
           TimelineRowEvents.DecidedApproval({ requestId, decision }),
         ),
-      SubmittedQuestion: ($, { requestId, answers }) =>
-        $.emit(TimelineRowEvents.AnsweredQuestion({ requestId, answers })),
-      DismissedQuestion: ($, { requestId }) =>
-        $.emit(TimelineRowEvents.DismissedQuestion({ requestId })),
       PressedCitation: ($, { path }) => $.run(OpenCitationSource.make({ path })),
       PressedImage: ($, { attachmentId }) => {
         const images = $.props.row._tag === "UserMessage" ? $.props.row.images : [];

@@ -68,10 +68,23 @@ const ROOT = [
   "before:shadow-composer dark:before:shadow-composer-dark",
   "dark:supports-[(backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px))]:before:bg-composer-seam-above",
   "not-supports-[((backdrop-filter:blur(1px))_or_(-webkit-backdrop-filter:blur(1px)))]:before:bg-(--chat-composer-attached-surface)",
-  "min-w-0 px-1 py-(--composer-banner-padding-block) after:block after:h-(--chat-composer-attachment-overlap) text-xs/4 [--composer-banner-corner-top:var(--radius-xl)] [--composer-banner-icon-column:--spacing(7)] [--composer-banner-padding-block:--spacing(1.25)] sm:[--composer-banner-icon-column:--spacing(6)] @container",
+  "min-w-0 px-1 py-(--composer-banner-padding-block) after:block after:h-(--chat-composer-attachment-overlap) text-xs/4 [--composer-banner-corner-top:var(--radius-xl)] [--composer-banner-icon-column:--spacing(7)] sm:[--composer-banner-icon-column:--spacing(6)] @container",
   // A corner button nests inside the banner's radius; joined cards have a square top.
   "[&>[data-composer-banner-row]:first-child>[data-slot=composer-banner-actions]>[data-slot=button]:last-child]:rounded-se-(--composer-banner-corner-top) [&>[data-composer-banner-row]:first-child>[data-slot=composer-banner-actions]>:last-child>[data-slot=button]:last-of-type]:rounded-se-(--composer-banner-corner-top)",
 ].join(" ");
+
+/** apps/web's ComposerBanner.Root: `default` density for a question, `comfortable` for notices. */
+export const bannerRootClass = (
+  variant: ComposerBannerVariant,
+  density: "default" | "comfortable",
+) =>
+  [
+    ROOT,
+    VARIANT_COLORS[variant],
+    density === "comfortable"
+      ? "[--composer-banner-padding-block:--spacing(1.25)]"
+      : "[--composer-banner-padding-block:--spacing(1)]",
+  ].join(" ");
 
 const ATTACHMENT =
   "mx-auto -mb-[calc(1rem+1px)] w-[calc(100%-2*var(--chat-composer-drawer-inset))] [&:has(+[data-slot=composer-banner-attachment])]:[--chat-composer-attached-seam:transparent] [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:before:rounded-none [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:before:border-t-0 [&+[data-slot=composer-banner-attachment]_[data-composer-banner-surface=attached]]:[--composer-banner-corner-top:var(--control-radius)]";
@@ -105,7 +118,7 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
     .attr("data-variant", item.variant)
     .attr("data-chat-composer-collapsed-controls", "true")
     .attr("role", item.variant === "error" || item.variant === "warning" ? "alert" : undefined)
-    .class(ROOT, VARIANT_COLORS[item.variant])
+    .class(bannerRootClass(item.variant, "comfortable"))
     .children(
       h.div
         .attr("data-composer-banner-row", "true")
@@ -156,8 +169,13 @@ const NoticeCard = (h: H, item: ComposerBannerItem) => {
  * apps/web's ComposerBannerStack in its Dock: each notice is its own attached card, consecutive
  * cards join edge to edge, and the last tucks under the composer surface below it.
  */
-export const ComposerBannerStack = (h: H, items: ReadonlyArray<ComposerBannerItem>) => {
-  if (items.length === 0) return null;
+export const ComposerBannerStack = <R = never>(
+  h: H,
+  items: ReadonlyArray<ComposerBannerItem>,
+  /** apps/web's top drawer, such as an open question: the last card, against the composer. */
+  drawer: View.Content<ComposerMessage, R> | null = null,
+) => {
+  if (items.length === 0 && !drawer) return null;
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
@@ -165,18 +183,22 @@ export const ComposerBannerStack = (h: H, items: ReadonlyArray<ComposerBannerIte
     .attr("data-slot", "composer-banner-attachment")
     .class(DOCK)
     .children(
-      h.div
-        .class(COLUMN)
-        .children(
-          ordered.map((item) =>
-            h.div
-              .key(item.id)
-              .attr("data-slot", "composer-banner-attachment")
-              .attr("data-composer-banner-stack", "true")
-              .class(ATTACHMENT, FADE_IN)
-              .children(NoticeCard(h, item)),
-          ),
+      h.div.class(COLUMN).children(
+        ordered.map((item) =>
+          h.div
+            .key(item.id)
+            .attr("data-slot", "composer-banner-attachment")
+            .attr("data-composer-banner-stack", "true")
+            .class(ATTACHMENT, FADE_IN)
+            .children(NoticeCard(h, item)),
         ),
+        drawer !== null &&
+          h.div
+            .key("drawer")
+            .attr("data-slot", "composer-banner-attachment")
+            .class(ATTACHMENT)
+            .children(drawer),
+      ),
     );
 };
 

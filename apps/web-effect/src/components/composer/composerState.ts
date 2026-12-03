@@ -5,6 +5,7 @@ import {
   PreviewAnnotationContextRecord,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ScopedThreadRef,
   SnapShotSource,
   SpeechBenchmarkTier,
@@ -17,7 +18,14 @@ import { UiAtom, UiSchema } from "effect/ui";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
-import { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
+import {
+  PendingQuestion,
+  ProjectFileEntry,
+  ProviderModelOption,
+  QuestionAnswers,
+  UploadedAttachment,
+} from "../../model.ts";
+import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import {
   CitedContextRecord,
@@ -151,6 +159,13 @@ export const ComposerProps = Schema.Struct({
   hasQueuedMessages: Schema.optional(Schema.Boolean),
   /** History the next send would summarize first; offers the Compact / Keep toggle. */
   compactBeforeSendTokens: Schema.optional(Schema.Number),
+  /**
+   * apps/web's pending user input: the agent's oldest open question, asked above the prompt and
+   * answered from it. Sending submits it, emitting `AnsweredQuestion`.
+   */
+  pendingQuestion: Schema.optional(Schema.NullOr(PendingQuestion)),
+  /** The answer, or a dismissal, is on its way. */
+  answeringQuestion: Schema.optional(Schema.Boolean),
 });
 export type ComposerProps = typeof ComposerProps.Type;
 
@@ -375,6 +390,8 @@ export const ComposerModel = Schema.Struct({
   stopPhase: Schema.NullOr(Schema.Literals(["pending", "timedOut", "landed"])),
   /** Command (Ctrl elsewhere) is held, which flips the send button to the alternate action. */
   alternateHeld: Schema.Boolean,
+  /** The answers being given to `pendingQuestion`, while the thread's own draft waits. */
+  questionDraft: Schema.NullOr(QuestionDraft),
 });
 export type ComposerModel = typeof ComposerModel.Type;
 
@@ -670,6 +687,13 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   SucceededDisconnectServer: {},
   FailedDisconnectServer: { message: Schema.String },
+  /** An option of the open question, pressed or picked by its number key. */
+  PickedQuestionOption: { value: Schema.String },
+  /** A single choice was shown picked for a moment, so the question moves on. */
+  ElapsedOptionPause: { requestId: RuntimeRequestId, questionId: Schema.String },
+  ToggledQuestionOptions: {},
+  PressedPreviousQuestion: {},
+  PressedDismissQuestion: {},
 });
 export type ComposerMessage = typeof ComposerMessage.Type;
 
@@ -723,6 +747,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
   /** The composer acted on `request`. */
   HandledRequest: { seq: Schema.Number },
+  AnsweredQuestion: { requestId: RuntimeRequestId, answers: QuestionAnswers },
+  DismissedQuestion: { requestId: RuntimeRequestId },
 });
 export type ComposerEvents = typeof ComposerEvents.Type;
 

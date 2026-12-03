@@ -29,6 +29,7 @@ import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/h
 import { mFallback, msg } from "gt-i18n";
 import { nextCommandId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import {
+  type QuestionAnswers,
   extractModelOptions,
   extractServerSummary,
   makeShellProjector,
@@ -241,7 +242,7 @@ export class T3Server extends Context.Service<
     readonly respondUserInput: (input: {
       readonly threadId: ThreadId;
       readonly requestId: RuntimeRequestId;
-      readonly answers: Readonly<Record<string, string>>;
+      readonly answers: QuestionAnswers;
     }) => Effect.Effect<void, T3ServerError>;
     readonly dismissUserInput: (input: {
       readonly threadId: ThreadId;
@@ -694,7 +695,7 @@ const make = Effect.gen(function* () {
   const respondUserInput = (input: {
     readonly threadId: ThreadId;
     readonly requestId: RuntimeRequestId;
-    readonly answers: Readonly<Record<string, string>>;
+    readonly answers: QuestionAnswers;
   }) => command("questionResponse", input.threadId)(Operations.respondToThreadUserInput(input));
   const dismissUserInput = (input: {
     readonly threadId: ThreadId;

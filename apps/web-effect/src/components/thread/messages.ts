@@ -17,7 +17,7 @@ import {
 import * as Schema from "effect/Schema";
 
 import { CitedContextRecord, ThreadMention } from "../../domain/composer/composerSchemas.ts";
-import { UploadedAttachment } from "../../model.ts";
+import { QuestionAnswers, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 
@@ -95,7 +95,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   SubmittedQuestionAnswers: {
     requestId: RuntimeRequestId,
-    answers: Schema.Record(Schema.String, Schema.String),
+    answers: QuestionAnswers,
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   TickedClock: { now: Schema.Number },

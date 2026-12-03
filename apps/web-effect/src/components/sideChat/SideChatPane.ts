@@ -21,6 +21,7 @@ import { Trash2, X } from "lucide";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import {
+  QuestionAnswers,
   extractModelOptions,
   isThreadActiveStatus,
   type ProviderModelOption,
@@ -101,7 +102,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   },
   SubmittedQuestionAnswers: {
     requestId: RuntimeRequestId,
-    answers: Schema.Record(Schema.String, Schema.String),
+    answers: QuestionAnswers,
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
@@ -166,9 +167,7 @@ class Respond extends Command.Service<Respond>()("t3/sideChat/Respond", {
       Schema.TaggedStruct("approval", {
         decision: Schema.Literals(["accept", "acceptForSession", "decline"]),
       }),
-      Schema.TaggedStruct("answers", {
-        answers: Schema.Record(Schema.String, Schema.String),
-      }),
+      Schema.TaggedStruct("answers", { answers: QuestionAnswers }),
       Schema.TaggedStruct("dismiss", {}),
     ]),
   },
@@ -284,7 +283,7 @@ const tabState = (snapshot: ThreadSnapshot): SideChatTabState => {
   if (snapshot.rows.some((row) => row._tag === "ApprovalRequest" && row.status === "pending")) {
     return "needs approval";
   }
-  if (snapshot.rows.some((row) => row._tag === "UserInputRequest" && row.status === "pending")) {
+  if (snapshot.meta.pendingQuestions.length > 0) {
     return "needs input";
   }
   return isThreadActiveStatus(snapshot.detail.status) ? "running" : null;
@@ -670,15 +669,6 @@ const SideChatPaneBase = Html.component({
                             requestId: event.requestId,
                             decision: event.decision,
                           });
-                        case "AnsweredQuestion":
-                          return SideChatPaneMessage.SubmittedQuestionAnswers({
-                            requestId: event.requestId,
-                            answers: event.answers,
-                          });
-                        case "DismissedQuestion":
-                          return SideChatPaneMessage.DismissedQuestion({
-                            requestId: event.requestId,
-                          });
                         case "RequestedLoadEarlier":
                           return SideChatPaneMessage.PressedLoadEarlier();
                         case "RequestedOpenAttachment":
@@ -732,6 +722,8 @@ const SideChatPaneBase = Html.component({
                 ),
                 request: model.composerRequest,
                 hasQueuedMessages: snapshot.meta.queued.length > 0,
+                pendingQuestion: snapshot.meta.pendingQuestions[0] ?? null,
+                answeringQuestion: h.isRunning(Respond),
               },
               onEmit: (event) => {
                 switch (event._tag) {
@@ -759,6 +751,13 @@ const SideChatPaneBase = Html.component({
                     return SideChatPaneMessage.SelectedInteractionMode({
                       interactionMode: event.interactionMode,
                     });
+                  case "AnsweredQuestion":
+                    return SideChatPaneMessage.SubmittedQuestionAnswers({
+                      requestId: event.requestId,
+                      answers: event.answers,
+                    });
+                  case "DismissedQuestion":
+                    return SideChatPaneMessage.DismissedQuestion({ requestId: event.requestId });
                   default:
                     return undefined;
                 }

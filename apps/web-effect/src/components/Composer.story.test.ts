@@ -1,4 +1,4 @@
-import { ChatAttachmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, ProjectId, ProviderInstanceId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -18,6 +18,7 @@ import {
   attachmentContextRecords,
   attachmentReference,
 } from "../domain/composer/composerLogic.ts";
+import type { PendingQuestion } from "../model.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -310,3 +311,88 @@ it.effect("a desktop capture keeps its window details once its upload lands", ()
     });
   }),
 );
+
+const requestId = RuntimeRequestId.make("req-1");
+const option = (label: string) => ({ label, description: `${label} option`, value: label });
+const pendingQuestion: PendingQuestion = {
+  requestId,
+  dismissible: true,
+  canRespond: true,
+  questions: [
+    {
+      id: "db",
+      header: "Database",
+      question: "Which database?",
+      options: [option("SQLite"), option("Postgres")],
+      multiSelect: false,
+      allowCustomAnswer: true,
+    },
+    {
+      id: "tests",
+      header: "Tests",
+      question: "Which suites?",
+      options: [option("unit"), option("e2e")],
+      multiSelect: true,
+      allowCustomAnswer: true,
+    },
+  ],
+};
+
+const startAsked = () => {
+  const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion });
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  return s;
+};
+
+describe("Composer question", () => {
+  it("answers each question in turn and submits them together", () => {
+    const s = startAsked();
+    s.send(ComposerMessage.PickedQuestionOption({ value: "SQLite" }));
+    // apps/web shows a single choice picked for a moment, then moves on.
+    const pause = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerWaitBeforeAdvance",
+    );
+    assert.isDefined(pause);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.ElapsedOptionPause({ requestId, questionId: "db" }));
+    assert.strictEqual(s.current.model.questionDraft?.index, 1);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
+      .send(ComposerMessage.PickedQuestionOption({ value: "e2e" }))
+      .send(ComposerMessage.PressedSend({ alternate: false }));
+    s.emitted(
+      ComposerEvents.AnsweredQuestion({
+        requestId,
+        answers: { db: "SQLite", tests: ["unit", "e2e"] },
+      }),
+    );
+  });
+
+  it("takes a typed answer from the prompt, leaving the thread's draft alone", () => {
+    const s = startAsked();
+    s.send(ComposerMessage.EditedPrompt({ value: "MySQL", cursor: 5, textChanged: true }));
+    assert.strictEqual(s.current.model.draft, "");
+    s.send(ComposerMessage.PressedSendKey({ alternate: false }));
+    assert.strictEqual(s.current.model.questionDraft?.index, 1);
+    s.send(ComposerMessage.PressedPreviousQuestion());
+    assert.strictEqual(s.current.model.questionDraft?.answers["db"]?.customAnswer, "MySQL");
+  });
+
+  it("an option picked over typed text sets the text aside in the thread's draft", () => {
+    const s = startAsked();
+    s.send(ComposerMessage.EditedPrompt({ value: "Maybe both?", cursor: 11, textChanged: true }));
+    s.send(ComposerMessage.PickedQuestionOption({ value: "Postgres" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.strictEqual(s.current.model.draft, "Maybe both?");
+    assert.deepStrictEqual(s.current.model.questionDraft?.answers["db"], {
+      customAnswer: "",
+      selectedOptionValues: ["Postgres"],
+    });
+  });
+
+  it("dismisses a dismissible question without an answer", () => {
+    const s = startAsked();
+    s.send(ComposerMessage.PressedDismissQuestion());
+    s.emitted(ComposerEvents.DismissedQuestion({ requestId }));
+  });
+});

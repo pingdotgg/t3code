@@ -1,4 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { OrchestrationV2RuntimeRequest } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 import { findInRows, findMatchAt } from "../../components/thread/threadFind.ts";
 import * as Projection from "../../services/ThreadProjection.test-fixtures.ts";
@@ -6,6 +8,10 @@ import { mFallback } from "gt-i18n";
 
 import { projectThreadSnapshot, ThreadRow, workEntryLabel } from "./timeline.ts";
 import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
+
+const decodeRuntimeRequest = Schema.decodeUnknownSync(
+  Schema.toCodecJson(OrchestrationV2RuntimeRequest),
+);
 
 it("leaves a turn of workspace setup, a system notice and its answer unfolded", () => {
   // A Codex turn as the server records it: setup, an MCP notice, the answer and a checkpoint.
@@ -219,4 +225,50 @@ it("names a read file from the workspace's folder, as apps/web does", () => {
     workEntryLabel(entry, mFallback, "/repos/acme-widgets"),
     "Read acme-widgets/package.json",
   );
+});
+
+it("asks an open question in the composer and notes it in the timeline", () => {
+  const asked = item(4, {
+    id: "question-1",
+    type: "user_input_request",
+    requestId: "req-1",
+    questions: [
+      {
+        id: "db",
+        header: "Database",
+        question: "Which database?",
+        options: [{ label: "SQLite", description: "Embedded" }],
+      },
+    ],
+  });
+  const request = decodeRuntimeRequest({
+    id: "req-1",
+    nodeId: "node-1",
+    providerTurnId: null,
+    nativeRequestRef: null,
+    kind: "user_input",
+    status: "pending",
+    responseCapability: { type: "message" },
+    createdAt: "2026-01-01T00:00:00.000Z",
+    resolvedAt: null,
+  });
+  const snapshot = projectThreadSnapshot({
+    ...projection,
+    runtimeRequests: [request],
+    turnItems: [asked.item],
+    visibleTurnItems: [...projection.visibleTurnItems, asked],
+  });
+  assert.deepStrictEqual(
+    snapshot.meta.pendingQuestions.map(({ requestId, dismissible, canRespond, questions }) => ({
+      requestId,
+      dismissible,
+      canRespond,
+      options: questions[0]?.options.map((option) => option.value),
+    })),
+    [{ requestId: "req-1", dismissible: true, canRespond: true, options: ["SQLite"] }],
+  );
+  const labels = snapshot.rows.flatMap((row) =>
+    row._tag === "WorkGroup" ? row.entries.map((entry) => mFallback(entry.label)) : [],
+  );
+  assert.include(labels, "Input requested");
 });

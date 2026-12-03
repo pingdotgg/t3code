@@ -19,6 +19,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 import { nextId, nextThreadId } from "../lib/clientIds.ts";
 import {
+  type QuestionAnswers,
   DEV_REPLAY_PROVIDER,
   ServerSummary,
   ShellState,
@@ -383,7 +384,7 @@ export function makeMemory(initial?: {
         respondUserInput: Effect.fn("T3ServerMemory.respondUserInput")(function* (input: {
           readonly threadId: ThreadId;
           readonly requestId: RuntimeRequestId;
-          readonly answers: Readonly<Record<string, string>>;
+          readonly answers: QuestionAnswers;
         }) {
           yield* SubscriptionRef.update(detailsRef, (map) => {
             const existing = map[input.threadId];

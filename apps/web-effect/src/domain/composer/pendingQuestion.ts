@@ -1,0 +1,126 @@
+import {
+  buildPendingUserInputAnswers,
+  normalizeSelectedOptionValues,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
+import { RuntimeRequestId } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import type { PendingQuestion, QuestionAnswers, UserInputQuestion } from "../../model.ts";
+
+export const QuestionDraftAnswer = Schema.Struct({
+  selectedOptionValues: Schema.optionalKey(Schema.Array(Schema.String)),
+  customAnswer: Schema.optionalKey(Schema.String),
+});
+export type QuestionDraftAnswer = typeof QuestionDraftAnswer.Type;
+
+/**
+ * The answers being given to one request. It names its request, so a draft left from an earlier
+ * question is ignored rather than reset when the next one arrives.
+ */
+export const QuestionDraft = Schema.Struct({
+  requestId: RuntimeRequestId,
+  index: Schema.Number,
+  answers: Schema.Record(Schema.String, QuestionDraftAnswer),
+  /** The question whose options are folded away. */
+  collapsed: Schema.NullOr(Schema.String),
+  /** The caret in the typed answer; null puts it at the end. */
+  cursor: Schema.NullOr(Schema.Number),
+});
+export type QuestionDraft = typeof QuestionDraft.Type;
+
+/** apps/web's derivePendingUserInputProgress, over a draft that may belong to another request. */
+export interface QuestionProgress {
+  readonly pending: PendingQuestion;
+  readonly draft: QuestionDraft;
+  readonly question: UserInputQuestion;
+  readonly customAnswer: string;
+  readonly selected: ReadonlyArray<string>;
+  readonly isLast: boolean;
+  readonly canAdvance: boolean;
+  readonly answers: QuestionAnswers | null;
+}
+
+const draftFor = (pending: PendingQuestion, draft: QuestionDraft | null): QuestionDraft =>
+  draft !== null && draft.requestId === pending.requestId
+    ? draft
+    : { requestId: pending.requestId, index: 0, answers: {}, collapsed: null, cursor: null };
+
+export function questionProgress(
+  pending: PendingQuestion | null | undefined,
+  stored: QuestionDraft | null,
+): QuestionProgress | null {
+  if (pending == null || pending.questions.length === 0) return null;
+  const draft = draftFor(pending, stored);
+  const answers: Record<string, QuestionDraftAnswer> = seedUserInputDraftAnswers(
+    pending.questions,
+    draft.answers,
+  );
+  const index = Math.max(0, Math.min(draft.index, pending.questions.length - 1));
+  const question = pending.questions[index];
+  if (question === undefined) return null;
+  const active = answers[question.id];
+  return {
+    pending,
+    draft: { ...draft, index, answers },
+    question,
+    customAnswer: question.allowCustomAnswer === false ? "" : (active?.customAnswer ?? ""),
+    selected:
+      (active?.customAnswer?.trim() ?? "").length > 0
+        ? []
+        : normalizeSelectedOptionValues(question, active?.selectedOptionValues),
+    isLast: index >= pending.questions.length - 1,
+    canAdvance: buildPendingUserInputAnswers([question], answers) !== null,
+    answers: buildPendingUserInputAnswers(pending.questions, answers),
+  };
+}
+
+/** The draft after `value` was picked: one choice, or one more of several. */
+export const pickOption = (progress: QuestionProgress, value: string): QuestionDraft => ({
+  ...progress.draft,
+  answers: {
+    ...progress.draft.answers,
+    [progress.question.id]: togglePendingUserInputOptionSelection(
+      progress.question,
+      progress.draft.answers[progress.question.id],
+      value,
+    ),
+  },
+  cursor: 0,
+});
+
+/** The draft with the active question's typed answer. */
+export const typeAnswer = (
+  progress: QuestionProgress,
+  text: string,
+  cursor: number | null,
+): QuestionDraft => ({
+  ...progress.draft,
+  answers: {
+    ...progress.draft.answers,
+    [progress.question.id]: setPendingUserInputCustomAnswer(
+      progress.question,
+      progress.draft.answers[progress.question.id],
+      text,
+    ),
+  },
+  cursor,
+});
+
+export const moveToQuestion = (progress: QuestionProgress, index: number): QuestionDraft => ({
+  ...progress.draft,
+  index: Math.max(0, Math.min(index, progress.pending.questions.length - 1)),
+  cursor: null,
+});
+
+const DISPLACED_ANSWER_SEPARATOR = "\n\n";
+
+/** apps/web carryDisplacedCustomAnswerIntoPrompt: typed text an option replaced joins the draft. */
+export function carryDisplacedAnswer(prompt: string, displaced: string): string {
+  const text = displaced.trim();
+  if (text.length === 0) return prompt;
+  if (prompt.trim().length === 0) return text;
+  return `${prompt.trimEnd()}${DISPLACED_ANSWER_SEPARATOR}${text}`;
+}

@@ -10,6 +10,7 @@ import {
   deriveProviderSubagentStatus,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { derivePendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import {
   historyGapSeamsByRow,
   type ThreadHistoryGapSeam,
@@ -119,10 +120,11 @@ import * as Schema from "effect/Schema";
 
 import {
   isThreadActiveStatus,
+  PendingQuestion,
   projectThreadDetail,
   ThreadDetail,
   TimelineItem,
-  UserInputQuestion,
+  userInputQuestionOf,
 } from "../../model.ts";
 import { countDiffLines } from "../../lib/diffStats.ts";
 
@@ -310,12 +312,6 @@ export const ThreadRow = UiSchema.TaggedEnum({
     live: Schema.Boolean,
     fullAccessOverride: Schema.NullOr(ProviderApprovalFullAccessOverride),
     pushHooks: Schema.NullOr(ProviderApprovalPushHooks),
-  },
-  UserInputRequest: {
-    id: Schema.String,
-    requestId: RuntimeRequestId,
-    questions: Schema.Array(UserInputQuestion),
-    status: Schema.String,
   },
   Subagent: {
     id: Schema.String,
@@ -568,6 +564,8 @@ export const ThreadMeta = Schema.Struct({
   historyGaps: Schema.Array(
     Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) }),
   ),
+  /** The agent's open questions, oldest first; the composer asks the first. */
+  pendingQuestions: Schema.Array(PendingQuestion),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -597,6 +595,7 @@ export const emptyThreadMeta: ThreadMeta = {
   loadingEarlier: false,
   earlierError: null,
   historyGaps: [],
+  pendingQuestions: [],
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -1705,30 +1704,6 @@ export function projectThreadSnapshot(
         }
         break;
       }
-      case "user_input_request":
-        if (pendingRequests.has(item.requestId)) {
-          card("standalone", "pending", () =>
-            ThreadRow.UserInputRequest({
-              id: item.id,
-              requestId: item.requestId,
-              status: "pending",
-              questions: item.questions.map((q) => ({
-                id: q.id,
-                header: q.header,
-                question: q.question,
-                options: q.options.map((o) => ({
-                  label: o.label,
-                  description: o.description,
-                  value: o.value ?? o.label,
-                })),
-                multiSelect: q.multiSelect ?? false,
-                allowCustomAnswer: q.allowCustomAnswer ?? true,
-              })),
-            }),
-          );
-          continue;
-        }
-        break;
       case "subagent":
         card("card", "", () =>
           ThreadRow.Subagent({
@@ -2232,6 +2207,7 @@ export function projectThreadSnapshot(
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),
+      pendingQuestions: pendingQuestionsOf(projection),
     },
   };
 }
@@ -2303,6 +2279,20 @@ function queuedMessages(projection: OrchestrationV2ThreadProjection): Array<Queu
   });
 }
 
+/** apps/web derivePendingUserInputs: open questions, oldest first. */
+function pendingQuestionsOf(
+  projection: OrchestrationV2ThreadProjection,
+): ReadonlyArray<PendingQuestion> {
+  return derivePendingThreadRequests(projection)
+    .userInputs.toSorted((left, right) => left.createdAt.localeCompare(right.createdAt))
+    .map((input) => ({
+      requestId: input.requestId,
+      questions: input.questions.map(userInputQuestionOf),
+      dismissible: input.dismissible,
+      canRespond: input.responseCapability !== "not_resumable",
+    }));
+}
+
 function providerSubagentOf(
   projection: OrchestrationV2ThreadProjection,
 ): ThreadMeta["providerSubagent"] {
@@ -2314,6 +2304,7 @@ function providerSubagentOf(
 /** Rows for a detail that came without its projection (memory server, App cache). */
 export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
   const rows: Array<ThreadRow> = [];
+  const pendingQuestions: Array<PendingQuestion> = [];
   const work: Array<WorkEntry> = [];
   const flush = () => {
     if (work.length === 0) return;
@@ -2448,7 +2439,20 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           }),
         );
       },
-      UserInputRequest: (request) => pushRow(ThreadRow.UserInputRequest(request)),
+      // apps/web: the question is asked in the composer; the timeline keeps a work line for it.
+      UserInputRequest: ({ id, requestId, questions, status }) => {
+        if (status === "pending") {
+          pendingQuestions.push({ requestId, questions, dismissible: false, canRespond: true });
+        }
+        work.push({
+          ...blank,
+          id,
+          itemType: "user_input_request",
+          label: asText(msg("Input requested")),
+          status: status === "pending" ? "running" : "completed",
+          action: "other",
+        });
+      },
       TodoList: ({ id, steps }) =>
         work.push({
           ...blank,
@@ -2494,7 +2498,7 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
       ThreadRow.Working({ id: `working:${detail.threadId}`, startedAt: "", compacting: false }),
     );
   }
-  return { detail, rows, meta: emptyThreadMeta };
+  return { detail, rows, meta: { ...emptyThreadMeta, pendingQuestions } };
 }
 
 /** Text a find query searches, per row. */
@@ -2518,8 +2522,6 @@ export function rowSearchText(row: ThreadRow): string {
       return `${row.title}\n${row.result}`;
     case "ApprovalRequest":
       return `${row.prompt}\n${row.reason}`;
-    case "UserInputRequest":
-      return row.questions.map((q) => q.question).join("\n");
     case "SentMessage":
       return row.text;
     case "SecretRequest":

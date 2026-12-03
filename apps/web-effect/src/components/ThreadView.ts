@@ -62,6 +62,7 @@ import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSc
 import { messageContext } from "../services/ComposerApi.ts";
 
 import {
+  QuestionAnswers,
   isThreadActiveStatus,
   ProjectItem,
   ProjectScriptItem,
@@ -537,7 +538,7 @@ export class RespondUserInput extends Command.Service<RespondUserInput>()("t3/Re
   args: {
     threadId: ThreadId,
     requestId: RuntimeRequestId,
-    answers: Schema.Record(Schema.String, Schema.String),
+    answers: QuestionAnswers,
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
@@ -1197,13 +1198,6 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage {
         requestId: event.requestId,
         decision: event.decision,
       });
-    case "AnsweredQuestion":
-      return ThreadViewMessage.SubmittedQuestionAnswers({
-        requestId: event.requestId,
-        answers: event.answers,
-      });
-    case "DismissedQuestion":
-      return ThreadViewMessage.DismissedQuestion({ requestId: event.requestId });
     case "RequestedOpenThread":
       return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
     case "RequestedRetryWorkspacePreparation":
@@ -2786,6 +2780,9 @@ const ThreadViewBase = Html.component({
                               : {}),
                             projectId: h.props.fallbackThread?.projectId,
                             hasQueuedMessages: (meta?.queued.length ?? 0) > 0,
+                            pendingQuestion: meta?.pendingQuestions[0] ?? null,
+                            answeringQuestion:
+                              h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),
                           },
                           onEmit: (event) => {
                             switch (event._tag) {
@@ -2836,6 +2833,15 @@ const ThreadViewBase = Html.component({
                                 return ThreadViewMessage.RequestedOpenFileInPanel({
                                   path: event.path,
                                   line: 1,
+                                });
+                              case "AnsweredQuestion":
+                                return ThreadViewMessage.SubmittedQuestionAnswers({
+                                  requestId: event.requestId,
+                                  answers: event.answers,
+                                });
+                              case "DismissedQuestion":
+                                return ThreadViewMessage.DismissedQuestion({
+                                  requestId: event.requestId,
                                 });
                             }
                           },

@@ -209,10 +209,11 @@ it.effect("handles interactive approvals, agent questions, and changes diff pane
     yield* play.click(HtmlLocator.role("button", { name: "Approve" }));
     yield* play.expect(Locator.text("Waiting for approval")).toBeAbsent();
 
+    // apps/web: the composer asks the agent's question, and Submit answers it.
     yield* play.expect(Locator.text("Which database should we use?")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "SQLite" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Submit answer" }));
-    yield* play.expect(Locator.text("completed")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^SQLite/ }));
+    yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
+    yield* play.expect(Locator.text("Which database should we use?")).toBeAbsent();
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
     yield* play.click(HtmlLocator.role("button", { name: /^Diff/ }));

@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProjectId,
   ProviderInstanceId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import { Component, Router } from "effect/ui";
@@ -924,4 +925,37 @@ it.effect(
       });
       yield* play.expect(Locator.text("Unable to read the dropped thread")).toExist();
     }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+);
+
+it.effect("a digit key picks the open question's option, unless typed into a field", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      pendingQuestion: {
+        requestId: RuntimeRequestId.make("req-1"),
+        dismissible: false,
+        canRespond: true,
+        questions: [
+          {
+            id: "tests",
+            header: "Tests",
+            question: "Which suites?",
+            options: [
+              { label: "unit", description: "Fast", value: "unit" },
+              { label: "e2e", description: "Slow", value: "e2e" },
+            ],
+            multiSelect: true,
+            allowCustomAnswer: true,
+          },
+        ],
+      },
+    });
+    const e2e = HtmlLocator.role("button", { name: /^e2e/ });
+    yield* play.press("2", { editable: true });
+    yield* play.expectIgnored();
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "false");
+    yield* play.press("2");
+    yield* play.expect(e2e).toHaveAttribute("aria-pressed", "true");
+    yield* play.expect(HtmlLocator.role("button", { name: "Submit" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
 );

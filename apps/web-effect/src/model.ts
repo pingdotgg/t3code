@@ -212,6 +212,8 @@ export const UserInputOption = Schema.Struct({
   label: Schema.String,
   description: Schema.String,
   value: Schema.String,
+  /** Markdown shown under the option, as apps/web's option preview. */
+  preview: Schema.optional(Schema.String),
 });
 export type UserInputOption = typeof UserInputOption.Type;
 
@@ -222,8 +224,45 @@ export const UserInputQuestion = Schema.Struct({
   options: Schema.Array(UserInputOption),
   multiSelect: Schema.Boolean,
   allowCustomAnswer: Schema.Boolean,
+  /** An answer the provider proposes, which the prompt starts with and sends as typed. */
+  initialAnswer: Schema.optional(Schema.String),
+  required: Schema.optional(Schema.Boolean),
 });
 export type UserInputQuestion = typeof UserInputQuestion.Type;
+
+export const userInputQuestionOf = (q: OrchestrationV2UserInputQuestion): UserInputQuestion => ({
+  id: q.id,
+  header: q.header,
+  question: q.question,
+  options: q.options.map((option) => ({
+    label: option.label,
+    description: option.description,
+    value: option.value ?? option.label,
+    ...(option.preview === undefined ? {} : { preview: option.preview }),
+  })),
+  multiSelect: q.multiSelect ?? false,
+  allowCustomAnswer: q.allowCustomAnswer ?? true,
+  ...(q.initialAnswer === undefined ? {} : { initialAnswer: q.initialAnswer }),
+  ...(q.required === undefined ? {} : { required: q.required }),
+});
+
+/** An agent question waiting for its answer, which the composer asks. */
+export const PendingQuestion = Schema.Struct({
+  requestId: RuntimeRequestId,
+  questions: Schema.Array(UserInputQuestion),
+  /** apps/web: only a message-mode request can be dismissed without an answer. */
+  dismissible: Schema.Boolean,
+  /** False once the provider that asked can no longer take the answer. */
+  canRespond: Schema.Boolean,
+});
+export type PendingQuestion = typeof PendingQuestion.Type;
+
+/** Answers by question id: a choice or typed text, or a multi-select's choices. */
+export const QuestionAnswers = Schema.Record(
+  Schema.String,
+  Schema.Union([Schema.String, Schema.Array(Schema.String)]),
+);
+export type QuestionAnswers = typeof QuestionAnswers.Type;
 
 export const TimelineItem = UiSchema.TaggedEnum({
   UserMessage: {
@@ -595,18 +634,7 @@ function projectTurnItem(
       return TimelineItem.UserInputRequest({
         id: item.id,
         requestId: item.requestId,
-        questions: item.questions.map((q) => ({
-          id: q.id,
-          header: q.header,
-          question: q.question,
-          options: q.options.map((opt) => ({
-            label: opt.label,
-            description: opt.description,
-            value: opt.value ?? opt.label,
-          })),
-          multiSelect: q.multiSelect ?? false,
-          allowCustomAnswer: q.allowCustomAnswer ?? true,
-        })),
+        questions: item.questions.map(userInputQuestionOf),
         status: pendingRequestIds.has(item.requestId) ? "pending" : item.status,
       });
     case "todo_list":

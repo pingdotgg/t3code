@@ -26,6 +26,7 @@ import {
   ProviderInstanceId,
   type PullRequestListEntry,
   RuntimeMode,
+  RuntimeRequestId,
   SpeechBenchmarkTier,
   ThreadId,
   type ClientSettings,
@@ -52,6 +53,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   Check,
   CircleAlert,
+  ChevronLeft,
   CornerUpRight,
   File as FileIcon,
   Folder as FolderIcon,
@@ -216,6 +218,15 @@ import {
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
+import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
+import {
+  carryDisplacedAnswer,
+  moveToQuestion,
+  pickOption,
+  type QuestionProgress,
+  questionProgress,
+  typeAnswer,
+} from "../domain/composer/pendingQuestion.ts";
 import { microphoneOrder, preferMicrophone } from "../domain/composer/microphones.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveComposerCatalog } from "../queries/LiveComposerCatalog.ts";
@@ -247,6 +258,7 @@ export { ComposerEvents, ComposerMessage, ComposerModel, ComposerProps };
 const PromptRef = Html.ref("ComposerPrompt", "div");
 
 const DRAFT_SAVE_DELAY = "300 millis";
+const OPTION_ADVANCE_DELAY = "200 millis";
 
 class SearchFiles extends Command.Service<SearchFiles>()("t3/ComposerSearchFiles", {
   args: { cwd: Schema.String, query: Schema.String },
@@ -1315,6 +1327,34 @@ export const promptEditorRecords = (
   })),
 ];
 
+const questionPlaceholder = (progress: QuestionProgress) =>
+  progress.question.allowCustomAnswer === false
+    ? msg("Choose an option above")
+    : progress.question.options.length === 0
+      ? msg("Type your answer")
+      : msg("Type your own answer, or leave this blank to use the selected option");
+
+/** The agent's open question, which the prompt answers while it is there. */
+const openQuestion = (model: Pick<ComposerModel, "questionDraft">, props: ComposerProps) =>
+  questionProgress(props.pendingQuestion, model.questionDraft);
+
+/** apps/web: a choice-only question takes no typing, and nothing is typed while it is sent. */
+const answerTyping = (progress: QuestionProgress, props: ComposerProps) =>
+  progress.question.allowCustomAnswer !== false &&
+  props.answeringQuestion !== true &&
+  progress.pending.canRespond;
+
+/** apps/web's single-select pause: the picked option shows a moment before the question moves on. */
+const WaitBeforeAdvance = Command.make(
+  "t3/ComposerWaitBeforeAdvance",
+  { args: { requestId: RuntimeRequestId, questionId: Schema.String } },
+  ({ requestId, questionId }) =>
+    Effect.as(
+      Effect.sleep(OPTION_ADVANCE_DELAY),
+      ComposerMessage.ElapsedOptionPause({ requestId, questionId }),
+    ),
+);
+
 /** What the prompt editor draws: the draft, and what its chips name. */
 const promptEditorArgs = (
   model: ComposerView,
@@ -1368,6 +1408,32 @@ const promptEditorArgs = (
 const activeElementMatches = (selector: string) =>
   typeof document !== "undefined" && document.activeElement?.closest(selector) != null;
 
+/**
+ * apps/web: with an open question's options shown, digits 1-9 pick its options, unless the key is
+ * typed into a field or a dialog, menu or popup has it.
+ */
+const questionOptionForKey = (
+  press: Pick<Html.KeyPayload, "key" | "meta" | "ctrl" | "alt" | "editable"> & {
+    readonly modal: boolean;
+  },
+  model: Pick<ComposerModel, "questionDraft">,
+  props: ComposerProps,
+): string | null => {
+  if (press.meta || press.ctrl || press.alt || press.editable || press.modal) return null;
+  if (!/^[1-9]$/.test(press.key)) return null;
+  const question = openQuestion(model, props);
+  if (
+    question === null ||
+    !question.pending.canRespond ||
+    props.answeringQuestion === true ||
+    question.draft.collapsed === question.question.id ||
+    activeElementMatches('[role="dialog"], [role="menu"], [role="combobox"], [data-slot$="popup"]')
+  ) {
+    return null;
+  }
+  return question.question.options[Number(press.key) - 1]?.value ?? null;
+};
+
 /** The command a key press runs under the user's keymap, with the composer's `when` context. */
 const resolveComposerCommand = (
   press: KeyPressLike,
@@ -1401,6 +1467,10 @@ const handlesDocumentCommand = (
   if (MODEL_JUMP_COMMANDS.includes(command)) return model.panel === "model";
   return true;
 };
+
+/** apps/web's message action pill, which a question's Submit and Next are drawn as. */
+const MESSAGE_ACTION_PILL =
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-full bg-message-action font-medium text-base text-message-action-foreground shadow-xs shadow-message-action/24 outline-none hover:bg-message-action-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-64 disabled:shadow-none sm:text-sm";
 
 const FOOTER_FIELDS = [
   "catalog",
@@ -1528,9 +1598,15 @@ function ComposerFooter(
   m: Messages,
   hasContent: boolean,
   reattachCount: number,
+  /** The open question's index, or -1 with none; its actions take the send button's place. */
+  questionIndex: number,
+  lastQuestion: boolean,
+  questionReady: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
+  const asking = questionIndex >= 0;
+  const answering = props.answeringQuestion === true;
   const currentKey = modelKey(props.provider, props.model);
   const currentOption = props.modelOptions.find(
     (opt) => modelKey(opt.provider, opt.model) === currentKey,
@@ -1660,9 +1736,11 @@ function ComposerFooter(
         .class("flex min-w-0 flex-nowrap items-center px-2 pb-2")
         .children(
           // apps/web hides Attach when the server takes no uploads.
-          fileAttachmentStagingLimit(
-            model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
-          ) !== null && h.div.class("me-2", takesFooter).children(AttachButton(h, model, m)),
+          !asking &&
+            fileAttachmentStagingLimit(
+              model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
+            ) !== null &&
+            h.div.class("me-2", takesFooter).children(AttachButton(h, model, m)),
           h.div
             .attr("data-chat-composer-actions", "right")
             .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
@@ -1770,7 +1848,8 @@ function ComposerFooter(
                     }),
                   dictating(model) &&
                     VoicePill(h, { voice: model.voice, m, finishShortcut: dictationShortcut }),
-                  model.voice === "idle" &&
+                  !asking &&
+                    model.voice === "idle" &&
                     WithTooltip(h, {
                       id: "voice",
                       label: dictationShortcut
@@ -1788,45 +1867,76 @@ function ComposerFooter(
                           ),
                         ),
                     }),
-                  stopReplacesSend
-                    ? stopButton
-                    : WithTooltip(h, {
-                        id: "send",
-                        label: sendTitle,
-                        element: h.button
+                  asking
+                    ? [
+                        questionIndex > 0 &&
+                          Button(h, {
+                            size: "icon-sm",
+                            variant: "outline",
+                            disabled: answering,
+                            onPress: ComposerMessage.PressedPreviousQuestion(),
+                          })
+                            .key("previous-question")
+                            .attr("aria-label", m(msg("Previous question")))
+                            .children(LucideIcon(h, ChevronLeft, { size: 14 })),
+                        // apps/web's compact pending action: the composer is narrower than its
+                        // 780px wide-actions breakpoint.
+                        h.button
+                          .key("answer-question")
                           .attr("type", "button")
-                          .attr("data-slot", "button")
-                          .attr("aria-label", sendStatus ?? sendLabel)
-                          .attr("disabled", canSend ? undefined : "")
-                          .attr("aria-busy", sendBusy ? "true" : undefined)
-                          .class(
-                            "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
-                            stage !== null
-                              ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
-                              : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
-                          )
-                          .on("click", ({ meta, ctrl }) =>
-                            ComposerMessage.PressedSend({ alternate: meta || ctrl }),
-                          )
+                          .attr("disabled", questionReady && !answering ? undefined : "")
+                          .class(MESSAGE_ACTION_PILL, "h-8 px-3 sm:h-7")
+                          .on("click", ComposerMessage.PressedSend({ alternate: false }))
                           .children(
-                            stage !== null &&
-                              h.span
-                                .attr("aria-hidden", "true")
-                                .class("pointer-events-none absolute inset-0 -z-10")
-                                .children(StageBackdrop(h, stage)),
-                            sendBusy
-                              ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
-                              : editingQueued
-                                ? LucideIcon(h, Check, { size: 16 })
-                                : queuing
-                                  ? LucideIcon(h, ListPlus, { size: 16 })
-                                  : props.isRunning
-                                    ? LucideIcon(h, CornerUpRight, { size: 16 })
-                                    : SendArrow(h),
+                            answering
+                              ? m(msg("Submitting..."))
+                              : lastQuestion
+                                ? m(msg({ context: "verb, submits answers" })`Submit`)
+                                : m(
+                                    msg({ context: "button that goes to the next question" })`Next`,
+                                  ),
                           ),
-                      }),
+                        (props.isRunning || stopWaiting) && stopButton,
+                      ]
+                    : stopReplacesSend
+                      ? stopButton
+                      : WithTooltip(h, {
+                          id: "send",
+                          label: sendTitle,
+                          element: h.button
+                            .attr("type", "button")
+                            .attr("data-slot", "button")
+                            .attr("aria-label", sendStatus ?? sendLabel)
+                            .attr("disabled", canSend ? undefined : "")
+                            .attr("aria-busy", sendBusy ? "true" : undefined)
+                            .class(
+                              "relative isolate flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-[0_1px_rgb(255_255_255/16%)] hover:scale-105 active:inset-shadow-[0_1px_rgb(0_0_0/8%)] active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+                              stage !== null
+                                ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
+                                : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
+                            )
+                            .on("click", ({ meta, ctrl }) =>
+                              ComposerMessage.PressedSend({ alternate: meta || ctrl }),
+                            )
+                            .children(
+                              stage !== null &&
+                                h.span
+                                  .attr("aria-hidden", "true")
+                                  .class("pointer-events-none absolute inset-0 -z-10")
+                                  .children(StageBackdrop(h, stage)),
+                              sendBusy
+                                ? Spinner(h, { size: 14, resolve: m }).attr("aria-hidden", "true")
+                                : editingQueued
+                                  ? LucideIcon(h, Check, { size: 16 })
+                                  : queuing
+                                    ? LucideIcon(h, ListPlus, { size: 16 })
+                                    : props.isRunning
+                                      ? LucideIcon(h, CornerUpRight, { size: 16 })
+                                      : SendArrow(h),
+                            ),
+                        }),
                   // Keeps the clicked target at the right edge if typing changes the action.
-                  !stopReplacesSend && stopWaiting && stopButton,
+                  !asking && !stopReplacesSend && stopWaiting && stopButton,
                 ),
             ),
         ),
@@ -3410,7 +3520,60 @@ const blockedSideChat = ($: ComposerStep) =>
 
 type SendVariant = "background" | "newThread" | undefined;
 
+/** apps/web's onAdvanceActivePendingUserInput: the next question, or the answers once all have one. */
+const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
+  if (!progress.pending.canRespond || $.props.answeringQuestion === true) return $.model;
+  if (!progress.isLast) {
+    return progress.canAdvance
+      ? $.evolve({ questionDraft: moveToQuestion(progress, progress.draft.index + 1) })
+      : $.model;
+  }
+  return progress.answers === null
+    ? $.model
+    : $.evolve({ questionDraft: progress.draft }).emit(
+        ComposerEvents.AnsweredQuestion({
+          requestId: progress.pending.requestId,
+          answers: progress.answers,
+        }),
+      );
+};
+
+/** apps/web: picking an option replaces typed text, which goes back to the thread's draft. */
+const pickQuestionOption = (
+  $: ComposerStep,
+  m: Messages,
+  progress: QuestionProgress,
+  value: string,
+) => {
+  const picked = { questionDraft: pickOption(progress, value) };
+  const displaced = progress.customAnswer;
+  const step =
+    displaced.trim().length === 0
+      ? $.evolve(picked)
+      : writeDraft($, carryDisplacedAnswer($.model.draft, displaced), null)
+          .evolve(picked)
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: "composer-question-set-aside",
+              variant: "info",
+              title: m(msg("Your typed text was set aside")),
+              description: m(msg("It will be back in the composer once the question is answered.")),
+            }),
+          );
+  return progress.question.multiSelect
+    ? step
+    : step.run(
+        WaitBeforeAdvance.make({
+          requestId: progress.pending.requestId,
+          questionId: progress.question.id,
+        }),
+      );
+};
+
 const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
+  const question = openQuestion($.model, $.props);
+  if (question !== null) return advanceQuestion($, question);
   const reason = blockedSideChat($);
   return reason === null
     ? submit($, alternate, variant)
@@ -4020,6 +4183,7 @@ export const ComposerNoDeps = ComposerDef.make({
       replacing: null,
       stopPhase: null,
       alternateHeld: false,
+      questionDraft: null,
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -4129,6 +4293,15 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {
+      const question = openQuestion($.model, $.props);
+      if (question !== null) {
+        if (!answerTyping(question, $.props)) return $.model;
+        return $.evolve({
+          questionDraft: textChanged
+            ? typeAnswer(question, value, cursor)
+            : { ...question.draft, cursor },
+        });
+      }
       if (!textChanged) return moveCaret($, cursor);
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({
@@ -4137,6 +4310,14 @@ export const ComposerNoDeps = ComposerDef.make({
       });
     },
     TypedAwayFromPrompt: ($, { key }) => {
+      const question = openQuestion($.model, $.props);
+      if (question !== null) {
+        if (!answerTyping(question, $.props)) return $.model;
+        const answer = question.customAnswer + key;
+        return $.evolve({ questionDraft: typeAnswer(question, answer, answer.length) }).run(
+          focusPrompt(),
+        );
+      }
       const value = $.model.draft + key;
       return writeDraft($, value, value.length, { placeCaret: true, typed: true }).evolve({
         panel: "none",
@@ -4145,7 +4326,53 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     PausedTyping: saveDraftNow,
     HidPage: saveDraftNow,
-    PressedEditKey: ($, { text, cursor }) => editPrompt($, text, cursor),
+    PressedEditKey: ($, { text, cursor }) => {
+      const question = openQuestion($.model, $.props);
+      if (question === null) return editPrompt($, text, cursor);
+      return answerTyping(question, $.props)
+        ? $.evolve({ questionDraft: typeAnswer(question, text, cursor) }).run(focusPrompt())
+        : $.model;
+    },
+    PickedQuestionOption: ($, { value }) => {
+      const question = openQuestion($.model, $.props);
+      if (
+        question === null ||
+        !question.pending.canRespond ||
+        $.props.answeringQuestion === true ||
+        !question.question.options.some((option) => option.value === value)
+      ) {
+        return $.model;
+      }
+      return pickQuestionOption($, messagesFor($.reads.i18n.locale), question, value);
+    },
+    ElapsedOptionPause: ($, { requestId, questionId }) => {
+      const question = openQuestion($.model, $.props);
+      return question !== null &&
+        question.pending.requestId === requestId &&
+        question.question.id === questionId
+        ? advanceQuestion($, question)
+        : $.model;
+    },
+    ToggledQuestionOptions: ($) => {
+      const question = openQuestion($.model, $.props);
+      if (question === null) return $.model;
+      const collapsed = question.draft.collapsed === question.question.id;
+      return $.evolve({
+        questionDraft: { ...question.draft, collapsed: collapsed ? null : question.question.id },
+      });
+    },
+    PressedPreviousQuestion: ($) => {
+      const question = openQuestion($.model, $.props);
+      return question === null || $.props.answeringQuestion === true
+        ? $.model
+        : $.evolve({ questionDraft: moveToQuestion(question, question.draft.index - 1) });
+    },
+    PressedDismissQuestion: ($) => {
+      const question = $.props.pendingQuestion;
+      return question == null || !question.dismissible || $.props.answeringQuestion === true
+        ? $.model
+        : $.emit(ComposerEvents.DismissedQuestion({ requestId: question.requestId }));
+    },
     PressedMention: ($, { path }) => $.emit(ComposerEvents.RequestedOpenFile({ path })),
     AnchoredCitation: ($, { start }) => {
       const step = $.evolve({ citationAnchor: start });
@@ -5333,6 +5560,12 @@ export const ComposerNoDeps = ComposerDef.make({
             if (press.key === "Escape" && !press.modal && dictating(model)) {
               return ComposerMessage.CancelledVoice();
             }
+            const option = questionOptionForKey(press, model, props);
+            if (option !== null) {
+              return press.repeat
+                ? undefined
+                : ComposerMessage.PickedQuestionOption({ value: option });
+            }
             if (press.repeat) return undefined;
             // Every composer binding outside the prompt takes a modifier. apps/web's type-to-focus: a
             // printable key with nothing editable or interactive focused goes into the prompt.
@@ -5508,7 +5741,10 @@ export const ComposerNoDeps = ComposerDef.make({
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const menu = menuStateOf(model, props, h.queries.pullRequests, m);
-    const menuOpen = menu.trigger !== null && model.panel === "none";
+    const question = openQuestion(model, props);
+    // apps/web: while the agent asks, the prompt holds the answer and the thread's draft waits.
+    const promptText = question === null ? model.draft : question.customAnswer;
+    const menuOpen = question === null && menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
       findCatalogProvider(model.catalog, props.provider),
       props.cwd,
@@ -5516,6 +5752,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const hasContent = model.draft.trim().length > 0 || model.attachments.length > 0;
     const promptLabel = m(promptLabelOf(props.threadTitle));
     const suggestion =
+      question === null &&
       model.suggestion !== null &&
       model.draft.length === 0 &&
       !props.isRunning &&
@@ -5571,13 +5808,14 @@ export const ComposerNoDeps = ComposerDef.make({
         mod: modKey,
         running: props.isRunning,
         sendShortcut: model.settings.sendShortcut,
-        text: model.draft,
+        text: promptText,
       });
       if (intent) return ComposerMessage.PressedSendKey({ alternate: intent === "alternate" });
       const history = props.promptHistory ?? [];
       const browsing =
         model.historyIndex !== null && model.draft === (history[model.historyIndex] ?? "");
       if (
+        question === null &&
         (p.key === "ArrowUp" || p.key === "ArrowDown") &&
         !p.shift &&
         !modKey &&
@@ -5591,14 +5829,14 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       if (p.selectionStart === null || p.selectionEnd === null || modKey || p.alt) return undefined;
       if ((p.key === "Backspace" || p.key === "Delete") && p.selectionStart === p.selectionEnd) {
-        const removed = atomicReferenceDeletion(model.draft, p.selectionStart, p.key);
+        const removed = atomicReferenceDeletion(promptText, p.selectionStart, p.key);
         return removed === null ? undefined : ComposerMessage.PressedEditKey(removed);
       }
       const edit =
         p.key === "Enter"
-          ? editForEnter(model.draft, p.selectionStart, p.selectionEnd)
+          ? editForEnter(promptText, p.selectionStart, p.selectionEnd)
           : p.key === "Tab"
-            ? editForTab(model.draft, p.selectionStart, p.selectionEnd, p.shift)
+            ? editForTab(promptText, p.selectionStart, p.selectionEnd, p.shift)
             : null;
       return edit ? ComposerMessage.PressedEditKey(edit) : undefined;
     };
@@ -5626,6 +5864,11 @@ export const ComposerNoDeps = ComposerDef.make({
                 disconnecting: h.isRunning(DisconnectServer),
                 m,
               }),
+              question === null
+                ? null
+                : ComposerQuestionPanel(h, m, question, {
+                    busy: props.answeringQuestion === true,
+                  }),
             )?.key("banners"),
             h.div
               .key("surface")
@@ -5653,7 +5896,7 @@ export const ComposerNoDeps = ComposerDef.make({
                     Alert(h, { variant: "error", size: "sm" })
                       .class("mb-2")
                       .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                  ReplacedAttachmentRow(h, model, m),
+                  question === null && ReplacedAttachmentRow(h, model, m),
                   AttachmentRow(h, model, props, m),
                   h.div.class("relative grid text-sm leading-relaxed").children(
                     h.div
@@ -5669,8 +5912,8 @@ export const ComposerNoDeps = ComposerDef.make({
                         "peer col-start-1 row-start-1 font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:min-h-[2lh] [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                       )
                       .onMount(
-                        MountPromptEditor(
-                          promptEditorArgs(
+                        MountPromptEditor({
+                          ...promptEditorArgs(
                             model,
                             props,
                             catalogProvider,
@@ -5684,21 +5927,30 @@ export const ComposerNoDeps = ComposerDef.make({
                             h.reads.reviewComments,
                             m,
                           ),
-                        ).pipe(Mount.map(promptEditorMessage)),
+                          // Each question's answer is its own text, with its own undo.
+                          ...(question === null
+                            ? {}
+                            : {
+                                draftKey: `${composerFocusKey(props)}:question:${question.pending.requestId}:${question.question.id}`,
+                                value: question.customAnswer,
+                                cursor: question.draft.cursor,
+                                disabled: !answerTyping(question, props),
+                              }),
+                        }).pipe(Mount.map(promptEditorMessage)),
                       )
                       .on("keydown", keydown, { preventDefault: true })
                       .on("focusout", ComposerMessage.LeftPrompt()),
                     // The host shows none of the draft until the editor loads; this holds its text
                     // and height meanwhile, so a saved draft is there from the first frame.
-                    model.draft.length > 0 &&
+                    promptText.length > 0 &&
                       h.div
                         .key("draft-preview")
                         .attr("aria-hidden", "true")
                         .class(
                           "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                         )
-                        .children(model.draft),
-                    model.draft.length === 0 &&
+                        .children(promptText),
+                    promptText.length === 0 &&
                       h.div
                         .key("placeholder")
                         .attr("aria-hidden", "true")
@@ -5706,7 +5958,9 @@ export const ComposerNoDeps = ComposerDef.make({
                           "pointer-events-none relative col-start-1 row-start-1 leading-relaxed text-placeholder peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                         )
                         .children(
-                          suggestion ?? m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
+                          question !== null
+                            ? m(questionPlaceholder(question))
+                            : (suggestion ?? m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER)),
                           // The placeholder ignores pointer events so clicks reach the editor; only
                           // this hint opts back in.
                           suggestion !== null &&
@@ -5741,6 +5995,11 @@ export const ComposerNoDeps = ComposerDef.make({
                   m,
                   hasContent,
                   lostFiles(model).length,
+                  question === null ? -1 : question.draft.index,
+                  question !== null && question.isLast,
+                  question !== null &&
+                    question.pending.canRespond &&
+                    (question.isLast ? question.answers !== null : question.canAdvance),
                   ...footerInputs(model),
                 ),
               ),
