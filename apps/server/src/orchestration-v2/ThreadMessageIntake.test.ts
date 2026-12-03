@@ -157,6 +157,7 @@ it.effect("leaves an async answer's text alone so its files travel as message at
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
     const id = ChatAttachmentId.make(createPendingAttachmentId()!);
+    recordTestUploadOwner(config.attachmentsDir, id);
     NodeFS.writeFileSync(
       NodePath.join(config.attachmentsDir, `${id}.png`),
       new Uint8Array([1, 2, 3]),
