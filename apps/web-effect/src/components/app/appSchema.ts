@@ -214,6 +214,8 @@ export const AppMessage = UiSchema.TaggedEnum({
     target: Schema.Literals(["new", "pull-requests", "issues", "workflows", "usage"]),
   },
   RequestedGoHome: {},
+  /** The empty workspace's "Start without a project": a draft in the scratch project. */
+  PressedStartWithoutProject: {},
   PressedEscapeOnPullRequests: {},
   /** The page or thread view acted on `request`. */
   HandledRequest: { seq: Schema.Number },

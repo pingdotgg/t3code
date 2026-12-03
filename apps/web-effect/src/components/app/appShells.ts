@@ -76,6 +76,11 @@ export interface ServerConfigs {
   readonly serverSummary: ServerSummary | null;
   /** Each other environment's model options. */
   readonly environmentModels: ReadonlyMap<EnvironmentId, ReadonlyArray<ProviderModelOption>>;
+  /**
+   * apps/web's useScratchProject `scratchEnvironmentId`: the primary when it has a scratch root,
+   * else the only environment that has one.
+   */
+  readonly scratchEnvironmentId: EnvironmentId | null;
 }
 
 const projected = new WeakMap<
@@ -116,7 +121,18 @@ export function serverConfigsOf(
   others: Component.KeyedResults<typeof LiveServerConfig>,
 ): ServerConfigs {
   const own = AsyncResult.isSuccess(primary) ? projectConfig(primary.value) : null;
+  const offering = others.flatMap((entry) =>
+    AsyncResult.isSuccess(entry.result) && entry.result.value.scratchWorkspaceRoot != null
+      ? [entry.args.environmentId]
+      : [],
+  );
   return {
+    scratchEnvironmentId:
+      AsyncResult.isSuccess(primary) && primary.value.scratchWorkspaceRoot != null
+        ? primary.value.environment.environmentId
+        : offering.length === 1
+          ? (offering[0] ?? null)
+          : null,
     modelOptions: own?.models ?? NO_MODELS,
     serverSummary: own?.summary ?? null,
     environmentModels: new Map(

@@ -29,6 +29,7 @@ import {
   type PromptEditorEvent,
 } from "./components/composer/promptEditor/PromptEditor.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.
@@ -66,6 +67,32 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
       .expect(Locator.text("Echo from Effect UI memory server: Build the sidebar"))
       .toExist();
   }).pipe(Effect.provide(makeTestLayer())),
+);
+
+it.effect("an empty workspace after Welcome asks what to work on, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+
+    yield* play.expect(Locator.text("What should we work on?")).toExist();
+    yield* play.expect(Locator.text("Add a project to start your first thread.")).toExist();
+    // Without a scratch root there is nothing to start without a project in.
+    yield* play.expect(button("Start without a project")).toBeAbsent();
+    const router = yield* Router.Router;
+    assert.strictEqual(router.location().url, "/");
+
+    yield* play.click(Locator.inside(HtmlLocator.role("main"), button("Add project")));
+    yield* play.expect(HtmlLocator.role("dialog")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.merge(
+        makeTestLayer({ shell: { projects: [], threads: [], archivedThreads: [] } }),
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+          completed: true,
+        }),
+      ),
+    ),
+  ),
 );
 
 // main.ts mounts App over a domain Layer that is still building on App's first render, and App

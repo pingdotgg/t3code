@@ -39,6 +39,7 @@ import {
   type ProjectItem,
   type ThreadItem,
 } from "../model.ts";
+import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
@@ -1000,6 +1001,8 @@ export const AppNoDeps = Html.component({
       PressedEscapeOnPullRequests: ($) => $.run(BackInSession.make({})),
       HandledRequest: ($, { seq }) =>
         $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
+      PressedStartWithoutProject: ($) =>
+        $.run(startWithoutProject(stateOf($.model, $.queries).scratchEnvironmentId)),
       RequestedGoHome: ($) =>
         $.run(Router.push(AppRoute, homeRoute(stateOf($.model, $.queries))).pipe(Command.asNoop)),
       SucceededCreateThread: ($, { thread }) =>

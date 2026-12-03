@@ -21,7 +21,10 @@ import {
   threadRefOf,
 } from "../../model.ts";
 
-import { Button, Spinner, Tooltip } from "../../ui/index.ts";
+import { MessageSquareDashed, Plus } from "lucide";
+import { Button, Empty, Spinner, Tooltip } from "../../ui/index.ts";
+import { LucideIcon } from "../../ui/Lucide.ts";
+import { workspaceAreaAttrs } from "./workspaceFocus.ts";
 import { ConfirmationsRelay } from "../../ui/Confirmations.ts";
 import { ImageLightboxRelay } from "../../ui/ImageLightbox.ts";
 import { ConnectionBanner } from "../auth/ConnectionBanner.ts";
@@ -795,8 +798,12 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
     });
   const none = () => null;
   return AppRoute.match(model.route, {
+    // Home with projects redirects to a draft; an empty workspace gets apps/web's NoProjectsHero.
+    Home: () =>
+      model.connectionStatus === "live" && model.projects.length === 0
+        ? noProjectsHero(h, m, model.scratchEnvironmentId !== null)
+        : null,
     // Full-page routes and redirects draw outside the shell, or not at all.
-    Home: none,
     Pair: none,
     Welcome: none,
     ConnectAgent: none,
@@ -969,6 +976,40 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           Button(h, { onPress: AppMessage.RequestedGoHome() }).children(m(msg("Go home"))),
         ),
   });
+}
+
+/** apps/web NoProjectsHero: the first thing an empty workspace shows. */
+function noProjectsHero(h: Html.H<AppMessage>, m: PageContext["m"], canStartScratch: boolean) {
+  return h.main
+    .attrs(workspaceAreaAttrs("home", 1))
+    .attr("aria-label", m(msg("Home")))
+    .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background")
+    .children(
+      Empty(h, {
+        size: "hero",
+        title: m(msg("What should we work on?")),
+        description: canStartScratch
+          ? m(msg("Add a project, or start without one."))
+          : m(msg("Add a project to start your first thread.")),
+        children: [
+          h.div.class("flex justify-center gap-2").children(
+            Button(h, { size: "sm", onPress: AppMessage.RequestedAddProject() }).children(
+              LucideIcon(h, Plus, { size: 16 }),
+              m(msg("Add project")),
+            ),
+            canStartScratch &&
+              Button(h, {
+                size: "sm",
+                variant: "outline",
+                onPress: AppMessage.PressedStartWithoutProject(),
+              }).children(
+                LucideIcon(h, MessageSquareDashed, { size: 16 }),
+                m(msg("Start without a project")),
+              ),
+          ),
+        ],
+      }),
+    );
 }
 
 /** apps/web ThreadWorkspaceDialogHost: keyed by thread and mode, so each open starts fresh. */
