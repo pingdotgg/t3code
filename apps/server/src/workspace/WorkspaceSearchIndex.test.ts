@@ -402,6 +402,30 @@ it.live("answers content searches with git grep while a slow content index build
         (match) => match.matchRanges,
       ),
     ).toEqual([[{ start: 6, end: 12 }], [{ start: 0, end: 7 }]]);
+    const repeatedMatchPath = "src/repeated.ts";
+    const repeatedMatchLine = "é 😀 prefixedhit hit_suffix hit";
+    yield* fileSystem.writeFileString(path.join(cwd, repeatedMatchPath), repeatedMatchLine + "\n");
+    const repeatedMatch = yield* search({ query: "hit\\b", useRegex: true, wholeWord: true });
+    expect(repeatedMatch.matches).toMatchObject([
+      { path: repeatedMatchPath, lineNumber: 1, lineContent: repeatedMatchLine },
+    ]);
+    const { stdout: gitVersion } = yield* vcsProcess.run({
+      operation: "test.gitVersion",
+      command: "git",
+      args: ["version"],
+      cwd,
+    });
+    const [, major = "0", minor = "0"] = /^git version (\d+)\.(\d+)/.exec(gitVersion) ?? [];
+    if (Number(major) > 2 || (Number(major) === 2 && Number(minor) >= 55)) {
+      expect(repeatedMatch.matches[0]?.matchRanges).toEqual([{ start: 28, end: 31 }]);
+      expect((yield* search({ query: "hit\\b", useRegex: true })).matches[0]?.matchRanges).toEqual([
+        { start: 13, end: 16 },
+        { start: 28, end: 31 },
+      ]);
+    } else {
+      expect(repeatedMatch.matches[0]?.matchRanges).toEqual([]);
+    }
+    yield* fileSystem.remove(path.join(cwd, repeatedMatchPath));
     // Git's match text can end on the `\r` of a CRLF line.
     expect(
       (yield* search({ query: "needle|1;.*", useRegex: true })).matches.map(

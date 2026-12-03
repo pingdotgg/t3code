@@ -386,32 +386,62 @@ function escapeRegExp(input: string): string {
   return input.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 }
 
-// Git before 2.55 reports wrong `--column` values for every match after a line's first, so
-// later matches are found by their text, searching on from the end of the previous one.
+interface GitGrepMatch {
+  readonly column: number;
+  readonly text: string;
+}
+
 function locateRegexMatches(
   line: string,
-  matches: { readonly column: number; readonly texts: ReadonlyArray<string> } | undefined,
-): Array<{ readonly start: number; readonly end: number }> {
-  if (!matches) return [];
+  matches: ReadonlyArray<GitGrepMatch>,
+  exactColumns: boolean,
+) {
   const lineBytes = Buffer.from(line);
   const toStringIndex = (byteOffset: number) => lineBytes.subarray(0, byteOffset).toString().length;
   const ranges: Array<{ readonly start: number; readonly end: number }> = [];
-  // The column counts the file's bytes; invalid UTF-8 decodes to U+FFFD, never fewer bytes, so the
-  // column can only land early and the first match is found by its text from there too.
-  const firstStart = toStringIndex(matches.column - 1);
-  for (const text of matches.texts) {
-    const start = line.indexOf(text, ranges.length > 0 ? ranges.at(-1)!.end : firstStart);
+  // Invalid UTF-8 decodes to U+FFFD, so a byte column can land early in the re-encoded line.
+  const hasReplacementCharacter = line.includes("\uFFFD");
+  const firstColumn = matches[0]!.column;
+  const firstStart = toStringIndex(firstColumn - 1);
+  let exact = exactColumns && !hasReplacementCharacter;
+  let previousEndByte = 0;
+  for (const { column, text } of matches) {
+    const previous = ranges.at(-1);
+    const startByte = column - 1;
+    if (exact && startByte >= previousEndByte && startByte < lineBytes.length) {
+      // Decode only the gap since the previous range to keep long lines linear.
+      const start = previous
+        ? previous.end + lineBytes.toString("utf8", previousEndByte, startByte).length
+        : firstStart;
+      if (line.startsWith(text, start)) {
+        ranges.push({ start, end: start + text.length });
+        previousEndByte = startByte + Buffer.byteLength(text);
+        continue;
+      }
+    }
+    exact = false;
+    const start = line.indexOf(text, previous?.end ?? firstStart);
     if (start >= 0) {
       ranges.push({ start, end: start + text.length });
-    } else if (ranges.length === 0) {
+    } else if (!previous) {
       // Git outside a UTF-8 locale can match part of a character, whose bytes decode to U+FFFD.
-      const endByte = matches.column - 1 + Buffer.byteLength(text);
+      const endByte = firstColumn - 1 + Buffer.byteLength(text);
       ranges.push({ start: firstStart, end: toStringIndex(endByte) });
     } else {
       break;
     }
   }
-  return ranges;
+  // If an inferred match can move without crossing the next one, its word boundary can change.
+  const uncertain =
+    !exact &&
+    (ranges.length !== matches.length ||
+      matches.some(({ text }, index) => {
+        const range = ranges[index]!;
+        if (index === 0 && !hasReplacementCharacter && range.start === firstStart) return false;
+        const nextStart = ranges[index + 1]?.start ?? line.length;
+        return line.lastIndexOf(text, nextStart - text.length) > range.start;
+      }));
+  return { ranges, uncertain };
 }
 
 // `git grep -z` records: NUL-terminated metadata fields (filenames may contain LF), then LF-terminated text.
@@ -844,6 +874,26 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     return !contentIndexPending;
   });
 
+  // Git before 2.55 reports an incorrect column for every match after the first on a line.
+  const gitHasExactGrepColumns = yield* Effect.cached(
+    vcsProcess
+      .run({
+        operation: "WorkspaceSearchIndex.gitVersion",
+        command: "git",
+        args: ["version"],
+        cwd,
+      })
+      .pipe(
+        Effect.map(({ stdout }) => {
+          const match = /^git version (\d+)\.(\d+)/.exec(stdout);
+          if (!match) return false;
+          const major = Number(match[1]);
+          return major > 2 || (major === 2 && Number(match[2]) >= 55);
+        }),
+        Effect.orElseSucceed(() => false),
+      ),
+  );
+
   const runGitGrep = Effect.fn("WorkspaceSearchIndex.runGitGrep")(function* (
     pattern: string,
     options: {
@@ -954,9 +1004,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     }
     if (Option.isNone(result) || result.value.exitCode > 1) return Option.none();
 
-    // Per line: the first match's byte column and every match's text, in order.
-    const regexMatches = new Map<string, { readonly column: number; readonly texts: string[] }>();
+    const regexMatches = new Map<string, GitGrepMatch[]>();
     let rangesTruncated = false;
+    let exactColumns = false;
     if (regexMode) {
       // Ranges come from git too: running the user's pattern in JS could backtrack without bound.
       const ranges = yield* runGitGrep(input.query, { ...options, regexMode, onlyMatching: true });
@@ -964,6 +1014,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       if (Option.isNone(ranges) || ranges.value.exitCode > 1) return Option.none();
       rangesTruncated = ranges.value.stdoutTruncated;
       if (ranges.value.exitCode === 0) {
+        exactColumns = yield* gitHasExactGrepColumns;
         for (const record of parseGitGrepRecords(
           ranges.value.stdout,
           4,
@@ -976,9 +1027,10 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
             string,
           ];
           const key = `${relativePath}\0${lineNumber}`;
+          const match = { column: Number(column), text };
           const lineMatches = regexMatches.get(key);
-          if (lineMatches) lineMatches.texts.push(text);
-          else regexMatches.set(key, { column: Number(column), texts: [text] });
+          if (lineMatches) lineMatches.push(match);
+          else regexMatches.set(key, [match]);
         }
       }
     }
@@ -996,9 +1048,9 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
     )) {
       const [relativePath, lineNumber, rawLine] = record as [string, string, string];
       if (yield* isExcludedByIgnoreFiles(relativePath)) continue;
-      const key = `${relativePath}\0${lineNumber}`;
+      const lineMatches = regexMatches.get(`${relativePath}\0${lineNumber}`);
       // Lines past the cut-off of a truncated ranges run have no ranges; stop there instead.
-      if (rangesTruncated && !regexMatches.has(key)) {
+      if (rangesTruncated && !lineMatches) {
         rangesCutOff = true;
         break;
       }
@@ -1009,6 +1061,7 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
           ? CONTENT_LINE_MAX_LENGTH - 1
           : CONTENT_LINE_MAX_LENGTH,
       );
+      const regex = lineMatches && locateRegexMatches(rawLine, lineMatches, exactColumns);
       const ranges = (
         literal
           ? Array.from((input.wholeWord ? line : lineContent).matchAll(literal), (match) => ({
@@ -1016,11 +1069,11 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
               end: match.index + match[0].length,
             }))
           : // A match can take in the `\r` of a CRLF line, which `line` leaves out.
-            locateRegexMatches(rawLine, regexMatches.get(key)).flatMap(({ start, end }) =>
+            (regex?.ranges ?? []).flatMap(({ start, end }) =>
               start < line.length ? [{ start, end: Math.min(end, line.length) }] : [],
             )
       ).filter((range) => !input.wholeWord || isWholeWordRange(line, range));
-      if (input.wholeWord && ranges.length === 0) continue;
+      if (input.wholeWord && ranges.length === 0 && !regex?.uncertain) continue;
       matches.push({
         path: relativePath,
         lineNumber: Number(lineNumber),
