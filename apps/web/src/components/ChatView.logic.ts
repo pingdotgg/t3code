@@ -308,7 +308,11 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
   });
 }
 
-export { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
+export {
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
+  type HeldWorktreeSetup,
+} from "@t3tools/client-runtime/worktree-setup";
 
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
