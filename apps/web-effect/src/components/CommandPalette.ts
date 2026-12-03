@@ -2674,7 +2674,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       const m = messagesFor($.reads.i18n.locale);
       const target = $.model.workspaceFolder;
       if (result._tag === "Failed") {
-        return $.evolve({ workspaceFolderPending: false, error: m(result.message) });
+        // Leaving the thread closed the picker, so its failure needs a toast to be seen.
+        return $.props.open
+          ? $.evolve({ workspaceFolderPending: false, error: m(result.message) })
+          : $.evolve({ workspaceFolderPending: false }).send(
+              Toast.Owner,
+              errorToast(
+                "thread-workspace",
+                m(msg("Could not change the workspace.")),
+                m(result.message),
+              ),
+            );
       }
       return $.evolve(reset)
         .send(

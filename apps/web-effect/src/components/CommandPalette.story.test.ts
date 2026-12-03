@@ -95,6 +95,28 @@ describe("CommandPalette", () => {
     }),
   );
 
+  it.effect("a workspace move that fails after leaving its thread is a toast", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, { ...props, open: false });
+      s.keepPending("theme").keepPending("configs");
+      s.send(
+        CommandPaletteMessage.SettledWorkspaceFolder({
+          result: { _tag: "Failed", message: "Folder not found" },
+        }),
+      );
+      assert.isNull(s.model.error);
+      s.sent(
+        Toast.Owner,
+        Toast.add({
+          id: "thread-workspace",
+          variant: "error",
+          title: "Could not change the workspace.",
+          description: "Folder not found",
+        }),
+      );
+    }),
+  );
+
   it.effect("focus next workspace area closes the palette before moving focus", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);

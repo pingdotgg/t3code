@@ -183,6 +183,13 @@ it.effect("pauses sending on a missing workspace folder and picks a new one in t
     assert.deepStrictEqual(moves, [
       { threadId, target: { type: "project-directory", path: "/repo-restored" } },
     ]);
+
+    // The picker belongs to the thread on screen: leaving that thread's route closes it.
+    const router = yield* Router.Router;
+    yield* play.click(HtmlLocator.role("button", { name: "Change project folder" }));
+    yield* play.expect(search).toHaveAttribute("placeholder", "Choose a workspace folder");
+    yield* router.push(AppRoute.Usage());
+    yield* play.expect(search).toBeAbsent();
   }).pipe(
     Effect.provide(
       appLayer(

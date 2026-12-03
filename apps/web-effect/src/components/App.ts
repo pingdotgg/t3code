@@ -484,12 +484,24 @@ export const AppNoDeps = Html.component({
         const active = activeThreadOf($.model, route);
         const workspaceDialog = $.model.threadWorkspaceDialog;
         const handoffDialog = $.model.threadHandoffDialog;
+        const folderPicker = $.model.commandPaletteOpen
+          ? $.model.commandPaletteWorkspaceFolder
+          : null;
         const step = $.evolve({
           route,
-          // The move dialogs belong to their thread; leaving that thread's route drops them.
+          // The move dialogs and folder picker belong to their thread; leaving its route drops them.
           ...(workspaceDialog !== null &&
           (active === null || !sameThreadRef(active, workspaceDialog.thread))
             ? { threadWorkspaceDialog: null }
+            : {}),
+          ...(folderPicker !== null &&
+          (active === null || !sameThreadRef(active, folderPicker.thread))
+            ? {
+                commandPaletteOpen: false,
+                commandPaletteMode: "command",
+                commandPaletteWorkspaceFolder: null,
+                commandPaletteQuery: null,
+              }
             : {}),
           ...(handoffDialog !== null && (active === null || !sameThreadRef(active, handoffDialog))
             ? { threadHandoffDialog: null }
