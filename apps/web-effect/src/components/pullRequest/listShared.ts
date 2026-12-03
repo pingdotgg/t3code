@@ -100,6 +100,8 @@ export interface FilterOption {
   readonly dot?: string | null | undefined;
   /** Muted trailing text, such as a label's count. */
   readonly detail?: string | undefined;
+  /** Why the option can't be picked now; the option shows it and stays disabled. */
+  readonly unavailable?: string | undefined;
 }
 
 export interface FilterGroup {
@@ -291,6 +293,7 @@ export function ChoiceMenu<M>(
         value: option.value,
         label: option.label,
         checked: option.value === input.value,
+        disabled: option.unavailable !== undefined,
       })),
       side: "bottom",
       align: "start",
@@ -338,6 +341,11 @@ export function ChoiceMenu<M>(
                       .children(
                         OptionIcon(h, option.icon),
                         h.span.class("min-w-0 flex-1 truncate").children(option.label),
+                        option.unavailable === undefined
+                          ? null
+                          : h.span
+                              .class("shrink-0 text-xs text-muted-foreground")
+                              .children(option.unavailable),
                       ),
                   ),
               ),

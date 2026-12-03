@@ -1,6 +1,7 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import {
   type IssueTrackerSummary,
   ScopedProjectRef,
@@ -13,6 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   ArrowDownUp,
   AtSign,
@@ -235,6 +237,49 @@ const ROW_MENU_ITEMS = [
 ] as const;
 
 type Current = { readonly props: IssuesProps; readonly model: IssuesModel };
+
+/**
+ * apps/web's hostOptionsFor: one option per host (a configured tracker wins), a remembered host no
+ * project is on any more kept so the filter can be taken off, and an unavailable one disabled.
+ */
+function trackerHostOptions(
+  trackers: ReadonlyArray<IssueTrackerSummary>,
+  chosen: string | undefined,
+  m: M,
+) {
+  const hosts = new Map<string, IssueTrackerSummary>();
+  for (const tracker of trackers.toSorted((a, b) =>
+    `${a.tracker}:${a.host}`.localeCompare(`${b.tracker}:${b.host}`),
+  )) {
+    const existing = hosts.get(tracker.host);
+    if (existing === undefined || (!existing.configured && tracker.configured))
+      hosts.set(tracker.host, tracker);
+  }
+  return [
+    ...(chosen !== undefined && !hosts.has(chosen)
+      ? [{ value: chosen, label: chosen, icon: Plug2 }]
+      : []),
+    ...[...hosts.values()].map((tracker) => {
+      const provider = providerPresentation(tracker.tracker);
+      return {
+        value: tracker.host,
+        label:
+          hosts.size > 1 && provider.name === tracker.host
+            ? tracker.host
+            : `${provider.name} (${tracker.host})`,
+        icon: provider.icon,
+        ...(tracker.configured
+          ? {}
+          : {
+              unavailable:
+                tracker.detail === null
+                  ? m(msg("Unavailable"))
+                  : issueTrackerDetailText(tracker.detail, m),
+            }),
+      };
+    }),
+  ];
+}
 
 const routeOf = ($: Current): IssuesRoute => $.props.route ?? $.model.localRoute;
 
@@ -1100,17 +1145,7 @@ export const IssuesView = Html.component({
                                   label: m(msg({ context: "issue filter" })`All`),
                                   icon: Plug2,
                                 },
-                                ...data.trackers.map((tracker) => {
-                                  const provider = providerPresentation(tracker.tracker);
-                                  return {
-                                    value: tracker.host,
-                                    label:
-                                      provider.name === tracker.host
-                                        ? tracker.host
-                                        : `${provider.name} (${tracker.host})`,
-                                    icon: provider.icon,
-                                  };
-                                }),
+                                ...trackerHostOptions(data.trackers, search.host, m),
                               ],
                               onOpen: IssuesMessage.RequestedOpenMenu({ menu: "host" }),
                               onClose: IssuesMessage.RequestedCloseMenu(),
