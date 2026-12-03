@@ -30,7 +30,7 @@ function plainText(node: Nodes, inHtmlAnchor = false): string {
             position > index && sibling.type === "html" && /^<\/a[\s/>]/i.test(sibling.value),
         );
       }
-      return plainText(child, index < anchorEnd);
+      return plainText(child, inHtmlAnchor || index < anchorEnd);
     })
     .join("");
 }
