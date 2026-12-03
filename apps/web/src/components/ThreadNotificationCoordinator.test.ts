@@ -607,6 +607,7 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
   const showThreadNotification = vi.fn(
     async (): Promise<DesktopThreadNotificationResult> => "shown",
   );
+  const revealWindow = vi.fn(async () => undefined);
   const dismissThreadNotification = vi.fn(async () => undefined);
 
   await using app = setup({
@@ -619,6 +620,7 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
         return () => badgeClearListeners.delete(listener);
       },
       showThreadNotification,
+      revealWindow,
       dismissThreadNotification,
       onThreadNotificationActivate: (listener) => {
         activateListeners.add(listener);
@@ -722,6 +724,13 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
     requireInteraction: false,
   });
   expect(state.badge).toHaveBeenLastCalledWith(1);
+  TestNotification.sent[0]!.dispatchEvent(new Event("click"));
+  expect(revealWindow).toHaveBeenCalledTimes(1);
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: EnvironmentId.make("two"), threadId: ThreadId.make("thread-c") },
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 
   // Removing the environment of the active banner dismisses it.
   state.shells.set(

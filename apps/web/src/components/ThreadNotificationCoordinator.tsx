@@ -372,6 +372,7 @@ export function startThreadNotifications(
           notification.close();
           clearPending("dismiss");
           window.focus();
+          void window.desktopBridge?.revealWindow().catch(() => undefined);
           void router.navigate({
             to: "/$environmentId/$threadId",
             params: { environmentId, threadId },
