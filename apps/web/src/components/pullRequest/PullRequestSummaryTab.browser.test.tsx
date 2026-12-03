@@ -116,7 +116,7 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, activityPending = false) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
     environmentId={EnvironmentId.make("environment")}
@@ -124,7 +124,7 @@ const tab = (value = detail) => (
     reference={value}
     detail={value}
     observedAt={value.observedAt}
-    activityPending={false}
+    activityPending={activityPending}
     activityError={null}
     onRefresh={() => {}}
   />
@@ -254,6 +254,27 @@ it("fixes an overview thread as its opening remark, since it has no line to atta
 
   await userEvent.click(screen.getByRole("button", { name: "Fix in a thread" }));
   expect(onFixFinding).toHaveBeenCalledWith({ kind: "comment", comment: remark });
+});
+
+it("holds back zero counts and empty reviewers until the first activity read lands", async () => {
+  setup();
+  await using screen = await renderUi(tab(detail, true));
+  const section = (title: string) =>
+    screen.container.querySelector(`section[aria-label="${title}"]`);
+  const reviewers = () =>
+    [...screen.container.querySelectorAll("div")].find(
+      (row) => row.firstElementChild?.textContent === "Reviewers",
+    )!;
+
+  expect(section("Comments")).not.toBeNull();
+  expect(section("Comments (0)")).toBeNull();
+  await expect.element(screen.getByRole("status", { name: "Loading reviewers" })).toBeVisible();
+  expect(reviewers().textContent).not.toContain("None");
+
+  await screen.rerender(tab(detail, false));
+  expect(section("Comments (0)")).not.toBeNull();
+  expect(section("Comments")).toBeNull();
+  expect(reviewers().textContent).toContain("None");
 });
 
 it("shows a comment's exact time in the chosen 24-hour clock", async () => {

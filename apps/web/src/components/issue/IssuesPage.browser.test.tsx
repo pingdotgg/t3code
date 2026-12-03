@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
+  listPending: false,
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
@@ -77,7 +78,7 @@ vi.mock(import("~/state/issues"), async (original) => {
     useIssueList: () => ({
       answers: useAtomValue(answers),
       readAnswers: () => state.registry.get(answers),
-      isPending: false,
+      isPending: state.listPending,
       error: null,
       refresh: () => {},
       reload: () => {},
@@ -121,6 +122,7 @@ function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
   state.detailReads = [];
+  state.listPending = false;
   const registry = AtomRegistry.make();
   state.registry = registry;
   useRightPanelStore.setState({ byThreadKey: {}, userActionRevisionByThreadKey: {} });
@@ -277,6 +279,19 @@ it("ignores a continuation that settles before React renders the published refre
     "old-3",
     "new-2",
   ]);
+});
+
+describe("IssuesPage loading", () => {
+  it("names the first load for issues, not pull requests", async () => {
+    using _setup = setup();
+    state.listPending = true;
+    await using screen = await render(<IssuesPage />);
+
+    await expect
+      .element(screen.getByRole("status", { name: "Loading issues" }))
+      .toBeInTheDocument();
+    expect(screen.container.querySelector('[aria-label="Loading pull requests"]')).toBeNull();
+  });
 });
 
 describe("IssuesPage selection", () => {
