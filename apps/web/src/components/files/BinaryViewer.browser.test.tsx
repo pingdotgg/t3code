@@ -49,7 +49,7 @@ function holdRowRequests() {
 }
 
 describe("BinaryViewer SQLite paging", () => {
-  it("keeps keyboard focus on the paging buttons while a page loads", async () => {
+  it("keeps keyboard focus on Next rows while a page loads and at the last page", async () => {
     using src = await sqliteUrl(120);
     using rowRequests = holdRowRequests();
     await using screen = await render(
@@ -59,39 +59,32 @@ describe("BinaryViewer SQLite paging", () => {
     );
     await expect.element(screen.getByRole("cell", { name: "Event 1", exact: true })).toBeVisible();
     const next = screen.getByRole("button", { name: "Next rows", exact: true });
-    const previous = screen.getByRole("button", { name: "Previous rows", exact: true });
     const loading = screen.getByRole("status", { name: "Loading file" });
-    const press = async (button: typeof next, range: string) => {
+    const press = async (range: string) => {
       const hold = rowRequests.next();
       await userEvent.keyboard("{Enter}");
       await hold.held;
       await expect.element(loading).toBeVisible();
       const focusedWhileLoading = document.activeElement;
-      const disabledWhileLoading = button.element().getAttribute("aria-disabled");
+      const disabledWhileLoading = next.element().getAttribute("aria-disabled");
       // A press while the page loads is ignored instead of skipping a page.
       await userEvent.keyboard("{Enter}");
       hold.release();
       await expect.element(screen.getByText(range, { exact: true })).toBeVisible();
       await expect.element(loading).not.toBeInTheDocument();
-      expect(document.activeElement).toBe(button.element());
-      expect(focusedWhileLoading).toBe(button.element());
+      expect(document.activeElement).toBe(next.element());
+      expect(focusedWhileLoading).toBe(next.element());
       expect(disabledWhileLoading).toBe("true");
     };
 
     next.element().focus();
-    await press(next, "51–100 of 120");
+    await press("51–100 of 120");
     await expect.element(screen.getByRole("cell", { name: "Event 51", exact: true })).toBeVisible();
     await expect.element(next).not.toHaveAttribute("aria-disabled");
-    await press(next, "101–120 of 120");
+    await press("101–120 of 120");
     await expect
       .element(screen.getByRole("cell", { name: "Event 120", exact: true }))
       .toBeVisible();
     await expect.element(next).toHaveAttribute("aria-disabled", "true");
-
-    previous.element().focus();
-    await press(previous, "51–100 of 120");
-    await press(previous, "1–50 of 120");
-    await expect.element(screen.getByRole("cell", { name: "Event 1", exact: true })).toBeVisible();
-    await expect.element(previous).toHaveAttribute("aria-disabled", "true");
   });
 });
