@@ -11,7 +11,7 @@ import { SidebarMessage, type SidebarModel, type UnsentDraft } from "./sidebarSc
 
 /** A thread row's surface, by `threadKey`. */
 export const ThreadRowRef = Html.ref("SidebarThreadRow", "div");
-/** Every other row (headers, folders, drafts, "Show more"), by its row id. */
+/** Every other row (headers, folders, "Show more"), by its row id. */
 export const TreeButtonRef = Html.ref("SidebarTreeButton", "button");
 
 export type TreeToggle =
@@ -89,7 +89,8 @@ export function sidebarTreeRows(input: {
     ];
   };
   return [
-    ...input.drafts.map((draft): TreeRow => ({ id: draftRowId(draft.key), element: "button" })),
+    // Draft cards are rows like threads' (a nested Discard button rules out a <button>).
+    ...input.drafts.map((draft): TreeRow => ({ id: draftRowId(draft.key), element: "thread" })),
     ...partition.pinned.map((row) => thread(row)),
     ...(derived.folders === null
       ? partition.active.map((row) => thread(row))

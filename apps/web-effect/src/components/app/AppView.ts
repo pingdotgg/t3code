@@ -467,6 +467,8 @@ export function AppView(
               olderSettledCuts: model.olderSettledCuts,
               primaryEnvironmentId: primaryId,
               homeEnvironmentId: page.homeId,
+              activeDraftKey:
+                model.route._tag === "Draft" ? `draft:${model.route.params.draftId}` : null,
               environmentLabel: model.serverSummary?.environmentLabel,
               selectedThread: activeThread,
               activeRouteTag: model.route._tag,

@@ -24,10 +24,10 @@ import {
 import {
   Alert,
   Button,
+  PlainButton,
   Dialog,
   InlineButton,
   Input,
-  ListRow,
   LucideIcon,
   type LucideIconNode,
   Menu,
@@ -48,15 +48,17 @@ import {
 import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
 import type { SidebarMenuItem } from "./sidebarMenus.ts";
 import {
+  draftCardHeightRem,
   ProjectBadge,
   snoozeTriggerId,
   THREAD_PREVIEW_ID,
   threadOfPreviewTrigger,
   threadPreviewTriggerId,
 } from "./SidebarRows.ts";
-import { MenuIcon, ProjectAvatar, ProviderGlyph } from "./sidebarVisuals.ts";
+import { MenuIcon, ProjectAvatar, ProviderGlyph, sidebarTip } from "./sidebarVisuals.ts";
+import type { SidebarRowLayout } from "@t3tools/client-runtime/thread-row-layout";
 import { PullRequestMiniList } from "./sidebarLinkedItems.ts";
-import { draftRowId, TreeButtonRef, treeKeyOf } from "./sidebarTree.ts";
+import { draftRowId, ThreadRowRef, treeKeyOf } from "./sidebarTree.ts";
 import { SidebarBranchMismatch } from "./SidebarBranchMismatch.ts";
 import {
   SidebarMessage,
@@ -835,77 +837,112 @@ export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["gu
   });
 }
 
-/** New-thread drafts the composer kept, above the thread list. */
+/** apps/web's SidebarDraftBlock: new-thread drafts the composer kept, as cards above the list. */
 export function DraftBlock(
   h: H,
   drafts: ReadonlyArray<UnsentDraft>,
   /** By `projectKey`, which new-thread drafts are stored under. */
   projectByKey: ReadonlyMap<string, SidebarProject>,
   m: M,
+  options: {
+    readonly layout: SidebarRowLayout;
+    /** The draft the route shows, which apps/web draws as the active row. */
+    readonly activeKey: string | null;
+  },
 ) {
-  return drafts.map((draft) => {
+  const height = draftCardHeightRem(options.layout);
+  if (drafts.length === 0) return [];
+  // apps/web's divider between the drafts and the threads.
+  const divider = h.li
+    .key("draft-divider")
+    .attr("aria-hidden", "true")
+    .class("mx-2.5 my-1.5 h-px list-none bg-sidebar-border/60");
+  const cards = drafts.map((draft) => {
     const ofProject =
       draft.projectKey ?? (draft.key.startsWith("new:") ? draft.key.slice("new:".length) : "");
     const project = projectByKey.get(ofProject);
+    const active = draft.key === options.activeKey;
     // apps/web: the count stands in for the text only when the draft has none.
-    const attachments =
-      draft.preview || draft.attachments === 0
-        ? null
-        : m(
-            msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
-          );
+    const preview =
+      draft.preview ||
+      m(
+        msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
+      );
+    const label = [preview, m(msg("Unsent draft")), project?.title ?? null]
+      .filter((entry) => entry !== null && entry !== "")
+      .join(", ");
     return h.li
       .key(`draft:${draft.key}`)
       .class("list-none py-0.5")
       .children(
-        ListRow(h, {
-          tone: "sidebar",
-          label: project
-            ? m(msg`Open unsent draft in ${{ project: project.title }}`)
-            : m(msg("Open unsent draft")),
-          onPress: SidebarMessage.PressedOpenDraft({ key: draft.key }),
-          icon: h.span
-            .class("flex items-center gap-1.5")
-            .children(
-              h.span.class("inline-flex text-warning-foreground").children(Icons.squarePen(h, 12)),
-              ProjectBadge(h, project),
-            ),
-          title: m(msg("Unsent draft")),
-          description: draft.preview
-            ? h.span
-                .class("block truncate text-start")
-                .attr("dir", markdownProseDirection(draft.preview))
-                .children(draft.preview)
-            : attachments || (project?.title ?? ""),
-          decorate: (press) =>
-            press
-              .ref(TreeButtonRef.at(draftRowId(draft.key)))
-              .attr("data-sidebar-row", draftRowId(draft.key))
-              .on(
-                "keydown",
-                (key) =>
-                  treeKeyOf(draftRowId(draft.key))(key) ??
-                  (key.key === "ContextMenu" || (key.key === "F10" && key.shift)
-                    ? SidebarMessage.PressedDraftMenuKey({ key: draft.key })
-                    : undefined),
-                { preventDefault: true },
+        h.div
+          .attr("role", "button")
+          .attr("tabindex", "0")
+          .attr("aria-label", label)
+          .attr("aria-current", active ? "page" : undefined)
+          .ref(ThreadRowRef.at(draftRowId(draft.key)))
+          .attr("data-sidebar-row", draftRowId(draft.key))
+          .class(
+            "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left text-sidebar-foreground outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            active ? "bg-sidebar-row-active" : "bg-warning/4 hover:bg-warning/8",
+          )
+          .on("click", () => SidebarMessage.PressedOpenDraft({ key: draft.key }))
+          .on(
+            "keydown",
+            (key) =>
+              treeKeyOf(draftRowId(draft.key))(key) ??
+              (key.key === "ContextMenu" || (key.key === "F10" && key.shift)
+                ? SidebarMessage.PressedDraftMenuKey({ key: draft.key })
+                : key.key === "Enter" || key.key === " "
+                  ? SidebarMessage.PressedOpenDraft({ key: draft.key })
+                  : undefined),
+            { preventDefault: true },
+          )
+          .on(
+            "contextmenu",
+            ({ x, y }) => SidebarMessage.RightClickedDraft({ key: draft.key, x, y }),
+            { preventDefault: true },
+          )
+          .children(
+            h.div
+              .class(
+                "relative z-10 h-(--sidebar-card-height) px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)",
+              )
+              .attr("style", `--sidebar-card-height: ${height}rem`)
+              .children(
+                h.div.class("flex h-5 min-w-0 items-center gap-1.5").children(
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class("inline-flex shrink-0 text-warning-foreground")
+                    .children(Icons.squarePen(h, 12)),
+                  project === undefined ? null : ProjectBadge(h, project),
+                  h.span
+                    .class("min-w-0 flex-1 truncate text-xs font-medium text-secondary-label")
+                    .children(project?.title ?? ""),
+                  h.span
+                    .class("ml-auto flex h-5 min-w-5 shrink-0 items-center justify-end")
+                    .children(
+                      sidebarTip(h, {
+                        id: `discard-draft:${draft.key}`,
+                        label: m(msg("Discard draft")),
+                        element: PlainButton(h, {
+                          onPress: SidebarMessage.PressedDiscardDraft({ key: draft.key }),
+                        })
+                          .attr("aria-label", m(msg("Discard draft")))
+                          .class(
+                            "pointer-events-none inline-flex cursor-pointer items-center rounded-md bg-transparent px-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 group-hover/sidebar-row:pointer-events-auto group-hover/sidebar-row:opacity-100",
+                          )
+                          .children(Icons.x(h, 12)),
+                      }),
+                    ),
+                ),
+                h.div
+                  .class("mt-0.5 truncate text-start text-sm font-medium text-foreground/90")
+                  .attr("dir", markdownProseDirection(preview))
+                  .children(preview),
               ),
-          decorateRoot: (root) =>
-            root.on(
-              "contextmenu",
-              ({ x, y }) => SidebarMessage.RightClickedDraft({ key: draft.key, x, y }),
-              { preventDefault: true },
-            ),
-          revealActions: true,
-          actions: Button(h, {
-            variant: "ghost-muted",
-            size: "icon-micro",
-            onPress: SidebarMessage.PressedDiscardDraft({ key: draft.key }),
-          })
-            .attr("aria-label", m(msg("Discard draft")))
-            .children(Icons.x(h, 11)),
-          highlight: "warning",
-        }),
+          ),
       );
   });
+  return [...cards, divider];
 }

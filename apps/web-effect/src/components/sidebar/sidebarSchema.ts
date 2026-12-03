@@ -37,6 +37,8 @@ export const SidebarProps = Schema.Struct({
    */
   homeEnvironmentId: Schema.optional(Schema.NullOr(EnvironmentId)),
   activeRouteTag: Schema.String,
+  /** The unsent draft the route shows (`draft:<draftId>`), drawn as the active row. */
+  activeDraftKey: Schema.optional(Schema.NullOr(Schema.String)),
   connectionStatus: Schema.String,
   theme: Schema.Literals(["dark", "light"]),
   /** Moves running threads into a collapsible Working shelf. */

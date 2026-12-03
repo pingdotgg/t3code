@@ -860,6 +860,34 @@ function itemFlexClass(token: SidebarRowToken, titleStretches: boolean) {
   }
 }
 
+/**
+ * apps/web's draftCardHeightRem: as tall as a thread card with something for every item on the
+ * layout, never shorter than the draft's own two lines.
+ */
+export function draftCardHeightRem(layout: SidebarRowLayout): number {
+  const lines = ["top", "middle", "bottom"] as const;
+  const titleLine =
+    lines.find((line) => layout[line].some((token) => token.id === "title")) ?? "middle";
+  const resolved = resolveSidebarRowLines({
+    lines: layout,
+    titleLine,
+    keepLines: layout.keepLines,
+    hasContent: () => true,
+  });
+  const titleWraps = lines.some((line) =>
+    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+  );
+  return Math.max(
+    cardHeightRem({
+      middleFolds: resolved.middle === null,
+      bottomFolds: resolved.bottom === null,
+      titleLine,
+      reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
+    }),
+    60 / 16,
+  );
+}
+
 /** apps/web's sidebarCardHeightRem: the card's height for the lines it keeps, in rem. */
 function cardHeightRem(input: {
   readonly middleFolds: boolean;

@@ -118,6 +118,7 @@ import {
   FolderShowMore,
   ProjectBadge,
   type RowContext,
+  rowLayoutOf,
   SectionHeader,
   SlimRow,
   ThreadCard,
@@ -1405,7 +1406,10 @@ export const SidebarNoDeps = SidebarDef.make({
             : null,
         ]
       : [
-          ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m),
+          ...DraftBlock(h, listedDrafts(model, unsentDraftProjectKey), derived.projectByKey, m, {
+            layout: rowLayoutOf(model.settings.rowLayout),
+            activeKey: h.props.activeDraftKey ?? null,
+          }),
           derived.folders === null &&
           nothingActive &&
           !model.drafts.some(
