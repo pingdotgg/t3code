@@ -2,26 +2,39 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CHAT_THREAD_TAG,
+  ChatAttachmentId,
+  CheckpointId,
+  CheckpointScopeId,
+  ContextHandoffId,
   EventId,
   MessageId,
   NodeId,
+  OrchestrationV2TurnItem,
+  OrchestrationV2TurnItemJson,
+  OrchestrationV2TurnItemStatus,
+  PlanId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
+  WHILE_IDLE_COMPACTION_ID_PREFIX,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as SqlError from "effect/sql/SqlError";
 
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
@@ -35,11 +48,14 @@ import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionS
 import * as OrchestrationCommandReceipts from "../../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { syncChatMessageSearchTriggers } from "../sqliteStartup.ts";
+import { isChatVisibleTurnItem } from "./ChatFilter.ts";
 import * as ChatHistory from "./ChatHistory.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, seconds));
+const encodeTurnItemJson = Schema.encodeSync(Schema.fromJsonString(OrchestrationV2TurnItemJson));
 
 const makeLayer = () => {
   const databaseLayer = SqlitePersistence.layerMemory;
@@ -65,14 +81,18 @@ const makeLayer = () => {
 const createChatThread = (
   threadId: ThreadId,
   projectId: ProjectId,
-  forkedFrom: { readonly type: "run"; readonly threadId: ThreadId; readonly runId: RunId } | null = null,
+  forkedFrom: {
+    readonly type: "run";
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  } | null = null,
 ) =>
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const sink = yield* EventSink.EventSinkV2;
     yield* projects.apply({
       sequence: 0,
-      eventId: EventId.make(`proj:${projectId}`),
+      eventId: EventId.make(`proj:${projectId}:${threadId}`),
       aggregateKind: "project",
       aggregateId: projectId,
       occurredAt: DateTime.formatIso(at(0)),
@@ -135,6 +155,7 @@ const seedUserAndPublishedReply = (input: {
   readonly threadId: ThreadId;
   readonly runIndex: number;
   readonly status?: "completed" | "rolled_back";
+  readonly userAttachmentId?: ChatAttachmentId;
   readonly extraItems?: ReadonlyArray<OrchestrationV2TurnItem>;
 }) =>
   Effect.gen(function* () {
@@ -147,6 +168,18 @@ const seedUserAndPublishedReply = (input: {
     const replyMessageId = MessageId.make(`chat-reply:${input.threadId}:${input.runIndex}`);
     const occurredAt = at(10 + input.runIndex * 2);
     const ordinalBase = input.runIndex * 10;
+    const attachments =
+      input.userAttachmentId === undefined
+        ? []
+        : [
+            {
+              type: "image" as const,
+              id: input.userAttachmentId,
+              name: "shot.png",
+              mimeType: "image/png",
+              sizeBytes: 128,
+            },
+          ];
 
     const userMsg: OrchestrationV2ConversationMessage = {
       createdBy: "user",
@@ -157,7 +190,7 @@ const seedUserAndPublishedReply = (input: {
       nodeId,
       role: "user",
       text: `User ${input.runIndex}`,
-      attachments: [],
+      attachments,
       streaming: false,
       createdAt: occurredAt,
       updatedAt: occurredAt,
@@ -263,7 +296,7 @@ const seedUserAndPublishedReply = (input: {
           messageId: userMessageId,
           inputIntent: "turn_start",
           text: `User ${input.runIndex}`,
-          attachments: [],
+          attachments,
         },
       },
       {
@@ -323,14 +356,18 @@ function wrapSqlRowCounter(sql: SqlClient.SqlClient) {
   const wrapped = new Proxy(sql, {
     apply(target, thisArg, argArray) {
       const statement = Reflect.apply(target, thisArg, argArray);
-      const rawText = Array.isArray(argArray[0]) ? (argArray[0] as ReadonlyArray<string>).join("?") : "";
+      const rawText = Array.isArray(argArray[0])
+        ? (argArray[0] as ReadonlyArray<string>).join("?")
+        : "";
       if (!rawText.includes("orchestration_v2_projection_turn_items")) {
         return statement;
       }
-      return Effect.tap(statement as Effect.Effect<ReadonlyArray<unknown>, unknown, unknown>, (rows) =>
-        Effect.sync(() => {
-          turnItemRowsRead += rows.length;
-        }),
+      return Effect.tap(
+        statement as Effect.Effect<ReadonlyArray<unknown>, SqlError.SqlError>,
+        (rows) =>
+          Effect.sync(() => {
+            turnItemRowsRead += rows.length;
+          }),
       );
     },
   });
@@ -345,9 +382,415 @@ function wrapSqlRowCounter(sql: SqlClient.SqlClient) {
   };
 }
 
+function buildCanonicalTurnItemByType(
+  threadId: ThreadId,
+  runId: RunId,
+  status: OrchestrationV2TurnItemStatus,
+): Record<OrchestrationV2TurnItem["type"], OrchestrationV2TurnItem> {
+  const nodeId = NodeId.make(`node:${runId}`);
+  const providerThreadId = ProviderThreadId.make(`pthread:${threadId}`);
+  const providerTurnId = ProviderTurnId.make(`pturn:${runId}`);
+  const base = (id: string, ordinal: number) => ({
+    id: TurnItemId.make(id),
+    threadId,
+    runId,
+    nodeId,
+    providerThreadId,
+    providerTurnId,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal,
+    status,
+    title: null,
+    startedAt: at(10),
+    completedAt: at(11),
+    updatedAt: at(11),
+  });
+
+  return {
+    notification: {
+      ...base(`ti:notification:${status}`, 1),
+      type: "notification",
+      source: { kind: "command" },
+      outcome: "completed",
+      summary: "Done",
+    },
+    user_message: {
+      ...base(`turn-item:msg:user:${status}`, 2),
+      createdBy: "user",
+      creationSource: "web",
+      type: "user_message",
+      messageId: MessageId.make(`msg:user:${status}`),
+      inputIntent: "turn_start",
+      text: "Hello",
+      attachments: [],
+    },
+    assistant_message: {
+      ...base(`turn-item:chat-reply:${status}`, 3),
+      type: "assistant_message",
+      messageId: MessageId.make(`chat-reply:${status}`),
+      text: "Published",
+      streaming: false,
+    },
+    reasoning: {
+      ...base(`ti:reasoning:${status}`, 4),
+      type: "reasoning",
+      text: "Private thought",
+      streaming: false,
+    },
+    proposed_plan: {
+      ...base(`ti:proposed_plan:${status}`, 5),
+      type: "proposed_plan",
+      planId: PlanId.make("plan:1"),
+      markdown: "# Plan",
+      streaming: false,
+    },
+    todo_list: {
+      ...base(`ti:todo_list:${status}`, 6),
+      type: "todo_list",
+      planId: PlanId.make("plan:2"),
+      steps: [],
+    },
+    user_input_request: {
+      ...base(`ti:user_input_request:${status}`, 7),
+      type: "user_input_request",
+      requestId: RuntimeRequestId.make(`req:ui:${status}`),
+      questions: [],
+    },
+    file_change: {
+      ...base(`ti:file_change:${status}`, 8),
+      type: "file_change",
+      fileName: "a.ts",
+    },
+    command_execution: {
+      ...base(`ti:command_execution:${status}`, 9),
+      type: "command_execution",
+      input: "ls",
+    },
+    file_search: {
+      ...base(`ti:file_search:${status}`, 10),
+      type: "file_search",
+      pattern: "*.ts",
+    },
+    web_search: {
+      ...base(`ti:web_search:${status}`, 11),
+      type: "web_search",
+      patterns: ["t3"],
+    },
+    approval_request: {
+      ...base(`ti:approval_request:${status}`, 12),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make(`req:ap:${status}`),
+      requestKind: "command",
+    },
+    checkpoint: {
+      ...base(`ti:checkpoint:${status}`, 13),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp:1"),
+      scopeId: CheckpointScopeId.make("scope:1"),
+      files: [],
+    },
+    run_interrupt_request: {
+      ...base(`ti:run_interrupt_request:${status}`, 14),
+      type: "run_interrupt_request",
+      message: "Stopping",
+    },
+    run_interrupt_result: {
+      ...base(`ti:run_interrupt_result:${status}`, 15),
+      type: "run_interrupt_result",
+      message: "Stopped",
+    },
+    system_notice: {
+      ...base(`ti:system_notice:${status}`, 16),
+      type: "system_notice",
+      message: "Notice",
+    },
+    error: {
+      ...base(`ti:error:${status}`, 17),
+      type: "error",
+      failure: {
+        class: "provider_error",
+        message: "Failed",
+        code: null,
+        retryable: false,
+      },
+    },
+    compaction: {
+      ...base(`ti:compaction:${status}`, 18),
+      type: "compaction",
+      driver: ProviderDriverKind.make("codex"),
+    },
+    handoff: {
+      ...base(`ti:handoff:${status}`, 19),
+      type: "handoff",
+      contextHandoffId: ContextHandoffId.make("ho:1"),
+      fromProviderThreadIds: [providerThreadId],
+      toProviderThreadId: providerThreadId,
+      fromProviderInstanceIds: [instanceId],
+      toProviderInstanceId: instanceId,
+      strategy: "full_thread_summary",
+    },
+    fork: {
+      ...base(`ti:fork:${status}`, 20),
+      type: "fork",
+      source: { type: "run", threadId, runId },
+      targetThreadId: threadId,
+    },
+    thread_created: {
+      ...base(`ti:thread_created:${status}`, 21),
+      type: "thread_created",
+      targetThreadId: threadId,
+      targetRunId: runId,
+      targetProviderInstanceId: instanceId,
+      targetModel: "gpt-5.1-codex",
+    },
+    secret_request: {
+      ...base(`ti:secret_request:${status}`, 22),
+      type: "secret_request",
+      label: "Token",
+      reason: "Deploy",
+      delivery: "file",
+      secretStatus: "pending",
+    },
+    link_request: {
+      ...base(`ti:link_request:${status}`, 23),
+      type: "link_request",
+      reason: "Pair",
+      linkStatus: "pending",
+      url: "https://example.test",
+    },
+    feedback_request: {
+      ...base(`ti:feedback_request:${status}`, 24),
+      type: "feedback_request",
+      preview: {
+        kind: "bug",
+        subject: "Bug",
+        expected: "A",
+        actual: "B",
+        workaround: "",
+        trace: null,
+      },
+      feedbackStatus: "pending",
+    },
+    handoff_request: {
+      ...base(`ti:handoff_request:${status}`, 25),
+      type: "handoff_request",
+      label: "Peer",
+      handoffStatus: "pending",
+    },
+    subagent: {
+      ...base(`ti:subagent:${status}`, 26),
+      type: "subagent",
+      subagentId: nodeId,
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: instanceId,
+      childThreadId: null,
+      prompt: "work",
+      result: null,
+    },
+    dynamic_tool: {
+      ...base(`ti:dynamic_tool:${status}`, 27),
+      type: "dynamic_tool",
+      toolName: "html_render",
+      input: {},
+      output: {
+        htmlRender: { attachmentId: "att:html:parity", title: "Chart", height: 240 },
+      },
+    },
+  };
+}
+
 describe("ChatHistory regressions", () => {
   it.effect(
-    "#507: retains completed user_input_request cards with submitted answers in Chat snapshots",
+    "#507: SQL chatCandidateTurnItemSql matches JS isChatVisibleTurnItem across every (type, status) cell",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("thread:parity");
+        const runId = RunId.make("run:parity:1");
+
+        const sampleMap = buildCanonicalTurnItemByType(threadId, runId, "completed");
+        const schemaTypes = OrchestrationV2TurnItem.members.map((member) => {
+          const typeField = member.fields.type;
+          return typeField.literal;
+        });
+        assert.deepEqual(Object.keys(sampleMap).toSorted(), schemaTypes.toSorted());
+
+        let ordinal = 1;
+        const cases: Array<{ readonly label: string; readonly item: OrchestrationV2TurnItem }> = [];
+        for (const status of OrchestrationV2TurnItemStatus.literals) {
+          const byType = buildCanonicalTurnItemByType(threadId, runId, status);
+          for (const [type, item] of Object.entries(byType)) {
+            cases.push({
+              label: `${type}[${status}]`,
+              item: { ...item, id: TurnItemId.make(`${item.id}:${ordinal}`), ordinal },
+            });
+            ordinal += 1;
+          }
+        }
+
+        // Add key sub-variants for user_message, assistant_message, and dynamic_tool.
+        const variantBase = buildCanonicalTurnItemByType(threadId, runId, "completed");
+        const userBase = variantBase.user_message as Extract<
+          OrchestrationV2TurnItem,
+          { readonly type: "user_message" }
+        >;
+        const asstBase = variantBase.assistant_message as Extract<
+          OrchestrationV2TurnItem,
+          { readonly type: "assistant_message" }
+        >;
+        const toolBase = variantBase.dynamic_tool as Extract<
+          OrchestrationV2TurnItem,
+          { readonly type: "dynamic_tool" }
+        >;
+        const variants: ReadonlyArray<{
+          readonly label: string;
+          readonly item: OrchestrationV2TurnItem;
+        }> = [
+          {
+            label: "user_message[scheduled-agent]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:scheduled-agent"),
+              ordinal: ordinal++,
+              createdBy: "agent",
+              creationSource: "server",
+              scheduledTaskId: ScheduledTaskId.make("task:1"),
+            },
+          },
+          {
+            label: "user_message[unscheduled-agent]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:unscheduled-agent"),
+              ordinal: ordinal++,
+              createdBy: "agent",
+              creationSource: "server",
+            },
+          },
+          {
+            label: "user_message[system]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:system"),
+              ordinal: ordinal++,
+              createdBy: "system",
+              creationSource: "server",
+            },
+          },
+          {
+            label: "user_message[senderThreadId]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:sender"),
+              ordinal: ordinal++,
+              senderThreadId: ThreadId.make("thread:other"),
+            },
+          },
+          {
+            label: "user_message[idleCompaction-field]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:idle-field"),
+              ordinal: ordinal++,
+              idleCompaction: "beforeCacheExpires",
+              text: "/compact",
+            },
+          },
+          {
+            label: "user_message[idleCompaction-prefix]",
+            item: {
+              ...userBase,
+              id: TurnItemId.make("ti:var:idle-prefix"),
+              ordinal: ordinal++,
+              messageId: MessageId.make(`${WHILE_IDLE_COMPACTION_ID_PREFIX}1`),
+              text: "/compact",
+            },
+          },
+          {
+            label: "assistant_message[raw]",
+            item: {
+              ...asstBase,
+              id: TurnItemId.make("ti:var:raw-asst"),
+              ordinal: ordinal++,
+              messageId: MessageId.make("msg:raw-asst"),
+            },
+          },
+          {
+            label: "assistant_message[mismatched-turn-item-id]",
+            item: {
+              ...asstBase,
+              id: TurnItemId.make("ti:var:mismatched-asst"),
+              ordinal: ordinal++,
+              messageId: MessageId.make("chat-reply:mismatch"),
+            },
+          },
+          {
+            label: "dynamic_tool[mcp-app-completed]",
+            item: {
+              ...toolBase,
+              id: TurnItemId.make("ti:var:mcp-app"),
+              ordinal: ordinal++,
+              toolName: "srv.view",
+              output: {
+                [MCP_APP_OUTPUT_KEY]: {
+                  attachmentId: "att:mcp:1",
+                  server: "srv",
+                  tool: "view",
+                  resourceUri: "ui://srv/view",
+                },
+              },
+            },
+          },
+          {
+            label: "dynamic_tool[generic-completed]",
+            item: {
+              ...toolBase,
+              id: TurnItemId.make("ti:var:generic-tool"),
+              ordinal: ordinal++,
+              output: { ok: true },
+            },
+          },
+        ];
+        cases.push(...variants);
+
+        for (const entry of cases) {
+          const payloadJson = encodeTurnItemJson(entry.item);
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_turn_items (
+              turn_item_id, thread_id, run_id, node_id, provider_turn_id,
+              ordinal, type, status, updated_at, payload_json
+            ) VALUES (
+              ${entry.item.id}, ${threadId}, ${runId}, ${entry.item.nodeId}, ${entry.item.providerTurnId},
+              ${entry.item.ordinal}, ${entry.item.type}, ${entry.item.status},
+              ${DateTime.formatIso(entry.item.updatedAt)}, ${payloadJson}
+            )
+          `;
+        }
+
+        const matchedRows = yield* sql<{ readonly turn_item_id: string }>`
+          SELECT item.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = ${threadId}
+            AND ${ChatHistory.chatCandidateTurnItemSql(sql, "item")}
+        `;
+        const matchedIds = new Set(matchedRows.map((row) => row.turn_item_id));
+
+        for (const entry of cases) {
+          const jsVisible = isChatVisibleTurnItem(entry.item, { forLive: false });
+          const sqlVisible = matchedIds.has(entry.item.id);
+          assert.equal(
+            sqlVisible,
+            jsVisible,
+            `SQL vs JS visibility mismatch for ${entry.label}: sql=${sqlVisible}, js=${jsVisible}`,
+          );
+        }
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "#507: retains completed user_input_request cards with submitted answers in Chat snapshots and history pages",
     () =>
       Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -397,6 +840,23 @@ describe("ChatHistory regressions", () => {
         const ids = snapshot.projection.visibleTurnItems.map((row) => row.item.id);
         assert.include(ids, completedCard.id);
         assert.notInclude(ids, cancelledCard.id);
+
+        // Push the completed card past the 40-item snapshot window and verify history pagination retains it too.
+        for (let i = 2; i <= 25; i += 1) {
+          yield* seedUserAndPublishedReply({ threadId, runIndex: i });
+        }
+        const windowed = yield* projections.getThreadSnapshotWindow(threadId, {
+          rowLimit: ChatHistory.CHAT_HISTORY_PAGE_SIZE,
+        });
+        const windowMeta = ChatHistory.chatWindow(windowed);
+        assert.isDefined(windowMeta?.nextCursor);
+        const olderPage = yield* projections.getThreadHistoryPage(
+          threadId,
+          windowMeta!.nextCursor!,
+        );
+        const olderIds = olderPage.items.map((row) => row.item.id);
+        assert.include(olderIds, completedCard.id);
+        assert.notInclude(olderIds, cancelledCard.id);
       }).pipe(Effect.provide(makeLayer())),
   );
 
@@ -414,7 +874,7 @@ describe("ChatHistory regressions", () => {
 
         // Simulate crash after DROP TRIGGER orchestration_v2_message_search_insert.
         yield* sql`DROP TRIGGER orchestration_v2_message_search_insert`;
-        yield* ChatHistory.syncChatMessageSearchTriggers(sql);
+        yield* syncChatMessageSearchTriggers(sql);
 
         const triggers = yield* sql<{ readonly name: string; readonly sql: string }>`
           SELECT name, sql FROM sqlite_schema
@@ -485,14 +945,26 @@ describe("ChatHistory regressions", () => {
   );
 
   it.effect(
-    "#502: locateTarget ignores rolled-back and false-positive hidden items instead of walking 2,000 rows",
+    "#502: locateTarget ignores rolled-back, un-inherited, and false-positive hidden items instead of walking 2,000 rows",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const projectId = ProjectId.make("project:502");
+        const parentId = ThreadId.make("thread:502:parent");
         const threadId = ThreadId.make("thread:502");
-        yield* createChatThread(threadId, projectId);
+        yield* createChatThread(parentId, projectId);
+        const parentRun1 = yield* seedUserAndPublishedReply({ threadId: parentId, runIndex: 1 });
+        // Fork after parentRun1, then add a later un-inherited run on parent.
+        yield* createChatThread(threadId, projectId, {
+          type: "run",
+          threadId: parentId,
+          runId: parentRun1.runId,
+        });
+        const parentUninherited = yield* seedUserAndPublishedReply({
+          threadId: parentId,
+          runIndex: 2,
+        });
 
         const rolledBack = yield* seedUserAndPublishedReply({
           threadId,
@@ -524,41 +996,46 @@ describe("ChatHistory regressions", () => {
           runIndex: 2,
           extraItems: [fakeHtmlTool],
         });
-        // Add 30 more runs (= 60 visible items > CHAT_HISTORY_PAGE_SIZE=40).
         for (let i = 3; i <= 32; i += 1) {
           yield* seedUserAndPublishedReply({ threadId, runIndex: i });
         }
 
-        const rolledBackWalk = yield* ChatHistory.selectChatSnapshotWindow(
-          sql,
-          threadId,
-          {
-            rowLimit: ChatHistory.CHAT_HISTORY_PAGE_SIZE,
-            anchorItemId: TurnItemId.make(`turn-item:${rolledBack.userMessageId}`),
-          },
-          () => null,
-          (id) => projections.getForkSourceRunIds(id),
-        );
-        assert.isNotNull(rolledBackWalk);
-        assert.isAtMost(rolledBackWalk!.rows.length, ChatHistory.CHAT_HISTORY_PAGE_SIZE);
+        const forkOf = (thread: {
+          readonly forkedFrom: {
+            readonly type: string;
+            readonly threadId?: ThreadId;
+            readonly runId?: RunId;
+          } | null;
+        }) =>
+          thread.forkedFrom?.type === "run" &&
+          thread.forkedFrom.threadId !== undefined &&
+          thread.forkedFrom.runId !== undefined
+            ? { threadId: thread.forkedFrom.threadId, runId: thread.forkedFrom.runId }
+            : null;
 
-        const fakeToolWalk = yield* ChatHistory.selectChatSnapshotWindow(
-          sql,
-          threadId,
-          {
-            rowLimit: ChatHistory.CHAT_HISTORY_PAGE_SIZE,
-            anchorItemId: fakeHtmlTool.id,
-          },
-          () => null,
-          (id) => projections.getForkSourceRunIds(id),
-        );
-        assert.isNotNull(fakeToolWalk);
-        assert.isAtMost(fakeToolWalk!.rows.length, ChatHistory.CHAT_HISTORY_PAGE_SIZE);
+        for (const badAnchor of [
+          TurnItemId.make(`turn-item:${rolledBack.userMessageId}`),
+          fakeHtmlTool.id,
+          TurnItemId.make(`turn-item:${parentUninherited.userMessageId}`),
+        ]) {
+          const walk = yield* ChatHistory.selectChatSnapshotWindow(
+            sql,
+            threadId,
+            {
+              rowLimit: ChatHistory.CHAT_HISTORY_PAGE_SIZE,
+              anchorItemId: badAnchor,
+            },
+            forkOf,
+            (id) => projections.getForkSourceRunIds(id),
+          );
+          assert.isNotNull(walk);
+          assert.isAtMost(walk!.rows.length, ChatHistory.CHAT_HISTORY_PAGE_SIZE);
+        }
       }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect(
-    "#504: chatTimelineMessagePage bounds SQL payload reads to position window and limit",
+    "#504: chatTimelineMessagePage bounds SQL payload reads and preserves boundary/attachment semantics",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -566,11 +1043,13 @@ describe("ChatHistory regressions", () => {
         const threadId = ThreadId.make("thread:504");
         yield* createChatThread(threadId, projectId);
 
+        const targetAtt = ChatAttachmentId.make("att-504-target");
         const visibleRows: Array<ChatHistory.ChatTimelineIndexRow> = [];
         for (let i = 1; i <= 40; i += 1) {
           const { userMessageId, replyMessageId } = yield* seedUserAndPublishedReply({
             threadId,
             runIndex: i,
+            ...(i === 25 ? { userAttachmentId: targetAtt } : {}),
           });
           visibleRows.push(
             {
@@ -599,6 +1078,7 @@ describe("ChatHistory regressions", () => {
         );
         assert.isTrue(forward.hasMore);
         assert.isTrue(forward.hasEarlier);
+        assert.equal(forward.totalItems, visibleRows.length);
         assert.isAtMost(counter.turnItemRowsRead, 16);
 
         counter.reset();
@@ -613,31 +1093,98 @@ describe("ChatHistory regressions", () => {
         assert.isTrue(backward.hasMore);
         assert.isTrue(backward.hasEarlier);
         assert.isAtMost(counter.turnItemRowsRead, 16);
+
+        // Edge cases: start boundary (no earlier), end boundary (no more), limit=0, inverted bounds, attachmentId.
+        const atStart = yield* ChatHistory.chatTimelineMessagePage(sql, visibleRows, {
+          limit: 2,
+        });
+        assert.deepEqual(
+          atStart.items.map((item) => item.position),
+          [0, 1],
+        );
+        assert.isFalse(atStart.hasEarlier);
+        assert.isTrue(atStart.hasMore);
+
+        const atEnd = yield* ChatHistory.chatTimelineMessagePage(sql, visibleRows, {
+          afterPosition: 77,
+          limit: 5,
+        });
+        assert.deepEqual(
+          atEnd.items.map((item) => item.position),
+          [78, 79],
+        );
+        assert.isTrue(atEnd.hasEarlier);
+        assert.isFalse(atEnd.hasMore);
+
+        const zeroLimit = yield* ChatHistory.chatTimelineMessagePage(sql, visibleRows, {
+          afterPosition: 10,
+          beforePosition: 20,
+          limit: 0,
+        });
+        assert.deepEqual(zeroLimit.items, []);
+        assert.isTrue(zeroLimit.hasEarlier);
+        assert.isTrue(zeroLimit.hasMore);
+
+        const inverted = yield* ChatHistory.chatTimelineMessagePage(sql, visibleRows, {
+          afterPosition: 20,
+          beforePosition: 10,
+          limit: 5,
+        });
+        assert.deepEqual(inverted.items, []);
+        assert.isTrue(inverted.hasEarlier);
+        assert.isTrue(inverted.hasMore);
+
+        const withAtt = yield* ChatHistory.chatTimelineMessagePage(sql, visibleRows, {
+          limit: 10,
+          attachmentId: targetAtt,
+        });
+        assert.deepEqual(
+          withAtt.items.map((item) => item.position),
+          [48],
+        );
+        assert.isFalse(withAtt.hasEarlier);
+        assert.isFalse(withAtt.hasMore);
       }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect(
-    "#527: listChatPublishedMessages resolves cursors and scans in bounded SQL batches",
+    "#527 & #526: listChatPublishedMessages resolves cursors, bounds SQL batches, and spans forks cleanly",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
         const projectId = ProjectId.make("project:527");
+        const parentId = ThreadId.make("thread:527:parent");
         const threadId = ThreadId.make("thread:527");
-        yield* createChatThread(threadId, projectId);
+        yield* createChatThread(parentId, projectId);
 
-        const messageIds: Array<MessageId> = [];
-        for (let i = 1; i <= 40; i += 1) {
-          const { userMessageId, replyMessageId } = yield* seedUserAndPublishedReply({
-            threadId,
-            runIndex: i,
-          });
-          messageIds.push(userMessageId, replyMessageId);
+        const parentIds: Array<MessageId> = [];
+        let lastInheritedRunId = RunId.make("run:none");
+        for (let i = 1; i <= 5; i += 1) {
+          const seeded = yield* seedUserAndPublishedReply({ threadId: parentId, runIndex: i });
+          parentIds.push(seeded.userMessageId, seeded.replyMessageId);
+          lastInheritedRunId = seeded.runId;
         }
+        yield* createChatThread(threadId, projectId, {
+          type: "run",
+          threadId: parentId,
+          runId: lastInheritedRunId,
+        });
+        // Add an un-inherited run on parent after the fork point.
+        const uninherited = yield* seedUserAndPublishedReply({ threadId: parentId, runIndex: 6 });
+
+        const childIds: Array<MessageId> = [];
+        for (let i = 1; i <= 35; i += 1) {
+          const seeded = yield* seedUserAndPublishedReply({ threadId, runIndex: i });
+          childIds.push(seeded.userMessageId, seeded.replyMessageId);
+        }
+        const allIds = [...parentIds, ...childIds];
 
         const counter = wrapSqlRowCounter(sql);
         const missing = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
           limit: 5,
           before: "msg:does-not-exist",
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
         });
         assert.equal(missing.kind, "chat");
         if (missing.kind === "chat") {
@@ -645,33 +1192,77 @@ describe("ChatHistory regressions", () => {
         }
         assert.equal(counter.turnItemRowsRead, 0);
 
+        // Un-inherited parent message cursor must also miss with 0 rows read.
+        counter.reset();
+        const uninheritedLookup = yield* ChatHistory.listChatPublishedMessages(
+          counter.sql,
+          threadId,
+          {
+            limit: 5,
+            before: uninherited.userMessageId,
+          },
+        );
+        assert.equal(uninheritedLookup.kind, "chat");
+        if (uninheritedLookup.kind === "chat") {
+          assert.deepEqual(uninheritedLookup.messages, []);
+        }
+        assert.equal(counter.turnItemRowsRead, 0);
+
         counter.reset();
         const latest = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
           limit: 2,
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
         });
         assert.equal(latest.kind, "chat");
         if (latest.kind === "chat") {
           assert.deepEqual(
             latest.messages.map((m) => m.id),
-            messageIds.slice(-2),
+            allIds.slice(-2),
+          );
+        }
+        assert.isAtMost(counter.turnItemRowsRead, 16);
+
+        // Span across the fork boundary (parent -> child) in both ASC (`after`) and DESC (`before`) directions.
+        counter.reset();
+        const crossForkAsc = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
+          limit: 4,
+          after: parentIds[7],
+          before: childIds[5],
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
+        });
+        assert.equal(crossForkAsc.kind, "chat");
+        if (crossForkAsc.kind === "chat") {
+          assert.deepEqual(
+            crossForkAsc.messages.map((m) => m.id),
+            [parentIds[8], parentIds[9], childIds[0], childIds[1]],
           );
         }
         assert.isAtMost(counter.turnItemRowsRead, 16);
 
         counter.reset();
-        const afterPage = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
-          limit: 2,
-          after: messageIds[10],
-          before: messageIds[20],
+        const crossForkDesc = yield* ChatHistory.listChatPublishedMessages(counter.sql, threadId, {
+          limit: 4,
+          before: childIds[2],
         });
-        assert.equal(afterPage.kind, "chat");
-        if (afterPage.kind === "chat") {
+        assert.equal(crossForkDesc.kind, "chat");
+        if (crossForkDesc.kind === "chat") {
           assert.deepEqual(
-            afterPage.messages.map((m) => m.id),
-            messageIds.slice(11, 13),
+            crossForkDesc.messages.map((m) => m.id),
+            [parentIds[8], parentIds[9], childIds[0], childIds[1]],
           );
         }
         assert.isAtMost(counter.turnItemRowsRead, 16);
+
+        // Inverted cursors return empty immediately.
+        const inverted = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
+          limit: 5,
+          after: childIds[5],
+          before: parentIds[2],
+        });
+        assert.equal(inverted.kind, "chat");
+        if (inverted.kind === "chat") {
+          assert.deepEqual(inverted.messages, []);
+        }
       }).pipe(Effect.provide(makeLayer())),
   );
 });

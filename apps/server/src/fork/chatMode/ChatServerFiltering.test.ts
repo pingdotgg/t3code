@@ -72,6 +72,7 @@ import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AnalyticsService from "../../telemetry/AnalyticsService.ts";
 import { projectLaunchedThreadResultForWire, subscribeOrchestrationV2Thread } from "../../ws.ts";
+import { syncChatMessageSearchTriggers } from "../sqliteStartup.ts";
 import { isChatVisibleStoredEvent } from "./ChatFilter.ts";
 import * as ChatHistory from "./ChatHistory.ts";
 
@@ -1690,7 +1691,7 @@ describe("T3-4 Chat server-side filtering", () => {
             INSERT INTO orchestration_v2_message_search (rowid, text) VALUES (new.rowid, '');
           END
         `;
-        yield* ChatHistory.syncChatMessageSearchTriggers(sql);
+        yield* syncChatMessageSearchTriggers(sql);
         const [upgradedTrigger] = yield* sql<{ readonly sql: string }>`
           SELECT sql FROM sqlite_schema
           WHERE type = 'trigger' AND name = 'orchestration_v2_message_search_insert'
@@ -3120,7 +3121,7 @@ describe("T3-4 Chat server-side filtering", () => {
         assert.equal(preSyncRows[0]?.count, 1);
 
         // 8a: syncChatMessageSearchTriggers upgrades triggers AND purges the stale unpublished raw row.
-        yield* ChatHistory.syncChatMessageSearchTriggers(sql);
+        yield* syncChatMessageSearchTriggers(sql);
         const postSyncRows = yield* sql<{ readonly count: number }>`
           SELECT COUNT(*) AS count FROM orchestration_v2_message_search
           WHERE orchestration_v2_message_search MATCH '"LEGACY_FTS_RAW_LEAK_TOKEN"'

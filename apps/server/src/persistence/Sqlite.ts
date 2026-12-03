@@ -10,7 +10,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
-import { syncChatMessageSearchTriggers } from "../fork/chatMode/ChatHistory.ts";
+import { runForkSqliteStartup } from "../fork/sqliteStartup.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -99,18 +99,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
     }).pipe(Effect.withSpan("Sqlite.setup")),
   );
 
-const dropRetiredForkTables = Effect.fn("SqlitePersistence.dropRetiredForkTables")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const legacy = yield* sql`
-    SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'fork_display_mode_told'
-  `;
-  if (legacy.length > 0) {
-    yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
-  }
-  yield* syncChatMessageSearchTriggers(sql);
-});
-
-const layerSetup = makeLayerSetup(runMigrations().pipe(Effect.andThen(dropRetiredForkTables())));
+const layerSetup = makeLayerSetup(runMigrations().pipe(Effect.andThen(runForkSqliteStartup())));
 
 const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<never, E, R>) =>
   Effect.fn("makeSqlitePersistenceLive")(function* (dbPath: string) {
