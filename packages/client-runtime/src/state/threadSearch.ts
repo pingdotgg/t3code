@@ -31,6 +31,25 @@ const sentThreadOpens = new Map<string, number>();
 const localThreadOpens = new Map<string, number>();
 let localThreadOpensVersion = 0;
 let lastOpenedThreadKey: string | null = null;
+// The palette query that picked each thread, until the thread's visit tracker
+// sends the open with it.
+const pickedThreadQueries = new Map<string, string>();
+
+/**
+ * Records a palette pick, so the thread view sends its open with the query,
+ * even within the dedupe window, and retries it like any other open.
+ */
+export function pickThreadOpen(environmentId: EnvironmentId, threadId: string, query: string) {
+  pickedThreadQueries.set(`${environmentId}:${threadId}`, query);
+}
+
+/** Takes the query a palette pick left for this thread's open, if any. */
+export function takePickedThreadQuery(environmentId: EnvironmentId, threadId: string) {
+  const key = `${environmentId}:${threadId}`;
+  const query = pickedThreadQueries.get(key);
+  pickedThreadQueries.delete(key);
+  return query;
+}
 
 /**
  * Records that this client opened a thread, and says whether to send the open
