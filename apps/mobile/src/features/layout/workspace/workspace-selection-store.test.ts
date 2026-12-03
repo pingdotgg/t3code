@@ -164,7 +164,11 @@ import {
   registerComposerDraftEnvironmentReader,
   resetRemovedComposerDraftEnvironmentsForTests,
 } from "../../../state/new-task-draft-key";
-import { newTaskFlowKey, updateNewTaskFlowState } from "../../threads/new-task-flow-state";
+import {
+  newTaskFlowKey,
+  pruneNewTaskFlowStates,
+  updateNewTaskFlowState,
+} from "../../threads/new-task-flow-state";
 import {
   clearLiveWorkspaceSelectionsForEnvironment,
   currentWorkspaceSelections,
@@ -656,5 +660,68 @@ describe("workspace-selection-store", () => {
     });
     expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
     expect(mocks.updateBootSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("preserves retargeted draft ownership across workspace tab switches that prune the flow", () => {
+    const ENV_B = "environment-2";
+    const draftKey = "new-task:retargeted-tab-switch";
+    const liveDraftEnvironments = new Map<string, string>([[draftKey, ENV_B]]);
+    registerComposerDraftEnvironmentReader((key) => liveDraftEnvironments.get(key));
+
+    mocks.catalogReady = true;
+    mocks.presentations = new Map([
+      [ENVIRONMENT_ID, {}],
+      [ENV_B, {}],
+    ]);
+
+    const draftRoute = {
+      key: "draft-tab-switch-1",
+      name: "Thread",
+      params: { draft: { environmentId: ENVIRONMENT_ID, projectId: "project-a" } },
+    };
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [{ key: "home-1", name: "Home" }, draftRoute],
+      stale: false,
+      type: "stack",
+    });
+
+    // User retargets the draft from A to B.
+    const flowKey = newTaskFlowKey(draftRoute)!;
+    updateNewTaskFlowState(flowKey, {
+      draftKey,
+      environmentId: EnvironmentId.make(ENV_B),
+    });
+
+    // User switches to Settings on iPad: the workspace still remembers threadsDraft,
+    // while navigation prunes the draft route's flow state.
+    const settingsState = {
+      index: 2,
+      key: "stack",
+      routeNames: ["Home", "Settings", "SettingsEnvironments"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        { key: "settings-1", name: "Settings" },
+        { key: "settings-envs-1", name: "SettingsEnvironments" },
+      ],
+      stale: false as const,
+      type: "stack" as const,
+    };
+    recordWorkspaceSelections(settingsState);
+    pruneNewTaskFlowStates(settingsState);
+
+    // Case 1: Removing A must keep B's remembered draft even though route params still name A.
+    mocks.presentations = new Map([[ENV_B, {}]]);
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+    expect(currentWorkspaceSelections().threadsDraft?.key).toBe("draft-tab-switch-1");
+
+    // Case 2: Removing B must clear B's remembered draft even after the flow was pruned.
+    recordRemovedComposerDraftEnvironment(draftKey, ENV_B);
+    liveDraftEnvironments.delete(draftKey);
+    mocks.presentations = new Map();
+    clearLiveWorkspaceSelectionsForEnvironment(ENV_B);
+    expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
   });
 });
