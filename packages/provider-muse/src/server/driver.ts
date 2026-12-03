@@ -170,10 +170,7 @@ export const MuseDriver: ProviderDriver<
             ? previous
             : yield* readProbedAccount(provider.auth, rawAccount);
           if (account !== previous) {
-            const switched =
-              previous?.identity !== undefined &&
-              account?.identity !== undefined &&
-              previous.identity !== account.identity;
+            const switched = previous !== undefined && previous.identity !== account?.identity;
             if (switched || account?.noSubscription) yield* Ref.set(latestUsage, undefined);
             yield* Ref.set(probedAccount, account);
           }
