@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
+  promptTitle,
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -17,14 +18,23 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import { copySorted } from "@t3tools/shared/Array";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
-const PROMPT_TITLE_LIMIT = 80;
-
 export type SubagentRowTone = "working" | "completed" | "failed" | "stopped";
+
+export function orderAgentsSheetRows<T extends Pick<OrchestrationV2Subagent, "status">>(
+  subagents: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  return copySorted(
+    subagents,
+    (left, right) =>
+      Number(isActiveSubagentStatus(right.status)) - Number(isActiveSubagentStatus(left.status)),
+  );
+}
 
 export interface SubagentRowPresentation {
   readonly title: string;
@@ -82,9 +92,7 @@ function rowTitle(
   if (title) return formatSubagentDisplayTitle(title);
   const prompt = subagent.prompt.trim();
   if (prompt.length === 0) return resolve(msg("Subagent"));
-  return prompt.length > PROMPT_TITLE_LIMIT
-    ? `${prompt.slice(0, PROMPT_TITLE_LIMIT - 3)}...`
-    : prompt;
+  return promptTitle(prompt);
 }
 
 function rowTone(status: OrchestrationV2Subagent["status"]): SubagentRowTone {
@@ -101,19 +109,19 @@ function rowStatusLabel(
   switch (status) {
     case "pending":
     case "running":
-      return resolve(msg("Working", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Working`);
     case "waiting":
-      return resolve(msg("Waiting", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Waiting`);
     case "idle":
-      return resolve(msg("Idle", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Idle`);
     case "completed":
-      return resolve(msg("Completed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Completed`);
     case "failed":
-      return resolve(msg("Failed", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Failed`);
     case "cancelled":
-      return resolve(msg("Cancelled", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Cancelled`);
     case "interrupted":
-      return resolve(msg("Interrupted", { $context: "agent status" }));
+      return resolve(msg({ context: "agent status" })`Interrupted`);
   }
 }
 
@@ -172,7 +180,7 @@ export function workflowRail(
       title:
         items.length === 0
           ? resolve(msg("Agents"))
-          : resolve(msg("Other", { $context: "group of agents outside any workflow phase" })),
+          : resolve(msg({ context: "group of agents outside any workflow phase" })`Other`),
       members: group.unphasedMembers,
     });
   }
