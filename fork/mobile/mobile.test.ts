@@ -107,7 +107,10 @@ NodeTest.test("the phone says the fork's name and port, and no T3 host", () => {
 
 NodeTest.test("T3's account, updates, observation and push service have stand-ins", () => {
   for (const name of Object.keys(STAND_INS))
-    NodeAssert.ok(NodeFS.existsSync(NodePath.join(import.meta.dirname, "stubs", STAND_INS[name])), name);
+    NodeAssert.ok(
+      NodeFS.existsSync(NodePath.join(import.meta.dirname, "stubs", STAND_INS[name])),
+      name,
+    );
   NodeAssert.equal(
     standInFor("/x/node_modules/expo-notifications/build/index.js", "./getExpoPushTokenAsync"),
     "expoPush.ts",

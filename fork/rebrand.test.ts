@@ -21,7 +21,11 @@ function sources(root: string): ReadonlyArray<string> {
     const out: Array<string> = [];
     const walk = (dir: string) => {
       for (const entry of NodeFS.readdirSync(NodePath.join(root, dir), { withFileTypes: true })) {
-        if (/^(?:node_modules|dist[\w-]*|\.[\w-]+|ios|android|build|release|test-out|gate-out)$/.test(entry.name))
+        if (
+          /^(?:node_modules|dist[\w-]*|\.[\w-]+|ios|android|build|release|test-out|gate-out)$/.test(
+            entry.name,
+          )
+        )
           continue;
         const at = `${dir}/${entry.name}`;
         if (entry.isDirectory()) walk(at);
@@ -294,7 +298,10 @@ const HOLDS: ReadonlyArray<readonly [string, string]> = [
   ["apps/desktop/scripts/electron-launcher.mjs", `: "${DESKTOP_ID}";`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", `"${DESKTOP_ID}"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", 'APP_BASE_NAME = "Invincible";'],
-  ["apps/desktop/src/app/DesktopUserData.ts", '{ current: "invincible-app", legacy: "T3 Code (Alpha)" }'],
+  [
+    "apps/desktop/src/app/DesktopUserData.ts",
+    '{ current: "invincible-app", legacy: "T3 Code (Alpha)" }',
+  ],
   ["apps/desktop/src/app/DesktopApp.ts", "FORK_FIRST_LAUNCH_COMMAND: boolean = false;"],
   ["apps/desktop/src/app/DesktopCliShim.ts", '"invapp.cmd" : "invapp"'],
   ["apps/desktop/package.json", '"productName": "Invincible"'],
@@ -326,7 +333,10 @@ NodeTest.test("no source default names T3 Code's home, and no bundle an SSH host
     "apps/server/src/device/sshDeviceScript.ts",
   ])
     NodeAssert.doesNotMatch(read(file), /["/']\.t3["/']/, file);
-  NodeAssert.doesNotMatch(rebrand(read("packages/ssh/src/tunnel.ts")), /\$HOME\/\.t3\b|readlink \.t3\b/);
+  NodeAssert.doesNotMatch(
+    rebrand(read("packages/ssh/src/tunnel.ts")),
+    /\$HOME\/\.t3\b|readlink \.t3\b/,
+  );
 });
 
 NodeTest.test("no word of a Git host's, a secret's or a voice's says agent", () => {
@@ -358,20 +368,23 @@ NodeTest.test("no word of a Git host's, a secret's or a voice's says agent", () 
   NodeAssert.ok(files > 10, String(files));
 });
 
-NodeTest.test("upstream's releases are found nowhere: npm's package and GitHub's repository", () => {
-  NodeAssert.equal(
-    rebrand("http.get(`https://registry.npmjs.org/t3/${spec}`)"),
-    "http.get(`https://unset.invalid/${spec}`)",
-  );
-  NodeAssert.equal(
-    rebrand('const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";'),
-    'const CLI_RELEASE_REPOSITORY = "unset.invalid/app";',
-  );
-  NodeAssert.equal(
-    rebrand('const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";'),
-    'const RELEASES_URL = "https://unset.invalid/releases";',
-  );
-});
+NodeTest.test(
+  "upstream's releases are found nowhere: npm's package and GitHub's repository",
+  () => {
+    NodeAssert.equal(
+      rebrand("http.get(`https://registry.npmjs.org/t3/${spec}`)"),
+      "http.get(`https://unset.invalid/${spec}`)",
+    );
+    NodeAssert.equal(
+      rebrand('const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";'),
+      'const CLI_RELEASE_REPOSITORY = "unset.invalid/app";',
+    );
+    NodeAssert.equal(
+      rebrand('const RELEASES_URL = "https://github.com/pingdotgg/t3code/releases";'),
+      'const RELEASES_URL = "https://unset.invalid/releases";',
+    );
+  },
+);
 
 NodeTest.test("an SSH host's home is this one's", () => {
   NodeAssert.equal(
@@ -384,48 +397,60 @@ NodeTest.test("an SSH host's home is this one's", () => {
   );
 });
 
-NodeTest.test("the wording is a build's: upstream's tests and its dev server read upstream's words", () => {
-  const plugin = rebrandPlugin();
-  NodeAssert.equal(plugin.apply, "build");
-  NodeAssert.equal(plugin.transformIndexHtml.order, "post");
-  NodeAssert.equal(
-    plugin.transformIndexHtml.handler("<title>T3 Code (Beta)</title>"),
-    "<title>Invincible (Beta)</title>",
-  );
-});
+NodeTest.test(
+  "the wording is a build's: upstream's tests and its dev server read upstream's words",
+  () => {
+    const plugin = rebrandPlugin();
+    NodeAssert.equal(plugin.apply, "build");
+    NodeAssert.equal(plugin.transformIndexHtml.order, "post");
+    NodeAssert.equal(
+      plugin.transformIndexHtml.handler("<title>T3 Code (Beta)</title>"),
+      "<title>Invincible (Beta)</title>",
+    );
+  },
+);
 
-NodeTest.test("no triage, release lookup, feedback or hosted approval is offered to clients", () => {
-  const source = NodeFS.readFileSync(
-    NodePath.join(import.meta.dirname, "..", "apps/server/src/environment/ServerEnvironment.ts"),
-    "utf8",
-  );
-  for (const capability of ["triage", "npmReleaseLookup", "agentFeedback", "mcpHostedApproval"])
-    NodeAssert.doesNotMatch(source, new RegExp(`^\\s+${capability}: true,$`, "m"), capability);
-});
+NodeTest.test(
+  "no triage, release lookup, feedback or hosted approval is offered to clients",
+  () => {
+    const source = NodeFS.readFileSync(
+      NodePath.join(import.meta.dirname, "..", "apps/server/src/environment/ServerEnvironment.ts"),
+      "utf8",
+    );
+    for (const capability of ["triage", "npmReleaseLookup", "agentFeedback", "mcpHostedApproval"])
+      NodeAssert.doesNotMatch(source, new RegExp(`^\\s+${capability}: true,$`, "m"), capability);
+  },
+);
 
-NodeTest.test("no T3 Code profile is taken over by what is built: its names are the fork's own there", () => {
-  const read = (file: string) =>
-    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
-  for (const file of [
-    "apps/desktop/src/app/DesktopUserData.ts",
-    "apps/desktop/src/app/DesktopLegacyLocalStorage.ts",
-  ])
-    NodeAssert.doesNotMatch(rebrand(read(file), file), /T3 Code|"t3code"/, file);
-});
+NodeTest.test(
+  "no T3 Code profile is taken over by what is built: its names are the fork's own there",
+  () => {
+    const read = (file: string) =>
+      NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
+    for (const file of [
+      "apps/desktop/src/app/DesktopUserData.ts",
+      "apps/desktop/src/app/DesktopLegacyLocalStorage.ts",
+    ])
+      NodeAssert.doesNotMatch(rebrand(read(file), file), /T3 Code|"t3code"/, file);
+  },
+);
 
-NodeTest.test("the URL scheme is the fork's in what is built, everywhere upstream spells it", () => {
-  const read = (file: string) =>
-    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
-  for (const file of [
-    "apps/desktop/src/electron/ElectronProtocol.ts",
-    "apps/server/src/httpCors.ts",
-    "packages/shared/src/remote.ts",
-    "packages/shared/src/promptLinks.ts",
-    "packages/shared/src/codexAuthHandoff.ts",
-    "packages/shared/src/providerAuthReturnUrl.ts",
-  ]) {
-    const built = rebrand(read(file), file);
-    NodeAssert.doesNotMatch(built, /\bt3code(?:-dev)?:/, file);
-    NodeAssert.match(built, new RegExp(`\\b${SCHEME}\\b`), file);
-  }
-});
+NodeTest.test(
+  "the URL scheme is the fork's in what is built, everywhere upstream spells it",
+  () => {
+    const read = (file: string) =>
+      NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
+    for (const file of [
+      "apps/desktop/src/electron/ElectronProtocol.ts",
+      "apps/server/src/httpCors.ts",
+      "packages/shared/src/remote.ts",
+      "packages/shared/src/promptLinks.ts",
+      "packages/shared/src/codexAuthHandoff.ts",
+      "packages/shared/src/providerAuthReturnUrl.ts",
+    ]) {
+      const built = rebrand(read(file), file);
+      NodeAssert.doesNotMatch(built, /\bt3code(?:-dev)?:/, file);
+      NodeAssert.match(built, new RegExp(`\\b${SCHEME}\\b`), file);
+    }
+  },
+);

@@ -8,7 +8,9 @@ import * as NodeZlib from "node:zlib";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "..");
 if (NodeFS.existsSync(NodePath.join(ROOT, ".git"))) {
-  console.error("icons.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout");
+  console.error(
+    "icons.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout",
+  );
   process.exit(1);
 }
 const RECTS = [
@@ -175,7 +177,12 @@ write(
         { src: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
         { src: "/icon-192x192.png", sizes: "192x192", type: "image/png", purpose: "any" },
         { src: "/icon-512x512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-        { src: "/icon-maskable-512x512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+        {
+          src: "/icon-maskable-512x512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "maskable",
+        },
       ],
     },
     null,

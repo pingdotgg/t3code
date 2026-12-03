@@ -5,5 +5,12 @@
     "types": ["node", "electron"],
     "lib": ["ESNext", "DOM", "esnext.disposable"]
   },
-  "include": ["src", "vite.config.ts", "../../scripts/lib", "../../fork/ids.ts", "../../fork/rebrand.ts", "../../fork/test-names.ts"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../../scripts/lib",
+    "../../fork/ids.ts",
+    "../../fork/rebrand.ts",
+    "../../fork/test-names.ts"
+  ]
 }

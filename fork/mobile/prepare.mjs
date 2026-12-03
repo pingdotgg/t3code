@@ -23,13 +23,18 @@ export const EDITS = [
 
 export function prepared(text, { file, from, to }) {
   const parts = text.split(from);
-  if (parts.length !== 2) throw new Error(`${file}: ${JSON.stringify(from)} is there ${parts.length - 1} times, not once`);
+  if (parts.length !== 2)
+    throw new Error(
+      `${file}: ${JSON.stringify(from)} is there ${parts.length - 1} times, not once`,
+    );
   return parts.join(to);
 }
 
 if (import.meta.main) {
   if (NodeFS.existsSync(NodePath.join(ROOT, ".git"))) {
-    console.error("prepare.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout");
+    console.error(
+      "prepare.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout",
+    );
     process.exit(1);
   }
   for (const edit of EDITS) {

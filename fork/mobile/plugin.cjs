@@ -11,7 +11,10 @@ function withoutDeveloperKeys(config) {
   return withInfoPlist(config, (cfg) => {
     delete cfg.modResults.NSBonjourServices;
     cfg.modResults.CFBundleURLTypes = [
-      { CFBundleURLName: `${cfg.ios.bundleIdentifier}.links`, CFBundleURLSchemes: [].concat(cfg.scheme) },
+      {
+        CFBundleURLName: `${cfg.ios.bundleIdentifier}.links`,
+        CFBundleURLSchemes: [].concat(cfg.scheme),
+      },
     ];
     return cfg;
   });
@@ -31,7 +34,11 @@ function withOneShareScheme(config) {
   return withDangerousMod(config, [
     "ios",
     (cfg) => {
-      const plist = path.join(cfg.modRequest.platformProjectRoot, "expo-sharing-extension", "Info.plist");
+      const plist = path.join(
+        cfg.modRequest.platformProjectRoot,
+        "expo-sharing-extension",
+        "Info.plist",
+      );
       const list = /(<key>MainTargetUrlScheme<\/key>\s*)<array>[\s\S]*?<\/array>/;
       const text = fs.readFileSync(plist, "utf8");
       if (!list.test(text) && !/<key>MainTargetUrlScheme<\/key>\s*<string>/.test(text))

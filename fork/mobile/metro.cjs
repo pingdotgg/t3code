@@ -31,7 +31,10 @@ exports.withFork = function withFork(config) {
   const resolveRequest = config.resolver?.resolveRequest;
   return {
     ...config,
-    transformer: { ...config.transformer, babelTransformerPath: path.join(__dirname, "transformer.cjs") },
+    transformer: {
+      ...config.transformer,
+      babelTransformerPath: path.join(__dirname, "transformer.cjs"),
+    },
     resolver: {
       ...config.resolver,
       resolveRequest(context, name, platform) {

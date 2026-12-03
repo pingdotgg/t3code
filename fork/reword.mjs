@@ -9,7 +9,9 @@ import { rebrand } from "./rebrand.ts";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "..");
 if (NodeFS.existsSync(NodePath.join(ROOT, ".git"))) {
-  console.error("reword.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout");
+  console.error(
+    "reword.mjs rewrites upstream's files: run it in a copy that is built, not in a checkout",
+  );
   process.exit(1);
 }
 const files = process.argv.slice(2);

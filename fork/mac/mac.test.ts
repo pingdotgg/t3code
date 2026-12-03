@@ -33,7 +33,12 @@ function app(
 ): string {
   const at = NodePath.join(folder, "Invincible.app");
   const contents = NodePath.join(at, "Contents");
-  const bundle = (path: string, bundleId: string, name: string, extra: Record<string, string> = {}) => {
+  const bundle = (
+    path: string,
+    bundleId: string,
+    name: string,
+    extra: Record<string, string> = {},
+  ) => {
     NodeFS.mkdirSync(path, { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(path, "Info.plist"),
@@ -59,7 +64,8 @@ function app(
   });
   program(NodePath.join(contents, "MacOS/Invincible"));
   program(NodePath.join(contents, "Resources/helper"));
-  if (feed) NodeFS.writeFileSync(NodePath.join(contents, "Resources/app-update.yml"), "provider: github\n");
+  if (feed)
+    NodeFS.writeFileSync(NodePath.join(contents, "Resources/app-update.yml"), "provider: github\n");
   const helper = NodePath.join(contents, "Frameworks/Invincible Helper.app/Contents");
   bundle(helper, `${id}.helper`, "Invincible Helper");
   program(NodePath.join(helper, "MacOS/Invincible Helper"));
@@ -86,23 +92,46 @@ function inFolder(body: (folder: string) => void) {
   }
 }
 
-NodeTest.test("the fork's app is signed, says it is unofficial, and keeps every text it asks with", mac, () =>
-  inFolder((folder) => {
-    const at = app(folder, NEEDED);
-    const done = signed(at);
-    NodeAssert.equal(done.status, 0, done.stderr);
-    NodeAssert.equal(run("/usr/bin/codesign", ["--verify", "--deep", "--strict", at]).status, 0);
-    NodeAssert.match(
-      run("/usr/libexec/PlistBuddy", ["-c", "Print :NSHumanReadableCopyright", `${at}/Contents/Info.plist`]).stdout,
-      /^Unofficial\./,
-    );
-  }),
+NodeTest.test(
+  "the fork's app is signed, says it is unofficial, and keeps every text it asks with",
+  mac,
+  () =>
+    inFolder((folder) => {
+      const at = app(folder, NEEDED);
+      const done = signed(at);
+      NodeAssert.equal(done.status, 0, done.stderr);
+      NodeAssert.equal(run("/usr/bin/codesign", ["--verify", "--deep", "--strict", at]).status, 0);
+      NodeAssert.match(
+        run("/usr/libexec/PlistBuddy", [
+          "-c",
+          "Print :NSHumanReadableCopyright",
+          `${at}/Contents/Info.plist`,
+        ]).stdout,
+        /^Unofficial\./,
+      );
+    }),
 );
 for (const [why, made, said] of [
-  ["it lost a text it needs", (folder: string) => app(folder, NEEDED.slice(1)), /has no NSLocalNetworkUsageDescription/],
-  ["it is T3 Code's id", (folder: string) => app(folder, NEEDED, { id: "com.t3tools.t3code" }), /isn't sh\.invincible\.desk's/],
-  ["a text names T3 Code", (folder: string) => app(folder, NEEDED, { words: "T3 Code needs this" }), /still names T3 Code/],
-  ["it has an update feed", (folder: string) => app(folder, NEEDED, { feed: true }), /has an update feed/],
+  [
+    "it lost a text it needs",
+    (folder: string) => app(folder, NEEDED.slice(1)),
+    /has no NSLocalNetworkUsageDescription/,
+  ],
+  [
+    "it is T3 Code's id",
+    (folder: string) => app(folder, NEEDED, { id: "com.t3tools.t3code" }),
+    /isn't sh\.invincible\.desk's/,
+  ],
+  [
+    "a text names T3 Code",
+    (folder: string) => app(folder, NEEDED, { words: "T3 Code needs this" }),
+    /still names T3 Code/,
+  ],
+  [
+    "it has an update feed",
+    (folder: string) => app(folder, NEEDED, { feed: true }),
+    /has an update feed/,
+  ],
 ] as const)
   NodeTest.test(`an app is not signed where ${why}`, mac, () =>
     inFolder((folder) => {
@@ -115,5 +144,7 @@ NodeTest.test("signing looks before and after", () => {
   const text = NodeFS.readFileSync(NodePath.join(HERE, "sign.sh"), "utf8");
   NodeAssert.ok(text.indexOf('"$HERE/plist.sh" "$APP"') < text.indexOf("codesign --verify"));
   NodeAssert.match(text.trimEnd(), /"\$HERE\/plist\.sh" --check "\$APP"$/);
-  NodeAssert.ok(NodeFS.readFileSync(NodePath.join(HERE, "plist.sh"), "utf8").includes(`ID=${DESKTOP_ID}`));
+  NodeAssert.ok(
+    NodeFS.readFileSync(NodePath.join(HERE, "plist.sh"), "utf8").includes(`ID=${DESKTOP_ID}`),
+  );
 });

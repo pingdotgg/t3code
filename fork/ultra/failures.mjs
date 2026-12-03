@@ -16,11 +16,16 @@ for (const name of NodeFS.readdirSync(out).sort()) {
   if (NodeFS.existsSync(report)) {
     const { testResults = [] } = JSON.parse(NodeFS.readFileSync(report, "utf8"));
     for (const file of testResults) {
-      const at = file.name.replace(/^.*?\/(apps|packages|scripts|evals|infra|oxlint-plugin-t3code)\//, "$1/");
+      const at = file.name.replace(
+        /^.*?\/(apps|packages|scripts|evals|infra|oxlint-plugin-t3code)\//,
+        "$1/",
+      );
       const failed = (file.assertionResults ?? []).filter((one) => one.status === "failed");
       for (const one of failed) lines.push(`${suite}\t${at}\t${one.fullName}`);
       if (failed.length === 0 && file.status === "failed")
-        lines.push(`${suite}\t${at}\t(the file failed: ${String(file.message ?? "").split("\n")[0]})`);
+        lines.push(
+          `${suite}\t${at}\t(the file failed: ${String(file.message ?? "").split("\n")[0]})`,
+        );
       found += failed.length === 0 && file.status === "failed" ? 1 : failed.length;
     }
   }

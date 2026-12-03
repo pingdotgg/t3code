@@ -104,7 +104,8 @@ export function withFork<C extends Config>(upstream: C): C {
   return {
     ...rest,
     slug: "invincible",
-    scheme: variant === "production" || variant === undefined ? [IOS_SCHEME, SCHEME] : config.scheme,
+    scheme:
+      variant === "production" || variant === undefined ? [IOS_SCHEME, SCHEME] : config.scheme,
     version: MOBILE_VERSION,
     // No updates but the App Store's.
     updates: { enabled: false },

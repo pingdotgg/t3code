@@ -45,25 +45,25 @@ latest seldom meets an edit of ours.
    table), `fork/test-names.ts` puts the fork's name in its place as the test is loaded, file by file and name by name;
    `node --test fork/test-names.test.ts` fails a rule that no longer meets its file. No upstream test is skipped.
 
-|                                        | T3 Code                                | Invincible (inv2)                                        |
-| -------------------------------------- | -------------------------------------- | -------------------------------------------------------- |
-| Home                                   | `~/.t3`                                | `~/.invincible-app` (also on an SSH or WSL host)          |
-| Server port                            | 3773                                   | 7480                                                     |
-| Dev server ports                       | 13773, 5733                            | 17480, 5733                                              |
-| URL scheme                             | `t3code`, `t3code-dev`                 | `invapp`, `invapp-dev` (in a build)                      |
-| Desktop id                             | `com.t3tools.t3code`                   | `sh.invincible.desk`                                     |
-| iPhone id                              | `com.t3tools.t3code`                   | `sh.invincible.bot` (the existing app)                   |
-| Android id                             | `com.t3tools.t3code`                   | `sh.invincible.app`                                      |
-| Chromium profile (Application Support) | `t3code-v2`                            | `invincible-app`                                         |
-| Keychain item (Electron safe storage)  | T3 Code Beta                           | Invincible Beta                                          |
-| Linux desktop entry                    | `com.t3tools.T3Code.desktop`           | `sh.invincible.desk.desktop` (in a build)                |
-| Browser partitions                     | `persist:t3code-preview-`              | `persist:invapp-preview-`                                |
-| Session cookies                        | `t3_session*`                          | `invapp_session*`                                        |
-| Background service                     | `t3code`, `com.t3tools.t3code.service` | `invincible-app`, `sh.invincible.desk.service`           |
-| App control socket                     | `t3code-<uid>/…`                       | `invapp-<uid>/…`                                         |
-| Managed policy                         | `/etc/t3code` and the like             | `/etc/invincible-app` and the like                       |
-| Command                                | `t3`                                   | `invapp`                                                 |
-| Worktree branches, checkpoint refs     | `t3/…`, `refs/t3/…`                    | `inv/…`, `refs/invapp/…` (refs: in a build)              |
+|                                        | T3 Code                                | Invincible (inv2)                                |
+| -------------------------------------- | -------------------------------------- | ------------------------------------------------ |
+| Home                                   | `~/.t3`                                | `~/.invincible-app` (also on an SSH or WSL host) |
+| Server port                            | 3773                                   | 7480                                             |
+| Dev server ports                       | 13773, 5733                            | 17480, 5733                                      |
+| URL scheme                             | `t3code`, `t3code-dev`                 | `invapp`, `invapp-dev` (in a build)              |
+| Desktop id                             | `com.t3tools.t3code`                   | `sh.invincible.desk`                             |
+| iPhone id                              | `com.t3tools.t3code`                   | `sh.invincible.bot` (the existing app)           |
+| Android id                             | `com.t3tools.t3code`                   | `sh.invincible.app`                              |
+| Chromium profile (Application Support) | `t3code-v2`                            | `invincible-app`                                 |
+| Keychain item (Electron safe storage)  | T3 Code Beta                           | Invincible Beta                                  |
+| Linux desktop entry                    | `com.t3tools.T3Code.desktop`           | `sh.invincible.desk.desktop` (in a build)        |
+| Browser partitions                     | `persist:t3code-preview-`              | `persist:invapp-preview-`                        |
+| Session cookies                        | `t3_session*`                          | `invapp_session*`                                |
+| Background service                     | `t3code`, `com.t3tools.t3code.service` | `invincible-app`, `sh.invincible.desk.service`   |
+| App control socket                     | `t3code-<uid>/…`                       | `invapp-<uid>/…`                                 |
+| Managed policy                         | `/etc/t3code` and the like             | `/etc/invincible-app` and the like               |
+| Command                                | `t3`                                   | `invapp`                                         |
+| Worktree branches, checkpoint refs     | `t3/…`, `refs/t3/…`                    | `inv/…`, `refs/invapp/…` (refs: in a build)      |
 
 Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds the source to them.
 
@@ -71,57 +71,57 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 33 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
-| File | Why |
-| --- | --- |
-| `apps/desktop/package.json` | Product name `Invincible` (Electron's app name and data folder) |
-| `apps/desktop/scripts/electron-launcher.mjs` | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's |
-| `apps/desktop/src/app/DesktopApp.ts` | Port 7480; the command is not installed on first launch (Settings installs it) |
-| `apps/desktop/src/app/DesktopCliCommand.ts` | The command is `invapp` |
-| `apps/desktop/src/app/DesktopCliShim.ts` | The command's launcher is `invapp` |
-| `apps/desktop/src/app/DesktopEnvironment.ts` | Name `Invincible` (and so the Keychain item); app id `sh.invincible.desk` |
-| `apps/desktop/src/app/DesktopStatePaths.ts` | Home `~/.invincible-app` |
-| `apps/desktop/src/app/DesktopUserData.ts` | Chromium profile `invincible-app` (`-dev`); old profiles' names are the fork's in a build |
-| `apps/desktop/src/preview/BrowserSession.ts` | Browser partitions `persist:invapp-preview-` |
-| `apps/desktop/src/wsl/DesktopWslEnvironment.ts` | Home in WSL |
-| `apps/desktop/tsconfig.json` | Lists the fork files its config imports (a composite project) |
-| `apps/desktop/vite.config.ts` | The wording in its build; the test names in its tests |
-| `apps/server/src/auth/ReusableDevAuth.ts` | Dev cookie `invapp_dev_session_*` |
-| `apps/server/src/auth/utils.ts` | Session cookie `invapp_session*` |
-| `apps/server/src/cli/browser.ts` | Home |
-| `apps/server/src/cloud/bootService.ts` | Background service names `invincible-app`, `sh.invincible.desk.service` |
-| `apps/server/src/config.ts` | Port 7480 |
-| `apps/server/src/device/SshDeviceHost.ts` | Home on an SSH device host |
-| `apps/server/src/device/sshDeviceScript.ts` | Home on an SSH device host |
-| `apps/server/src/environment/ServerEnvironment.ts` | No triage, release lookup, hosted approval or agent feedback offered to clients |
-| `apps/server/src/os-jank.ts` | Home |
-| `apps/server/src/project/AgentSessionScanner.ts` | Its own worktrees are left out of imports, as T3 Code's are |
-| `apps/server/src/telemetry/AnalyticsService.ts` | Usage data only where asked for |
-| `apps/server/vite.config.ts` | The wording in its build |
-| `apps/web/src/components/chat/useComposerSend.ts` | No prompt to star T3 Code's repository |
-| `apps/web/src/components/settings/SettingsPanels.tsx` | No store links to T3 Code's phone apps; About says the app is unofficial |
-| `apps/web/tsconfig.json` | Lists the fork files it imports (a composite project) |
-| `apps/web/vite.config.ts` | The wording in its build |
-| `packages/shared/src/desktopAppControl.ts` | App control socket `invapp-<uid>`, pipe `invapp-desk-*` |
-| `packages/shared/src/git.ts` | New worktree branches under `inv/` |
-| `packages/shared/src/managedPolicyFile.ts` | Managed policy at `/etc/invincible-app` and the like |
-| `scripts/dev-runner.ts` | Dev ports 17480/5733; the dev runner's home and the live database it seeds from are the fork's |
-| `vite.config.ts` | The test names in the tests that run under it (packages, scripts, the server) |
+| File                                                  | Why                                                                                            |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                |
+| `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's  |
+| `apps/desktop/src/app/DesktopApp.ts`                  | Port 7480; the command is not installed on first launch (Settings installs it)                 |
+| `apps/desktop/src/app/DesktopCliCommand.ts`           | The command is `invapp`                                                                        |
+| `apps/desktop/src/app/DesktopCliShim.ts`              | The command's launcher is `invapp`                                                             |
+| `apps/desktop/src/app/DesktopEnvironment.ts`          | Name `Invincible` (and so the Keychain item); app id `sh.invincible.desk`                      |
+| `apps/desktop/src/app/DesktopStatePaths.ts`           | Home `~/.invincible-app`                                                                       |
+| `apps/desktop/src/app/DesktopUserData.ts`             | Chromium profile `invincible-app` (`-dev`); old profiles' names are the fork's in a build      |
+| `apps/desktop/src/preview/BrowserSession.ts`          | Browser partitions `persist:invapp-preview-`                                                   |
+| `apps/desktop/src/wsl/DesktopWslEnvironment.ts`       | Home in WSL                                                                                    |
+| `apps/desktop/tsconfig.json`                          | Lists the fork files its config imports (a composite project)                                  |
+| `apps/desktop/vite.config.ts`                         | The wording in its build; the test names in its tests                                          |
+| `apps/server/src/auth/ReusableDevAuth.ts`             | Dev cookie `invapp_dev_session_*`                                                              |
+| `apps/server/src/auth/utils.ts`                       | Session cookie `invapp_session*`                                                               |
+| `apps/server/src/cli/browser.ts`                      | Home                                                                                           |
+| `apps/server/src/cloud/bootService.ts`                | Background service names `invincible-app`, `sh.invincible.desk.service`                        |
+| `apps/server/src/config.ts`                           | Port 7480                                                                                      |
+| `apps/server/src/device/SshDeviceHost.ts`             | Home on an SSH device host                                                                     |
+| `apps/server/src/device/sshDeviceScript.ts`           | Home on an SSH device host                                                                     |
+| `apps/server/src/environment/ServerEnvironment.ts`    | No triage, release lookup, hosted approval or agent feedback offered to clients                |
+| `apps/server/src/os-jank.ts`                          | Home                                                                                           |
+| `apps/server/src/project/AgentSessionScanner.ts`      | Its own worktrees are left out of imports, as T3 Code's are                                    |
+| `apps/server/src/telemetry/AnalyticsService.ts`       | Usage data only where asked for                                                                |
+| `apps/server/vite.config.ts`                          | The wording in its build                                                                       |
+| `apps/web/src/components/chat/useComposerSend.ts`     | No prompt to star T3 Code's repository                                                         |
+| `apps/web/src/components/settings/SettingsPanels.tsx` | No store links to T3 Code's phone apps; About says the app is unofficial                       |
+| `apps/web/tsconfig.json`                              | Lists the fork files it imports (a composite project)                                          |
+| `apps/web/vite.config.ts`                             | The wording in its build                                                                       |
+| `packages/shared/src/desktopAppControl.ts`            | App control socket `invapp-<uid>`, pipe `invapp-desk-*`                                        |
+| `packages/shared/src/git.ts`                          | New worktree branches under `inv/`                                                             |
+| `packages/shared/src/managedPolicyFile.ts`            | Managed policy at `/etc/invincible-app` and the like                                           |
+| `scripts/dev-runner.ts`                               | Dev ports 17480/5733; the dev runner's home and the live database it seeds from are the fork's |
+| `vite.config.ts`                                      | The test names in the tests that run under it (packages, scripts, the server)                  |
 
 ## The fork's own files
 
-| Path | What |
-| --- | --- |
-| `fork/ids.ts`, `fork/attribution.ts` | Names and ids; the sentence About shows |
-| `fork/rebrand.ts`, `fork/rebrand.test.ts` | The wording of a build, and its test |
-| `fork/check-dist.mjs` | Fails a build that still names T3 |
-| `fork/test-names.ts`, `fork/test-names.test.ts` | The fork's names in upstream's tests, as they are loaded |
-| `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/` | A built copy's icons and packaging words |
-| `fork/upstream-merge.sh` | Taking upstream's changes |
-| `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh` | Building and testing on Ultra |
-| `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone |
-| `fork/mini-build.sh`, `fork/mac/` | The Mac app: built on the mini, signed on the MacBook |
-| `fork/mobile/` | The phone app's identity and look-through |
-| `fork/push/` | A zone's Apple push sender |
+| Path                                                                                                                                                                                                                                            | What                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `fork/ids.ts`, `fork/attribution.ts`                                                                                                                                                                                                            | Names and ids; the sentence About shows                  |
+| `fork/rebrand.ts`, `fork/rebrand.test.ts`                                                                                                                                                                                                       | The wording of a build, and its test                     |
+| `fork/check-dist.mjs`                                                                                                                                                                                                                           | Fails a build that still names T3                        |
+| `fork/test-names.ts`, `fork/test-names.test.ts`                                                                                                                                                                                                 | The fork's names in upstream's tests, as they are loaded |
+| `fork/icons.mjs`, `fork/reword.mjs`, `fork/mac/app-icon.icon/`                                                                                                                                                                                  | A built copy's icons and packaging words                 |
+| `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                |
+| `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                            |
+| `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                       |
+| `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
+| `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
+| `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
 
 ## Taking upstream's changes
 

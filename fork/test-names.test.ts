@@ -25,7 +25,10 @@ NodeTest.test("it changes the tests it names, as they are loaded, and nothing el
   const text = NodeFS.readFileSync(NodePath.join(ROOT, file!), "utf8");
   NodeAssert.ok(plugin.transform(text, NodePath.join("/any/checkout", file!)) !== null);
   NodeAssert.equal(plugin.transform(text, "/any/checkout/apps/server/src/other.test.ts"), null);
-  NodeAssert.equal(plugin.transform(text, NodePath.join("/any/checkout", file!.replace(".test.", "."))), null);
+  NodeAssert.equal(
+    plugin.transform(text, NodePath.join("/any/checkout", file!.replace(".test.", "."))),
+    null,
+  );
 });
 
 NodeTest.test("the configs the tests run under have it", () => {

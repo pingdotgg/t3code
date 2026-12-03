@@ -62,7 +62,10 @@ NodeTest.test("a whole gate of the commit passes", () => {
   gate(dir, SHA);
   const asked = askGate(dir);
   NodeAssert.equal(asked.status, 0, asked.stdout);
-  NodeAssert.match(asked.stdout, new RegExp(`^gate passed: ${SHA} \\(${SUITES.length} suites\\)$`, "m"));
+  NodeAssert.match(
+    asked.stdout,
+    new RegExp(`^gate passed: ${SHA} \\(${SUITES.length} suites\\)$`, "m"),
+  );
 });
 
 for (const [why, change, sha] of [
@@ -86,14 +89,17 @@ for (const [why, change, sha] of [
     NodeAssert.doesNotMatch(asked.stdout, /gate passed/);
   });
 
-NodeTest.test("a suite whose failures are all upstream's own passes, where the verdict says so", () => {
-  const dir = temp();
-  gate(dir, SHA, {
-    exits: { "pkg-packages-p3": "1" },
-    known: "pkg-packages-p3\tpackages/p3/a.test.ts\tneeds libsecret\n",
-  });
-  NodeAssert.equal(askGate(dir).status, 0);
-});
+NodeTest.test(
+  "a suite whose failures are all upstream's own passes, where the verdict says so",
+  () => {
+    const dir = temp();
+    gate(dir, SHA, {
+      exits: { "pkg-packages-p3": "1" },
+      known: "pkg-packages-p3\tpackages/p3/a.test.ts\tneeds libsecret\n",
+    });
+    NodeAssert.equal(askGate(dir).status, 0);
+  },
+);
 
 /** fork/release-ultra.sh in a clean repository of its own, with `ssh` standing in for the build machine. */
 function release(gateFor: string | null, env: Readonly<Record<string, string>> = {}) {
@@ -112,14 +118,21 @@ function release(gateFor: string | null, env: Readonly<Record<string, string>> =
   const git = (...args: string[]) =>
     NodeChildProcess.execFileSync("git", ["-C", repo, ...args], {
       encoding: "utf8",
-      env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.invalid",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.invalid",
+      },
     }).trim();
   git("init", "-q");
   git("add", ".");
   git("commit", "-q", "-m", "x");
   const sha = git("rev-parse", "HEAD");
   const machine = temp();
-  if (gateFor !== null) gate(NodePath.join(machine, `inv2-${sha.slice(0, 12)}`), gateFor === "self" ? sha : gateFor);
+  if (gateFor !== null)
+    gate(NodePath.join(machine, `inv2-${sha.slice(0, 12)}`), gateFor === "self" ? sha : gateFor);
   const bin = temp();
   const log = NodePath.join(bin, "ssh.log");
   NodeFS.writeFileSync(
@@ -137,19 +150,23 @@ function release(gateFor: string | null, env: Readonly<Record<string, string>> =
     ].join("\n"),
     { mode: 0o755 },
   );
-  const run = NodeChildProcess.spawnSync("bash", [NodePath.join(repo, "fork", "release-ultra.sh")], {
-    encoding: "utf8",
-    env: {
-      PATH: `${bin}:${process.env.PATH}`,
-      HOME: process.env.HOME ?? "/",
-      SSH_LOG: log,
-      MACHINE: machine,
-      INVAPP_BUILD_HOST: "root@build.invalid",
-      INVAPP_ZONE: "trial",
-      INVAPP_PORT: "7600",
-      ...env,
+  const run = NodeChildProcess.spawnSync(
+    "bash",
+    [NodePath.join(repo, "fork", "release-ultra.sh")],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        HOME: process.env.HOME ?? "/",
+        SSH_LOG: log,
+        MACHINE: machine,
+        INVAPP_BUILD_HOST: "root@build.invalid",
+        INVAPP_ZONE: "trial",
+        INVAPP_PORT: "7600",
+        ...env,
+      },
     },
-  });
+  );
   const calls = NodeFS.existsSync(log)
     ? NodeFS.readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
     : [];
@@ -176,7 +193,10 @@ NodeTest.test("with a whole gate of the commit, it goes on to build as invreleas
   // The stand-in stops at the first thing after the gate: the release build's folder.
   NodeAssert.notEqual(run.status, 0);
   NodeAssert.match(run.stdout, /^gate passed: /m);
-  NodeAssert.match(calls[1]!, /runuser -u invrelease .* test -e \/home\/invrelease\/src\/rel-[0-9a-f]{12}$/);
+  NodeAssert.match(
+    calls[1]!,
+    /runuser -u invrelease .* test -e \/home\/invrelease\/src\/rel-[0-9a-f]{12}$/,
+  );
   for (const call of calls.slice(1)) NodeAssert.match(call, /runuser -u invrelease /);
 });
 

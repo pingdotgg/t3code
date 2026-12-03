@@ -17,7 +17,10 @@ const PARTITIONS: ReadonlyArray<Rule> = [
 ];
 /** The desktop app's name, where it is the current one's: not "T3 Code (Alpha)" or "(Dev)", the names of old profiles. */
 const DESKTOP_NAME: ReadonlyArray<Rule> = [
-  [/T3 Code(?= \$\{stage\}| \(\$\{stage\}\)| \((?:Beta|Nightly)\)|[ ](?:Beta|Nightly|Dev)["'`])/g, "Invincible"],
+  [
+    /T3 Code(?= \$\{stage\}| \(\$\{stage\}\)| \((?:Beta|Nightly)\)|[ ](?:Beta|Nightly|Dev)["'`])/g,
+    "Invincible",
+  ],
 ];
 const COMMAND: ReadonlyArray<Rule> = [
   [/(?<=["'`/])t3(?=["'`]|\.cmd\b|\.exe\b)/g, "invapp"],
@@ -123,7 +126,8 @@ function rulesFor(id: string): ReadonlyArray<Rule> | undefined {
 
 export function testNames(text: string, rules: ReadonlyArray<Rule>): string {
   return rules.reduce(
-    (out, [from, to]) => (typeof from === "string" ? out.replaceAll(from, to) : out.replace(from, to)),
+    (out, [from, to]) =>
+      typeof from === "string" ? out.replaceAll(from, to) : out.replace(from, to),
     text,
   );
 }

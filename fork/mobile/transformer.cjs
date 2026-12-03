@@ -27,6 +27,9 @@ module.exports = {
   getCacheKey: (...args) => `${upstream.getCacheKey?.(...args) ?? ""}:${wording}`,
   transform(props) {
     const file = path.resolve(props.options?.projectRoot ?? mobile, props.filename);
-    return upstream.transform({ ...props, src: isRebranded(file) ? phoneWords(props.src, file) : props.src });
+    return upstream.transform({
+      ...props,
+      src: isRebranded(file) ? phoneWords(props.src, file) : props.src,
+    });
   },
 };

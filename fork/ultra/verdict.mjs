@@ -22,7 +22,10 @@ const unexpected = failed.filter((line) => !known.has(line));
 const passedNow = [...known].filter((line) => !failed.includes(line));
 NodeFS.writeFileSync(
   NodePath.join(out, "known.txt"),
-  failed.filter((line) => known.has(line)).map((line) => `${line}\n`).join(""),
+  failed
+    .filter((line) => known.has(line))
+    .map((line) => `${line}\n`)
+    .join(""),
 );
 NodeFS.writeFileSync(
   NodePath.join(out, "verdict.txt"),
