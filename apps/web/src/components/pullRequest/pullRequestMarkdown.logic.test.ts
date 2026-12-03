@@ -117,6 +117,54 @@ describe("splitPullRequestBody", () => {
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
   });
+
+  it.each([
+    ["escaped opening bracket", "a\\[b"],
+    ["escaped closing bracket", "a\\]b"],
+    ["escaped trailing backslash", "a\\\\"],
+  ])("keeps a footnote with an %s across lifted video", (_kind, label) => {
+    const body = [
+      `See[^${label}].`,
+      "https://github.com/user-attachments/assets/a.mp4",
+      `[^${label}]: note`,
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", undefined],
+      ["markdown", "only"],
+    ]);
+    const render = (segment: (typeof segments)[number]) => {
+      if (segment.kind !== "markdown") return { refs: [], text: "" };
+      const tree = wordsHast(segment.text, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: segment.footnotes
+          ? pullRequestFootnoteExtensions(undefined, segment.footnotes)
+          : {},
+      });
+      const refs: Array<unknown> = [];
+      let text = "";
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type === "text") text += child.value;
+          if (child.type !== "element") continue;
+          if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
+            refs.push(child.properties.href);
+          }
+          visit(child);
+        }
+      };
+      visit(tree);
+      return { refs, text };
+    };
+    expect(render(segments[0]!).refs).toEqual(["#user-content-fn-1"]);
+    expect(render(segments[3]!).text).toContain("note");
+  });
+
   it("renders a body whose footnote seeds pass the budget as one document", () => {
     const body = Array.from({ length: 400 }, () => "x[^a][^a][^a]\n\nhttps://example.com/demo.mp4")
       .concat("[^a]: note")
