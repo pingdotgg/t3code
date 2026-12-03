@@ -135,10 +135,13 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
     yield* play.click(HtmlLocator.role("button", { name: "Write guide" }));
     yield* play.expect(Locator.text("Wire the shared services layer")).toExist();
 
-    yield* play.fire(HtmlLocator.role("button", { name: /^#142 / }), "contextmenu", {
-      x: 10,
-      y: 10,
-    });
+    // As apps/web, the link menu opens from the row's number.
+    yield* play.fire(
+      Locator.inside(HtmlLocator.role("button", { name: /^#142 / }), Locator.text("#142")),
+      "contextmenu",
+      { x: 10, y: 10 },
+    );
+    yield* play.expect(HtmlLocator.role("menuitem", { name: "Open on GitHub" })).toExist();
     yield* play.expect(HtmlLocator.role("menuitem", { name: "Copy link" })).toExist();
     yield* play.click(HtmlLocator.role("menuitem", { name: "Copy link" }));
 

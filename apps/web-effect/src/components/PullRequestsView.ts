@@ -1,4 +1,8 @@
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import {
+  sourceControlClients,
+  UNKNOWN_SOURCE_CONTROL_CLIENT,
+} from "@t3tools/client-runtime/source-control-clients";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Stream from "effect/Stream";
 import {
@@ -14,6 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part, select } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   ArrowDownUp,
   CircleCheck,
@@ -162,7 +167,12 @@ type SavedView = typeof SavedView.Type;
 /** apps/web's PULL_REQUEST_SAVED_VIEWS: the same key and shape, so both apps list the same views. */
 const savedViewsStore = storedJson("t3.pullRequests.savedViews", Schema.Array(SavedView));
 
-const RowMenu = Schema.Struct({ key: Schema.String, x: Schema.Number, y: Schema.Number });
+const RowMenu = Schema.Struct({
+  key: Schema.String,
+  x: Schema.Number,
+  y: Schema.Number,
+  provider: Schema.optional(SourceControlProviderKind),
+});
 
 export const PullRequestEnvironment = Schema.Struct({
   environmentId: EnvironmentId,
@@ -250,7 +260,12 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   PointedAtRow: { reference: PullRequestRefArgs },
   LeftRow: {},
   PressedListKey: { key: Schema.String },
-  OpenedRowMenu: { key: Schema.String, x: Schema.Number, y: Schema.Number },
+  OpenedRowMenu: {
+    key: Schema.String,
+    x: Schema.Number,
+    y: Schema.Number,
+    provider: Schema.optional(SourceControlProviderKind),
+  },
   DismissedRowMenu: {},
   PickedRowMenuItem: { value: Schema.String },
   SucceededCopy: { label: Schema.String, copied: Schema.Boolean },
@@ -426,13 +441,20 @@ const isListSort = Schema.is(PullRequestListSort);
 
 const GROUP_ICONS = { authored: PenLine, reviewRequested: Eye, others: Users } as const;
 
-const ROW_MENU_ITEMS = [
-  { value: "open", label: msg("Open on host") },
-  { value: "review", label: msg("Review in thread") },
-  { value: "copy-link", label: msg("Copy link"), separatorBefore: true },
-  { value: "copy-number", label: msg("Copy number") },
-  { value: "copy-branch", label: msg("Copy branch name") },
-] as const;
+/** apps/web's pull request link menu, opened from a row's number. */
+const rowMenuItems = (provider: SourceControlProviderKind | undefined, m: M) => {
+  const host = sourceControlClients.get(provider);
+  return [
+    { value: "copy-link", label: m(msg("Copy link")) },
+    {
+      value: "open",
+      label:
+        host === UNKNOWN_SOURCE_CONTROL_CLIENT
+          ? m(msg("Open on host"))
+          : m(msg`Open on ${{ host: host.label }}`),
+    },
+  ];
+};
 
 const panelWidthStore = storedJson("t3code:pull-request-panel-width", Schema.NullOr(Schema.Number));
 const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
@@ -828,11 +850,11 @@ export const PullRequestsView = Html.component({
         const { localRoute, commands } = navigate($, selectPatch(entryRef(next)));
         return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
       },
-      OpenedRowMenu: ($, { key, x, y }) => {
+      OpenedRowMenu: ($, { key, x, y, provider }) => {
         const m = messagesFor($.reads.i18n.locale);
-        return $.evolve({ rowMenu: { key, x, y } }).run(
+        return $.evolve({ rowMenu: { key, x, y, provider } }).run(
           ...nativeRowMenu<PullRequestsMessage>(
-            ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
+            rowMenuItems(provider, m),
             { x, y },
             (value) => PullRequestsMessage.PickedRowMenuItem({ value }),
             () => PullRequestsMessage.DismissedRowMenu(),
@@ -852,19 +874,8 @@ export const PullRequestsView = Html.component({
         switch (value) {
           case "open":
             return step.run(OpenExternal.make({ url: entry.url }));
-          case "review":
-            return step.emit(
-              PullRequestsEvents.RequestedLaunchThread({
-                project: { environmentId: entry.environmentId, projectId: entry.projectId },
-                prompt: `Review pull request #${entry.number} (${entry.title}): ${entry.url}`,
-              }),
-            );
           case "copy-link":
             return step.run(copy(entry.url, m(msg("Copied"))));
-          case "copy-number":
-            return step.run(copy(`#${entry.number}`, m(msg("Copied"))));
-          case "copy-branch":
-            return step.run(copy(entry.headBranch, m(msg("Branch name copied"))));
           default:
             return step;
         }
@@ -1470,9 +1481,6 @@ export const PullRequestsView = Html.component({
               .class(
                 "group/pr-row flex w-full min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 py-2.5 pr-1 text-left transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring",
               )
-              .on("contextmenu", ({ x, y }) => PullRequestsMessage.OpenedRowMenu({ key, x, y }), {
-                preventDefault: true,
-              })
               .on("pointerenter", () =>
                 PullRequestsMessage.PointedAtRow({ reference: entryRef(entry) }),
               )
@@ -1491,37 +1499,46 @@ export const PullRequestsView = Html.component({
                       ),
                   ),
                 h.span.class("min-w-0 flex-1").children(
-                  h.span
-                    .class("flex min-w-0 items-center gap-1.5")
-                    .children(
-                      h.span
-                        .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
-                        .children(`#${entry.number}`),
-                      h.span.class("min-w-0 truncate text-sm").children(entry.title),
-                      entry.checksState || entry.reviewDecision
-                        ? h.span
-                            .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)
-                            .children(
-                              entry.checksState ? ChecksStateGlyph(h, entry.checksState, m) : null,
-                              entry.reviewDecision
-                                ? ReviewDecisionGlyph(h, entry.reviewDecision, m)
-                                : null,
-                            )
-                        : null,
-                      h.span
-                        .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS}`)
-                        .children(
-                          entry.stack
-                            ? h.span
-                                .class("inline-flex items-center gap-1 text-muted-foreground")
-                                .children(
-                                  LucideIcon(h, Layers, { size: 12 }),
-                                  `${entry.stack.position}/${entry.stack.size}`,
-                                )
-                            : null,
-                          DiffStat(h, entry, "shrink-0 font-mono"),
-                        ),
-                    ),
+                  h.span.class("flex min-w-0 items-center gap-1.5").children(
+                    h.span
+                      .class("shrink-0 font-mono text-xs tabular-nums text-muted-foreground")
+                      .on(
+                        "contextmenu",
+                        ({ x, y }) =>
+                          PullRequestsMessage.OpenedRowMenu({
+                            key,
+                            x,
+                            y,
+                            provider: entry.provider,
+                          }),
+                        { preventDefault: true },
+                      )
+                      .children(`#${entry.number}`),
+                    h.span.class("min-w-0 truncate text-sm").children(entry.title),
+                    entry.checksState || entry.reviewDecision
+                      ? h.span
+                          .class(`flex shrink-0 items-center gap-1 ${TEXT_2XS}`)
+                          .children(
+                            entry.checksState ? ChecksStateGlyph(h, entry.checksState, m) : null,
+                            entry.reviewDecision
+                              ? ReviewDecisionGlyph(h, entry.reviewDecision, m)
+                              : null,
+                          )
+                      : null,
+                    h.span
+                      .class(`ml-auto flex shrink-0 items-center gap-1.5 ${TEXT_2XS}`)
+                      .children(
+                        entry.stack
+                          ? h.span
+                              .class("inline-flex items-center gap-1 text-muted-foreground")
+                              .children(
+                                LucideIcon(h, Layers, { size: 12 }),
+                                `${entry.stack.position}/${entry.stack.size}`,
+                              )
+                          : null,
+                        DiffStat(h, entry, "shrink-0 font-mono"),
+                      ),
+                  ),
                   h.span
                     .class(
                       `@container/pr-row-meta flex min-w-0 items-center gap-1.5 overflow-hidden ${TEXT_2XS} text-muted-foreground`,
@@ -1976,7 +1993,7 @@ export const PullRequestsView = Html.component({
                 label: m(msg("Pull request actions")),
                 x: model.rowMenu.x,
                 y: model.rowMenu.y,
-                items: ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
+                items: rowMenuItems(model.rowMenu.provider, m),
                 onPick: (value) => PullRequestsMessage.PickedRowMenuItem({ value }),
                 onClose: () => PullRequestsMessage.DismissedRowMenu(),
               })

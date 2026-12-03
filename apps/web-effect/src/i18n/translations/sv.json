@@ -6208,11 +6208,8 @@
   "4b4ad632c9537c6e": "Läs in appen igen",
   "7cb779231e4f820f": "Parkopplar med den här miljön",
   "99858026f977832b": "Validerar parkopplingslänken och förbereder din session.",
-  "9bf7f9fb43165b8d": "Granska i tråd",
-  "f26ab6a2e936b241": "Kopiera nummer",
-  "620720c79310b6cc": "Kopiera grennamn",
+  "90affb45e8855742": ["Öppna på ", ["host"]],
   "536afa69113b3cdc": "PR:er som väntar på min granskning",
-  "f02a7d2cb457ef60": "Grennamnet kopierades",
   "7d63b633f9abbc41": [
     [
       "total",
@@ -8927,6 +8924,7 @@
     ]
   ],
   "2fd424dc7463044a": "En genomgång av diffen och vad som är värt att läsa noga.",
+  "9bf7f9fb43165b8d": "Granska i tråd",
   "c91c01fe3601b4bb": "Skriv guide",
   "d1def024f139f121": "Redo för granskning",
   "5a5b5cef22274c05": "Konvertera till utkast",
@@ -9041,6 +9039,7 @@
       }
     ]
   ],
+  "f02a7d2cb457ef60": "Grennamnet kopierades",
   "b1c1e3e9d293a9fe": [
     [
       "count",

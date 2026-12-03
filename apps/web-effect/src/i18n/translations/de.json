@@ -6319,11 +6319,8 @@
   "4b4ad632c9537c6e": "App neu laden",
   "7cb779231e4f820f": "Kopplung mit dieser Umgebung",
   "99858026f977832b": "Der Kopplungslink wird geprüft und deine Sitzung vorbereitet.",
-  "9bf7f9fb43165b8d": "Im Thread prüfen",
-  "f26ab6a2e936b241": "Nummer kopieren",
-  "620720c79310b6cc": "Branch-Name kopieren",
+  "90affb45e8855742": ["Auf ", ["host"], " öffnen"],
   "536afa69113b3cdc": "PRs mit Review-Anfrage an mich",
-  "f02a7d2cb457ef60": "Branch-Name kopiert",
   "7d63b633f9abbc41": [
     [
       "total",
@@ -9042,6 +9039,7 @@
     ]
   ],
   "2fd424dc7463044a": "Ein Rundgang durch den Diff und was du genau lesen solltest.",
+  "9bf7f9fb43165b8d": "Im Thread prüfen",
   "c91c01fe3601b4bb": "Leitfaden schreiben",
   "d1def024f139f121": "Bereit für Review",
   "5a5b5cef22274c05": "In Entwurf umwandeln",
@@ -9150,6 +9148,7 @@
       }
     ]
   ],
+  "f02a7d2cb457ef60": "Branch-Name kopiert",
   "b1c1e3e9d293a9fe": [
     [
       "count",

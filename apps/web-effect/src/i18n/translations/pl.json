@@ -6934,11 +6934,8 @@
   "4b4ad632c9537c6e": "Odśwież aplikację",
   "7cb779231e4f820f": "Parowanie z tym środowiskiem",
   "99858026f977832b": "Sprawdzanie linku parowania i przygotowywanie Twojej sesji.",
-  "9bf7f9fb43165b8d": "Przejrzyj w wątku",
-  "f26ab6a2e936b241": "Kopiuj numer",
-  "620720c79310b6cc": "Skopiuj nazwę gałęzi",
+  "90affb45e8855742": ["Otwórz na ", ["host"]],
   "536afa69113b3cdc": "Pull requesty oczekujące na mój przegląd",
-  "f02a7d2cb457ef60": "Skopiowano nazwę gałęzi",
   "7d63b633f9abbc41": [
     [
       "total",
@@ -9855,6 +9852,7 @@
     ]
   ],
   "2fd424dc7463044a": "Przewodnik po różnicach i wskazówki, co czytać uważnie.",
+  "9bf7f9fb43165b8d": "Przejrzyj w wątku",
   "c91c01fe3601b4bb": "Napisz przewodnik",
   "d1def024f139f121": "Gotowy do przeglądu",
   "5a5b5cef22274c05": "Przekształć w wersję roboczą",
@@ -9995,6 +9993,7 @@
       }
     ]
   ],
+  "f02a7d2cb457ef60": "Skopiowano nazwę gałęzi",
   "b1c1e3e9d293a9fe": [
     [
       "count",

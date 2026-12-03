@@ -6099,11 +6099,8 @@
   "4b4ad632c9537c6e": "Reload app",
   "7cb779231e4f820f": "Pairing with this environment",
   "99858026f977832b": "Validating the pairing link and preparing your session.",
-  "9bf7f9fb43165b8d": "Review in thread",
-  "f26ab6a2e936b241": "Copy number",
-  "620720c79310b6cc": "Copy branch name",
+  "90affb45e8855742": ["Open on ", ["host"]],
   "536afa69113b3cdc": "PRs Requesting My Review",
-  "f02a7d2cb457ef60": "Branch name copied",
   "7d63b633f9abbc41": [
     [
       "total",
@@ -8784,6 +8781,7 @@
     ]
   ],
   "2fd424dc7463044a": "A walk through the diff and what to read closely.",
+  "9bf7f9fb43165b8d": "Review in thread",
   "c91c01fe3601b4bb": "Write guide",
   "d1def024f139f121": "Ready for review",
   "5a5b5cef22274c05": "Convert to draft",
@@ -8916,6 +8914,7 @@
     ],
     " branch"
   ],
+  "f02a7d2cb457ef60": "Branch name copied",
   "b1c1e3e9d293a9fe": [
     [
       "count",

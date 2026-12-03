@@ -6257,11 +6257,8 @@
   "4b4ad632c9537c6e": "Recarregar o app",
   "7cb779231e4f820f": "Pareando com este ambiente",
   "99858026f977832b": "Validando o link de pareamento e preparando sua sessão.",
-  "9bf7f9fb43165b8d": "Revisar na thread",
-  "f26ab6a2e936b241": "Copiar número",
-  "620720c79310b6cc": "Copiar nome do branch",
+  "90affb45e8855742": ["Abrir no ", ["host"]],
   "536afa69113b3cdc": "PRs que pedem minha revisão",
-  "f02a7d2cb457ef60": "Nome do branch copiado",
   "7d63b633f9abbc41": [
     [
       "total",
@@ -8981,6 +8978,7 @@
     ]
   ],
   "2fd424dc7463044a": "Um passeio pelo diff e pelo que ler com atenção.",
+  "9bf7f9fb43165b8d": "Revisar na thread",
   "c91c01fe3601b4bb": "Escrever guia",
   "d1def024f139f121": "Pronto para revisão",
   "5a5b5cef22274c05": "Converter em rascunho",
@@ -9097,6 +9095,7 @@
       }
     ]
   ],
+  "f02a7d2cb457ef60": "Nome do branch copiado",
   "b1c1e3e9d293a9fe": [
     [
       "count",
