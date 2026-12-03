@@ -445,11 +445,13 @@ text:
     to: "kin-dev:"
     exact: true
   # One Avalon Flow hosted app for both release lines.
-  - files: [packages/shared/src/connectAuth.ts, packages/shared/src/providerAuthReturnUrl.ts]
+  - files: [packages/shared/src/connectAuth.ts]
+    fullBrandOnly: true
     from: "https://app.t3.codes"
     to: "https://app.avalonflow.app"
     exact: true
   - files: [apps/server/src/cloud/publicConfig.ts]
+    fullBrandOnly: true
     from: "https://nightly.app.t3.codes"
     to: "https://app.avalonflow.app"
     exact: true
@@ -713,7 +715,6 @@ text:
       - apps/server/src/cli/connect.ts
       - apps/server/src/cli/runningServer.ts
       - apps/server/src/cloud/RelayClientLedger.ts
-      - apps/server/src/cloud/bootService.ts
       - apps/server/src/device/DeviceToolchain.ts
       - apps/server/src/device/SshDeviceHost.ts
       - apps/server/src/feedback/FeedbackReport.ts
@@ -730,6 +731,11 @@ text:
       - apps/server/src/preview/ServerBrowserPage.ts
       - apps/server/src/serviceLauncher.ts
       - apps/server/src/startupAccess.ts
+    from: T3 Code
+    to: Avalon Flow
+
+  - files: [apps/server/src/cloud/bootService.ts]
+    fullBrandOnly: true
     from: T3 Code
     to: Avalon Flow
 
@@ -1065,7 +1071,7 @@ text:
     to: Start Avalon Flow there first.
   - files: [apps/web/src/components/HostedEmptyState.tsx]
     from: "t3 pair"
-    to: "node apps/server/src/bin.ts pair"
+    to: "node ~/kin-current/apps/server/dist/bin.mjs pair"
     exact: true
   - files: [apps/web/src/components/HostedEmptyState.tsx]
     from: Or download the desktop app
@@ -1299,148 +1305,30 @@ scopes:
 
   host:
     reason: >-
-      Source-built host diagnostics, hosted web links, release and telemetry safeguards, and
-      related web UI. Keep ~/.t3, native URL schemes, service and package identities, policy
-      keys, git author identity and the SSH runtime home. Mixed files skip fullBrandOnly rules.
+      Source-built host startup grace and recovery guidance in the journal, web app and
+      exports. Keep the upstream hosted sign-in and approval URLs and runtime identities.
     files:
-      - apps/server/src/auth/EnvironmentAuth.ts
-      - apps/server/src/auth/McpOAuth.ts
-      - apps/server/src/background/KeepAwake.ts
-      - apps/server/src/binCli.ts
-      - apps/server/src/cli/app.ts
-      - apps/server/src/cli/connect.ts
-      - apps/server/src/cli/environment.ts
-      - apps/server/src/cli/install.ts
-      - apps/server/src/cli/pair.ts
-      - apps/server/src/cli/runningServer.ts
-      - apps/server/src/cli/server.ts
-      - apps/server/src/cli/service.ts
-      - apps/server/src/cli/theme.ts
-      - apps/server/src/cli/thread.ts
-      - apps/server/src/cli/triage.ts
-      - apps/server/src/cli/uninstall.ts
-      - apps/server/src/cli/up.ts
-      - apps/server/src/cli/update.ts
       - apps/server/src/cloud/CliTokenManager.ts
       - apps/server/src/cloud/CloudLink.ts
       - apps/server/src/cloud/ConnectReachability.ts
-      - apps/server/src/cloud/RelayClientLedger.ts
-      - apps/server/src/cloud/bootService.ts
-      - apps/server/src/cloud/pinnedRuntime.ts
-      - apps/server/src/cloud/publicConfig.ts
       - apps/server/src/cloud/relayResponse.ts
       - apps/server/src/cloud/selfUpdate.ts
       - apps/server/src/cloud/servicePreflight.ts
-      - apps/server/src/device/DeviceToolchain.ts
-      - apps/server/src/device/SshDeviceHost.ts
-      - apps/server/src/environment/ServerEnvironment.ts
-      - apps/server/src/feedback/FeedbackReport.ts
-      - apps/server/src/httpResponseErrorGuard.ts
-      - apps/server/src/issue/IssueService.ts
       - apps/server/src/kin/work/exportBundle.ts
-      - apps/server/src/mcpApps/McpSignIn.ts
-      - apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
-      - apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-      - apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
-      - apps/server/src/orchestration-v2/pullRequestWatch.ts
-      - apps/server/src/peer/PeerClientPairing.ts
-      - apps/server/src/peer/PeerLinks.ts
-      - apps/server/src/peer/PeerMcpClient.ts
-      - apps/server/src/peer/PeerThreadRelay.ts
-      - apps/server/src/peer/handoff/HandoffGit.ts
       - apps/server/src/persistence/DatabaseMaintenance.ts
-      - apps/server/src/persistence/Sqlite.ts
-      - apps/server/src/policy/policyTemplates.ts
-      - apps/server/src/preview/PreviewBrowserHost.ts
-      - apps/server/src/preview/PreviewTunnel.ts
-      - apps/server/src/preview/ServerBrowser.ts
-      - apps/server/src/preview/ServerBrowserPage.ts
-      - apps/server/src/project/ManagedProjectFolders.ts
-      - apps/server/src/provider/AntigravityInstallation.ts
-      - apps/server/src/provider/Drivers/AntigravityDriver.ts
       - apps/server/src/serverOwnership.ts
       - apps/server/src/startupAccess.ts
-      - apps/server/src/telemetry/AnalyticsService.ts
-      - apps/server/src/triage/TriageService.ts
       - apps/web/src/browser/ServerBrowserSurface.tsx
       - apps/web/src/components/HostedEmptyState.tsx
       - apps/web/src/components/InstallT3Commands.tsx
       - apps/web/src/components/ServerUpdateAction.tsx
       - apps/web/src/components/auth/ConnectAgentSurface.tsx
-      - apps/web/src/components/chat/RightPanelSurfaceContent.tsx
-      - apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
-      - apps/web/src/components/chat/TimelineAssistantRows.tsx
-      - apps/web/src/components/chat/TriageDraftHero.tsx
-      - apps/web/src/components/chat/turnDetailAnnouncement.ts
-      - apps/web/src/components/chat/useSystemComposerBanners.tsx
       - apps/web/src/components/cloud/ConnectCliAuthSurface.tsx
-      - apps/web/src/components/desktop/SshPasswordPromptDialog.tsx
-      - apps/web/src/components/desktopUpdate.logic.ts
-      - apps/web/src/components/issue/IssuesPage.tsx
-      - apps/web/src/components/onboarding/WelcomePage.tsx
-      - apps/web/src/components/promptLinks/linkedPrompt.ts
       - apps/web/src/components/settings/AddEnvironmentDialog.tsx
-      - apps/web/src/components/settings/BrowserImportWizard.tsx
-      - apps/web/src/components/settings/CodexSetupSection.tsx
-      - apps/web/src/components/settings/IntegrationsSettings.tsx
-      - apps/web/src/components/settings/LabsSettingsPanel.tsx
-      - apps/web/src/components/settings/MobileAppSettingsRow.tsx
-      - apps/web/src/components/settings/ProviderSettingsForm.tsx
       - apps/web/src/components/settings/SavedEnvironmentRows.tsx
-      - apps/web/src/components/settings/ThemePreviewCircles.tsx
-      - apps/web/src/components/sidebar/SidebarFolderDrop.tsx
-      - apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
       - apps/web/src/components/sidebar/updateEverything.logic.ts
-      - apps/web/src/components/usage/UsageAccessDialog.tsx
-      - apps/web/src/components/usage/UsageAccessReads.tsx
-      - apps/web/src/components/workflows/WorkflowsPage.tsx
-      - apps/web/src/hooks/useOpenLocalWorkspace.ts
-      - apps/web/src/hostedPairing.ts
       - packages/client-runtime/src/connection/diagnosis.ts
-      - packages/client-runtime/src/connection/errors.ts
-      - packages/client-runtime/src/contractLabels.ts
       - packages/client-runtime/src/state/server.ts
-      - packages/contracts/src/device.ts
-      - packages/contracts/src/pullRequest.ts
-      - packages/contracts/src/t3ProjectFile.ts
-      - packages/provider-acp/src/server/mcpOverAcpBridge.ts
-      - packages/provider-core/src/server/compatibility.ts
-      - packages/provider-core/src/server/failure.ts
-      - packages/provider-cursor/src/server/adapter.ts
-      - packages/provider-cursor/src/server/status.ts
-      - packages/provider-cursor/src/server/textGeneration.ts
-      - packages/provider-opencode/src/server/v2/adapter.ts
-      - packages/provider-pi/src/server/status.ts
-      - packages/provider-pi/src/server/textGeneration.ts
-      - packages/shared/src/connectAuth.ts
-      - packages/shared/src/promptLinksCopy.ts
-      - packages/shared/src/providerAuthReturnUrl.ts
-      - packages/shared/src/themeCss.ts
-      - packages/source-control-forgejo/src/server/ForgejoCli.ts
-      - packages/source-control-tanstack-source/src/server/TanStackSourcePullRequestProvider.ts
-      - packages/ssh/src/auth.ts
-      - packages/ssh/src/tunnel.ts
-    allowLeaks:
-      - files: [apps/server/src/cloud/bootService.ts]
-        leak: scheme-name
-        text: "^t3code$"
-        reason: The host keeps the upstream boot unit and task basename.
-      - files: [apps/server/src/cloud/bootService.ts]
-        leak: bundle-id
-        text: '^com\.t3tools\.t3code\.service$'
-        reason: The host does not rename the upstream launchd label.
-      - files: [apps/server/src/device/SshDeviceHost.ts]
-        leak: t3-home
-        text: '^\s*cd "\$HOME/\.t3/device/hosts/'
-        reason: Keep the remote device hub in the same persistent directory.
-      - files: [packages/shared/src/providerAuthReturnUrl.ts]
-        leak: scheme-name
-        text: "^t3code(-dev)?:$"
-        reason: Only the hosted HTTPS return origin changes; desktop schemes stay upstream.
-      - files: [packages/ssh/src/tunnel.ts]
-        leak: t3-home
-        text: '\$HOME/\.t3("|/ssh-launch/|/runtime/versions/)'
-        reason: Keep the remote SSH runner state and default home; only turn telemetry off.
 
 # New files in branding/assets that upstream has no path for.
 addAssets:
@@ -1458,6 +1346,10 @@ sourceAssets:
 
 leaks:
   allow:
+    - files: [packages/shared/src/providerAuthReturnUrl.ts]
+      leak: t3-domain
+      text: '^https://app\.t3\.codes$'
+      reason: The exact upstream hosted client remains a valid provider sign-in return origin.
     - reason: >-
         Where SSH remote launch downloads upstream's published `t3` release to run on the remote
         host (Kin publishes none). It runs on Kin's own ~/.kin home there; see the tunnel.ts rule.

@@ -388,7 +388,6 @@ describe("kin-brand", () => {
       );
       for (const [file, expected] of [
         ["packages/shared/src/connectAuth.ts", "https://app.avalonflow.app"],
-        ["packages/shared/src/providerAuthReturnUrl.ts", "https://app.avalonflow.app"],
         ["apps/server/src/cloud/publicConfig.ts", "https://app.avalonflow.app"],
         ["apps/mobile/app.config.ts", '"app.avalonflow.app"'],
         ["apps/mobile/src/lib/kinOnly.ts", '"kin-only:on"'],
@@ -409,6 +408,29 @@ describe("kin-brand", () => {
           /"https?:\/\/(nightly\.)?app\.t3\.codes|HOSTED_APP_HOST = "app\.t3\.codes"/,
         );
       }
+
+      const returnUrl = "packages/shared/src/providerAuthReturnUrl.ts";
+      const returnUrlSource = yield* fs.readFileString(path.join(checkout, returnUrl));
+      const brandedReturnUrl = applyGuards(
+        returnUrl,
+        brandSource(rules, returnUrl, returnUrlSource).output,
+        GUARDS,
+      );
+      assert.deepStrictEqual(brandedReturnUrl.problems, []);
+      assert.include(brandedReturnUrl.output, '"https://app.t3.codes"');
+      assert.include(brandedReturnUrl.output, '"https://app.avalonflow.app"');
+
+      const boot = "apps/server/src/cloud/bootService.ts";
+      const bootSource = yield* fs.readFileString(path.join(checkout, boot));
+      assert.include(brandSource(rules, boot, bootSource).output, "Description=Avalon Flow server");
+      assert.include(
+        brandSource(
+          { ...rules, text: rules.text.filter((rule) => !rule.fullBrandOnly) },
+          boot,
+          bootSource,
+        ).output,
+        "Description=T3 Code server",
+      );
 
       const pairing = "apps/web/src/hostedPairing.ts";
       const { output, problems } = applyGuards(
@@ -433,6 +455,29 @@ describe("kin-brand", () => {
       const rules = yield* parseBrandRules(
         yield* fs.readFileString(path.join(checkout, "branding/rules.yaml")),
       );
+      assert.sameMembers(rules.scopes?.host?.files ?? [], [
+        "apps/server/src/cloud/CliTokenManager.ts",
+        "apps/server/src/cloud/CloudLink.ts",
+        "apps/server/src/cloud/ConnectReachability.ts",
+        "apps/server/src/cloud/relayResponse.ts",
+        "apps/server/src/cloud/selfUpdate.ts",
+        "apps/server/src/cloud/servicePreflight.ts",
+        "apps/server/src/kin/work/exportBundle.ts",
+        "apps/server/src/persistence/DatabaseMaintenance.ts",
+        "apps/server/src/serverOwnership.ts",
+        "apps/server/src/startupAccess.ts",
+        "apps/web/src/browser/ServerBrowserSurface.tsx",
+        "apps/web/src/components/HostedEmptyState.tsx",
+        "apps/web/src/components/InstallT3Commands.tsx",
+        "apps/web/src/components/ServerUpdateAction.tsx",
+        "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+        "apps/web/src/components/cloud/ConnectCliAuthSurface.tsx",
+        "apps/web/src/components/settings/AddEnvironmentDialog.tsx",
+        "apps/web/src/components/settings/SavedEnvironmentRows.tsx",
+        "apps/web/src/components/sidebar/updateEverything.logic.ts",
+        "packages/client-runtime/src/connection/diagnosis.ts",
+        "packages/client-runtime/src/state/server.ts",
+      ]);
       const scope = ["web", "host"];
       const inScope = (file: string) =>
         scope.some((name) => matchesAny(file, rules.scopes?.[name]?.files ?? []));
@@ -440,8 +485,13 @@ describe("kin-brand", () => {
       // the full brand rewrites.
       const outside = [
         "apps/mobile/app.config.ts",
+        "apps/server/src/auth/McpOAuth.ts",
+        "apps/server/src/cloud/bootService.ts",
+        "apps/server/src/cloud/publicConfig.ts",
         "apps/server/src/httpCors.ts",
         "apps/server/src/terminal/Manager.ts",
+        "packages/shared/src/connectAuth.ts",
+        "packages/shared/src/providerAuthReturnUrl.ts",
         "packages/shared/src/remote.ts",
       ];
       const files = [
@@ -522,20 +572,13 @@ describe("kin-brand", () => {
           yield* read("apps/web/src/components/settings/SavedEnvironmentRows.tsx"),
           "Ask the server owner to link the host again.",
         );
-        for (const file of [
-          "apps/server/src/cloud/publicConfig.ts",
-          "packages/shared/src/connectAuth.ts",
-          "packages/shared/src/providerAuthReturnUrl.ts",
-        ]) {
-          assert.include(yield* read(file), "https://app.avalonflow.app", file);
-        }
-        const bootService = yield* read("apps/server/src/cloud/bootService.ts");
-        assert.include(bootService, 'const BOOT_SERVICE_NAME = "t3code"');
-        assert.include(bootService, "com.t3tools.t3code.service");
-        assert.include(bootService, "Ask the server owner to check the Avalon Flow service");
         assert.include(
-          yield* read("packages/shared/src/providerAuthReturnUrl.ts"),
-          '["t3code:", "t3code-dev:"]',
+          yield* read("apps/web/src/components/HostedEmptyState.tsx"),
+          "node ~/kin-current/apps/server/dist/bin.mjs pair",
+        );
+        assert.notInclude(
+          yield* read("apps/web/src/components/InstallT3Commands.tsx"),
+          "install.sh",
         );
         for (const file of outside) {
           assert.strictEqual(

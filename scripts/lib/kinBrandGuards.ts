@@ -30,6 +30,12 @@ export type Guard = {
 
 export const GUARDS: ReadonlyArray<Guard> = [
   {
+    file: "packages/shared/src/providerAuthReturnUrl.ts",
+    reason: "Provider sign-in must return to either hosted client, not arbitrary preview origins.",
+    pattern: 'url.origin === "https://app.t3.codes"',
+    replace: '["https://app.t3.codes", "https://app.avalonflow.app"].includes(url.origin)',
+  },
+  {
     file: "apps/web/src/components/auth/ConnectAgentSurface.tsx",
     reason: "Pairing codes are created in Sharing & access, not with an unshipped command.",
     pattern:
