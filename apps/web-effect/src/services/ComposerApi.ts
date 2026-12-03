@@ -1329,7 +1329,9 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => null),
   );
   const voice: ComposerApi["Service"]["voice"] = {
-    available: status.pipe(Effect.map((current) => current?.supported === true)),
+    // apps/web's destinationReady: only a transcriber that says it is unsupported hides voice; a
+    // status that cannot be read still offers it.
+    available: status.pipe(Effect.map((current) => current?.supported !== false)),
     status,
     start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
       const stream = yield* Effect.tryPromise({
