@@ -62,13 +62,17 @@ export function ComposerBannerStack({
 
 const SUBPIXEL_ROUNDING = 0.001;
 
+const TITLE_CLASS = "min-w-0 truncate font-medium leading-7 sm:leading-6";
+
 export function NoticeText({
   children,
   className,
+  details = children,
   detailsLabel,
 }: {
   readonly children: ReactNode;
   readonly className: string;
+  readonly details?: ReactNode;
   readonly detailsLabel: string;
 }) {
   const gt = useGT();
@@ -157,7 +161,7 @@ export function NoticeText({
             side="top"
             className="max-w-[min(30rem,calc(100vw-2rem))] whitespace-normal wrap-anywhere [--inline-button-text-align:start] [--inline-button-white-space:normal] [&_[data-slot=inline-button]]:max-w-full"
           >
-            <ComposerBanner.Scroll>{children}</ComposerBanner.Scroll>
+            <ComposerBanner.Scroll>{details}</ComposerBanner.Scroll>
           </PopoverPopup>
         </Popover>
       ) : null}
@@ -186,18 +190,30 @@ function NoticeCard({
           {item.icon}
         </ComposerBanner.Icon>
         <ComposerBanner.Content className="items-baseline whitespace-nowrap">
-          <NoticeText
-            detailsLabel={
-              typeof item.title === "string"
-                ? gt`Show full title: ${{ title: item.title }}`
-                : gt`Show title details`
-            }
-            className="min-w-0 truncate font-medium leading-7 sm:leading-6"
-          >
-            {item.title}
-          </NoticeText>
+          {item.description ? (
+            // The title only clips once the description has no room left, so the
+            // description's details button covers both instead of adding a second one.
+            <span className={TITLE_CLASS}>{item.title}</span>
+          ) : (
+            <NoticeText
+              detailsLabel={
+                typeof item.title === "string"
+                  ? gt`Show full title: ${{ title: item.title }}`
+                  : gt`Show title details`
+              }
+              className={TITLE_CLASS}
+            >
+              {item.title}
+            </NoticeText>
+          )}
           {item.description ? (
             <NoticeText
+              details={
+                <>
+                  <div className="font-medium">{item.title}</div>
+                  {item.description}
+                </>
+              }
               detailsLabel={
                 typeof item.title === "string"
                   ? gt`Show details: ${{ title: item.title }}`
@@ -210,7 +226,7 @@ function NoticeCard({
           ) : null}
         </ComposerBanner.Content>
         {item.actions || item.onDismiss ? (
-          <ComposerBanner.Actions className="min-w-14 sm:min-w-12">
+          <ComposerBanner.Actions className="min-w-14 [--inline-button-white-space:normal] sm:min-w-12 [&_[data-slot=inline-button]]:max-w-full">
             {item.actions}
             {item.onDismiss ? (
               <ComposerBanner.Dismiss
