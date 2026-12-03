@@ -16,6 +16,7 @@ import {
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import { antigravityApiErrorMessage } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -331,7 +332,23 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             detail: "Antigravity returned empty text generation output.",
           });
         }
-        return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
+        // agy streams a backend failure as message text and still ends the prompt normally.
+        return yield* TextGenerationOperations.decodeJsonReply(
+          input,
+          "Antigravity",
+          rawResult,
+        ).pipe(
+          Effect.mapError((error) => {
+            const backendError = antigravityApiErrorMessage(rawResult);
+            return backendError === undefined
+              ? error
+              : new TextGenerationError({
+                  operation,
+                  detail: `Antigravity returned an error: ${backendError}`,
+                  cause: error,
+                });
+          }),
+        );
       }).pipe(
         Effect.scoped,
         Effect.timeoutOption(ANTIGRAVITY_TIMEOUT_MS),

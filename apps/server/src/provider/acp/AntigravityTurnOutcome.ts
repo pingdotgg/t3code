@@ -166,6 +166,12 @@ function statusError(text: string) {
   return match === null ? null : ([match[0], match[2], match[3], match[1]] as const);
 }
 
+/** The upstream API message in Antigravity's rendering of a backend error, if the text holds one. */
+export function antigravityApiErrorMessage(text: string): string | undefined {
+  const message = (API_ERROR.exec(text) ?? statusError(text))?.[2]?.trim();
+  return message ? message : undefined;
+}
+
 function balancedJsonObject(text: string, start: number): string | undefined {
   let depth = 0;
   let inString = false;
