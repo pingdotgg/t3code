@@ -1104,7 +1104,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
-  const [searchDragKey, setSearchDragKey] = useState<string | null>(null);
+  const searchDragKeyRef = useRef<string | null>(null);
   const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);
   const [actionSweep, setActionSweep] = useState<{
     action: SidebarSweepAction;
@@ -1822,7 +1822,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
-    setSearchDragKey(null);
+    searchDragKeyRef.current = null;
     dragScrollRef.current = null;
     endThreadContextDrag();
     if (started) {
@@ -2090,21 +2090,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       cancelThreadDrag();
     }
   }, [cancelThreadDrag, dragState, sidebarListItems]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged search result leaves the results
-  useEffect(() => {
+  // Cancels in the commit that removes the held search result, so no later release can attach it.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the held search result leaves the results
+  useLayoutEffect(() => {
+    const key = searchDragKeyRef.current;
     if (
-      searchDragKey !== null &&
+      key !== null &&
       !(
         isSearchingThreads &&
         threadSearchResults.some(
-          (thread) =>
-            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === searchDragKey,
+          (thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) === key,
         )
       )
     ) {
       cancelThreadDrag();
     }
-  }, [cancelThreadDrag, isSearchingThreads, searchDragKey, threadSearchResults]);
+  });
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
@@ -3460,9 +3461,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               <DndContext
                 sensors={dndSensors}
                 autoScroll={false}
+                onDragPending={(event) => {
+                  searchDragKeyRef.current = String(event.id);
+                }}
                 onDragStart={(event) => {
                   contextDragKeyRef.current = String(event.active.id);
-                  setSearchDragKey(contextDragKeyRef.current);
                 }}
               >
                 <ul
