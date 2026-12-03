@@ -678,6 +678,17 @@ export function cardAnswerDisplayText(text: string) {
   return shown.replace(/^((?:Quiz|Number) answer: ".*?"), (right|wrong)\./s, "$1.");
 }
 
+// The card shows its own grade, so the tutor's reply gives only the why (APP-173).
+const CARD_GRADE =
+  /^(?:(?:Quiz|Number) answer: ".*?", (?:right|wrong)\.|Blanks answer: \d+\. ".*?", (?:right|wrong)(?:; \d+\. ".*?", (?:right|wrong))*\.)/su;
+
+export function withCardGradeNote(text: string) {
+  return text.replace(
+    CARD_GRADE,
+    "$& The card already shows the learner this grade; don't restate it.",
+  );
+}
+
 export function withoutCardAnswerTag(text: string) {
   return text.replace(CARD_ANSWER_TAG, "");
 }

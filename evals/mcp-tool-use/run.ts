@@ -66,6 +66,7 @@ import {
   quizCardProblem,
   readQuestionCard,
   readQuizCard,
+  withCardGradeNote,
   withoutCardAnswerTag,
   withTermMeanings,
 } from "@t3tools/shared/quizCard";
@@ -1435,7 +1436,9 @@ export const buildMessages = (sample: Sample) => {
       const answer = toolResult(id, replayed);
       push("user", sample.priorErrors.has(prior) ? { ...answer, is_error: true } : answer);
     }
-    if (turn.text) push(turn.role, text(turn.text));
+    // T3 notes a card-graded answer's grade the same way when it reaches the provider.
+    if (turn.text)
+      push(turn.role, text(turn.role === "user" ? withCardGradeNote(turn.text) : turn.text));
   }
   const { lessonCreate } = testCase.setup;
   const casePrompt = testCase.setup.lessonNudge
@@ -1450,8 +1453,11 @@ export const buildMessages = (sample: Sample) => {
         : makePrepBrief(testCase.setup.prepBrief);
   const userText =
     testCase.promptContext === undefined
-      ? casePrompt
-      : projectComposerContextForProvider({ text: casePrompt, ...testCase.promptContext });
+      ? withCardGradeNote(casePrompt)
+      : projectComposerContextForProvider({
+          text: withCardGradeNote(casePrompt),
+          ...testCase.promptContext,
+        });
   const prompt =
     testCase.setup.sideChatOpening !== undefined
       ? withInlineContext(lessonSideChatOpening(testCase.setup.sideChatOpening), userText)

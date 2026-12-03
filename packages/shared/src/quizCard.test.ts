@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import {
   answeredCardAnswers,
   cardAnswerDisplayText,
+  withCardGradeNote,
   lessonCardAnswers,
   openLessonCardItemId,
   statesAnswer,
@@ -328,6 +329,28 @@ describe("quiz cards", () => {
     ],
   ])("shows a card answer without its grade: %s", (text, expected) => {
     expect(cardAnswerDisplayText(text)).toBe(expected);
+  });
+
+  it.each([
+    [
+      'Number answer: "6 V", wrong. My thinking: bigger share\n\n(card item-1)',
+      `Number answer: "6 V", wrong. The card already shows the learner this grade; don't restate it. My thinking: bigger share\n\n(card item-1)`,
+    ],
+    [
+      'Quiz answer: "Turn right.", right. Confidence: 80%.',
+      `Quiz answer: "Turn right.", right. The card already shows the learner this grade; don't restate it. Confidence: 80%.`,
+    ],
+    [
+      'Blanks answer: 1. "Ohm", right; 2. "volt", wrong.',
+      `Blanks answer: 1. "Ohm", right; 2. "volt", wrong. The card already shows the learner this grade; don't restate it.`,
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+    ],
+    ["Why is it right?", "Why is it right?"],
+  ])("notes a card-graded answer for the tutor: %s", (text, expected) => {
+    expect(withCardGradeNote(text)).toBe(expected);
   });
 
   it("requires a visible verdict after an answered card", () => {
