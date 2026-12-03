@@ -14,16 +14,15 @@ const findBaseLanguage = (base: string, available: ReadonlyArray<string>): strin
   available.find((language) => language.toLowerCase().startsWith(`${base}-`));
 
 /**
- * The dictionaries to use instead of the packaged en-US default, or undefined to leave the
- * session alone. A list other than the seeded default is the user's own choice and is kept.
+ * The dictionaries for the OS languages, or undefined when the session already has them. T3 Code
+ * offers no dictionary picker, so the list is recomputed on each launch and follows OS changes.
+ * English is the app's source language and always stays covered, as the packaged default did.
  */
 export const resolveSpellCheckerLanguages = (
   current: ReadonlyArray<string>,
   preferredSystemLanguages: ReadonlyArray<string>,
   available: ReadonlyArray<string>,
 ): string[] | undefined => {
-  if (current.length > 1 || (current[0] ?? PACKAGED_DEFAULT_LANGUAGE) !== PACKAGED_DEFAULT_LANGUAGE)
-    return undefined;
   const tags = preferredSystemLanguages.map(normalizeLanguageTag);
   // GLib follows en_GB with a generated "en", and Chromium's "en" is the en-US dictionary, so a tag
   // without a region is only a fallback and must not add another dictionary for its language.
@@ -44,7 +43,12 @@ export const resolveSpellCheckerLanguages = (
     }
     if (match && !languages.includes(match)) languages.push(match);
   });
-  if (languages.length === 0) return undefined;
-  if (languages.length === 1 && languages[0] === PACKAGED_DEFAULT_LANGUAGE) return undefined;
+  if (!coveredBases.has("en")) languages.push(PACKAGED_DEFAULT_LANGUAGE);
+  const applied = current.length > 0 ? current : [PACKAGED_DEFAULT_LANGUAGE];
+  if (
+    languages.length === applied.length &&
+    languages.every((language, index) => language === applied[index])
+  )
+    return undefined;
   return languages;
 };
