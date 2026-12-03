@@ -984,7 +984,11 @@ function useThreadLineage(props: {
     currentThread,
     currentProject,
     groups,
-    sideChats,
+    // Running side chats first, so a shortened list never hides them; newest first otherwise.
+    sideChats: [
+      ...sideChats.filter(({ edge }) => edge.status === "running"),
+      ...sideChats.filter(({ edge }) => edge.status !== "running"),
+    ],
     unlinkedRunningCount,
     mergeTargetThreadId,
     latestMergeBackRun,

@@ -50,6 +50,14 @@ const STATUS_DOT_TONE: Record<ScheduledTask["lastRunStatus"], StatusDotTone> = {
   failed: "danger",
 };
 
+const taskRank = (task: ScheduledTask) =>
+  task.lastRunStatus === "running" ? 0 : !task.enabled ? 3 : task.nextRunAt === null ? 2 : 1;
+
+// Running first, then the next to fire, then paused, so a shortened list shows what acts next.
+const byNextToAct = (left: ScheduledTask, right: ScheduledTask) =>
+  taskRank(left) - taskRank(right) ||
+  (taskRank(left) === 1 ? left.nextRunAt!.localeCompare(right.nextRunAt!) : 0);
+
 export function ThreadAutomationsPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -73,9 +81,9 @@ export function ThreadAutomationsPanel(props: {
   const m = useMessages();
   const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
 
-  const boundTasks = (tasksQuery.data?.tasks ?? []).filter(
-    (task) => task.threadId === props.threadId,
-  );
+  const boundTasks = (tasksQuery.data?.tasks ?? [])
+    .filter((task) => task.threadId === props.threadId)
+    .toSorted(byNextToAct);
 
   if (boundTasks.length === 0 && tasksQuery.error === null) return null;
 
