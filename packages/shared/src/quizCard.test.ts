@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
+import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   type CardTerm,
   answeredCardAnswers,
@@ -890,6 +891,36 @@ The full recipe for a block sliding down a ramp:
     expect(answeredCardAnswers([{ role: "user", text }]).get(cardId!)).toBe(
       text.slice(0, text.lastIndexOf("\n\n(card ")),
     );
+  });
+
+  it("a blank card's TeX before a blank stays math", () => {
+    const question = String.raw`Using $\hat{i}$ (east) and $\hat{j}$ (north), the ball's change in velocity is $\Delta\vec{v}=\vec{v}_{\text{final}}-\vec{v}_{\text{initial}} = $ ___ $\hat{i}$ + ___ $\hat{j}$ (in m/s). Give the signed number for each blank.`;
+    const card = readQuestionCard({
+      question,
+      blanks: [{ answers: ["-3"] }, { answers: ["4"] }],
+    });
+    expect(card).toBeDefined();
+    const parts = card!.question.split(/_{3,}/u);
+    expect(parts).toHaveLength(3);
+    const tree = parseMarkdownWithMath(parts[0]!);
+    const paragraph = tree.children[0];
+    expect(paragraph?.type).toBe("paragraph");
+    if (paragraph?.type !== "paragraph") throw new Error("Expected question paragraph");
+    expect(paragraph.children).toContainEqual(
+      expect.objectContaining({
+        type: "inlineMath",
+        value: String.raw`\Delta\vec{v}=\vec{v}_{\text{final}}-\vec{v}_{\text{initial}} =`,
+      }),
+    );
+    expect(paragraph.children.some((node) => node.type === "emphasis")).toBe(false);
+    expect(
+      readQuestionCard({ question: "$5 and $10: ___", blanks: [{ answers: ["15"] }] })?.question,
+    ).toBe("$5 and $10: ___");
+    for (const question of [
+      "It costs $5, so v_{0} = ___ for $x$",
+      String.raw`Pay \$5 = ___ then $x$`,
+    ])
+      expect(readQuestionCard({ question, blanks: [{ answers: ["1"] }] })?.question).toBe(question);
   });
 
   it("reads bounded question cards", () => {

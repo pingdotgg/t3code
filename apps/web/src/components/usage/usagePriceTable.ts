@@ -112,14 +112,13 @@ export function usagePriceTableChanges(
       }
       continue;
     }
-    if (currentAlias !== undefined) {
-      changes.push({ model, alias: null });
-      if (
-        !modelPrice(target, model) &&
-        Object.values(draft.values).every((value) => value.trim() === "")
-      )
-        continue;
-    }
+    if (currentAlias !== undefined) changes.push({ model, alias: null });
+    if (
+      (currentAlias !== undefined || (!draft.isNew && draft.alias !== undefined)) &&
+      !modelPrice(target, model) &&
+      Object.values(draft.values).every((value) => value.trim() === "")
+    )
+      continue;
     const original = usagePriceForm(model, modelPrice(target, model));
     const form = { ...original, ...draft.values };
     const parsed = parseUsagePriceForm(form);

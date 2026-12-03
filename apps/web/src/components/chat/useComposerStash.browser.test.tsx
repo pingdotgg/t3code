@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
@@ -32,6 +32,7 @@ import {
 import { BackgroundThreadContext } from "./backgroundThread";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
 import { useChatShortcuts } from "./useChatShortcuts";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ToastProvider, toastManager } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
@@ -252,6 +253,12 @@ function SideChatPane(props: { input: StashInput }) {
   return (
     <BackgroundThreadContext value>
       <div data-side-chat-pane="stash-side-thread">
+        <Menu>
+          <MenuTrigger>Side chat actions</MenuTrigger>
+          <MenuPopup>
+            <MenuItem>Copy</MenuItem>
+          </MenuPopup>
+        </Menu>
         <div ref={setComposerElement}>
           <textarea aria-label="Side chat composer" data-testid="composer-editor" />
           <ComposerCodeBlockLanguagePicker
@@ -291,11 +298,29 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
     </>,
   );
 
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  // A menu that is not a composer popup keeps the key: the browser's save dialog stays shut
+  // and neither draft moves.
+  await screen.getByRole("button", { name: "Side chat actions" }).click();
+  const menu = page.getByRole("menu").element();
+  const menuEvent = new KeyboardEvent("keydown", {
+    key: "s",
+    ...mod,
+    bubbles: true,
+    cancelable: true,
+  });
+  await act(() => {
+    menu.dispatchEvent(menuEvent);
+  });
+  expect(menuEvent.defaultPrevented).toBe(true);
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  expect(sidePrompt.current).toBe("Side chat snippet");
+  await userEvent.keyboard("{Escape}");
+
   await screen.getByRole("combobox", { name: /^Code language:/ }).click();
   const search = page.getByPlaceholder("Search languages").element() as HTMLElement;
   search.focus();
   await expect.element(search).toHaveFocus();
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
   const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
   await act(() => {
     search.dispatchEvent(event);
@@ -1085,6 +1110,80 @@ it.each(attachmentLimitCases)(
     expect(draft.prompt).toBe("Review please");
   },
 );
+
+it("restores a unique stashed image after a duplicate one at the attachment limit", async () => {
+  const target = DraftId.make("stash-restore-duplicate-image-at-limit");
+  const store = useComposerDraftStore.getState();
+  using _draft = {
+    [Symbol.dispose]: () => store.clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  const heldCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2;
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: heldCount }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  const images = [
+    image,
+    { ...image, id: "duplicate-screenshot" },
+    { ...image, id: "another-screenshot", name: "another.png" },
+  ];
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-with-duplicate-image",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${images
+      .map((attachment) =>
+        formatInlineContextReference({
+          kind: "image",
+          contextId: `image_${attachment.id}`,
+          label: attachment.name,
+        }),
+      )
+      .join(" ")} please`,
+    attachments: images,
+    droppedImageNames: [],
+  });
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(target, { current: "" })} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const draft = store.getComposerDraft(target)!;
+  expect(draft.images.slice(heldCount).map(({ id }) => id)).toEqual([
+    "stashed-screenshot",
+    "another-screenshot",
+  ]);
+  expect(collectInlineContextIds(draft.prompt)).toEqual([
+    "image_stashed-screenshot",
+    "image_another-screenshot",
+  ]);
+});
 
 it("leaves a preparing image its attachment slot when restoring a stashed file", async () => {
   const target = DraftId.make("stash-restore-file-beside-preparing-image");

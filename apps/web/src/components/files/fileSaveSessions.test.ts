@@ -195,6 +195,37 @@ describe("file save sessions", () => {
     ]);
   });
 
+  it("does not retry a later autosave after a rejoined flush settles without write access", async () => {
+    using h = setup();
+    let finishWrite = () => {};
+    h.persist
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishWrite = () => resolve(AsyncResult.success(undefined));
+          }),
+      )
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "X");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "Y");
+    release();
+    h.sessions.acquire(target, h.onPendingChange);
+    h.state.unsaved = "Y";
+    h.state.writable = false;
+    finishWrite();
+    await vi.runAllTimersAsync();
+    h.state.writable = true;
+    for (const onWritable of h.state.onWritable) onWritable();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([
+      [target, "X"],
+      [target, "Y"],
+    ]);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
+  });
+
   it("stops notifying a surface's listener once it releases a shared session", async () => {
     using h = setup();
     const retiredListener = vi.fn();
