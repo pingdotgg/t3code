@@ -6,7 +6,6 @@ import {
   createKinGitHubRepoActions,
   createKinGitHubAppRepoActions,
   createKinGitHubAppSetupActions,
-  createKinGitHubGuardActions,
   createKinGitHubLookActions,
   KIN_GITHUB_APP_SETUP_COPY as SETUP,
   KIN_GITHUB_AGENTS_COPY as AGENTS,
@@ -14,7 +13,6 @@ import {
   KIN_GITHUB_COPY as COPY,
   KIN_GITHUB_GUARD_COPY as GUARD,
   KIN_GITHUB_INSTANT_COPY as INSTANT,
-  type KinGitHubGuardOutcome,
   KIN_GITHUB_WATCH_COPY as WATCH,
   kinGitHubAccountRepos,
   kinGitHubAccountRows,
@@ -59,7 +57,9 @@ import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useNowMinuteMs } from "../../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../../lib/copyTextWithHaptic";
 import { useAtomCommand } from "../../../state/use-atom-command";
+import { makeKinGitHubHooks } from "@t3tools/client-runtime/kin/react/kinGitHubHooks";
 import { kinClient } from "../state/kinClient";
+import { kinHookApp } from "../state/kinHookApp";
 import {
   decodeConnectionsTarget,
   KinConnectionsMissing,
@@ -522,30 +522,10 @@ function AccountRepos(props: {
   );
 }
 
+const { useKinGitHubGuard } = makeKinGitHubHooks(kinHookApp);
+
 function useGuardActions(target: KinConnectionsTarget) {
-  const { environmentId, orgId } = target;
-  const reload = useAtomRefresh(kinClient.githubRepos({ environmentId, input: { orgId } }));
-  const reloadStatus = useAtomRefresh(kinClient.github({ environmentId, input: { orgId } }));
-  const set = useAtomCommand(kinClient.githubGuardSet, { reportFailure: false });
-  const [busy, setBusy] = useState(false);
-  const [outcome, setOutcome] = useState<KinGitHubGuardOutcome | null>(null);
-  const change = createKinGitHubGuardActions({
-    orgId,
-    set: (input) => set({ environmentId, input }),
-    refresh: () => {
-      reload();
-      reloadStatus();
-    },
-  });
-  const run = (repos: ReadonlyArray<string>, on: boolean, all = false) => {
-    if (busy || repos.length === 0) return;
-    setBusy(true);
-    setOutcome(null);
-    void change(repos, on, all).then((answer) => {
-      setBusy(false);
-      setOutcome(answer);
-    });
-  };
+  const { busy, outcome, run } = useKinGitHubGuard(target);
   const notice =
     outcome === null || (outcome.summary === null && outcome.problems.length === 0) ? null : (
       <Notice

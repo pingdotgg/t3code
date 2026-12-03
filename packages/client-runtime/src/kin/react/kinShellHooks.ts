@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, KinAccessMeResult, KinShell } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useState } from "react";
 
 import { kinAccessMeAtom, refreshKinAccessMe } from "../kinAccess.ts";
 import { kinListSend, type KinListOutcome } from "../kinLists.ts";
@@ -15,7 +16,12 @@ import {
   type KinSectionChange,
   type KinSectionId,
 } from "../kinShell.ts";
+import type { KinClient } from "../kinClient.ts";
 import type { KinHookApp } from "./kinHookApp.ts";
+
+/** The company's follow-ups, which a section switch changes. */
+export const kinFollowUpsAtom = (kinClient: KinClient, { environmentId, orgId }: KinScreenTarget) =>
+  kinClient.followUps({ environmentId, input: { orgId } });
 
 const noMe = Atom.make<KinAccessMeResult | null>(null);
 
@@ -95,3 +101,39 @@ export function makeKinShellHooks<R, ER>(app: KinHookApp<R, ER>) {
     useKinSectionSet,
   };
 }
+
+/**
+ * The shell as a settings screen holds it: the host's, or a save's answer until `kin.access.me`
+ * reads it back, so a switch never flicks back. Null while the host hasn't said; undefined from an
+ * older host. `onSwitched` runs after a saved switch, as held follow-ups depend on it.
+ */
+export function useKinHeldShell(
+  shell: KinShell | null | undefined,
+  set: (from: KinShell, change: KinSectionChange) => Promise<KinListOutcome<KinShell>>,
+  onSwitched: () => void,
+) {
+  const [saved, setSaved] = useState<KinShell | null>(null);
+  const held =
+    shell === undefined
+      ? undefined
+      : shell === null || (saved !== null && saved.rev > shell.rev)
+        ? saved
+        : shell;
+  return {
+    held,
+    /** Saves one change; the host's words on failure, null once saved. */
+    change: async (from: KinShell, change: KinSectionChange): Promise<string | null> => {
+      const outcome = await set(from, change);
+      if (outcome.ok) {
+        setSaved(outcome.value);
+        if ("on" in change) onSwitched();
+        return null;
+      }
+      // Changed elsewhere: the host's answer is read again, so drop ours.
+      if (outcome.changed) setSaved(null);
+      return outcome.problem;
+    },
+  };
+}
+
+export type KinHeldShell = ReturnType<typeof useKinHeldShell>;

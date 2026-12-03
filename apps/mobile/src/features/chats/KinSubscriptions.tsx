@@ -2,13 +2,10 @@ import { KIN_MONEY } from "@t3tools/client-runtime/kin/kinMoney";
 import { KIN_RETRY, KIN_CHECK_CONNECTION } from "@t3tools/client-runtime/kin/kinAnswers";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { KIN_LIST_DEFAULT_FILTER } from "@t3tools/client-runtime/kin/kinLists";
 import {
   KIN_SUBSCRIPTIONS,
-  kinFinancialYearStart,
   kinSubscriptionActions,
   kinSubscriptionsList,
-  kinSubscriptionsView,
   type KinFigureLine,
   type KinSubscriptionRow,
   type KinSubscriptionUndo,
@@ -30,7 +27,6 @@ import { Notice } from "../../components/ui/Notice";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { cn } from "../../lib/cn";
-import { useNowMinuteMs } from "../../lib/clock";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { KinFoldSection, KinWorkLoading, KinWorkStaleNotice } from "./components/KinWorkPieces";
@@ -41,10 +37,9 @@ import { kinLines, useKinTextGrows } from "./components/kinTextGrows";
 import {
   kinListsOf,
   useKinAskAgent,
-  useKinListContext,
-  useKinListEntries,
   useKinLists,
   useKinRates,
+  useKinSubscriptions,
 } from "./state/useKinMoney";
 import {
   refreshKinWorkLive,
@@ -53,28 +48,6 @@ import {
   type KinWorkDirectory,
   type KinWorkTarget,
 } from "./state/useKinWork";
-
-const ALL = { ...KIN_LIST_DEFAULT_FILTER, show: "all" as const };
-
-/** The subscriptions list's entries, read the way Money reads them, live. */
-function useKinSubscriptions(
-  target: KinWorkTarget,
-  def: KinListDefinition,
-  directory: KinWorkDirectory,
-  seq: number | null,
-  rates: KinRates | null,
-) {
-  const context = useKinListContext(target, directory);
-  const { state, entries } = useKinListEntries(target, def.list, ALL, seq);
-  const view = kinSubscriptionsView(
-    def,
-    state.records,
-    context,
-    rates,
-    kinFinancialYearStart(new Date(useNowMinuteMs()), context.yearStartMonth),
-  );
-  return { state, entries, view };
-}
 
 /** A figure with a line per currency, each foreign one with its estimate under it. */
 function Lines(props: {
