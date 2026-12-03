@@ -110,9 +110,15 @@ export function exitCodeBlockOnClosingFence(
   const lineStart = block.text.lastIndexOf("\n", caret - 1) + 1;
   const newlineAfter = block.text.indexOf("\n", caret);
   const lineEnd = newlineAfter === -1 ? block.text.length : newlineAfter;
+  const visibleLineEnd =
+    lineEnd > lineStart && block.text[lineEnd - 1] === "\r" ? lineEnd - 1 : lineEnd;
   const line = block.text.slice(lineStart, lineEnd);
   const node = state.selection.$from.parent;
-  if (caret !== lineEnd || !isClosingFence(line, String(node.attrs.fence))) return false;
+  if (
+    (caret !== visibleLineEnd && caret !== lineEnd) ||
+    !isClosingFence(line, String(node.attrs.fence))
+  )
+    return false;
 
   if (dispatch) {
     const { schema } = state;

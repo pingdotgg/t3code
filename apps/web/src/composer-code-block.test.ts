@@ -175,6 +175,26 @@ describe("exitCodeBlockOnClosingFence", () => {
   });
 
   it.each([
+    ["with following text", "```\na\r\n\r\nb", "```\na\r\n```\r\n\nb"],
+    ["at the block end", "```\na\n\r", "```\na\n```\r\n"],
+  ])("exits at a typed fence immediately before CR %s", (_, raw, expected) => {
+    const editor = new Editor({
+      extensions,
+      content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
+    });
+    const position = 1 + editor.state.doc.firstChild!.textContent.indexOf("\n") + 1;
+    editor.view.dispatch(editor.state.tr.insertText("```", position));
+    editor.view.dispatch(
+      editor.state.tr.setSelection(TextSelection.create(editor.state.doc, position + 3)),
+    );
+
+    expect(exit(editor)).toBe(true);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("");
+  });
+
+  it.each([
     ["a line that cannot close the fence", "a\n``", undefined],
     ["a caret before the end of the line", "a\n```", { from: "a\n``".length }],
   ])("ignores %s", (_, code, at) => {
