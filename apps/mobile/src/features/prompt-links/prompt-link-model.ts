@@ -30,6 +30,7 @@ export function withoutPromptLinkParams(params: object | undefined): Record<stri
 
 export function promptLinkNotice(
   input: {
+    readonly hasPrompt?: boolean;
     readonly hiddenCharacters: number;
     readonly modelUnavailable?: boolean;
     readonly pullRequestUnavailable?: number | null;
@@ -43,7 +44,9 @@ export function promptLinkNotice(
             "This prompt had hidden characters, it may be malicious. They were removed. Read it before you send.",
           ),
         )
-      : resolve(msg("This prompt came from a link. Read it before you send.")),
+      : input.hasPrompt === false
+        ? null
+        : resolve(msg("This prompt came from a link. Read it before you send.")),
     input.modelUnavailable
       ? resolve(msg("The requested model is not available, so your default is used."))
       : null,
@@ -55,6 +58,12 @@ export function promptLinkNotice(
   ]
     .filter((line) => line !== null)
     .join("\n\n");
+}
+
+export function promptLinkNoticeTitle(pullRequestWithoutPrompt?: number | null): string {
+  return pullRequestWithoutPrompt == null
+    ? m(msg("Prompt from a link"))
+    : m(msg`PR #${{ number: pullRequestWithoutPrompt }}`);
 }
 
 export function linkedThreadDraftAction(currentText: string, prompt: string) {
