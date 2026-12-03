@@ -145,6 +145,14 @@ function isWordStart(
   );
 }
 
+// The first position at or after `from` that is not a combining accent, so an
+// acronym ends before "E\u0301diteur" as it does before "Éditeur".
+function skipAccents(characters: ArrayLike<string>, from: number): number {
+  let position = from;
+  while (position < characters.length && COMBINING_ACCENT.test(characters[position]!)) position++;
+  return position;
+}
+
 function foldSearchField(source: string): SearchField {
   const wordStarts = new Uint8Array(source.length);
   const characters = Array.from(source);
@@ -152,8 +160,11 @@ function foldSearchField(source: string): SearchField {
   let beforePrevious = "";
   let previous = "";
   let index = 0;
+  let nextPosition = 0;
   for (const [position, character] of characters.entries()) {
-    const next = characters[position + 1] ?? "";
+    // One cursor per accent run: rescanning it from every mark is quadratic.
+    if (nextPosition <= position) nextPosition = skipAccents(characters, position + 1);
+    const next = characters[nextPosition] ?? "";
     if (isWordStart(beforePrevious, previous, character, next)) {
       wordStarts[index] = 1;
     }
@@ -699,7 +710,7 @@ function startsWordAt(text: string, index: number): boolean {
     text[index - 2] ?? "",
     text[index - 1] ?? "",
     character,
-    text[index + 1] ?? "",
+    text[skipAccents(text, index + 1)] ?? "",
   );
 }
 

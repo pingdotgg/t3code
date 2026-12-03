@@ -443,6 +443,13 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const acronym = foldSearchQuery('"open api"');
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301DITEUR", activityAt: null }, 0),
+    ).toBeNull();
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
@@ -1068,6 +1075,15 @@ describe("scoreMessageMatch", () => {
       quality: 1.1,
       offset: 7,
     });
+    // An acronym ends before a capital whose accent follows it.
+    expect(scoreMessageMatch("Open APIE\u0301diteur", '"open api"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(findSearchTokenRanges("Open APIE\u0301diteur", '"open api"')).toEqual([
+      { start: 0, end: 8 },
+    ]);
+    expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
