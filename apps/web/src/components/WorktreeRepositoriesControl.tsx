@@ -57,7 +57,13 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
 }) {
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
-  const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
+  const draftBranch = useComposerDraftStore(
+    (store) => store.getDraftThread(props.draftTarget)?.branch,
+  );
+  const { choices, refresh } = useWorktreeRepositoryChoices(
+    props.project,
+    props.offersBaseBranch ? baseBranch : draftBranch,
+  );
   const drafted = useComposerDraftStore(
     (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
   );

@@ -405,7 +405,10 @@ export function NewTaskFlowProvider(
     choices: worktreeRepositoryChoices,
     tracksGitRepositories,
     refresh: refreshWorktreeRepositoryChoices,
-  } = useWorktreeRepositoryChoices(props.active === false ? null : selectedProject);
+  } = useWorktreeRepositoryChoices(
+    props.active === false ? null : selectedProject,
+    selectedProjectDraft.workspaceSelection?.branch,
+  );
   const projectSettings = projectDefaults.projectSettings;
   const canChooseWorkspace = !isScratchDraft;
   const defaultWorkspaceMode: WorkspaceMode = projectDefaults.defaultWorkspaceMode;

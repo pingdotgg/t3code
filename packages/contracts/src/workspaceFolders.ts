@@ -12,13 +12,18 @@ export const WorkspaceFolder = Schema.Struct({
   state: WorkspaceFolderState,
   /** Found inside the project folder by the server, not added by someone. */
   discovered: Schema.optional(Schema.Boolean),
-  /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
+  /**
+   * False for a `git` folder a new worktree has nothing to start from: no commit on `HEAD`, nor on
+   * the listing's base branch or the origin default branch.
+   */
   hasCommits: Schema.optional(Schema.Boolean),
 });
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
 
 export const WorkspaceListFoldersInput = Schema.Struct({
   projectId: ProjectId,
+  /** The branch a new worktree would start from, which `hasCommits` then counts. */
+  baseBranch: Schema.optional(TrimmedNonEmptyString),
 });
 export type WorkspaceListFoldersInput = typeof WorkspaceListFoldersInput.Type;
 

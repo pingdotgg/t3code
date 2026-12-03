@@ -55,7 +55,12 @@ import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
-import { projectFolders, parseGitmodulesPaths } from "./WorkspaceFolders.ts";
+import {
+  hasWorktreeStart,
+  projectFolders,
+  parseGitmodulesPaths,
+  wantedBranch,
+} from "./WorkspaceFolders.ts";
 import { withWorkspaceLease } from "./workspaceLease.ts";
 
 // Each worktree is a checkout: enough at once to finish four repositories together, few enough
@@ -623,13 +628,6 @@ const make = Effect.gen(function* () {
     return row.value;
   });
 
-  /** The branch name a base asks for, if it names one. */
-  const wantedBranch = (baseBranch: string | undefined) => {
-    // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
-    return wanted === undefined || wanted === "" || wanted === "HEAD" ? undefined : wanted;
-  };
-
   const plan: TaskFolders["Service"]["plan"] = Effect.fn("TaskFolders.plan")(function* (input) {
     const project = yield* readProject("plan", input.projectId);
     const projectRoot = path.resolve(project.workspaceRoot);
@@ -663,31 +661,20 @@ const make = Effect.gen(function* () {
       tracked.map((folder) => folder.path),
     );
     const reachable = tracked.filter((folder) => !unreachable.includes(folder.path));
-    // Whether `HEAD` has a commit, as clients see it, and whether the worktree has a start at all:
-    // an unborn `HEAD` still starts from the base or default branch when the repository has one.
-    const startability = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
-      Effect.forEach(
+    const withStart = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      Effect.filter(
         folders,
         (folder) =>
-          Effect.gen(function* () {
-            const born = yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" });
-            const startable = born || (yield* localStart(folder.path, input.baseBranch)) !== "HEAD";
-            return { folder, born, startable };
-          }).pipe(Effect.orElseSucceed(() => ({ folder, born: true, startable: true }))),
+          hasWorktreeStart(folder.path, input.baseBranch).pipe(
+            Effect.provideService(GitVcsDriver.GitVcsDriver, gitDriver),
+          ),
         { concurrency: REPOSITORY_CONCURRENCY },
-      );
-    const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
-      startability(folders).pipe(
-        Effect.map((all) => all.filter((entry) => entry.startable).map((entry) => entry.folder)),
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
     if (input.repositories === undefined) {
-      // Counted after the unborn ones go, as the clients' checklist counts them.
-      const all = yield* startability(reachable);
-      repositories =
-        all.filter((entry) => entry.born).length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
-          ? all.filter((entry) => entry.startable).map((entry) => entry.folder)
-          : [];
+      // Counted as the clients' checklist counts them, from the same listing check.
+      const eligible = yield* withStart(reachable);
+      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
     } else {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
@@ -712,7 +699,7 @@ const make = Effect.gen(function* () {
         }
         selected.set(folder.path, folder);
       }
-      repositories = yield* withCommits([...selected.values()]);
+      repositories = yield* withStart([...selected.values()]);
     }
     return {
       projectId: project.projectId,

@@ -383,6 +383,46 @@ export const mergeProjectFolders = (
  * Every folder a project works in besides its own: the repositories found inside it now, then
  * the folders someone added. Read from disk each time, so a clone or a removal shows at once.
  */
+/** The branch name a worktree base asks for, if it names one. */
+export const wantedBranch = (baseBranch: string | undefined) => {
+  // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
+  const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+  return wanted === undefined || wanted === "" || wanted === "HEAD" ? undefined : wanted;
+};
+
+/**
+ * Whether a new worktree of the repository has a commit to start from: `HEAD`'s or, while `HEAD`
+ * is unborn, the base's or the origin default branch's. The folder listing and the worktree plan
+ * share it, so the checklist offers what a worktree takes. An unreadable repository counts.
+ */
+export const hasWorktreeStart = Effect.fn("WorkspaceFolders.hasWorktreeStart")(
+  function* (cwd: string, baseBranch: string | undefined) {
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const resolves = (refName: string) =>
+      git
+        .execute({
+          operation: "WorkspaceFolders.hasWorktreeStart",
+          cwd,
+          args: ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`],
+          allowNonZeroExit: true,
+        })
+        .pipe(Effect.map((result) => result.exitCode));
+    // With `--quiet`, an unresolved ref exits 1; a broken repository exits 128.
+    if ((yield* resolves("HEAD")) !== 1) return true;
+    const defaultBranch = yield* git
+      .resolveDefaultBranchName(cwd, "origin")
+      .pipe(Effect.orElseSucceed(() => null));
+    for (const branch of [wantedBranch(baseBranch), defaultBranch]) {
+      if (branch === undefined || branch === null) continue;
+      for (const refName of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
+        if ((yield* resolves(refName)) === 0) return true;
+      }
+    }
+    return false;
+  },
+  Effect.orElseSucceed(() => true),
+);
+
 export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (project: {
   readonly workspaceRoot: string;
   readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
@@ -623,21 +663,12 @@ const make = Effect.gen(function* () {
           (folder) =>
             folder.state !== "git"
               ? Effect.succeed(folder)
-              : git
-                  .execute({
-                    operation: "WorkspaceFolders.list.hasCommits",
-                    cwd: folder.path,
-                    args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
-                    allowNonZeroExit: true,
-                  })
-                  .pipe(
-                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
-                    Effect.map((result) =>
-                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
-                    ),
-                    // Unknown: leave it to the worktree plan, which checks again.
-                    Effect.orElseSucceed(() => folder),
+              : hasWorktreeStart(folder.path, input.baseBranch).pipe(
+                  Effect.map((startable) =>
+                    startable ? folder : { ...folder, hasCommits: false },
                   ),
+                  Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+                ),
           { concurrency: DETECTION_CONCURRENCY },
         ),
       };
