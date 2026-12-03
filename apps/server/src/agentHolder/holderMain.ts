@@ -103,7 +103,10 @@ export const runAgentHolder = async (bootstrapPath: string): Promise<void> => {
             ProviderEventLoggers.NoOpProviderEventLoggers,
           ),
           // Only the server scans ports, so a held agent's servers are found without this count.
-          Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
+          Layer.mock(PortScanner.PortDiscovery)({
+            trackAgent: () => () => undefined,
+            watchAgentCommandStops: () => Effect.void,
+          }),
           NodeServices.layer,
           NodeCrypto.layer,
         ),
