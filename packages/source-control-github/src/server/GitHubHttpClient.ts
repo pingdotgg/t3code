@@ -56,8 +56,8 @@ function inSubnet(host: string, entry: string): boolean {
 
 /**
  * Whether curl's NO_PROXY list, which git applies on top of `http.proxy`, sends `hostname` direct:
- * `*` matches every host, an IP matches itself or a CIDR entry, and a name matches itself and its
- * subdomains (leading and trailing `.` are ignored).
+ * `*` matches every host, an IP matches an equal address or a CIDR entry, and a name matches itself
+ * and its subdomains (leading and trailing `.` are ignored).
  */
 export function bypassesProxy(noProxy: string, hostname: string): boolean {
   const host = hostname
@@ -68,13 +68,14 @@ export function bypassesProxy(noProxy: string, hostname: string): boolean {
   return noProxy
     .split(/[\s,]+/u)
     .map((entry) => entry.replace(/^\.|\.$/gu, "").toLowerCase())
-    .some(
-      (entry) =>
-        entry === "*" ||
-        (entry.includes("/")
-          ? isIp && inSubnet(host, entry)
-          : entry !== "" && (host === entry || (!isIp && host.endsWith(`.${entry}`)))),
-    );
+    .some((entry) => {
+      if (entry === "*") return true;
+      if (isIp) {
+        const bits = NodeNet.isIP(entry) === 6 ? 128 : 32;
+        return inSubnet(host, entry.includes("/") ? entry : `${entry}/${bits}`);
+      }
+      return entry !== "" && !entry.includes("/") && (host === entry || host.endsWith(`.${entry}`));
+    });
 }
 
 // git applies NO_PROXY and then no_proxy, so the lowercase variable wins when both are set.
