@@ -28,6 +28,14 @@ it.each([
   });
 });
 
+it("links an inline file path after an unmatched backtick", async () => {
+  const tree = await parseEnrichedMarkdown(render("a ` b\n\n`/home/alice/my\nreport.pdf`"));
+  expect(tree.children?.[1]?.children?.[0]).toMatchObject({
+    type: "Link",
+    attributes: { url: "/home/alice/my report.pdf" },
+  });
+});
+
 it("links an inline file path split across blockquote lines", async () => {
   const tree = await parseEnrichedMarkdown(render("> `/home/alice/my\n> report.pdf`"));
   expect(tree.children?.[0]?.children?.[0]?.children?.[0]).toMatchObject({
