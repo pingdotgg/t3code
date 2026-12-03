@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests.sh <checkout> [--release]: upstream's whole test suite and its typecheck, as its CI runs them (.github/workflows/ci.yml),
-# and the fork's own tests, on a checkout fork/ultra/build.sh installed. As invbuild. Each suite writes <out>/<suite>.log, .json
+# and the fork's own tests, on a checkout fork/ultra/build.sh installed. As invbuild, or as invci (Ultra's CI runner, whose
+# gate job runs it: .github/workflows/ultra.yml). Each suite writes <out>/<suite>.log, .json
 # (Vitest's report) and .exit:
 #   pkg-<name>  each workspace with a test script but the server, the web and the root (CI's "Test" job), four at a time
 #   web         the web's unit and browser projects (CI's "Test Web")
@@ -11,7 +12,7 @@
 # --gate made the folder new for it), and `complete` there lists every suite once all have run: fork/ultra/gate.sh reads it.
 # TESTS_SHARDS (4) and TESTS_NICE (10) for a busy machine.
 set -uo pipefail
-[ "$(id -un)" = invbuild ] || { echo "as invbuild, not $(id -un)" >&2; exit 1; }
+case "$(id -un)" in invbuild|invci) ;; *) echo "as invbuild or invci, not $(id -un)" >&2; exit 1;; esac
 # INVAPP_NODE=/opt/invincible-app/node-v<version>: a candidate tried on a Node in place beside the one the server runs.
 case "${INVAPP_NODE:-}" in "" | /opt/invincible-app/node-v[0-9]*) ;; *) echo "INVAPP_NODE is a Node beside the one in use: /opt/invincible-app/node-v<version>" >&2; exit 1;; esac
 case "${INVAPP_NODE:-}" in *[!a-z0-9./-]* | *..*) echo "bad INVAPP_NODE" >&2; exit 1;; esac

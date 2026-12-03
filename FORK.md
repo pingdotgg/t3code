@@ -69,13 +69,14 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-38 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+39 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `.github/README.md`                                   | Added: the repository's front page: what this is, unofficial, no T3 marks; the root README stays upstream's                                                                                                                                         |
 | `.github/workflows/fork.yml`                          | Added: the fork's own checks on every pull request and on main: its tests, its table of upstream files, a bundle looked through by `fork/check-dist.mjs`                                                                                            |
 | `.github/workflows/upstream-sync.yml`                 | Added: once a day, upstream's main merged on an `upstream-sync/` branch (`fork/upstream-merge.sh`) and opened as a pull request that lands itself when clean and green; the sync App's token is used by a job that runs nothing of the repository's |
+| `.github/workflows/ultra.yml`                         | Added: on every push to main, Ultra's own runner gates the commit (`fork/ultra/tests.sh --release`) and puts it in zone inv2a if it passed; never from a pull request                                                                               |
 | `.github/workflows/ci.yml`                            | Each job's `runs-on` is a GitHub-hosted runner (`ubuntu-24.04`, `macos-latest`), not upstream's Blacksmith ones; nothing else of it changes, and its task-cache step stays upstream's alone                                                         |
 | `apps/desktop/package.json`                           | Product name `Invincible` (Electron's app name and data folder)                                                                                                                                                                                     |
 | `apps/desktop/scripts/electron-launcher.mjs`          | A desktop run from source is `Invincible (Dev)`, id `sh.invincible.desk.dev.*`, not T3 Code's                                                                                                                                                       |
@@ -124,6 +125,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `fork/upstream-merge.sh`                                                                                                                                                                                                                        | Taking upstream's changes                                |
 | `fork/sync-ultra.sh`, `fork/ultra/build.sh`, `fork/ultra/tests.sh`, `fork/ultra/failures.mjs`, `fork/ultra/verdict.mjs`, `fork/ultra/known-failing.txt`, `fork/ultra/left.sh`                                                                   | Building and testing on Ultra                            |
 | `fork/release-ultra.sh`, `fork/ultra/gate.sh`, `fork/ultra/gate.test.ts`, `fork/ultra/zone.sh`, `fork/ultra/release.sh`, `fork/ultra/setup.sh`, `fork/ultra/invz.service`, `fork/ultra/invz-egress.{nft,service}`, `fork/ultra/node-writes.mjs` | Releasing a gated commit to a zone                       |
+| `fork/ultra/runner/` (`setup.sh`, `egress.nft`, `job-started.sh`, `walls.sh`, `deploy.sh`), `fork/ultra/runner.test.ts`                                                                                                                         | Ultra's CI runner: gates main, deploys to a zone         |
 | `fork/mini-build.sh`, `fork/mac/`                                                                                                                                                                                                               | The Mac app: built on the mini, signed on the MacBook    |
 | `fork/mobile/`                                                                                                                                                                                                                                  | The phone app's identity and look-through                |
 | `fork/push/`                                                                                                                                                                                                                                    | A zone's Apple push sender                               |
@@ -163,6 +165,21 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
 - A **zone** is one server of this fork on a machine, apart from every other: `INVAPP_ZONE` and `INVAPP_PORT` name it
   (`fork/ultra/zone.sh`), with its own Linux user `invz-<zone>`, folder `/opt/invz-<zone>`, unit, port and egress rule. The
   scripts refuse to touch the old fork's live server (user `invapp`, unit `invincible-app`, port 7480).
+
+## Ultra's CI runner
+
+`.github/workflows/ultra.yml` runs on a self-hosted runner on Ultra (`invincible-ultra`, in amiriteorg's runner group
+`invincible`, which serves this repository alone): on every push to main it gates the commit in a folder of its own
+(`/home/invci/gates/inv2-<sha12>`: install, `fork/ultra/tests.sh --release`, build, `fork/ultra/gate.sh`), so a release never
+waits for a gate run by hand, and a commit that passed goes into zone inv2a (`sudo -n /usr/local/sbin/invz-deploy`, the
+runner user's one root command: root's copy of `fork/ultra/runner/deploy.sh`, which asks main and the gate again, builds as
+`invrelease` from the commit fetched anew, and installs with root's own copies of the zone's scripts). Never from a pull
+request: every job says `if: github.event_name != 'pull_request'`, and the runner's job-started hook
+(`fork/ultra/runner/job-started.sh`, root's, `node --test fork/ultra/runner.test.ts`) refuses all but main's own commits.
+Its user `invci` reaches the internet and DNS, and on loopback only listeners of its own unit (`fork/ultra/runner/egress.nft`:
+a connection it opens is marked, and the listener's cgroup must be the runner's); not the tailnet, private ranges, Docker's
+bridge, this machine's other ports or the old fork's live server, whichever port they hold. `fork/ultra/runner/walls.sh`
+shows it from inside each gate job. `fork/ultra/runner/setup.sh` makes it all, as root, with a registration token on stdin.
 
 ## Left out of inv2, for now
 
