@@ -51,6 +51,7 @@ import {
   pullRequestReviewOutcomeRingClassName,
   pullRequestReviewOutcomeStaleLabel,
 } from "./pullRequestPresentation";
+import { openSummaryParts } from "./PullRequestQuietEntries";
 import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 
 /** One reviewer, however a host happens to have cased their login this time. */
@@ -89,15 +90,24 @@ function ReadinessRow({
   meta,
   children,
   revealUrl,
+  openKey,
 }: {
   revealUrl?: string | undefined;
+  /** Keeps the row's open state per pull request across Summary remounts. */
+  openKey: string;
   icon: ReactNode;
   label: ReactNode;
   meta?: ReactNode;
   children: ReactNode;
 }) {
   const gt = useGT();
-  const [open, setOpen] = useState(revealUrl !== undefined);
+  const [open, setOpenState] = useState(
+    () => revealUrl !== undefined || (openSummaryParts.get(openKey) ?? false),
+  );
+  const setOpen = (next: boolean) => {
+    openSummaryParts.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const [seenRevealUrl, setSeenRevealUrl] = useState(revealUrl);
   if (revealUrl !== seenRevealUrl) {
     setSeenRevealUrl(revealUrl);
@@ -208,6 +218,8 @@ export function PullRequestReadinessCard({
   const gt = useGT();
   const messages = useMessages();
   const openLink = useOpenLink(threadRef);
+  // The Summary's own sections key their open state the same way.
+  const viewKey = `${environmentId}:${detail.url}`;
   const openCheck = (url: string) => {
     void openLink(url).catch((error: unknown) => {
       console.error(error);
@@ -340,6 +352,8 @@ export function PullRequestReadinessCard({
     <div className="surface-panel min-w-0 overflow-hidden rounded-xl">
       <div>
         <ReadinessRow
+          key={`${viewKey}:checks`}
+          openKey={`${viewKey}:checks`}
           revealUrl={parsePullRequestAnchor(revealUrl)?.kind === "checks" ? revealUrl : undefined}
           icon={checksIcon}
           label={
@@ -437,6 +451,8 @@ export function PullRequestReadinessCard({
         </ReadinessRow>
 
         <ReadinessRow
+          key={`${viewKey}:reviews`}
+          openKey={`${viewKey}:reviews`}
           icon={
             activityPending ? (
               <PullRequestCheckStatusIcon status="neutral" />
@@ -519,6 +535,8 @@ export function PullRequestReadinessCard({
 
         {open ? (
           <ReadinessRow
+            key={`${viewKey}:conflicts`}
+            openKey={`${viewKey}:conflicts`}
             icon={
               conflicting ? (
                 <PullRequestGlyph.conflicting

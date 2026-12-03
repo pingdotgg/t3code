@@ -152,8 +152,9 @@ export function PullRequestReviewEntry({
   );
 }
 
-// Right-panel tabs unmount when switched away, so an opened card outlives the component.
-const openConversations = new LRUCache<boolean>(256, 64 * 1024);
+// Right-panel tabs unmount when switched away, so an opened section, fold or card outlives the
+// component. The Summary's sections keep their open state here too: one store for all of them.
+export const openSummaryParts = new LRUCache<boolean>(256, 64 * 1024);
 
 /** A finished thread folded to one quiet line; it opens into the full conversation. */
 export function PullRequestResolvedThreadRow({
@@ -180,10 +181,10 @@ export function PullRequestResolvedThreadRow({
 }) {
   const gt = useGT();
   const [open, setOpenState] = useState(
-    () => defaultOpen || (openKey ? (openConversations.get(openKey) ?? false) : false),
+    () => defaultOpen || (openKey ? (openSummaryParts.get(openKey) ?? false) : false),
   );
   const setOpen = (next: boolean) => {
-    if (openKey) openConversations.set(openKey, next, 8 + openKey.length * 2);
+    if (openKey) openSummaryParts.set(openKey, next, 8 + openKey.length * 2);
     setOpenState(next);
   };
   const label =

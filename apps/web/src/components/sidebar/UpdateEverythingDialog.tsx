@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { ChevronRightIcon } from "lucide-react";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, Var } from "gt-react";
 import { Fragment, type RefObject, useRef } from "react";
 
 import { environmentThreadShells } from "~/state/threads";
@@ -44,6 +44,8 @@ interface UpdateEverythingDialogProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   readonly version: string | null;
+  /** `version` is where servers move to; this app has no update in this run. */
+  readonly serversOnly?: boolean;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
   readonly restarts: ReadonlyArray<RestartingMachine>;
@@ -95,6 +97,7 @@ const APP_LABELS = {
 
 function UpdateEverythingDialogContent({
   version,
+  serversOnly = false,
   providerCount,
   rows,
   restarts,
@@ -154,11 +157,21 @@ function UpdateEverythingDialogContent({
         {!hasNothingToUpdate ? (
           <AlertDialogDescription>
             <span className="flex flex-col gap-1">
-              {version !== null ? (
+              {version === null ? null : serversOnly ? (
+                // Servers move to this app's version, which is not always the newest release.
+                <span>
+                  <T>
+                    Servers to{" "}
+                    <span className="font-mono text-meta">
+                      <Var>{version}</Var>
+                    </span>
+                  </T>
+                </span>
+              ) : (
                 <span>
                   T3 Code <span className="font-mono text-meta">{version}</span>
                 </span>
-              ) : null}
+              )}
               {providerCount > 0 ? (
                 <span>
                   {gt`${plural(

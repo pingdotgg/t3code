@@ -65,6 +65,7 @@ function setup() {
 import "~/index.css";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
 import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { PullRequestReadinessCard } from "./PullRequestReadinessCard";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -121,9 +122,10 @@ const detail: PullRequestDetailView = {
 
 // The comment filter persists to localStorage, so tests that touch it start and end empty.
 
-const tab = (value = detail) => (
+const tab = (value = detail, revealUrl?: string) => (
   <PullRequestSummaryTab
     scrollerRef={() => {}}
+    revealUrl={revealUrl}
     environmentId={EnvironmentId.make("environment")}
     threadRef={null}
     reference={value}
@@ -571,6 +573,97 @@ it("keeps an opened resolved conversation open when the right panel remounts the
   } finally {
     localStorage.removeItem("t3code:pull-request-comment-filter:v1");
   }
+});
+
+it("keeps a collapsed section closed when the right panel remounts the tab", async () => {
+  setup();
+  const value: PullRequestDetailView = {
+    ...detail,
+    url: "https://github.com/owner/repo/pull/section-open-state",
+  };
+  {
+    await using screen = await render(value);
+    const description = screen.getByRole("button", { name: "Description", exact: true });
+    await userEvent.click(description);
+    await expect.element(description).toHaveAttribute("aria-expanded", "false");
+  }
+  await using screen = await render(value);
+  await expect
+    .element(screen.getByRole("button", { name: "Description", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
+
+it("does not replay another pull request's Checks reveal onto a collapsed Checks section", async () => {
+  setup();
+  const prA: PullRequestDetailView = {
+    ...detail,
+    number: 1001,
+    url: "https://github.com/owner/repo/pull/1001",
+  };
+  const prB: PullRequestDetailView = {
+    ...detail,
+    number: 1002,
+    url: "https://github.com/owner/repo/pull/1002",
+  };
+  // The redesign's Checks row sits in the readiness card the detail panel hands the Summary.
+  const withChecks = (value: PullRequestDetailView, revealUrl?: string) => (
+    <PullRequestSummaryTab
+      scrollerRef={() => {}}
+      revealUrl={revealUrl}
+      environmentId={EnvironmentId.make("environment")}
+      threadRef={null}
+      reference={value}
+      detail={value}
+      observedAt={value.observedAt}
+      activityPending={false}
+      activityError={null}
+      onRefresh={() => {}}
+      readiness={
+        <PullRequestReadinessCard
+          revealUrl={revealUrl}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          activityPending={false}
+          checksState={null}
+          checksStale={false}
+          checksSummary={null}
+          canApproveWorkflows={false}
+          approvingWorkflows={false}
+          approveWorkflows={{ armed: false, onClick: () => {}, onBlur: () => {} }}
+          onRefreshChecks={() => {}}
+          pendingFinding={null}
+          fixCheckLabel=""
+          mergeMethodLabel={null}
+          freshness={null}
+          actionPending={false}
+          onUpdateBranch={() => {}}
+          resolveConflicts={null}
+          primary={null}
+          primaryMenu={null}
+        />
+      }
+    />
+  );
+  await using screen = await renderUi(withChecks(prA));
+  const checksButton = () =>
+    screen.container.querySelector<HTMLElement>(
+      '[data-pull-request-summary-section="checks"] button[aria-expanded]',
+    )!;
+  const expanded = (value: string) =>
+    vi.waitFor(() => expect(checksButton().getAttribute("aria-expanded")).toBe(value));
+
+  await userEvent.click(checksButton());
+  await expanded("true");
+  await userEvent.click(checksButton());
+  await expanded("false");
+
+  await screen.rerender(withChecks(prB, `${prB.url}/checks`));
+  await expanded("true");
+
+  await screen.rerender(withChecks(prA));
+  await expanded("false");
 });
 
 it("comes back at the scroll position it left when the right panel remounts the tab", async () => {
