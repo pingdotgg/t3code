@@ -105,6 +105,21 @@ describe("resolveCodexFileCitationLink", () => {
     expect(citation && isMarkdownFileLinkLabel(citation.label, citation.href)).toBe(true);
   });
 
+  it.each([
+    ["file:///tmp/a%20b.ts", "file:///tmp/a%20b.ts#L7", "/tmp/a b.ts", "a b.ts"],
+    ["/tmp/a%20b.ts", "/tmp/a%2520b.ts#L7", "/tmp/a%20b.ts", "a%20b.ts"],
+    ["file:///tmp/a%FF#b.ts", "file:///tmp/a%25FF%23b.ts#L7", "/tmp/a%FF#b.ts", "a%FF#b.ts"],
+  ])(
+    "decodes file URL escapes once but keeps literal percents: %s",
+    (path, href, target, label) => {
+      const citation = resolveCodexFileCitationLink({ path, line_range_start: "7" });
+      expect(citation?.href).toBe(href);
+      expect(citation?.label).toBe(label);
+      expect(parseMarkdownFileLink(citation?.href ?? "")).toEqual({ path: target, line: 7 });
+      expect(citation && isMarkdownFileLinkLabel(citation.label, citation.href)).toBe(true);
+    },
+  );
+
   it("preserves URL syntax characters in file paths", () => {
     expect(
       resolveCodexFileCitationLink({

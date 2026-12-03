@@ -12,7 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { T, useGT, useMessages } from "gt-react-native";
+import { T, useGT, useMessages, select } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 
@@ -68,8 +68,8 @@ export function ThreadWorkflowGroup(props: {
         <View className="flex-row items-center">
           <RowPressable
             accessibilityRole="button"
-            accessibilityLabel={gt("{label} workflow, {status}", { label, status: statusLabel })}
-            accessibilityHint={open ? gt("Collapses the workflow") : gt("Opens the current phase")}
+            accessibilityLabel={gt`${{ label }} workflow, ${{ status: statusLabel }}`}
+            accessibilityHint={open ? gt`Collapses the workflow` : gt`Opens the current phase`}
             accessibilityState={{ expanded: open !== undefined }}
             disabled={rail.length === 0}
             onPress={() => setSelected(nextWorkflowSelection(rail, selected))}
@@ -115,21 +115,26 @@ export function ThreadWorkflowGroup(props: {
                   selected={item.key === selected}
                   accessibilityLabel={
                     count
-                      ? gt(
-                          "{title} phase, {tone, select, working {working} completed {completed} failed {failed} stopped {stopped} other {queued}}, {count} completed",
+                      ? gt`${{ title: item.title }} phase, ${select(
+                          { tone: item.tone },
                           {
-                            title: item.title,
-                            tone: item.tone,
-                            count,
+                            working: "working",
+                            completed: "completed",
+                            failed: "failed",
+                            stopped: "stopped",
+                            other: "queued",
                           },
-                        )
-                      : gt(
-                          "{title} phase, {tone, select, working {working} completed {completed} failed {failed} stopped {stopped} other {queued}}",
+                        )}, ${{ count }} completed`
+                      : gt`${{ title: item.title }} phase, ${select(
+                          { tone: item.tone },
                           {
-                            title: item.title,
-                            tone: item.tone,
+                            working: "working",
+                            completed: "completed",
+                            failed: "failed",
+                            stopped: "stopped",
+                            other: "queued",
                           },
-                        )
+                        )}`
                   }
                   onPress={() => setSelected(nextWorkflowSelection(rail, selected, item.key))}
                 />
@@ -199,7 +204,7 @@ function WorkflowMemberRow(props: {
         ...(error === null ? [] : [error]),
       ].join(", ")}
       accessibilityHint={
-        canOpen ? gt("Opens this agent's thread") : gt("Its thread is not available yet")
+        canOpen ? gt`Opens this agent's thread` : gt`Its thread is not available yet`
       }
       disabled={!canOpen}
       onPress={() => threadId !== null && props.onOpen(threadId)}

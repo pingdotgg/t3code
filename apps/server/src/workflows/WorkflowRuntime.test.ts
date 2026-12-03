@@ -24,6 +24,8 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -69,6 +71,8 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
     ),
     database,
   );
@@ -443,6 +447,185 @@ import * as Effect from "effect/Effect";
       { concurrency: "unbounded" },
     );
     assert.equal(stdout.trim(), "[1,1]", stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+// Node keeps an imported module by its address, so a helper the file imports must load again too.
+it.live("a file loads again with the current version of the helpers it imports", () =>
+  Effect.gen(function* () {
+    const { at, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      'import { x } from "./_helpers.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
+    );
+    const twice = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Effect from "effect/Effect";
+      import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      const file = process.argv.at(-1);
+      const helpers = NodePath.join(NodePath.dirname(file), "_helpers.ts");
+      const program = Effect.gen(function* () {
+        const first = yield* loadDefinitions(file, 1);
+        NodeFS.writeFileSync(helpers, 'export const x = "new";\\nexport const y = "added";\\n');
+        NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace("{ x }", "{ x, y }").replace("version: 1", "version: 2"));
+        const second = yield* loadDefinitions(file, 2).pipe(
+          Effect.map((loaded) => loaded.map((definition) => definition.version)),
+          Effect.catchCause((cause) => Effect.succeed(String(cause))),
+        );
+        return [first.map((definition) => definition.version), second];
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", twice, at("demo.ts")], {
+        cwd: import.meta.dirname,
+      }),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.equal(stdout.trim(), "[[1],[2]]", stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live("a rescan takes a helper edit when the file that imports it is unchanged", () =>
+  Effect.gen(function* () {
+    const { at, directory, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.remove(at("hold.ts"));
+    yield* fileSystem.writeFileString(at("_helpers.ts"), "export const version = 1;\n");
+    const demo =
+      'import { version } from "./_helpers.ts";\nT3.workflow("demo", { version, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("x"));\n';
+    yield* fileSystem.writeFileString(at("demo.ts"), demo);
+    const rescan = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Context from "effect/Context";
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+      import * as WorkflowRuntime from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
+      const directory = process.argv.at(-2);
+      const demo = process.argv.at(-1);
+      const builds = [];
+      const program = Effect.gen(function* () {
+        const context = yield* WorkflowRuntime.make(
+          Effect.succeed((definitions) =>
+            Layer.sync(Workflows.Workflows, () => {
+              builds.push(definitions.map((definition) => definition.version));
+              return Workflows.disabled;
+            }),
+          ),
+          directory,
+          Effect.succeed(true),
+        );
+        NodeFS.writeFileSync(NodePath.join(directory, "_helpers.ts"), "export const version = 2;\\n");
+        const saved = yield* Context.get(context, WorkflowRuntime.WorkflowDefinitions).save("demo.ts", demo);
+        return { problems: saved.problems, builds };
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
+      process.exit(0);
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        process.execPath,
+        ["--input-type=module", "--eval", rescan, directory, demo],
+        { cwd: import.meta.dirname },
+      ),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    // Logs share stdout, so the result is its last line.
+    const { problems, builds } = JSON.parse(stdout.trim().split("\n").at(-1) || "{}");
+    assert.deepStrictEqual(problems, [], stderr);
+    assert.deepStrictEqual(builds?.at(-1), [2], stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.live("the folder watch reloads a workflow when only a helper in a subfolder changes", () =>
+  Effect.gen(function* () {
+    const { at, directory, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.remove(at("hold.ts"));
+    yield* fileSystem.makeDirectory(at("helpers"));
+    yield* fileSystem.writeFileString(at("helpers/version.ts"), "export const version = 1;\n");
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      'import { version } from "./helpers/version.ts";\nT3.workflow("demo", { version, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("x"));\n',
+    );
+    const watched = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+      import * as WorkflowRuntime from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
+      const directory = process.argv.at(-1);
+      const builds = [];
+      let waiting;
+      const built = (tag) =>
+        new Promise((resolve) => {
+          waiting = { tag, resolve };
+          setTimeout(resolve, 15_000);
+        });
+      const program = Effect.gen(function* () {
+        yield* WorkflowRuntime.make(
+          Effect.succeed((definitions) =>
+            Layer.sync(Workflows.Workflows, () => {
+              const tags = definitions.map((definition) => definition.name + "@" + definition.version);
+              builds.push(tags);
+              if (waiting !== undefined && tags.includes(waiting.tag)) waiting.resolve();
+              return Workflows.disabled;
+            }),
+          ),
+          directory,
+          Effect.succeed(true),
+        );
+        // Only the watch loads a new file, so once it runs the watch is live.
+        const live = built("ready@1");
+        NodeFS.writeFileSync(
+          NodePath.join(directory, "ready.ts"),
+          'T3.workflow("ready", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("x"));\\n',
+        );
+        yield* Effect.promise(() => live);
+        const reloaded = built("demo@2");
+        NodeFS.writeFileSync(NodePath.join(directory, "helpers", "version.ts"), "export const version = 2;\\n");
+        yield* Effect.promise(() => reloaded);
+        return builds;
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
+      process.exit(0);
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", watched, directory], {
+        cwd: import.meta.dirname,
+      }),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    // Logs share stdout, so the result is its last line.
+    const builds = JSON.parse(stdout.trim().split("\n").at(-1) || "[]");
+    assert.deepStrictEqual(builds.at(-1), ["demo@2", "ready@1"], stderr);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
