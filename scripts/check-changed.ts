@@ -481,7 +481,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         }
       }
       const vendored = packages.map((pkg) => `${pkg.dir}/deps`);
-      for (const extra of [...vendored, "patches", ".pnpmfile.cjs"]) {
+      // .npmrc names the registry of our own @gils scope; without it the copy resolves them on npmjs.
+      for (const extra of [...vendored, "patches", ".pnpmfile.cjs", ".npmrc"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
