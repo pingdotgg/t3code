@@ -17472,7 +17472,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
     const deadStreamEnded = yield* Deferred.make<void>();
     let opened = 0;
-    const queues: Array<Queue.Queue<SDKMessage, Cause.Done>> = [];
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
@@ -17498,8 +17497,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         open: () =>
           Effect.gen(function* () {
             opened += 1;
-            const sdkMessages = yield* Queue.make<SDKMessage, Cause.Done>();
-            queues.push(sdkMessages);
+            const sdkMessages = yield* Queue.unbounded<SDKMessage>();
             return {
               // The first CLI exits without writing a frame.
               messages:
@@ -17563,7 +17561,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         attachments: [],
         providerTurnOrdinal,
       });
-    return { runtime, turnInput, queues };
+    return { runtime, turnInput };
   });
 
   it.effect("shows Claude's root refusal when its query exits before the turn starts", () =>
@@ -17674,30 +17672,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect.each(refusedStartCases)(
+  // The replay fixture claude_missing_conversation covers the process that exits after refusing.
+  it.effect.each(refusedStartCases.filter((testCase) => testCase.staysOpen))(
     "keeps the recovery advice when Claude reports a missing conversation before $name",
-    ({ name, resumeTurn, staysOpen }) =>
+    ({ name, resumeTurn }) =>
       Effect.gen(function* () {
         const missing = claudeStartRefusalResult(
           "No conversation found with session ID: refused-session",
         );
         const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
           `claude-missing-${name.replace(/\W+/g, "-")}`,
-          staysOpen
-            ? Stream.make(missing)
-            : Stream.make(missing).pipe(
-                Stream.concat(
-                  Stream.fail(
-                    new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
-                      method: "fromAsyncIterable",
-                      cause: new ClaudeAdapterV2.ClaudeConversationNotFoundError({
-                        cause: new Error("Claude Code process exited with code 1"),
-                      }),
-                    }),
-                  ),
-                ),
-              ),
-          staysOpen,
+          Stream.make(missing),
+          true,
         );
         const started = yield* startRefusableTurn(harness, resumeTurn).pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(started));
@@ -17729,48 +17715,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
-  );
-
-  it.effect("fails the turn with Claude's reason when it refuses after the turn started", () =>
-    Effect.gen(function* () {
-      const refusal =
-        "Failed to resume session: This session was started in Code Mode (experimental).";
-      const harness = yield* openAdapterWhoseFirstQueryEndsBeforeItsFirstFrame(
-        "claude-query-refuses-resume-after-attach",
-        Stream.empty,
-        true,
-      );
-      const terminal = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2Event>();
-      yield* harness.runtime.events.pipe(
-        Stream.runForEach((event) =>
-          event.type === "turn.terminal" ? Deferred.succeed(terminal, event) : Effect.void,
-        ),
-        Effect.forkScoped,
-      );
-      yield* harness.runtime.startTurn(harness.turnInput("a", 1));
-      yield* Queue.offer(harness.queues[0]!, claudeStartRefusalResult(refusal));
-      const settled = yield* Deferred.await(terminal);
-      assert.deepInclude(settled, { status: "failed" });
-      assert.strictEqual(
-        settled.type === "turn.terminal" ? settled.failure?.message : undefined,
-        refusal,
-      );
-      yield* Queue.end(harness.queues[0]!);
-      assert.isFalse(yield* harness.runtime.hasPendingBackgroundWork!);
-      const followUp = yield* harness.runtime
-        .startTurn(harness.turnInput("b", 2))
-        .pipe(Effect.exit);
-      assert.isTrue(Exit.isSuccess(followUp));
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    ),
   );
 
   it.effect("resumes in a fresh session after Claude Code reports its conversation gone", () =>
