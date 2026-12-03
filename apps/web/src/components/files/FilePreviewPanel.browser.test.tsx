@@ -2320,28 +2320,40 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   expectNotebookOnlySelection();
 });
 
-it("does not carry the copied indicator to another file", async () => {
+it.each([
+  { label: "a file", truncated: false },
+  { label: "a file past the 1 MB preview", truncated: true },
+])("does not carry the copied indicator from $label to another file", async ({ truncated }) => {
   using _settings = setup();
-  state.file = {
-    relativePath: "alpha.txt",
-    contents: "alpha\n",
-    byteLength: 6,
-    truncated: false,
+  const show = (name: string) => {
+    state.file = {
+      relativePath: `${name}.txt`,
+      contents: `${name}\n`,
+      byteLength: truncated ? 1_200_000 : name.length + 1,
+      truncated,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: `/assets/${name}.txt`,
+      expiresAt: Number.MAX_SAFE_INTEGER,
+    };
+    return filePreview(`${name}.txt`);
   };
-  await using screen = await render(filePreview("alpha.txt"));
+  const realFetch = globalThis.fetch;
+  using _fetch = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const name = /^\/assets\/(\w+)\.txt$/.exec(new URL(String(input), location.href).pathname);
+    return name ? Promise.resolve(new Response(`${name[1]} body\n`)) : realFetch(input, init);
+  });
+  await using screen = await render(show("alpha"));
   using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  if (truncated) await expect.element(screen.getByText("alpha body")).toBeVisible();
 
   await screen.getByRole("button", { name: "Copy contents" }).click();
   await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
 
-  state.file = {
-    relativePath: "beta.txt",
-    contents: "beta\n",
-    byteLength: 5,
-    truncated: false,
-  };
-  await screen.rerender(filePreview("beta.txt"));
-  // Check immediately: polling assertions can wait out useCopyToClipboard's 2s reset timer.
+  await screen.rerender(show("beta"));
+  // Check before any wait: polling or loading can outlast useCopyToClipboard's 2s reset timer.
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Copy contents" }).query()).not.toBeNull();
+  if (truncated) await expect.element(screen.getByText("beta body")).toBeVisible();
 });
