@@ -89,6 +89,7 @@ const LIST_FIELDS = [
   "System.CommentCount",
   "System.Tags",
   "System.TeamProject",
+  "System.WorkItemType",
   "Microsoft.VSTS.Common.ClosedDate",
 ];
 
@@ -171,12 +172,32 @@ function involvementClause(involvement: IssueInvolvement): string {
 }
 
 function stateClause(state: "all" | "open" | "closed", closedStates: ClosedStates): string {
-  const closed = `(${[...closedStates].map(quoted).join(", ")})`;
+  const list = (names: Iterable<string>) => `(${[...names].map(quoted).join(", ")})`;
+  const everyType = [...closedStates].flatMap(([name, owners]) => (owners === null ? [name] : []));
+  const someTypes = [...closedStates].flatMap(([name, owners]) =>
+    owners === null ? [] : [{ name, owners }],
+  );
   switch (state) {
     case "open":
-      return ` AND [System.State] NOT IN ${closed}`;
-    case "closed":
-      return ` AND [System.State] IN ${closed}`;
+      return (
+        (everyType.length === 0 ? "" : ` AND [System.State] NOT IN ${list(everyType)}`) +
+        someTypes
+          .map(
+            ({ name, owners }) =>
+              ` AND ([System.State] <> ${quoted(name)} OR [System.WorkItemType] NOT IN ${list(owners)})`,
+          )
+          .join("")
+      );
+    case "closed": {
+      const terms = [
+        ...(everyType.length === 0 ? [] : [`[System.State] IN ${list(everyType)}`]),
+        ...someTypes.map(
+          ({ name, owners }) =>
+            `([System.State] = ${quoted(name)} AND [System.WorkItemType] IN ${list(owners)})`,
+        ),
+      ];
+      return terms.length === 1 ? ` AND ${terms[0]}` : ` AND (${terms.join(" OR ")})`;
+    }
     case "all":
       return "";
   }
@@ -463,6 +484,7 @@ export const make: Effect.Effect<
     readonly organization: string;
     readonly project: string;
     readonly number: number;
+    readonly type: string | null;
     readonly closed: ClosedStates;
   }) {
     const events: IssueEvent[] = [];
@@ -476,7 +498,7 @@ export const make: Effect.Effect<
           route: [`id=${input.number}`],
           query: [`$top=${PAGE_SIZE}`, ...(page === 0 ? [] : [`$skip=${page * PAGE_SIZE}`])],
         }),
-        decode: (raw) => decodeUpdatesJson(raw, input.closed),
+        decode: (raw) => decodeUpdatesJson(raw, input.type, input.closed),
       });
       events.push(...answer.events);
       if (answer.count < PAGE_SIZE) break;
@@ -706,7 +728,7 @@ export const make: Effect.Effect<
               Effect.all(
                 [
                   comments({ ...scope, cwd: input.cwd, operation: "getIssue" }),
-                  updates({ ...scope, cwd: input.cwd, closed }),
+                  updates({ ...scope, cwd: input.cwd, type: item.workItemType, closed }),
                   linkedPullRequests({ cwd: input.cwd, organization: scope.organization, item }),
                 ],
                 { concurrency: 3 },
@@ -839,7 +861,7 @@ export const make: Effect.Effect<
         // `az` names a work item by id alone, so the read proves the item is the scope's own; it
         // also names the field the item keeps its text in.
         Effect.flatMap(({ scope, fields }) =>
-          workItem({ ...scope, cwd: input.cwd, operation: "update", closed: new Set() }).pipe(
+          workItem({ ...scope, cwd: input.cwd, operation: "update", closed: new Map() }).pipe(
             Effect.map((item) => ({ scope, fields, bodyField: item.bodyField })),
           ),
         ),
@@ -887,7 +909,7 @@ export const make: Effect.Effect<
       target("setState", input).pipe(
         // `az` names a work item by id alone, so the read also proves the item is the scope's own.
         Effect.flatMap((scope) =>
-          workItem({ ...scope, cwd: input.cwd, operation: "setState", closed: new Set() }).pipe(
+          workItem({ ...scope, cwd: input.cwd, operation: "setState", closed: new Map() }).pipe(
             Effect.flatMap((item) =>
               workItemTypes({ ...scope, cwd: input.cwd, operation: "setState" }).pipe(
                 Effect.map((types) => workItemStates(types, item)),

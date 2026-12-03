@@ -20,17 +20,17 @@ import type {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import type { TrackerIssueSummary } from "@t3tools/source-control-core/server/IssueTracker";
 
-/** Lowercased names of the states a project treats as finished, read by `closedStateNames`. */
-export type ClosedStates = ReadonlySet<string>;
+/**
+ * A project's finished states, read by `closedStateNames`: each lowercased state name maps to the
+ * lowercased types it finishes, or to null where every type that has it calls it finished. An
+ * inherited process can give one name a different category per type.
+ */
+export type ClosedStates = ReadonlyMap<string, ReadonlySet<string> | null>;
 
 /** The finished states of Azure's stock processes, for a project whose types report none. */
-const STOCK_CLOSED_STATES: ClosedStates = new Set([
-  "closed",
-  "done",
-  "removed",
-  "resolved",
-  "completed",
-]);
+const STOCK_CLOSED_STATES: ClosedStates = new Map(
+  ["closed", "done", "removed", "resolved", "completed"].map((name) => [name, null]),
+);
 
 const FINISHED_CATEGORIES: ReadonlySet<string> = new Set(["Resolved", "Completed", "Removed"]);
 
@@ -56,12 +56,29 @@ type WorkItemTypes = ReadonlyArray<{
  * name their own columns, so the category, not the name, says whether one is finished.
  */
 export function closedStateNames(types: WorkItemTypes): ClosedStates {
-  const names = types.flatMap((type) =>
-    (type.states ?? []).flatMap((state) =>
-      FINISHED_CATEGORIES.has(state.category) ? [state.name.toLowerCase()] : [],
-    ),
+  const finishing = new Map<string, Set<string>>();
+  const unfinishing = new Set<string>();
+  for (const type of types) {
+    for (const state of type.states ?? []) {
+      const name = state.name.toLowerCase();
+      if (!FINISHED_CATEGORIES.has(state.category)) unfinishing.add(name);
+      else finishing.set(name, (finishing.get(name) ?? new Set()).add(type.name.toLowerCase()));
+    }
+  }
+  if (finishing.size === 0) return STOCK_CLOSED_STATES;
+  return new Map(
+    [...finishing].map(([name, owners]) => [name, unfinishing.has(name) ? owners : null]),
   );
-  return names.length === 0 ? STOCK_CLOSED_STATES : new Set(names);
+}
+
+/** Whether a work item of this type is finished in this state. */
+function isClosedState(
+  closed: ClosedStates,
+  state: string,
+  type: string | null | undefined,
+): boolean {
+  const owners = closed.get(state.toLowerCase());
+  return owners === null || (owners?.has(type?.toLowerCase() ?? "") ?? false);
 }
 
 const Identity = Schema.Struct({
@@ -148,9 +165,13 @@ function toActor(value: typeof IdentityValue.Type | undefined): IssueActor | nul
     : { login, name: trimmed(value.displayName), avatarUrl: trimmed(value.imageUrl) };
 }
 
-function toIssueState(name: string | null | undefined, closed: ClosedStates): IssueState {
+function toIssueState(
+  name: string | null | undefined,
+  type: string | null | undefined,
+  closed: ClosedStates,
+): IssueState {
   const state = trimmed(name) ?? "New";
-  return { category: closed.has(state.toLowerCase()) ? "closed" : "open", name: state };
+  return { category: isClosedState(closed, state, trimmed(type)) ? "closed" : "open", name: state };
 }
 
 /** Azure keeps tags as one `; `-separated string, with no colour anywhere. */
@@ -200,7 +221,7 @@ function toWorkItem(raw: typeof WorkItem.Type, closed: ClosedStates): AzureDevOp
     title,
     url,
     author: toActor(fields["System.CreatedBy"]),
-    state: toIssueState(fields["System.State"], closed),
+    state: toIssueState(fields["System.State"], fields["System.WorkItemType"], closed),
     createdAt,
     updatedAt,
     closedAt: trimmed(fields["Microsoft.VSTS.Common.ClosedDate"]),
@@ -370,6 +391,7 @@ function identityLogin(value: unknown): string | null {
  */
 export function decodeUpdatesJson(
   raw: string,
+  type: string | null,
   closed: ClosedStates,
 ): Result.Result<
   { readonly events: ReadonlyArray<IssueEvent>; readonly count: number },
@@ -395,8 +417,8 @@ export function decodeUpdatesJson(
         });
       const state = fields["System.State"];
       if (typeof state?.oldValue === "string" && typeof state.newValue === "string") {
-        const was = toIssueState(state.oldValue, closed);
-        const now = toIssueState(state.newValue, closed);
+        const was = toIssueState(state.oldValue, type, closed);
+        const now = toIssueState(state.newValue, type, closed);
         add(
           was.category === now.category
             ? "state-changed"
