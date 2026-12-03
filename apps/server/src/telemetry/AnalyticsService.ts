@@ -146,13 +146,16 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
   }
 }
 
+/** This fork sends no usage data unless it is asked to (FORK.md); where it is, its bundle has no host to send to. */
+const FORK_USAGE_DATA_BY_DEFAULT: boolean = false;
+
 /** @public */
 /** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
   const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  const enabledByDefault = !isCiEnvironment(hostEnvironment);
+  const enabledByDefault = FORK_USAGE_DATA_BY_DEFAULT && !isCiEnvironment(hostEnvironment);
   const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =

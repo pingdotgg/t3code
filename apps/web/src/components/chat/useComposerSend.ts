@@ -173,6 +173,9 @@ import type { useTimelineFollow } from "./useTimelineFollow";
 import type { useUsageLimitsPanel } from "./useUsageLimitsPanel";
 import type { useWorktreeSetup } from "./useWorktreeSetup";
 
+/** This fork never asks for a star on T3 Code's repository (FORK.md). */
+const FORK_STAR_PROMPT: boolean = false;
+
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
 function readEnvironmentPresentation(environmentId: EnvironmentId) {
@@ -1740,7 +1743,7 @@ export function useComposerSend(input: ComposerSendInput) {
         ) {
           handleNewThreadInActiveProject();
         }
-        void recordPromptSent(environmentId);
+        if (FORK_STAR_PROMPT) void recordPromptSent(environmentId);
       }
     }
 
