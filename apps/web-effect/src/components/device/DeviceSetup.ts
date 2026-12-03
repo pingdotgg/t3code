@@ -1,6 +1,6 @@
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { DeviceHostId, DeviceServiceState } from "@t3tools/contracts";
+import { AuthSettingsWriteScope, DeviceHostId, DeviceServiceState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -10,6 +10,8 @@ import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as DeviceApi from "../../services/DeviceApi.ts";
+import * as Environments from "../../services/Environments.ts";
+import * as T3Rpc from "../../services/T3Rpc.ts";
 import { Button, Dialog, Spinner, Switch } from "../../ui/index.ts";
 import { DeviceIcons } from "./deviceIcons.ts";
 import { deviceHubReadiness, platformSetupStatus } from "./deviceLogic.ts";
@@ -95,6 +97,8 @@ export const DeviceSetupModel = Schema.Struct({
   pending: Pending,
   retryingHostId: Schema.NullOr(DeviceHostId),
   error: Schema.NullOr(Schema.String),
+  /** apps/web `AuthSettingsWriteScope`: allowed until the host answers; the server checks again. */
+  canConfigure: Schema.Boolean,
 });
 export type DeviceSetupModel = typeof DeviceSetupModel.Type;
 
@@ -110,11 +114,34 @@ export const DeviceSetupMessage = UiSchema.TaggedEnum({
   PressedCancel: {},
   CompletedConfigure: { error: Schema.NullOr(Schema.String) },
   CompletedList: { error: Schema.NullOr(Schema.String) },
+  ReadSettingsAccess: { canConfigure: Schema.Boolean },
 });
 export type DeviceSetupMessage = typeof DeviceSetupMessage.Type;
 
 export const DeviceSetupEvents = UiSchema.TaggedEnum({ RequestedClose: {} });
 export type DeviceSetupEvents = typeof DeviceSetupEvents.Type;
+
+/** Whether this session may change the environment's device settings. */
+class ReadSettingsAccess extends Command.Service<ReadSettingsAccess>()(
+  "t3/device/ReadSettingsAccess",
+  { success: DeviceSetupMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const rpc = yield* T3Rpc.T3Rpc;
+      const environments = yield* Environments.Environments;
+      return () =>
+        rpc.environmentId.pipe(
+          Effect.flatMap(environments.sessionGrants),
+          Effect.map(
+            (grants) => grants.authenticated && grants.scopes.includes(AuthSettingsWriteScope),
+          ),
+          Effect.orElseSucceed(() => false),
+          Effect.map((canConfigure) => DeviceSetupMessage.ReadSettingsAccess({ canConfigure })),
+        );
+    }),
+  );
+}
 
 class ConfigureDevices extends Command.Service<ConfigureDevices>()("t3/device/ConfigureDevices", {
   args: {
@@ -186,16 +213,19 @@ export const DeviceSetup = Html.component({
   restore: false,
 })
   .make({
-    init: () => ({ step: 0, pending: null, retryingHostId: null, error: null }),
+    init: ($) =>
+      $.set({ step: 0, pending: null, retryingHostId: null, error: null, canConfigure: true }).run(
+        ReadSettingsAccess.make(),
+      ),
     update: {
       ToggledHub: ($, { enabled }) =>
-        $.model.pending !== null
+        $.model.pending !== null || !$.model.canConfigure
           ? $.model
           : $.evolve({ pending: "hub", error: null }).run(
               ConfigureDevices.make({ enabled, ...(enabled ? {} : { agentAccessEnabled: false }) }),
             ),
       ToggledAgentAccess: ($, { enabled }) =>
-        $.model.pending !== null
+        $.model.pending !== null || !$.model.canConfigure
           ? $.model
           : $.evolve({ pending: "agent", error: null }).run(
               ConfigureDevices.make({ agentAccessEnabled: enabled }),
@@ -212,7 +242,7 @@ export const DeviceSetup = Html.component({
       PressedBack: ($) => $.evolve({ step: (step) => Math.max(0, step - 1) }),
       PressedContinue: ($) => $.evolve({ step: (step) => Math.min(2, step + 1) }),
       PressedDone: ($) =>
-        $.model.pending !== null
+        $.model.pending !== null || !$.model.canConfigure
           ? $.model
           : $.evolve({ pending: "complete", error: null }).run(
               ConfigureDevices.make({ onboardingCompleted: true }),
@@ -220,6 +250,7 @@ export const DeviceSetup = Html.component({
       PressedCancel: ($) => $.emit(DeviceSetupEvents.RequestedClose()),
       CompletedConfigure: ($, { error }) => $.evolve({ pending: null, error }),
       CompletedList: ($) => $.evolve({ pending: null, retryingHostId: null }),
+      ReadSettingsAccess: ($, { canConfigure }) => $.evolve({ canConfigure }),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
@@ -418,7 +449,7 @@ export const DeviceSetup = Html.component({
                           Switch(h, {
                             checked: enabled,
                             label: m(msg("Enable device hub")),
-                            disabled: locked,
+                            disabled: !model.canConfigure || locked,
                             onCheckedChange: (checked) =>
                               DeviceSetupMessage.ToggledHub({ enabled: checked }),
                           }),
@@ -437,7 +468,7 @@ export const DeviceSetup = Html.component({
                           Switch(h, {
                             checked: state.agentAccessEnabled,
                             label: m(msg("Allow agents to control devices")),
-                            disabled: !enabled || locked,
+                            disabled: !model.canConfigure || !enabled || locked,
                             onCheckedChange: (checked) =>
                               DeviceSetupMessage.ToggledAgentAccess({ enabled: checked }),
                           }),
@@ -483,7 +514,7 @@ export const DeviceSetup = Html.component({
                       onPress: DeviceSetupMessage.PressedContinue(),
                     }).children(m(msg("Continue")))
                   : Button(h, {
-                      disabled: !ready || model.pending !== null,
+                      disabled: !model.canConfigure || !ready || model.pending !== null,
                       onPress: DeviceSetupMessage.PressedDone(),
                     }).children(model.pending === "complete" ? m(msg("Saving…")) : m(msg("Done"))),
               ),
@@ -492,4 +523,8 @@ export const DeviceSetup = Html.component({
       });
     },
   })
-  .pipe(Component.provide(Layer.mergeAll(ConfigureDevices.layer, CheckDevices.layer)));
+  .pipe(
+    Component.provide(
+      Layer.mergeAll(ConfigureDevices.layer, CheckDevices.layer, ReadSettingsAccess.layer),
+    ),
+  );

@@ -34,3 +34,26 @@ it.effect("shows the empty state, and the no-thread state without asking for any
     assert.deepStrictEqual(none.current.pending, []);
   }),
 );
+
+it.effect("names a group with a physical device as devices and tags the device", () =>
+  Effect.gen(function* () {
+    const [iphone, pixel] = DeviceApiFixtures.MEMORY_DEVICE_STATE.devices;
+    const s = yield* HtmlScene.make(DevicePanel, props);
+    s.shared(I18n, { locale: "en" })
+      .subscription(
+        "device-state:0",
+        DevicePanelMessage.ReceivedDeviceState({
+          state: {
+            ...DeviceApiFixtures.MEMORY_DEVICE_STATE,
+            devices: [{ ...iphone!, physical: true }, pixel!],
+          },
+        }),
+      )
+      .expect(Locator.text("iOS Devices"))
+      .toExist()
+      .expect(Locator.text("Android Emulators"))
+      .toExist()
+      .expect(Locator.text("· iOS 26.1 · Physical · Running"))
+      .toExist();
+  }),
+);

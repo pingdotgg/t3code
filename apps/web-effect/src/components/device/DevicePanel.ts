@@ -550,13 +550,22 @@ export const DevicePanel = Html.component({
               .children(
                 h.span.class("truncate text-sm font-medium text-foreground").children(device.name),
                 h.span
-                  .class("truncate text-xs text-muted-foreground")
+                  .class("flex min-w-0 gap-1 text-xs text-muted-foreground")
                   .children(
-                    `${hostLabel(device.hostId)} · ${device.version} · ${
-                      device.booted
-                        ? m(msg({ context: "device state" })`Running`)
-                        : m(msg({ context: "device state" })`Stopped`)
-                    }`,
+                    h.span.class("truncate").children(hostLabel(device.hostId)),
+                    h.span
+                      .class("shrink-0")
+                      .children(
+                        `· ${device.version} ${
+                          device.physical
+                            ? `· ${m(msg({ context: "physical device, not a simulator" })`Physical`)} `
+                            : ""
+                        }· ${
+                          device.booted
+                            ? m(msg({ context: "device state" })`Running`)
+                            : m(msg({ context: "device state" })`Stopped`)
+                        }`,
+                      ),
                   ),
               ),
             device.booted && !device.physical
@@ -636,9 +645,13 @@ export const DevicePanel = Html.component({
                               h.h3
                                 .class("font-medium")
                                 .children(
-                                  group.platform === "ios"
-                                    ? m(msg("iOS Simulators"))
-                                    : m(msg("Android Emulators")),
+                                  group.devices.some((device) => device.physical)
+                                    ? group.platform === "ios"
+                                      ? m(msg("iOS Devices"))
+                                      : m(msg("Android Devices"))
+                                    : group.platform === "ios"
+                                      ? m(msg("iOS Simulators"))
+                                      : m(msg("Android Emulators")),
                                 ),
                             ),
                           h.div

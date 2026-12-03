@@ -309,7 +309,11 @@ class SetAndroidFold extends Command.Service<SetAndroidFold>()("t3/device/SetAnd
           }),
           Effect.match({
             onSuccess: (fold) => DeviceWorkspaceMessage.SucceededSetFold({ fold }),
-            onFailure: (message) => DeviceWorkspaceMessage.FailedSetFold({ message }),
+            onFailure: (message) =>
+              DeviceWorkspaceMessage.FailedSetFold({
+                message:
+                  message.trim().length > 0 ? message : m(msg("Could not change fold posture.")),
+              }),
           }),
         );
       };
@@ -616,11 +620,13 @@ export const DeviceWorkspace = HtmlComponent.component({
       const unavailableReason = phoneUnavailableReason(model, props, m);
       const isDuo = isDuoDevice(props);
       const keyboardSource = deviceKeyboard(device.platform, device.name);
-      const retainingFrame =
+      // MJPEG draws into an <img> that goes blank while it reconnects, so only a canvas frame stays.
+      const retainingCanvasFrame =
         stream.status === "connecting" &&
         stream.hasFrame &&
         stream.inputConnected &&
-        stream.screen !== null;
+        stream.screen !== null &&
+        !stream.mjpeg;
       const foregroundApp =
         model.foreground === undefined
           ? (model.detail?.foregroundApp?.id ?? null)
@@ -998,9 +1004,12 @@ export const DeviceWorkspace = HtmlComponent.component({
         );
 
       const notice = model.screenshotError ?? (model.toolsOpen ? null : model.error);
-      const overlay = (text: string) =>
+      const overlay = (text: string, extra?: string) =>
         h.div
-          .class("pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2")
+          .class(
+            "pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-2",
+            extra ?? null,
+          )
           .children(
             h.span
               .class("rounded-md bg-background/85 px-2 py-1 text-xs text-muted-foreground")
@@ -1055,8 +1064,14 @@ export const DeviceWorkspace = HtmlComponent.component({
                     : m(msg("Input disconnected, reconnecting…")),
                 )
               : null,
-            retainingFrame && phone ? overlay(m(msg("Waiting for device video…"))) : null,
-            stream.status !== "streaming" && !(retainingFrame && phone)
+            retainingCanvasFrame
+              ? // Shown only once the device has been silent for two seconds.
+                overlay(
+                  m(msg("Waiting for device video…")),
+                  "transition-opacity delay-2000 duration-0 starting:opacity-0",
+                )
+              : null,
+            stream.status !== "streaming" && !retainingCanvasFrame
               ? h.div.class("absolute inset-0 z-20").children(
                   DeviceLoading(h, {
                     name: device.name,
