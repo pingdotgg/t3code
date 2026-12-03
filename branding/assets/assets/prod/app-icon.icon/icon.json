@@ -27,6 +27,12 @@
               "value": {
                 "solid": "srgb:1.00000,0.54118,0.16471,1.00000"
               }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
             }
           ],
           "glass": false,
@@ -46,6 +52,12 @@
             },
             {
               "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.95294,0.89020,0.80000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
               "value": {
                 "solid": "srgb:0.95294,0.89020,0.80000,1.00000"
               }

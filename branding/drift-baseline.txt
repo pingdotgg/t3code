@@ -398,7 +398,6 @@ apps/web/src/components/settings/SnapShotSetupDialog.tsx	"Included with T3 Code.
 apps/web/src/components/settings/SnapShotSetupDialog.tsx	"T3 Code's capture helper lets you capture other ap…"
 apps/web/src/components/settings/SnapShotSetupDialog.tsx	"The T3 Code GNOME extension lets you capture other win…"
 apps/web/src/components/settings/ThemeImportDialog.tsx	"Drop T3 Code or VS Code .json files"
-apps/web/src/components/settings/ThemePreviewCircles.tsx	"T3 Code"
 apps/web/src/components/settings/UpdateTrackSwitchDialog.tsx	"If T3 Code does not reopen after it restarts, open it…"
 apps/web/src/components/settings/providerStatus.ts	"…talled but disabled for new sessions in T3 Code."
 apps/web/src/components/settings/scopedSettings.ts	"…t does not support this setting. Update T3 Code on it."

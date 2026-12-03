@@ -677,6 +677,10 @@ text:
       - apps/web/src/components/sidebar/SidebarChrome.tsx
     from: T3 Code
     to: Avalon Flow
+  # The default theme's name, in Appearance and in the command palette's "Change theme".
+  - files: [apps/web/src/components/settings/ThemePreviewCircles.tsx]
+    from: T3 Code
+    to: Avalon Flow
   # Kin's own Settings pages that name the app: Environments' "Use in another app" dialog, and
   # Maintenance's database notice.
   - files:
