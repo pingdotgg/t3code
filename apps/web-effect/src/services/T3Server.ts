@@ -48,7 +48,8 @@ import * as T3Rpc from "./T3Rpc.ts";
 import { isElectron } from "../lib/desktop.ts";
 
 export type AuthCheckResult =
-  | { readonly _tag: "Authenticated" }
+  /** `pairedFromUrl`: a `?token=` in the URL paired this browser; the caller drops it via the Router. */
+  | { readonly _tag: "Authenticated"; readonly pairedFromUrl: boolean }
   | { readonly _tag: "NeedsPairing"; readonly reason: string };
 
 export interface ServerConfigSnapshot {
@@ -271,14 +272,6 @@ const readUrlPairingToken = Effect.sync(() => {
   return token.length > 0 ? Option.some(token) : Option.none<string>();
 });
 
-const clearUrlPairingToken = Effect.sync(() => {
-  const params = new URLSearchParams(window.location.search);
-  params.delete("token");
-  const nextSearch = params.toString();
-  const nextPath = window.location.pathname === "/pair" ? "/" : window.location.pathname;
-  window.history.replaceState(null, "", `${nextPath}${nextSearch ? `?${nextSearch}` : ""}`);
-});
-
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -302,23 +295,22 @@ const make = Effect.gen(function* () {
 
   const checkAuth: Effect.Effect<AuthCheckResult> = Effect.gen(function* () {
     // The desktop authorizes its shell with a bearer on every connection; there is no pairing.
-    if (isElectron) return { _tag: "Authenticated" } as const;
+    if (isElectron) return { _tag: "Authenticated", pairedFromUrl: false } as const;
     const maybeToken = yield* readUrlPairingToken;
     if (Option.isSome(maybeToken)) {
       const paired = yield* postBrowserSession(maybeToken.value).pipe(
-        Effect.andThen(clearUrlPairingToken),
         Effect.as(true),
         Effect.orElseSucceed(() => false),
       );
       if (paired) {
-        return { _tag: "Authenticated" } as const;
+        return { _tag: "Authenticated", pairedFromUrl: true } as const;
       }
     }
     const session = yield* http.execute(HttpClientRequest.get("/api/auth/session")).pipe(
       Effect.flatMap(HttpClientResponse.schemaBodyJson(SessionResponseSchema)),
       Effect.map((body) =>
         body.authenticated === true
-          ? ({ _tag: "Authenticated" } as const)
+          ? ({ _tag: "Authenticated", pairedFromUrl: false } as const)
           : ({ _tag: "NeedsPairing", reason: msg("Session requires pairing") } as const),
       ),
       Effect.orElseSucceed(

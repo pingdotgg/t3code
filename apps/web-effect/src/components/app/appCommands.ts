@@ -16,6 +16,7 @@ import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
+import { AppRoute } from "../../routes.ts";
 import { AppMessage } from "./appSchema.ts";
 
 export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
@@ -25,8 +26,19 @@ export class CheckAuth extends Command.Service<CheckAuth>()("t3/CheckAuth", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
+      const router = yield* Router.Router;
+      // The pairing token leaves the URL: replacing the route drops undeclared search params.
+      const dropPairingToken = Router.currentRoute(AppRoute).pipe(
+        Effect.flatMap((route) => router.replace(route._tag === "Pair" ? AppRoute.Home() : route)),
+        Effect.provideService(Router.Router, router),
+      );
       return () =>
         server.checkAuth.pipe(
+          Effect.tap((result) =>
+            result._tag === "Authenticated" && result.pairedFromUrl
+              ? dropPairingToken
+              : Effect.void,
+          ),
           Effect.map((result) =>
             result._tag === "Authenticated"
               ? AppMessage.CheckedAuth({ authenticated: true, reason: "" })

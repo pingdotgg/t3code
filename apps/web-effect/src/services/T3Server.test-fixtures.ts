@@ -126,6 +126,8 @@ export function makeMemory(initial?: {
   /** The environment the memory server stands in for; new rows name it. */
   readonly environmentId?: EnvironmentId;
   readonly authenticated?: boolean;
+  /** An authenticated check reports that a URL pairing token paired this browser. */
+  readonly pairedFromUrl?: boolean;
   readonly shell?: ShellState;
   readonly models?: ReadonlyArray<ProviderModelOption>;
   readonly summary?: ServerSummary;
@@ -147,7 +149,7 @@ export function makeMemory(initial?: {
         checkAuth: Ref.get(authRef).pipe(
           Effect.map((ok) =>
             ok
-              ? ({ _tag: "Authenticated" } as const)
+              ? ({ _tag: "Authenticated", pairedFromUrl: initial?.pairedFromUrl ?? false } as const)
               : ({ _tag: "NeedsPairing", reason: msg("Pairing required") } as const),
           ),
         ),
