@@ -77,14 +77,16 @@ export function usePullRequestDetail(
   environmentId: EnvironmentId,
   reference: PullRequestRef,
   listEntry: PullRequestListEntry | null,
+  options?: { readonly loadActivity?: boolean },
 ) {
+  const loadActivity = options?.loadActivity ?? true;
   const scopeKey = `${environmentId}:${pullRequestRefKey(reference)}`;
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
   const detailQuery = useEnvironmentQuery(
     pullRequestEnvironment.detail({ environmentId, input: { ...reference, allowStale: false } }),
   );
   const activityQuery = useEnvironmentQuery(
-    pullRequestEnvironment.activity({ environmentId, input: reference }),
+    loadActivity ? pullRequestEnvironment.activity({ environmentId, input: reference }) : null,
   );
   const serverConfigs = useServerConfigs();
   const supportsChecks =

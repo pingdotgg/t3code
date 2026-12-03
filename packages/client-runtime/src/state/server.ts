@@ -23,11 +23,13 @@ import {
   resolveProviderInstanceEnabled,
   shouldRecommendDatabaseCompaction,
   type UsageSummary,
+  type UsageSummaryInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Deferred from "effect/Deferred";
@@ -82,6 +84,89 @@ import { mFallback, msg, select, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+
+function diagnosticsHistorySinceTimestamp(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<{ readonly startedAt: DateTime.Utc }>;
+  }>,
+  input: { readonly sinceTimestamp?: number | undefined },
+): number | undefined {
+  if (input.sinceTimestamp !== undefined || Option.isNone(previous)) {
+    return undefined;
+  }
+  const prev = previous.value;
+  if (
+    !Array.isArray(prev.buckets) ||
+    prev.buckets.length === 0 ||
+    typeof prev.windowMs !== "number" ||
+    typeof prev.bucketMs !== "number"
+  ) {
+    return undefined;
+  }
+  const lastBucket = prev.buckets[prev.buckets.length - 1];
+  if (lastBucket === undefined || !DateTime.isDateTime(lastBucket.startedAt)) {
+    return undefined;
+  }
+  const ms = DateTime.toEpochMillis(lastBucket.startedAt);
+  return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined;
+}
+
+function mergeIncrementalDiagnosticsBuckets<
+  Bucket extends { readonly startedAt: DateTime.Utc; readonly endedAt: DateTime.Utc },
+>(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+  }>,
+  incoming: {
+    readonly readAt: DateTime.Utc;
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+    readonly incremental?: boolean | undefined;
+  },
+): ReadonlyArray<Bucket> | null {
+  if (
+    incoming.incremental !== true ||
+    Option.isNone(previous) ||
+    !Array.isArray(previous.value.buckets) ||
+    !Array.isArray(incoming.buckets) ||
+    !DateTime.isDateTime(incoming.readAt) ||
+    typeof incoming.windowMs !== "number"
+  ) {
+    return null;
+  }
+  const prev = previous.value;
+  if (prev.windowMs !== incoming.windowMs || prev.bucketMs !== incoming.bucketMs) {
+    return null;
+  }
+  const windowStartMs = DateTime.toEpochMillis(incoming.readAt) - incoming.windowMs;
+  const incomingFirst = incoming.buckets[0];
+  const cutoffStartMs =
+    incomingFirst !== undefined && DateTime.isDateTime(incomingFirst.startedAt)
+      ? DateTime.toEpochMillis(incomingFirst.startedAt)
+      : Number.POSITIVE_INFINITY;
+  const retained = prev.buckets.filter(
+    (bucket) =>
+      DateTime.isDateTime(bucket.startedAt) &&
+      DateTime.isDateTime(bucket.endedAt) &&
+      DateTime.toEpochMillis(bucket.endedAt) > windowStartMs &&
+      DateTime.toEpochMillis(bucket.startedAt) < cutoffStartMs,
+  );
+  return [...retained, ...incoming.buckets];
+}
+
+function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
+  if (reply.notModified !== true || base === null) {
+    return reply;
+  }
+  const hydrated = { ...reply, buckets: base.buckets };
+  delete hydrated.notModified;
+  return hydrated;
+}
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
 
@@ -1735,6 +1820,20 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
       refreshIntervalMs: 5_000,
       idleTtlMs: 0,
+      execute: (input, _emit, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetProcessResourceHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.map((incoming) => {
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged === null
+              ? incoming
+              : { ...incoming, buckets: merged, incremental: false };
+          }),
+        );
+      },
     }),
     scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:scheduled-task:webhook-deliveries",
@@ -1782,34 +1881,49 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetUsageSummary,
       staleTimeMs: 60_000,
       refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
-      execute: (input, emit, previous) => {
+      execute: Effect.fn("ServerState.usageSummary")(function* (
+        input: UsageSummaryInput,
+        emit: (value: UsageSummary) => Effect.Effect<void>,
+        previous: Option.Option<UsageSummary>,
+      ) {
         const settled = (summary: UsageSummary) =>
           !summary.sources.some((source) => source.refreshing === true);
-        const read = request(WS_METHODS.serverGetUsageSummary, input).pipe(
-          Effect.filterOrElse(settled, (summary) =>
-            emit(summary).pipe(
-              Effect.andThen(
-                request(WS_METHODS.serverGetUsageSummary, { ...input, awaitRefresh: true }),
-              ),
-              Effect.catch((error) =>
-                Effect.logWarning("Could not refresh slow usage sources.").pipe(
-                  Effect.annotateLogs({ ...safeErrorLogAttributes(error) }),
-                  Effect.as(summary),
-                ),
-              ),
+        let base: UsageSummary | null = Option.getOrNull(previous);
+        if (base === null) {
+          const provisional = yield* request(WS_METHODS.serverGetUsageSummary, {
+            ...input,
+            provisional: true,
+          }).pipe(Effect.option);
+          if (Option.isSome(provisional)) {
+            if (settled(provisional.value)) return provisional.value;
+            yield* emit(provisional.value);
+            base = provisional.value;
+          }
+        }
+        const plainInput: UsageSummaryInput =
+          input.ifRevision !== undefined || base?.revision === undefined
+            ? input
+            : { ...input, ifRevision: base.revision };
+        const summary = hydrateUsageSummary(
+          yield* request(WS_METHODS.serverGetUsageSummary, plainInput),
+          base,
+        );
+        if (settled(summary)) return summary;
+        yield* emit(summary);
+        const refreshInput: UsageSummaryInput =
+          input.ifRevision !== undefined || summary.revision === undefined
+            ? { ...input, awaitRefresh: true }
+            : { ...input, awaitRefresh: true, ifRevision: summary.revision };
+        return yield* request(WS_METHODS.serverGetUsageSummary, refreshInput).pipe(
+          Effect.map((reply) => hydrateUsageSummary(reply, summary)),
+          Effect.catch((error) =>
+            Effect.logWarning("Could not refresh slow usage sources.").pipe(
+              Effect.annotateLogs({ ...safeErrorLogAttributes(error) }),
+              Effect.as(summary),
             ),
           ),
         );
-        if (Option.isSome(previous)) return read;
-        return request(WS_METHODS.serverGetUsageSummary, { ...input, provisional: true }).pipe(
-          Effect.matchEffect({
-            // The saved answer only speeds things up; without it the plain read still answers.
-            onFailure: () => read,
-            onSuccess: (saved) =>
-              settled(saved) ? Effect.succeed(saved) : emit(saved).pipe(Effect.andThen(read)),
-          }),
-        );
-      },
+      }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -1822,6 +1936,20 @@ export function createServerEnvironmentAtoms<R, E>(
       staleTimeMs: 5_000,
       refreshIntervalMs: 5_000,
       idleTtlMs: 0,
+      execute: (input, _emit, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetResourceTelemetryHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.map((incoming) => {
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged === null
+              ? incoming
+              : { ...incoming, buckets: merged, incremental: false };
+          }),
+        );
+      },
     }),
     searchAcpRegistry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:acp-registry:search",

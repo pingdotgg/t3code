@@ -326,4 +326,92 @@ describe("buildResourceTelemetryHistory", () => {
       "electron-main",
     );
   });
+
+  it("slices incremental buckets from an aligned sinceTimestamp and matches consecutive full windows", () => {
+    const bucketMs = 10_000;
+    const windowMs = 60_000;
+    const firstReadAtMs = STARTED_AT_MS + 63_000;
+    const secondReadAtMs = STARTED_AT_MS + 68_000;
+    const initialSnapshots = [
+      snapshot(1, STARTED_AT_MS + 12_000, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 35_000, 300, 4_000),
+      snapshot(3, STARTED_AT_MS + 61_000, 600, 7_000),
+    ];
+    const nextSnapshots = [...initialSnapshots, snapshot(4, STARTED_AT_MS + 66_000, 950, 11_000)];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: initialSnapshots,
+      health,
+    });
+    expect(first.incremental).toBeUndefined();
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    const delta = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sinceTimestamp: lastStartedAtMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: nextSnapshots,
+      health,
+    });
+    expect(delta.incremental).toBe(true);
+    expect(delta.buckets).toHaveLength(1);
+    expect(delta.legacyBackendBuckets).toHaveLength(1);
+    expect(DateTime.toEpochMillis(delta.buckets[0]!.startedAt)).toBe(lastStartedAtMs);
+    expect(DateTime.toEpochMillis(delta.buckets[0]!.endedAt)).toBe(secondReadAtMs);
+    expect(delta.buckets[0]!.ioWriteBytes).toBe(7_000);
+
+    const fullAtSecond = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(secondReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: nextSnapshots,
+      health,
+    });
+    expect(delta.buckets[0]).toEqual(fullAtSecond.buckets[fullAtSecond.buckets.length - 1]);
+  });
+
+  it("falls back to a full window when sinceTimestamp is outside [windowStart, readAt]", () => {
+    const readAtMs = STARTED_AT_MS + 60_000;
+    const windowMs = 30_000;
+    const bucketMs = 10_000;
+    const samples = [
+      snapshot(1, STARTED_AT_MS + 35_000, 100, 1_000),
+      snapshot(2, STARTED_AT_MS + 55_000, 300, 4_000),
+    ];
+
+    for (const sinceTimestamp of [STARTED_AT_MS + 10_000, readAtMs + 1_000]) {
+      const history = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(readAtMs),
+        windowMs,
+        bucketMs,
+        sinceTimestamp,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: samples,
+        health,
+      });
+      expect(history.incremental).toBeUndefined();
+      expect(history.buckets).toHaveLength(3);
+    }
+  });
 });

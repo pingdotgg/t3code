@@ -51,6 +51,7 @@ export interface BuildResourceTelemetryHistoryInput {
   readonly readAt: DateTime.Utc;
   readonly windowMs: number;
   readonly bucketMs: number;
+  readonly sinceTimestamp?: number | undefined;
   readonly sampleIntervalMs: number;
   readonly serverPid: number;
   readonly sidecarPid: Option.Option<number>;
@@ -62,6 +63,10 @@ export interface BuildResourceTelemetryHistoryInput {
 export type ResourceTelemetryHistoryWithLegacyBuckets = ResourceTelemetryHistory & {
   readonly legacyBackendBuckets?: ReadonlyArray<ResourceTelemetryHistoryBucket>;
 };
+
+function alignedBucketStart(ms: number, bucketMs: number): number {
+  return Math.floor(ms / bucketMs) * bucketMs;
+}
 
 function summarizeProcesses(
   samples: ReadonlyArray<ProcessSample>,
@@ -114,13 +119,15 @@ function buildBuckets(input: {
   readonly nowMs: number;
   readonly windowMs: number;
   readonly bucketMs: number;
+  readonly startMs: number;
 }): ReadonlyArray<ResourceTelemetryHistoryBucket> {
-  const windowStartMs = input.nowMs - input.windowMs;
   const buckets: ResourceTelemetryHistoryBucket[] = [];
   // Samples arrive sorted by sampledAtMs, so one cursor walks them across all buckets.
   let index = 0;
-  for (let startedAtMs = windowStartMs; startedAtMs < input.nowMs; startedAtMs += input.bucketMs) {
-    const endedAtMs = Math.min(input.nowMs, startedAtMs + input.bucketMs);
+  let startedAtMs = input.startMs;
+  while (startedAtMs < input.nowMs) {
+    const nextGridMs = alignedBucketStart(startedAtMs, input.bucketMs) + input.bucketMs;
+    const endedAtMs = Math.min(input.nowMs, nextGridMs);
     const isLastBucket = endedAtMs === input.nowMs;
     while (index < input.samples.length && input.samples[index]!.sampledAtMs < startedAtMs) {
       index += 1;
@@ -156,6 +163,7 @@ function buildBuckets(input: {
       ioWriteBytes,
       maxProcessCount: count === 0 ? 0 : maxProcessCount,
     });
+    startedAtMs = endedAtMs;
   }
   return buckets;
 }
@@ -290,20 +298,36 @@ export function buildResourceTelemetryHistory(
     }
   }
 
+  const incremental =
+    input.sinceTimestamp !== undefined &&
+    input.sinceTimestamp >= windowStartMs &&
+    input.sinceTimestamp <= readAtMs;
+  const bucketStartMs = incremental
+    ? Math.max(windowStartMs, alignedBucketStart(input.sinceTimestamp!, bucketMs))
+    : windowStartMs;
+
   return {
     readAt: input.readAt,
     windowMs,
     bucketMs,
     sampleIntervalMs: input.sampleIntervalMs,
     retainedSampleCount: aggregateSamples.length + processSamples.length,
-    buckets: buildBuckets({ samples: aggregateSamples, nowMs: readAtMs, windowMs, bucketMs }),
+    buckets: buildBuckets({
+      samples: aggregateSamples,
+      nowMs: readAtMs,
+      windowMs,
+      bucketMs,
+      startMs: bucketStartMs,
+    }),
     legacyBackendBuckets: buildBuckets({
       samples: legacyBackendAggregateSamples,
       nowMs: readAtMs,
       windowMs,
       bucketMs,
+      startMs: bucketStartMs,
     }),
     topProcesses: summarizeProcesses(processSamples),
     health: input.health,
+    ...(incremental ? { incremental: true } : {}),
   };
 }

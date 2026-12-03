@@ -53,6 +53,9 @@ import {
   type PullRequestProviderSummary,
   type PullRequestReactionInput,
   type PullRequestRef,
+  type PullRequestRefreshEvent,
+  type PullRequestRefreshReason,
+  type PullRequestRefreshScope,
   type PullRequestRoutingResult,
   type PullRequestRoutingIdentityInput,
   type PullRequestRoutingIdentityResult,
@@ -231,6 +234,7 @@ export class PullRequestService extends Context.Service<
       input: PullRequestReportStateInput,
     ) => Effect.Effect<void, PullRequestError>;
     readonly subscribeRefreshes: Stream.Stream<number>;
+    readonly subscribeRefreshEvents: Stream.Stream<PullRequestRefreshEvent>;
     readonly subscribeLinkedThreadRefreshes: Stream.Stream<number>;
     /** Wakes linked-thread readers only; other pull request reads don't depend on thread links. */
     readonly notifyLinkedThreadsChanged: Effect.Effect<void>;
@@ -789,7 +793,41 @@ const observeRead = Effect.fnUntraced(function* <A, E, R>(read: Effect.Effect<A,
 export const make = Effect.gen(function* () {
   const mergedPullRequests = yield* PubSub.sliding<PullRequestMergeEvent>(64);
   const stateChanges = yield* PubSub.sliding<ThreadPullRequestKey>(64);
-  const pullRequestRefreshes = yield* SubscriptionRef.make(0);
+  const pullRequestRefreshEvents = yield* PubSub.sliding<PullRequestRefreshEvent>(64);
+  let latestRefreshEvent: PullRequestRefreshEvent | null = null;
+  let refreshSequence = 0;
+  const refreshReference = (ref: PullRequestRef): PullRequestRef => ({
+    projectId: ref.projectId,
+    ...(ref.host === undefined ? {} : { host: ref.host }),
+    repository: ref.repository,
+    number: ref.number,
+  });
+  const emitRefresh = (scope?: PullRequestRefreshScope, reason?: PullRequestRefreshReason) =>
+    Effect.suspend(() => {
+      const event: PullRequestRefreshEvent = {
+        revision: ++refreshSequence,
+        ...(scope === undefined ? {} : { scope }),
+        ...(reason === undefined ? {} : { reason }),
+      };
+      latestRefreshEvent = event;
+      return PubSub.publish(pullRequestRefreshEvents, event).pipe(Effect.asVoid);
+    });
+  const subscribeRefreshEvents: Stream.Stream<PullRequestRefreshEvent> = Stream.unwrap(
+    Effect.gen(function* () {
+      const subscription = yield* PubSub.subscribe(pullRequestRefreshEvents);
+      const initial = latestRefreshEvent;
+      let lastRevision = initial?.revision ?? 0;
+      const live = Stream.fromSubscription(subscription).pipe(
+        Stream.filter((event) => event.revision > lastRevision),
+        Stream.map((event) => {
+          const missed = event.revision > lastRevision + 1;
+          lastRevision = event.revision;
+          return missed ? { revision: event.revision } : event;
+        }),
+      );
+      return initial === null ? live : Stream.concat(Stream.make(initial), live);
+    }),
+  );
   const linkedThreadRefreshes = yield* SubscriptionRef.make(0);
   const registry = yield* PullRequestProviderRegistry.PullRequestProviderRegistry;
   const requirementOf: UnavailableRequirementOf = (kind) =>
@@ -3964,14 +4002,16 @@ export const make = Effect.gen(function* () {
             Effect.ignore,
           );
     }
+    let resolvedRef: PullRequestRef | undefined = reference;
     if (reference !== undefined) {
       yield* canonicalRef(reference).pipe(
-        Effect.flatMap((ref) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
+        Effect.flatMap((ref) => {
+          resolvedRef = ref;
+          return forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
             Effect.andThen(readCache.invalidate(refScope(ref))),
             Effect.andThen(Effect.sync(() => bumpRefEpoch(ref))),
-          ),
-        ),
+          );
+        }),
         Effect.ignore,
       );
     } else {
@@ -3982,7 +4022,12 @@ export const make = Effect.gen(function* () {
       yield* Cache.invalidateAll(viewerFlights);
     }
     if (options?.notifyReaders) {
-      yield* SubscriptionRef.set(pullRequestRefreshes, ++epochCounter);
+      yield* emitRefresh(
+        resolvedRef === undefined
+          ? undefined
+          : { projectId: resolvedRef.projectId, reference: refreshReference(resolvedRef) },
+        "invalidate",
+      );
     }
   });
 
@@ -4006,7 +4051,7 @@ export const make = Effect.gen(function* () {
     }
     projectEpochs.set(projectId, epoch);
     yield* readCache.invalidate(`project:${projectId}`);
-    yield* SubscriptionRef.set(pullRequestRefreshes, epoch);
+    yield* emitRefresh({ projectId }, options?.pushed === true ? "turn-pushed" : "turn");
   });
 
   const notifyLinkedThreadsChanged = SubscriptionRef.update(
@@ -4030,7 +4075,10 @@ export const make = Effect.gen(function* () {
                   if (!mayHaveWritten(exit)) return Effect.void;
                   bumpRefEpoch(ref);
                   listingsEpoch = ++epochCounter;
-                  return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+                  return emitRefresh(
+                    { projectId: ref.projectId, reference: refreshReference(ref) },
+                    "mutation",
+                  );
                 }),
               ),
             ),
@@ -4144,7 +4192,10 @@ export const make = Effect.gen(function* () {
             Effect.suspend(() => {
               bumpRefEpoch(ref);
               listingsEpoch = ++epochCounter;
-              return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+              return emitRefresh(
+                { projectId: ref.projectId, reference: refreshReference(ref) },
+                "checks-rerun",
+              );
             }),
           ),
         ),
@@ -4164,13 +4215,19 @@ export const make = Effect.gen(function* () {
         Effect.suspend(() => {
           bumpRefEpoch(ref);
           listingsEpoch = ++epochCounter;
-          return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+          return emitRefresh(
+            { projectId: ref.projectId, reference: refreshReference(ref) },
+            "mutation",
+          );
         }),
       ),
     );
     bumpRefEpoch({ ...ref, repository });
     listingsEpoch = ++epochCounter;
-    yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+    yield* emitRefresh(
+      { projectId: ref.projectId, reference: refreshReference({ ...ref, repository }) },
+      "mutation",
+    );
     if (input.action === "merge") {
       // A successful merge action can merely enqueue the PR or enable auto-merge.
       const merged = summary?.state === "merged" ? summary : null;
@@ -4342,9 +4399,8 @@ export const make = Effect.gen(function* () {
       Effect.map((subscription) => Stream.fromSubscription(subscription)),
     ),
     reportState,
-    subscribeRefreshes: SubscriptionRef.changes(pullRequestRefreshes).pipe(
-      Stream.filter((revision) => revision > 0),
-    ),
+    subscribeRefreshes: subscribeRefreshEvents.pipe(Stream.map((event) => event.revision)),
+    subscribeRefreshEvents,
     subscribeLinkedThreadRefreshes: SubscriptionRef.changes(linkedThreadRefreshes).pipe(
       Stream.filter((revision) => revision > 0),
     ),

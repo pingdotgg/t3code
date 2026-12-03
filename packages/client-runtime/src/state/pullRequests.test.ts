@@ -12,6 +12,7 @@ import {
   type AuthSessionState,
   type PullRequestListInput,
   type PullRequestListEntry,
+  type PullRequestRefreshSignal,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
@@ -44,15 +45,22 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import {
+  advanceScopedPullRequestRefreshState,
+  appendPullRequestRefreshLog,
   applyPullRequestSummaryEdits,
   createLinkedPullRequestSummaryAtomFamily,
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   editHeldPullRequestListEntries,
+  EMPTY_PULL_REQUEST_REFRESH_LOG,
   heldPullRequestListEntriesAtom,
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  pullRequestRefreshMatchesList,
+  pullRequestRefreshMatchesListStats,
+  pullRequestRefreshMatchesRef,
+  pullRequestRefreshMatchesStack,
 } from "./pullRequests.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import { executeAtomQuery, queryPersistenceKey } from "./runtime.ts";
@@ -3194,4 +3202,327 @@ it.effect("loads the diff again for a new guide head without sending the head", 
     }
     expect(inputs).toEqual([reference, reference]);
   }),
+);
+
+it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
+  const p1 = ProjectId.make("project-1");
+  const p2 = ProjectId.make("project-2");
+  const pr1 = { projectId: p1, host: "github.com", repository: "acme/web", number: 1 };
+  const pr1WithoutHost = { projectId: p1, repository: "acme/web", number: 1 };
+  const pr2 = { projectId: p1, host: "github.com", repository: "acme/web", number: 2 };
+  const otherProjectPr = { projectId: p2, host: "github.com", repository: "acme/api", number: 1 };
+
+  const p2Turn = { revision: 1, scope: { projectId: p2 }, reason: "turn" as const };
+  const p2TurnPushed = { revision: 1, scope: { projectId: p2 }, reason: "turn-pushed" as const };
+  expect(pullRequestRefreshMatchesRef(p2Turn, pr1)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2Turn, otherProjectPr)).toBe(true);
+  // Plain non-push turns skip PR lists; pushed turns refresh only matching lists.
+  expect(pullRequestRefreshMatchesList(p2Turn, { projectId: p1 })).toBe(false);
+  expect(pullRequestRefreshMatchesList(p2Turn, { projectId: p2 })).toBe(false);
+  expect(pullRequestRefreshMatchesList(p2Turn, {})).toBe(false);
+  expect(pullRequestRefreshMatchesList(p2TurnPushed, { projectId: p1 })).toBe(false);
+  expect(pullRequestRefreshMatchesList(p2TurnPushed, { projectId: p2 })).toBe(true);
+  expect(pullRequestRefreshMatchesList(p2TurnPushed, {})).toBe(true);
+  expect(pullRequestRefreshMatchesListStats(p2Turn, { refs: [pr1] })).toBe(false);
+  expect(pullRequestRefreshMatchesListStats(p2Turn, { refs: [pr1, otherProjectPr] })).toBe(true);
+
+  const pr1Mutation = {
+    revision: 2,
+    scope: { projectId: p1, reference: pr1 },
+    reason: "mutation" as const,
+  };
+  expect(pullRequestRefreshMatchesRef(pr1Mutation, pr1WithoutHost)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(pr1Mutation, pr2)).toBe(false);
+  expect(pullRequestRefreshMatchesStack(pr1Mutation, pr2)).toBe(true);
+  expect(pullRequestRefreshMatchesStack(pr1Mutation, otherProjectPr)).toBe(false);
+
+  // Mounted query ignores >64 unrelated events; quiet reconnect replays do not bump revision.
+  let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
+  let mountedState = advanceScopedPullRequestRefreshState(undefined, log, (event) =>
+    pullRequestRefreshMatchesRef(event, pr1),
+  );
+  for (let revision = 1; revision <= 70; revision += 1) {
+    log = appendPullRequestRefreshLog(log, {
+      revision,
+      scope: { projectId: p2 },
+      reason: "turn",
+    });
+    mountedState = advanceScopedPullRequestRefreshState(mountedState, log, (event) =>
+      pullRequestRefreshMatchesRef(event, pr1),
+    );
+  }
+  expect(mountedState.matchingRevision).toBe(0);
+  expect(log.evictedRevision).toBeGreaterThan(0);
+
+  const replayed = appendPullRequestRefreshLog(log, {
+    revision: 70,
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(replayed).toBe(log);
+
+  // Idle query whose scannedRevision fell behind evictedRevision safely catches up.
+  const idleState = advanceScopedPullRequestRefreshState(
+    { scannedRevision: 1, matchingRevision: 0 },
+    log,
+    (event) => pullRequestRefreshMatchesRef(event, pr1),
+  );
+  expect(idleState.matchingRevision).toBe(70);
+
+  // Revision gap across a disconnect strips scope to unscoped so missed updates refresh all queries.
+  const gapped = appendPullRequestRefreshLog(log, {
+    revision: 75,
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  const afterGap = advanceScopedPullRequestRefreshState(mountedState, gapped, (event) =>
+    pullRequestRefreshMatchesRef(event, pr1),
+  );
+  expect(afterGap.matchingRevision).toBe(75);
+
+  // Server restart resets sequence to 1 (unscoped once), dedupes quiet reconnect replays of 1,
+  // and resumes scoped filtering on consecutive revision 2 without refetching unrelated PRs.
+  const restarted = appendPullRequestRefreshLog(gapped, {
+    revision: 1,
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(restarted.latestRevision).toBe(76);
+  const afterRestart = advanceScopedPullRequestRefreshState(afterGap, restarted, (event) =>
+    pullRequestRefreshMatchesRef(event, pr1),
+  );
+  expect(afterRestart.matchingRevision).toBe(76);
+
+  const replayedAfterRestart = appendPullRequestRefreshLog(restarted, {
+    revision: 1,
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(replayedAfterRestart).toBe(restarted);
+
+  const nextAfterRestart = appendPullRequestRefreshLog(restarted, {
+    revision: 2,
+    scope: { projectId: p2 },
+    reason: "turn",
+  });
+  expect(nextAfterRestart.latestRevision).toBe(77);
+  const afterNext = advanceScopedPullRequestRefreshState(afterRestart, nextAfterRestart, (event) =>
+    pullRequestRefreshMatchesRef(event, pr1),
+  );
+  expect(afterNext.matchingRevision).toBe(76);
+});
+
+it.effect(
+  "refetches only matching scoped PR queries while preserving legacy unscoped signals",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribedInputs: unknown[] = [];
+        const counts = {
+          detail1: 0,
+          detail2: 0,
+          activity1: 0,
+          listP1: 0,
+          listP2: 0,
+          listStats: 0,
+        };
+        const waiters: Array<{
+          readonly check: () => boolean;
+          readonly done: Deferred.Deferred<void>;
+        }> = [];
+        const notify = () => {
+          for (let index = waiters.length - 1; index >= 0; index -= 1) {
+            const waiter = waiters[index]!;
+            if (waiter.check()) {
+              waiters.splice(index, 1);
+              Deferred.doneUnsafe(waiter.done, Exit.void);
+            }
+          }
+        };
+        const waitUntil = (check: () => boolean) =>
+          Effect.suspend(() => {
+            if (check()) return Effect.void;
+            const done = Deferred.makeUnsafe<void>();
+            waiters.push({ check, done });
+            return Deferred.await(done);
+          });
+        const p1 = ProjectId.make("project-1");
+        const p2 = ProjectId.make("project-2");
+        const ref1 = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "acme/web",
+          number: 1,
+        };
+        const ref2 = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "acme/web",
+          number: 2,
+        };
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: unknown) => {
+            subscribedInputs.push(input);
+            return Stream.fromPubSub(signals);
+          },
+          [WS_METHODS.pullRequestsDetail]: (input: { number: number }) =>
+            Effect.sync(() => {
+              if (input.number === 1) counts.detail1 += 1;
+              else counts.detail2 += 1;
+              notify();
+              return { ...actionReference, number: input.number, state: "open", observedAt: 100 };
+            }),
+          [WS_METHODS.pullRequestsActivity]: () =>
+            Effect.sync(() => {
+              counts.activity1 += 1;
+              notify();
+              return {
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+                reactions: [],
+              };
+            }),
+          [WS_METHODS.pullRequestsList]: (input: { projectId?: ProjectId }) =>
+            Effect.sync(() => {
+              if (input.projectId === p1) counts.listP1 += 1;
+              else counts.listP2 += 1;
+              notify();
+              return {
+                entries: [],
+                viewers: {},
+                providers: [],
+                errors: [],
+                truncated: false,
+                nextCursors: {},
+              };
+            }),
+          [WS_METHODS.pullRequestsListStats]: () =>
+            Effect.sync(() => {
+              counts.listStats += 1;
+              notify();
+              return { stats: [] };
+            }),
+        });
+        const { atoms, registry } = yield* makeTestRuntime(client);
+        const detail1 = atoms.detail({ environmentId: TARGET.environmentId, input: ref1 });
+        const detail2 = atoms.detail({ environmentId: TARGET.environmentId, input: ref2 });
+        const activity1 = atoms.activity({ environmentId: TARGET.environmentId, input: ref1 });
+        const listP1 = atoms.list({
+          environmentId: TARGET.environmentId,
+          input: { state: "open", projectId: p1 },
+        });
+        const listP2 = atoms.list({
+          environmentId: TARGET.environmentId,
+          input: { state: "open", projectId: p2 },
+        });
+        const listStats = atoms.listStats({
+          environmentId: TARGET.environmentId,
+          input: { refs: [ref1] },
+        });
+        const mounted: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
+          detail1,
+          detail2,
+          activity1,
+          listP1,
+          listP2,
+          listStats,
+        ];
+        for (const atom of mounted) {
+          registry.mount(atom);
+          yield* Effect.promise(() => executeAtomQuery(registry, atom));
+        }
+        expect(subscribedInputs).toEqual([{ scoped: true }]);
+        expect(counts).toEqual({
+          detail1: 1,
+          detail2: 1,
+          activity1: 1,
+          listP1: 1,
+          listP2: 1,
+          listStats: 1,
+        });
+
+        // Plain non-push turn on project-1 refreshes project-1 detail/activity/listStats, skipping both PR lists.
+        yield* PubSub.publish(signals, { revision: 1, scope: { projectId: p1 }, reason: "turn" });
+        yield* waitUntil(
+          () =>
+            counts.detail1 === 2 &&
+            counts.detail2 === 2 &&
+            counts.activity1 === 2 &&
+            counts.listStats === 2,
+        );
+        yield* Effect.yieldNow;
+        expect(counts).toEqual({
+          detail1: 2,
+          detail2: 2,
+          activity1: 2,
+          listP1: 1,
+          listP2: 1,
+          listStats: 2,
+        });
+
+        // Pushed turn on project-2 refreshes only project-2's list.
+        yield* PubSub.publish(signals, {
+          revision: 2,
+          scope: { projectId: p2 },
+          reason: "turn-pushed",
+        });
+        yield* waitUntil(() => counts.listP2 === 2);
+        yield* Effect.yieldNow;
+        expect(counts).toEqual({
+          detail1: 2,
+          detail2: 2,
+          activity1: 2,
+          listP1: 1,
+          listP2: 2,
+          listStats: 2,
+        });
+
+        // Single-PR mutation refreshes PR #1's detail, activity, stats, and project-1's list, not PR #2 or project-2.
+        yield* PubSub.publish(signals, {
+          revision: 3,
+          scope: { projectId: p1, reference: ref1 },
+          reason: "mutation",
+        });
+        yield* waitUntil(
+          () =>
+            counts.detail1 === 3 &&
+            counts.activity1 === 3 &&
+            counts.listP1 === 2 &&
+            counts.listStats === 3,
+        );
+        yield* Effect.yieldNow;
+        expect(counts).toEqual({
+          detail1: 3,
+          detail2: 2,
+          activity1: 3,
+          listP1: 2,
+          listP2: 2,
+          listStats: 3,
+        });
+
+        // Legacy bare number revision refreshes every mounted PR query.
+        yield* PubSub.publish(signals, 4);
+        yield* waitUntil(
+          () =>
+            counts.detail1 === 4 &&
+            counts.detail2 === 3 &&
+            counts.activity1 === 4 &&
+            counts.listP1 === 3 &&
+            counts.listP2 === 3 &&
+            counts.listStats === 4,
+        );
+        expect(counts).toEqual({
+          detail1: 4,
+          detail2: 3,
+          activity1: 4,
+          listP1: 3,
+          listP2: 3,
+          listStats: 4,
+        });
+      }),
+    ),
 );

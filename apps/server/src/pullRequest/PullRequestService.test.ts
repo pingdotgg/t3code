@@ -14,14 +14,13 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type {
   OrchestrationProjectShell,
-  ProjectId,
   PullRequestReviewCapabilities,
   PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { ServerSettings } from "@t3tools/contracts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import { PullRequestOperationError } from "@t3tools/contracts";
+import { ProjectId, PullRequestOperationError } from "@t3tools/contracts";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -6007,5 +6006,84 @@ it.effect.each(["expiry", "commit expiry", "cache hit", "commit cache hit", "ref
       assert.strictEqual(error._tag, "PullRequestOperationError");
       assert.strictEqual(error.reason, "not-found");
       assert.strictEqual(diffReads, 2);
+    }),
+);
+
+it.effect(
+  "emits scoped refresh events for turns, invalidations, and mutations while preserving legacy bare revisions",
+  () =>
+    Effect.gen(function* () {
+      const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
+        updateChangeRequest: () => Effect.void,
+      });
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          project({ id: "p2", title: "api", workspaceRoot: "/b", repository: "acme/api" }),
+        ],
+        providers: [
+          {
+            ...provider,
+            capabilities: {
+              ...provider.capabilities,
+              edit: { changeRequest: true, comment: true },
+            },
+          },
+        ],
+      });
+
+      const scopedFiber = yield* Effect.forkChild(
+        service.subscribeRefreshEvents.pipe(Stream.take(5), Stream.runCollect),
+        { startImmediately: true },
+      );
+      const legacyFiber = yield* Effect.forkChild(
+        service.subscribeRefreshes.pipe(Stream.take(5), Stream.runCollect),
+        { startImmediately: true },
+      );
+      yield* Effect.yieldNow;
+
+      const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      yield* service.refreshAfterTurn("p1" as ProjectId);
+      yield* service.refreshAfterTurn("p2" as ProjectId, { pushed: true });
+      yield* service.invalidate({ reference: ref }, { notifyReaders: true });
+      yield* service.update({ ...ref, title: "Updated" });
+      yield* service.invalidate({}, { notifyReaders: true });
+
+      const scoped = Array.from(yield* Fiber.join(scopedFiber));
+      const legacy = Array.from(yield* Fiber.join(legacyFiber));
+
+      assert.deepStrictEqual(legacy, [1, 2, 3, 4, 5]);
+      assert.deepStrictEqual(scoped, [
+        { revision: 1, scope: { projectId: ProjectId.make("p1") }, reason: "turn" },
+        { revision: 2, scope: { projectId: ProjectId.make("p2") }, reason: "turn-pushed" },
+        {
+          revision: 3,
+          scope: {
+            projectId: ProjectId.make("p1"),
+            reference: {
+              projectId: ProjectId.make("p1"),
+              host: "github.com",
+              repository: "acme/web",
+              number: 1,
+            },
+          },
+          reason: "invalidate",
+        },
+        {
+          revision: 4,
+          scope: {
+            projectId: ProjectId.make("p1"),
+            reference: {
+              projectId: ProjectId.make("p1"),
+              host: "github.com",
+              repository: "acme/web",
+              number: 1,
+            },
+          },
+          reason: "mutation",
+        },
+        { revision: 5, reason: "invalidate" },
+      ]);
     }),
 );
