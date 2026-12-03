@@ -76,6 +76,8 @@ export const PullRequestCodeTabProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   headSha: Schema.NullOr(Schema.String),
   commits: Schema.Array(PullRequestCommit),
+  /** The commit the tab opens on, as the Timeline's commit rows pick it; null is all commits. */
+  initialCommit: Schema.optional(Schema.NullOr(Schema.String)),
   /** The host's file count for the whole pull request, when it reports one. */
   changedFiles: Schema.optional(Schema.Number),
   reviewThreads: Schema.Array(PullRequestReviewThread),
@@ -434,8 +436,9 @@ export const PullRequestCodeTab = Html.component({
 })
   .make({
     init: ($) => {
+      const commit = $.props.initialCommit ?? null;
       const step = $.set({
-        commit: null,
+        commit,
         visibleCommitCount: COMMIT_PAGE_SIZE,
         menu: null,
         loading: true,
@@ -459,7 +462,7 @@ export const PullRequestCodeTab = Html.component({
         draft: null,
         posting: false,
         commentError: null,
-      }).run(loadDiff($.props, null));
+      }).run(loadDiff($.props, commit));
       return $.props.canMarkViewed
         ? step.run(LoadFilesViewed.make({ reference: $.props.reference }))
         : step;
@@ -496,7 +499,7 @@ export const PullRequestCodeTab = Html.component({
           nextCursor: null,
           draft: null,
           activePath: null,
-        }).run(loadDiff($.props, null));
+        }).run(loadDiff($.props, commit));
       },
       PressedShowMoreCommits: ($) =>
         $.evolve({ visibleCommitCount: (count) => count + COMMIT_PAGE_SIZE }),

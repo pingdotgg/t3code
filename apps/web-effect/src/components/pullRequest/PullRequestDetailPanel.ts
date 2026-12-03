@@ -15,7 +15,8 @@ import { ArrowDownUp, CircleDot, GitCommitHorizontal, MessageSquare } from "luci
 
 import { Button, Empty, LucideIcon, SegmentedControl } from "../../ui/index.ts";
 import { PullRequestCodeTab } from "./PullRequestCodeTab.ts";
-import { Composer, SummaryTab, TimelineTab } from "./PullRequestConversation.ts";
+import { Composer, SummaryTab } from "./PullRequestConversation.ts";
+import { TimelineTab } from "./PullRequestTimelineTab.ts";
 import {
   allowedMergeMethods,
   CONFIRMED_ACTIONS,
@@ -210,6 +211,8 @@ export const PullRequestDetailPanel = Html.component({
         // apps/web shows the newest comments and activity first.
         commentOrder: "newest",
         timelineOrder: "newest",
+        openTimelineGroups: [],
+        codeCommit: null,
         picker: null,
         pickerQuery: "",
         pickerError: null,
@@ -399,7 +402,13 @@ export const PullRequestDetailPanel = Html.component({
               }),
             );
       },
-      SelectedTab: ($, { tab }) => $.evolve({ tab }),
+      SelectedTab: ($, { tab }) => $.evolve({ tab, codeCommit: null }),
+      ToggledTimelineGroup: ($, { key }) =>
+        $.evolve({
+          openTimelineGroups: (open) =>
+            open.includes(key) ? open.filter((entry) => entry !== key) : [...open, key],
+        }),
+      PressedOpenCommit: ($, { oid }) => $.evolve({ tab: "code", codeCommit: oid }),
       PressedRefresh: ($) =>
         $.evolve({ notice: null, writeError: null, unseenHeadSha: null, replies: {} }).run(
           reload($.props.reference, true),
@@ -964,6 +973,7 @@ export const PullRequestDetailPanel = Html.component({
                 theme: h.props.theme,
                 headSha: detail.headSha ?? null,
                 commits: activity?.commits ?? [],
+                initialCommit: model.codeCommit,
                 changedFiles: detail.changedFiles,
                 reviewThreads: activity?.reviewThreads ?? [],
                 pendingComments: model.pendingComments,

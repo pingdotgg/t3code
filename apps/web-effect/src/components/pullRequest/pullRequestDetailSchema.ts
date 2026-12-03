@@ -103,6 +103,10 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   hideResolved: Schema.Boolean,
   commentOrder: Schema.Literals(["newest", "oldest"]),
   timelineOrder: Schema.Literals(["newest", "oldest"]),
+  /** The Timeline's comment runs that are open, by row key; apps/web starts them closed. */
+  openTimelineGroups: Schema.Array(Schema.String),
+  /** The commit a Timeline commit row opens the Code tab on. */
+  codeCommit: Schema.NullOr(Schema.String),
   picker: Schema.NullOr(Schema.Literals(["labels", "reviewers"])),
   pickerQuery: Schema.String,
   pickerError: Schema.NullOr(Schema.String),
@@ -194,6 +198,8 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   ToggledHideResolved: {},
   ToggledCommentOrder: {},
   ToggledTimelineOrder: {},
+  ToggledTimelineGroup: { key: Schema.String },
+  PressedOpenCommit: { oid: Schema.String },
   PressedOpenPicker: { picker: Schema.Literals(["labels", "reviewers"]) },
   ClosedPicker: {},
   UpdatedPickerQuery: { value: Schema.String },

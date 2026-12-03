@@ -258,12 +258,19 @@ export function ActorAvatar<M>(h: Html.H<M>, actor: PullRequestActor | null, siz
 
 export function AvatarMark<M>(
   h: Html.H<M>,
-  options: { readonly url: string | null; readonly label: string; readonly size: number },
+  options: {
+    readonly url: string | null;
+    readonly label: string;
+    readonly size: number;
+    /** The initial's size; by default it scales with the avatar. */
+    readonly fontSize?: number;
+  },
 ) {
   const { url, label, size } = options;
+  const fontSize = options.fontSize ?? Math.round(size * 0.55);
   return h.span
     .attr("aria-hidden", "true")
-    .attr("style", `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.55)}px`)
+    .attr("style", `width:${size}px;height:${size}px;font-size:${fontSize}px`)
     .class(
       "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted font-medium uppercase text-muted-foreground",
     )

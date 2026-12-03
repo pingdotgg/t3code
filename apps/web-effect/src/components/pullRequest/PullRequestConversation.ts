@@ -120,7 +120,7 @@ export function Markdown(
     .children(input.markdown);
 }
 
-function CommentCard(
+export function CommentCard(
   h: DetailH,
   model: DetailState,
   loaded: PullRequestLoaded,
@@ -225,7 +225,7 @@ const moreReplies = (count: number, m: M) =>
     msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} more reply`, other: part`${{ formatted: count.toLocaleString() }} more replies` })}`,
   );
 
-function ThreadCard(
+export function ThreadCard(
   h: DetailH,
   model: DetailState,
   loaded: PullRequestLoaded,
@@ -519,7 +519,16 @@ const REVIEW_OUTCOME = {
 
 type ReviewOutcome = keyof typeof REVIEW_OUTCOME;
 
-const reviewOutcomeOf = (state: string | null): ReviewOutcome | "dismissed" | null => {
+export type ReviewOutcomeOrDismissed = ReviewOutcome | "dismissed";
+
+/** apps/web's pullRequestReviewOutcomeToneClassName. */
+export const REVIEW_OUTCOME_TONE: Record<ReviewOutcomeOrDismissed, string> = {
+  approved: "text-emerald-600 dark:text-emerald-300/90",
+  "changes-requested": "text-destructive",
+  dismissed: "text-muted-foreground/70",
+};
+
+export const reviewOutcomeOf = (state: string | null): ReviewOutcomeOrDismissed | null => {
   switch (state?.trim().toLowerCase().replaceAll("_", "-")) {
     case "approved":
       return "approved";
@@ -939,89 +948,6 @@ export function SummaryTab(
           : null,
       ],
     ),
-  );
-}
-
-export function TimelineTab(
-  h: DetailH,
-  model: DetailState,
-  loaded: PullRequestLoaded,
-  theme: "dark" | "light",
-  m: M,
-) {
-  const { activity, activityError } = loaded;
-  // apps/web's timeline shows a review conversation as one entry with its anchor and Resolve,
-  // at the time its first comment was made, instead of its comments one by one.
-  const threads = activity ? pullRequestConversationThreads(activity) : [];
-  const threaded = new Set(threads.flatMap((thread) => thread.comments.map((entry) => entry.id)));
-  const entries = [
-    ...(activity?.comments ?? [])
-      .filter((comment) => !threaded.has(comment.id))
-      .map((comment) => ({
-        key: `c:${comment.id}`,
-        at: comment.createdAt,
-        comment,
-        commit: null,
-        thread: null,
-      })),
-    ...threads.flatMap((thread) => {
-      const first = thread.comments[0];
-      return first === undefined
-        ? []
-        : [{ key: `t:${thread.id}`, at: first.createdAt, comment: null, commit: null, thread }];
-    }),
-    ...(activity?.commits ?? []).map((commit) => ({
-      key: `k:${commit.oid}`,
-      at: commit.committedDate,
-      comment: null,
-      commit,
-      thread: null,
-    })),
-  ].toSorted((a, b) =>
-    model.timelineOrder === "newest" ? b.at.localeCompare(a.at) : a.at.localeCompare(b.at),
-  );
-
-  return h.div.class("flex flex-col gap-2.5").children(
-    activityError ? Alert(h, { variant: "error", size: "sm" }).children(activityError) : null,
-    entries.length === 0
-      ? h.p.class(`text-xs ${MUTED}`).children(m(msg("Nothing has happened here yet.")))
-      : entries.map((entry) =>
-          entry.commit !== null
-            ? h.div
-                .key(entry.key)
-                .class(
-                  `flex items-center gap-2 px-2 py-1 text-[11px] ${MUTED} [content-visibility:auto] [contain-intrinsic-block-size:24px]`,
-                )
-                .children(
-                  Icons.gitCommit(h, 12),
-                  h.span
-                    .class("min-w-0 flex-1 truncate text-foreground")
-                    .children(entry.commit.messageHeadline),
-                  entry.commit.authors?.[0] ? h.span.children(entry.commit.authors[0].login) : null,
-                  Button(h, {
-                    variant: "ghost-muted",
-                    size: "micro",
-                    onPress: Msg.PressedCopy({
-                      text: entry.commit.oid,
-                      label: m(msg("Commit SHA")),
-                    }),
-                  })
-                    .attr(
-                      "aria-label",
-                      m(msg`Copy commit ${{ sha: entry.commit.oid.slice(0, 7) }}`),
-                    )
-                    .class("font-mono")
-                    .children(entry.commit.oid.slice(0, 7)),
-                  h.span
-                    .class("font-mono")
-                    .children(formatRelativeTimeLabel(entry.commit.committedDate, Date.now(), m)),
-                )
-            : entry.thread !== null
-              ? ThreadCard(h, model, loaded, entry.thread, theme, m)
-              : entry.comment !== null
-                ? CommentCard(h, model, loaded, entry.comment, theme, m)
-                : null,
-        ),
   );
 }
 
