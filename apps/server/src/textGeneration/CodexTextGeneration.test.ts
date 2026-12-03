@@ -209,6 +209,16 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
   });
 }
 
+// Node's os.tmpdir() reads this variable itself, so the test must set the real process environment.
+const setProcessEnv = (name: string, value: string) => {
+  const previous = process.env[name];
+  process.env[name] = value;
+  return () => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  };
+};
+
 function withFakeCodexEnv<A, E, R>(
   input: FakeCodexInput & {
     launchArgs?: string;
@@ -602,16 +612,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       const realTemp = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-real-tmp-" });
       const linkedTemp = path.join(yield* fs.makeTempDirectoryScoped(), "tmp");
       yield* fs.symlink(realTemp, linkedTemp);
-      const previousTmpdir = process.env.TMPDIR;
       yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          process.env.TMPDIR = linkedTemp;
-        }),
-        () =>
-          Effect.sync(() => {
-            if (previousTmpdir === undefined) delete process.env.TMPDIR;
-            else process.env.TMPDIR = previousTmpdir;
-          }),
+        Effect.sync(() => setProcessEnv("TMPDIR", linkedTemp)),
+        (restore) => Effect.sync(restore),
       );
       yield* withFakeCodexEnv(
         { output: JSON.stringify({ title: "Live title" }), requireCanonicalOutputPath: true },

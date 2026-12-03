@@ -137,6 +137,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         prefix: `t3code-${prefix}-${process.pid}-`,
       })
       .pipe(
+        // Codex rejects an --output-last-message path through a symlinked TMPDIR (ENOTDIR).
+        Effect.flatMap((filePath) =>
+          fileSystem.realPath(filePath).pipe(Effect.onError(() => removeTempFileDir(filePath))),
+        ),
         Effect.tap((filePath) =>
           fileSystem
             .writeFileString(filePath, content)
