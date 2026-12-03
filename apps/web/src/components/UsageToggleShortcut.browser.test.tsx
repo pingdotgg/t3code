@@ -1,7 +1,9 @@
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
+import { formatDayShort } from "@t3tools/shared/usageFormat";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../test/render";
 
 const state = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -39,11 +41,58 @@ vi.mock(import("@tanstack/react-router"), async (original) => ({
 import { useCommandPaletteMount } from "../commandPaletteStore";
 import { installCommandPaletteCommands } from "../shortcuts/commandPaletteCommands";
 import { registerNavigationHistoryCommands } from "./AppSidebarLayout";
+import { UsageProviderChart } from "./usage/UsageProviderChart";
 
 function MountedPalette() {
   useCommandPaletteMount();
   return null;
 }
+
+it.each([
+  { from: 90, to: 7, before: 67, after: 5, marker: 800 },
+  { from: 7, to: 90, before: 5, after: 67, marker: 722.7 },
+])("keeps a stationary Usage hover switching from $from to $to days", async (range) => {
+  const daily = Array.from({ length: 90 }, (_, index) => ({
+    day: new Date(Date.UTC(2026, 7, index + 1)).toISOString().slice(0, 10),
+    costUsd: index + 1,
+    totalTokens: 0,
+    byProvider: new Map([["codex" as const, { costUsd: index + 1, totalTokens: 0 }]]),
+  }));
+  const chart = (length: number) => (
+    <div style={{ width: 960 }}>
+      <UsageProviderChart
+        providers={["codex"]}
+        days={daily.slice(-length).map(({ day }) => day)}
+        daily={daily.slice(-length)}
+        hours={[]}
+        hourly={[]}
+        metric="cost"
+        referenceTime={undefined}
+        resolution="day"
+        timeZone="UTC"
+        hour12={false}
+      />
+    </div>
+  );
+  await using screen = await render(chart(range.from));
+  const svg = screen.container.querySelector('svg[viewBox="0 0 960 260"]')!;
+  const plot = svg.parentElement!;
+  const tooltipLabel = () => plot.querySelector(":scope > div > div")?.textContent;
+  const labelAt = (length: number, index: number) =>
+    formatDayShort(daily.slice(-length)[index]!.day);
+
+  await page.elementLocator(svg).hover({
+    position: { x: Math.ceil(plot.getBoundingClientRect().width * 0.75), y: 100 },
+  });
+  expect(tooltipLabel()).toBe(labelAt(range.from, range.before));
+
+  await screen.rerender(chart(range.to));
+
+  expect({
+    label: tooltipLabel(),
+    marker: Number(plot.querySelector('line[y1="8"][y2="260"]')?.getAttribute("x1")),
+  }).toEqual({ label: labelAt(range.to, range.after), marker: expect.closeTo(range.marker, 1) });
+});
 
 // regression: #21357
 describe("usage toggle shortcut on Usage", () => {

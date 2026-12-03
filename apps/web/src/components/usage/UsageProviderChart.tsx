@@ -292,6 +292,11 @@ function UsageChartTooltip({
   );
 }
 
+function hoverIndexAt(x: number, width: number, periodCount: number) {
+  const index = Math.round((x / width) * (periodCount - 1));
+  return Math.min(periodCount - 1, Math.max(0, index));
+}
+
 function UsageChartPlot({
   periods,
   columns,
@@ -344,14 +349,21 @@ function UsageChartPlot({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the hover tooltip through plot CSS variables before paint and on ResizeObserver
   useLayoutEffect(() => {
     if (hoverIndex === null) return;
+    const plot = plotRef.current;
+    const hoverPosition = hoverPositionRef.current;
+    if (plot === null || hoverPosition === null) return;
+    const width = plot.getBoundingClientRect().width;
+    if (width > 0 && periods.length > 0) {
+      const nextIndex = hoverIndexAt(hoverPosition.x, width, periods.length);
+      if (nextIndex !== hoverIndex) setHoverIndex(nextIndex);
+    }
     positionTooltip();
 
-    const plot = plotRef.current;
     const tooltip = tooltipRef.current;
-    if (plot === null || tooltip === null) return;
+    if (tooltip === null) return;
 
     return observeResize([plot, tooltip], positionTooltip);
-  }, [hoverIndex, positionTooltip]);
+  }, [hoverIndex, periods.length, positionTooltip]);
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
@@ -360,11 +372,9 @@ function UsageChartPlot({
     if (bounds.width === 0) return;
     const localX = Math.min(bounds.width, Math.max(0, event.clientX - bounds.left));
     const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
-    const fraction = localX / bounds.width;
-    const index = Math.round(fraction * (periods.length - 1));
     hoverPositionRef.current = { x: localX, y: localY };
     positionTooltip();
-    setHoverIndex(Math.min(periods.length - 1, Math.max(0, index)));
+    setHoverIndex(hoverIndexAt(localX, bounds.width, periods.length));
   };
 
   const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
