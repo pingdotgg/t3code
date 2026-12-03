@@ -9,7 +9,12 @@ import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
 import { useClientSettings } from "../hooks/useSettings";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { keepAliveFrameKeys, nextFramePool, type PooledMcpAppFrame } from "./mcpAppFramePool";
+import {
+  keepAliveFrameKeys,
+  nextFramePool,
+  visibleWorkspaceMcpPage,
+  type PooledMcpAppFrame,
+} from "./mcpAppFramePool";
 import { StandaloneMcpAppFrame } from "./StandaloneMcpAppFrame";
 import { fetchWorkspaceMcpApps, useWorkspaceMcpAppsState } from "./workspaceMcpApps";
 
@@ -25,7 +30,7 @@ function WorkspaceMcpAppIcon({ icon, className }: { icon: string; className?: st
 export function PlanaMcpAppPage({ slug }: { readonly slug: string }): ReactNode {
   const state = useWorkspaceMcpAppsState();
   const hiddenApps = useClientSettings((settings) => settings.planaHiddenApps);
-  const page = state.pages.find((entry) => entry.slug === slug);
+  const page = visibleWorkspaceMcpPage(state.pages, slug, hiddenApps);
   const [framePool, setFramePool] = useState<ReadonlyArray<PooledMcpAppFrame>>([]);
   const nextPool = nextFramePool(framePool, page, keepAliveFrameKeys(state.pages, hiddenApps));
   if (nextPool !== framePool) setFramePool(nextPool);
