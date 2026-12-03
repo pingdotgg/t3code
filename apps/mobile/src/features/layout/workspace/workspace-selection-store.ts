@@ -30,12 +30,14 @@ import {
 } from "../../../persistence/imperative";
 import type { WorkspaceSelections } from "../../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { resolveComposerDraftEnvironment } from "../../../state/new-task-draft-key";
 import { environmentPresentations } from "../../../state/presentation";
 import {
   environmentThreadShells,
   startOpeningEnvironmentThread,
   threadEnvironment,
 } from "../../../state/threads";
+import { newTaskFlowKey, readNewTaskFlowState } from "../../threads/new-task-flow-state";
 import { workspaceRoutesOf } from "../workspace-overlay-routes";
 import {
   rememberedSettingsPage,
@@ -67,18 +69,30 @@ function firstStringParam(value: unknown): string | undefined {
   return undefined;
 }
 
-function environmentIdInParams(params: unknown): string | undefined {
+function resolveRouteEnvironmentId(key: string | undefined, params: unknown): string | undefined {
   if (params === null || typeof params !== "object") return undefined;
   const record = params as {
     readonly environmentId?: unknown;
-    readonly draft?: { readonly environmentId?: unknown } | null;
+    readonly draft?: { readonly draftId?: unknown; readonly environmentId?: unknown } | null;
   };
-  const direct = firstStringParam(record.environmentId);
-  if (direct !== undefined) return direct;
   if (record.draft !== null && typeof record.draft === "object") {
-    return firstStringParam(record.draft.environmentId);
+    const flowKey = key !== undefined ? newTaskFlowKey({ key, params: record }) : undefined;
+    const flow = flowKey !== undefined ? readNewTaskFlowState(flowKey) : undefined;
+    if (flow?.draftKey !== null && flow?.draftKey !== undefined) {
+      const fromFlowDraft = resolveComposerDraftEnvironment(flow.draftKey);
+      if (fromFlowDraft !== undefined) return fromFlowDraft;
+    }
+    const routeDraftId = firstStringParam(record.draft.draftId);
+    if (routeDraftId !== undefined) {
+      const fromRouteDraft = resolveComposerDraftEnvironment(routeDraftId);
+      if (fromRouteDraft !== undefined) return fromRouteDraft;
+    }
+    if (flow?.environmentId !== null && flow?.environmentId !== undefined) {
+      return flow.environmentId;
+    }
+    return firstStringParam(record.draft.environmentId) ?? firstStringParam(record.environmentId);
   }
-  return undefined;
+  return firstStringParam(record.environmentId);
 }
 
 function stripEnvironmentFromSelections(
@@ -106,7 +120,9 @@ function stripEnvironmentFromSelections(
     delete next.issues;
     changed = true;
   }
-  if (environmentIdInParams(next.threadsDraft?.params) === environmentId) {
+  if (
+    resolveRouteEnvironmentId(next.threadsDraft?.key, next.threadsDraft?.params) === environmentId
+  ) {
     delete next.threadsDraft;
     changed = true;
   }
@@ -286,7 +302,7 @@ function environmentPresent(environmentId: string): boolean {
 }
 
 function routeEnvironmentId(route: NavigationState["routes"][number]): string | undefined {
-  return environmentIdInParams(route.params);
+  return resolveRouteEnvironmentId(route.key, route.params);
 }
 
 /**
