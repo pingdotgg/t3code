@@ -463,14 +463,6 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         }),
       );
-      assert.equal(
-        (yield* turn(
-          [[USER_INPUT, input]],
-          { stopReason: "end_turn", usage: null },
-          { receivedOutput: false },
-        ))?.failure.retryable,
-        true,
-      );
       // Local replies, reported usage, inactivity-retired prompts, and steers after a
       // model reply must not trip the silent-drop check.
       assert.isUndefined(

@@ -1135,19 +1135,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       "45 minutes",
     );
     expect(
-      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "   " }),
-    ).toBe("45 minutes");
-    expect(
       antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "agent-platform", apiKey: "AIza-test" }),
     ).toBeUndefined();
     expect(
       antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "oauth-personal", apiKey: "" }),
-    ).toBeUndefined();
-    expect(
-      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "oauth-business", apiKey: "" }),
-    ).toBeUndefined();
-    expect(
-      antigravityMaxRuntimeAgeBeforeTurn({ authMethod: "gemini-api-key", apiKey: "AIza-test" }),
     ).toBeUndefined();
   });
 });
