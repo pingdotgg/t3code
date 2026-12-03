@@ -66,9 +66,27 @@ test(
         });
       }).pipe(Effect.scoped),
     );
-    // A send into a turn that has not started at the provider queues on any code, so the send
-    // waits for the turn's first streamed work.
-    await expect(screen.getByText("Read the package manifest", { exact: false })).toBeVisible();
+    // A send into a turn that has not started at the provider queues on any code. The seeded turn
+    // replays the same recording, so the server says when this turn runs in Plan.
+    await expect
+      .poll(() =>
+        runPromise(
+          Effect.gen(function* () {
+            const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+            const projection = yield* client["orchestration.getThreadProjection"]({ threadId });
+            return projection.providerTurns.some(
+              (turn) =>
+                turn.status === "running" &&
+                projection.attempts.some(
+                  (attempt) =>
+                    attempt.id === turn.runAttemptId &&
+                    attempt.startedModes?.interactionMode === "plan",
+                ),
+            );
+          }).pipe(Effect.scoped),
+        ),
+      )
+      .toBe(true);
 
     // The composer saves Build mode with its send.
     await composer.pressSequentially("Build it");
