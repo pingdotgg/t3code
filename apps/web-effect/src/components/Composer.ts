@@ -4219,7 +4219,7 @@ export const ComposerNoDeps = ComposerDef.make({
                     .attr("data-composer-key", composerFocusKey(props))
                     .attr("data-composer-prompt", "true")
                     .class(
-                      "peer col-start-1 row-start-1 min-h-[calc(2lh+--spacing(2))] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
+                      "peer col-start-1 row-start-1 min-h-[2lh] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) [&:not([data-editor-loaded])]:-mx-1 [&:not([data-editor-loaded])]:max-h-52 [&:not([data-editor-loaded])]:overflow-y-auto [&:not([data-editor-loaded])]:px-1 [&:not([data-editor-loaded])]:whitespace-pre-wrap [&:not([data-editor-loaded])]:outline-none",
                     )
                     .onMount(
                       MountPromptEditor(
