@@ -67,7 +67,6 @@ test(
         { id: arranged.threadId, title: "Arranged pin" },
       ],
     );
-    expect(pinnedOrder[0]).toBe("Arranged pin");
     expect(pinnedOrder).toEqual(["Arranged pin", "Older pin"]);
   },
 );
