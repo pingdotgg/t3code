@@ -324,6 +324,9 @@ it.effect("refuses a token endpoint off the trusted issuer's origin unless setti
       approve((yield* oauth.start(pinned)).authorizationUrl).toString(),
     );
     assert.deepStrictEqual(elsewhere.grants, ["authorization_code"]);
+    // A pin matches only that exact address.
+    const slashed = server(`${elsewhere.base}/token/`);
+    assert.isTrue((yield* Effect.flip(oauth.start(slashed))).untrusted);
     // Unpinned again, the grant is retired before a refresh could send the secret there.
     assert.isUndefined(yield* oauth.accessToken(server()));
     assert.deepStrictEqual(elsewhere.grants, ["authorization_code"]);
