@@ -75,6 +75,11 @@ describe("GitHubHttpClient", () => {
     ["::1", "[::1]", true],
     ["internal", "ghe.corp.internal", true],
     ["corp.internal", "notcorp.internal", false],
+    ["127.0.0.0/8", "127.0.0.1", true],
+    ["10.0.0.0/8", "127.0.0.1", false],
+    ["fd00::/8", "[fd12::1]", true],
+    ["127.0.0.0/8", "localhost", false],
+    ["0.0.1", "1.0.0.1", false],
     ["", "github.com", false],
   ])("NO_PROXY %j sends %j direct: %j", (noProxy, hostname, direct) => {
     expect(GitHubHttpClient.bypassesProxy(noProxy, hostname)).toBe(direct);
@@ -131,7 +136,7 @@ describe("GitHubHttpClient", () => {
         );
         expect(yield* direct.json).toEqual({ login: "enterprise-user" });
         expect(targets).toEqual(["github.acme.test:80"]);
-        // 127.0.0.1 is in NO_PROXY, so git's proxy is never looked up for it.
+        // no_proxy outranks NO_PROXY, as in git, and lists 127.0.0.1, so its proxy is never looked up.
         expect(gitConfigReads).toEqual([
           ["config", "--get-urlmatch", "http.proxy", "http://github.acme.test"],
         ]);
@@ -142,7 +147,11 @@ describe("GitHubHttpClient", () => {
               Layer.mergeAll(
                 host,
                 FetchHttpClient.layer,
-                ConfigProvider.layer(ConfigProvider.fromEnv({ env: { NO_PROXY: "127.0.0.1" } })),
+                ConfigProvider.layer(
+                  ConfigProvider.fromEnv({
+                    env: { NO_PROXY: "unrelated.test", no_proxy: "127.0.0.0/8" },
+                  }),
+                ),
               ),
             ),
           ),
