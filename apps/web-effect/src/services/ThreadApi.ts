@@ -20,9 +20,11 @@ import { isProjectFaviconFallbackUrl } from "@t3tools/shared/projectFavicon";
 import {
   CheckpointId,
   CheckpointScopeId,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
   GuestMessageId,
   ORCHESTRATION_V2_WS_METHODS,
   RunId,
+  type RuntimeMode,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -75,7 +77,7 @@ import type {
   VcsListRefsResult,
   WorkspaceFolder,
 } from "@t3tools/contracts";
-import { nextId, nextThreadId } from "../lib/clientIds.ts";
+import { nextId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import * as Environments from "./Environments.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
@@ -97,6 +99,12 @@ export type ThreadApiCall =
       readonly edit?: QueuedRunEdit | undefined;
     }
   | { readonly _tag: "resumeQueue"; readonly threadId: ThreadId }
+  | {
+      readonly _tag: "resumeThread";
+      readonly threadId: ThreadId;
+      readonly runId: RunId | null;
+      readonly queueHeld: boolean;
+    }
   | { readonly _tag: "cancelWorktreeSetup"; readonly threadId: ThreadId }
   | {
       readonly _tag: "retryWorkspacePreparation";
@@ -160,6 +168,7 @@ const THREAD_API_FAILURES = {
   startQueuedRun: "Send queued message failed",
   editQueuedRun: "Edit queued message failed",
   resumeQueue: "Resume queue failed",
+  resumeThread: "Could not resume thread.",
   cancelWorktreeSetup: "Cancel worktree setup failed",
   retryWorkspacePreparation: "Retry failed",
   resolveGuest: "Guest message failed",
@@ -189,6 +198,7 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "startQueuedRun",
       "editQueuedRun",
       "resumeQueue",
+      "resumeThread",
       "cancelWorktreeSetup",
       "retryWorkspacePreparation",
       "resolveGuest",
@@ -294,6 +304,16 @@ export class ThreadApi extends Context.Service<
       readonly runId?: RunId | undefined;
     }) => Effect.Effect<UserMessageSource | null, Environments.ClientError>;
     readonly resumeQueue: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /**
+     * apps/web's useComposerResume: continues the interrupted run `runId` (else only releases the
+     * held queue), then releases a held queue.
+     */
+    readonly resumeThread: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId | null;
+      readonly queueHeld: boolean;
+      readonly runtimeMode: RuntimeMode;
+    }) => Effect.Effect<void, RequestError>;
     /**
      * The thread's worktree setup as its timeline shows it, live (apps/web useWorktreeSetup);
      * null while it has none to show. Subscribes only while the thread may have one.
@@ -779,6 +799,30 @@ const make = Effect.gen(function* () {
       ),
     resumeQueue: (threadId) =>
       command("resumeQueue", threadId)(Operations.resumeThreadQueue({ threadId })),
+    resumeThread: Effect.fn("ThreadApi.resumeThread")(function* ({
+      threadId,
+      runId,
+      queueHeld,
+      runtimeMode,
+    }) {
+      const resume = command("resumeThread", threadId);
+      if (runId !== null) {
+        const messageId = yield* nextMessageId;
+        yield* resume(
+          Operations.startThreadTurn({
+            threadId,
+            manualContinuationOfRunId: runId,
+            message: { messageId, role: "user", text: "", attachments: [] },
+            runtimeMode,
+            interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+            dispatchMode: "start",
+          }),
+        );
+      }
+      if (runId === null || queueHeld) {
+        yield* resume(Operations.resumeThreadQueue({ threadId }));
+      }
+    }),
     worktreeSetup: (threadId) =>
       Stream.unwrap(
         Effect.map(refOf(threadId), (ref) => {

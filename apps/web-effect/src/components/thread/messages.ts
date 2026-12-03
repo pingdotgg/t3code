@@ -95,6 +95,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),
   },
   RequestedStopComposer: {},
+  /** The composer's "Resume thread", or Enter in its empty draft. */
+  RequestedResumeComposer: {},
   SelectedComposerModel: { provider: ProviderInstanceId, model: Schema.String },
   SelectedComposerInteractionMode: { interactionMode: Schema.Literals(["default", "plan"]) },
   SelectedRuntimeMode: { runtimeMode: RuntimeMode },

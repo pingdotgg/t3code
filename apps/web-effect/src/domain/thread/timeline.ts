@@ -4,6 +4,8 @@ import {
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
 import {
+  canResumeThread,
+  deriveResumableRunId,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
   notificationChildThreadId,
@@ -606,6 +608,12 @@ export const ThreadMeta = Schema.Struct({
     }),
   ),
   archived: Schema.Boolean,
+  /**
+   * apps/web's resume: the interrupted run a manual continuation picks up (null releases only the
+   * held queue), and whether Resume can start now.
+   */
+  resumableRunId: Schema.NullOr(RunId),
+  canResume: Schema.Boolean,
   /** A move to another machine is under way. */
   handoffActive: Schema.Boolean,
   /** Older turns the server left out of the snapshot; "Load earlier" fetches them. */
@@ -649,6 +657,8 @@ export const emptyThreadMeta: ThreadMeta = {
   missingWorkspace: null,
   runtimeError: null,
   archived: false,
+  resumableRunId: null,
+  canResume: false,
   handoffActive: false,
   hasEarlier: false,
   loadingEarlier: false,
@@ -2460,6 +2470,8 @@ export function projectThreadSnapshot(
   const queuedRuns = projection.runs
     .filter((run) => run.status === "queued")
     .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal));
+  const queueHeld = queuedRuns.some((run) => run.queueHeld === true);
+  const resumableRunId = deriveResumableRunId(projection, runtime);
 
   return {
     detail,
@@ -2467,7 +2479,7 @@ export function projectThreadSnapshot(
     meta: {
       queued: queuedMessages(projection),
       guestShare: projection.thread.guestShare ?? null,
-      queueHeld: queuedRuns.some((run) => run.queueHeld === true),
+      queueHeld,
       contextUsage: context
         ? {
             usedTokens: context.usedTokens,
@@ -2510,6 +2522,8 @@ export function projectThreadSnapshot(
               usageLimit: runtime.lastErrorClass === "usage_limit",
             },
       archived: projection.thread.archivedAt != null,
+      resumableRunId,
+      canResume: canResumeThread(projection, resumableRunId, queueHeld),
       handoffActive: !threadCanStartHandoff(projection.thread.handoff),
       ...history,
       historyGaps: gapAnchors(projection, rows, gaps),

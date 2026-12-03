@@ -59,7 +59,9 @@ import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { asText, messagesFor } from "../i18n/messages.ts";
-import { attachmentContextId } from "../domain/composer/composerLogic.ts";
+import { attachmentContextId, compatibleRuntimeModes } from "../domain/composer/composerLogic.ts";
+import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { clampManagedRuntimeMode } from "@t3tools/contracts";
 import { CitedContextRecord, ThreadMention } from "../domain/composer/composerSchemas.ts";
 import { messageContext } from "../services/ComposerApi.ts";
 
@@ -903,6 +905,31 @@ class LoadQueuedEdit extends Command.Service<LoadQueuedEdit>()("t3/LoadQueuedEdi
             previews: Object.fromEntries(previews.flat()),
           });
         });
+    }),
+  );
+}
+
+/** apps/web's useComposerResume: continues the interrupted run, then releases a held queue. */
+export class ResumeThread extends Command.Service<ResumeThread>()("t3/ResumeThread", {
+  args: {
+    threadId: ThreadId,
+    runId: Schema.NullOr(RunId),
+    queueHeld: Schema.Boolean,
+    runtimeMode: RuntimeModeValue,
+  },
+  success: Schema.Union([ThreadViewMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi.ThreadApi;
+      return (input) =>
+        api.resumeThread(input).pipe(
+          Effect.match({
+            onSuccess: () => Component.noop,
+            onFailure: (error) =>
+              ThreadViewMessage.FailedAction({ message: ThreadApi.threadApiErrorText(error) }),
+          }),
+        );
     }),
   );
 }
@@ -1860,6 +1887,25 @@ const ThreadViewBase = Html.component({
         ),
       RequestedStopComposer: ($) =>
         $.evolve({ actionError: null }).run(StopThread.make({ threadId: $.props.threadId })),
+      RequestedResumeComposer: ($) => {
+        const snapshot = snapshotOf($.queries.thread);
+        const meta = snapshot?.meta;
+        if (
+          meta === undefined ||
+          !meta.canResume ||
+          missingWorkspaceOf($.model, snapshot, $.props) !== null
+        ) {
+          return $;
+        }
+        return $.evolve({ actionError: null }).run(
+          ResumeThread.make({
+            threadId: $.props.threadId,
+            runId: meta.resumableRunId,
+            queueHeld: meta.queueHeld,
+            runtimeMode: runtimeModeOf(snapshot?.detail.runtimeMode) ?? "full-access",
+          }),
+        );
+      },
       SelectedComposerModel: ($, { provider, model }) =>
         $.evolve({ actionError: null }).run(
           SetThreadModel.make({ threadId: $.props.threadId, provider, model }),
@@ -2934,6 +2980,19 @@ const ThreadViewBase = Html.component({
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
                             answeringQuestion:
                               h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),
+                            // apps/web passes canResume only while the workspace is there.
+                            canResume:
+                              meta?.canResume === true &&
+                              missingWorkspace === null &&
+                              !h.isRunning(ResumeThread),
+                            runtimeModeDenial: runtimeModeDenialOf(
+                              h.queries.config,
+                              runtimeModeOf(
+                                detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
+                              ),
+                              detail?.provider ?? h.props.fallbackThread?.provider,
+                              m,
+                            ),
                           },
                           onEmit: (event) => {
                             switch (event._tag) {
@@ -2962,6 +3021,8 @@ const ThreadViewBase = Html.component({
                                 });
                               case "RequestedStop":
                                 return ThreadViewMessage.RequestedStopComposer();
+                              case "RequestedResume":
+                                return ThreadViewMessage.RequestedResumeComposer();
                               case "RequestedEarlierPrompts": {
                                 // apps/web: recall fills the newest gap before paging further back.
                                 const gap = meta?.historyGaps.at(-1);
@@ -3121,7 +3182,7 @@ const ThreadViewBase = Html.component({
     Component.provide(DismissUserInput.layer),
     Component.provide([ForkFromRun.layer, RetryWorkspacePreparation.layer]),
     Component.provide([RewindThread.layer, CountRewindAttachments.layer, LoadQueuedEdit.layer]),
-    Component.provide(UpdateQueuedRun.layer),
+    Component.provide([UpdateQueuedRun.layer, ResumeThread.layer]),
     Component.provide(GuestShareAction.layer),
     Component.provide([LoadEarlier.layer, RetryThreadStream.layer]),
     Component.provide(SearchThreadFind.layer),
@@ -3491,6 +3552,32 @@ function closeFind<R, L>(step: ThreadViewStep<R, L>) {
 }
 
 /** apps/web ChatView's threadFindEnabled: the server advertises `threadFind`. */
+/**
+ * apps/web ChatComposer's runtimeModeCeilingDenial: the managed policy refuses the thread's
+ * permission mode; the fallback is the broadest mode its provider supports that the policy allows.
+ */
+function runtimeModeDenialOf(
+  config: AsyncResult.AsyncResult<ServerConfig, unknown>,
+  runtimeMode: RuntimeModeValue | null,
+  provider: ProviderInstanceId | undefined,
+  m: M,
+) {
+  if (runtimeMode === null) return null;
+  return Option.match(AsyncResult.value(config), {
+    onNone: () => null,
+    onSome: (value) => {
+      const policy = value.managedPolicy;
+      const title = managedRuntimeModeDenial(policy, runtimeMode, m);
+      if (title === undefined) return null;
+      const modes = compatibleRuntimeModes(
+        value.providers.find((candidate) => candidate.instanceId === provider)
+          ?.supportedRuntimeModes,
+      );
+      return { title, fallback: clampManagedRuntimeMode(policy, runtimeMode, modes) ?? null };
+    },
+  });
+}
+
 function threadFindEnabled(config: AsyncResult.AsyncResult<ServerConfig, unknown>): boolean {
   return Option.match(AsyncResult.value(config), {
     onNone: () => false,

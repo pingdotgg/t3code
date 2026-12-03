@@ -67,6 +67,8 @@ export const makeMemory = (options?: {
             ) ?? null,
           ),
         resumeQueue: (threadId) => record({ _tag: "resumeQueue", threadId }),
+        resumeThread: ({ threadId, runId, queueHeld }) =>
+          record({ _tag: "resumeThread", threadId, runId, queueHeld }),
         worktreeSetup: (threadId) => Stream.succeed(options?.worktreeSetup?.[threadId] ?? null),
         cancelWorktreeSetup: (threadId) =>
           record({ _tag: "cancelWorktreeSetup", threadId }).pipe(Effect.as(true)),

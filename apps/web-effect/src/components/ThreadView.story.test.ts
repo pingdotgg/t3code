@@ -1,6 +1,7 @@
 import {
   DEFAULT_CLIENT_SETTINGS,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -21,6 +22,7 @@ import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import {
   LoadEarlier,
   RenameThread,
+  ResumeThread,
   RetryThreadStream,
   RunThreadAction,
   ThreadView,
@@ -167,6 +169,33 @@ describe("ThreadView", () => {
         .resolve(HtmlCommand.Focus, { found: true })
         .resolve(HtmlCommand.Select, { found: true });
       assert.isTrue(s.model.findOpen);
+    }),
+  );
+
+  it.effect("Resume continues the interrupted run, only while the thread can resume", () =>
+    Effect.gen(function* () {
+      const runId = RunId.make("run-1");
+      const stopped = snapshot([["m-1", "hello"]]);
+      const resumable = {
+        ...stopped,
+        meta: { ...stopped.meta, resumableRunId: runId, canResume: true, queueHeld: true },
+      };
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("settings")
+        .keepPending("config")
+        .loaded("thread", resumable)
+        .send(ThreadViewMessage.RequestedResumeComposer())
+        .expectExact(
+          ResumeThread.make({ threadId, runId, queueHeld: true, runtimeMode: "full-access" }),
+        )
+        .resolve(ResumeThread, Component.noop);
+
+      // A pending request blocks the continuation, which canResume already says.
+      s.loaded("thread", { ...resumable, meta: { ...resumable.meta, canResume: false } })
+        .send(ThreadViewMessage.RequestedResumeComposer())
+        .expectNone();
     }),
   );
 
