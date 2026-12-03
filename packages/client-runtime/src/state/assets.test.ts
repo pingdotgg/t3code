@@ -28,6 +28,7 @@ import { resolveMediaSource } from "../mediaSource.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
   ASSET_URL_MAX_IN_FLIGHT,
+  blockedAssetUrlState,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   makeRevisionedAssetUrlFamily,
@@ -476,5 +477,31 @@ describe("makeRevisionedAssetUrlFamily", () => {
     settle("file-b");
     expect(url("mutation-4")).toBe("/a/5");
     edited();
+  });
+});
+
+describe("blockedAssetUrlState", () => {
+  it("blocks viewed-image snapshot attachments without file access while allowing regular attachments", () => {
+    const fileAccess = { canReadFiles: false, isPending: false, error: null };
+    expect(
+      blockedAssetUrlState(
+        {
+          _tag: "attachment",
+          attachmentId: "_viewed-thread-1-11111111-2222-3333-4444-555555555555",
+          fileName: "shot.png",
+        },
+        fileAccess,
+      ),
+    ).toEqual({ _tag: "Failure", reason: "missing-file-access" });
+    expect(
+      blockedAssetUrlState(
+        {
+          _tag: "attachment",
+          attachmentId: "thread-1-11111111-2222-3333-4444-555555555555",
+          fileName: "upload.png",
+        },
+        fileAccess,
+      ),
+    ).toBeNull();
   });
 });

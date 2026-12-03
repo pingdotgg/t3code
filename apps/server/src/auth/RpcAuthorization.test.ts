@@ -901,6 +901,10 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
     for (const resource of [
       { _tag: "workspace-file", threadId: ThreadId.make("thread"), path: "file.txt" },
       { _tag: "media-file", threadId: ThreadId.make("thread"), path: "/repo/image.png" },
+      {
+        _tag: "attachment",
+        attachmentId: "_viewed-thread-00000000-0000-0000-0000-000000000001",
+      },
       { _tag: "draft-workspace-file", cwd: "/repo", path: "file.txt" },
       { _tag: "native-app-icon", app: { _tag: "app-path", path: "/private/Secret.app" } },
     ] as const) {

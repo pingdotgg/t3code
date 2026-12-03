@@ -12,6 +12,7 @@ import {
 import {
   AuthFilesystemReadScope,
   type EnvironmentId,
+  isViewedImageAttachmentId,
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
@@ -53,7 +54,10 @@ export function useMediaActions(
   const hostEnvironmentId =
     source &&
     "resource" in source &&
-    (source.resource._tag === "workspace-file" || source.resource._tag === "media-file")
+    (source.resource._tag === "workspace-file" ||
+      source.resource._tag === "media-file" ||
+      (source.resource._tag === "attachment" &&
+        isViewedImageAttachmentId(source.resource.attachmentId)))
       ? source.environmentId
       : null;
   const fileSession = useEnvironmentQuery(

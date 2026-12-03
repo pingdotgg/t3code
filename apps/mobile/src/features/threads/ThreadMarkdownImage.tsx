@@ -327,8 +327,11 @@ export function ThreadMarkdownImage(props: {
       }
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
       format={
-        (props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
-        /\.svg$/i.test(props.resource.path)
+        ((props.resource._tag === "media-file" || props.resource._tag === "draft-workspace-file") &&
+          /\.svg$/i.test(props.resource.path)) ||
+        (props.resource._tag === "attachment" &&
+          props.resource.fileName !== undefined &&
+          /\.svg$/i.test(props.resource.fileName))
           ? "svg"
           : undefined
       }

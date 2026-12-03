@@ -1,4 +1,6 @@
 import type { OrchestrationV2TurnItem, OrchestrationV2TurnItemStatus } from "@t3tools/contracts";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { classifyToolActivity } from "@t3tools/shared/toolActivity";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -32,7 +34,7 @@ type MuseToolPresentation = {
   | Fields<"command_execution", "type" | "input" | "output" | "exitCode">
   | Fields<"file_change", "type" | "fileName" | "oldStr" | "newStr" | "diffStr">
   | Fields<"web_search", "type" | "patterns" | "results">
-  | Fields<"dynamic_tool", "type" | "toolName" | "input" | "output">
+  | Fields<"dynamic_tool", "type" | "toolName" | "input" | "output" | "viewedImagePath">
 );
 
 export function museItemStatus(item: MuseItem): OrchestrationV2TurnItemStatus {
@@ -133,11 +135,18 @@ export function museToolPresentation(
       ...(results.length ? { results } : {}),
     };
   }
+  const viewedImagePath =
+    item.kind === "toolCall" &&
+    (classifyToolActivity({ itemType: "dynamic_tool_call", data: { toolName } }) === "read" ||
+      /^view[\s_-]?image$/i.test(toolName.trim()))
+      ? viewedImagePreviewPath(stringArg("file_path", "path", "filePath", "file"))
+      : undefined;
   return {
     ...shared,
     type: "dynamic_tool",
     toolName,
     input: args ?? item.args ?? "",
     output,
+    ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
   };
 }

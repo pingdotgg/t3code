@@ -22,6 +22,7 @@ import {
   attachmentIsPendingUpload,
   claimPendingAttachments,
   releaseClaimedAttachments,
+  validateAttachmentLimits,
 } from "./AttachmentClaims.ts";
 
 const layerTest = Layer.mergeAll(NodeServices.layer).pipe(
@@ -282,6 +283,33 @@ describe("AttachmentClaims", () => {
       expect(NodeFS.existsSync(claimedPath + ".txt")).toBe(false);
       const config = yield* ServerConfig.ServerConfig;
       expect(NodeFS.readdirSync(config.attachmentsDir)).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects reserved viewed-image snapshot ids on every message intake path", () =>
+    Effect.gen(function* () {
+      const viewedAttachment = {
+        type: "image" as const,
+        id: ChatAttachmentId.make(
+          "_viewed-thread-claims-viewed-11111111-2222-3333-4444-555555555555",
+        ),
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: 24,
+      };
+      for (const effect of [
+        validateAttachmentLimits([viewedAttachment]),
+        claimPendingAttachments({
+          threadId: "thread-claims-viewed",
+          attachments: [viewedAttachment],
+        }),
+      ]) {
+        const result = yield* Effect.exit(effect);
+        expect(result._tag).toBe("Failure");
+        if (result._tag === "Failure") {
+          expect(String(result.cause)).toContain("Viewed-image snapshot ids");
+        }
+      }
     }).pipe(Effect.provide(layerTest)),
   );
 });

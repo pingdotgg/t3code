@@ -3,7 +3,11 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ChatAttachment } from "@t3tools/contracts";
+import {
+  type ChatAttachment,
+  isViewedImageAttachmentId,
+  VIEWED_IMAGE_ATTACHMENT_PREFIX,
+} from "@t3tools/contracts";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
@@ -128,6 +132,39 @@ export function parseThreadSegmentFromAttachmentId(attachmentId: string): string
   return match[1]?.toLowerCase() ?? null;
 }
 
+/** Extension is hashed into the id so each id maps to one file on disk, while omitting the
+ * `-ext` suffix lets AssetAccess serve it inline with image dimensions instead of as a download. */
+export function createViewedImageAttachmentId(
+  threadId: string,
+  extension: string,
+  bytes: Uint8Array,
+): string | null {
+  const normalizedExtension = extension.trim().toLowerCase();
+  const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+  const baseId = createDeterministicAttachmentId(
+    threadId,
+    `viewed-image:${normalizedExtension}:${digest}`,
+  );
+  return baseId === null ? null : `${VIEWED_IMAGE_ATTACHMENT_PREFIX}${baseId}`;
+}
+
+/** Only this thread's ids qualify, preserving source snapshots when deleting a fork. */
+export function threadViewedImageAttachmentIds(
+  threadId: string,
+  items: Iterable<{ readonly viewedImageAttachmentId?: string | null | undefined }>,
+): string[] {
+  const segment = toSafeThreadAttachmentSegment(threadId);
+  if (segment === null) return [];
+  const expectedSegment = `${VIEWED_IMAGE_ATTACHMENT_PREFIX}${segment}`;
+  return Array.from(items).flatMap((item) => {
+    const attachmentId = item.viewedImageAttachmentId ?? undefined;
+    return attachmentId !== undefined &&
+      parseThreadSegmentFromAttachmentId(attachmentId) === expectedSegment
+      ? [attachmentId]
+      : [];
+  });
+}
+
 /** Only this thread's ids qualify, preserving source pages when deleting a fork. */
 export function threadHtmlRenderAttachmentIds(
   threadId: string,
@@ -148,6 +185,9 @@ export function threadHtmlRenderAttachmentIds(
 }
 
 export function attachmentRelativePath(attachment: ChatAttachment): string | null {
+  if (isViewedImageAttachmentId(attachment.id)) {
+    return null;
+  }
   switch (attachment.type) {
     case "image": {
       const extension = inferImageExtension({
@@ -181,8 +221,13 @@ export function resolveAttachmentPathById(input: {
   readonly attachmentsDir: string;
   readonly attachmentId: string;
 }): string | null {
+  // Validate the raw id before path normalization so noncanonical spellings (`/_viewed-...`,
+  // `./_viewed-...`, `a/../_viewed-...`) and Windows 8.3 `~` aliases cannot bypass scope checks.
+  if (!/^[a-z0-9_-]+$/i.test(input.attachmentId)) {
+    return null;
+  }
   const normalizedId = normalizeAttachmentRelativePath(input.attachmentId);
-  if (!normalizedId || normalizedId.includes("/") || normalizedId.includes(".")) {
+  if (!normalizedId) {
     return null;
   }
   const fileExtension = parseAttachmentFileExtension(normalizedId);

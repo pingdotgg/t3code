@@ -2,6 +2,7 @@ import * as FileSystem from "effect/FileSystem";
 import {
   ChatAttachmentId,
   getProviderAttachmentLimitError,
+  isViewedImageAttachmentId,
   type ChatAttachment,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -27,6 +28,11 @@ export class AttachmentClaimError extends Schema.TaggedError<AttachmentClaimErro
 
 export const validateAttachmentLimits = Effect.fn("AttachmentClaims.validateAttachmentLimits")(
   function* (attachments: ReadonlyArray<ChatAttachment>) {
+    if (attachments.some((attachment) => isViewedImageAttachmentId(attachment.id))) {
+      return yield* new AttachmentClaimError({
+        message: "Viewed-image snapshot ids cannot be sent as chat attachments.",
+      });
+    }
     const error = getProviderAttachmentLimitError(attachments);
     if (error) return yield* new AttachmentClaimError({ message: error });
   },

@@ -2911,7 +2911,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.images.length === bv.images.length &&
         a.images.every(
           (image, index) =>
-            image.path === bv.images[index]?.path && image.pending === bv.images[index]?.pending,
+            image.path === bv.images[index]?.path &&
+            image.pending === bv.images[index]?.pending &&
+            image.attachmentId === bv.images[index]?.attachmentId,
         )
       );
     }

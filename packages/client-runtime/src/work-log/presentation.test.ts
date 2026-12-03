@@ -13,7 +13,6 @@ import {
   type WorkLogPresentationEntry,
   workEntryIndicatesToolFailure,
   workEntryDisplayIndicatesToolFailure,
-  workEntriesViewedImagePaths,
   workEntriesViewedImages,
   workEntryViewedImagePath,
 } from "./presentation.js";
@@ -277,14 +276,78 @@ describe("resolveViewedImageAsset", () => {
       resource: { _tag: "media-file", threadId: ThreadId.make("thread"), path },
       alt: "1.jpg",
       srcFragment: "",
+      sourcePath: path,
     });
   });
 
   it("still decodes a file URL", () => {
     expect(
       resolveViewedImageAsset("file:///repo/my%20shot.png", { threadId: ThreadId.make("thread") })
-        ?.resource.path,
-    ).toBe("/repo/my shot.png");
+        ?.resource,
+    ).toEqual({
+      _tag: "media-file",
+      threadId: ThreadId.make("thread"),
+      path: "/repo/my shot.png",
+    });
+  });
+
+  it("uses the snapshotted attachment resource with normalized sourcePath and bounded fileName", () => {
+    expect(
+      resolveViewedImageAsset("file:///repo/my%20shot.png", {
+        threadId: ThreadId.make("thread"),
+        workspaceRoot: "/repo",
+        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+      }),
+    ).toEqual({
+      resource: {
+        _tag: "attachment",
+        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+        fileName: "my shot.png",
+      },
+      alt: "my shot.png",
+      srcFragment: "",
+      sourcePath: "/repo/my shot.png",
+    });
+
+    const longName = `${"a".repeat(260)}.svg`;
+    expect(
+      resolveViewedImageAsset(`/tmp/${longName}`, {
+        threadId: ThreadId.make("thread"),
+        workspaceRoot: "/repo",
+        attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+      })?.resource,
+    ).toEqual({
+      _tag: "attachment",
+      attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+      fileName: `${"a".repeat(251)}.svg`,
+    });
+
+    // Truncating a long filename with surrogate pairs must never emit a lone surrogate.
+    const emojiName = `${"a".repeat(250)}😀extra.png`;
+    const emojiResource = resolveViewedImageAsset(`/tmp/${emojiName}`, {
+      threadId: ThreadId.make("thread"),
+      workspaceRoot: "/repo",
+      attachmentId: "_viewed-thread-11111111-2222-3333-4444-555555555555",
+    })?.resource;
+    expect(emojiResource?._tag).toBe("attachment");
+    if (emojiResource?._tag === "attachment") {
+      expect(emojiResource.fileName).toBe(`${"a".repeat(250)}.png`);
+      expect(() => encodeURIComponent(emojiResource.fileName!)).not.toThrow();
+    }
+
+    for (const invalidId of ["", "   ", "thread-11111111-2222-3333-4444-555555555555"]) {
+      expect(
+        resolveViewedImageAsset("/repo/shot.png", {
+          threadId: ThreadId.make("thread"),
+          workspaceRoot: "/repo",
+          attachmentId: invalidId,
+        })?.resource,
+      ).toEqual({
+        _tag: "media-file",
+        threadId: ThreadId.make("thread"),
+        path: "/repo/shot.png",
+      });
+    }
   });
 });
 
@@ -343,12 +406,43 @@ describe("workEntriesViewedImages", () => {
 
   it("orders the finished images like the strip shows them", () => {
     expect(
-      workEntriesViewedImagePaths([
+      workEntriesViewedImages([
         read("first", "/repo/a.png", "inProgress"),
         read("other", "/repo/b.png", "completed"),
         read("again", "/repo/a.png", "completed"),
       ]),
-    ).toEqual(["/repo/a.png", "/repo/b.png"]);
+    ).toEqual([
+      { path: "/repo/a.png", pending: false },
+      { path: "/repo/b.png", pending: false },
+    ]);
+  });
+
+  it("dedupes by path in first-seen order and keeps the latest snapshot id", () => {
+    const withSnapshot = (
+      id: string,
+      path: string,
+      status: NonNullable<WorkLogPresentationEntry["toolLifecycleStatus"]>,
+      attachmentId?: string,
+    ): WorkLogPresentationEntry => ({
+      ...read(id, path, status),
+      ...(attachmentId === undefined ? {} : { viewedImageAttachmentId: attachmentId }),
+    });
+
+    expect(
+      workEntriesViewedImages([
+        withSnapshot("pending", "/repo/a.png", "inProgress"),
+        withSnapshot("unsnapshotted", "/repo/c.png", "completed"),
+        withSnapshot("other", "/repo/b.png", "completed", "_viewed-thread-b"),
+        withSnapshot("done1", "/repo/a.png", "completed", "_viewed-thread-a1"),
+        withSnapshot("upgraded-c", "/repo/c.png", "completed", "_viewed-thread-c1"),
+        withSnapshot("late-no-id-c", "/repo/c.png", "completed"),
+        withSnapshot("done2", "/repo/a.png", "completed", "_viewed-thread-a2"),
+      ]),
+    ).toEqual([
+      { path: "/repo/a.png", pending: false, attachmentId: "_viewed-thread-a2" },
+      { path: "/repo/c.png", pending: false, attachmentId: "_viewed-thread-c1" },
+      { path: "/repo/b.png", pending: false, attachmentId: "_viewed-thread-b" },
+    ]);
   });
 });
 

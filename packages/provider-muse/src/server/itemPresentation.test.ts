@@ -92,4 +92,47 @@ describe("Muse item presentation", () => {
       results: [{ url: "https://nodejs.org/en/about", snippet: "About Node.js" }],
     });
   });
+
+  it("sets viewedImagePath only on image reads", () => {
+    const imageRead = museToolPresentation(
+      item({
+        tool: "read_file",
+        args: JSON.stringify({ file_path: "/tmp/shot.png" }),
+      }),
+    );
+    const viewImage = museToolPresentation(
+      item({
+        tool: "view_image",
+        args: JSON.stringify({ path: "screens/preview.webp" }),
+      }),
+    );
+    const textRead = museToolPresentation(
+      item({
+        tool: "read_file",
+        args: JSON.stringify({ file_path: "src/index.ts" }),
+      }),
+    );
+    const otherTool = museToolPresentation(
+      item({
+        tool: "search_files",
+        args: JSON.stringify({ path: "/tmp/shot.png" }),
+      }),
+    );
+    const mcpRead = museToolPresentation(
+      item({
+        tool: "mcp__custom__read_file",
+        args: JSON.stringify({ path: "/tmp/shot.png" }),
+      }),
+    );
+    expect(imageRead).toMatchObject({ type: "dynamic_tool", viewedImagePath: "/tmp/shot.png" });
+    expect(viewImage).toMatchObject({
+      type: "dynamic_tool",
+      viewedImagePath: "screens/preview.webp",
+    });
+    expect(textRead.type === "dynamic_tool" ? textRead.viewedImagePath : undefined).toBeUndefined();
+    expect(
+      otherTool.type === "dynamic_tool" ? otherTool.viewedImagePath : undefined,
+    ).toBeUndefined();
+    expect(mcpRead.type === "dynamic_tool" ? mcpRead.viewedImagePath : undefined).toBeUndefined();
+  });
 });

@@ -11,6 +11,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -1728,7 +1729,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ...(toolCall.type === "write" ? { newStr: toolCall.args.fileText } : {}),
               };
               break;
-            case "read":
+            case "read": {
+              const viewedImagePath = viewedImagePreviewPath(toolCall.args.path);
               turnItem = {
                 ...base,
                 title: formatReadToolLabel(toolCall.args.path),
@@ -1738,8 +1740,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 ...(cursorToolOutput(toolCall) === undefined
                   ? {}
                   : { output: cursorToolOutput(toolCall) }),
+                ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
               };
               break;
+            }
             case "glob":
             case "grep":
             case "ls":

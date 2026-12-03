@@ -1,4 +1,5 @@
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
+import * as ViewedImageSnapshot from "../../assets/ViewedImageSnapshot.ts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   makeProviderTextDeltaCoalescer,
@@ -2829,6 +2830,100 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "prefetches Codex imageView items on item/started before cleanup can delete them",
+    () => {
+      const prefetched: Array<{
+        readonly threadId: ThreadId;
+        readonly itemId: string;
+        readonly viewedImagePath: string;
+      }> = [];
+      return Effect.gen(function* () {
+        const nativeThreadId = "codex-thread-image-prefetch";
+        const nativeTurnId = "codex-turn-image-prefetch";
+        const imagePath = "/workspace/temp-capture.png";
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "image-view-prefetch",
+            entries: [
+              ...codexReplayPreamble({
+                nativeThreadId,
+                nativeTurnId,
+                prompt: "Inspect temp shot.",
+              }),
+              ...(["started", "completed"] as const).map((phase) => ({
+                type: "emit_inbound" as const,
+                label: `image ${phase}`,
+                frame: {
+                  method: `item/${phase}`,
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    item: { type: "imageView", id: "image-view-prefetch", path: imagePath },
+                    ...(phase === "started" ? { startedAtMs: 1 } : { completedAtMs: 2 }),
+                  },
+                },
+              })),
+              {
+                type: "emit_inbound",
+                label: "turn completed",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("image-view-prefetch-attempt"),
+            text: "Inspect temp shot.",
+          }),
+        );
+        yield* harness.firstTerminal;
+        const images = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool"
+            ? [event.turnItem]
+            : [],
+        );
+        assert.lengthOf(images, 1);
+        assert.equal(prefetched.length, 1);
+        assert.equal(prefetched[0]?.threadId, harness.threadId);
+        assert.equal(prefetched[0]?.itemId, images[0]?.id);
+        assert.equal(prefetched[0]?.viewedImagePath, imagePath);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ViewedImageSnapshot.ViewedImageSnapshot, {
+          prefetch: (input) =>
+            Effect.sync(() => {
+              prefetched.push({
+                threadId: input.threadId,
+                itemId: input.itemId,
+                viewedImagePath: input.viewedImagePath,
+              });
+            }),
+          dropPrefetch: () => Effect.void,
+          snapshot: () => Effect.succeed(null),
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+    },
   );
 
   it.effect("stops a partial proposed plan when its turn is interrupted", () =>

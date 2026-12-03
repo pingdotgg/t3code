@@ -237,4 +237,37 @@ describe("openCodeToolTurnItem", () => {
     );
     expect(item).toMatchObject({ results: [{ [field]: "a".repeat(7_999) }] });
   });
+
+  it("sets viewedImagePath only on image reads", () => {
+    const base = {
+      id: TurnItemId.make("read-item"),
+      threadId: ThreadId.make("thread"),
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed" as const,
+      title: "read",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-11-04T00:00:00Z"),
+    };
+    const imageRead = openCodeToolTurnItem(base, {
+      name: "read",
+      input: { filePath: "/tmp/shot.png" },
+      output: undefined,
+      completedMetadata: undefined,
+    });
+    const textRead = openCodeToolTurnItem(base, {
+      name: "read",
+      input: { filePath: "/tmp/notes.ts" },
+      output: undefined,
+      completedMetadata: undefined,
+    });
+    expect(imageRead).toMatchObject({ type: "dynamic_tool", viewedImagePath: "/tmp/shot.png" });
+    expect(textRead.type === "dynamic_tool" ? textRead.viewedImagePath : undefined).toBeUndefined();
+  });
 });
