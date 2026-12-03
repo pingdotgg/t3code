@@ -150,7 +150,8 @@ export function buildFileLinkParentSuffixByPath(
   for (const filePath of filePaths) {
     const pathKey = fileLinkPathKey(filePath);
     const pathSegments = pathKey.split("/").filter((segment) => segment.length > 0);
-    const basename = pathSegments[pathSegments.length - 1];
+    // Group by the composed name the label shows, so NFC and NFD spellings get suffixes.
+    const basename = pathSegments[pathSegments.length - 1]?.normalize("NFC");
     if (!basename) continue;
     const group = groups.get(basename) ?? new Set<string>();
     group.add(pathKey);
@@ -162,8 +163,9 @@ export function buildFileLinkParentSuffixByPath(
     const uniquePaths = [...group];
     if (uniquePaths.length < 2) continue;
 
+    // Compare folders as displayed so canonically equivalent names reach a deeper suffix.
     const parentSegmentsByPath = new Map(
-      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath)]),
+      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath.normalize("NFC"))]),
     );
     const suffixCounts = new Map<string, number>();
     for (const segments of parentSegmentsByPath.values()) {
