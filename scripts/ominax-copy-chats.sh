@@ -18,14 +18,14 @@
 #   T3_LEARN_UNIT        OminaX's systemd user unit (default ominax.service, or t3learn.service before the rename)
 #   T3_LEARN_PORT        port of that unit (default 3780)
 
-# Counts processes in a unit's cgroup other than its launcher, server and resource monitor. Each live
+# Counts processes in a unit's cgroup other than its launchers, server and resource monitor. Each live
 # agent keeps a reaper sh there even between runs, so stopping the unit with any present kills work.
 live_agents() {
   local pid argv
   find "$1" -name cgroup.procs -exec cat {} + 2>/dev/null | while read -r pid; do
     argv=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null) || continue
     case "$argv" in
-      "" | *" __service-launcher " | *" serve " | */t3-resource-monitor" ") ;;
+      "" | *" __service-launcher " | *" serve " | *" __process-launcher " | */t3-resource-monitor" ") ;;
       *) echo "$pid" ;;
     esac
   done | wc -l
