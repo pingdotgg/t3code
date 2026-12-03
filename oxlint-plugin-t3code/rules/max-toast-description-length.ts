@@ -1,0 +1,102 @@
+import { defineRule, type ESTree } from "@oxlint/plugins";
+
+const MAX_LENGTH = 160;
+
+const MESSAGE = (length: number) =>
+  `Toast description is ${length} characters; keep it at ${MAX_LENGTH} or fewer so it reads in full instead of clipping at four lines. Shorten the copy: keep the fact a user needs to act and drop restatements.`;
+
+const TOAST_MANAGERS = new Set(["toastManager", "anchoredToastManager"]);
+const TEMPLATE_TAGS = new Set(["gt", "msg", "part"]);
+const TEXT_WRAPPERS = new Set(["gt", "m", "msg", "resolve"]);
+
+type Node = ESTree.Node | ESTree.JSXElement["children"][number] | null | undefined;
+
+const longer = (left: string, right: string) => (left.length >= right.length ? left : right);
+
+const staticText = (node: Node): string => {
+  if (!node) return "";
+  switch (node.type) {
+    case "Literal":
+      return typeof node.value === "string" ? node.value : "";
+    case "TemplateLiteral":
+      return node.quasis.map((quasi) => quasi.value.cooked ?? "").join("");
+    case "TaggedTemplateExpression":
+      return node.tag.type === "Identifier" && TEMPLATE_TAGS.has(node.tag.name)
+        ? staticText(node.quasi)
+        : "";
+    case "CallExpression":
+      return node.callee.type === "Identifier" &&
+        TEXT_WRAPPERS.has(node.callee.name) &&
+        node.arguments.length === 1
+        ? staticText(node.arguments[0])
+        : "";
+    case "BinaryExpression":
+      return node.operator === "+" ? staticText(node.left) + staticText(node.right) : "";
+    case "LogicalExpression":
+      return longer(staticText(node.left), staticText(node.right));
+    case "ConditionalExpression":
+      return longer(staticText(node.consequent), staticText(node.alternate));
+    case "JSXText":
+      return node.value
+        .split(/\r\n|\n|\r/u)
+        .map((line, index, lines) => {
+          const start = index > 0 ? line.trimStart() : line;
+          return index < lines.length - 1 ? start.trimEnd() : start;
+        })
+        .filter(Boolean)
+        .join(" ");
+    case "JSXExpressionContainer":
+      return node.expression.type === "JSXEmptyExpression" ? "" : staticText(node.expression);
+    case "JSXElement":
+    case "JSXFragment":
+      return node.children.map(staticText).join("");
+    default:
+      return "";
+  }
+};
+
+const toastOptions = (node: ESTree.CallExpression) => {
+  const { callee } = node;
+  if (callee.type === "Identifier") {
+    return callee.name === "stackedThreadToast" ? node.arguments[0] : undefined;
+  }
+  if (
+    callee.type !== "MemberExpression" ||
+    callee.computed ||
+    callee.object.type !== "Identifier" ||
+    !TOAST_MANAGERS.has(callee.object.name) ||
+    callee.property.type !== "Identifier"
+  ) {
+    return undefined;
+  }
+  if (callee.property.name === "add") return node.arguments[0];
+  if (callee.property.name === "update") return node.arguments[1];
+  return undefined;
+};
+
+const isDescriptionKey = (property: ESTree.ObjectProperty) =>
+  !property.computed &&
+  ((property.key.type === "Identifier" && property.key.name === "description") ||
+    (property.key.type === "Literal" && property.key.value === "description"));
+
+export default defineRule({
+  meta: {
+    type: "suggestion",
+    docs: {
+      description: `Limit toast descriptions to ${MAX_LENGTH} characters of static text. Toasts clamp long error descriptions to four lines, so copy past ${MAX_LENGTH} risks being cut off.`,
+    },
+  },
+  create(context) {
+    return {
+      CallExpression(node) {
+        const options = toastOptions(node);
+        if (options?.type !== "ObjectExpression") return;
+        for (const property of options.properties) {
+          if (property.type !== "Property" || !isDescriptionKey(property)) continue;
+          const length = staticText(property.value).replace(/\s+/gu, " ").trim().length;
+          if (length > MAX_LENGTH) context.report({ node: property, message: MESSAGE(length) });
+        }
+      },
+    };
+  },
+});
