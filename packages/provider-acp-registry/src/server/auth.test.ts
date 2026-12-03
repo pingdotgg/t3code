@@ -65,6 +65,7 @@ const makeHarness = (
   settings = decodeSettings({ agentId: "test-agent" }),
   providerInstanceId = instanceId,
   authenticateError?: AcpRequestError,
+  deleteError?: AcpRequestError,
 ) =>
   Effect.gen(function* () {
     const verify = yield* Deferred.make<void>();
@@ -72,6 +73,7 @@ const makeHarness = (
     const closed: number[] = [];
     const authenticated: string[] = [];
     const started: number[] = [];
+    const deleted: string[] = [];
     let runtimes = 0;
     let version = "1.0.0";
     let terminalSpawn: PtyAdapter.PtySpawnInput | undefined;
@@ -147,6 +149,12 @@ const makeHarness = (
                   modelConfigId: undefined,
                 };
               }),
+            deleteSession: (sessionId) =>
+              Effect.gen(function* () {
+                deleted.push(sessionId);
+                if (deleteError !== undefined) return yield* deleteError;
+                return {};
+              }),
             logout: Effect.succeed({}),
           };
         }),
@@ -206,6 +214,7 @@ const makeHarness = (
       closed,
       authenticated,
       started,
+      deleted,
       phase,
       state,
       terminalSpawn: () => terminalSpawn,
@@ -269,6 +278,7 @@ it.effect(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.authenticated, ["browser"]);
+      assert.deepEqual(h.deleted, ["verified"]);
       assert.deepEqual(h.changed, [true]);
       assert.deepEqual(h.closed, [1, 2]);
       yield* h.controller.logout(Effect.void);
@@ -322,6 +332,7 @@ it.effect(
       yield* Deferred.succeed(h.verify, undefined);
       yield* h.phase("succeeded");
       assert.deepEqual(h.started, [3]);
+      assert.deepEqual(h.deleted, ["verified"]);
       assert.deepEqual(h.changed, [true]);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -357,6 +368,7 @@ it.effect("does not report authentication when post-login verification fails", (
     yield* Deferred.succeed(h.verify, undefined);
     const failed = yield* h.phase("failed");
     assert.deepEqual(h.changed, []);
+    assert.deepEqual(h.deleted, []);
     assert.isTrue(h.killed());
     assert.strictEqual(
       failed.message,
@@ -443,6 +455,31 @@ it.effect(
       );
       assert.deepEqual(h.changed, []);
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("still reports sign-in when the agent cannot delete the verification session", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(
+      browserMethod,
+      false,
+      decodeSettings({ agentId: "test-agent" }),
+      instanceId,
+      undefined,
+      new AcpRequestError({ code: -32601, errorMessage: "Method not found" }),
+    );
+    const flow = yield* h.controller.start("owner", Effect.void, "browser");
+    yield* h.phase("waiting");
+    yield* h.controller.respond!("owner", {
+      instanceId,
+      flowId: flow.flowId!,
+      interactionId: "consent",
+      response: { type: "browser", action: "accept" },
+    });
+    yield* Deferred.succeed(h.verify, undefined);
+    yield* h.phase("succeeded");
+    assert.deepEqual(h.deleted, ["verified"]);
+    assert.deepEqual(h.changed, [true]);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it("formatFailureDetail handles all cause types and formatting edge cases cleanly", () => {
