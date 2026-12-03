@@ -665,6 +665,15 @@ function withoutLessonSecrets(
   if (event.type !== "turn_item.updated") return event;
   const item = event.turnItem;
   if (item.type === "reasoning") return { ...event, turnItem: { ...item, text: "", title: null } };
+  // A pset's solution search lists answer pages (APP-175); Codex names opened pages in patterns.
+  if (item.type === "web_search") {
+    const { results: _results, patterns, ...rest } = item;
+    const queries = patterns?.filter((pattern) => !pattern.includes("://"));
+    return {
+      ...event,
+      turnItem: { ...rest, ...(queries === undefined ? {} : { patterns: queries }) },
+    };
+  }
   if (item.type !== "dynamic_tool") return event;
   const toolId = resolveT3McpToolId(item.toolName) ?? "";
   if (COURSE_ANSWER_TOOLS.has(toolId))
