@@ -690,6 +690,7 @@ describe("wordsHast", () => {
     ] as const) {
       expect(wordsHtml(markdown, options)).not.toContain("&#x3C;/tmp/");
     }
+    expect(wordsHtml("﻿![x](/tmp/a b.png)")).toContain(`src="/tmp/a%20b.png"`);
     // A failed candidate does not stop a later one from repairing.
     expect(wordsHtml("[label\n# heading\n](/tmp/a b.ts) ![ok](/tmp/c d.png)")).toContain(
       `src="/tmp/c%20d.png"`,

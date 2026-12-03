@@ -31,6 +31,9 @@ it("renders bare Windows and POSIX spaced media and file paths in native Markdow
   expect(rendered).toContain(String.raw`![Win](<C:\\Users\\First Last\\.t3\\shot.png>)`);
   expect(rendered).toContain(`![Mac](<${mac}>)`);
   expect(rendered).toContain(`[File](<C:/Users/First Last/src/app.ts:10>)`);
+  expect(
+    markdownForNativeRendering(`\uFEFF![Mac](${mac})`, ENRICHED_INLINE_FILE_LINK_REGEX),
+  ).toContain(`![Mac](<${mac}>)`);
 });
 
 describe("HTML in native Markdown", () => {

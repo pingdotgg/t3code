@@ -1270,6 +1270,8 @@ it("repairs bare local media embeds and file links with spaces across Windows, P
     ),
   ).toBe("[label\n# heading\n](/tmp/a b.ts) ![ok](</tmp/c d.png>)");
 
+  expect(chatMarkdownImageSources("﻿![x](/tmp/a b.png)").map(decodeURI)).toEqual(["/tmp/a b.png"]);
+
   // Backslashes in a relative Windows path are separators, so `\(` does not end the path early.
   expect(markdownWithSpacedFilePaths(String.raw`![x](.\My Folder\(1)\a.png)`, parseMarkdown)).toBe(
     String.raw`![x](<.\My Folder\(1)\a.png>)`,

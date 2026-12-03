@@ -357,19 +357,23 @@ function wrapSpacedFilePaths(source: string, tree: Root, parse: (markdown: strin
   };
   visit(tree);
 
-  return wrapSpacedFilePathsThatRender(
+  // remark leaves a leading BOM out of its offsets, so scan the text after it.
+  const bom = source.startsWith("﻿") ? "﻿" : "";
+  const body = source.slice(bom.length);
+  const wrapped = wrapSpacedFilePathsThatRender(
     (skipOpeners) =>
       wrapSpacedFilePathsInProtectedRanges(
-        source,
+        body,
         literalRanges,
         textRanges,
         linkRanges,
         inlineCodeRanges,
         skipOpeners,
       ),
-    parse,
+    (markdown) => parse(bom + markdown),
     mdastLinkStarts,
   );
+  return wrapped && { ...wrapped, markdown: bom + wrapped.markdown };
 }
 
 export function markdownWithSpacedFilePaths(
