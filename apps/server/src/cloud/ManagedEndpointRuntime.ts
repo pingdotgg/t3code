@@ -808,6 +808,9 @@ export const make = Effect.gen(function* () {
             detached: false,
             forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER,
             env: {
+              // cloudflared otherwise still offers the edge classical P-256 key agreement.
+              // Set before the host environment so the user's own value wins.
+              TUNNEL_POST_QUANTUM: "true",
               ...env,
               TUNNEL_TOKEN: config.connectorToken,
             },

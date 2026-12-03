@@ -31,6 +31,13 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   pending credentials. Approving admits a device already signed in to the owner's cloud account
   and returns no credential to the approver, so `access:write` alone is enough, as it is for
   turning the setting off.
+- **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
+  own. Confidentiality is the TLS of each hop: the connector runs cloudflared in its post-quantum
+  mode, which refuses a classical handshake with the edge
+  ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
+  clients and the server's outbound requests use their platform's TLS. DPoP proofs (ES256) and
+  relay and environment JWTs (Ed25519) are classical and fixed in `packages/contracts`, so
+  replacing them is a wire change every client version must follow.
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,
