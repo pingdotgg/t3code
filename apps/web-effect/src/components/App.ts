@@ -467,7 +467,20 @@ export const AppNoDeps = Html.component({
           // A page's ask that its page never took is dropped once that page is left.
           ...(pageAskLeft($.model.request, route) ? { request: null } : {}),
         });
-        return step;
+        // apps/web's index starts a draft whenever it is reached, not only on load, so closing
+        // settings with no history (or any navigation home) lands on a new draft.
+        const landing =
+          route._tag === "Home" ? mostRecentProject(stateOf($.model, $.queries)) : null;
+        return landing === null
+          ? step
+          : step.run(
+              Router.replace(
+                AppRoute,
+                AppRoute.NewThread({
+                  search: { env: landing.environmentId, project: landing.id },
+                }),
+              ).pipe(Command.asNoop),
+            );
       },
       ChangedLocale: ($, { locale }) => $.evolve({ locale }),
       CheckedAuth: ($, { authenticated, reason, pairingError }) => {

@@ -87,6 +87,12 @@ it.effect("renders projects, threads, routes to thread URL, and sends a prompt",
     yield* play
       .expect(Locator.text("Echo from Effect UI memory server: Build the sidebar"))
       .toExist();
+
+    // Reaching the index again later, such as closing settings with no history, starts a
+    // draft too, as apps/web's index route does.
+    yield* router.push(AppRoute.Home());
+    yield* play.expect(HtmlLocator.role("textbox", { name: "Message" })).toExist();
+    assert.match(router.location().url, /^\/draft\//);
   }).pipe(Effect.provide(makeTestLayer())),
 );
 
