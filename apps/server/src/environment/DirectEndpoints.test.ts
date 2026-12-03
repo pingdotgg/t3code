@@ -312,27 +312,37 @@ const TAILSCALE_STATUS_JSON = JSON.stringify({
   Self: { DNSName: "bb-1.tail1234.ts.net.", TailscaleIPs: ["100.64.1.2"] },
 });
 
+const tailscaleStatusHandle = () =>
+  ChildProcessSpawner.makeHandle({
+    pid: ChildProcessSpawner.ProcessId(1),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+    isRunning: Effect.succeed(false),
+    kill: () => Effect.void,
+    unref: Effect.succeed(Effect.void),
+    stdin: Sink.drain,
+    stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
+    stderr: Stream.empty,
+    all: Stream.empty,
+    getInputFd: () => Sink.drain,
+    getOutputFd: () => Stream.empty,
+  });
+
 const layerTailscaleUp = Layer.succeed(
   ChildProcessSpawner.ChildProcessSpawner,
-  ChildProcessSpawner.make(() =>
-    Effect.succeed(
-      ChildProcessSpawner.makeHandle({
-        pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
-        isRunning: Effect.succeed(false),
-        kill: () => Effect.void,
-        unref: Effect.succeed(Effect.void),
-        stdin: Sink.drain,
-        stdout: Stream.make(new TextEncoder().encode(TAILSCALE_STATUS_JSON)),
-        stderr: Stream.empty,
-        all: Stream.empty,
-        getInputFd: () => Sink.drain,
-        getOutputFd: () => Stream.empty,
-      }),
-    ),
-  ),
+  ChildProcessSpawner.make(() => Effect.sync(tailscaleStatusHandle)),
 );
+
+/** `tailscale status` that never answers while `hung` is true. */
+const layerTailscaleHanging = (hung: Ref.Ref<boolean>) =>
+  Layer.succeed(
+    ChildProcessSpawner.ChildProcessSpawner,
+    ChildProcessSpawner.make(() =>
+      Effect.flatMap(Ref.get(hung), (hung) =>
+        hung ? Effect.never : Effect.sync(tailscaleStatusHandle),
+      ),
+    ),
+  );
 
 const T3_DESCRIPTOR_BODY = JSON.stringify({
   environmentId: "serve-test",
@@ -400,102 +410,42 @@ describe("DirectEndpoints Tailscale Serve", () => {
     }),
   );
 
-  effectIt.effect(
-    "returns bound endpoints during validation and reuses only a completed Serve result",
-    () =>
-      Effect.gen(function* () {
-        const status = yield* Ref.make(200);
-        const finishProbe = yield* Deferred.make<void>();
-        const probeStarted = yield* Deferred.make<void>();
-        const revalidationStarted = yield* Deferred.make<void>();
-        const finishRevalidation = yield* Deferred.make<void>();
-        const service = yield* DirectEndpoints.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              layerServeConfig("192.168.1.10"),
-              NodeFileSystem.layer,
-              layerTailscaleUp,
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make((request) =>
-                  Deferred.succeed(probeStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(finishProbe)),
-                    Effect.andThen(Ref.get(status)),
-                    Effect.tap((status) =>
-                      status === 502
-                        ? Deferred.succeed(revalidationStarted, undefined).pipe(
-                            Effect.andThen(Deferred.await(finishRevalidation)),
-                          )
-                        : Effect.void,
-                    ),
-                    Effect.map((status) => serveProbeResponse(request, status)),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        const resolving = yield* Effect.forkScoped(service.resolve());
-        yield* Deferred.await(probeStarted);
-        const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
-        expect(yield* service.resolveAvailable()).toEqual([bound]);
-        yield* Deferred.succeed(finishProbe, undefined);
-        const validated = yield* Fiber.join(resolving);
-        expect(validated).toEqual([
-          bound,
-          { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" },
-        ]);
-        expect(yield* service.resolveAvailable()).toEqual(validated);
-        yield* Ref.set(status, 502);
-        const revalidating = yield* Effect.forkScoped(service.resolve());
-        yield* Deferred.await(revalidationStarted);
-        expect(yield* service.resolveAvailable()).toEqual(validated);
-        yield* Deferred.succeed(finishRevalidation, undefined);
-        expect(yield* Fiber.join(revalidating)).toEqual([bound]);
-        expect(yield* service.resolveAvailable()).toEqual([bound]);
-      }),
-  );
-
-  effectIt.effect("keeps checking Serve until it answers and sends it to subscribers", () =>
+  effectIt.effect("returns bound endpoints until the startup check finds Serve", () =>
     Effect.gen(function* () {
-      const status = yield* Ref.make(502);
-      const firstCheck = yield* Deferred.make<void>();
+      const finishProbe = yield* Deferred.make<void>();
+      const probeStarted = yield* Deferred.make<void>();
       const service = yield* DirectEndpoints.make.pipe(
         Effect.provide(
           Layer.mergeAll(
-            layerServeConfig(),
+            layerServeConfig("192.168.1.10"),
             NodeFileSystem.layer,
             layerTailscaleUp,
             Layer.succeed(
               HttpClient.HttpClient,
               HttpClient.make((request) =>
-                Ref.get(status).pipe(
-                  Effect.tap(() => Deferred.succeed(firstCheck, undefined)),
-                  Effect.map((status) => serveProbeResponse(request, status)),
+                Deferred.succeed(probeStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(finishProbe)),
+                  Effect.as(serveProbeResponse(request, 200)),
                 ),
               ),
             ),
           ),
         ),
       );
-      const served = yield* service.changes.pipe(
-        Stream.filter((endpoints) => endpoints.length > 0),
-        Stream.runHead,
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(firstCheck);
-      expect(yield* service.resolveAvailable()).toEqual([]);
-      yield* Ref.set(status, 200);
-      yield* TestClock.adjust("2 seconds");
-      const endpoints = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
-      expect(yield* service.resolveAvailable()).toEqual(endpoints);
-      expect(yield* Fiber.join(served)).toEqual(Option.some(endpoints));
+      const resolving = yield* Effect.forkScoped(service.resolve());
+      yield* Deferred.await(probeStarted);
+      const bound = { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" };
+      expect(yield* service.resolveAvailable()).toEqual([bound]);
+      yield* Deferred.succeed(finishProbe, undefined);
+      const served = [bound, { kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
+      expect(yield* Fiber.join(resolving)).toEqual(served);
+      expect(yield* service.resolveAvailable()).toEqual(served);
     }),
   );
 
-  effectIt.effect("checks again in the background when a later check finds Serve silent", () =>
+  effectIt.effect("keeps checking Serve until it answers and sends it to subscribers", () =>
     Effect.gen(function* () {
-      const status = yield* Ref.make(200);
+      const status = yield* Ref.make(502);
       const service = yield* DirectEndpoints.make.pipe(
         Effect.provide(
           Layer.mergeAll(
@@ -511,13 +461,49 @@ describe("DirectEndpoints Tailscale Serve", () => {
           ),
         ),
       );
-      const served = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
-      expect(yield* service.resolve()).toEqual(served);
-      yield* Ref.set(status, 502);
+      const served = yield* service.changes.pipe(
+        Stream.filter((endpoints) => endpoints.length > 0),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
       expect(yield* service.resolve()).toEqual([]);
       yield* Ref.set(status, 200);
       yield* TestClock.adjust("2 seconds");
+      const endpoints = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
+      expect(yield* service.resolveAvailable()).toEqual(endpoints);
+      expect(yield* Fiber.join(served)).toEqual(Option.some(endpoints));
+    }),
+  );
+
+  effectIt.effect("rechecks each minute, keeping the last result while Tailscale hangs", () =>
+    Effect.gen(function* () {
+      const status = yield* Ref.make(200);
+      const hung = yield* Ref.make(false);
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig(),
+            NodeFileSystem.layer,
+            layerTailscaleHanging(hung),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Ref.get(status).pipe(Effect.map((status) => serveProbeResponse(request, status))),
+              ),
+            ),
+          ),
+        ),
+      );
+      const served = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
+      expect(yield* service.resolve()).toEqual(served);
+      yield* Ref.set(hung, true);
+      yield* TestClock.adjust("1 minute");
+      yield* TestClock.adjust("3 seconds");
       expect(yield* service.resolveAvailable()).toEqual(served);
+      yield* Ref.set(hung, false);
+      yield* Ref.set(status, 502);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* service.resolveAvailable()).toEqual([]);
     }),
   );
 
