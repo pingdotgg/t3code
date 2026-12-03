@@ -992,6 +992,8 @@ it.effect.each([
   // A delegated-completion wake cancelled unstarted because the turn already took the result.
   { status: "completed" as const, followUp: "cancelled-delegated", settles: true },
   { status: "completed" as const, followUp: "stopped-delegated", settles: false },
+  // A queued message cancelled from the queue before it started did nothing.
+  { status: "completed" as const, followUp: "cancelled-queued", settles: true },
 ])("settleAfterRun handles $status with $followUp follow-up", ({ status, followUp, settles }) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:thread-management:settle-after-run");
@@ -1108,7 +1110,9 @@ it.effect.each([
           ? "failed"
           : followUp === "held-notification"
             ? "queued"
-            : followUp === "promoted-to-steer" || followUp.endsWith("ed-delegated")
+            : followUp === "promoted-to-steer" ||
+                followUp === "cancelled-queued" ||
+                followUp.endsWith("ed-delegated")
               ? "cancelled"
               : "completed";
       yield* Queue.offer(events, {
