@@ -25,6 +25,7 @@ function setup() {
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
   const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
   const onPendingChange = vi.fn();
+  const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>();
   const sessions = createFileSaveSessions({
     debounceMs: 500,
     canPersist: () => state.writable,
@@ -36,6 +37,7 @@ function setup() {
     },
     persist,
     confirm,
+    reportFailure,
     readUnsaved: () => state.unsaved,
   });
   const writes = () => persist.mock.calls.map(([written, contents]) => [written, contents]);
@@ -44,6 +46,7 @@ function setup() {
     sessions,
     persist,
     confirm,
+    reportFailure,
     onPendingChange,
     writes,
     [Symbol.dispose]: () => vi.useRealTimers(),
@@ -195,6 +198,37 @@ describe("file save sessions", () => {
     ]);
   });
 
+  it("does not retry a later autosave after a rejoined flush settles without write access", async () => {
+    using h = setup();
+    let finishWrite = () => {};
+    h.persist
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishWrite = () => resolve(AsyncResult.success(undefined));
+          }),
+      )
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "X");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "Y");
+    release();
+    h.sessions.acquire(target, h.onPendingChange);
+    h.state.unsaved = "Y";
+    h.state.writable = false;
+    finishWrite();
+    await vi.runAllTimersAsync();
+    h.state.writable = true;
+    for (const onWritable of h.state.onWritable) onWritable();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([
+      [target, "X"],
+      [target, "Y"],
+    ]);
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
+  });
+
   it("stops notifying a surface's listener once it releases a shared session", async () => {
     using h = setup();
     const retiredListener = vi.fn();
@@ -228,6 +262,30 @@ describe("file save sessions", () => {
       [target, "draft"],
     ]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
+  it("shows one failure at a time and reports again once it is dismissed", async () => {
+    using h = setup();
+    const failure = AsyncResult.failure(Cause.fail("permission denied"));
+    h.persist
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()))
+      .mockResolvedValueOnce(failure)
+      .mockResolvedValueOnce(failure);
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "a");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+    h.sessions.change(target, "ab");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledOnce();
+
+    const [, , dismiss] = h.reportFailure.mock.calls[0]!;
+    dismiss();
+    h.sessions.change(target, "abc");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.reportFailure).toHaveBeenCalledTimes(2);
+    expect(h.reportFailure).toHaveBeenLastCalledWith(target, failure, expect.any(Function));
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
   });
 
   it("keeps edits pending while unwritable and resumes them when access returns", async () => {
