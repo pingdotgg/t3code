@@ -89,12 +89,19 @@ describe("splitMarkdownDetails", () => {
   });
 
   it("ignores a closing tag inside a code example in the fold", () => {
-    const markdown =
-      "<details>\n<summary>Example</summary>\n```html\n</details>\n```\n</details>\n\nAfter.";
-    expect(splitMarkdownDetails(markdown)).toMatchObject([
-      { kind: "details", summary: "Example", body: "\n```html\n</details>\n```\n" },
-      { kind: "markdown", markdown: "\n\nAfter." },
-    ]);
+    for (const [eol, openFence, closeFence] of [
+      ["\n", "```html", "```"],
+      ["\r\n", "```html", "```"],
+      ["\r", "~~~", "~~~"],
+    ] as const) {
+      const body = `${eol}${openFence}${eol}</details>${eol}${closeFence}${eol}`;
+      const trailing = `${eol}${eol}After.`;
+      const markdown = `<details>${eol}<summary>Example</summary>${body}</details>${trailing}`;
+      expect(splitMarkdownDetails(markdown)).toMatchObject([
+        { kind: "details", summary: "Example", body },
+        { kind: "markdown", markdown: trailing },
+      ]);
+    }
   });
 
   it("closes a fold at a closing tag that ends a paragraph", () => {
@@ -103,6 +110,16 @@ describe("splitMarkdownDetails", () => {
     ).toMatchObject([
       { kind: "details", summary: "Plan", body: "\n\nDone " },
       { kind: "markdown", markdown: "\n\nNext step" },
+    ]);
+  });
+
+  it("keeps same-line triple backticks inline in CR-delimited folds", () => {
+    const body = "\r```literal </details>```\r";
+    const trailing = "\r\rAfter.";
+    const markdown = `<details>\r<summary>Example</summary>${body}</details>${trailing}`;
+    expect(splitMarkdownDetails(markdown)).toMatchObject([
+      { kind: "details", summary: "Example", body },
+      { kind: "markdown", markdown: trailing },
     ]);
   });
 
