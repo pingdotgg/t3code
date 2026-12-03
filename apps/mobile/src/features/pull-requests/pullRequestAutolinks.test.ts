@@ -45,9 +45,9 @@ describe("nativePullRequestMarkdown", () => {
   });
 
   it("does not carry HTML block protection into the next paragraph", () => {
-    const text = "<pre>#41</pre>\n\nSee #42.";
+    const text = '<pre title="> <code>">#41</pre>\n\nSee #42.';
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
-      "<pre>#41</pre>\n\nSee [#42](https://github.com/team/repo/issues/42).",
+      '<pre title="> <code>">#41</pre>\n\nSee [#42](https://github.com/team/repo/issues/42).',
     );
   });
 
