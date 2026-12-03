@@ -171,7 +171,8 @@ export const ResolvedFileManager = Schema.Struct({
 export type ResolvedFileManager = typeof ResolvedFileManager.Type;
 
 export const LaunchEditorInput = Schema.Struct({
-  cwd: TrimmedNonEmptyString,
+  /** Untrimmed: file names may start or end with spaces. */
+  cwd: Schema.NonEmptyString,
   editor: EditorId,
   /** When present, cwd is an exact path; {} opens it without a position. Omit for diagnostic suffix parsing. */
   position: Schema.optional(
