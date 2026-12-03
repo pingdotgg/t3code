@@ -339,7 +339,11 @@ export function createCdpRelayConnection(
                 : undefined,
             );
       const result =
-        initialization !== undefined && !initializesPage && command.sessionId === PAGE_SESSION_ID
+        initialization !== undefined &&
+        !initializesPage &&
+        command.sessionId === PAGE_SESSION_ID &&
+        // Crash detection must work even when the renderer never returns its frame tree.
+        command.method !== "Inspector.enable"
           ? initialization.then(() => {
               if (closed) throw new Error("The preview relay closed during initialization.");
               return run();
