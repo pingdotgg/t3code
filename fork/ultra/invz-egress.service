@@ -6,7 +6,8 @@ After=network-pre.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/sbin/nft -f /etc/invz-@ZONE@/egress.nft
+# Through the guard (fork/ultra/nft-load.sh): never a rule that could wall root or a system account.
+ExecStart=/usr/local/sbin/invz-nft-load /etc/invz-@ZONE@/egress.nft
 ExecStop=/usr/sbin/nft delete table inet invz_@ZONE@
 
 [Install]
