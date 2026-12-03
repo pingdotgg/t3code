@@ -292,11 +292,6 @@ function UsageChartTooltip({
   );
 }
 
-function hoverIndexAt(x: number, width: number, periodCount: number) {
-  const index = Math.round((x / width) * (periodCount - 1));
-  return Math.min(periodCount - 1, Math.max(0, index));
-}
-
 function UsageChartPlot({
   periods,
   columns,
@@ -316,10 +311,15 @@ function UsageChartPlot({
   readonly formatTooltipPeriod: (period: string) => string;
   readonly children: React.ReactNode;
 }) {
-  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+  // The pointer's x as a fraction of the plot, so a period change re-derives the hovered bucket.
+  const [hoverFraction, setHoverFraction] = useState<number | null>(null);
   const plotRef = useRef<HTMLDivElement | null>(null);
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const hoverPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverIndex =
+    hoverFraction === null || periods.length === 0
+      ? null
+      : Math.min(periods.length - 1, Math.round(hoverFraction * (periods.length - 1)));
 
   const positionTooltip = () => {
     const plot = plotRef.current;
@@ -349,21 +349,14 @@ function UsageChartPlot({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- positions the hover tooltip through plot CSS variables before paint and on ResizeObserver
   useLayoutEffect(() => {
     if (hoverIndex === null) return;
-    const plot = plotRef.current;
-    const hoverPosition = hoverPositionRef.current;
-    if (plot === null || hoverPosition === null) return;
-    const width = plot.getBoundingClientRect().width;
-    if (width > 0 && periods.length > 0) {
-      const nextIndex = hoverIndexAt(hoverPosition.x, width, periods.length);
-      if (nextIndex !== hoverIndex) setHoverIndex(nextIndex);
-    }
     positionTooltip();
 
+    const plot = plotRef.current;
     const tooltip = tooltipRef.current;
-    if (tooltip === null) return;
+    if (plot === null || tooltip === null) return;
 
     return observeResize([plot, tooltip], positionTooltip);
-  }, [hoverIndex, periods.length, positionTooltip]);
+  }, [hoverIndex, positionTooltip]);
 
   const handleMove = (event: React.MouseEvent<HTMLDivElement>) => {
     const plot = plotRef.current;
@@ -374,7 +367,7 @@ function UsageChartPlot({
     const localY = Math.min(bounds.height, Math.max(0, event.clientY - bounds.top));
     hoverPositionRef.current = { x: localX, y: localY };
     positionTooltip();
-    setHoverIndex(hoverIndexAt(localX, bounds.width, periods.length));
+    setHoverFraction(localX / bounds.width);
   };
 
   const hoveredPeriod = hoverIndex === null ? undefined : periods[hoverIndex];
@@ -386,7 +379,7 @@ function UsageChartPlot({
       onMouseMove={handleMove}
       onMouseLeave={() => {
         hoverPositionRef.current = null;
-        setHoverIndex(null);
+        setHoverFraction(null);
       }}
     >
       <svg
