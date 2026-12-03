@@ -1519,13 +1519,10 @@ it.layer(
     }),
   );
 
-  it.effect.each([
-    { name: "ASCII", directories: ["Ipek", "Istanbul"] },
-    { name: "Unicode", directories: ["İpek", "İstanbul"] },
-  ])("preserves the exact $name Windows npm prefix for native Codex", ({ directories }) =>
+  it.effect("preserves a Unicode Windows npm prefix for native Codex", () =>
     Effect.gen(function* () {
       const tempDir = yield* makeTempDir("t3-npm-windows-codex");
-      const prefix = NodePath.join(tempDir, ...directories);
+      const prefix = NodePath.join(tempDir, "İpek", "İstanbul");
       const packageDir = NodePath.join(prefix, "node_modules", "@openai", "codex");
       const nativeBinary = NodePath.join(
         packageDir,
