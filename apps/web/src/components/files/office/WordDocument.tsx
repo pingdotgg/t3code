@@ -163,11 +163,19 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
+  // Capture runs before a link's own handlers, so following a link still starts a fresh request.
+  const stopFollowing = () => {
+    following.current.request++;
+    following.current.pending = undefined;
+  };
   return (
     <div
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={selectRenderedContentOnSelectAll}
+      onWheelCapture={stopFollowing}
+      onPointerDownCapture={stopFollowing}
+      onKeyDownCapture={stopFollowing}
     >
       <OfficePages
         pages={opened.pages}
