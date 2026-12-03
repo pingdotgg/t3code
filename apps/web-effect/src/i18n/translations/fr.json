@@ -6023,15 +6023,24 @@
   "0ebf9046d78c81e0": "Joindre des fichiers ou un dossier",
   "9c32288b9105d506": "Fichiers…",
   "f698bcd83d87ff1c": "Dossier…",
-  "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
+  "971b21465081ce11": "Envoi dès que prêt",
   "80391d61ed9e0839": "Reprendre le fil",
+  "c15fea239e040477": "Ouvrir la zone de saisie pour compacter et envoyer",
+  "6ed1f6ebea9e3f63": "Envoyer le message",
+  "986d460ef539bde2": "Agrandir la zone de saisie",
+  "8c0b1d41a7ce30df": "Activez un fournisseur dans les Paramètres",
+  "409d88c5c6a1eabc": "Demandez ce que vous voulez...",
+  "5274e0fdc6fa45c5": "Arrêt…",
+  "54ecd49e45235577": "Interrompre",
+  "3f3fb47cac945d51": "Arrêt",
+  "e7bc4bcbd3a22324": "Arrêter la génération",
+  "21755d6e9eaa5f1c": "Démarrer la saisie vocale",
   "1c536540feb64924": "Mettre à jour le message en file d’attente",
   "1649ccefd902d891": "Compacter et envoyer",
   "cafb1572aed1f86a": "Mettre le message en file d’attente",
   "5021defe00a6ff4a": "Réorienter avec ce message",
   "e192542627d83ad6": "Envoyer le message",
   "dfbb301a7642e809": "Environnement déconnecté",
-  "971b21465081ce11": "Envoi dès que prêt",
   "a8ecaafbda7d8e05": "Mise à jour du message en file d’attente",
   "14d579e8d08575cc": "Envoi du message",
   "3faf4beb96e42f0d": [
@@ -6059,10 +6068,6 @@
     "-clic pour réorienter"
   ],
   "5bd30d8401172eb3": ["Résumer ", ["tokens"], " tokens d’historique, puis envoyer"],
-  "5274e0fdc6fa45c5": "Arrêt…",
-  "54ecd49e45235577": "Interrompre",
-  "3f3fb47cac945d51": "Arrêt",
-  "e7bc4bcbd3a22324": "Arrêter la génération",
   "4d6e99a8f2d89906": "Ouvrir les paramètres des fournisseurs",
   "4a2910e1cc245da8": "Aucun fournisseur disponible",
   "5f76b92791b4a117": ["Le prochain envoi garde les ", ["tokens"], " tokens."],
@@ -6311,13 +6316,33 @@
   "e9f53146af220eef": "Se connecter pour interagir",
   "f0363864a79017b9": "Aucun modèle à démarrer.",
   "d8c6ecae71665200": "Ce projet prépare ses worktrees avec sa propre commande, que personne n’a approuvée telle qu’elle est écrite actuellement. Cette connexion ne peut pas l’approuver : approuvez-la depuis un client qui peut utiliser le terminal.",
+  "4de003568e8815a2": "Vérification des ressources des machines",
+  "f78afb774a96163b": "Les vérifications des ressources sont en cours. Vous pouvez choisir une machine dans la zone de saisie.",
+  "07d96b279f79c972": "Choisissez une machine pour continuer",
+  "9c1ce0ddc95aba57": "Aucune machine éligible n’a de ressources disponibles. Choisissez une machine dans la zone de saisie pour passer outre.",
   "688481c7d3782a33": "Nouveau worktree",
   "83a00a8b00f571db": "Checkout actuel",
   "3156e97be5954f86": "Worktree actuel",
-  "10daa080e8af2b4c": "Impossible d’approuver la commande de disposition des worktrees.",
   "dda50387fe076103": "Choisissez un projet ci-dessus pour démarrer un fil",
   "513b28420718a6d7": "Sélectionnez une branche de base avant d’envoyer en mode Nouveau worktree.",
+  "749d60dc1975f103": [
+    "Impossible de copier ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fichier"],
+        "other": [["count"], " fichiers"]
+      }
+    ],
+    " vers ",
+    ["target"]
+  ],
+  "10daa080e8af2b4c": "Impossible d’approuver la commande de disposition des worktrees.",
   "620720c79310b6cc": "Copier le nom de la branche",
+  "36a3e7febd54104c": "Vérification des machines…",
+  "74030afb758bbdd2": "Répartition automatique indisponible",
+  "e7fa4b36cd271dda": "Répartition automatique",
   "ca2d1b0ec390a5b5": "Distant",
   "f09f5d0ff34c855e": ["Aussi sur ", ["labels"]],
   "b288326dbc315f0e": ["Sur ", ["labels"]],
@@ -6330,6 +6355,7 @@
   "012b7628608bc604": "Aucun projet correspondant.",
   "a98430e73239726f": "Ajouter un projet",
   "a1ebe663f55465b5": "Exécuter sur",
+  "52fe31800606ec22": "Ajouter à une autre machine",
   "094778b30d68d027": "Chaque modèle démarre dans son propre worktree.",
   "b1c1e5a7e24221a9": ["Worktree précédent (", ["branch"], ")"],
   "f21a2cf51b1d4f5b": "Worktree précédent",
@@ -6620,6 +6646,13 @@
       }
     ]
   ],
+  "d193bf9b8b007cbf": ["Passer à ", ["branch"], " ?"],
+  "818ecef9bb9ed904": "Vous avez des modifications non commitées. Elles seront reportées sur l’autre branche, ou bloqueront le changement en cas de conflit.",
+  "4aecb6dbfc7f96ee": "Changer de branche",
+  "ae38902a1e844e8a": "Échec du changement de checkout",
+  "47858a23ae75e538": "Checkout changé, mais le fil n’a pas pu être mis à jour",
+  "a7035bda0397843c": "Impossible d’annuler le déplacement",
+  "f98692d4248cd7c5": "Impossible d’en faire un fil normal",
   "5e082ee6394012c0": "Impossible de faire glisser le fichier",
   "9fc9c45ad6a9bd17": "Action sur le fil indisponible",
   "e45dcf348dd8213e": "Cette connexion ne peut pas modifier les fils.",
@@ -6630,10 +6663,6 @@
   "22cdd22bba830acc": "Supprimer",
   "98fc8937fe327596": "Le titre du fil ne peut pas être vide",
   "44d341907571bd4f": "Échec du renommage du fil",
-  "4764ea56fa675e1b": "Rechercher dans le fil",
-  "de15a761c845d969": "Résultat précédent",
-  "0a64b8e3c2f85eed": "Résultat suivant",
-  "a5c773ea160bd33a": "Fermer la recherche",
   "eb14f029220a1981": "Ignorer l’erreur",
   "837993cecee361ca": "Conversation",
   "4963c6955bddfb92": "Chargement du fil…",
@@ -6927,8 +6956,30 @@
   "17c9ab9aeaeaba26": ["Supprimer ", ["label"]],
   "32fc3d65c651252d": "Confirmer l’action",
   "d1e37949be64f38d": "Fermer",
+  "578398896f46bdc1": "Couleur du thème",
+  "a907c8bc300025c5": "Rouge",
+  "1f72c99a5d039dd0": "Orange",
+  "dac0c1e1a54f2b30": "Vert",
+  "1c40526f303a67dd": "Blanc",
+  "752bb62e866abeed": "Noir",
+  "c2dd19b9617988e9": "Dessin à main levée (D)",
+  "96c3e86b433a1516": "Dessiner",
+  "63d4a03aa577bc10": "Tracer une flèche (A)",
+  "68e178d0ad5e4929": "Flèche",
+  "6d4a636057dee7f2": "Ajouter une étiquette de texte (T)",
+  "9af41779502534ed": "Texte",
+  "ab278e51c22e201a": "Effacer un trait (E)",
+  "39aaa5d9fd739713": "Effacer",
+  "a40d84c68a83d365": ["Dessiner sur ", ["name"]],
+  "61483e3bf1a85123": "Étiquette de texte",
+  "149b8866966dd180": "Outil de dessin",
+  "ad422c0ee1a91555": "Couleur du trait",
+  "c9d86f68f5e2e61f": "Annuler",
+  "e1f48e1e3fde408a": "Le dessin n'a pas pu être enregistré. Réessayez ou annulez.",
+  "d9a3a57899d29e65": "Annuler le dessin",
   "10f12314e3757c24": "Fermer l’aperçu vidéo",
   "1b151e9e571d226f": "Fermer l’aperçu d’image",
+  "99a118d99dd0626c": "Dessiner sur l'image",
   "ee904ce2d9eb12e8": "Impossible de charger cette image.",
   "66641d0669ac2b37": "Image indisponible. Le fichier a peut-être été déplacé ou supprimé.",
   "51e0f242bd644054": "Aperçu vidéo agrandi",
@@ -7405,6 +7456,10 @@
   "aca49af80df5d1da": ["Autorisations : ", ["mode"], ". ", ["description"]],
   "a780c1b51c861343": ["Autorisations : ", ["mode"]],
   "d410bd202b803e05": "Favoris",
+  "2ca3de6595dfc9f1": [
+    ["provider"],
+    " n’est pas disponible dans ce fil. Démarrez un nouveau fil pour changer de fournisseur."
+  ],
   "c77fb2068a5a56ec": "Fournisseurs",
   "ec8f64656b3d83a8": "Activé",
   "5247616dc4bf5c38": "Désactivé",
@@ -7424,6 +7479,8 @@
       }
     ]
   ],
+  "2913733011424704": [["reason"], " Démarrez un nouveau fil pour utiliser ce modèle."],
+  "7b703205a4518826": "Ce fil ne permet pas de changer de fournisseur une fois commencé.",
   "23272f8283b03525": "Rechercher des modèles...",
   "a08041ce01ad26cd": "Rechercher des modèles",
   "245c4473a9c5c88f": "Modèles",
@@ -8179,6 +8236,67 @@
   "7bab2b82defa0500": "Vous ne pouvez pas commenter ici.",
   "6a66deb361123960": "Publication du commentaire",
   "75a44bdd14d5f8f2": "Commenter",
+  "6df8a4887307f8cb": "Trop volumineux pour être copié.",
+  "4dab407e4b5bb516": "Choisissez un dossier sur l’autre machine.",
+  "36ece9a6a959f73c": "Impossible de lancer le clonage.",
+  "f25b6d65dd158045": "Machine à laquelle ajouter le projet",
+  "43679dd7aa6c6db3": "Aucune machine disponible",
+  "6406dacecc1569d7": "Protocole de clonage",
+  "db8a12ebaa37d796": "Plus de 1 Mo",
+  "392a3bd04f9bdbcf": "Copier les fichiers ignorés",
+  "e713386e51caeebe": [["selected"], " sur ", ["total"]],
+  "9af8c46d11370074": "Aucun",
+  "cbc314e77b79f760": "Tous",
+  "fb0893d6d8c80398": "Rechercher dans les fichiers ignorés",
+  "5ca5c561a62a5daf": "Recherche des fichiers ignorés…",
+  "1332d1f048ab4a23": "Aucun fichier ignoré ne correspond.",
+  "6f7e44be914c0df1": "Aucun fichier ignoré à copier.",
+  "f60a537cb7fe8969": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Affichage du premier fichier. Recherchez pour trouver les autres.",
+        "other": [
+          "Affichage des ",
+          ["count"],
+          " premiers fichiers. Recherchez pour trouver les autres."
+        ]
+      }
+    ]
+  ],
+  "c5d0ed9208bcdd3f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Affichage du premier fichier.",
+        "other": ["Affichage des ", ["count"], " premiers fichiers."]
+      }
+    ]
+  ],
+  "ec59584ad0f9dc72": "Les fichiers sont copiés une fois le clonage terminé. Les dossiers entièrement ignorés par git, comme node_modules, sont exclus.",
+  "0faf28f9a7bf6ddd": [
+    "Cloner ",
+    ["name"],
+    " et emporter les fichiers locaux que git ne suit pas."
+  ],
+  "33571d2ca388952b": "aucun fichier",
+  "d5764e8fa31ebfde": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["+ ", ["count"], " fichier"],
+        "other": ["+ ", ["count"], " fichiers"]
+      }
+    ]
+  ],
+  "354b05ec7e9d4bf2": "Cloner via",
+  "e8e0c22eaa1306d4": "Dossier sur l’autre machine",
+  "b704172cf66b46a4": ["Dossier sur ", ["machine"]],
+  "302c4be415537a44": "Cloner sur une machine",
+  "e49538809b0d2537": ["Cloner sur ", ["machine"]],
   "f49a87f1d9610d58": "S’exécute au démarrage d’un fil dans un worktree et à la restauration de son dossier",
   "98afc858aabb8604": "S’exécute à la suppression du worktree d’un fil",
   "77369c0c51cb3b25": [
@@ -8576,6 +8694,9 @@
   "b873028b281c2720": "Copié !",
   "fd70fd2901ce4695": "Joindre au chat",
   "a0a687c70df01066": "Rechercher dans la page",
+  "de15a761c845d969": "Résultat précédent",
+  "0a64b8e3c2f85eed": "Résultat suivant",
+  "a5c773ea160bd33a": "Fermer la recherche",
   "a15d8f497c773044": "Adresse DNS introuvable",
   "e56ce431ecd565b8": "Connexion refusée",
   "eda8db4e1c5c3623": "Impossible d’atteindre ce port sur l’environnement",
@@ -13705,7 +13826,6 @@
     ]
   ],
   "5c08b15651d839e7": [["shortcut"], " pour annuler"],
-  "c9d86f68f5e2e61f": "Annuler",
   "f923e3ed6cf7fd31": "Reporter le fil",
   "5b43574dce682f85": "Une erreur s’est produite",
   "aba2fe3ecdb4e1ed": [
@@ -14238,6 +14358,9 @@
   "8d36fa86f5700c05": "Impossible de lire la saisie du terminal depuis le presse-papiers.",
   "79183ccad52902e4": "Saisie du terminal",
   "44d5235a44eca3e1": "Historique du terminal",
+  "4ece402ab42212cd": [["seconds"], " s"],
+  "8e4c1631604e90ae": [["minutes"], " min ", ["seconds"], " s"],
+  "bd43ef78050fc7b2": [["hours"], " h ", ["minutes"], " min"],
   "26f6de51334196e1": ["Aperçu de ", ["label"]],
   "2fe2e8bfed08e676": "Page indisponible",
   "5ccfc760cd68a2d6": "Ouvrir en plein écran",
@@ -14377,8 +14500,10 @@
   "01d648b9b0fedad7": "A continué",
   "5adf4a9b90f2f182": ["A travaillé pendant ", ["duration"]],
   "29b81a372276b911": "A travaillé",
-  "be8f34b3eb795bd9": "Impossible de charger le travail. Cliquez pour réessayer.",
   "af6bc7ae73374c91": "Chargement de l’historique du travail",
+  "42b5d2e261922d73": "Tentative remplacée",
+  "be8f34b3eb795bd9": "Impossible de charger le travail. Cliquez pour réessayer.",
+  "2731b547f09f43e2": "Interrompu par une réorientation",
   "d4f75b155683fe16": "Chargement des tours ignorés…",
   "d97ed11658559960": "Charger les tours ignorés",
   "95e434270986b514": "Chargement des tours précédents…",
@@ -14424,8 +14549,24 @@
   "bbe34284050132a0": "Ouvrir le fil créé",
   "ffcfc3d5389fdadb": "Ouvrir la discussion",
   "f6d3932712b66fe8": [["label"], ", échec de l’appel d’outil"],
+  "7a9c5b35707022e9": [
+    [
+      "status",
+      "select",
+      {
+        "completed": ["Fil « ", ["title"], " » lu"],
+        "declined": ["Refus de lire le fil « ", ["title"], " »"],
+        "failed": ["Impossible de lire le fil « ", ["title"], " »"],
+        "inProgress": ["Lecture du fil « ", ["title"], " »"],
+        "other": ["Lecture du fil « ", ["title"], " »"],
+        "stopped": ["Arrêt de la lecture du fil « ", ["title"], " »"]
+      }
+    ]
+  ],
+  "e97a2d246812a23c": "Image indisponible",
   "ba2e438fdf4bed98": "Appels d’outils",
   "946012c2d263ccd3": "Réflexion",
+  "e9425ec49c42b470": "Réflexion",
   "16f96e4020f1904a": "Plan proposé",
   "493f112918702671": "Copier dans le presse-papiers",
   "7097da56c8eb7498": "Télécharger en Markdown",
@@ -14463,7 +14604,15 @@
   "a8175464e9a87042": "Plus d’options d’approbation",
   "7bae8ad099c8ab34": "Plus",
   "4ef72bb00af44e73": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez l’exécution pour répondre.",
+  "61ec59d311a6d89f": "En file d’attente",
   "faafe7a671300409": "En cours",
+  "38d6f9a6c39ef905": "En attente",
+  "e4e61dce3e545e64": "Inactif · peut reprendre",
+  "3dd89098d00a2a94": "Terminé",
+  "af243337a4545a6c": "Échec",
+  "857c2e071f7d14c7": "Arrêté",
+  "1e18736c5a0b0c8f": ["sur ", ["environment"]],
+  "fd895c390f33d87d": "Déplacer ce fil",
   "8fb2556815ae2a75": "Ouvrir le fil du sous-agent",
   "f1026d907399cab9": "Ouvrir le sous-agent",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " jetons"],
@@ -14724,6 +14873,7 @@
       }
     ]
   ],
+  "4764ea56fa675e1b": "Rechercher dans le fil",
   "fcd156036dc2d6e9": "Impossible de changer l’espace de travail.",
   "a2b6a9bf7a33afb7": "Changer le dossier du projet",
   "16b4c53c12aac779": "Choisir un dossier",
@@ -15210,7 +15360,6 @@
   "b309ef79a47395cb": "Pourquoi, en une phrase. Elle accompagne la réponse que vous choisissez.",
   "74fe8d88ad25372c": [["reasonFor"], " nécessite une raison."],
   "f93922a9de93c2fb": "en cours",
-  "1e18736c5a0b0c8f": ["sur ", ["environment"]],
   "5cf1711f75abaf49": "Suivre en direct",
   "2a1ec0dca9cd50a0": "Transcription",
   "61fd58806359dfce": "retirée",
@@ -15284,7 +15433,6 @@
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
   "726e44c1a56e4a44": "Arrière-plan",
   "7f5185486aa8e9e7": "Surface",
-  "9af41779502534ed": "Texte",
   "79ce979a89f21966": "Texte atténué",
   "8e373b62a1f163c4": "Bordure",
   "a84968b2e0b44ae9": "Accent",
@@ -15348,7 +15496,6 @@
       }
     ]
   ],
-  "e9425ec49c42b470": "Réflexion",
   "01a5a4203bb508e0": ["Exécution de ", ["program"]],
   "d0afd5296ea5b685": ["Échec de ", ["program"]],
   "fa8fc2599c4baea4": [["program"], " refusé"],
@@ -15676,7 +15823,6 @@
   "dc739255cb39d311": "Ouvrir dans la visionneuse de fichiers",
   "c0da2587fc795ced": "Aperçu du média",
   "ca22903258f8a238": "Ouvrir dans le navigateur intégré",
-  "e97a2d246812a23c": "Image indisponible",
   "8efcc803cb1c777c": "Aperçu de l’image",
   "ca5397d714dca11e": [["name"], ", image zoomable"],
   "a94e7cc3467cdfec": "Cliquez pour zoomer ou revenir à l’ajustement. Pincez ou utilisez Ctrl+molette pour zoomer, faites défiler ou glissez pour vous déplacer. Utilisez Enter pour basculer le zoom, plus ou moins pour zoomer, et 0 pour ajuster.",

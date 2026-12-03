@@ -1999,25 +1999,23 @@ function liveActivityRow(
 /** apps/web ThinkingTimelineRow; while the provider starts, its logo and the step it reports. */
 function renderThinking(h: H, m: M, row: Extract<ThreadRow, { _tag: "Thinking" }>) {
   const starting = row.starting;
-  return h.div
-    .attr("data-timeline-row", "thinking")
-    .children(
-      liveActivityRow(h, {
-        icon: () =>
-          starting !== undefined && starting.driver !== ""
-            ? h.span.class("flex opacity-70").children(
-                ProviderIcon(h, {
-                  driver: starting.driver,
-                  displayName: starting.driver,
-                  size: 16,
-                }),
-              )
-            : ThreadIcons.brain(h, 16),
-        label: starting === undefined ? m(msg("Thinking")) : m(starting.label),
-        active: true,
-        shimmer: true,
-      }),
-    );
+  return h.div.attr("data-timeline-row", "thinking").children(
+    liveActivityRow(h, {
+      icon: () =>
+        starting !== undefined && starting.driver !== ""
+          ? h.span.class("flex opacity-70").children(
+              ProviderIcon(h, {
+                driver: starting.driver,
+                displayName: starting.driver,
+                size: 16,
+              }),
+            )
+          : ThreadIcons.brain(h, 16),
+      label: starting === undefined ? m(msg("Thinking")) : m(starting.label),
+      active: true,
+      shimmer: true,
+    }),
+  );
 }
 
 /**
