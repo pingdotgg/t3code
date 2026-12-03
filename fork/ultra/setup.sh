@@ -38,15 +38,16 @@ umask 022
 ZONE_UID=$(id -u "$ZONE_USER")
 [ "$ZONE_UID" -ge 1000 ] || { echo "$ZONE_USER is uid $ZONE_UID: not a zone's" >&2; exit 1; }
 MARK=$(printf '0x7a%06x' "$ZONE_UID")
+# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice. A new
+# rule file is checked before it takes the place of the one the zone's units load (one command a line: set -e). The loopback
+# rule names the zone unit's cgroup, which is there only while it runs, so nft itself checks the egress rule alone.
+install -m 755 "$HERE/nft-load.sh" /usr/local/sbin/invz-nft-load
 for rules in egress loopback; do
   sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" -e "s#@MARK@#$MARK#g" "$HERE/invz-$rules.nft" > "$ZONE_ETC/.$rules.nft"
-  mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nft"
+  /usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/.$rules.nft"
 done
-# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice.
-install -m 755 "$HERE/nft-load.sh" /usr/local/sbin/invz-nft-load
-/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/egress.nft"
-/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/loopback.nft"
-nft -c -f "$ZONE_ETC/egress.nft"
+nft -c -f "$ZONE_ETC/.egress.nft"
+for rules in egress loopback; do mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nft"; done
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service"
 mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
 systemctl daemon-reload
