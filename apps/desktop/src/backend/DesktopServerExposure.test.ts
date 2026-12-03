@@ -313,7 +313,7 @@ describe("DesktopServerExposure", () => {
     );
   });
 
-  it.effect("persists tailscale serve preferences atomically and reports no-op updates", () =>
+  it.effect("persists tailscale serve preferences atomically and relaunches to retry Serve", () =>
     withHarness(
       emptyNetworkInterfaces,
       Effect.gen(function* () {
@@ -331,15 +331,20 @@ describe("DesktopServerExposure", () => {
         assert.equal(changed.state.tailscaleServeEnabled, true);
         assert.equal(changed.state.tailscaleServePort, 8443);
 
-        const unchanged = yield* serverExposure.setTailscaleServeEnabled({
-          enabled: true,
-          port: 8443,
-        });
-        assert.equal(unchanged.requiresRelaunch, false);
-
         const persisted = yield* settings.get;
         assert.equal(persisted.tailscaleServeEnabled, true);
         assert.equal(persisted.tailscaleServePort, 8443);
+
+        // Serve that failed at startup stays saved as on; enabling it again sets it up again.
+        const retried = yield* serverExposure.setTailscaleServeEnabled({
+          enabled: true,
+          port: 8443,
+        });
+        assert.equal(retried.requiresRelaunch, true);
+
+        yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+        const unchanged = yield* serverExposure.setTailscaleServeEnabled({ enabled: false });
+        assert.equal(unchanged.requiresRelaunch, false);
       }),
     ),
   );

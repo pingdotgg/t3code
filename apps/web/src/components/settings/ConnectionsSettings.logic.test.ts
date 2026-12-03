@@ -6,6 +6,7 @@ import {
   endpointDefaultPreferenceKey,
   formatAccessTimestamp,
   isServerNetworkAccessible,
+  isTailscaleServeAnswering,
   parseManualDesktopSshTarget,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
@@ -286,5 +287,25 @@ describe("isServerNetworkAccessible", () => {
     { authPolicy: null, directEndpoints: served, expected: false },
   ] as const)("$authPolicy with $directEndpoints.length endpoints", (row) => {
     expect(isServerNetworkAccessible(row)).toBe(row.expected);
+  });
+});
+
+describe("isTailscaleServeAnswering", () => {
+  const endpoint = (status: "available" | "unavailable") =>
+    createAdvertisedEndpoint({
+      id: "tailscale-magicdns:https://host.example.ts.net/",
+      label: "Tailscale HTTPS",
+      provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
+      httpBaseUrl: "https://host.example.ts.net/",
+      reachability: "private-network",
+      source: "desktop-addon",
+      status,
+    });
+  const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net/" }] as const;
+
+  it("follows the server once Serve answers after the desktop checked it", () => {
+    expect(isTailscaleServeAnswering(endpoint("unavailable"), [])).toBe(false);
+    expect(isTailscaleServeAnswering(endpoint("unavailable"), served)).toBe(true);
+    expect(isTailscaleServeAnswering(endpoint("available"), undefined)).toBe(true);
   });
 });

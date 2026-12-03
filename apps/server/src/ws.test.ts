@@ -227,7 +227,7 @@ it.effect("resends late editors without rolling back updates already sent", () =
           Deferred.await(settingsSent).pipe(Effect.as("file-explorer" as const)),
       },
       { resolveTargets: () => Effect.succeed([]) },
-      { resolve: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]), changes: Stream.empty },
     ).pipe(
       Stream.tap((event) =>
         event.type === "settingsUpdated" ? Deferred.succeed(settingsSent, undefined) : Effect.void,
@@ -259,7 +259,7 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
         resolveFileManagerRevealKind: () => Effect.succeed("file-explorer"),
       },
       { resolveTargets: () => Deferred.await(finishDiscovery) },
-      { resolve: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]), changes: Stream.empty },
     ).pipe(Stream.runCollect, Effect.forkScoped({ startImmediately: true }));
     yield* TestClock.adjust("6 seconds");
     yield* Deferred.succeed(finishDiscovery, targets);
@@ -276,6 +276,29 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
       assert.deepEqual(remote.config.remoteOpenTargets, targets);
       assert.equal(remote.config.shellRevealInFileManagerKind, "file-explorer");
     }
+  }),
+);
+
+it.effect("sends direct endpoints that change after the subscription started", () =>
+  Effect.gen(function* () {
+    const lan = { kind: "lan" as const, httpBaseUrl: "http://192.168.1.10:3773/" };
+    const served = { kind: "tailnet" as const, httpBaseUrl: "https://bb-1.tail1234.ts.net/" };
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({ directEndpoints: [lan] }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([lan]), changes: Stream.make([lan], [lan, served]) },
+    ).pipe(Stream.runCollect);
+
+    const snapshots = Array.from(events).flatMap((event) =>
+      event.type === "snapshot" ? [event.config] : [],
+    );
+    assert.equal(snapshots.length, 1);
+    assert.deepEqual(snapshots[0]?.directEndpoints, [lan, served]);
   }),
 );
 

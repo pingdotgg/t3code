@@ -9,8 +9,10 @@ import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -452,6 +454,43 @@ describe("DirectEndpoints Tailscale Serve", () => {
         expect(yield* Fiber.join(revalidating)).toEqual([bound]);
         expect(yield* service.resolveAvailable()).toEqual([bound]);
       }),
+  );
+
+  effectIt.effect("keeps checking Serve until it answers and sends it to subscribers", () =>
+    Effect.gen(function* () {
+      const status = yield* Ref.make(502);
+      const firstCheck = yield* Deferred.make<void>();
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig(),
+            NodeFileSystem.layer,
+            layerTailscaleUp,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Ref.get(status).pipe(
+                  Effect.tap(() => Deferred.succeed(firstCheck, undefined)),
+                  Effect.map((status) => serveProbeResponse(request, status)),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      const served = yield* service.changes.pipe(
+        Stream.filter((endpoints) => endpoints.length > 0),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(firstCheck);
+      expect(yield* service.resolveAvailable()).toEqual([]);
+      yield* Ref.set(status, 200);
+      yield* TestClock.adjust("2 seconds");
+      const endpoints = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
+      expect(yield* service.resolveAvailable()).toEqual(endpoints);
+      expect(yield* Fiber.join(served)).toEqual(Option.some(endpoints));
+    }),
   );
 
   effectIt.effect("leaves the tailnet name out when Serve is not forwarding", () =>
