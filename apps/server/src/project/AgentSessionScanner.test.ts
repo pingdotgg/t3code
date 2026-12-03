@@ -2512,6 +2512,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           yield* writeTranscript({
             filePath: path.join(claudeHomePath, "projects", "-sdk", `${sessionId}.jsonl`),
             contents: [
+              // An earlier record's entrypoint must not decide a later record's.
+              {
+                type: "system",
+                entrypoint: "cli",
+                sessionId,
+                timestamp: "2026-08-24T09:59:00.000Z",
+              },
               // Claude writes entrypoint before cwd.
               {
                 type: "user",

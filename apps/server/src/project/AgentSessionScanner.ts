@@ -1316,7 +1316,7 @@ export const make = Effect.gen(function* () {
             // Claude writes cwd before message, so a record with a large image need not be read to its end.
             // Pi uses a small header, which must be complete before its cwd is trusted.
             let topLevelCwd: string | null = null;
-            // Claude writes entrypoint before cwd, so an SDK session is known by the time its cwd is.
+            // Claude writes entrypoint before cwd, so an SDK record is known by the time its cwd is.
             let topLevelEntrypoint: string | null = null;
             const createReader = () =>
               createTranscriptJsonReader(reserveSelected, selectCwdPath, {
@@ -1324,8 +1324,9 @@ export const make = Effect.gen(function* () {
                   if (source !== "pi" && key === "cwd" && value.trim().length > 0) {
                     topLevelCwd ??= value;
                   }
-                  if (source === "claudeAgent" && key === "entrypoint")
+                  if (source === "claudeAgent" && key === "entrypoint") {
                     topLevelEntrypoint ??= value;
+                  }
                 },
               });
             const earlyCwd = (): string | false | null =>
@@ -1354,6 +1355,8 @@ export const make = Effect.gen(function* () {
               decoder = new TextDecoder();
               recordStarted = false;
               selectedBytes = 0;
+              topLevelCwd = null;
+              topLevelEntrypoint = null;
               return extractCwd(value, source);
             };
             const scanChunk = (chunk: Uint8Array): string | false | null | undefined => {
