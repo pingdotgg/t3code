@@ -275,7 +275,9 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                           ? gt`Restarting and reconnecting…`
                           : updateState.stage === "installing"
                             ? gt`Installing update…`
-                            : gt`Downloading update…`}
+                            : updateState.downloadPercent === undefined
+                              ? gt`Downloading update…`
+                              : gt`Downloading update (${{ percent: updateState.downloadPercent }}%)…`}
                       </Text>
                     ) : updateState.status === "failed" ? (
                       <Text selectable className="text-sm text-danger-foreground">

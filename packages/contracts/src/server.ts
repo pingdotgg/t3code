@@ -1122,6 +1122,8 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("progress"),
     stage: ServerSelfUpdateProgressStage,
+    /** Whole percent of the download so far, from hosts that measure it. */
+    percent: Schema.optionalKey(Schema.Number),
   }),
   Schema.Struct({
     type: Schema.Literal("complete"),

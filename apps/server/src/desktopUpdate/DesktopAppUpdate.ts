@@ -36,6 +36,12 @@ function desktopUpdateProgressStage(
   }
 }
 
+function desktopUpdateDownloadPercent(state: DesktopUpdateState): number | undefined {
+  return state.status === "downloading" && state.downloadPercent !== null
+    ? Math.min(100, Math.max(0, Math.floor(state.downloadPercent)))
+    : undefined;
+}
+
 export class DesktopAppUpdate extends Context.Service<
   DesktopAppUpdate,
   {
@@ -43,6 +49,7 @@ export class DesktopAppUpdate extends Context.Service<
     readonly run: (
       reportProgress: (
         stage: ServerSelfUpdateProgressStage,
+        percent?: number,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       trackSwitch?: DesktopTelemetryReceiver.DesktopTrackSwitch,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
@@ -71,20 +78,28 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
     changes: Stream.Stream<DesktopUpdateStatusReport>,
     reportProgress: (
       stage: ServerSelfUpdateProgressStage,
+      percent?: number,
     ) => Effect.Effect<void, ServerSelfUpdateError>,
     trackSwitch: boolean,
   ) {
-    const lastStage = yield* Ref.make<ServerSelfUpdateProgressStage | null>(null);
+    const lastProgress = yield* Ref.make<{
+      readonly stage: ServerSelfUpdateProgressStage;
+      readonly percent: number | undefined;
+    } | null>(null);
+    // Reports repeat; only a new stage or a new whole percent goes to clients.
     const emitStage = (
       stage: ServerSelfUpdateProgressStage | null,
+      percent?: number,
     ): Effect.Effect<void, ServerSelfUpdateError> =>
       stage === null
         ? Effect.void
-        : Ref.get(lastStage).pipe(
+        : Ref.get(lastProgress).pipe(
             Effect.flatMap((previous) =>
-              previous === stage
+              previous?.stage === stage && previous.percent === percent
                 ? Effect.void
-                : Ref.set(lastStage, stage).pipe(Effect.andThen(reportProgress(stage))),
+                : Ref.set(lastProgress, { stage, percent }).pipe(
+                    Effect.andThen(reportProgress(stage, percent)),
+                  ),
             ),
           );
 
@@ -93,9 +108,10 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
       Stream.mapEffect(
         (report): Effect.Effect<Option.Option<DesktopUpdateStatusReport>, ServerSelfUpdateError> =>
           report.outcome === undefined
-            ? emitStage(desktopUpdateProgressStage(report.state)).pipe(
-                Effect.as(Option.none<DesktopUpdateStatusReport>()),
-              )
+            ? emitStage(
+                desktopUpdateProgressStage(report.state),
+                desktopUpdateDownloadPercent(report.state),
+              ).pipe(Effect.as(Option.none<DesktopUpdateStatusReport>()))
             : Effect.succeedSome(report),
       ),
       Stream.filterMap(

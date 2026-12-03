@@ -875,6 +875,18 @@ describe("server state projection", () => {
     });
   });
 
+  it("carries a host's download percent into the running update state", () => {
+    const stateFor = (percent?: number) =>
+      serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {
+        type: "progress",
+        stage: "downloading",
+        ...(percent === undefined ? {} : { percent }),
+      });
+    expect(stateFor(10).downloadPercent).toBe(10);
+    expect(stateFor(60).downloadPercent).toBe(60);
+    expect(stateFor()).not.toHaveProperty("downloadPercent");
+  });
+
   it("projects streamed update milestones into the shared operation state", () => {
     expect(
       serverUpdateStateForProgressEvent("0.0.30", "0.0.31", {

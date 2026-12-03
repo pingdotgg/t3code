@@ -130,10 +130,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("desktop app upda
         method: "desktop-app",
         desktopUpdateToken: expect.any(String),
       });
-      expect(stages).toEqual(["downloading", "installing"]);
+      expect(stages).toEqual(["downloading", "downloading", "installing"]);
 
       const retry = yield* service.run(() => Effect.void).pipe(Effect.flip);
       expect(retry.reason).not.toBe("A desktop app update is already in progress.");
+    }),
+  );
+
+  it.effect("reports each new whole download percent while the stage stays downloading", () =>
+    Effect.gen(function* () {
+      const { service } = yield* makeHarness({
+        reports: (requestId) => [
+          report(requestId, makeState({ status: "available", availableVersion: "1.2.4" })),
+          report(requestId, makeState({ status: "downloading", downloadPercent: 10.2 })),
+          report(requestId, makeState({ status: "downloading", downloadPercent: 10.9 })),
+          report(requestId, makeState({ status: "downloading", downloadPercent: 60 })),
+          report(requestId, makeState({ status: "downloaded", downloadedVersion: "1.2.4" }), {
+            outcome: "ready-to-install",
+          }),
+        ],
+      });
+      const progress: Array<readonly [string, number | undefined]> = [];
+      yield* service.run((stage, percent) =>
+        Effect.sync(() => void progress.push([stage, percent])),
+      );
+      expect(progress).toEqual([
+        ["downloading", undefined],
+        ["downloading", 10],
+        ["downloading", 60],
+        ["installing", undefined],
+      ]);
     }),
   );
 

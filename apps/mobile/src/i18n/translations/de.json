@@ -9424,6 +9424,7 @@
   "33568e1ec527ca9b": "Wird neu gestartet und neu verbunden…",
   "b87311431b699e09": "Update wird installiert…",
   "2afa39d723d2310b": "Update wird heruntergeladen…",
+  "35e9c6375c3db28a": ["Update wird heruntergeladen (", ["percent"], "%)…"],
   "9b6270295aed9be3": ["Version ", ["version"], " ist verfügbar."],
   "29ae57a173db626e": "Noch keine neuere Version verfügbar.",
   "e6f3e7ba99fb4039": [

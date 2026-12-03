@@ -60,6 +60,7 @@ export class ServerSelfUpdate extends Context.Service<
       input: ServerSelfUpdateInput,
       reportProgress?: (
         stage: ServerSelfUpdateProgressStage,
+        percent?: number,
       ) => Effect.Effect<void, ServerSelfUpdateError>,
       onHandoffAccepted?: () => Effect.Effect<void>,
     ) => Effect.Effect<ServerSelfUpdateResult, ServerSelfUpdateError>;
@@ -316,7 +317,9 @@ export const updateProgressStream = (
       Queue.offer(queue, event).pipe(Effect.ignore);
 
     return selfUpdate
-      .update(input, (stage) => offer({ type: "progress", stage }))
+      .update(input, (stage, percent) =>
+        offer({ type: "progress", stage, ...(percent === undefined ? {} : { percent }) }),
+      )
       .pipe(
         Effect.flatMap((result) => offer({ type: "complete", result })),
         Effect.catchTags({

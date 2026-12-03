@@ -92,6 +92,8 @@ export type ServerUpdateState =
       readonly stage: ServerUpdateStage;
       readonly fromVersion: string;
       readonly targetVersion: string;
+      /** Whole percent downloaded, while a host that measures it is downloading. */
+      readonly downloadPercent?: number;
       /** The service launcher's id for an accepted update, used to find its outcome later. */
       readonly updateId?: string;
     }
@@ -364,6 +366,9 @@ export function serverUpdateStateForProgressEvent(
           : "resuming",
     fromVersion,
     targetVersion,
+    ...(event.type === "progress" && event.stage === "downloading" && event.percent !== undefined
+      ? { downloadPercent: event.percent }
+      : {}),
     ...(event.type === "complete" && event.result.updateId !== undefined
       ? { updateId: event.result.updateId }
       : {}),

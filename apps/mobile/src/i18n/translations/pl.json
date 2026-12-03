@@ -10377,6 +10377,7 @@
   "33568e1ec527ca9b": "Ponowne uruchamianie i łączenie…",
   "b87311431b699e09": "Instalowanie aktualizacji…",
   "2afa39d723d2310b": "Pobieranie aktualizacji…",
+  "35e9c6375c3db28a": ["Pobieranie aktualizacji (", ["percent"], "%)…"],
   "9b6270295aed9be3": ["Wersja ", ["version"], " jest dostępna."],
   "29ae57a173db626e": "Nowsza wersja nie jest jeszcze dostępna.",
   "e6f3e7ba99fb4039": ["Ta aplikacja wymaga nowszej wersji ", ["product"], " na tej maszynie."],

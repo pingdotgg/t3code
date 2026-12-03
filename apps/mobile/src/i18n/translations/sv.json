@@ -9326,6 +9326,7 @@
   "33568e1ec527ca9b": "Startar om och återansluter…",
   "b87311431b699e09": "Installerar uppdatering…",
   "2afa39d723d2310b": "Laddar ned uppdatering…",
+  "35e9c6375c3db28a": ["Laddar ned uppdatering (", ["percent"], "%)…"],
   "9b6270295aed9be3": ["Version ", ["version"], " är tillgänglig."],
   "29ae57a173db626e": "Ingen nyare version är tillgänglig än.",
   "e6f3e7ba99fb4039": ["Appen behöver en nyare version av ", ["product"], " på den här datorn."],

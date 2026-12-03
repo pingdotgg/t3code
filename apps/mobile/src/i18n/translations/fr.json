@@ -9449,6 +9449,7 @@
   "33568e1ec527ca9b": "Redémarrage et reconnexion…",
   "b87311431b699e09": "Installation de la mise à jour…",
   "2afa39d723d2310b": "Téléchargement de la mise à jour…",
+  "35e9c6375c3db28a": ["Téléchargement de la mise à jour (", ["percent"], " %)…"],
   "9b6270295aed9be3": ["La version ", ["version"], " est disponible."],
   "29ae57a173db626e": "Aucune version plus récente n’est encore disponible.",
   "e6f3e7ba99fb4039": [

@@ -9251,6 +9251,7 @@
   "33568e1ec527ca9b": "Restarting and reconnecting…",
   "b87311431b699e09": "Installing update…",
   "2afa39d723d2310b": "Downloading update…",
+  "35e9c6375c3db28a": ["Downloading update (", ["percent"], "%)…"],
   "9b6270295aed9be3": ["Version ", ["version"], " is available."],
   "29ae57a173db626e": "No newer version is available yet.",
   "e6f3e7ba99fb4039": ["This app needs a newer version of ", ["product"], " on this machine."],
