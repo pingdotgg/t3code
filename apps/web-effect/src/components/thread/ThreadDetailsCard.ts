@@ -223,7 +223,7 @@ export const ThreadDetailsCardEvents = UiSchema.TaggedEnum({
 export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
   "t3/thread/LoadBranchChanges",
   {
-    args: { cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
+    args: { environmentId: EnvironmentId, cwd: Schema.String, threadId: Schema.NullOr(ThreadId) },
     success: ThreadDetailsCardMessage,
     mode: "switch",
   },
@@ -232,7 +232,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
     Effect.gen(function* () {
       const context = yield* Effect.context<DiffQueries.GitDiffQuery | Query.Cache>();
       const settings = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ cwd, threadId }) =>
+      return ({ environmentId, cwd, threadId }) =>
         Effect.gen(function* () {
           // The Diff panel's base and whitespace setting, so both read one comparison.
           const selection =
@@ -240,6 +240,7 @@ export class LoadBranchChanges extends Command.Service<LoadBranchChanges>()(
           const client = yield* Stream.runHead(settings.clientSettings);
           // The panel's own cache entry, so opening it after the card paints at once.
           return yield* DiffQueries.branchDiffTotals({
+            environmentId,
             cwd,
             baseRef: Option.match(selection, {
               onNone: () => "",
@@ -568,7 +569,11 @@ export const ThreadDetailsCard = Html.component({
         return revision === $.model.branchChangesRevision
           ? $
           : $.evolve({ branchChangesRevision: revision }).run(
-              LoadBranchChanges.make({ cwd: $.props.cwd, threadId: $.props.threadId }),
+              LoadBranchChanges.make({
+                environmentId: $.props.environmentId,
+                cwd: $.props.cwd,
+                threadId: $.props.threadId,
+              }),
             );
       },
       ReceivedScriptSettings: ($, { settings }) => $.evolve({ scriptSettings: settings }),

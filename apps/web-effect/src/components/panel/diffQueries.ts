@@ -1,18 +1,18 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Query } from "effect/ui";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { PatchFile } from "../../domain/patch.ts";
+import { environmentRouter } from "../../queries/environment.ts";
 
 // The Diff panel's reads, cached across panel reopens as apps/web's review atoms are: a preview
 // is served at once and revalidated after 5 seconds, a file patch is kept per preview revision.
+// One cache serves every environment, so each read names its environment.
 
 const GitSource = Schema.Literals(["working-tree", "branch-range", "commit"]);
 
@@ -31,12 +31,24 @@ export const DiffRead = Schema.Struct({
 export type DiffRead = typeof DiffRead.Type;
 
 const comparison = {
+  environmentId: EnvironmentId,
   cwd: Schema.String,
   source: GitSource,
   ignoreWhitespace: Schema.Boolean,
   baseRef: Schema.String,
   commitSha: Schema.String,
 };
+
+/** Runs `f` against the FilesApi of the environment a read names. */
+const filesIn = Effect.map(
+  environmentRouter<FilesApi.FilesApi>(),
+  (route) =>
+    <A, E>(
+      environmentId: EnvironmentId,
+      f: (files: FilesApi.FilesApi["Service"]) => Effect.Effect<A, E>,
+    ) =>
+      route.effect(environmentId, Effect.flatMap(FilesApi.FilesApi, f)),
+);
 
 const withRevision = <A extends object>(read: A) =>
   Effect.map(Clock.currentTimeMillis, (now) => ({ ...read, revision: String(now) }));
@@ -50,15 +62,15 @@ export class GitDiffQuery extends Query.Service<GitDiffQuery>()("t3/panel/GitDif
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return ({ baseRef, commitSha, ...input }) =>
-        files
-          .getGitDiff({
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, baseRef, commitSha, ...input }) =>
+        inEnvironment(environmentId, (files) =>
+          files.getGitDiff({
             ...input,
             ...(baseRef ? { baseRef } : {}),
             ...(commitSha ? { commitSha } : {}),
-          })
-          .pipe(Effect.flatMap(withRevision));
+          }),
+        ).pipe(Effect.flatMap(withRevision));
     }),
   );
 }
@@ -69,6 +81,7 @@ export class GitDiffQuery extends Query.Service<GitDiffQuery>()("t3/panel/GitDif
  * the read has no file stats.
  */
 export const branchDiffTotals = (input: {
+  readonly environmentId: EnvironmentId;
   readonly cwd: string;
   /** The panel's picked base; empty for the server's default. */
   readonly baseRef: string;
@@ -104,21 +117,22 @@ export class GitDiffCompletion extends Query.Service<GitDiffCompletion>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return ({ baseRef, commitSha, revision, ...input }) =>
-        files
-          .getGitDiff({
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, baseRef, commitSha, revision, ...input }) =>
+        inEnvironment(environmentId, (files) =>
+          files.getGitDiff({
             ...input,
             ...(baseRef ? { baseRef } : {}),
             ...(commitSha ? { commitSha } : {}),
-          })
-          .pipe(Effect.map((read) => ({ ...read, revision })));
+          }),
+        ).pipe(Effect.map((read) => ({ ...read, revision })));
     }),
   );
 }
 
 export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/TurnDiff", {
   args: {
+    environmentId: EnvironmentId,
     threadId: ThreadId,
     fromTurnCount: Schema.Number,
     toTurnCount: Schema.Number,
@@ -130,8 +144,9 @@ export class TurnDiffQuery extends Query.Service<TurnDiffQuery>()("t3/panel/Turn
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return (input) => files.getTurnDiff(input);
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, ...input }) =>
+        inEnvironment(environmentId, (files) => files.getTurnDiff(input));
     }),
   );
 }
@@ -151,17 +166,19 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return ({ path, previousPath, reviewChangeType, revision: _, ...input }) =>
-        files.getGitDiffFilePatch({
-          cwd: input.cwd,
-          source: input.source,
-          ignoreWhitespace: input.ignoreWhitespace,
-          ...(input.baseRef ? { baseRef: input.baseRef } : {}),
-          ...(input.commitSha ? { commitSha: input.commitSha } : {}),
-          ...(input.mergeBase ? { mergeBase: input.mergeBase } : {}),
-          file: { path, previousPath, ...(reviewChangeType ? { reviewChangeType } : {}) },
-        });
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, path, previousPath, reviewChangeType, revision: _, ...input }) =>
+        inEnvironment(environmentId, (files) =>
+          files.getGitDiffFilePatch({
+            cwd: input.cwd,
+            source: input.source,
+            ignoreWhitespace: input.ignoreWhitespace,
+            ...(input.baseRef ? { baseRef: input.baseRef } : {}),
+            ...(input.commitSha ? { commitSha: input.commitSha } : {}),
+            ...(input.mergeBase ? { mergeBase: input.mergeBase } : {}),
+            file: { path, previousPath, ...(reviewChangeType ? { reviewChangeType } : {}) },
+          }),
+        );
     }),
   );
 }
@@ -169,7 +186,7 @@ export class FilePatchQuery extends Query.Service<FilePatchQuery>()("t3/panel/Fi
 export class BranchCommitsQuery extends Query.Service<BranchCommitsQuery>()(
   "t3/panel/BranchCommits",
   {
-    args: { cwd: Schema.String, baseRef: Schema.String },
+    args: { environmentId: EnvironmentId, cwd: Schema.String, baseRef: Schema.String },
     success: Schema.Array(FilesApi.BranchCommit),
     error: FilesApi.FilesRequestError,
     staleTime: "5 seconds",
@@ -177,11 +194,11 @@ export class BranchCommitsQuery extends Query.Service<BranchCommitsQuery>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const files = yield* FilesApi.FilesApi;
-      return ({ cwd, baseRef }) =>
-        files
-          .listBranchCommits({ cwd, ...(baseRef.length > 0 ? { baseRef } : {}) })
-          .pipe(Effect.map(({ commits }) => commits));
+      const inEnvironment = yield* filesIn;
+      return ({ environmentId, cwd, baseRef }) =>
+        inEnvironment(environmentId, (files) =>
+          files.listBranchCommits({ cwd, ...(baseRef.length > 0 ? { baseRef } : {}) }),
+        ).pipe(Effect.map(({ commits }) => commits));
     }),
   );
 }
@@ -218,17 +235,20 @@ export function buildBaseRefChoices(
 }
 
 export class VcsRefsQuery extends Query.Service<VcsRefsQuery>()("t3/panel/VcsRefs", {
-  args: { cwd: Schema.String },
+  args: { environmentId: EnvironmentId, cwd: Schema.String },
   success: Schema.Array(BaseRefChoice),
   error: Schema.String,
   staleTime: "30 seconds",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const server = yield* T3Server.T3Server;
-      return ({ cwd }) =>
-        server
-          .listVcsRefs(cwd)
+      const route = yield* environmentRouter<T3Server.T3Server>();
+      return ({ environmentId, cwd }) =>
+        route
+          .effect(
+            environmentId,
+            Effect.flatMap(T3Server.T3Server, (server) => server.listVcsRefs(cwd)),
+          )
           .pipe(Effect.map(buildBaseRefChoices), Effect.mapError(T3Server.t3ServerErrorText));
     }),
   );
@@ -250,25 +270,3 @@ export type DiffQueries =
   | FilePatchQuery
   | BranchCommitsQuery
   | VcsRefsQuery;
-
-/**
- * The cached value first, when there is one, then the value `get` settles on if it differs: a
- * stale entry refetches while its old value shows. A failure after a cached value is dropped.
- */
-export const cachedThenFresh = <A, E, R>(
-  peek: Effect.Effect<AsyncResult.AsyncResult<A, E>, never, R>,
-  get: Effect.Effect<A, E, R>,
-): Stream.Stream<A, E, R> =>
-  Stream.unwrap(
-    Effect.map(peek, (cached) => {
-      if (!AsyncResult.isSuccess(cached)) return Stream.fromEffect(get);
-      const hit = cached.value;
-      return Stream.concat(
-        Stream.succeed(hit),
-        Stream.fromEffect(get).pipe(
-          Stream.filter((fresh) => fresh !== hit),
-          Stream.catch(() => Stream.empty),
-        ),
-      );
-    }),
-  );

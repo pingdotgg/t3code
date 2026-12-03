@@ -115,8 +115,8 @@ export const DiffPanelProps = Schema.Struct({
   threadId: ThreadId,
   /** Turns counted in the loaded timeline; the checkpointed turns read below supersede it. */
   turnCount: Schema.Number,
-  /** The thread's environment, whose thread state lists every checkpointed turn. */
-  environmentId: Schema.optional(EnvironmentId),
+  /** The thread's environment: its reads, and its thread state listing every checkpointed turn. */
+  environmentId: EnvironmentId,
   timelineFiles: Schema.Array(TimelineDiffFile),
   theme: Schema.Literals(["dark", "light"]),
   revealRequest: Schema.optional(Schema.NullOr(DiffRevealRequest)),
@@ -207,8 +207,6 @@ export const DiffPanelModel = Schema.Struct({
   baseOverride: Schema.String,
   basePickerOpen: Schema.Boolean,
   refQuery: Schema.String,
-  refs: Schema.NullOr(Schema.Array(DiffQueries.BaseRefChoice)),
-  commits: Schema.NullOr(Schema.Array(BranchCommit)),
   /** A repository name, or empty for all of a multi-repository thread's changes. */
   repository: Schema.String,
   /** Tracked changes are shown while the untracked files are still being read. */
@@ -264,8 +262,6 @@ export const DiffPanelMessage = UiSchema.TaggedEnum({
     timestampFormat: Schema.String,
   },
   ObservedCwd: { cwd: Schema.String },
-  SucceededLoadCommits: { commits: Schema.Array(BranchCommit) },
-  SucceededLoadRefs: { refs: Schema.Array(DiffQueries.BaseRefChoice) },
   OpenedBasePicker: {},
   DismissedBasePicker: {},
   UpdatedRefQuery: { value: Schema.String },
@@ -328,8 +324,33 @@ const pathCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 
 const orderFiles = (files: ReadonlyArray<PatchFile>) =>
   files.toSorted((left, right) => pathCollator.compare(left.path, right.path));
 
+/**
+ * A read as the cache's watch of it goes: a kept value while it refetches, then the fresh one.
+ * It ends once the entry settles. A failure after a value is dropped; that value stays shown.
+ */
+const settledValues = <A, E, R>(
+  changes: Stream.Stream<AsyncResult.AsyncResult<A, E>, never, R>,
+): Stream.Stream<A, E, R> =>
+  Stream.suspend(() => {
+    let shown = false;
+    return changes.pipe(
+      Stream.takeUntil((result) => !result.waiting && !AsyncResult.isInitial(result)),
+      Stream.flatMap((result) => {
+        if (AsyncResult.isSuccess(result)) {
+          shown = true;
+          return Stream.succeed(result.value);
+        }
+        return AsyncResult.isFailure(result) && !result.waiting && !shown
+          ? Stream.failCause(result.cause)
+          : Stream.empty;
+      }),
+      Stream.changes,
+    );
+  });
+
 class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
   args: {
+    environmentId: EnvironmentId,
     cwd: Schema.String,
     threadId: ThreadId,
     scope: Schema.String,
@@ -348,16 +369,8 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const context = yield* Effect.context<DiffQueries.DiffQueries | Query.Cache>();
-      const cached = <A, E>(
-        peek: Effect.Effect<
-          AsyncResult.AsyncResult<A, E>,
-          never,
-          DiffQueries.DiffQueries | Query.Cache
-        >,
-        get: Effect.Effect<A, E, DiffQueries.DiffQueries | Query.Cache>,
-        refresh: boolean,
-      ) => (refresh ? Stream.fromEffect(get) : DiffQueries.cachedThenFresh(peek, get));
       return ({
+        environmentId,
         cwd,
         threadId,
         scope,
@@ -386,17 +399,14 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
             ? Stream.unwrap(
                 Effect.gen(function* () {
                   const args = {
+                    environmentId,
                     threadId,
                     fromTurnCount: range?.from ?? 0,
                     toTurnCount: range?.to ?? turnCount,
                     ignoreWhitespace,
                   };
                   if (refresh) yield* DiffQueries.TurnDiffQuery.invalidate(args);
-                  return cached(
-                    DiffQueries.TurnDiffQuery.peek(args),
-                    DiffQueries.TurnDiffQuery.get(args),
-                    refresh,
-                  ).pipe(
+                  return settledValues(DiffQueries.TurnDiffQuery.changes(args)).pipe(
                     Stream.map((files) =>
                       succeeded({
                         files,
@@ -416,6 +426,7 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
             : Stream.unwrap(
                 Effect.gen(function* () {
                   const compared = {
+                    environmentId,
                     cwd,
                     source,
                     ignoreWhitespace,
@@ -437,11 +448,7 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
                     shownComplete ||= read.completionToken === null;
                     return succeeded(read);
                   };
-                  return cached(
-                    DiffQueries.GitDiffQuery.peek(first),
-                    DiffQueries.GitDiffQuery.get(first),
-                    refresh,
-                  ).pipe(
+                  return settledValues(DiffQueries.GitDiffQuery.changes(first)).pipe(
                     Stream.flatMap((read) => {
                       if (read.completionToken === null) return Stream.succeed(shown(read));
                       const completion = {
@@ -449,10 +456,8 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
                         completionToken: read.completionToken,
                         revision: read.revision,
                       };
-                      const rest = cached(
-                        DiffQueries.GitDiffCompletion.peek(completion),
-                        DiffQueries.GitDiffCompletion.get(completion),
-                        false,
+                      const rest = settledValues(
+                        DiffQueries.GitDiffCompletion.changes(completion),
                       ).pipe(Stream.map(shown));
                       return shownComplete
                         ? rest.pipe(Stream.catch(() => Stream.empty))
@@ -475,6 +480,7 @@ class LoadDiff extends Command.Service<LoadDiff>()("t3/panel/LoadDiff", {
 class LoadFilePatch extends Command.Service<LoadFilePatch>()("t3/panel/LoadFilePatch", {
   args: {
     generation: Schema.Number,
+    environmentId: EnvironmentId,
     cwd: Schema.String,
     source: Schema.Literals(["working-tree", "branch-range", "commit"]),
     ignoreWhitespace: Schema.Boolean,
@@ -530,48 +536,6 @@ const ObserveNear = Mount.makeStream("ObserveNear", { args: {} }, (node: HTMLEle
   ),
 );
 
-class LoadCommits extends Command.Service<LoadCommits>()("t3/panel/LoadCommits", {
-  args: { cwd: Schema.String, baseRef: Schema.String },
-  success: Schema.Union([DiffPanelMessage, Component.Noop]),
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<DiffQueries.DiffQueries | Query.Cache>();
-      return (args) =>
-        DiffQueries.BranchCommitsQuery.get(args).pipe(
-          Effect.match({
-            onSuccess: (commits) =>
-              DiffPanelMessage.SucceededLoadCommits({ commits: [...commits] }),
-            // A folder that isn't a git repository has no commit list; the menu just omits it.
-            onFailure: () => Component.noop,
-          }),
-          Effect.provideContext(context),
-        );
-    }),
-  );
-}
-
-class LoadRefs extends Command.Service<LoadRefs>()("t3/panel/LoadRefs", {
-  args: { cwd: Schema.String },
-  success: Schema.Union([DiffPanelMessage, Component.Noop]),
-  mode: "switch",
-}) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const context = yield* Effect.context<DiffQueries.DiffQueries | Query.Cache>();
-      return (args) =>
-        DiffQueries.VcsRefsQuery.get(args).pipe(
-          Effect.match({
-            onSuccess: (refs) => DiffPanelMessage.SucceededLoadRefs({ refs: [...refs] }),
-            onFailure: () => Component.noop,
-          }),
-          Effect.provideContext(context),
-        );
-    }),
-  );
-}
-
 const loadDiff = (
   props: DiffPanelProps,
   model: DiffPanelModel,
@@ -584,6 +548,7 @@ const loadDiff = (
   }> = {},
 ) =>
   LoadDiff.make({
+    environmentId: props.environmentId,
     cwd: props.cwd,
     threadId: props.threadId,
     scope: overrides.scope ?? model.scope,
@@ -695,6 +660,7 @@ const requestPatches = (
     commands.push(
       LoadFilePatch.make({
         generation: model.patchGeneration,
+        environmentId: props.environmentId,
         cwd: props.cwd,
         source,
         ignoreWhitespace: ignoreWhitespaceOf(model),
@@ -986,6 +952,25 @@ export const DiffPanelNoDeps = Html.component({
   message: DiffPanelMessage,
   events: DiffPanelEvents,
   reads: { i18n: I18n },
+  queries: {
+    // The scope menu's commit list, and the label of a picked commit.
+    commits: {
+      query: DiffQueries.BranchCommitsQuery,
+      args: ({ model, props }) =>
+        props.cwd.length > 0 && (model.scopeMenuOpen || model.scope.startsWith("commit:"))
+          ? { environmentId: props.environmentId, cwd: props.cwd, baseRef: model.baseOverride }
+          : undefined,
+      dropPrevious: true,
+    },
+    refs: {
+      query: DiffQueries.VcsRefsQuery,
+      args: ({ model, props }) =>
+        props.cwd.length > 0 && model.basePickerOpen
+          ? { environmentId: props.environmentId, cwd: props.cwd }
+          : undefined,
+      dropPrevious: true,
+    },
+  },
   restore: false,
 }).make({
   init: ($) => {
@@ -1032,8 +1017,6 @@ export const DiffPanelNoDeps = Html.component({
       baseOverride: selection?.baseRef ?? "",
       basePickerOpen: false,
       refQuery: "",
-      refs: null,
-      commits: null,
       repository: "",
       incomplete: false,
       untrackedFailed: false,
@@ -1049,23 +1032,13 @@ export const DiffPanelNoDeps = Html.component({
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
-    OpenedScopeMenu: ($) =>
-      $.evolve({ scopeMenuOpen: true }).run(
-        ...($.model.commits === null && $.props.cwd.length > 0
-          ? [LoadCommits.make({ cwd: $.props.cwd, baseRef: $.model.baseOverride })]
-          : []),
-      ),
+    OpenedScopeMenu: ($) => $.evolve({ scopeMenuOpen: true }),
     DismissedScopeMenu: ($) =>
       $.evolve({ scopeMenuOpen: false, turnMenuOpen: false, commitMenuOpen: false }),
     OpenedTurnMenu: ($) => $.evolve({ turnMenuOpen: true, commitMenuOpen: false }),
     DismissedTurnMenu: ($) => $.evolve({ turnMenuOpen: false }),
-    OpenedCommitMenu: ($) =>
-      $.evolve({ commitMenuOpen: true, turnMenuOpen: false }).run(
-        // As apps/web's, the open list stays; the refreshed one shows the next time.
-        ...($.props.cwd.length > 0
-          ? [LoadCommits.make({ cwd: $.props.cwd, baseRef: $.model.baseOverride })]
-          : []),
-      ),
+    // As apps/web's, the open list stays; a stale one refetches behind it.
+    OpenedCommitMenu: ($) => $.evolve({ commitMenuOpen: true, turnMenuOpen: false }),
     DismissedCommitMenu: ($) => $.evolve({ commitMenuOpen: false }),
     ObservedTurns: ($, { turns }) => $.evolve({ turns }),
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
@@ -1245,20 +1218,13 @@ export const DiffPanelNoDeps = Html.component({
             patchGeneration: $.model.patchGeneration + 1,
             incomplete: false,
             untrackedFailed: false,
-            refs: null,
-            commits: null,
           }).run(...(cwd.length > 0 ? [loadDiff({ ...$.props, cwd }, $.model)] : [])),
     FailedLoadDiff: ($, { message }) =>
       // Tracked changes already shown stay; only the untracked files are missing.
       $.model.incomplete && $.model.files.length > 0
         ? $.evolve({ loading: false, untrackedFailed: true })
         : $.evolve({ loading: false, error: message }),
-    SucceededLoadCommits: ($, { commits }) => $.evolve({ commits }),
-    SucceededLoadRefs: ($, { refs }) => $.evolve({ refs }),
-    OpenedBasePicker: ($) =>
-      $.evolve({ basePickerOpen: true, refQuery: "" }).run(
-        ...($.model.refs === null ? [LoadRefs.make({ cwd: $.props.cwd })] : []),
-      ),
+    OpenedBasePicker: ($) => $.evolve({ basePickerOpen: true, refQuery: "" }),
     DismissedBasePicker: ($) => $.evolve({ basePickerOpen: false }),
     UpdatedRefQuery: ($, { value }) => $.evolve({ refQuery: value }),
     PickedBaseRef: ($, { ref }) =>
@@ -1268,7 +1234,6 @@ export const DiffPanelNoDeps = Html.component({
         scope: "branch",
         loading: true,
         files: [],
-        commits: null,
         lazy: false,
         filePatches: {},
         patchGeneration: $.model.patchGeneration + 1,
@@ -1524,10 +1489,11 @@ export const DiffPanelNoDeps = Html.component({
     const deletions = visible.reduce((sum, file) => sum + file.patch.deletions, 0);
     const allCollapsed = visible.length > 0 && visible.every((file) => isCollapsed(model, file.id));
     const latestTurn = latestTurnOf(props, model);
-    const label = scopeLabel(model.scope, latestTurn, model.commits, m);
+    const loadedCommits = Option.getOrNull(AsyncResult.value(h.queries.commits));
+    const label = scopeLabel(model.scope, latestTurn, loadedCommits, m);
     const gitSource = gitSourceOf(model.scope);
     const turns = turnEntries(props, model);
-    const commits = model.commits ?? [];
+    const commits = loadedCommits ?? [];
     const timestampFormat = model.timestampFormat as TimestampFormat;
     const latestValue = latestTurn > 0 ? `turn:${latestTurn}` : null;
     const topItems = [
@@ -1676,7 +1642,7 @@ export const DiffPanelNoDeps = Html.component({
                           ? h.div
                               .class("px-2 py-1.5 text-muted-foreground text-xs")
                               .children(
-                                model.commits === null
+                                AsyncResult.isWaiting(h.queries.commits) && loadedCommits === null
                                   ? m(msg("Loading commits..."))
                                   : m(msg("No commits on this branch.")),
                               )
@@ -1717,7 +1683,7 @@ export const DiffPanelNoDeps = Html.component({
 
     const refQuery = model.refQuery.trim().toLocaleLowerCase();
     // apps/web leaves the compared head out of its own targets.
-    const refs = (model.refs ?? []).filter(
+    const refs = Option.getOrElse(AsyncResult.value(h.queries.refs), () => []).filter(
       (choice) =>
         choice.local !== model.headRef &&
         (refQuery.length === 0 ||
@@ -1865,7 +1831,8 @@ export const DiffPanelNoDeps = Html.component({
                             automatic.toLowerCase().includes(model.refQuery.trim().toLowerCase())
                               ? refItem("", automatic)
                               : null,
-                            model.refs === null
+                            AsyncResult.isWaiting(h.queries.refs) &&
+                              Option.isNone(AsyncResult.value(h.queries.refs))
                               ? h.div
                                   .class(
                                     "flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground",
@@ -2327,10 +2294,9 @@ export const DiffPanelNoDeps = Html.component({
                           ),
                       ),
                     ),
+              // Keyed by file: a new layout, wrap, theme or patch reaches the mount as a change.
               h.div
-                .key(
-                  `${file.id}:${model.preferences.diffStyle}:${wrap}:${props.theme}:${file.patch.diffStr.length}`,
-                )
+                .key(file.id)
                 .class("t3-pierre-diff bg-background")
                 .children(
                   // Plain-text stand-in until the highlighted diff renders; capped to keep the DOM small.
@@ -2722,8 +2688,6 @@ function activeFiles(
 export const DiffPanel = DiffPanelNoDeps.pipe(
   Component.provide([OpenFileInEditor.layer, ShowNativeMenu.layer]),
   Component.provide(
-    Layer.mergeAll(LoadDiff.layer, LoadFilePatch.layer, LoadCommits.layer, LoadRefs.layer).pipe(
-      Layer.provide(DiffQueries.layer),
-    ),
+    Layer.mergeAll(LoadDiff.layer, LoadFilePatch.layer).pipe(Layer.provideMerge(DiffQueries.layer)),
   ),
 );
