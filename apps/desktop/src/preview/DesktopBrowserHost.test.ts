@@ -1819,6 +1819,33 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("lets a person's download through while the server's own session awaits the page", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      let now = 1_000;
+      const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+      yield* Effect.addFinalizer(() => Effect.sync(() => clock.mockRestore()));
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
+      yield* raw({ id: 1, method: "Target.attachToTarget", params: { targetId: "GUEST" } });
+      expect(yield* Queue.take(replies)).toBe(1);
+      // Like the server's title watch, which answers only when the page's title changes.
+      yield* raw({
+        id: 2,
+        method: "Runtime.evaluate",
+        params: { awaitPromise: true },
+        sessionId: "t3-preview-page-1",
+      });
+      yield* settle;
+      now += 6_000;
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stops crediting the agent once a person acts through a viewer", () =>
     Effect.gen(function* () {
       const host = yield* DesktopBrowserHost.make;

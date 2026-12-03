@@ -590,8 +590,12 @@ export const make = Effect.gen(function* () {
             if (owner === undefined || !streamingOwners.has(owner)) {
               tab.agentUsed = true;
               tab.agentLedAt = performance.now();
-              agentCommand = {};
-              tab.agentCommands.add(agentCommand);
+              // Only Playwright's page session runs the agent's tools; the server's own sessions
+              // keep evaluates pending for long, such as its title watch.
+              if (owner === undefined) {
+                agentCommand = {};
+                tab.agentCommands.add(agentCommand);
+              }
             } else if (method.startsWith("Input.") && !POINTER_TRAVEL.has(params["type"])) {
               tab.agentLedAt = Number.NEGATIVE_INFINITY;
             }
