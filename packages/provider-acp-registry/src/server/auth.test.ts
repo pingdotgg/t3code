@@ -286,7 +286,8 @@ it.effect(
       assert.isTrue(h.closedBeforeTerminal());
       assert.deepEqual(h.terminalSpawn(), {
         shell: "/managed/agent",
-        args: ["--acp", "login"],
+        // ACP registry terminal auth: method args replace the agent's launch args.
+        args: ["login"],
         cwd: "/workspace",
         cols: 80,
         rows: 24,
