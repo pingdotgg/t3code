@@ -25,7 +25,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
+import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
@@ -461,6 +461,9 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       ]) {
         assert.deepEqual(yield* threadIds(query), [threadId], query);
       }
+      yield* projections.apply(message(threadId, "latin-accents", "user", "try eko sale"));
+      assert.deepEqual(yield* threadIds('"ẹ\u0301ko sale"'), [threadId]);
+
       // `t3 doctor` rebuilds the index after VACUUM; quotes must still read.
       yield* rebuildMessageSearch(sql);
       assert.deepEqual(yield* threadIds("résumé"), [threadId]);
@@ -468,6 +471,38 @@ it.layer(layerTest)("ThreadSearch", (it) => {
       yield* projections.apply(message(threadId, "citation-index", "user", "plain words"));
       assert.deepEqual(yield* threadIds("résumé"), []);
       assert.deepEqual(yield* threadIds("plain"), [threadId]);
+    }),
+  );
+
+  it.effect("keeps Indic and Thai vowel signs intact through indexed message search", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:search-vowel-signs");
+      const prefixThread = ThreadId.make("thread:vowel-signs-prefix");
+      const quotedThread = ThreadId.make("thread:vowel-signs-quoted");
+      yield* createProject(project);
+      yield* Effect.forEach(
+        [
+          thread(prefixThread, project),
+          thread(quotedThread, project),
+          message(prefixThread, "hindi-prefix", "user", "बातचीत अबत"),
+          message(prefixThread, "thai-prefix", "user", "กินข้าว อกน"),
+          message(quotedThread, "hindi-quoted-false", "user", "बत करो बातचीत"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const snippets = (threadId: ThreadId, query: string) =>
+        Effect.map(search.search({ query }), (result) =>
+          result.matches
+            .filter((match) => match.threadId === threadId)
+            .map((match) => match.snippet),
+        );
+
+      assert.deepEqual(yield* snippets(prefixThread, "बात"), ["बातचीत अबत"]);
+      assert.deepEqual(yield* snippets(prefixThread, "กิน"), ["กินข้าว อกน"]);
+      assert.deepEqual(yield* snippets(quotedThread, '"बात करो"'), []);
     }),
   );
 
@@ -728,9 +763,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
-      // Wrapped as far apart as the matcher accepts: the index must still read it.
+      // Wrapped as far apart as the matcher accepts, with marks the index keeps: it must
+      // still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
-        `\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
+        `${"\u0338".repeat(PHRASE_WORD_ACCENTS)}\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
       );
       yield* createProject(project);
       yield* Effect.forEach(
@@ -1776,6 +1812,7 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(snippet(`needle${" ".repeat(473)}🚀 tail`, "needle"), "needle 🚀…");
     assert.equal(snippet(`match${" ".repeat(474)}🇺🇸 🇫🇷 rest`, "match"), "match 🇺🇸…");
     assert.equal(snippet(`match${" ".repeat(470)}👨‍👩‍👧 rest`, "match"), "match 👨‍👩‍👧…");
+    assert.equal(snippet(`needle${" ".repeat(473)}\r\n`, "needle"), "needle");
     // Nor before a mark or skin tone that would lose the character it belongs to.
     const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
     assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
@@ -1798,6 +1835,20 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(snippet(`${"word ".repeat(20)}needle`, "needle"), "…word word word word needle");
   }),
 );
+
+it("starts snippets near the match after a long run of Han text", () => {
+  const prefix = "漢".repeat(10_000);
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(`${prefix}needle`, prefix.length),
+    `…${"漢".repeat(24)}needle`,
+  );
+
+  const text = `${prefix}${"🇦🇧".repeat(7)}--needle`;
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")),
+    `…${"🇦🇧".repeat(5)}--needle`,
+  );
+});
 
 it.effect("searches on the reader worker while the writer is busy", () =>
   Effect.gen(function* () {

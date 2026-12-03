@@ -107,9 +107,11 @@ function makeHandle(input: {
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
   readonly output?: Stream.Stream<Uint8Array>;
 }) {
+  const exitCode = input.exitCode ?? Effect.never;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(input.pid),
-    exitCode: input.exitCode ?? Effect.never,
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.sync(() => input.isRunning?.() ?? true),
     kill: () =>
       Effect.sync(() => {
@@ -643,6 +645,27 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(fixture.killed).toEqual([]);
       expect(fixture.spawned[0]!.args).not.toContain("--protocol");
       expect(fixture.spawned[0]!.options.env?.TUNNEL_TRANSPORT_PROTOCOL).toBe("quic");
+    }),
+  );
+
+  it.effect("requires post-quantum key agreement unless the user set it themselves", () =>
+    Effect.gen(function* () {
+      for (const chosen of [undefined, " ", "false"]) {
+        yield* Effect.gen(function* () {
+          const fixture = yield* makeTransportSpawner();
+          const runtime = yield* buildCloudManagedEndpointRuntime(
+            fixture.spawner,
+            layerRelayClientAvailable,
+            unusedHttpClient,
+            emptySecretStoreLayer,
+            chosen === undefined ? {} : { TUNNEL_POST_QUANTUM: chosen },
+          );
+          yield* runtime.applyConfig(tunnelConfig);
+          expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe(
+            chosen?.trim() ? chosen : "true",
+          );
+        }).pipe(Effect.scoped);
+      }
     }),
   );
 
