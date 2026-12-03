@@ -18445,15 +18445,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
             .pipe(mapDispatchError(originalCommand));
-          // A pending request can reject an arm after selection; that receipt must not prevent retry.
-          const retryRejectedArm =
+          // An earlier receipt cannot restore an arm that was rejected or subsequently cleared.
+          const retryArm =
             Option.isSome(receipt) &&
-            receipt.value.status === "rejected" &&
             receipt.value.threadId === input.threadId &&
             receipt.value.commandType === originalCommand.type;
           const command = {
             ...originalCommand,
-            commandId: retryRejectedArm
+            commandId: retryArm
               ? yield* idAllocator.allocate
                   .command({ fixtureName: "usage-limit-recovery", commandName: "retry-arm" })
                   .pipe(mapDispatchError(originalCommand))
