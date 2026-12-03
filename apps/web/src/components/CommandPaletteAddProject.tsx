@@ -133,7 +133,7 @@ export function NewProjectSummary(props: {
   return (
     <div className="p-2 pb-0">
       <div className="flex min-h-8 items-center gap-2 rounded-sm px-2 py-1.5">
-        <CommandPaletteTitleIcon>
+        <CommandPaletteTitleIcon firstLine>
           <FolderGit2Icon className={ITEM_ICON_CLASS} />
         </CommandPaletteTitleIcon>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -166,7 +166,7 @@ export function RemoteRepositorySummary(props: {
         <T>Repository</T>
       </div>
       <div className="flex min-h-8 items-center gap-2 rounded-control px-2 py-1.5">
-        <CommandPaletteTitleIcon>
+        <CommandPaletteTitleIcon firstLine>
           {remoteProjectSourceIcon(props.source, ITEM_ICON_CLASS)}
         </CommandPaletteTitleIcon>
         <span className="flex min-w-0 flex-1 flex-col">
