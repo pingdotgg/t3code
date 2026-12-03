@@ -33,6 +33,9 @@ ln -sfnT "node-$NODE" "$ZONE_BASE/node"
 
 umask 022
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$HERE/invz-egress.nft" > "$ZONE_ETC/.egress.nft" && mv "$ZONE_ETC/.egress.nft" "$ZONE_ETC/egress.nft"
+# Every nft rule of a zone loads through the guard: none may match root, a system account, nothing or a whole slice.
+install -m 755 "$HERE/nft-load.sh" /usr/local/sbin/invz-nft-load
+/usr/local/sbin/invz-nft-load --validate "$ZONE_ETC/egress.nft"
 nft -c -f "$ZONE_ETC/egress.nft"
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" "$HERE/invz-egress.service" > "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" &&
   mv "/etc/systemd/system/.invz-$INVAPP_ZONE-egress.service" "/etc/systemd/system/invz-$INVAPP_ZONE-egress.service"
