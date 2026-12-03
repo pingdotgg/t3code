@@ -1007,7 +1007,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectModelSelection: activeProjectDefaultModelSelection,
     promptInjectionState: getComposerPromptInjectionState(prompt),
     threadStarted: threadHasStarted(activeThread),
-    // A replayed question session offers the project's model, never the replay provider.
+    // Merge note: keep the replayQuestionSession branches. If the other side adds provider
+    // candidates (such as preservedComposerProviderInstanceId), put them in the non-replay list.
     candidateInstanceIds: replayQuestionSession
       ? [activeProjectDefaultModelSelection?.instanceId ?? null]
       : [
@@ -3473,7 +3474,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       openModelPicker: openModelPickerStable,
       stepReasoningEffort: (direction) => {
-        // Questions are answered in the thread, so an open question does not block effort steps.
+        // Merge note: open questions no longer block effort steps, so `pendingUserInputs.length > 0`
+        // was removed. If the other side removed another condition, remove both.
         if (noProviderAvailable || isEditingQueuedMessage) {
           return;
         }
