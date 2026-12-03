@@ -1100,6 +1100,62 @@ it.effect("a launch that omits its workspace follows the new-threads-in-a-worktr
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
+it.effect(
+  "a defaulted worktree launch keeps trailing Unicode whitespace and disambiguated branch refs",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const commitArgs = [
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "init",
+      ];
+      for (const [label, branch, tag, expectedBaseRef] of [
+        ["trailing NBSP", "main\u00A0", undefined, "main\u00A0"],
+        ["tag collision", "release", "release", "heads/release"],
+      ] as const) {
+        const repo = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-launch-branch-name-",
+        });
+        const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+        const { projectId, dependencies } = clientLaunchHarness({
+          runtimeModeCeiling: "auto",
+          launched,
+          workspaceRoot: repo,
+          defaultThreadEnvMode: "worktree",
+        });
+        const git = yield* GitVcsDriver.GitVcsDriver.pipe(Effect.provide(dependencies));
+        for (const args of [
+          ["init", "-b", branch],
+          commitArgs,
+          ...(tag === undefined ? [] : [["tag", tag]]),
+        ]) {
+          yield* git.execute({ operation: "test.setupRepo", cwd: repo, args });
+        }
+        const toolkit = yield* ProjectToolkit.pipe(
+          Effect.provide(
+            McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+              Layer.provide(dependencies),
+            ),
+          ),
+        );
+        yield* toolkit
+          .handle("t3_thread_launch", { title: "Fix", projectId })
+          .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+        expect(launched[0]?.workspaceStrategy, label).toMatchObject({
+          type: "worktree",
+          baseRef: expectedBaseRef,
+        });
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
 it.effect("a defaulted worktree launch stays shared only when Git says HEAD has no commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
