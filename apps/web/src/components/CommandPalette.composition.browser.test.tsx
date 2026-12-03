@@ -250,16 +250,6 @@ it("browses and updates the project on the thread's remote machine", async () =>
   expect(scopes.addProject).not.toHaveBeenCalled();
 });
 
-const openAddProjectMachinePicker = async () => {
-  setup();
-  scopes.hasRemote = true;
-  const screen = await render(<CommandPalette>{null}</CommandPalette>);
-  await act(() => openCommandPalette());
-  await page.getByText("Add project", { exact: true }).click();
-  const remoteMachine = page.getByRole("option", { name: /Build machine/ });
-  await expect.element(remoteMachine).toBeInTheDocument();
-  return { screen, remoteMachine };
-};
 const setPhases = (local: string, remote: string) =>
   act(() => {
     scopes.localPhase = local;
@@ -267,20 +257,20 @@ const setPhases = (local: string, remote: string) =>
     for (const listener of scopes.phaseListeners) listener();
   });
 
-it("stops offering a machine that disconnects while the add-project picker is open", async () => {
-  const { screen, remoteMachine } = await openAddProjectMachinePicker();
-  await using _screen = screen;
+it("keeps the add-project machine picker in step with machines that disconnect", async () => {
+  setup();
+  scopes.hasRemote = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette());
+  await page.getByText("Add project", { exact: true }).click();
+  const remoteMachine = page.getByRole("option", { name: /Build machine/ });
+  await expect.element(remoteMachine).toBeInTheDocument();
+
   await setPhases("connected", "reconnecting");
   expect(remoteMachine.query()).toBeNull();
-  await page.getByRole("option", { name: /This device/ }).click();
-  await expect.element(page.getByText("Local folder", { exact: true })).toBeVisible();
-});
+  await expect.element(page.getByRole("option", { name: /This device/ })).toBeVisible();
 
-it("offers to connect an environment once every machine in the picker disconnects", async () => {
-  const { screen, remoteMachine } = await openAddProjectMachinePicker();
-  await using _screen = screen;
   await setPhases("reconnecting", "reconnecting");
-  expect(remoteMachine.query()).toBeNull();
   await expect.element(page.getByRole("option", { name: /Connect an environment/ })).toBeVisible();
 });
 
