@@ -1020,7 +1020,7 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
-  it.effect("sends a settle stored by a build that did not compare order keys", () =>
+  it.effect("sends an unchanged settle stored by a build that did not compare order keys", () =>
     Effect.gen(function* () {
       const storage = {
         value: JSON.stringify({
@@ -1031,12 +1031,18 @@ describe("settle and snooze while the environment is offline", () => {
               commandId: "stored-settle",
               action: { type: "settle" },
               queuedAt: "2026-09-12T10:00:00.000Z",
-              seen: '[null,"idle",0,null,null,null,null,null,null,null]',
+              seen: '[null,"idle",0,null,null,null,null,null,null,1789207200000]',
             },
           ],
         }),
       };
       const h = yield* makeHarness({ connected: false, storage });
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), {
+        ...SNAPSHOT,
+        threads: [
+          { ...SNAPSHOT.threads[0]!, pinnedAt: NOW, pinOrderKey: "g", activeOrderKey: "g" },
+        ],
+      });
       yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
       yield* h.reconnect();
       const request = yield* Queue.take(h.requests);
