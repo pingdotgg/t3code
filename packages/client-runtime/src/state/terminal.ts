@@ -58,6 +58,31 @@ export function createTerminalEnvironmentAtoms<R, E>(
     readonly input: { readonly threadId: string; readonly terminalId?: string | undefined };
   }) => JSON.stringify([environmentId, input.threadId, input.terminalId ?? null]);
   const lifecycleConcurrency = { mode: "serial" as const, key: terminalThreadKey };
+  const MAX_CACHED_TERMINAL_BUFFERS = 64;
+  const cachedBuffers = new Map<string, TerminalBufferState>();
+  const readCachedBuffer = (key: string): TerminalBufferState | undefined => {
+    const cached = cachedBuffers.get(key);
+    if (!cached) return undefined;
+    cachedBuffers.delete(key);
+    cachedBuffers.set(key, cached);
+    return cached;
+  };
+  const writeCachedBuffer = (key: string, buffer: TerminalBufferState) => {
+    cachedBuffers.delete(key);
+    if (buffer.version === 0 || buffer.status === "closed") return;
+    cachedBuffers.set(key, buffer);
+    if (cachedBuffers.size > MAX_CACHED_TERMINAL_BUFFERS) {
+      const oldest = cachedBuffers.keys().next().value;
+      if (oldest !== undefined) cachedBuffers.delete(oldest);
+    }
+  };
+  const incrementalCursor = (buffer: TerminalBufferState) =>
+    buffer.sessionGeneration !== null && buffer.lastSequence !== null
+      ? {
+          sessionGeneration: buffer.sessionGeneration,
+          afterSequence: buffer.lastSequence,
+        }
+      : {};
   const metadataFeed = createEnvironmentSubscriptionAtomFamily(runtime, {
     label: "environment-data:terminal:metadata",
     subscribe: (_input: null) =>
@@ -79,25 +104,61 @@ export function createTerminalEnvironmentAtoms<R, E>(
   const atoms = {
     observe: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:observe",
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalObserve>) =>
-        Stream.suspend(() =>
-          subscribe(WS_METHODS.terminalObserve, {
+      idleTtlMs: 0,
+      subscribe: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.terminalObserve>,
+        environmentId: EnvironmentId,
+      ) => {
+        const cacheKey = terminalSessionKey({ environmentId, input });
+        const cached = readCachedBuffer(cacheKey);
+        const resumable =
+          cached !== undefined && cached.version > 0 && cached.status !== "closed"
+            ? cached
+            : undefined;
+        let latest = resumable ?? nextTerminalAttachSeedState();
+        const scanned = subscribeDynamic(WS_METHODS.terminalObserve, () =>
+          Effect.sync(() => ({
             ...input,
+            ...incrementalCursor(latest),
             supportsSnapshotSequenceState: true,
-          }).pipe(Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent)),
-        ),
+          })),
+        ).pipe(
+          Stream.scan(
+            () => latest,
+            (current, event) => {
+              const next = applyTerminalAttachStreamEvent(current, event);
+              latest = next;
+              writeCachedBuffer(cacheKey, next);
+              return next;
+            },
+          ),
+        );
+        return resumable === undefined ? scanned : scanned.pipe(Stream.drop(1));
+      },
     }),
     attach: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:terminal:attach",
       // The server sizes the PTY to every attached viewer, so a closed view must detach now.
       idleTtlMs: 0,
-      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>) => {
-        // Retry an unanswered first attach unchanged so it can still open the shell.
-        let replied = false;
-        return subscribeDynamic(WS_METHODS.terminalAttach, () =>
+      subscribe: (
+        input: EnvironmentRpcInput<typeof WS_METHODS.terminalAttach>,
+        environmentId: EnvironmentId,
+      ) => {
+        const cacheKey = terminalSessionKey({ environmentId, input });
+        const cached = readCachedBuffer(cacheKey);
+        const resumable =
+          cached !== undefined && cached.version > 0 && cached.status !== "closed"
+            ? cached
+            : undefined;
+        let latest = resumable ?? nextTerminalAttachSeedState();
+        // Retry an unanswered first attach unchanged so it can still open the shell;
+        // re-attaching a previously live cached session resumes so a shell closed while hidden does not respawn.
+        let replied = resumable !== undefined;
+        const scanned = subscribeDynamic(WS_METHODS.terminalAttach, () =>
           Effect.sync(() => ({
             ...input,
             ...(replied ? { resume: true } : {}),
+            ...incrementalCursor(latest),
             maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
             supportsSnapshotSequenceState: true,
           })),
@@ -107,8 +168,18 @@ export function createTerminalEnvironmentAtoms<R, E>(
               replied = true;
             }),
           ),
-          Stream.scan(nextTerminalAttachSeedState, applyTerminalAttachStreamEvent),
+          Stream.scan(
+            () => latest,
+            (current, event) => {
+              const next = applyTerminalAttachStreamEvent(current, event);
+              latest = next;
+              writeCachedBuffer(cacheKey, next);
+              return next;
+            },
+          ),
         );
+        // Do not emit a cached pre-detach buffer as authoritative before the server responds.
+        return resumable === undefined ? scanned : scanned.pipe(Stream.drop(1));
       },
     }),
     metadataFeed,
@@ -285,7 +356,7 @@ export function createTerminalSession(
   let gridSize = options.gridSize;
   // The seeded grid is a cache or default guess; launch input waits for the surface's own measurement.
   let gridMeasured = false;
-  let generation: number | null = null;
+  let generation: string | null = null;
   let liveLifecycleVersion: number | null = null;
   let initialInputPending = Boolean(options.initialInput);
   let lastStatus: TerminalBufferState["status"] | null = null;
@@ -411,7 +482,9 @@ export function createTerminalSession(
 
     // Resize before the initial input so a launched command starts at the measured grid.
     const nextGeneration =
-      buffer.version > 0 && status === "running" ? buffer.output.generation : null;
+      buffer.version > 0 && status === "running"
+        ? `${buffer.output.generation}:${buffer.attachGeneration}`
+        : null;
     if (nextGeneration !== generation) {
       generation = nextGeneration;
       shellResized = null;

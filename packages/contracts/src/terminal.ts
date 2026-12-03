@@ -256,6 +256,9 @@ export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   // The viewer can skip a discarded prefix using the snapshot's parser state.
   supportsSnapshotSequenceState: Schema.optional(Schema.Boolean),
+  // Incremental attach cursor; older servers ignore these and return a full snapshot.
+  afterSequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
 });
 export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
@@ -359,6 +362,10 @@ export const TerminalSessionSnapshot = Schema.Struct({
   label: Schema.String.check(Schema.isMaxLength(128)),
   updatedAt: Schema.String,
   sequence: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  // Rotates on restart or clear so stale incremental attach cursors fall back to a full snapshot.
+  sessionGeneration: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128))),
+  // True when `history` holds only output after the caller's `afterSequence`.
+  incremental: Schema.optional(Schema.Boolean),
   // The PTY grid every renderer of this terminal should draw; absent from older servers.
   cols: Schema.optional(TerminalColsSchema),
   rows: Schema.optional(TerminalRowsSchema),
