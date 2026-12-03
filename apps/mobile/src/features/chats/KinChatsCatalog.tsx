@@ -212,10 +212,10 @@ const FIXTURES: ReadonlyArray<{ readonly label: string; readonly state: KinInbox
   { label: "Loading", state: { _tag: "loading" } },
   { label: "Offline cached", state: ready(typicalInbox, { connected: false, live: false }) },
   { label: "Empty", state: ready({ chats: [], waiting: [] }, { connected: true, live: true }) },
-  { label: "No Kin host", state: { _tag: "noHost" } },
+  { label: "No Avalon Flow host", state: { _tag: "noHost" } },
   {
     label: "Error",
-    state: { _tag: "error", message: "Kin didn't answer.", retry: "inbox" },
+    state: { _tag: "error", message: "Avalon Flow didn't answer.", retry: "inbox" },
   },
   { label: "Not authorized", state: { _tag: "unauthorized" } },
   { label: "Many", state: ready(manyInbox, { connected: true, live: true }) },
@@ -258,7 +258,7 @@ export function KinChatsCatalog() {
   const fixture = FIXTURES[selected]!;
   return (
     <View className="gap-3">
-      <AppText className="text-lg font-t3-semibold">Kin chat list</AppText>
+      <AppText className="text-lg font-t3-semibold">Avalon Flow chat list</AppText>
       <View className="flex-row flex-wrap gap-2">
         {FIXTURES.map((item, index) => (
           <Chip
@@ -301,7 +301,7 @@ export function KinChatsCatalog() {
           onOpenChat={(chatId) => setNote(`Opens chat ${chatId}`)}
         />
       </View>
-      <AppText className="text-lg font-t3-semibold">Kin agent details</AppText>
+      <AppText className="text-lg font-t3-semibold">Avalon Flow agent details</AppText>
       <View className="gap-5 rounded-[24px] border border-border bg-screen p-4">
         <KinLeadProfileView lead={LEAD_FIXTURE} />
       </View>

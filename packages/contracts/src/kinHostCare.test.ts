@@ -10,15 +10,15 @@ describe("kinTroubleWords for stopped mailboxes", () => {
   it.each([
     [
       0,
-      "Dispatch stopped being read at 10:00. New mail there isn't reaching Kin; signing it in again usually fixes it.",
+      "Dispatch stopped being read at 10:00. New mail there isn't reaching Avalon Flow; signing it in again usually fixes it.",
     ],
     [
       1,
-      "Dispatch and 1 other mailbox stopped being read at 10:00. New mail there isn't reaching Kin; signing them in again usually fixes it.",
+      "Dispatch and 1 other mailbox stopped being read at 10:00. New mail there isn't reaching Avalon Flow; signing them in again usually fixes it.",
     ],
     [
       2,
-      "Dispatch and 2 other mailboxes stopped being read at 10:00. New mail there isn't reaching Kin; signing them in again usually fixes it.",
+      "Dispatch and 2 other mailboxes stopped being read at 10:00. New mail there isn't reaching Avalon Flow; signing them in again usually fixes it.",
     ],
   ])("names the first mailbox and %i others", (more, what) => {
     expect(

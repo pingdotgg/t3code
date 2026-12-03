@@ -109,8 +109,8 @@ export const SERVICES: ReadonlyArray<KinConnectionService> = [
   },
 ];
 
-/** The redirect every service sends the browser back to: Kin's static sign-in return page. */
-export const DEFAULT_SIGN_IN_ADDRESS = "https://gldroger.github.io/t3code/kin/oauth/callback/";
+/** The redirect every service sends the browser back to: Avalon Flow's static sign-in return page, served from infra/kin-sign-in. */
+export const DEFAULT_SIGN_IN_ADDRESS = "https://signin.avalonflow.app/oauth/callback/";
 
 /** A custom server can reach anywhere until the owner says it only talks to its own vendor. */
 export const CUSTOM_REACH: KinConnectionReach = "open";

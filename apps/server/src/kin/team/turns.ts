@@ -120,7 +120,7 @@ export const openRefusal = (input: {
 export const sayRefusal = (d: Discussion, said: Said): string | null => {
   if (d.final) return "This discussion has ended.";
   if (d.turn?.agentId !== said.agentId)
-    return "It isn't your turn in this discussion. Kin wakes you when it is.";
+    return "It isn't your turn in this discussion. Avalon Flow wakes you when it is.";
   const kind = d.turn.kind;
   if (kind === "closing" && said.end === null)
     return "This is the closing turn: decide, park it or bring it to the owner.";

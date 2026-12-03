@@ -64,8 +64,8 @@ export const offer = Effect.fn("KinBillSenders.offerCards")(function* (
         const date = formatKinWhen(lastSeenAt, "date", { zone, locale: KIN_TEXT_LOCALE });
         const seen =
           seenCount === 1
-            ? `Kin saw 1 mail from this address that looks like a bill, on ${date}.`
-            : `Kin saw ${seenCount} mails from this address that look like bills, the newest on ${date}.`;
+            ? `Avalon Flow saw 1 mail from this address that looks like a bill, on ${date}.`
+            : `Avalon Flow saw ${seenCount} mails from this address that look like bills, the newest on ${date}.`;
         const question = `Read bills from ${address}?`;
         const plans = (["approved", "declined"] as const).map(
           (state) =>
@@ -89,9 +89,9 @@ export const offer = Effect.fn("KinBillSenders.offerCards")(function* (
             detail: [
               ...(question.length <= 240 ? [] : [address]),
               seen,
-              ...(knownBiller === 1 ? ["Kin filed a bill from this sender before."] : []),
+              ...(knownBiller === 1 ? ["Avalon Flow filed a bill from this sender before."] : []),
               "Approving lets mail from this exact address, when its mail server vouches for it, become suggested expenses.",
-              "Approving also reads the mail Kin held from it in the last 30 days.",
+              "Approving also reads the mail Avalon Flow held from it in the last 30 days.",
               "Nothing counts in Money until you keep it.",
             ].join(" "),
             options: plans.map((plan) => ({ label: decisionLabel(plan.state), kind: undefined })),

@@ -595,14 +595,14 @@ it.effect(
         );
         assert.deepStrictEqual(card!.labels, ["Still on it", "Done", "Stuck"]);
         assert.deepStrictEqual(card!.lines, [
-          "Kin asks again on Sat 28 Nov if it hasn't moved",
+          "Avalon Flow asks again on Sat 28 Nov if it hasn't moved",
           `Mark ${guide} done`,
           undefined,
         ]);
         assert.isFalse(wakesAgent(yield* tap(ctx, zoyaId, card!, "Still on it")));
         assert.deepStrictEqual((yield* cards(ctx))[0]!.outcome, {
           title: "Noted",
-          text: `Kin asks again on Sat 28 Nov if ${guide} hasn't moved.`,
+          text: `Avalon Flow asks again on Sat 28 Nov if ${guide} hasn't moved.`,
         });
         assert.isFalse(yield* ownerSees(ctx, "task_stalled", guide, NOW + HOUR));
         assert.strictEqual((yield* ctx.records.get(ctx.orgId, guide))?.state, "doing");
@@ -628,7 +628,7 @@ it.effect(
         assert.isTrue(wakesAgent(stuckTap));
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, stuckTap),
-          `Kin's own card asked Zoya where ${site} is, and Zoya chose Stuck. Ask Zoya what is in the way in one short question in your reply, and nothing else: no card, no list of guesses, nothing retold, and no tool that changes ${site}.`,
+          `Avalon Flow's own card asked Zoya where ${site} is, and Zoya chose Stuck. Ask Zoya what is in the way in one short question in your reply, and nothing else: no card, no list of guesses, nothing retold, and no tool that changes ${site}.`,
         );
         // Any other tap reads as itself.
         assert.isUndefined(yield* cardTapText(ctx.orgId, { ...stuckTap, kind: "text" }));
@@ -737,7 +737,7 @@ it.effect(
         assert.deepStrictEqual(shown[0]!.labels, ["Move to Mon 30 Nov", "Leave it"]);
         assert.deepStrictEqual(shown[0]!.lines, [
           `${live.milestone}'s due day becomes Mon 30 Nov; its tasks don't change`,
-          `${live.milestone} stays due Fri 27 Nov; Kin doesn't ask again for this day`,
+          `${live.milestone} stays due Fri 27 Nov; Avalon Flow doesn't ask again for this day`,
         ]);
         // Told to Rhea by the card: her check-in has nothing more to tell of it.
         const told = yield* ctx.sql<{ factKey: string }>`SELECT fact_key AS "factKey"
@@ -946,7 +946,7 @@ it.effect(
           JOIN kin_records r ON r.org_id = c.org_id AND r.record_id = c.record_id
           WHERE c.org_id = ${ctx.orgId} AND r.key = 'W-1' ORDER BY c.seq`;
         assert.deepStrictEqual(comments, [
-          { kind: "agent", body: "Arjun answered Kin's card: W-1 doesn't wait on Arjun." },
+          { kind: "agent", body: "Arjun answered Avalon Flow's card: W-1 doesn't wait on Arjun." },
         ]);
       }),
     ),
@@ -972,7 +972,7 @@ it.effect(
         yield* tap(ctx, arjunId, card!, "By Thu 26 Nov");
         assert.deepStrictEqual((yield* cards(ctx))[0]!.outcome, {
           title: "Couldn't reach Zoya",
-          text: "Kin couldn't reach Zoya to pass this on.",
+          text: "Avalon Flow couldn't reach Zoya to pass this on.",
         });
         assert.deepStrictEqual(yield* noticesTo(ctx, zoyaId), []);
         assert.isTrue(yield* ownerSees(ctx, "waiting_long", "W-1", NOW + HOUR));
@@ -1214,7 +1214,7 @@ it.effect(
         );
         assert.deepStrictEqual(card!.labels, ["Let it renew", "Give notice"]);
         assert.deepStrictEqual(card!.lines, [
-          "Nothing is sent; Kin doesn't ask you about this notice day again",
+          "Nothing is sent; Avalon Flow doesn't ask you about this notice day again",
           undefined,
         ]);
         const [shown] = yield* ctx.sql<{ chat: string; detail: string; whileOpen: string }>`SELECT
@@ -1318,7 +1318,7 @@ it.effect(
         assert.isTrue(wakesAgent(tapped));
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, tapped),
-          `Kin's own card asked Zoya about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Zoya chose Give notice. That is Zoya's answer to Kin's question: ask nobody first. Draft the notice mail now to Sam (sam@tidewater.example) from Zoya's own mailbox (zoya@ambermill.example) with kin_connection_call mail_send: ${project} will not renew after its current term. Promise nothing else. It waits on Zoya's Confirm card and nothing is sent before it: never say it was sent. Record nothing on the project and file no task. Tell Rhea in one line with kin_relay that Zoya chose to give notice on Tidewater Freight's contract ${project} and the mail waits on Zoya's Confirm; ask Rhea nothing. Then tell Zoya in one short line that the notice mail waits on the Confirm. The card shows the whole mail, so say nothing more about it.`,
+          `Avalon Flow's own card asked Zoya about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Zoya chose Give notice. That is Zoya's answer to Avalon Flow's question: ask nobody first. Draft the notice mail now to Sam (sam@tidewater.example) from Zoya's own mailbox (zoya@ambermill.example) with kin_connection_call mail_send: ${project} will not renew after its current term. Promise nothing else. It waits on Zoya's Confirm card and nothing is sent before it: never say it was sent. Record nothing on the project and file no task. Tell Rhea in one line with kin_relay that Zoya chose to give notice on Tidewater Freight's contract ${project} and the mail waits on Zoya's Confirm; ask Rhea nothing. Then tell Zoya in one short line that the notice mail waits on the Confirm. The card shows the whole mail, so say nothing more about it.`,
         );
         assert.isTrue(yield* noticeOpen(ctx, zoyaView, NOW + HOUR));
         assert.isTrue(yield* noticeOpen(ctx, { _tag: "owner" }, NOW + HOUR));
@@ -1491,7 +1491,7 @@ it.effect.each(["failed", "budget_deferred"] as const)(
         assert.deepStrictEqual(yield* cardAnswer(ctx, card), openForZoya);
         assert.deepStrictEqual(yield* noticesTo(ctx, zoyaId, sales), [
           end === "failed"
-            ? "Sales didn't get to your “Give notice”: Kin's computer ran out of space. Nothing was done, and the card takes your tap again."
+            ? "Sales didn't get to your “Give notice”: Avalon Flow's computer ran out of space. Nothing was done, and the card takes your tap again."
             : "Sales didn't get to your “Give notice” this time. Nothing was done, and the card takes your tap again.",
         ]);
         assert.deepStrictEqual(yield* deliveriesFor(ctx, card), [
@@ -1846,7 +1846,7 @@ it.effect(
         const tapped = yield* tap(ctx, ctx.owner.personId, shown[0]!, "Give notice");
         assert.strictEqual(
           yield* cardTapText(ctx.orgId, tapped),
-          `Kin's own card asked Rhea about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Rhea chose Give notice. That is Rhea's answer to Kin's question: ask nobody first. No mailbox of Rhea's is connected, so draft no mail. Record nothing on the project and file no task. Then tell Rhea in one short line what is missing.`,
+          `Avalon Flow's own card asked Rhea about Tidewater Freight's contract ${project} (renews Mon 25 Jan, notice due by Thu 26 Nov), and Rhea chose Give notice. That is Rhea's answer to Avalon Flow's question: ask nobody first. No mailbox of Rhea's is connected, so draft no mail. Record nothing on the project and file no task. Then tell Rhea in one short line what is missing.`,
         );
       }),
     ),

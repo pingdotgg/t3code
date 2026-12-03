@@ -13,6 +13,7 @@ import {
   KIN_TEXT_LOCALE,
   KIN_TEAM_ROOM_TEAM_ID,
   formatKinWhen,
+  kinDeviceLinkedOwnerNotice,
   KinPerson,
   KinPersonId,
   KinWakeupId,
@@ -106,7 +107,7 @@ const isSqlError = Schema.is(PersistenceSqlError);
 const sqlError = (operation: string) => (e: unknown) =>
   isKinError(e) || isSqlError(e) ? e : toPersistenceSqlError(operation)(e);
 type Failure = KinChatError | PersistenceSqlError;
-const missing = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const missing = new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 const denied = new KinChatError({
   reason: "not_allowed",
   message: "This action requires the owner or a co-owner.",
@@ -723,11 +724,13 @@ export const make = Effect.gen(function* () {
           // Said inside Kin too, so someone with no phone for notifications still hears of it:
           // in their chat with the Team agent, or, with none, in each of their own direct chats.
           const told: Array<KinChatId> = [];
+          const teamAgent = Option.isSome(chats)
+            ? yield* LeadAccess.teamAgent(member.orgId).pipe(
+                Effect.provideService(SqlClient.SqlClient, sql),
+                Effect.mapError(toPersistenceSqlError("KinPeople.teamAgent")),
+              )
+            : null;
           if (Option.isSome(chats)) {
-            const teamAgent = yield* LeadAccess.teamAgent(member.orgId).pipe(
-              Effect.provideService(SqlClient.SqlClient, sql),
-              Effect.mapError(toPersistenceSqlError("KinPeople.teamAgent")),
-            );
             // A teammate restricted from it hears in their own chats instead; joining goes on.
             if (
               teamAgent !== null &&
@@ -784,6 +787,42 @@ export const make = Effect.gen(function* () {
                 hub.publish({ type: "message.posted", orgId: member.orgId, message: notice }),
               );
             }
+          if (
+            parent !== null &&
+            !isOwnerHimself(identity.owner, personId) &&
+            Option.isSome(chats) &&
+            teamAgent !== null
+          ) {
+            const { chatId } = yield* chats.value.createDirect(
+              { _tag: "person", orgId: member.orgId, personId: identity.owner.personId },
+              { orgId: member.orgId, agentId: teamAgent },
+            );
+            const notice = yield* repo
+              .insertMessage({
+                orgId: member.orgId,
+                chatId,
+                audience: "chat",
+                messageId: KinMessageId.make(`device-linked-owner:${issued.sessionId}`),
+                author: { _tag: "system" },
+                kind: "text",
+                body: kinDeviceLinkedOwnerNotice(member.displayName),
+                intent: null,
+                mentions: [],
+                replyTo: null,
+                widgetId: null,
+                floorRunId: null,
+                status: "posted",
+                sentBy: null,
+                clientMessageId: null,
+                createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                editedAt: null,
+                silent: true,
+              })
+              .pipe(Effect.mapError(toPersistenceSqlError("KinPeople.linkedOwnerNotice")));
+            yield* sql.afterCommit(
+              hub.publish({ type: "message.posted", orgId: member.orgId, message: notice }),
+            );
+          }
           if (Option.isSome(groups)) yield* groups.value.joinCompany(member.orgId, personId);
           return {
             orgId: member.orgId,
@@ -1741,7 +1780,7 @@ export const make = Effect.gen(function* () {
     )
       return yield* new KinChatError({
         reason: "not_allowed",
-        message: "Only they can set when Kin holds messages for them.",
+        message: "Only they can set when Avalon Flow holds messages for them.",
       });
     if (caller.personId !== input.personId && input.chatsSettleAfterHours !== undefined)
       return yield* new KinChatError({

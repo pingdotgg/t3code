@@ -31,7 +31,7 @@ const COMPUTE_BUDGET = {
 };
 const tooLarge = () =>
   fail(
-    "this recipe's computed fields grow too large for Kin to work out: keep each field to the rows and columns it needs",
+    "this recipe's computed fields grow too large for Avalon Flow to work out: keep each field to the rows and columns it needs",
   );
 // The evaluator is synchronous, so one set of counters per `computeData` call can't interleave.
 let operations = 0;

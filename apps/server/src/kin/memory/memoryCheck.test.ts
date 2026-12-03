@@ -122,6 +122,14 @@ it.effect("the committed guard-rail templates are generated from guardRails.ts",
     expect(
       guardRailsUpdate({ codeowners: installed, workflow: pin("a".repeat(40)) }, next),
     ).toEqual({ _tag: "current" });
+    const oldUrlWorkflow = pin("a".repeat(40)).replace(
+      "https://github.com/Questili/avalon-flow",
+      "https://github.com/GLDRoger/t3code",
+    );
+    expect(guardRailsUpdate({ codeowners: installed, workflow: oldUrlWorkflow }, next)).toEqual({
+      _tag: "update",
+      files: { codeowners: installed, workflow: pin(next) },
+    });
     expect(guardRailsUpdate({ codeowners: installed, workflow }, next)).toMatchObject({
       _tag: "update",
     });
@@ -256,7 +264,9 @@ it.effect("memory-check only reads the memory repo and pins what it runs", () =>
     expect(runs).toContain("node t3code/apps/server/src/kin/memory/lintCli.ts memory");
     expect(runs).toMatch(/\^\[0-9a-f\]\{40\}\$/);
     const t3code = steps.find((s) => s.name === "Checkout t3code")?.run ?? "";
-    expect(t3code).toContain('fetch -q --depth 1 https://github.com/GLDRoger/t3code "$T3CODE_REF"');
+    expect(t3code).toContain(
+      'fetch -q --depth 1 https://github.com/Questili/avalon-flow "$T3CODE_REF"',
+    );
     expect(t3code).toContain('[[ "$(git -C t3code rev-parse HEAD)" == "$T3CODE_REF" ]]');
   }).pipe(Effect.provide(NodeServices.layer)),
 );

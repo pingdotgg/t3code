@@ -48,12 +48,12 @@ export const KIN_PICTURES_COPY = {
     `${used} this month${unclearPart(unclear)} · No limit`,
   noLimitTitle: "Set no monthly limit?",
   noLimitDetail:
-    "With no limit, Kin never stops pictures for cost. You can see this month's count here and set a limit again any time.",
+    "With no limit, Avalon Flow never stops pictures for cost. You can see this month's count here and set a limit again any time.",
   noLimitConfirm: KIN_DAILY_LIMIT.noneAsk.confirm,
   disconnect: "Disconnect",
   disconnectTitle: "Disconnect the picture service?",
   disconnectDetail:
-    "Kin forgets the key, and agents can't make generated pictures until one is saved again. This month's count stays.",
+    "Avalon Flow forgets the key, and agents can't make generated pictures until one is saved again. This month's count stays.",
   cancel: "Cancel",
   loadFailed: "Couldn't load the picture service",
   loading: "Loading…",

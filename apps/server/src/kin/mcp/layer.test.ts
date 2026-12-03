@@ -140,6 +140,11 @@ import { ProviderAdapterRegistryV2 } from "../../orchestration-v2/ProviderAdapte
 import { ThreadLaunchService } from "../../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadManagementService } from "../../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../../orchestration-v2/ThreadSearch.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { ThreadImportService } from "../../orchestration-v2/ThreadImportService.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
+import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+import { HostResources } from "../../resourceTelemetry/HostResources.ts";
 import { PeerForwarding } from "../../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
@@ -281,6 +286,12 @@ const toolHandlerServices = Layer.mergeAll(
   }),
   Layer.mock(ThreadSearch)({}),
   Layer.mock(VcsStatusBroadcaster)({}),
+  Layer.mock(HostResources)({}),
+  ThreadViewers.layer,
+  Layer.mock(ThreadImportService)({}),
+  // Upstream's MCP server reads a thread's shell on every request; this test has none.
+  Layer.mock(ProjectionStore.ProjectionStoreV2)({ getThreadShell: () => Effect.succeed(null) }),
+  HandoffTestkit.layerUnused,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
 it.effect.each([true, false])(
@@ -377,6 +388,7 @@ it.effect.each([true, false])(
               }),
             ),
           ),
+          Layer.provide(NodeCrypto.layer),
         );
         const http = yield* HttpRouter.toHttpEffect(routes);
         // The wake-up runner, the chat wake bridge, the worker tracker, the finished-task watch,
@@ -1448,7 +1460,7 @@ it.effect.each([true, false])(
         };
         assert.include(
           yield* leadCall("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         assert.notInclude(
           yield* leadCall("t3_thread_read", { environmentId: "environment", threadId }),
@@ -1909,11 +1921,11 @@ it.effect.each([true, false])(
         );
         assert.include(
           yield* worker.call("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         assert.notInclude(
           yield* plain.call("delegate_task", unknownModel),
-          "Kin didn't start this task",
+          "Avalon Flow didn't start this task",
         );
         // Nor does anything a worker asks for.
         const workerBefore = forwarded.length;
@@ -2831,7 +2843,7 @@ it.effect.each([true, false])(
           expect
             .soft(yield* refused())
             .toBe(
-              "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+              "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
             );
           yield* sql`UPDATE kin_widgets SET state_json = ${card.state} WHERE widget_id = ${card.widgetId}`;
           // The sealed plan is what the tap compares with: an edit to it turns nothing on.
@@ -2845,7 +2857,7 @@ it.effect.each([true, false])(
             expect
               .soft(yield* refused(), path)
               .toBe(
-                "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+                "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
               );
             yield* sql`UPDATE kin_card_plans SET plan_json = json_set(plan_json, ${path}, json_extract(${card.plan}, ${path}))
               WHERE widget_id = ${card.widgetId}`;

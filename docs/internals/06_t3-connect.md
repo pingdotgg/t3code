@@ -31,7 +31,7 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   pending credentials. Approving admits a device already signed in to the owner's cloud account
   and returns no credential to the approver, so `access:write` alone is enough, as it is for
   turning the setting off.
-  On a Kin host the CLI's revoke ends only the session; see [Kin's sign-in rules](../kin/auth.md).
+  On an Avalon Flow host the CLI's revoke ends only the session; see [Avalon Flow's sign-in rules](../kin/auth.md).
 - **Anti-hijack and anti-SSRF rules.** Managed tunnels expose only the server's own loopback HTTP
   origin (ignoring caller-supplied origins). The relay refuses to relink an active environment ID
   under a different key until unlinked, resolves endpoints only from its own managed allocations,

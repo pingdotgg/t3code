@@ -608,7 +608,7 @@ it.live.each([
         expect(outcome._tag).toBe("failed");
         if (outcome._tag === "failed")
           expect(outcome.failures).toEqual([
-            "Kin couldn't save the nightly memory update because memory changed while it ran.",
+            "Avalon Flow couldn't save the nightly memory update because memory changed while it ran.",
           ]);
         expect(
           yield* git(root, ["--git-dir", remote, "ls-tree", "-r", "--name-only", moving]),
@@ -790,7 +790,7 @@ it.live.each([
   { behavior: "secret", failure: "The secret scan found" },
   { behavior: "token", failure: "a live T3 credential" },
   { behavior: "failed-turn", failure: "The dream session failed" },
-  { behavior: "paused", failure: "Kin was paused during the dream" },
+  { behavior: "paused", failure: "Avalon Flow was paused during the dream" },
 ] as const)(
   "a $behavior dream fails, pushes nothing and tells the owner nothing",
   ({ behavior, failure }) =>

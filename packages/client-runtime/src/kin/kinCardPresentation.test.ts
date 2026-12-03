@@ -244,34 +244,44 @@ describe("kinCardView", () => {
     const error = { lastError: "Tests failed\n\n  3 of 120" };
     const lines = (overrides: Record<string, unknown>) => {
       const view = task(widget({ state: taskState(overrides) }));
-      return [view.detail, view.detailNote];
+      // The lines are the only place a card reads these words from.
+      expect(Object.keys(view)).not.toContain("detailNote");
+      return view.lines.map((line) => [line.role, line.text]);
     };
     expect(lines({ ...error, status: "failed" })).toEqual([
-      "The helper stopped with an error.",
-      "Tests failed 3 of 120",
+      ["detail", "The helper stopped with an error."],
+      ["note", "Tests failed 3 of 120"],
     ]);
     expect(lines({ ...error, status: "failed", failure: null })).toEqual([
-      "The helper stopped with an error.",
-      "Tests failed 3 of 120",
+      ["detail", "The helper stopped with an error."],
+      ["note", "Tests failed 3 of 120"],
     ]);
-    expect(lines({ status: "failed" })).toEqual(["The helper stopped with an error.", null]);
-    expect(lines({ ...error, status: "cancelled" })).toEqual(["Tests failed 3 of 120", null]);
+    expect(lines({ status: "failed" })).toEqual([["detail", "The helper stopped with an error."]]);
+    expect(lines({ ...error, status: "cancelled" })).toEqual([["detail", "Tests failed 3 of 120"]]);
     const stopped = { status: "failed", lastError: "API Error: 400 no route for invented-model" };
     expect(lines({ ...stopped, failure: "model_not_offered" })).toEqual([
-      "This server's AI provider doesn't offer the model this task asked for. Ask the agent to start it again on its own model.",
-      null,
+      [
+        "detail",
+        "This server's AI provider doesn't offer the model this task asked for. Ask the agent to start it again on its own model.",
+      ],
     ]);
     expect(lines({ ...stopped, failure: "signed_out" })).toEqual([
-      "This server's AI provider is signed out. Sign it in again in Settings, then ask the agent to start the task again.",
-      null,
+      [
+        "detail",
+        "This server's AI provider is signed out. Sign it in again in Settings, then ask the agent to start the task again.",
+      ],
     ]);
     expect(lines({ ...stopped, failure: "unreachable" })).toEqual([
-      "This server couldn't reach its AI provider. Ask the agent to start the task again in a few minutes.",
-      null,
+      [
+        "detail",
+        "This server couldn't reach its AI provider. Ask the agent to start the task again in a few minutes.",
+      ],
     ]);
     expect(lines({ ...stopped, failure: "usage_limit" })).toEqual([
-      "The AI provider's usage limit is reached. Ask the agent to start the task again once it resets.",
-      null,
+      [
+        "detail",
+        "The AI provider's usage limit is reached. Ask the agent to start the task again once it resets.",
+      ],
     ]);
   });
 
@@ -1401,9 +1411,9 @@ describe("choice cards", () => {
     expect(
       kinSendEditFailure(new KinChatError({ reason: "unavailable", message: signedOut })),
     ).toBe(signedOut);
-    expect(refusal("unavailable", "Kin couldn't read mail_send's definition.").text).not.toContain(
-      "mail_send",
-    );
+    expect(
+      refusal("unavailable", "Avalon Flow couldn't read mail_send's definition.").text,
+    ).not.toContain("mail_send");
     expect(refusal("widget_changed", "This receipt was already answered.").kind).toBe("stale");
     expect(refusal("not_allowed", "Chat operation not allowed.").text).not.toContain("Chat");
   });
@@ -1823,12 +1833,12 @@ describe("reminder and scheduled task cards", () => {
           lastRun: {
             at: "2026-11-10T02:30:00.000Z",
             status: "running",
-            note: "Kin's computer ran out of space",
+            note: "Avalon Flow's computer ran out of space",
           },
         }),
         zone,
       )!.lines,
-    ).toContain("Waiting to run: Kin's computer ran out of space.");
+    ).toContain("Waiting to run: Avalon Flow's computer ran out of space.");
 
     const paused = kinScheduledTaskCardView(
       scheduled({ status: "paused", nextRunAt: null }),

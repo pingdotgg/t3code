@@ -1081,7 +1081,7 @@ describe("KinChatService", () => {
                 error.message,
               ]),
             ),
-          ["KinChatError", "not_found", "Kin couldn't find one of those files."],
+          ["KinChatError", "not_found", "Avalon Flow couldn't find one of those files."],
         );
     }).pipe(Effect.provide(filesOnLayer)),
   );
@@ -1764,8 +1764,8 @@ describe("KinChatService", () => {
         for (const [change, fix] of [
           [{ title: " " }, "needs a title"],
           [{ title: "x".repeat(121) }, "120 or fewer"],
-          [{ html: "<button><strong>Confirm</strong></button>" }, "Kin shows those itself"],
-          [{ html: "<input type=submit value=Pay>" }, "Kin shows those itself"],
+          [{ html: "<button><strong>Confirm</strong></button>" }, "Avalon Flow shows those itself"],
+          [{ html: "<input type=submit value=Pay>" }, "Avalon Flow shows those itself"],
           [{ html: "  " }, "page is empty"],
           [{ html: "x".repeat(5 * 1024 * 1024 + 1) }, "the limit is 5 MiB"],
           [{ html: '<img src="kin-file:kin-chat-not-here">' }, "is not a file in this chat"],
@@ -4476,7 +4476,7 @@ describe("KinChatService", () => {
               {
                 chatId: chat.chatId,
                 clientMessageId: `kin-shell:${changeId}`,
-                question: "Change how Kin is set up for this company?",
+                question: "Change how Avalon Flow is set up for this company?",
                 detail: on ? "Turn on Deals" : "Turn off Deals",
                 options: [
                   { label: "Confirm", kind: "yes" as const },

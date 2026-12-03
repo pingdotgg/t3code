@@ -183,6 +183,72 @@ describe("KinLeadProvision", () => {
       }).pipe(Effect.provide(paired)),
   );
 
+  it.effect.each([
+    { name: "placeholder catalog", complete: false, listedModel: "default", refused: false },
+    {
+      name: "complete catalog without the model",
+      complete: true,
+      listedModel: "script-b",
+      refused: true,
+    },
+    {
+      name: "complete catalog with the model",
+      complete: true,
+      listedModel: "script",
+      refused: false,
+    },
+  ])("checks agent creation against a $name", ({ complete, listedModel, refused }) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("kinVerifyScript");
+      const driver = ProviderDriverKind.make("acpRegistry");
+      const provider = yield* decodeProvider({
+        instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "unknown" },
+        checkedAt: "1970-01-01T00:00:00.000Z",
+        models: [{ slug: listedModel, name: listedModel, isCustom: false, capabilities: null }],
+        ...(complete
+          ? {
+              nativeSessions: { canList: false, canLoad: true, canResume: false, canDelete: false },
+            }
+          : {}),
+      });
+      const model = { instanceId, model: "script" };
+      const create = Provision.create({ ...input(owner, []), model }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
+            Layer.effect(
+              ServerConfig,
+              Effect.map(ServerConfig, (config) => ({
+                ...config,
+                devUrl: new URL("http://localhost"),
+              })),
+            ).pipe(
+              Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kin-acp-catalog-" })),
+              Layer.provide(NodeServices.layer),
+            ),
+            ServerSettings.layerTest({ providerInstances: { [instanceId]: { driver } } }),
+          ),
+        ),
+      );
+      if (refused) {
+        assert.strictEqual(
+          (yield* Effect.flip(create)).message,
+          'Model "script" is not listed for provider instance "kinVerifyScript". Open Avalon Flow Settings and use the agent model picker to see its models.',
+        );
+      } else {
+        const result = yield* create;
+        assert.strictEqual(result._tag, "created");
+        assert.deepStrictEqual(result.lead.model, model);
+      }
+    }).pipe(Effect.provide(paired)),
+  );
+
   it.effect("creates a second and third lead per domain, each with its own chat, owner-only", () =>
     Effect.gen(function* () {
       const repo = yield* Repository.KinChatRepository;
@@ -1047,6 +1113,13 @@ describe("KinLeadProvision", () => {
         });
         assert.deepInclude(other, { working: false, tracking: [] });
 
+        yield* sql`UPDATE kin_schedules SET pending_enabled = 1 WHERE schedule_id = 'sch-off'`;
+        assert.deepInclude((yield* Provision.profiles(person))[0]!.tracking, {
+          kind: "scheduled",
+          title: "Native sch-off",
+          chatId,
+        });
+
         // A teammate has no leads; a retired lead leaves the list.
         yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at)
           VALUES ('teammate', ${orgId}, 'teammate', 'Teammate', '2026-11-09T00:00:00.000Z')`;
@@ -1277,15 +1350,15 @@ describe("KinLeadProvision", () => {
       yield* change(sonnet);
       yield* change({ ...sonnet, options: [{ id: "effort", value: "high" }] });
       assert.deepStrictEqual(notices, [
-        "Kin's nightly memory update now runs on claude-sonnet-4-6, the model Chief of staff uses.",
+        "Avalon Flow's nightly memory update now runs on claude-sonnet-4-6, the model Chief of staff uses.",
       ]);
 
       yield* change(codex);
       yield* change({ ...codex, model: "invented-codex-two" });
       yield* change(sonnet);
       assert.deepStrictEqual(notices.slice(1), [
-        "Kin's nightly memory update stops while Chief of staff runs on invented-codex: it needs a Claude model. Switch Chief of staff back to a Claude model and it starts again that night.",
-        "Kin's nightly memory update starts again tonight on claude-sonnet-4-6, the model Chief of staff uses.",
+        "Avalon Flow's nightly memory update stops while Chief of staff runs on invented-codex: it needs a Claude model. Switch Chief of staff back to a Claude model and it starts again that night.",
+        "Avalon Flow's nightly memory update starts again tonight on claude-sonnet-4-6, the model Chief of staff uses.",
       ]);
     }).pipe(Effect.provide(paired)),
   );

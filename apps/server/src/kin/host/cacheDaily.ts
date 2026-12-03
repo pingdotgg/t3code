@@ -97,7 +97,7 @@ const ledgerMetrics = `CASE WHEN json_array_length(u.value, '$.turnTokenUsage.mo
     - COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)) AS input,
   COALESCE(json_extract(u.value, '$.turnTokenUsage.cachedInputTokens'), 0) AS cached,
   COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0) AS written,
-  -- The cache lifetime Claude's adapter saw written; Kin's owner seat asks for an hour.
+  -- The cache lifetime Claude's adapter saw written; Avalon Flow's owner seat asks for an hour.
   CASE WHEN json_extract(u.value, '$.tokenUsage.promptCacheTtlMs') >= 3600000
     THEN COALESCE(json_extract(u.value, '$.turnTokenUsage.cacheCreationTokens'), 0)
     ELSE 0 END AS written1h,

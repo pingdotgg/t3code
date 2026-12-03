@@ -1,6 +1,6 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
@@ -9,7 +9,7 @@ import { render } from "../../test/render";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { useKinComposerAttachments } from "./KinComposerAttachments";
-import { kinAttachmentTarget, kinDraftAtom, restoreCarriedKinDrafts } from "./kinDraft";
+import { kinAttachmentTarget, kinDraftAtom } from "./kinDraft";
 import { reloadPage, serverBuildAtom } from "./kinPageBuild";
 import { KinUpdatedLine } from "./KinUpdatedLine";
 
@@ -33,13 +33,21 @@ function setup() {
 function Composer() {
   const atom = kinDraftAtom(DRAFT_KEY);
   const text = useAtomValue(atom);
+  const setText = useAtomSet(atom);
   return (
     <textarea
       aria-label="Message Asha"
       value={text}
-      onChange={(event) => appAtomRegistry.set(atom, event.target.value)}
+      onChange={(event) => setText(event.target.value)}
     />
   );
+}
+
+/** What a reload leaves: what the page wrote on the way out, read back by a page with no memory. */
+async function reloadThePage() {
+  window.dispatchEvent(new Event("beforeunload"));
+  await useComposerDraftStore.persist.rehydrate();
+  return AtomRegistry.make();
 }
 
 describe("a tab older than its Kin host", () => {
@@ -62,17 +70,15 @@ describe("a tab older than its Kin host", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kin was updated. Reload to get the latest. Reload");
+      .toHaveTextContent("Avalon Flow was updated. Reload to get the latest. Reload");
     await expect.element(box).toHaveValue("Invoice is ready");
     expect(reloadPage).not.toHaveBeenCalled();
 
     await userEvent.click(page.getByRole("button", { name: "Reload" }));
     expect(reloadPage).toHaveBeenCalledOnce();
 
-    // What the reloaded page finds on boot.
-    appAtomRegistry.set(kinDraftAtom(DRAFT_KEY), "");
-    restoreCarriedKinDrafts();
-    expect(appAtomRegistry.get(kinDraftAtom(DRAFT_KEY))).toBe("Invoice is ready");
+    const reloaded = await reloadThePage();
+    expect(reloaded.get(kinDraftAtom(DRAFT_KEY))).toBe("Invoice is ready");
   });
 
   it("waits for a draft that holds only a picture, and keeps the picture for the reload", async () => {
@@ -111,7 +117,7 @@ describe("a tab older than its Kin host", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kin was updated. Reload to get the latest. Reload");
+      .toHaveTextContent("Avalon Flow was updated. Reload to get the latest. Reload");
     expect(reloadPage).not.toHaveBeenCalled();
     await vi.waitFor(() =>
       expect(
@@ -121,5 +127,32 @@ describe("a tab older than its Kin host", () => {
           ?.persistedAttachments.map((attachment) => attachment.id),
       ).toEqual(["receipt"]),
     );
+  });
+});
+
+describe("a Kin chat's typed text", () => {
+  it("is still in the box after a reload, and gone after a reload once sent", async () => {
+    setup();
+    const mount = (registry: AtomRegistry.AtomRegistry) =>
+      render(
+        <RegistryContext.Provider value={registry}>
+          <Composer />
+        </RegistryContext.Provider>,
+      );
+    const box = page.getByRole("textbox", { name: "Message Asha" });
+    {
+      await using _screen = await mount(appAtomRegistry);
+      await userEvent.type(box, "Invoice is ready");
+    }
+    {
+      await using _screen = await mount(await reloadThePage());
+      await expect.element(box).toHaveValue("Invoice is ready");
+      // Sending empties the box, as KinChatView's send does once the message is out.
+      await userEvent.clear(box);
+    }
+    {
+      await using _screen = await mount(await reloadThePage());
+      await expect.element(box).toHaveValue("");
+    }
   });
 });

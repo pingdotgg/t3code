@@ -33,5 +33,5 @@ const sizeList = Object.entries(KIN_PICTURE_SIZES)
 /** What a picture's page adds to a chat page's rules (`KIN_VISUAL_PAGE_GUIDE`). */
 export const KIN_PICTURE_PAGE_GUIDE = [
   `A picture is drawn once, with nobody looking: no hover, taps, scrolling, links or saving. It fills exactly the size named, in CSS pixels: ${sizeList}; give html and body that size, your own background and padding, and keep every word inside it.`,
-  `Kin draws it at ${KIN_PICTURE_SCALE} times that in the light theme; anything still running after 15 seconds is stopped. Make it the company's own: the brand colours and font, other colours only around them, and the logo on anything posted or sent. Lay it out in flow with flex or grid, and place something absolutely only in space nothing else uses.`,
+  `Avalon Flow draws it at ${KIN_PICTURE_SCALE} times that in the light theme; anything still running after 15 seconds is stopped. Make it the company's own: the brand colours and font, other colours only around them, and the logo on anything posted or sent. Lay it out in flow with flex or grid, and place something absolutely only in space nothing else uses.`,
 ].join("\n");

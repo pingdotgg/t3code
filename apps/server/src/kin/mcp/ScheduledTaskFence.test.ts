@@ -23,6 +23,7 @@ import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapter
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../mcp/McpToolAccess.testkit.ts";
+import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -169,6 +170,7 @@ const toolkits = (tasks: ReadonlyArray<ScheduledTask>, writes: Ref.Ref<Array<str
     Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
     Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
     Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    Layer.provide(HandoffTestkit.layerUnused),
   );
 
 const call = (name: string, args: Record<string, unknown>) =>
@@ -201,7 +203,7 @@ describe("Kin's scheduled tasks behind T3's MCP tools", () => {
       yield* Effect.gen(function* () {
         for (const [tool, args] of attempts(kinId)) {
           expect(declaredFailure(yield* call(tool, args)), tool).toMatchObject({
-            message: expect.stringContaining("is managed by Kin"),
+            message: expect.stringContaining("is managed by Avalon Flow"),
           });
         }
         // A create can't land on a Kin id: the agent's key is scoped under its own session.

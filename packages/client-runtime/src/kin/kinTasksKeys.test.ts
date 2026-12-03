@@ -99,19 +99,19 @@ describe("kinTasksKeyMade", () => {
     expect(panel.address).toBe("https://kin.ambermill.example/kin/you/mcp");
     expect(panel.addressNote).toBeNull();
     expect(panel.lines).toEqual([
-      "Copy it now. Kin won't show this key again. If you lose it, remove it and make another.",
-      "With it, your coding agent can read the tasks you hold, add comments to them, and set them to to-do, in progress or done. It can also read the projects, clients and docs you can see in Kin, money if you have Money, and, for owners and co-owners, team memory.",
-      "It can't change anything else, reach anyone else's tasks or your chats, or read anything you can't see yourself. Anything marked private, and everything under a private client or project, stays in Kin.",
+      "Copy it now. Avalon Flow won't show this key again. If you lose it, remove it and make another.",
+      "With it, your coding agent can read the tasks you hold, add comments to them, and set them to to-do, in progress or done. It can also read the projects, clients and docs you can see in Avalon Flow, money if you have Money, and, for owners and co-owners, team memory.",
+      "It can't change anything else, reach anyone else's tasks or your chats, or read anything you can't see yourself. Anything marked private, and everything under a private client or project, stays in Avalon Flow.",
       `Expires ${formatKinTime(new Date(key().expiresAt), new Date(key().createdAt))}, in 30 days. Make a new key then to keep going.`,
     ]);
     expect(panel.setups.map((setup) => [setup.agent, setup.text])).toEqual([
       [
         "Claude Code",
-        'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
+        'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer sekret-123"',
       ],
       [
         "Codex",
-        `[mcp_servers.kin]
+        `[mcp_servers.avalon-flow]
 url = "https://kin.ambermill.example/kin/you/mcp"
 http_headers = { "Authorization" = "Bearer sekret-123" }`,
       ],
@@ -119,7 +119,7 @@ http_headers = { "Authorization" = "Bearer sekret-123" }`,
         "Cursor",
         `{
   "mcpServers": {
-    "kin": {
+    "avalon-flow": {
       "url": "https://kin.ambermill.example/kin/you/mcp",
       "headers": {
         "Authorization": "Bearer sekret-123"
@@ -139,10 +139,10 @@ http_headers = { "Authorization" = "Bearer sekret-123" }`,
 
   it("says when the address works only here, or is the phone's own", () => {
     expect(made("http://127.0.0.1:3773").addressNote).toBe(
-      "This address only works on this computer. A coding agent anywhere else needs the address your team reaches Kin by.",
+      "This address only works on this computer. A coding agent anywhere else needs the address your team reaches Avalon Flow by.",
     );
     expect(made("https://kin.ambermill.example", "phone").addressNote).toBe(
-      "This is the address this phone reaches Kin by. If your coding agent's computer reaches Kin another way, use that address with the same ending.",
+      "This is the address this phone reaches Avalon Flow by. If your coding agent's computer reaches Avalon Flow another way, use that address with the same ending.",
     );
   });
 
@@ -181,7 +181,7 @@ describe("kinTasksKeyGuide", () => {
       1, 1, 1, 1,
     ]);
     expect(guide?.setups[0]?.text).toBe(
-      'claude mcp add --transport http --scope user kin https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
+      'claude mcp add --transport http --scope user avalon-flow https://kin.ambermill.example/kin/you/mcp --header "Authorization: Bearer YOUR_KEY"',
     );
     expect(guide?.setups[1]?.text).toContain('"Authorization" = "Bearer YOUR_KEY"');
   });

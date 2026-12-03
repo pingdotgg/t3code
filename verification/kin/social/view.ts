@@ -8,7 +8,7 @@ const entries = (vars: Vars, p: number) => list(of(vars, "svc", p)).map(String);
 export const title = "A week of posts, from the card to the account";
 
 export const guide =
-  "Each box is what the card says about the company's first post of the week, and whether the posting service holds it. Each arrow is something that happens: Social drafts or edits, you remove, note a client's OK, tap Confirm, Undo or Retry, Kin hands the post over, the service posts or fails, an account moves to another profile at the service, a key is widened, or Kin restarts. Red boxes are where a rule below breaks. The model has three posts (two of the company's, one client's) and at most two of these, once each: an answer lost, a restart, a service failure, an account moved, a key widened.";
+  "Each box is what the card says about the company's first post of the week, and whether the posting service holds it. Each arrow is something that happens: Social drafts or edits, you remove, note a client's OK, tap Confirm, Undo or Retry, Avalon Flow hands the post over, the service posts or fails, an account moves to another profile at the service, a key is widened, or Avalon Flow restarts. Red boxes are where a rule below breaks. The model has three posts (two of the company's, one client's) and at most two of these, once each: an answer lost, a restart, a service failure, an account moved, a key widened.";
 
 export const rules: Record<string, string> = {
   ConfirmCovers:
@@ -27,7 +27,7 @@ export const rules: Record<string, string> = {
   ConfirmedSettles:
     "After Confirm, every post leaves Scheduling: it ends scheduled, failed with a reason, or cancelled, whatever restarts.",
   UndoCancels:
-    "An Undo Kin took cancels the post, unless the service couldn't be reached before its time.",
+    "An Undo Avalon Flow took cancels the post, unless the service couldn't be reached before its time.",
 };
 
 export const variants = [
@@ -64,7 +64,7 @@ export const variants = [
   {
     name: "no-rederive",
     breaks: "CancelledIsTrue",
-    what: "Undo of a post whose service id was never saved cancels only in Kin",
+    what: "Undo of a post whose service id was never saved cancels only in Avalon Flow",
   },
   {
     name: "local-undo",
@@ -98,9 +98,9 @@ const card: Record<string, string> = {
   draft: "A draft, not on a card",
   proposed: "On the card, waiting for your Confirm",
   removed: "Removed from the card",
-  scheduling: "Confirmed; Kin is handing it over",
+  scheduling: "Confirmed; Avalon Flow is handing it over",
   scheduled: "Scheduled",
-  undoing: "Undo tapped; Kin is cancelling",
+  undoing: "Undo tapped; Avalon Flow is cancelling",
   cancelled: "Cancelled",
   posted: "Posted, with its link",
 };
@@ -115,9 +115,9 @@ export const state = (vars: Vars) => {
   const says =
     st === "failed"
       ? why === "late-unsent"
-        ? "Failed: Kin was off at its time, nothing sent"
+        ? "Failed: Avalon Flow was off at its time, nothing sent"
         : why === "late-unknown"
-          ? "Failed: Kin was off at its time, may have gone"
+          ? "Failed: Avalon Flow was off at its time, may have gone"
           : why === "account"
             ? "Failed: the account isn't in this group now, nothing sent"
             : why === "account-unknown"
@@ -149,22 +149,22 @@ export const step = (action: string, from: Vars, to: Vars) => {
       return "You tap Confirm";
     case "KinHandsOver":
       return moved("st") && of(to, "st", 1) === "failed"
-        ? "Kin checks before handing over, and refuses"
-        : "Kin hands the post to the service";
+        ? "Avalon Flow checks before handing over, and refuses"
+        : "Avalon Flow hands the post to the service";
     case "KinSaves":
-      return "Kin saves the service's answer";
+      return "Avalon Flow saves the service's answer";
     case "AnswerLost":
       return "The service's answer is lost";
     case "Restart":
-      return "Kin restarts";
+      return "Avalon Flow restarts";
     case "OwnerUndoes":
       return "You tap Undo";
     case "KinCancels":
-      return "Kin cancels it at the service";
+      return "Avalon Flow cancels it at the service";
     case "CancelLost":
       return "The service can't be reached to cancel";
     case "KinReads":
-      return "Kin reads how it went";
+      return "Avalon Flow reads how it went";
     case "OwnerRetries":
       return "You tap Retry";
     case "ServicePosts":

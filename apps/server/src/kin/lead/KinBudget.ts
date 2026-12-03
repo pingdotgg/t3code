@@ -128,12 +128,18 @@ const CHAT_TAGS = ["chat.message", "widget.action", "chat.reaction"];
 const decodeLimits = Schema.decodeUnknownEffect(KinBudgetLimits);
 const decodeStoredLimits = Schema.decodeUnknownEffect(Schema.fromJsonString(KinBudgetLimits));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const notFound = new KinChatError({ reason: "not_found", message: "Kin budget record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow budget record not found.",
+});
 const notAllowed = new KinChatError({
   reason: "not_allowed",
-  message: "Kin budget operation not allowed.",
+  message: "Avalon Flow budget operation not allowed.",
 });
-const invalid = new KinChatError({ reason: "invalid_state", message: "Invalid Kin budget data." });
+const invalid = new KinChatError({
+  reason: "invalid_state",
+  message: "Invalid Avalon Flow budget data.",
+});
 const isChatError = Schema.is(KinChatError);
 const isPersistenceError = Schema.is(PersistenceSqlError);
 const mapError = (cause: unknown): BudgetError =>

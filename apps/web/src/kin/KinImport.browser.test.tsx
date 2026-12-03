@@ -175,7 +175,9 @@ describe("KinImportView", () => {
       }),
     );
     await expect
-      .element(screen.getByText("1 prospect and 1 client are in Kin. 1 matched what you had."))
+      .element(
+        screen.getByText("1 prospect and 1 client are in Avalon Flow. 1 matched what you had."),
+      )
       .toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Undo this import" }));
@@ -218,7 +220,7 @@ describe("KinImportView", () => {
     await expect
       .element(
         screen.getByText(
-          "Stopped after 300 of 500 rows when Kin stopped. Import the file again to bring in the rest, or undo what came in.",
+          "Stopped after 300 of 500 rows when Avalon Flow stopped. Import the file again to bring in the rest, or undo what came in.",
         ),
       )
       .toBeVisible();

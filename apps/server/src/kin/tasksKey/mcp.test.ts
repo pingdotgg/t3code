@@ -509,7 +509,10 @@ it("the connecting agent is told what stays a tap in Kin, and no tool offers to 
     assert.include(KinTasksKeyMcp.TASKS_KEY_INSTRUCTIONS, place);
   const updateDeal = KinTasksKeyMcp.TasksKeyToolkit.tools.update_deal;
   assert.notInclude(JSON.stringify(Tool.getJsonSchema(updateDeal)), '"lost"');
-  assert.include(Tool.getDescription(updateDeal) ?? "", "Marking a deal lost is done in Kin.");
+  assert.include(
+    Tool.getDescription(updateDeal) ?? "",
+    "Marking a deal lost is done in Avalon Flow.",
+  );
 });
 
 const decodeSavedGoal = Schema.decodeUnknownSync(Schema.Struct({ key: KinRecordKey }));
@@ -767,7 +770,7 @@ it.effect(
       const moneyLink = { key: invoice.key, url: "https://example.test/draft" };
       refusedLike(
         yield* rhea.use("add_link", moneyLink),
-        "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Kin.",
+        "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Avalon Flow.",
       );
       assert.deepStrictEqual(yield* links(invoice.recordId), [{ target: url }]);
 
@@ -916,7 +919,7 @@ it.effect(
       const denied = yield* Watches.again(orgId, member, "key-watch").pipe(Effect.flip);
       refusedLike(yield* arjun.use("restart_watch", { watchId: "key-watch" }), denied.message);
       const quiet = yield* rhea.use("restart_watch", { watchId: "quiet-watch" });
-      refusedLike(quiet, "Kin isn't watching that.");
+      refusedLike(quiet, "Avalon Flow isn't watching that.");
       assert.deepInclude(quiet.structuredContent, { reason: "not_found" });
       const [privateWatch] = yield* sql`SELECT state FROM kin_watches
         WHERE org_id = ${orgId} AND watch_id = 'quiet-watch'`;
@@ -1153,18 +1156,18 @@ it.effect(
         ...input,
         itemId: privateItem.head.id,
       });
-      refusedLike(hidden, "Kin record not found.");
+      refusedLike(hidden, "Avalon Flow record not found.");
       const shadow = yield* rhea.use("undo_memory_change", {
         ...input,
         itemId: shadowItem.head.id,
       });
-      refusedLike(shadow, "Kin record not found.");
+      refusedLike(shadow, "Avalon Flow record not found.");
       const found = yield* rhea.use("search_memory", { text: "kiln" });
       assert.include(JSON.stringify(found.structuredContent), teamItem.head.id);
       assert.notInclude(JSON.stringify(found.structuredContent), privateItem.head.id);
       const undone = yield* rhea.use("undo_memory_change", input);
       assert.deepStrictEqual(undone.structuredContent, { itemId: teamItem.head.id });
-      refusedLike(yield* rhea.use("undo_memory_change", input), "Kin record not found.");
+      refusedLike(yield* rhea.use("undo_memory_change", input), "Avalon Flow record not found.");
       const { card } = yield* memory.undo(rhea.app, { orgId, ...input, itemId: appItem.head.id });
       assert.deepStrictEqual(
         card.items.map((one) => one.undo),

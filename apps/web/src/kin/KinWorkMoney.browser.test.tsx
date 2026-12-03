@@ -227,11 +227,11 @@ const balance: KinNamedFigure = {
 };
 const moved: KinNamedFigure = {
   name: "cash.moved_since",
-  label: "Recorded in Kin since 27 Nov",
+  label: "Recorded in Avalon Flow since 27 Nov",
   values: inr(1_200_000),
   asOf: "2026-11-27T06:00:00.000Z",
   basis: "recorded",
-  source: "recorded in Kin",
+  source: "recorded in Avalon Flow",
   parts: [
     { label: "Money in", values: inr(1_200_000) },
     { label: "Money out", values: [] },
@@ -344,7 +344,9 @@ describe("Money's home", () => {
     await page.viewport(1280, 900);
     await using _screen = await mount();
     await expect.element(bank().getByText("₹4,82,310.50")).toBeVisible();
-    await expect.element(bank().getByText("Since then: ₹12,000 in, recorded in Kin")).toBeVisible();
+    await expect
+      .element(bank().getByText("Since then: ₹12,000 in, recorded in Avalon Flow"))
+      .toBeVisible();
     // A bank reading leads alone: no estimate beside it, no Why, no upload, no rate to set.
     expect(page.getByText("Estimate").elements()).toHaveLength(0);
     for (const gone of [KIN_BANK.upload, "Why?", "Exchange rates", "Owed to us", "Overdue"])
@@ -402,7 +404,9 @@ describe("Money's home", () => {
     setup({ summaryStale: true });
     await page.viewport(1280, 900);
     await using _screen = await mount();
-    await expect.element(page.getByText(/^Kin isn't answering\. Last updated /)).toBeVisible();
+    await expect
+      .element(page.getByText(/^Avalon Flow isn't answering\. Last updated /))
+      .toBeVisible();
     await expect.element(bank().getByText("₹4,82,310.50")).toBeVisible();
     await expect.element(page.getByText("Clients owe you")).toBeVisible();
   });

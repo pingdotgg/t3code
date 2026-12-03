@@ -22,7 +22,10 @@ import { visibleValueRevision } from "../numbers/KinNumbers.ts";
 import { theOwner } from "../work/ownerWork.ts";
 import { KinRefreshHub, KinRefreshObserver, type KinRevisions } from "./KinRefreshHub.ts";
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow couldn't find that.",
+});
 
 type Reads = {
   readonly kind: Effect.Effect<KinPersonAccess | undefined>;

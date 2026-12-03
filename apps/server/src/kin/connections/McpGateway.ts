@@ -105,7 +105,7 @@ const gatewayError = (error: McpClientError.McpClientError, host: string) => {
       if (reason.status === 429)
         return new KinGatewayError({
           reason: "unreachable",
-          message: `${host} says Kin is asking too often (HTTP 429); ${tryAgain(reason.retryAfter)}.`,
+          message: `${host} says Avalon Flow is asking too often (HTTP 429); ${tryAgain(reason.retryAfter)}.`,
         });
       return reason.status === 401 || reason.status === 403
         ? new KinGatewayError({
@@ -121,11 +121,14 @@ const gatewayError = (error: McpClientError.McpClientError, host: string) => {
     case "LimitError":
       return new KinGatewayError({
         reason: "too_large",
-        message: `${host} sent more than Kin reads in one message or listing.`,
+        message: `${host} sent more than Avalon Flow reads in one message or listing.`,
       });
     case "TransportError":
     case "ClosedError":
-      return new KinGatewayError({ reason: "unreachable", message: `Kin couldn't reach ${host}.` });
+      return new KinGatewayError({
+        reason: "unreachable",
+        message: `Avalon Flow couldn't reach ${host}.`,
+      });
     default:
       return new KinGatewayError({
         reason: "protocol",
@@ -168,27 +171,33 @@ const asSent = Effect.fnUntraced(function* (
   const refuse = (message: string) =>
     Effect.fail(new KinGatewayError({ reason: "protocol", message }));
   if (pages.some((page) => page.answers > 1))
-    return yield* refuse(`${host} answered one tool listing more than once, so Kin used neither.`);
+    return yield* refuse(
+      `${host} answered one tool listing more than once, so Avalon Flow used neither.`,
+    );
   const sent = new Map<string, Readonly<Record<string, unknown>>>();
   for (const tool of pages.flatMap((page) => page.tools ?? [])) {
     if (!isRecord(tool) || typeof tool.name !== "string") continue;
     if (sent.has(tool.name))
-      return yield* refuse(`${host} listed two tools with the same name, so Kin used neither.`);
+      return yield* refuse(
+        `${host} listed two tools with the same name, so Avalon Flow used neither.`,
+      );
     sent.set(tool.name, tool);
   }
   const names = new Set(decoded.map((tool) => tool.name));
   if (names.size !== decoded.length)
-    return yield* refuse(`${host} listed two tools with the same name, so Kin used neither.`);
+    return yield* refuse(
+      `${host} listed two tools with the same name, so Avalon Flow used neither.`,
+    );
   if ([...sent.keys()].some((name) => !names.has(name)))
-    return yield* refuse(`${host} sent a tool listing Kin can't read one way only.`);
+    return yield* refuse(`${host} sent a tool listing Avalon Flow can't read one way only.`);
   const tools: Array<ListedTool> = [];
   for (const tool of decoded) {
     const raw = sent.get(tool.name);
     if (raw !== undefined && !faithful(raw))
-      return yield* refuse(`${host} listed a tool with a number Kin can't store exactly.`);
+      return yield* refuse(`${host} listed a tool with a number Avalon Flow can't store exactly.`);
     const definition: Readonly<Record<string, unknown>> = raw ?? encodeTool(tool);
     if (!faithful(definition))
-      return yield* refuse(`${host} listed a tool with a number Kin can't store exactly.`);
+      return yield* refuse(`${host} listed a tool with a number Avalon Flow can't store exactly.`);
     tools.push({
       name: tool.name,
       definition,

@@ -119,7 +119,7 @@ const Outcome = Schema.Union([
 const decodeOutcome = Schema.decodeUnknownOption(Schema.fromJsonString(Outcome));
 
 const DAMAGED =
-  "Kin couldn't read this file; it may be damaged. Send the bank's PDF, CSV or Excel download again.";
+  "Avalon Flow couldn't read this file; it may be damaged. Send the bank's PDF, CSV or Excel download again.";
 const failed = (reason: string): FileOutcome => ({ _tag: "unreadable", reason });
 
 /** Why the parent stopped a reader, when it did. */
@@ -301,7 +301,7 @@ export const runReader = Effect.fn("KinStatements.runReader")(
     if (Option.isNone(finished))
       return {
         outcome: failed(
-          `Kin stopped reading this file after ${Math.round(limits.timeoutMs / 1000)} seconds: it is too complex to read safely. Send a shorter period, or the bank's CSV or Excel download.`,
+          `Avalon Flow stopped reading this file after ${Math.round(limits.timeoutMs / 1000)} seconds: it is too complex to read safely. Send a shorter period, or the bank's CSV or Excel download.`,
         ),
         stopped: "time",
         peakKib: 0,

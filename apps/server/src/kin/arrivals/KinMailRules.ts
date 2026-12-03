@@ -62,10 +62,10 @@ const KEEP_MS = 30 * DAY_MS;
 
 const failure = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
-const notFound = failure("not_found", "Kin can't find that mail rule.");
+const notFound = failure("not_found", "Avalon Flow can't find that mail rule.");
 const changed = failure(
   "invalid_state",
-  "This mail rule was changed outside Kin, so it won't run. Remove it and set it up again.",
+  "This mail rule was changed outside Avalon Flow, so it won't run. Remove it and set it up again.",
 );
 const notPaused = failure(
   "invalid_state",
@@ -77,8 +77,11 @@ const tapUsed = failure(
   "That tap already turned on a different mail rule. Set this one up again.",
 );
 const oldResume = failure("invalid_state", "Tap Resume again to turn on this mail rule.");
-const unavailable = failure("unavailable", "Kin couldn't load or save mail rules. Try again.");
-const unreadableMail = failure("unavailable", "Kin couldn't read that mail.");
+const unavailable = failure(
+  "unavailable",
+  "Avalon Flow couldn't load or save mail rules. Try again.",
+);
+const unreadableMail = failure("unavailable", "Avalon Flow couldn't read that mail.");
 const decodeMatch = Schema.decodeUnknownOption(MatchJson);
 const decodeRefs = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
 const isChatError = Schema.is(KinChatError);

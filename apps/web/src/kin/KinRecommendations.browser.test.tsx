@@ -36,7 +36,11 @@ vi.mock("./kinClient", async () => {
           host.calls.push(`ask_again:${input.recId}`);
           host.rows = host.rows.map((row) =>
             row.recId === input.recId
-              ? { ...row, outcome: "Not now on 3 Nov. Kin may suggest it again.", action: null }
+              ? {
+                  ...row,
+                  outcome: "Not now on 3 Nov. Avalon Flow may suggest it again.",
+                  action: null,
+                }
               : row,
           );
           return R.success({ rows: host.rows });
@@ -90,12 +94,12 @@ describe("Settings → Recommendations", () => {
         },
       }),
       row("declined", {
-        outcome: "Not now on 3 Nov. Kin won't suggest this before 3 Dec.",
+        outcome: "Not now on 3 Nov. Avalon Flow won't suggest this before 3 Dec.",
         decidedAt: "2026-11-03T10:05:00.000Z",
         action: { kind: "ask_again", label: "Ask again" },
       }),
       row("unanswered", {
-        outcome: "Not answered. Kin may suggest it again after 26 Nov.",
+        outcome: "Not answered. Avalon Flow may suggest it again after 26 Nov.",
         action: { kind: "ask_again", label: "Ask again" },
       }),
     ]);
@@ -111,7 +115,7 @@ describe("Settings → Recommendations", () => {
     expect(new URLSearchParams(screen.router!.history.location.search).get("agent")).toBe("tech");
     await userEvent.click(page.getByRole("button", { name: "Ask again" }).first());
     await expect
-      .element(page.getByText("Not now on 3 Nov. Kin may suggest it again."))
+      .element(page.getByText("Not now on 3 Nov. Avalon Flow may suggest it again."))
       .toBeVisible();
     expect(host.calls).toEqual(["ask_again:declined"]);
   });

@@ -1525,7 +1525,7 @@ const teamLayer = Layer.mergeAll(People.layer, Groups.layer).pipe(
   Layer.provideMerge(environment),
 );
 
-it.effect("with no Team agent, a linked device is told in the person's own direct chats", () =>
+it.effect("linked devices notify the owner only in Team and preserve the teammate notice", () =>
   Effect.gen(function* () {
     const service = yield* People.KinPeople;
     const identity = yield* KinIdentity;
@@ -1548,25 +1548,38 @@ it.effect("with no Team agent, a linked device is told in the person's own direc
     const ownerChat = yield* chats.createDirect(owner, { orgId, agentId: tech });
     yield* sql`INSERT INTO kin_leads (agent_id, org_id, name, level_since, models_json, worker_projects_json, owner_chat_id)
       VALUES (${tech}, ${orgId}, 'Tech lead', 0, '{}', '[]', ${ownerChat.chatId})`;
-    const mira = yield* service.accept({
-      secret: (yield* service.createInvite(ownerSession, { orgId, displayName: "Mira" })).secret,
+    const quill = yield* service.accept({
+      secret: (yield* service.createInvite(ownerSession, { orgId, displayName: "Quill Maple" }))
+        .secret,
     });
-    const person = { _tag: "person" as const, orgId, personId: mira.person.personId };
+    const person = { _tag: "person" as const, orgId, personId: quill.person.personId };
     yield* sql`INSERT INTO kin_lead_access (org_id, agent_id, person_id, granted_by, granted_at, revoked_at)
       VALUES (${orgId}, ${tech}, ${person.personId}, ${owner.personId}, 0, NULL)`;
     const direct = yield* chats.createDirect(person, { orgId, agentId: tech });
     const told = sql<{ chat_id: string; body: string }>`SELECT chat_id, body FROM kin_messages
       WHERE author_kind = 'system' AND body = ${KIN_DEVICE_LINKED_NOTICE}`;
+    const ownerNotices = sql<{ chat_id: string; message_id: string; body: string; silent: number }>`
+      SELECT chat_id, message_id, body, silent FROM kin_messages
+      WHERE author_kind = 'system' AND message_id LIKE 'device-linked-owner:%'`;
     assert.deepStrictEqual(yield* told, []);
-    const link = yield* service.linkDevice(yield* sessions.verify(mira.accessToken), { orgId });
+    const link = yield* service.linkDevice(yield* sessions.verify(quill.accessToken), { orgId });
     yield* service.accept({ secret: link.secret, label: "Laptop" });
     assert.deepStrictEqual(yield* told, [
       { chat_id: direct.chatId, body: KIN_DEVICE_LINKED_NOTICE },
     ]);
 
-    // The Team agent restricted from her: another device, or a replacement invite, still joins.
+    assert.deepStrictEqual(yield* ownerNotices, []);
+
+    // Team exists now, but a first join still doesn't notify the owner.
     yield* sql`INSERT INTO kin_team_agents (org_id, agent_id, set_by, set_at)
       VALUES (${orgId}, ${tech}, ${owner.personId}, 0)`;
+    yield* service.accept({
+      secret: (yield* service.createInvite(ownerSession, { orgId, displayName: "Pip Fern" }))
+        .secret,
+    });
+    assert.deepStrictEqual(yield* ownerNotices, []);
+
+    // A restriction from Team must not stop either notice.
     yield* Reach.setLimit({
       orgId,
       by: owner.personId,
@@ -1574,18 +1587,36 @@ it.effect("with no Team agent, a linked device is told in the person's own direc
       b: Reach.agent(tech),
       restricted: true,
     });
-    const phone = yield* service.linkDevice(yield* sessions.verify(mira.accessToken), { orgId });
-    yield* service.accept({ secret: phone.secret, label: "Phone" });
-    assert.lengthOf(yield* told, 2);
+    const phone = yield* service.linkDevice(yield* sessions.verify(quill.accessToken), { orgId });
+    const linked = yield* service.accept({ secret: phone.secret, label: "Phone" });
+    assert.deepStrictEqual(yield* told, [
+      { chat_id: direct.chatId, body: KIN_DEVICE_LINKED_NOTICE },
+      { chat_id: direct.chatId, body: KIN_DEVICE_LINKED_NOTICE },
+    ]);
+    const expectedOwnerNotices = [
+      {
+        chat_id: ownerChat.chatId,
+        message_id: `device-linked-owner:${linked.sessionId}`,
+        silent: 1,
+        body: "Quill Maple linked a new device to Avalon Flow. If that's unexpected, remove their access in Settings → Team.",
+      },
+    ];
+    assert.deepStrictEqual(yield* ownerNotices, expectedOwnerNotices);
+    assert.strictEqual(
+      (yield* service.accept({ secret: phone.secret }).pipe(Effect.result))._tag,
+      "Failure",
+    );
+    assert.deepStrictEqual(yield* ownerNotices, expectedOwnerNotices);
     const replacement = yield* service.createInvite(ownerSession, {
       orgId,
-      displayName: "Mira",
+      displayName: "Quill Maple",
       personId: person.personId,
     });
     assert.strictEqual(
       (yield* service.accept({ secret: replacement.secret })).person.personId,
       person.personId,
     );
+    assert.deepStrictEqual(yield* ownerNotices, expectedOwnerNotices);
   }).pipe(Effect.provide(teamLayer)),
 );
 

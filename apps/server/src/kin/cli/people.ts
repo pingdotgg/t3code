@@ -50,9 +50,9 @@ const openPeopleRemote = Effect.fn("kin.people.openRemote")(function* (origin: s
   const client = yield* openRemote(
     origin,
     group,
-    "Kin people CLI",
+    "Avalon Flow people CLI",
     new KinPeopleCliError({
-      message: `Could not reach Kin's server at ${origin}. Check that it's running.`,
+      message: `Could not reach Avalon Flow's server at ${origin}. Check that it's running.`,
     }),
   );
   return { client, origin };
@@ -67,14 +67,16 @@ const runOnHost = Effect.fn("kin.people.runOnHost")(
     const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
     if (!kin.enabled)
       return yield* fail(
-        "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+        "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the Avalon Flow server does.",
       );
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
     return yield* Effect.gen(function* () {
       const state = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
       if (Option.isNone(state))
-        return yield* fail(`No running Kin server uses ${config.baseDir}. Start it, then retry.`);
+        return yield* fail(
+          `No running Avalon Flow server uses ${config.baseDir}. Start it, then retry.`,
+        );
       return yield* run(yield* openPeopleRemote(state.value.origin));
     }).pipe(Effect.scoped, Effect.provide(remoteLayer(config)));
   },
@@ -84,7 +86,7 @@ const runOnHost = Effect.fn("kin.people.runOnHost")(
 
 const orgFlag = Flag.String("org").pipe(
   Flag.withSchema(KinOrgId),
-  Flag.withDescription("The Kin organisation."),
+  Flag.withDescription("The Avalon Flow organisation."),
   Flag.withDefault(KinOrgId.make("kin-default")),
 );
 
@@ -95,7 +97,7 @@ const describeInvite = (invite: KinPeopleListInvitesResult["invites"][number]) =
 
 export const peopleCommand = Command.make("people").pipe(
   Command.withDescription(
-    "Invite people to this host's Kin, and list or revoke the invites not yet accepted. Talks to the running Kin server.",
+    "Invite people to this host's Avalon Flow, and list or revoke the invites not yet accepted. Talks to the running Avalon Flow server.",
   ),
   Command.withSubcommands([
     Command.make("invites", {

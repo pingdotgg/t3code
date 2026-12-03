@@ -32,7 +32,7 @@ const refusal = (answer: ApiAnswer, repo: string, account: string, on: boolean) 
     onSome: ({ message }) => ` GitHub said: "${message}".`,
   });
   if (answer.status === 0)
-    return `Kin couldn't reach GitHub, so ${repo} is as it was. Try again in a moment.`;
+    return `Avalon Flow couldn't reach GitHub, so ${repo} is as it was. Try again in a moment.`;
   if (answer.status === 422 && !on)
     return `GitHub keeps at least one repo on an App picked repo by repo, so ${repo} stays. To take the App off ${account} altogether, uninstall it on GitHub.`;
   if (answer.status === 403 || answer.status === 401)
@@ -69,7 +69,9 @@ export const setAppRepos = Effect.fn("KinGitHubApp.setRepos")(function* (
   const refuse = (message: string) => new KinChatError({ reason: "not_allowed", message });
   const state = yield* app.state();
   if (state._tag !== "ok")
-    return yield* refuse("Kin has no working GitHub App, so there is nothing to put on a repo.");
+    return yield* refuse(
+      "Avalon Flow has no working GitHub App, so there is nothing to put on a repo.",
+    );
   const account = input.account.toLowerCase();
   const installation = state.app.installations.find((entry) => entry.account === account);
   if (installation === undefined)
@@ -99,7 +101,7 @@ export const setAppRepos = Effect.fn("KinGitHubApp.setRepos")(function* (
     if (installation.repos.has(repo) === input.on) continue;
     const id = ids.get(repo);
     if (id === undefined) {
-      problem ??= `Kin doesn't know ${repo} yet; it lists repos again within a few hours.`;
+      problem ??= `Avalon Flow doesn't know ${repo} yet; it lists repos again within a few hours.`;
       continue;
     }
     const answer = yield* api.call({

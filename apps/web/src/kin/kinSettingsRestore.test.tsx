@@ -15,14 +15,12 @@ const restoreMocks = vi.hoisted(() => ({
 
 vi.mock(import("gt-react"), async (importOriginal) => {
   const actual = await importOriginal();
-  const identity = (text: string, vars?: Record<string, unknown>) =>
-    vars === undefined
-      ? text
-      : text.replace(/\{(\w+)\}/g, (_match, key: string) => String(vars[key] ?? ""));
+  // GT's testing entry renders the English source with no provider and no React.
+  const sourceGT = await (await import("gt-react/testing")).getGT();
   return {
     ...actual,
-    useGT: () => identity as unknown as ReturnType<typeof actual.useGT>,
-    useMessages: () => identity as unknown as ReturnType<typeof actual.useMessages>,
+    useGT: () => sourceGT as unknown as ReturnType<typeof actual.useGT>,
+    useMessages: () => actual.mFallback as unknown as ReturnType<typeof actual.useMessages>,
   };
 });
 

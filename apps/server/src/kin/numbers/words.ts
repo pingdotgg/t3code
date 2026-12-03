@@ -59,7 +59,7 @@ export const feedTurnText = (
   source: string,
   period: string,
 ) =>
-  `Record ${namedList(numbers)} from ${encoded(source)} as of ${period}. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Kin tells you separately if a number is outside its limit.`;
+  `Record ${namedList(numbers)} from ${encoded(source)} as of ${period}. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Avalon Flow tells you separately if a number is outside its limit.`;
 
 /** How often a feed runs, as the keeper's prompt line says it. */
 export const cadenceText = (every: "day" | "week" | "month") =>
@@ -123,7 +123,7 @@ export const cardLine = (
   const before = existing === undefined ? undefined : (limitOf(existing) ?? "no limit");
   const origin =
     number.compute !== undefined
-      ? (extra.computed ?? "Kin works it out from its own records")
+      ? (extra.computed ?? "Avalon Flow works it out from its own records")
       : feed !== undefined
         ? `from ${quoted(feed.source)}, fetched ${cadenceText(feed.every)} at ${feed.at}`
         : existing === undefined
@@ -163,8 +163,8 @@ export const computedText = (
 ) => {
   const what =
     "builtin" in spec
-      ? `Kin works out ${MEASURES[spec.builtin]} from its own records`
-      : `Kin counts ${listName(spec.count)} in ${spec.states.join(" or ")}`;
+      ? `Avalon Flow works out ${MEASURES[spec.builtin]} from its own records`
+      : `Avalon Flow counts ${listName(spec.count)} in ${spec.states.join(" or ")}`;
   return direction === undefined
     ? what
     : `${what}, ${direction === "up" ? "higher" : "lower"} is better`;
@@ -178,7 +178,7 @@ export const SHARED_LIMIT = "The team sees this number and its limit.";
 export const howLine = (how: string) => `How: ${how}`;
 
 export const WATCH_NEXT =
-  "Nothing is watched yet. Kin showed this on a card in this chat; it applies when they tap Confirm. Say so in one line.";
+  "Nothing is watched yet. Avalon Flow showed this on a card in this chat; it applies when they tap Confirm. Say so in one line.";
 /** The tool's answer for numbers not watched yet: each line of the owner's card, and what to say. */
 export const proposedAnswer = (
   numbers: ReadonlyArray<CardNumber>,

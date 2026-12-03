@@ -295,7 +295,7 @@ const payerOf = (snapshot: Snapshot) =>
   snapshot.client?.title ?? ("billedTo" in snapshot ? snapshot.billedTo : undefined);
 
 const NO_BANK_EVIDENCE =
-  "No bank statement or alert shows this money yet. This rests on what Kin was told.";
+  "No bank statement or alert shows this money yet. This rests on what Avalon Flow was told.";
 
 /** The card's lines: figures from the records, the agent's own words labelled as its note. */
 export const cardLines = (snapshot: Snapshot, request: ReceiptRequest, currentMonth: string) => {
@@ -808,7 +808,7 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
     return yield* new KinChatError({
       reason: "conflict",
       message:
-        "The figures changed since this card was made, so nothing was recorded. Tap Cancel and ask Kin again for a fresh card.",
+        "The figures changed since this card was made, so nothing was recorded. Tap Cancel and ask Avalon Flow again for a fresh card.",
     });
   const personId = KinPersonId.make(input.personId);
   const writer: Writer = { actor: { _tag: "person", personId }, via: "owner", askedBy: personId };
@@ -888,12 +888,12 @@ export const proposalOutcome = Effect.fn("KinReceipts.outcome")(function* (input
   const asked = Option.getOrUndefined(decodeRequest(row.json));
   if (row.state === "made" && asked?.takeBack !== undefined)
     return yield* refused(
-      "The owner confirmed taking this payment back on its card, so Kin took it back; there is no receipt to read.",
+      "The owner confirmed taking this payment back on its card, so Avalon Flow took it back; there is no receipt to read.",
     );
   if (asked?.correct !== undefined) {
     if (row.state === "made")
       return yield* refused(
-        "The owner confirmed the correction on its card, so Kin took back the old payment and recorded its replacement. Read the invoice for the replacement payment.",
+        "The owner confirmed the correction on its card, so Avalon Flow took back the old payment and recorded its replacement. Read the invoice for the replacement payment.",
       );
     return yield* refused(
       row.state === "declined"
@@ -906,17 +906,17 @@ export const proposalOutcome = Effect.fn("KinReceipts.outcome")(function* (input
   const received = asked?.received;
   if (row.state === "made" && received !== undefined && received.amount === undefined)
     return yield* refused(
-      "The owner confirmed this tax the client withheld on its card, so Kin recorded it. Tax withheld isn't money received, so it gets no receipt.",
+      "The owner confirmed this tax the client withheld on its card, so Avalon Flow recorded it. Tax withheld isn't money received, so it gets no receipt.",
     );
   if (row.state === "made")
     return yield* refused(
-      "The owner confirmed this payment on its card, so Kin recorded it; it has no receipt. For one, call kin_receipt with its paymentId from record_get.",
+      "The owner confirmed this payment on its card, so Avalon Flow recorded it; it has no receipt. For one, call kin_receipt with its paymentId from record_get.",
     );
   return yield* refused(
     row.state === "declined"
       ? "The owner said no on this receipt's card, so nothing was recorded or numbered. Ask again only if they ask for it."
       : row.cardClosed === 1
         ? "This receipt's card closed before the owner answered it, because what it was about changed; nothing was recorded or numbered. Call kin_receipt again only if the owner still wants it."
-        : "The owner hasn't tapped Confirm on this receipt's card yet; nothing was recorded or numbered. Kin records it the moment they do; a typed yes doesn't confirm money.",
+        : "The owner hasn't tapped Confirm on this receipt's card yet; nothing was recorded or numbered. Avalon Flow records it the moment they do; a typed yes doesn't confirm money.",
   );
 });

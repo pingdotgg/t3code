@@ -70,6 +70,12 @@ type TaskStatus = KinTaskCardState["status"];
 
 export type KinTaskTone = "active" | "attention" | "done" | "muted";
 
+/** One line of words under a task's title: `note` is the provider's own, smaller than `detail`. */
+export interface KinTaskLine {
+  readonly role: "detail" | "note";
+  readonly text: string;
+}
+
 export interface KinTaskCardView {
   readonly title: string;
   readonly status: TaskStatus;
@@ -77,9 +83,8 @@ export interface KinTaskCardView {
   readonly tone: KinTaskTone;
   /** True only while the task runs; drives the static working bar. */
   readonly working: boolean;
-  readonly detail: string | null;
-  /** The provider's own words under a failure Kin can't name, smaller than `detail`. */
-  readonly detailNote: string | null;
+  /** The words every task card and row shows under its title, in order. */
+  readonly lines: ReadonlyArray<KinTaskLine>;
   readonly model: string | null;
   /** Null when there is no thread, or this phone doesn't know its environment. */
   readonly open: { readonly environmentId: string; readonly threadId: string } | null;
@@ -206,8 +211,10 @@ function kinTaskCardView(
     statusLabel: label,
     tone,
     working: state.status === "working",
-    detail,
-    detailNote,
+    lines: [
+      ...(detail === null ? [] : [{ role: "detail" as const, text: detail }]),
+      ...(detailNote === null ? [] : [{ role: "note" as const, text: detailNote }]),
+    ],
     model,
     open,
     unknownEnvironment: state.threadId !== null && !known,
@@ -686,7 +693,7 @@ export const KIN_CARD_COPY = {
   allowHostDetail:
     "The visual asked for this itself; nobody checked the host. Once allowed, every visual in this workspace can load from it and send it anything a visual shows. Allow only a host you trust. You can remove it later under Team.",
   saveFileFailed: "Couldn't save this file",
-  svgUnsafe: (error: string) => `Kin couldn't save this SVG safely: ${error}.`,
+  svgUnsafe: (error: string) => `Avalon Flow couldn't save this SVG safely: ${error}.`,
   visualFailed: "Couldn't load this visual.",
   visualGone: "This visual is no longer available.",
   visualAllowAll: "Allow for every visual",

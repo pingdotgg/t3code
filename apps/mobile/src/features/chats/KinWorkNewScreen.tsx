@@ -110,7 +110,7 @@ export function KinWorkNewScreen({ route }: StaticScreenProps<KinWorkParams>) {
             <EmptyState
               variant="plain"
               title="This link doesn't open anything"
-              detail="Add a task from Work in your Kin chats."
+              detail="Add a task from Work in your Avalon Flow chats."
             />
           </ScreenScrollView>
         </ScreenContent>

@@ -1025,7 +1025,7 @@ const checkDraft = (draft: Draft): KinChatError | undefined => {
     return invalid("A key prefix is one to six capital letters or digits, such as LV.");
   // Built-in registers are written on first use, so their prefixes are reserved before then.
   if (isBuiltIn(draft.id) || Object.values(LISTS).some((list) => list.prefix === draft.prefix))
-    return invalid(`The key prefix ${draft.prefix} is Kin's own. Propose another.`);
+    return invalid(`The key prefix ${draft.prefix} is Avalon Flow's own. Propose another.`);
   if (!isCurrency(def.currency)) return invalid(`${def.currency} is not a currency code.`);
   const taken = draft.id === "expenses" ? fundingKeyRefusal(def.fields) : undefined;
   if (taken !== undefined) return invalid(taken);
@@ -1155,7 +1155,7 @@ export const sectionOptionsRefusal = Effect.fn("KinRegisters.sectionOptionsRefus
   return shell.sections.some((one) => one.id === KinShell.listSectionId(id))
     ? undefined
     : invalid(
-        "Kin reminds and warns only for a list shown as a section: pass section true as well.",
+        "Avalon Flow reminds and warns only for a list shown as a section: pass section true as well.",
       );
 });
 
@@ -1228,7 +1228,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
       })
     )
       return yield* invalid(
-        `${def.name} has its place in Kin already, so it can't be a section of its own.`,
+        `${def.name} has its place in Avalon Flow already, so it can't be a section of its own.`,
       );
     const extension = {
       _tag: "extend",
@@ -1262,7 +1262,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
     ? presetFor(named as PresetId, money, pending)
     : undefined;
   if (preset === undefined && (isBuiltIn(named) || named === "docs"))
-    return yield* invalid(`${input.name ?? named} is one of Kin's own lists already.`);
+    return yield* invalid(`${input.name ?? named} is one of Avalon Flow's own lists already.`);
   const name = preset?.name ?? input.name ?? named;
   const amount = input.amount ?? preset?.amount ?? false;
   if (!amount && preset?.numbering !== undefined)
@@ -1311,7 +1311,7 @@ export const proposalFor = Effect.fn("KinRegisters.proposalFor")(function* (
   };
   if (input.section === true && preset !== undefined)
     return yield* invalid(
-      `${name} has its place in Kin already, so it can't be a section of its own.`,
+      `${name} has its place in Avalon Flow already, so it can't be a section of its own.`,
     );
   const sectionRefused = yield* sectionOptionsRefusal(orgId, named, input);
   if (sectionRefused !== undefined) return yield* sectionRefused;

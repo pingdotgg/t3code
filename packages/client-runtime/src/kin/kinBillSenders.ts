@@ -39,7 +39,7 @@ const MAX_ADDRESS_LEN = 254;
 
 // The second sentence is the approval card's own, so both ask the same thing.
 const READS =
-  "Kin will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Kin held from it in the last 30 days.";
+  "Avalon Flow will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Avalon Flow held from it in the last 30 days.";
 
 export const KIN_BILL_SENDERS = {
   title: "Billing senders",
@@ -48,14 +48,14 @@ export const KIN_BILL_SENDERS = {
   more: (count: number) => `Show ${count} more ${count === 1 ? "sender" : "senders"}`,
   fewer: "Show fewer",
   description:
-    "Addresses whose mailed bills Kin reads into suggested expenses. Nothing counts in Money until it is kept.",
+    "Addresses whose mailed bills Avalon Flow reads into suggested expenses. Nothing counts in Money until it is kept.",
   /** Under the heading while Money is off; approving, declining and adding still save. */
   moneyOff:
-    "Kin reads no bills from mail while Money is off. You can turn it on in Settings › Sections.",
+    "Avalon Flow reads no bills from mail while Money is off. You can turn it on in Settings › Sections.",
   loading: "Loading billing senders",
   loadFailed: "Couldn't load billing senders.",
   empty:
-    "No billing senders yet. When Kin sees mail that looks like a bill from a new address, a card in chat asks whether to read its bills.",
+    "No billing senders yet. When Avalon Flow sees mail that looks like a bill from a new address, a card in chat asks whether to read its bills.",
   groups: {
     waiting: "Waiting for you",
     approved: "Reading bills",
@@ -80,7 +80,7 @@ export const KIN_BILL_SENDERS = {
   readConfirm: "Approve",
   declineTitle: (address: string) => `Decline ${address}?`,
   declineDetail:
-    "Kin will not read its bills or ask about it again. It can be added back here at any time.",
+    "Avalon Flow will not read its bills or ask about it again. It can be added back here at any time.",
   declineConfirm: "Decline",
   removeTitle: (address: string) => `Stop reading bills from ${address}?`,
   removeDetail:
@@ -113,7 +113,7 @@ export const KIN_BILL_SENDERS = {
     open: "Read this sender's bills since…",
     title: (address: string) => `Read bills from ${address} since…`,
     detail:
-      "Kin looks through the company's mailboxes for mail from this address since the day below and suggests its bills as expenses. It reads up to 200 mails at a time.",
+      "Avalon Flow looks through the company's mailboxes for mail from this address since the day below and suggests its bills as expenses. It reads up to 200 mails at a time.",
     day: "Since",
     submit: "Read bills",
     working: "Looking through mail…",

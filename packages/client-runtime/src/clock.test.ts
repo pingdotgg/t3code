@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   deadlineStore,
   observeServerTime,
+  formatWorkingTimer,
   recordServerClock,
   secondTick,
   toServerClock,
@@ -197,5 +198,19 @@ describe("server clock", () => {
     const unrecorded = EnvironmentId.make("unrecorded");
     observeServerTime(unrecorded, HOUR, 1_000);
     expect(toServerClock(unrecorded, 1_000)).toBe(1_000);
+  });
+
+  it("says how long work has run by the host's clock when this device's is two minutes fast", () => {
+    const environmentId = EnvironmentId.make("device-fast");
+    const startedAt = "2026-12-02T10:00:00.000Z";
+    const startedAtMs = Date.parse(startedAt);
+    recordServerClock(environmentId, {
+      serverTimeMs: startedAtMs + 60_000,
+      requestedAtMs: startedAtMs + 180_000,
+      receivedAtMs: startedAtMs + 180_000,
+    });
+    expect(formatWorkingTimer(startedAt, environmentId, startedAtMs + 185_000)).toBe("1m 5s");
+    expect(formatWorkingTimer(startedAt, environmentId, startedAtMs + 60_000)).toBe("0s");
+    expect(formatWorkingTimer("not a time", environmentId, startedAtMs)).toBe("0s");
   });
 });

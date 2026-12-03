@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { kinAskDraft, kinDraftGoesWith, kinDraftKey, kinDraftPrefill } from "./kinDraft.ts";
+import {
+  kinAskDraft,
+  kinComposerDraftGoesWith,
+  kinComposerDraftKey,
+  kinDraftGoesWith,
+  kinDraftKey,
+  kinDraftPrefill,
+} from "./kinDraft.ts";
 
 describe("kinDraftPrefill", () => {
   it.each([
@@ -83,5 +90,10 @@ describe("kinDraftGoesWith", () => {
     ["a host whose id starts the same", kinDraftKey("env-ab", "org-1", "chat-1"), "env-a", false],
   ])("removing a host takes %s: %s", (_name, key, removed, goes) => {
     expect(kinDraftGoesWith(key, removed)).toBe(goes);
+    expect(kinComposerDraftGoesWith(kinComposerDraftKey(key), removed)).toBe(goes);
+  });
+
+  it("leaves a coding thread's composer draft alone", () => {
+    expect(kinComposerDraftGoesWith(kinDraftKey("env-a", "org-1", "chat-1"), "env-a")).toBe(false);
   });
 });

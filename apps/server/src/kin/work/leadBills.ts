@@ -77,7 +77,7 @@ export const addAnswer = (counts: {
   next:
     counts.added === 0
       ? "Nothing new to read. Say so in one line."
-      : "Kin reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
+      : "Avalon Flow reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
 });
 export const add = leadTool("KinBillTools.add", runAdd);
 

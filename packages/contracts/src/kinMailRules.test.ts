@@ -57,7 +57,7 @@ it("accepts queued mail rule runs with an event and keeps the earlier results re
     accepts({
       status: "not_yet",
       arrivalId: "arr_acf1102",
-      message: "Kin can't run mail rules yet. Nothing ran.",
+      message: "Avalon Flow can't run mail rules yet. Nothing ran.",
     }),
   ).toBe(true);
 });

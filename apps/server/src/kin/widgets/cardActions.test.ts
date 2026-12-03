@@ -725,7 +725,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
       assert.strictEqual(asked.value.untaken, "none");
       assert.strictEqual(
         asked.value.note,
-        "Kin won't take any answer on its own: no default was set.",
+        "Avalon Flow won't take any answer on its own: no default was set.",
       );
       const drawn = yield* kin.widget(asked.value.widgetId);
       const line = `Mark ${row.key} “Set up the appointments API” done`;
@@ -941,7 +941,7 @@ it.effect("a tap on an action option runs it once, as the server wrote it", () =
         value: {
           _tag: "KinChatError",
           reason: "invalid_state",
-          message: `detail is ${(room + 1).toLocaleString("en-US")} characters, and with the lines Kin adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`,
+          message: `detail is ${(room + 1).toLocaleString("en-US")} characters, and with the lines Avalon Flow adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`,
         },
       });
       assert.deepStrictEqual(
@@ -2609,8 +2609,8 @@ it.effect("a default Kin couldn't undo, or on a task changed since, waits for it
       assert.deepStrictEqual(
         asked.map((one) => one.note),
         [
-          "Kin won't take “Mark W-1 done” on its own: its task repeats. It stays as it is until they answer; say so, and set nothing to take it later.",
-          "Kin won't take “Mark W-2 done” on its own: its task was handed back.",
+          "Avalon Flow won't take “Mark W-1 done” on its own: its task repeats. It stays as it is until they answer; say so, and set nothing to take it later.",
+          "Avalon Flow won't take “Mark W-2 done” on its own: its task was handed back.",
           undefined,
           undefined,
         ],
@@ -3019,7 +3019,7 @@ it.effect("whoever holds a task a default closed hears once that an Undo reopene
       assert.deepStrictEqual((yield* events("finance")).slice(financeLater), [
         { key: `question-undone:${devAsk.question}`, tag: "deferral.due" },
       ]);
-      const told = `${devs.key} Print the Apex badges is open again: Rhea Rao undid a default Kin had taken.`;
+      const told = `${devs.key} Print the Apex badges is open again: Rhea Rao undid a default Avalon Flow had taken.`;
       assert.deepStrictEqual(yield* reopenedFor("dev"), [{ body: told }]);
       const [held] = yield* sql<{ delivered: number | null }>`SELECT delivered_at AS delivered
         FROM kin_held_posts WHERE org_id = ${orgId} AND person_id = 'dev'
@@ -3406,7 +3406,7 @@ it.effect(
         assert.deepStrictEqual(fact?.actor, { _tag: "agent", agentId: KinAgentId.make("finance") });
         assert.strictEqual(
           fact?.consequence,
-          `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Kin can't tell which it pays: TW/004 (${newest.key}) ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 1 more. Nothing is recorded until an owner or co-owner picks one.`,
+          `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Avalon Flow can't tell which it pays: TW/004 (${newest.key}) ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 1 more. Nothing is recorded until an owner or co-owner picks one.`,
         );
         assert.isUndefined(
           yield* kin.fact({ _tag: "people", people: [kin.person("zoya").personId] }),
@@ -3415,7 +3415,7 @@ it.effect(
         const state = card(widget);
         assert.strictEqual(
           state.detail?.split("\n\n")[0],
-          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Kin has no recent rate close to the one it implies, so Kin won't guess.`,
+          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so Avalon Flow won't guess.`,
         );
         assert.deepStrictEqual(
           state.options.map(({ label, action }) => [label, action?.line]),
@@ -3448,7 +3448,7 @@ it.effect("the fact counts every eligible invoice and names one with no number",
 
       assert.strictEqual(
         (yield* kin.fact())?.consequence,
-        `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Kin can't tell which it pays: ${newest.key} ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 2 more. Nothing is recorded until an owner or co-owner picks one.`,
+        `${kin.bank.key}, ₹83,500 received 15 Nov, names Tidewater Freight but none of Tidewater Freight's open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Avalon Flow can't tell which it pays: ${newest.key} ($1,000 owed); TW/002 (${second.key}) ($1,000 owed); TW/003 (${third.key}) ($1,000 owed); TW/001 (${kin.invoice.key}) ($1,000 owed); and 2 more. Nothing is recorded until an owner or co-owner picks one.`,
       );
       const state = card(yield* kin.ask());
       assert.deepStrictEqual(
@@ -3873,11 +3873,11 @@ it.effect.each(["part", "split", "declined", "edited"] as const)(
         assert.strictEqual(fact?.key, kin.factKey);
         assert.strictEqual(
           fact?.consequence,
-          `${bank.key}, ₹${answer === "part" ? "600" : "2,400"} received 15 Nov, names Tidewater Freight, and Kin can't tell which of Tidewater Freight's open invoices it pays: ${[first, second, invoice].map((row) => `${row.title} (${row.key}) (₹1,000 owed)`).join("; ")}. Nothing is recorded until an owner or co-owner chooses.`,
+          `${bank.key}, ₹${answer === "part" ? "600" : "2,400"} received 15 Nov, names Tidewater Freight, and Avalon Flow can't tell which of Tidewater Freight's open invoices it pays: ${[first, second, invoice].map((row) => `${row.title} (${row.key}) (₹1,000 owed)`).join("; ")}. Nothing is recorded until an owner or co-owner chooses.`,
         );
         assert.strictEqual(
           state.detail?.split("\n")[0],
-          `${bank.key}: ₹${answer === "part" ? "600" : "2,400"}.00 received 15 Nov from Tidewater Freight. It names no invoice; each option says what Kin will record.`,
+          `${bank.key}: ₹${answer === "part" ? "600" : "2,400"}.00 received 15 Nov from Tidewater Freight. It names no invoice; each option says what Avalon Flow will record.`,
         );
         assert.deepStrictEqual(
           state.options.map(({ label }) => label),
@@ -4008,7 +4008,7 @@ it.effect("an agent's same-currency split card leaves the rest as the client's c
       assert.isFalse(unnamed.ok);
       assert.include(
         JSON.stringify(unnamed.value),
-        `Kin can't tell which invoice ${bank.key} pays: name one or more after it, such as ${bank.key} `,
+        `Avalon Flow can't tell which invoice ${bank.key} pays: name one or more after it, such as ${bank.key} `,
       );
       const { row: stranger } = yield* records.create(orgId, ownerWrites, {
         list: "clients",
@@ -4154,7 +4154,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       for (const target of [typed.key, touched.key])
         assert.match(
           yield* refusal(target),
-          /was written or changed by an agent, so Kin can't take it/,
+          /was written or changed by an agent, so Avalon Flow can't take it/,
         );
       assert.match(
         yield* refusal(`${bank.key} ${invoice.key} extra extra extra extra extra`),
@@ -4163,13 +4163,13 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       // Ranked below the invoice the credit cites: refused, naming the one ranked first.
       assert.strictEqual(
         yield* refusal(`${bank.key} ${second.key}`),
-        `Kin ranks AM/26-27/001 (${invoice.key}) first for ${bank.key}, not ${second.key}. Offer "${bank.key} ${invoice.key}" instead.`,
+        `Avalon Flow ranks AM/26-27/001 (${invoice.key}) first for ${bank.key}, not ${second.key}. Offer "${bank.key} ${invoice.key}" instead.`,
       );
       // Two invoices level for one credit: the credit alone is refused, each pair is drawable.
       const level = yield* credit("NEFT CR-HARBOURLINE LOGISTICS", 95_000, "INVTN0000000045");
       assert.strictEqual(
         yield* refusal(level.key),
-        `${level.key} fits AM/26-27/001 (${invoice.key}) and AM/26-27/002 (${second.key}) equally, so Kin can't pick one. Offer one option per invoice, with targets "${level.key} ${invoice.key}" and "${level.key} ${second.key}".`,
+        `${level.key} fits AM/26-27/001 (${invoice.key}) and AM/26-27/002 (${second.key}) equally, so Avalon Flow can't pick one. Offer one option per invoice, with targets "${level.key} ${invoice.key}" and "${level.key} ${second.key}".`,
       );
       const levelCard = yield* ask(`${level.key} ${second.key}`, "Which invoice is it?");
       assert.isTrue(levelCard.ok, JSON.stringify(levelCard.value));
@@ -4305,7 +4305,7 @@ it.effect("a tap records a bank credit as the invoice's payment the matcher rank
       assert.strictEqual(reopened?.subject.key, second.key);
       assert.match(
         String((yield* ask(`${bank.key} ${invoice.key}`, "October after all?")).value.message),
-        /^Kin ranks AM\/26-27\/002/,
+        /^Avalon Flow ranks AM\/26-27\/002/,
       );
 
       // A part payment says what stays owed.
@@ -4830,7 +4830,7 @@ it.effect(
         assert.match(yield* refusal(typed.key), /was written or changed by an agent/);
         assert.strictEqual(
           yield* refusal(short.key),
-          `${short.key} names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Kin marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
+          `${short.key} names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Avalon Flow marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.`,
         );
 
         const label = "Mark Zoya Rao's 3 expenses repaid";
@@ -4992,7 +4992,7 @@ it.effect(
         assert.notInclude(yield* told, factKey);
         assert.strictEqual(
           yield* refusal(bank.key),
-          `A person set ${bank.key} back to Unexplained after a card marked it repaid, so Kin offers no card for it.`,
+          `A person set ${bank.key} back to Unexplained after a card marked it repaid, so Avalon Flow offers no card for it.`,
         );
       }).pipe(Effect.provide(layer)),
     ),

@@ -23,8 +23,8 @@ import { kinSentences } from "./kinScreenState.ts";
 
 /** Settings › Kin's computer, and the trouble card in the owner's chat: one set of words. */
 export const KIN_HOST_COPY = {
-  title: "Kin's computer",
-  purpose: "How Kin's computer is doing.",
+  title: "Avalon Flow's computer",
+  purpose: "How Avalon Flow's computer is doing.",
   space: "Space",
   backups: "Backups",
   agents: "Agents",
@@ -38,27 +38,29 @@ export const KIN_HOST_COPY = {
   copyDetails: KIN_TROUBLE_ACTION_LABELS.copy_details,
   copied: "Copied",
   details: "Technical details",
-  unreadable: "Couldn't load how Kin's computer is doing.",
+  unreadable: "Couldn't load how Avalon Flow's computer is doing.",
   onlyOwner: {
-    title: "Kin's computer isn't open to you",
-    detail: "Kin's computer is looked after by whoever runs this Kin.",
+    title: "Avalon Flow's computer isn't open to you",
+    detail: "The person who runs this Avalon Flow looks after its computer.",
   },
-  measuring: "Kin is still measuring what uses the space.",
-  noSpaceReading: "Kin couldn't read how much space is left.",
+  measuring: "Avalon Flow is still measuring what uses the space.",
+  noSpaceReading: "Avalon Flow couldn't read how much space is left.",
   low: "Low",
   out: "Full",
   /** Under a low or full disk's bar: what to do, and what running out means. */
-  lowDetail: "Free up space on Kin's computer. When it runs out, agents pause until some is freed.",
+  lowDetail:
+    "Free up space on Avalon Flow's computer. When it runs out, agents pause until some is freed.",
   failing: "Failing",
   notSetUp:
-    "Nightly backups aren't set up on this computer. Whoever set up Kin's computer can turn them on.",
+    "Nightly backups aren't set up on this computer. Whoever set up Avalon Flow's computer can turn them on.",
   noBackupYet: "No good backup yet",
   lastFailed: "Last try failed",
   version: "Version",
   restarted: "Last restarted",
   nothingFailing: "Nothing is failing.",
-  signInOnComputer: "Sign in again from Kin on a computer: Settings › This computer › AI accounts.",
-  kinData: "Kin's data",
+  signInOnComputer:
+    "Sign in again from Avalon Flow on a computer: Settings › This computer › AI accounts.",
+  kinData: "Avalon Flow's data",
   temporary: "Temporary files",
   everythingElse: "Everything else on this computer",
   fixed: "Fixed",
@@ -75,7 +77,7 @@ const KIN_TROUBLE_TITLES: Readonly<Record<KinTroubleCause, string>> = {
   daily_limit: "Daily limit reached",
   unreachable: "AI provider unreachable",
   connection: "Connection needs signing in",
-  restart: "Kin restarted",
+  restart: "Avalon Flow restarted",
   backup: "No recent backup",
   unknown: "Something went wrong",
   memory: "Saved memory unavailable",
@@ -290,7 +292,8 @@ export function kinHostPageView(status: KinHostStatus, now: number): KinHostPage
 }
 
 /** Why a tap on Kin's computer didn't go through, in the words every Kin screen uses. */
-export const kinHostFailed = (cause: unknown) => kinFailure(cause, "Kin couldn't do that.").text;
+export const kinHostFailed = (cause: unknown) =>
+  kinFailure(cause, "Avalon Flow couldn't do that.").text;
 
 /** What Free up space now did, in one line. */
 export const kinFreeSpaceLine = (result: KinHostFreeSpaceResult) => {
@@ -299,7 +302,9 @@ export const kinFreeSpaceLine = (result: KinHostFreeSpaceResult) => {
   if (!result.ran || result.removed + builds + backups === 0) return "Nothing old to clear";
   // What went, by kind: "3 old versions of Kin, 2 old backups".
   const what = [
-    ...(builds > 0 ? [plural(builds, "old version of Kin", "old versions of Kin")] : []),
+    ...(builds > 0
+      ? [plural(builds, "old version of Avalon Flow", "old versions of Avalon Flow")]
+      : []),
     ...(backups > 0 ? [plural(backups, "old backup", "old backups")] : []),
     ...(result.removed > 0 && builds + backups > 0 ? ["old temporary files"] : []),
   ].join(", ");
@@ -317,8 +322,8 @@ export const kinBackUpLine = (result: KinHostBackUpResult) =>
     : result.reason === "not_set_up"
       ? "Backups aren't set up on this computer yet."
       : result.reason === "unit_missing"
-        ? "This computer has no backup service. Whoever set up Kin's computer can add it."
-        : "The backup couldn't start. Whoever set up Kin's computer can look at its backup service.";
+        ? "This computer has no backup service. Whoever set up Avalon Flow's computer can add it."
+        : "The backup couldn't start. Whoever set up Avalon Flow's computer can look at its backup service.";
 
 /** What Try again did, in one line. */
 export const kinRetryLine = (result: KinHostRetryResult) =>

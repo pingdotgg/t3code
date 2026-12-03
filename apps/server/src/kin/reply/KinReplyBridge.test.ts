@@ -1240,7 +1240,7 @@ it.effect.each<{
       "## Needs you\n- One card waits.\n\n## Money\n- Nothing new came in.\n\n## Coming up\n- M-1 on 5 Dec.",
     ],
     stored: [
-      "## Needs you\n- One card waits.\n\n## Money\n- Nothing new came in.\n- Corran Tiles owes €1,200 on CT/101, 14 days overdue; no reminder sent through Kin yet.\n\n## Coming up\n- M-1 on 5 Dec.",
+      "## Needs you\n- One card waits.\n\n## Money\n- Nothing new came in.\n- Corran Tiles owes €1,200 on CT/101, 14 days overdue; no reminder sent through Avalon Flow yet.\n\n## Coming up\n- M-1 on 5 Dec.",
     ],
   },
   {
@@ -1267,7 +1267,7 @@ it.effect.each<{
     overdue: true,
     written: [],
     stored: [
-      `${ReplyBridge.QUIET_PAGE}\n\n## Money\n\n- Corran Tiles owes €1,200 on CT/101, 14 days overdue; no reminder sent through Kin yet.`,
+      `${ReplyBridge.QUIET_PAGE}\n\n## Money\n\n- Corran Tiles owes €1,200 on CT/101, 14 days overdue; no reminder sent through Avalon Flow yet.`,
     ],
   },
   {
@@ -1471,9 +1471,9 @@ it.effect.each([
     if (row.measured === true)
       assert.include(
         after,
-        "How Kin did:\n- Things Kin said it would do: 1 came due, 1 on time, 0 late, 0 missed.",
+        "How Avalon Flow did:\n- Things Avalon Flow said it would do: 1 came due, 1 on time, 0 late, 0 missed.",
       );
-    else assert.notInclude(after, "How Kin did:");
+    else assert.notInclude(after, "How Avalon Flow did:");
     assert.lengthOf(bodies.join("\n").split(WEEK_FIGURES_TITLE), 2);
     assert.lengthOf(bodies, row.words.length > 15_000 ? 2 : 1);
     // One page: figures that follow it are ordinary messages, with no greeting of their own.
@@ -1701,7 +1701,7 @@ it.effect.each([
             });
             if (ownOutcome) {
               const sql = yield* SqlClient.SqlClient;
-              yield* sql`UPDATE kin_widgets SET state_json = json_set(state_json, '$.outcome', json(${JSON.stringify({ title: "Updated", text: "Kin recorded it." })}))
+              yield* sql`UPDATE kin_widgets SET state_json = json_set(state_json, '$.outcome', json(${JSON.stringify({ title: "Updated", text: "Avalon Flow recorded it." })}))
             WHERE widget_id = ${card.widgetId}`;
             }
             return (base: WakeupEventBase) =>
@@ -1767,7 +1767,7 @@ it.effect.each([
       const card = history.widgets.find((widget) => widget.type === "choice");
       assert.isNotNull(card?.closedAt);
       const expected = ownOutcome
-        ? { title: "Updated", text: "Kin recorded it." }
+        ? { title: "Updated", text: "Avalon Flow recorded it." }
         : separate
           ? undefined
           : { title: "You chose “Wednesday”", text: reply };
@@ -2543,7 +2543,7 @@ it.effect("keeps a run that couldn't sign in out of the chat, and says so once p
     yield* fail(wakeupId);
     yield* fail(yield* retry());
     const line =
-      "Ada couldn't start: its AI account is signed out. Kin is keeping this and will run it as soon as it can.";
+      "Ada couldn't start: its AI account is signed out. Avalon Flow is keeping this and will run it as soon as it can.";
     assert.deepStrictEqual(
       (yield* posted).map((row) => [row.body, row.authorKind]),
       [[line, "system"]],
@@ -2559,7 +2559,7 @@ it.effect("keeps a run that couldn't sign in out of the chat, and says so once p
     yield* bridge.failed({ orgId: owner.orgId, wakeupId: yield* retry(), lane, outcome: "model" });
     assert.strictEqual(
       (yield* posted).at(-1)?.body,
-      "Ada couldn't start: its AI account doesn't offer the model it's set to use. Kin is keeping this and will run it as soon as it can.",
+      "Ada couldn't start: its AI account doesn't offer the model it's set to use. Avalon Flow is keeping this and will run it as soon as it can.",
     );
     yield* chats.send(owner, { chatId, body: "Hello?", clientMessageId: "program" });
     yield* bridge.failed({
@@ -2570,7 +2570,7 @@ it.effect("keeps a run that couldn't sign in out of the chat, and says so once p
     });
     assert.strictEqual(
       (yield* posted).at(-1)?.body,
-      "Ada couldn't start: Kin couldn't run its AI program. Kin is keeping this and will run it as soon as it can.",
+      "Ada couldn't start: Avalon Flow couldn't run its AI program. Avalon Flow is keeping this and will run it as soon as it can.",
     );
     // A retry says so once; the next retry before anyone writes adds nothing. Before the long
     // wait it says when, from the wait the queue sets.
@@ -2587,8 +2587,8 @@ it.effect("keeps a run that couldn't sign in out of the chat, and says so once p
     assert.deepStrictEqual(
       (yield* posted).slice(before).map((row) => row.body),
       [
-        "Ada couldn't start: Kin couldn't reach the AI provider. Trying again in a moment.",
-        "Ada couldn't start: Kin couldn't reach the AI provider. Trying once more in about 15 minutes.",
+        "Ada couldn't start: Avalon Flow couldn't reach the AI provider. Trying again in a moment.",
+        "Ada couldn't start: Avalon Flow couldn't reach the AI provider. Trying once more in about 15 minutes.",
       ],
     );
     // Held for a cause the owner fixes: said once, why, and that the request waits.
@@ -2602,7 +2602,7 @@ it.effect("keeps a run that couldn't sign in out of the chat, and says so once p
     });
     assert.strictEqual(
       (yield* posted).at(-1)?.body,
-      "Ada couldn't start: Kin's computer ran out of space. Kin is keeping this and will run it as soon as it can.",
+      "Ada couldn't start: Avalon Flow's computer ran out of space. Avalon Flow is keeping this and will run it as soon as it can.",
     );
     // Shown in the chat, never pushed: the owner's one notice for the cause is what rings.
     assert.deepStrictEqual(
@@ -2629,7 +2629,7 @@ it.effect("settles only the failure notices whose request ran again", () =>
     };
     yield* bridge.failed({ orgId, wakeupId, lane, outcome: "retrying", cause: "unknown" });
     const original =
-      "Chief of staff couldn't start: something went wrong that Kin doesn't recognise.";
+      "Chief of staff couldn't start: something went wrong that Avalon Flow doesn't recognise.";
     const snapshot = (yield* posted).map((row) => row.body);
     assert.deepStrictEqual(snapshot, [`${original} Trying again in a moment.`]);
     const unrelated = KinWakeupId.make("unrelated");
@@ -2742,9 +2742,12 @@ it.effect.each([
 it.effect.each([
   {
     told: true,
-    line: "Ada is unavailable right now. Kin has told the owner, and will run this as soon as it can.",
+    line: "Ada is unavailable right now. Avalon Flow has told the owner, and will run this as soon as it can.",
   },
-  { told: false, line: "Ada is unavailable right now. Kin will run this as soon as it can." },
+  {
+    told: false,
+    line: "Ada is unavailable right now. Avalon Flow will run this as soon as it can.",
+  },
 ])(
   "tells a shared chat only that the lead is unavailable, and that the owner knows only if told (told $told)",
   ({ told, line }) =>
@@ -3574,28 +3577,28 @@ it.effect("a bills turn that fails posts nothing: the batch's card tells what wa
 it.effect.each([
   {
     name: "nothing it held is lost",
-    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Kin couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
+    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Avalon Flow couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
   },
   {
     name: "new mail it carried",
     mail: true,
-    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Kin couldn't reach the AI provider. The next check-in covers it, except the new items from connections it would have listed.",
+    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Avalon Flow couldn't reach the AI provider. The next check-in covers it, except the new items from connections it would have listed.",
   },
   {
     name: "a fact three check-ins missed",
     missedThrice: true,
-    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Kin couldn't reach the AI provider. The next check-in covers it, except 1 open item it has now missed three times.",
+    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Avalon Flow couldn't reach the AI provider. The next check-in covers it, except 1 open item it has now missed three times.",
   },
   {
     name: "a standing notice",
     trouble: true,
-    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Kin couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
+    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Avalon Flow couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
   },
   { name: "a deliberate skip", skip: true, said: undefined },
   {
     name: "quiet hours",
     quiet: true,
-    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Kin couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
+    said: "Afternoon check-in didn't run at 3:12 pm (Wed 25 Nov) because Avalon Flow couldn't reach the AI provider. Nothing was lost: the next check-in covers it.",
   },
   {
     name: "a run that took too long",
@@ -3939,7 +3942,7 @@ it.effect("an update refused for a reason Kin didn't give reads the agent's own 
     assert.strictEqual(refused.reason, "withheld");
     assert.strictEqual(
       refused.message,
-      "Not shown, for a reason Kin didn't give; your message stays as it was posted. Don't try the same update again.",
+      "Not shown, for a reason Avalon Flow didn't give; your message stays as it was posted. Don't try the same update again.",
     );
     assert.deepStrictEqual(yield* posted, before);
   }).pipe(Effect.provide(layer)),
@@ -4799,7 +4802,7 @@ it.effect("a rejected database write tells the chat to send the message again", 
     yield* expectWithheldNotice(
       turn,
       "kin-no-reply",
-      "Finance's reply couldn't be posted: Kin couldn't save it just now. Send your message again.",
+      "Finance's reply couldn't be posted: Avalon Flow couldn't save it just now. Send your message again.",
     );
   }).pipe(Effect.provide(layer)),
 );
@@ -4933,7 +4936,7 @@ it.effect("an unknown refusal shows Retry and logs the rejecting error once", ()
     yield* expectWithheldNotice(
       turn,
       "kin-no-reply",
-      "Finance's reply couldn't be posted: Kin couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Kin.",
+      "Finance's reply couldn't be posted: Avalon Flow couldn't post it for a reason it didn't expect, and logged why. Ask again, and if this line comes back, tell whoever looks after Avalon Flow.",
     );
     assert.deepStrictEqual(
       logs.filter(

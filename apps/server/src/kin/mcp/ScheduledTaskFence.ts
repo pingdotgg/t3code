@@ -11,7 +11,7 @@ const isKinTask = (id: string) => id.startsWith(KIN_TASK_PREFIX);
 const refuse = (taskId: ScheduledTaskId) =>
   Effect.fail(
     new ScheduledTaskError({
-      message: `Scheduled task ${taskId} is managed by Kin. Agents can list it but cannot change, run or delete it.`,
+      message: `Scheduled task ${taskId} is managed by Avalon Flow. Agents can list it but cannot change, run or delete it.`,
       taskId,
     }),
   );

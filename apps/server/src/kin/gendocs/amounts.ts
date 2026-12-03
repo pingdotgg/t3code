@@ -90,7 +90,7 @@ const documented = Effect.fn("KinDocAmounts.documented")(function* (
     if ("error" in figures)
       return {
         _tag: "refused",
-        reason: `Kin can't work out what its ${recipe.name} document comes to: ${figures.error}.`,
+        reason: `Avalon Flow can't work out what its ${recipe.name} document comes to: ${figures.error}.`,
       } satisfies Documented;
     if (
       found !== undefined &&
@@ -270,7 +270,7 @@ const believed = Effect.fn("KinDocAmounts.believed")(function* (orgId: KinOrgId,
   const now = yield* documented(orgId, entry).pipe(Effect.orElseSucceed(() => undefined));
   return now?._tag === "figures"
     ? `Its document comes to ${formatMoney(now.figures.total)} with today's details, which may not be what it showed when it was issued: confirm that, or tell your agent the right amount, and it records it.`
-    : "Kin can't tell its amount from a document: tell your agent its amount, and it records it.";
+    : "Avalon Flow can't tell its amount from a document: tell your agent its amount, and it records it.";
 });
 
 /**

@@ -36,7 +36,9 @@ export class KinIdentityConfig extends Context.Service<
   static readonly layer = Layer.effect(
     KinIdentityConfig,
     Config.all({
-      orgName: Config.schema(TrimmedNonEmptyString, "KIN_ORG_NAME").pipe(Config.withDefault("Kin")),
+      orgName: Config.schema(TrimmedNonEmptyString, "KIN_ORG_NAME").pipe(
+        Config.withDefault("Avalon Flow"),
+      ),
       ownerHandle: Config.schema(TrimmedNonEmptyString, "KIN_OWNER_HANDLE").pipe(
         Config.withDefault("owner"),
       ),
@@ -175,19 +177,19 @@ export class KinIdentity extends Context.Service<
         if (caller === undefined || caller.subagent === true)
           return yield* new KinChatError({
             reason: "not_allowed",
-            message: "Kin agent identity required.",
+            message: "Avalon Flow agent identity required.",
           });
         const row = yield* repository.findAgentThread(caller.threadId);
         if (Option.isNone(row) || row.value.endedAt !== null)
           return yield* new KinChatError({
             reason: "not_allowed",
-            message: "Kin agent thread is not active.",
+            message: "Avalon Flow agent thread is not active.",
           });
         const agent = yield* repository.getAgent(row.value);
         if (Option.isNone(agent) || agent.value.retiredAt !== null)
           return yield* new KinChatError({
             reason: "not_allowed",
-            message: "Kin agent identity required.",
+            message: "Avalon Flow agent identity required.",
           });
         return { caller, thread: row.value, agent: agent.value };
       });
@@ -240,7 +242,7 @@ export class KinIdentity extends Context.Service<
           if (!(yield* repository.hasRunningWakeup({ ...thread, caller })))
             return yield* new KinChatError({
               reason: "not_allowed",
-              message: "Kin wake-up is not running.",
+              message: "Avalon Flow wake-up is not running.",
             });
           return {
             _tag: "agent",
@@ -256,7 +258,7 @@ export class KinIdentity extends Context.Service<
           if (agent.pausedAt !== null)
             return yield* new KinChatError({
               reason: "not_allowed",
-              message: "Kin agent is paused.",
+              message: "Avalon Flow agent is paused.",
             });
         }),
         agentForWakeup: Effect.fn("KinIdentity.agentForWakeup")(
@@ -311,7 +313,7 @@ export class KinIdentity extends Context.Service<
             if (Option.isNone(row))
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             const ended = yield* repository.endAgentThread({
               ...input,

@@ -5,7 +5,7 @@ export const KIN_SET_UP = {
   question: "What does your company sell, and to whom?",
   example:
     "For example: a mobile puzzle game, paid in-app and by subscription, for casual players.",
-  hint: "Optional. Kin uses it to suggest a set-up that fits.",
+  hint: "Optional. Avalon Flow uses it to suggest a set-up that fits.",
   max: KIN_SELLS_MAX,
   /** Settings › Sections, owner level only. */
   title: "Your kind of company",
@@ -15,7 +15,7 @@ export const KIN_SET_UP = {
   noChief: "This needs a Chief of staff. Add one under Agents.",
   failed: "Couldn't open the chat with your Chief of staff.",
   /** The message the action sends as the owner's own. */
-  ask: "Set Kin up for my kind of company. Go by What we sell, and ask me what we sell if it doesn't say.",
+  ask: "Set Avalon Flow up for my kind of company. Go by What we sell, and ask me what we sell if it doesn't say.",
 } as const;
 
 /** A lead in the Chief of staff's seat, by the same reading of its area as the host's. */
@@ -47,4 +47,4 @@ export function kinWhatWeSellAnswer(body: string): string | null {
 
 /** The intro's line in the Chief of staff's first chat when the company said what it sells. */
 export const kinIntroSetUpLine = (agentName: string, answer: string) =>
-  `You said you sell: ${answer.replace(/[.!?\s]+$/, "")}. Say hello and ${agentName} will suggest how to set Kin up for that.`;
+  `You said you sell: ${answer.replace(/[.!?\s]+$/, "")}. Say hello and ${agentName} will suggest how to set Avalon Flow up for that.`;

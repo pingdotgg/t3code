@@ -65,11 +65,12 @@ describe("kinAddressSentencePieces", () => {
       ["Read ", "bills ", "from ", "billing@", "inkspot.", "example?"],
     ],
     [
-      "Read by Kin from a mail from billing@inkspot.example, received Nov 27.",
+      "Read by Avalon Flow from a mail from billing@inkspot.example, received Nov 27.",
       [
         "Read ",
         "by ",
-        "Kin ",
+        "Avalon ",
+        "Flow ",
         "from ",
         "a ",
         "mail ",
@@ -181,12 +182,12 @@ describe("kinBankSenderAddNotice", () => {
     [
       " Alerts@HarborBank.example ",
       "Rhea",
-      "Kin already counts this address as Harbor Bank's for the account ending 4821, and adding it here replaces that with the bank name and endings below.",
+      "Avalon Flow already counts this address as Harbor Bank's for the account ending 4821, and adding it here replaces that with the bank name and endings below.",
     ],
     [
       "multi@harborbank.example",
       "Rhea",
-      "Kin already counts this address as Harbor Bank's for the accounts ending 4821 and 7310, and adding it here replaces that with the bank name and endings below.",
+      "Avalon Flow already counts this address as Harbor Bank's for the accounts ending 4821 and 7310, and adding it here replaces that with the bank name and endings below.",
     ],
     [
       "notices@harborbank.example",
@@ -206,12 +207,12 @@ describe("kinBankSenderAddNotice", () => {
     [
       "unasked@harborbank.example",
       "Rhea",
-      "Kin will ask Rhea about this address in chat; adding it here counts its alerts now.",
+      "Avalon Flow will ask Rhea about this address in chat; adding it here counts its alerts now.",
     ],
     [
       "unasked@harborbank.example",
       null,
-      "Kin will ask the owner about this address in chat; adding it here counts its alerts now.",
+      "Avalon Flow will ask the owner about this address in chat; adding it here counts its alerts now.",
     ],
     ["old@harborbank.example", "Rhea", null],
     ["new@harborbank.example", "Rhea", null],
@@ -326,8 +327,8 @@ describe("kinBankSenderRowView", () => {
   it.each([
     [undefined, "Rhea", "Waiting for Rhea to answer in chat"],
     [true, "Rhea", "Waiting for Rhea to answer in chat"],
-    [false, "Rhea", "Kin will ask Rhea about this address in chat"],
-    [false, null, "Kin will ask the owner about this address in chat"],
+    [false, "Rhea", "Avalon Flow will ask Rhea about this address in chat"],
+    [false, null, "Avalon Flow will ask the owner about this address in chat"],
   ])("a Waiting row asked in chat %j says so only once Kin has asked", (asked, owner, line) => {
     const row = makeRow({ state: "waiting", accounts: [], decidedBy: null, decidedAt: null });
     const view = kinBankSenderRowView(asked === undefined ? row : { ...row, askedInChat: asked }, {

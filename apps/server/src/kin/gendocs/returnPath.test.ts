@@ -101,7 +101,7 @@ it.effect("takes only named, plain, regular files of the type their names say", 
         ["out/../secret.pdf", "it isn't a plain file name in out/"],
         ["/etc/passwd", "it isn't a plain file name in out/"],
         ["out/sub/inner.pdf", "it isn't a plain file name in out/"],
-        ["secret.exe", ".exe isn't a file type Kin takes back"],
+        ["secret.exe", ".exe isn't a file type Avalon Flow takes back"],
         [
           "macro.xlsx",
           "it's an XLSX that carries xl/vbaProject.bin, which runs, embeds or fetches content",
@@ -120,7 +120,7 @@ it.effect("takes only named, plain, regular files of the type their names say", 
       [
         [
           "macro.xlsx",
-          "Kin takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
+          "Avalon Flow takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
         ],
       ],
     );

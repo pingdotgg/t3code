@@ -32,6 +32,7 @@ const running: ScopeState = {
   loadState: "loaded",
   activeState: "active",
   result: "success",
+  oomPolicy: "stop",
   oomKills: 0,
   populated: true,
 };
@@ -50,6 +51,7 @@ describe("classifyScope", () => {
 interface FakeUnit {
   activeState: string;
   result: string;
+  oomPolicy?: string;
   controlGroup?: string;
 }
 
@@ -69,20 +71,27 @@ const withFakeSystemd = <A, E>(
     refusedProperty,
     leftovers = false,
     liveOwner = false,
+    noBinSh = false,
+    noScopes = false,
+    relativePath = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly stopFails?: boolean;
     readonly refusedProperty?: string;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly noBinSh?: boolean;
+    readonly noScopes?: boolean;
+    readonly relativePath?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
     const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-agent-scope-"));
-    for (const name of ["systemd-run", "systemctl", "agent"]) {
+    for (const name of ["systemd-run", "systemctl", "agent", "sh"]) {
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
+    const searchPath = relativePath ? NodePath.relative(process.cwd(), bin) : bin;
     const units = new Map<string, FakeUnit>();
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
@@ -121,7 +130,7 @@ const withFakeSystemd = <A, E>(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
               : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
-                  `ControlGroup=${state.controlGroup ?? ""}\n`,
+                  `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
         }),
     });
@@ -134,13 +143,20 @@ const withFakeSystemd = <A, E>(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provideService(HostProcess.Environment, { PATH: bin, XDG_RUNTIME_DIR: "/run/user/1" }),
+      Effect.provideService(
+        HostProcess.Environment,
+        noScopes ? { PATH: searchPath } : { PATH: searchPath, XDG_RUNTIME_DIR: "/run/user/1" },
+      ),
       Effect.provideService(FileSystem.FileSystem, {
         ...fileSystem,
+        exists: (path) =>
+          noBinSh && path === "/bin/sh" ? Effect.succeed(false) : fileSystem.exists(path),
         readFileString: (path, encoding) =>
           path === "/proc/meminfo"
             ? Effect.sync(() => `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`)
             : fileSystem.readFileString(path.replace("/sys/fs/cgroup", cgroupRoot), encoding),
+        readDirectory: (path, options) =>
+          fileSystem.readDirectory(path.replace("/sys/fs/cgroup", cgroupRoot), options),
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
@@ -171,7 +187,15 @@ const exitedAgent = (
   units: Map<string, FakeUnit>,
   cgroupRoot: string,
   unit: string,
-  { populated, oomKills }: { readonly populated: boolean; readonly oomKills: number | undefined },
+  {
+    populated,
+    oomKills,
+    oomPolicy = "stop",
+  }: {
+    readonly populated: boolean;
+    readonly oomKills: number | undefined;
+    readonly oomPolicy?: string;
+  },
 ) => {
   const controlGroup = `/${unit}`;
   NodeFS.mkdirSync(NodePath.join(cgroupRoot, controlGroup), { recursive: true });
@@ -186,7 +210,7 @@ const exitedAgent = (
       `low 0\nhigh 0\nmax 0\noom ${oomKills}\noom_kill ${oomKills}\noom_group_kill 0\n`,
     );
   }
-  units.set(unit, { activeState: "active", result: "success", controlGroup });
+  units.set(unit, { activeState: "active", result: "success", oomPolicy, controlGroup });
 };
 
 const stopsOf = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
@@ -199,13 +223,36 @@ const launchCodex = (
   makeCodexAppServerSpawnCommand({ command: "agent", args: ["app-server"], threadId, env }).pipe(
     Effect.provideService(AgentScope, scope),
     Effect.provideService(HostProcess.Platform, "linux"),
-    Effect.map((command) => {
+    Effect.map(({ command }) => {
       assert(ChildProcess.isStandardCommand(command));
       return command;
     }),
   );
 
 describe("AgentScope service", () => {
+  it.effect("launches through sh from PATH when the host has no /bin/sh", () =>
+    Effect.gen(function* () {
+      const withScopes = yield* withFakeSystemd(({ scope }) =>
+        scope.wrap({ command: "agent", args: [], name: "t" }),
+      );
+      expect(withScopes.command).toBe("/bin/sh");
+      for (const noScopes of [false, true]) {
+        for (const relativePath of [false, true]) {
+          const launch = yield* withFakeSystemd(
+            ({ scope }) => scope.wrap({ command: "agent", args: [], name: "t" }),
+            { noBinSh: true, noScopes, relativePath },
+          );
+          expect(NodePath.basename(launch.command)).toBe("sh");
+          expect(launch.command).not.toBe("/bin/sh");
+          expect(NodePath.isAbsolute(launch.command)).toBe(true);
+          expect(launch.shell).toBe(launch.command);
+          expect(NodePath.basename(String(launch.args.at(-1)))).toBe("agent");
+          if (noScopes) expect(launch.args).not.toContain("--scope");
+        }
+      }
+    }),
+  );
+
   it.effect("labels a thread from its newest scope until its next session clears it", () =>
     withFakeSystemd(({ scope, units }) =>
       Effect.gen(function* () {
@@ -343,6 +390,37 @@ describe("AgentScope service", () => {
           }),
         { oomPolicy },
       ),
+  );
+
+  it.effect("reports each live agent scope's cgroup with the thread that owns it", () =>
+    withFakeSystemd(({ scope, units, cgroupRoot, stateDir }) =>
+      Effect.gen(function* () {
+        expect(yield* scope.controlGroups).toBeUndefined();
+        units.set("app-t3code-agents.slice", {
+          activeState: "active",
+          result: "success",
+          controlGroup: "/agents",
+        });
+        const agent = yield* scope.wrap({
+          command: "agent",
+          args: [],
+          name: "claude",
+          threadId: "a",
+        });
+        const codex = yield* launchCodex(scope, "b");
+        const owned = NodePath.join("/agents", ownedAgentSlice(stateDir));
+        for (const unit of [unitOf(agent), unitOf(codex)]) {
+          NodeFS.mkdirSync(NodePath.join(cgroupRoot, owned, unit), { recursive: true });
+        }
+
+        const groups = yield* scope.controlGroups;
+        expect(groups?.slice).toBe("/agents");
+        expect(groups?.scopes.toSorted((a, b) => a.agent.localeCompare(b.agent))).toEqual([
+          { path: NodePath.join(owned, unitOf(agent)), threadId: "a", agent: "claude" },
+          { path: NodePath.join(owned, unitOf(codex)), threadId: undefined, agent: "codex" },
+        ]);
+      }),
+    ),
   );
 
   it.effect("keeps a running scope while hundreds of other threads launch", () =>
@@ -532,6 +610,21 @@ describe("AgentScope service", () => {
           }),
         { oomPolicy },
       ),
+  );
+
+  it.effect("stops a shared Codex scope after a tool in it was OOM-killed", () =>
+    withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+      Effect.gen(function* () {
+        const unit = unitOf(yield* launchCodex(scope, "a"));
+        exitedAgent(units, cgroupRoot, unit, {
+          populated: true,
+          oomKills: 1,
+          oomPolicy: "continue",
+        });
+        yield* scope.stop(unit);
+        expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
+      }),
+    ),
   );
 
   it.effect("reports failed daemon cleanup without failing session teardown", () => {

@@ -172,23 +172,25 @@ describe("how fast Kin hears from GitHub", () => {
         router: false, // The row has no links inside Kin.
       },
     );
-    await expect.element(page.getByText("How fast Kin hears from GitHub")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("How fast Avalon Flow hears from GitHub"))
+      .not.toBeInTheDocument();
   });
 
   it("lets an owner tell Kin to set the webhook of an App it didn't make", async () => {
     setup(null);
     await using _screen = await render(offered(), { router: false }); // No links inside Kin.
-    await expect.element(page.getByText(/Kin didn't make this GitHub App/)).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Let Kin set it up" }));
+    await expect.element(page.getByText(/Avalon Flow didn't make this GitHub App/)).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Let Avalon Flow set it up" }));
     await vi.waitFor(() => expect(host.allows).toEqual([{ orgId: target.orgId }]));
   });
 
   it("shows the offer without its button to someone the host doesn't let", async () => {
     setup(null, false);
     await using _screen = await render(offered(), { router: false }); // No links inside Kin.
-    await expect.element(page.getByText(/Kin didn't make this GitHub App/)).toBeVisible();
+    await expect.element(page.getByText(/Avalon Flow didn't make this GitHub App/)).toBeVisible();
     await expect
-      .element(page.getByRole("button", { name: "Let Kin set it up" }))
+      .element(page.getByRole("button", { name: "Let Avalon Flow set it up" }))
       .not.toBeInTheDocument();
   });
 });

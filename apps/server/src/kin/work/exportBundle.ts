@@ -26,7 +26,7 @@ import type { PayloadSigner } from "../../auth/PayloadSigner.ts";
 import type { SecretStoreError } from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
-import { accessSql, mayDo } from "../people/KinAccess.ts";
+import { accessSql, ownerLevel } from "../people/KinAccess.ts";
 import type {
   ImportClient,
   ImportEntry,
@@ -93,8 +93,7 @@ export const theOrgOwner = Effect.fn("KinExport.owner")(function* (
   orgId: KinOrgId,
 ) {
   const person = people.find((one) => one.orgId === orgId);
-  if (person === undefined || !(yield* mayDo(orgId, person.personId, "owner_level")))
-    return yield* ownerOnly;
+  if (person === undefined || !(yield* ownerLevel(orgId, person.personId))) return yield* ownerOnly;
   return person;
 });
 
@@ -576,14 +575,14 @@ const make = Effect.fn("KinExport.make")(function* (
   );
 
   const readme = [
-    `Everything Kin keeps for ${org?.name ?? "the company"}, taken out on ${dayIn(yield* Clock.currentTimeMillis, zone)}.`,
+    `Everything Avalon Flow keeps for ${org?.name ?? "the company"}, taken out on ${dayIn(yield* Clock.currentTimeMillis, zone)}.`,
     "",
     KIN_EXPORT_HOLDS,
     "",
     KIN_EXPORT_LEAVES,
     "",
     "kin.jsonl  Clients, contacts, projects, every list and its entries with their payments, in the format `kin import` reads.",
-    "           Restore it on the computer running Kin with: t3 kin import --file kin.jsonl --apply",
+    "           Restore it on the computer running Avalon Flow with: t3 kin import --file kin.jsonl --apply",
     "           What it makes is owned by whoever imports it.",
     "docs/      Each doc as it reads now, and the files docs show.",
     "files/     Files kept on entries, such as invoice PDFs and receipts, and on their comments.",
@@ -629,7 +628,7 @@ export const exportZip = Effect.fn("KinExport.zip")(function* (
   orgId: KinOrgId,
   personId: KinPersonId,
 ) {
-  if (!(yield* mayDo(orgId, personId, "owner_level"))) return yield* ownerOnly;
+  if (!(yield* ownerLevel(orgId, personId))) return yield* ownerOnly;
   const sql = yield* SqlClient.SqlClient;
   const [owner] = yield* sql<{ personId: KinPersonId }>`SELECT p.person_id AS "personId"
     FROM kin_people p

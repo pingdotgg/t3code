@@ -60,7 +60,7 @@ if (manifest.harness !== "claude" || values.model.startsWith("gpt-")) {
   process.exit(2);
 }
 if (manifest.kinLayout === "session") {
-  console.error("Changed-case selection supports only the legacy Kin layout.");
+  console.error("Changed-case selection supports only the legacy Avalon Flow layout.");
   process.exit(2);
 }
 const surfaceFile = values["baseline-surface"] ?? NodePath.join(baseline, "surface.json");

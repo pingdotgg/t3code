@@ -150,7 +150,7 @@ describe("Settings → Billing senders", () => {
     await expect
       .element(
         ask.getByText(
-          "Kin will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Kin held from it in the last 30 days.",
+          "Avalon Flow will read bills this address sends to the company's mailboxes and suggest them as expenses for you to keep. Approving also reads the mail Avalon Flow held from it in the last 30 days.",
         ),
       )
       .toBeVisible();
@@ -199,7 +199,7 @@ describe("Settings → Billing senders", () => {
     expect(host.calls).toEqual([`readSince:bills@harborpower.example:${day}`]);
 
     const text =
-      "Kin is reading 200 mails from bills@harborpower.example since 1 Oct. There are older mails. Run this again to read the next 200.";
+      "Avalon Flow is reading 200 mails from bills@harborpower.example since 1 Oct. There are older mails. Run this again to read the next 200.";
     host.finish?.(text, true);
     await expect.element(page.getByRole("status").getByText(text)).toBeVisible();
     await expect.element(open).toBeEnabled();

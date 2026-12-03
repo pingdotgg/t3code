@@ -38,9 +38,9 @@ import { createKinPagedList, mapPage, type KinPagedListState } from "./kinWorkLi
 
 export const KIN_BILLS = {
   add: "Scan bills",
-  addDetail: "Photos or PDFs; Kin reads each one",
+  addDetail: "Photos or PDFs; Avalon Flow reads each one",
   title: "Scan bills",
-  hint: "Each bill Kin reads becomes a suggested expense with its file. Nothing counts in Money until you keep it.",
+  hint: "Each bill Avalon Flow reads becomes a suggested expense with its file. Nothing counts in Money until you keep it.",
   drop: "Drop photos or PDFs of bills here, or",
   choose: "choose them",
   /** The file picker's own name, and the list of what was chosen. */
@@ -49,7 +49,8 @@ export const KIN_BILLS = {
   photoLibrary: "Photo library",
   files: "Files",
   takePhoto: "Take photo",
-  cameraRefused: "Kin can't use the camera. Allow it in Settings to take a photo of a bill.",
+  cameraRefused:
+    "Avalon Flow can't use the camera. Allow it in Settings to take a photo of a bill.",
   addN: (count: number) => (count === 1 ? "Scan 1 bill" : `Scan ${count} bills`),
   remove: "Remove",
   uploading: (done: number, total: number) => `Uploading ${done} of ${total}`,
@@ -115,7 +116,7 @@ export const KIN_BILLS = {
   /** A bill not read cleanly, its read filled in for the person to finish and keep. */
   fix: {
     title: "Fix and keep",
-    hint: "What Kin read is filled in. Fill in what's missing, and it's kept as an expense.",
+    hint: "What Avalon Flow read is filled in. Fill in what's missing, and it's kept as an expense.",
     currency: "Currency",
     needed: "Needed",
     /** Each needed figure as the "Still needed" line names it. */
@@ -137,7 +138,7 @@ export const KIN_BILLS = {
   loadFailed: "Couldn't load these bills",
   none: {
     title: "No bills scanned yet",
-    detail: "Add photos or PDFs of bills. Kin reads each one and suggests an expense.",
+    detail: "Add photos or PDFs of bills. Avalon Flow reads each one and suggests an expense.",
   },
   allDismissed: {
     title: "Nothing left here",
@@ -172,7 +173,7 @@ export const KIN_BILLS = {
   currencyAssumed: (currency: string) => `No currency printed: read as ${currency}`,
   /** The host's own words on the expense a mailed bill becomes. */
   fromMail: (address: string, date: string) =>
-    `Read by Kin from a mail from ${address}, received ${date}.`,
+    `Read by Avalon Flow from a mail from ${address}, received ${date}.`,
 } as const;
 
 const dayOfYear = kinWhenFormat("dateYear", { zone: "UTC" });
@@ -288,7 +289,8 @@ function kinBillAmountText(amount: string | undefined, currency: string | undefi
 }
 
 // The host's own problem when it has no more to say: the label already says it.
-const COULD_NOT_READ = "Kin could not read this one";
+const COULD_NOT_READ = "Avalon Flow could not read this one";
+const LEGACY_COULD_NOT_READ = "Kin could not read this one";
 
 const blank = (value: string | undefined) =>
   value === undefined || value.trim() === "" ? null : value.trim();
@@ -435,7 +437,9 @@ export function kinBillRowView(
       ? KIN_BILLS.currencyAssumed(currency)
       : null;
   const problem =
-    row.state !== "unreadable" || row.problem === COULD_NOT_READ
+    row.state !== "unreadable" ||
+    row.problem === COULD_NOT_READ ||
+    row.problem === LEGACY_COULD_NOT_READ
       ? null
       : kinBillNeedsDate(row) && row.problem === "Couldn't read: date"
         ? KIN_BILLS.needsDate

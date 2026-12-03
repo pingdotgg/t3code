@@ -75,7 +75,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Kin reads for a person take a required KinViewer and apply it to every record query.",
+        "Avalon Flow reads for a person take a required KinViewer and apply it to every record query.",
     },
     schema: [
       {

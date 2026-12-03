@@ -5,11 +5,9 @@ export type KinDevice = "browser" | "phone";
 export const KIN_DEVICE_COPY = {
   leaveTeam: "Leave this team",
   leaveTeamTitle: "Leave this team?",
-  pairAgain: "Pair it again with the server that runs Kin.",
-  pairToOpen: "Pair it with the server this chat is on to open it.",
-  cantReadChats: (device: KinDevice) => `This ${device} can't read Kin chats`,
+  pairAgain: "Pair it again with the server that runs Avalon Flow.",
   cantAct: (device: KinDevice, act: "answer" | "confirm") =>
-    `This ${device} can't ${act} here. Pair it again with the server that runs Kin.`,
+    `This ${device} can't ${act} here. Pair it again with the server that runs Avalon Flow.`,
   unknownEnvironment: (device: KinDevice) =>
     `That thread is on an environment this ${device} doesn't know.`,
   /** The phone keeps chats on the device for offline reading; leaving removes them. */
@@ -30,8 +28,8 @@ const kinNameList = (names: ReadonlyArray<string>) =>
 /** What the phone's "This phone" page says about the computers and teams it holds. */
 export const KIN_THIS_PHONE_COPY = {
   title: "This phone",
-  yourKin: "Your Kin",
-  yourKinFooter: "The computer your Kin runs on. This phone talks to it directly.",
+  yourKin: "Your Avalon Flow",
+  yourKinFooter: "The computer your Avalon Flow runs on. This phone talks to it directly.",
   otherTeams: "Other teams on this phone",
   about: "About",
   signOut: (team: string) => `Sign out of ${team}`,
@@ -60,11 +58,11 @@ export const KIN_THIS_PHONE_COPY = {
   }) => {
     const names = kinNameList(input.computers);
     const where = {
-      teammate: "Ask whoever runs your Kin to remove this phone from your devices.",
+      teammate: "Ask whoever runs your Avalon Flow to remove this phone from your devices.",
       coOwner: "To stop them, remove this phone under Your devices from another device.",
       owner: `To stop them, remove this phone under Authorized clients in Settings → Sharing & access on ${names}.`,
     }[input.leaver];
-    return `You're signed out here, but ${names} didn't answer, so Kin couldn't stop ${
+    return `You're signed out here, but ${names} didn't answer, so Avalon Flow couldn't stop ${
       input.computers.length > 1 ? "their" : "its"
     } notices. ${where}`;
   },
@@ -84,8 +82,8 @@ export const kinJoinSwitchCopy = (signedIn: string | null) =>
     } is signed out on this phone, and the chats it holds are removed.`,
     already:
       signedIn === null
-        ? "This phone is signed in to your team's Kin. If this link is for someone else, you can sign in with it instead."
-        : `This phone is signed in to your team's Kin as ${signedIn}. If this link is for someone else, you can sign in with it instead.`,
+        ? "This phone is signed in to your team's Avalon Flow. If this link is for someone else, you can sign in with it instead."
+        : `This phone is signed in to your team's Avalon Flow as ${signedIn}. If this link is for someone else, you can sign in with it instead.`,
     action: "Switch",
   }) as const;
 

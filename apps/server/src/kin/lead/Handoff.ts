@@ -146,7 +146,7 @@ export const RelayInput = Schema.Struct({
   ),
   checkIn: Schema.optional(Schema.Boolean).annotate({
     description:
-      "true: not now but at the owner's next check-in with you, which Kin gives it to tell them once. Only to the owner.",
+      "true: not now but at the owner's next check-in with you, which Avalon Flow gives it to tell them once. Only to the owner.",
   }),
 });
 export const RelayResult = Schema.Struct({
@@ -162,7 +162,7 @@ export const leftNote = (
   next: { readonly title: string; readonly when: string },
   asker: string,
 ) =>
-  `Left for ${name}'s next check-in with you (${next.title}, ${next.when} on the company's clock), which Kin gives it to tell once; if none tells it by the day after, it is sent as a message. Tell ${asker} ${name} hears it then.`;
+  `Left for ${name}'s next check-in with you (${next.title}, ${next.when} on the company's clock), which Avalon Flow gives it to tell once; if none tells it by the day after, it is sent as a message. Tell ${asker} ${name} hears it then.`;
 /** What `relay` posts with: the gate's message to one person (`KinLevelGate.postTo`). */
 type PostTo = KinLevelGate["Service"]["postTo"];
 
@@ -176,7 +176,7 @@ export const passedFactBody = (input: {
 }) =>
   [
     input.request.replace(/\s+/g, " "),
-    `From ${input.from ?? "Kin's facts"}: ${input.about}: ${input.consequence} (${input.key})`,
+    `From ${input.from ?? "Avalon Flow's facts"}: ${input.about}: ${input.consequence} (${input.key})`,
   ]
     .join("\n")
     .slice(0, messageBodyLimit);
@@ -190,9 +190,10 @@ const replacedLine = (name: string, replaced: number | undefined) =>
     : ` This replaced your held ${replaced === 1 ? "message" : `${replaced} messages`} to ${name}.`;
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
-const missing = () => new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const missing = () =>
+  new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 const isChatError = Schema.is(KinChatError);
 const guarded =
   (label: string) =>
@@ -566,8 +567,8 @@ const make = Effect.gen(function* () {
     const directly = `${person} may message ${agent} now, so they can ask it directly.`;
     const cannot = `${person} and ${agent} can't message each other here now.`;
     const confirm = `Anything that would leave the company, such as a mail or a payment, still needs ${owner}'s own Confirm.`;
-    const alreadyShown = `Kin has posted a line in this chat telling ${person} it went to ${agent}, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.${mayNow ? "" : ` ${person} may not message ${agent} now.`}`;
-    const asksOnCard = `The card asks ${owner} to let this request reach ${agent} and to let ${person} message ${agent} from then on. ${confirm} When a yes or a not this time takes effect, Kin posts it in this chat.`;
+    const alreadyShown = `Avalon Flow has posted a line in this chat telling ${person} it went to ${agent}, who answers them in their chat with it, so don't say that again. If you have nothing to add, end with kin_skip.${mayNow ? "" : ` ${person} may not message ${agent} now.`}`;
+    const asksOnCard = `The card asks ${owner} to let this request reach ${agent} and to let ${person} message ${agent} from then on. ${confirm} When a yes or a not this time takes effect, Avalon Flow posts it in this chat.`;
     const waits = {
       passed: false as const,
       note: mayNow
@@ -681,7 +682,7 @@ const make = Effect.gen(function* () {
               : `in ${person}'s chat with ${from}`;
         return {
           passed: false as const,
-          note: `${said}, ${notPassed}. Kin posted that answer ${where}. Tell ${person} it was declined; ${mayNow ? directly : cannot}`,
+          note: `${said}, ${notPassed}. Avalon Flow posted that answer ${where}. Tell ${person} it was declined; ${mayNow ? directly : cannot}`,
         };
       }
       if (state === "passed" && record.widgetId !== null) {
@@ -1061,7 +1062,7 @@ const make = Effect.gen(function* () {
     // Still sent: it waits in their chat for when they first sign in.
     const unseen = (yield* signedIn(ctx.orgId, to.personId).pipe(access))
       ? undefined
-      : `${to.name} hasn't signed in to Kin yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.`;
+      : `${to.name} hasn't signed in to Avalon Flow yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.`;
     // Words sent after the turn read outside text say so wherever they are drawn as someone's.
     // Each reader is named what they may see of it (`renderSource`): the recipient, and this turn.
     const read = yield* outsideStamp(ctx).pipe(access);
@@ -1131,7 +1132,7 @@ const make = Effect.gen(function* () {
         note: `${
           unseen ??
           (isHeld(posted)
-            ? `${heldUntil(to.name, posted)}; Kin delivers it in their chat with you then. Tell the asker they'll have it then; their answer arrives there.`
+            ? `${heldUntil(to.name, posted)}; Avalon Flow delivers it in their chat with you then. Tell the asker they'll have it then; their answer arrives there.`
             : `Sent in ${to.name}'s chat with you; their answer arrives there.`)
         }${isHeld(posted) ? "" : replacedLine(to.name, posted.replaced)}${sentAs}`,
         ...named,
@@ -1255,7 +1256,7 @@ const make = Effect.gen(function* () {
             sent: true as const,
             note: `${
               unseen ??
-              `${heldUntil(to.name, { ...held, at })}; Kin delivers it then, waiting on them in their chat with you. Tell ${who?.name ?? "the asker"} it reaches ${to.name} then; the answer comes back through you.`
+              `${heldUntil(to.name, { ...held, at })}; Avalon Flow delivers it then, waiting on them in their chat with you. Tell ${who?.name ?? "the asker"} it reaches ${to.name} then; the answer comes back through you.`
             }${sentAs}`,
             ...named,
           };
@@ -1577,7 +1578,7 @@ const make = Effect.gen(function* () {
         if (body.length > messageBodyLimit)
           return yield* refuse(
             quoted.length > messageBodyLimit
-              ? "The owner's message is too long for another agent to be shown whole, and Kin won't pass on part of it. Say in one line which agent owns it, so the owner can send it there."
+              ? "The owner's message is too long for another agent to be shown whole, and Avalon Flow won't pass on part of it. Say in one line which agent owns it, so the owner can send it there."
               : "With what you add, this is too long for another agent to be shown whole. Add less and call again.",
           );
         // One hand-off per owner message, whatever words, lead name or wake-up a retry uses. The

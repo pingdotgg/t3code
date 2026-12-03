@@ -12,7 +12,10 @@ import * as KinRecommend from "./KinRecommend.ts";
 
 const group = RpcGroup.make(...KinRecommendationRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const notFound = new KinChatError({ reason: "not_found", message: "No such org here." });
 
 /** Thin transport: the session's person in that org, then one `KinRecommend` call. */

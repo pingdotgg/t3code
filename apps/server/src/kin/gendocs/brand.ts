@@ -99,7 +99,7 @@ const checkLogo = (
     return { sniffed, ...svgSize(text) };
   }
   if (size === undefined || size.width === 0 || size.height === 0)
-    return { error: "Kin couldn't read its size, so it may be damaged" };
+    return { error: "Avalon Flow couldn't read its size, so it may be damaged" };
   if (size.width > LOGO_CAPS.side || size.height > LOGO_CAPS.side)
     return {
       error: `it is ${size.width} × ${size.height} pixels; a logo is at most ${LOGO_CAPS.side} on a side`,
@@ -321,7 +321,7 @@ export const takeLogo = Effect.fn("KinBrand.takeLogo")(function* (
   const base = createDeterministicAttachmentId("kin-chat", `${orgId}:logo:${sha256}`);
   const fs = yield* FileSystem.FileSystem;
   const { attachmentsDir } = yield* ServerConfig;
-  if (base === null) return yield* invalid("Kin couldn't keep that logo. Nothing changed.");
+  if (base === null) return yield* invalid("Avalon Flow couldn't keep that logo. Nothing changed.");
   const ownId = `${base}-${checked.sniffed.extension}`;
   const target = `${attachmentsDir}/${ownId}.${checked.sniffed.extension}`;
   if (!(yield* fs.exists(target))) {

@@ -101,10 +101,10 @@ const utf8 = (bytes: Uint8Array): string | undefined => {
 
 /** How the agent makes a refused file again so Kin takes it; never shown to the owner. */
 const RETRY_HINTS: Partial<Record<Extension, string>> = {
-  xlsx: "Kin takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
-  docx: "Kin takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
-  pptx: "Kin takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
-  svg: "Kin takes back only plain drawings: return it as a PNG or a PDF, or show it in chat with kin_visual.",
+  xlsx: "Avalon Flow takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
+  docx: "Avalon Flow takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
+  pptx: "Avalon Flow takes back Office files with no macros, embedded objects or outside links, plain web and email hyperlinks aside: make it again without them, or return a PDF.",
+  svg: "Avalon Flow takes back only plain drawings: return it as a PNG or a PDF, or show it in chat with kin_visual.",
 };
 
 /** Why these bytes are not the type `extension` says, or `undefined` when they are. */
@@ -266,7 +266,7 @@ const readOne = (
             if (bytesRead === 0) break;
             offset += bytesRead;
           }
-          if (offset !== info.size) return { refused: "it changed while Kin read it" };
+          if (offset !== info.size) return { refused: "it changed while Avalon Flow read it" };
           return { bytes };
         } finally {
           await handle.close();
@@ -280,7 +280,7 @@ const readOne = (
               ? "it was named but isn't there"
               : code === "ELOOP" || code === "EMLINK"
                 ? "it's a link"
-                : "Kin couldn't read it",
+                : "Avalon Flow couldn't read it",
         };
       },
     );
@@ -309,7 +309,7 @@ const anchorOut = (worktree: string): Promise<Anchor | { readonly refused: strin
     const proc = await NodeFS.promises.stat(viaFd).catch(() => undefined);
     const anchored = proc !== undefined && proc.dev === info.dev && proc.ino === info.ino;
     return { handle, path, base: anchored ? viaFd : path, dev: info.dev, ino: info.ino };
-  })().catch(() => ({ refused: "Kin couldn't read the worktree" }));
+  })().catch(() => ({ refused: "Avalon Flow couldn't read the worktree" }));
 
 /** Whether out/'s path is still the directory Kin opened. */
 const stillThere = (anchor: Anchor) =>
@@ -355,7 +355,10 @@ export const takeOutputs = Effect.fn("KinGenDocs.takeOutputs")(function* (input:
       continue;
     }
     if (!isExtension(extension)) {
-      refused.push({ name, reason: `.${extension || "(none)"} isn't a file type Kin takes back` });
+      refused.push({
+        name,
+        reason: `.${extension || "(none)"} isn't a file type Avalon Flow takes back`,
+      });
       continue;
     }
     if (wanted.length >= caps.files) {
@@ -403,7 +406,7 @@ export const takeOutputs = Effect.fn("KinGenDocs.takeOutputs")(function* (input:
   }
   if (!(yield* Effect.promise(() => stillThere(anchor)))) {
     for (const one of taken)
-      refused.push({ name: one.name, reason: "out/ changed while Kin read it" });
+      refused.push({ name: one.name, reason: "out/ changed while Avalon Flow read it" });
     return { taken: [], refused } satisfies Returned;
   }
   return { taken, refused } satisfies Returned;
@@ -436,7 +439,7 @@ export const takeFile = Effect.fn("KinGenDocs.takeFile")(function* (
       "Make a PDF or a PNG of it, or show the page in chat with kin_visual.",
     );
   if (!isExtension(extension))
-    return refuse(`.${extension || "(none)"} isn't a file type Kin keeps`);
+    return refuse(`.${extension || "(none)"} isn't a file type Avalon Flow keeps`);
   const directory = NodePath.dirname(file.trim());
   const read = yield* Effect.promise(() =>
     readOne({ base: directory, dev: undefined }, name, fileBytes),

@@ -35,7 +35,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { PersonIdentity } from "../chat/KinIdentity.ts";
 import { sectionOnFor } from "../shell/KinShell.ts";
-import { mayActAsOwner, ownerLevelSql } from "../people/KinAccess.ts";
+import { mayActAsOwner, ownerLevelSql, requireOwnerLevel } from "../people/KinAccess.ts";
 import { KinIdentity } from "../chat/KinIdentity.ts";
 import { KinChatService } from "../chat/KinChatService.ts";
 import { readableFrom } from "../chat/sharing.ts";
@@ -168,14 +168,20 @@ export const placeRefusals = Effect.fn("KinWork.placeRefusals")(function* (
 });
 export const writerOf = (viewer: Viewer): Writer =>
   viewer.teammate ? { ...ownerWriter(viewer.person), teammate: true } : ownerWriter(viewer.person);
-/** A teammate's write and its answer run in one transaction: what it checks holds as it commits. */
+/** The write and its answer run in one transaction; an owner-level caller is asked again inside it. */
 export const asViewer = Effect.fn("KinWork.asViewer")(function* <A, R>(
   viewer: Viewer,
   write: Effect.Effect<A, KinChatError, R>,
 ) {
-  if (!viewer.teammate) return yield* write;
   const sql = yield* SqlClient.SqlClient;
-  return yield* sql.withTransaction(write).pipe(workFailure);
+  if (viewer.teammate) return yield* sql.withTransaction(write).pipe(workFailure);
+  const { owner } = yield* KinIdentity;
+  return yield* requireOwnerLevel(
+    viewer.person.orgId,
+    viewer.person.personId,
+    owner,
+    ownerOnly,
+  ).pipe(Effect.andThen(write), sql.withTransaction, workFailure);
 });
 
 /**

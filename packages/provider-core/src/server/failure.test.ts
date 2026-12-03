@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
+  ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -150,6 +151,7 @@ it("names how the provider process exited and the stage it failed in, without it
     [{ code: 134 }, " with code 134"],
     [{}, ""],
     [{ signal: "SIGILL Bearer signal-secret" }, ""],
+    [{ _tag: "CodexAppServerProcessExitedError", code: 1 }, " with code 1"],
   ] as const) {
     const sessionOpenFailure = {
       _tag: "ProviderSessionOpenError",
@@ -168,6 +170,10 @@ it("names how the provider process exited and the stage it failed in, without it
     const expected = `The provider session could not be opened: the provider process exited${status}. Check the server logs for the provider's output, then retry the turn.`;
     assert.equal(knownProviderFailureMessage(sessionOpenFailure), expected);
     assert.equal(makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).message, expected);
+    assert.equal(
+      makeProviderFailure({ cause: Cause.fail(sessionOpenFailure) }).code,
+      ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
+    );
   }
   assert.equal(
     makeProviderFailure({ cause: { _tag: "AcpProcessExitedError", code: 1 } }).message,
@@ -183,6 +189,29 @@ it("names how the provider process exited and the stage it failed in, without it
   assert.include(denied, "The provider process exited with code 1. It was denied access");
   assert.include(denied, "Files and Folders");
   assert.notInclude(denied, "/Users/private");
+});
+
+it("adds a startup code without changing the diagnostic or overriding source codes", () => {
+  for (const cause of [
+    { _tag: "AcpSpawnError", cause: new Error("ENOENT") },
+    { _tag: "ProviderAdapterProtocolError", reason: "process_start_failed" },
+  ]) {
+    const startup = { _tag: "ProviderAdapterTurnStartError", cause };
+    assert.deepEqual(makeProviderFailure({ cause: startup, class: "provider_error" }), {
+      code: ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
+      class: "provider_error",
+      message:
+        "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs.",
+      retryable: null,
+    });
+    assert.equal(makeProviderFailure({ cause: startup, code: "native" }).code, "native");
+    assert.isNull(makeProviderFailure({ cause: startup, code: null }).code);
+    assert.equal(makeProviderFailure({ cause: { ...startup, code: "outer" } }).code, "outer");
+    assert.isNull(makeProviderFailure({ cause: startup, class: "transport_error" }).code);
+    assert.isNull(
+      makeProviderFailure({ cause: { _tag: "ProviderAdapterEventStreamError", cause } }).code,
+    );
+  }
 });
 
 it("tells the user to sign in only when an ACP agent answers auth_required", () => {
@@ -219,6 +248,12 @@ it("keeps unrecognized reasons and provider text out of category messages", () =
       _tag: "CodexAppServerRequestError",
       method: "turn/start",
       message: "goal objective must be at most 4000 characters",
+    },
+    { _tag: "CommandExecutionError", command: "goal", message: "private-goal-output" },
+    {
+      _tag: "CommandExecutionError",
+      command: "review",
+      message: "A goal objective is limited to 4000 characters (got 4001).",
     },
   ]) {
     assert.equal(
@@ -337,6 +372,28 @@ it("does not serialize arbitrary provider causes", () => {
     code: null,
     retryable: null,
   });
+});
+
+it("keeps only trusted Google account verification URLs on provider failures", () => {
+  const validUrls = [
+    "https://accounts.google.com/v3/signin/continue?plt=fixture&flowName=GlifWebSignIn",
+    "https://accounts.google.com/signin/continue?sarp=1&scc=1&plt=fixture",
+  ];
+  for (const url of validUrls) {
+    assert.equal(makeProviderFailure({ verificationUrl: url }).verificationUrl, url);
+  }
+  for (const invalid of [
+    undefined,
+    "",
+    "http://accounts.google.com/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?",
+    "https://accounts.google.com/logout?continue=https://example.invalid",
+    "https://accounts.google.com.example.invalid/v3/signin/continue?plt=fixture",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture#frag",
+    "https://accounts.google.com/v3/signin/continue?plt=fixture\u0007",
+  ]) {
+    assert.isUndefined(makeProviderFailure({ verificationUrl: invalid }).verificationUrl);
+  }
 });
 
 it.effect("keys terminal failure items by provider turn across retries and fallback paths", () =>

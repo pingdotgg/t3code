@@ -1,24 +1,26 @@
 import {
+  armed,
+  cardState,
+  isScheduledTask,
+  notice as noticeSkippedTask,
+  scheduledTaskWidgetId,
+} from "../handler/kinds/task.ts";
+import {
   KinAgentId,
   KinChatId,
   KinEvent,
   KinEventId,
-  KinMemoryItemId,
   KinMessageId,
   KinOrgId,
   KinScheduledTaskCard,
   KinTriggerSchedule,
   KinTriggerSubject,
   type KinTriggerFired,
-  KinWidgetId,
-  type MemoryItemEvery,
   type MemoryItemHead,
-  kinScheduledTaskWidgetId,
   formatKinWhen,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -67,27 +69,7 @@ import * as KinSchedules from "./kinSchedules.ts";
 import { makeFeeds } from "../numbers/feeds.ts";
 import { pauseTriggers } from "./KinTriggerStore.ts";
 import { MINUTE_MS } from "../durations.ts";
-import { recordSkips } from "../host/offlineSkips.ts";
 
-/** A run more than this late (the host was off) is skipped; the next slot runs as usual. */
-const SCHEDULED_RUN_LATE_MS = 2 * 60 * 60_000;
-
-export const scheduledTaskWidgetId = (orgId: KinOrgId, itemId: string) =>
-  KinWidgetId.make(kinScheduledTaskWidgetId(orgId, itemId));
-
-type SyncItem = MemoryItemHead & { readonly duplicate?: boolean };
-
-/** A deferral with `every` is a scheduled task; it runs while open, valid and unique. */
-export const isScheduledTask = (item: MemoryItemHead) =>
-  item.kind === "deferral" && item.every !== undefined;
-const armed = (item: SyncItem) =>
-  isScheduledTask(item) &&
-  item.status === "open" &&
-  item.invalid_at === null &&
-  item.superseded_by === null &&
-  item.duplicate !== true;
-
-const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const clockTime = (ms: number, locale: string) =>
   formatKinWhen(ms, "time", { zone: KinSchedules.hostTimeZone(), locale });
 const encodeSchedule = Schema.encodeEffect(Schema.fromJsonString(KinTriggerSchedule));
@@ -96,12 +78,6 @@ const decodeCard = Schema.decodeUnknownEffect(KinScheduledTaskCard);
 const encodeCard = Schema.encodeEffect(KinScheduledTaskCard);
 const cardJson = Schema.encodeEffect(Schema.fromJsonString(KinScheduledTaskCard));
 const decodeEvent = Schema.decodeUnknownEffect(KinEvent);
-
-const triggerNext = (sql: SqlClient.SqlClient, orgId: KinOrgId, itemId: string) =>
-  sql<{ nextRunAt: number | null }>`SELECT next_run_at AS "nextRunAt" FROM kin_triggers
-    WHERE org_id = ${orgId} AND trigger_id = ${scheduledTaskTriggerId(itemId)} ORDER BY trigger_id`.pipe(
-    Effect.map((rows) => rows[0]?.nextRunAt ?? null),
-  );
 
 /** A schedule as `sharedChatOf` reads it: set for its chat when its row's audience is 'shared'. */
 const sourceOf = (row: Pick<KinSchedules.KinSchedule, "chatId" | "sourceEvent" | "audience">) => ({
@@ -149,29 +125,13 @@ const writeCard = Effect.fn("KinScheduledTasks.writeCard")(function* (input: {
   );
 });
 
-const cardState = (
-  item: { readonly id: string; readonly title: string; readonly every: MemoryItemEvery },
-  timeZone: string,
-  status: KinScheduledTaskCard["status"],
-  nextRunAt: number | null,
-  lastRun: KinScheduledTaskCard["lastRun"],
-): KinScheduledTaskCard => ({
-  itemId: KinMemoryItemId.make(item.id),
-  title: item.title,
-  every: item.every,
-  timeZone,
-  status,
-  nextRunAt: nextRunAt === null ? null : iso(nextRunAt),
-  lastRun,
-});
-
 /**
  * Arms, re-arms or disarms one org's scheduled tasks from a memory snapshot. Pause and Delete are
  * server state: a pause holds until Resume, and a delete until the item changes or is cancelled.
  */
 export const syncScheduledTasks = Effect.fn("KinScheduledTasks.sync")(function* (input: {
   readonly orgId: KinOrgId;
-  readonly items: ReadonlyArray<SyncItem>;
+  readonly items: ReadonlyArray<MemoryItemHead & { readonly duplicate?: boolean }>;
   /** True when `items` is the whole snapshot, so a missing task is disarmed. */
   readonly complete: boolean;
   readonly timeZone: string;
@@ -317,7 +277,6 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const inbox = yield* KinTriggerInbox.KinTriggerInbox;
   const memory = yield* Memory.Memory;
-  const cache = yield* MemoryCache.MemoryCache;
   const repo = yield* Repository.KinChatRepository;
   const budget = yield* KinBudget.KinBudget;
   const deliveries = yield* LeadDelivery.KinLeadDelivery;
@@ -337,35 +296,10 @@ const make = Effect.gen(function* () {
     ? noOutside
     : fromConnections(connections.value, sql, yield* alertsOnMail(connections.value));
 
-  const notice = (
-    orgId: KinOrgId,
-    chatId: KinChatId,
-    runId: string,
-    body: string,
-    now: number,
-    audience: Repository.WriteAudience = "owner",
-  ) =>
-    repo
-      .insertMessage({
-        orgId,
-        chatId,
-        audience,
-        messageId: KinMessageId.make(`kin-run-skipped:${hex(runId)}`),
-        author: { _tag: "system" },
-        kind: "system",
-        body,
-        intent: null,
-        mentions: [],
-        replyTo: null,
-        widgetId: null,
-        floorRunId: null,
-        status: "posted",
-        sentBy: null,
-        clientMessageId: null,
-        createdAt: iso(now),
-        editedAt: null,
-      })
-      .pipe(Effect.asVoid);
+  const notice = Effect.fn("KinScheduledTasks.notice")(
+    (...args: Parameters<typeof noticeSkippedTask>) =>
+      noticeSkippedTask(...args).pipe(Effect.provideService(Repository.KinChatRepository, repo)),
+  );
 
   /** The lead a schedule's row names, if it is still a live lead. */
   const scheduleLead = Effect.fn("KinScheduledTasks.scheduleLead")(function* (
@@ -504,7 +438,7 @@ const make = Effect.gen(function* () {
           else yield* notice(orgId, chatId, fire.fireId, `Skipped "${title}": ${why}`, now);
           yield* consume;
         });
-        if (paused) return yield* skip("Kin is paused.");
+        if (paused) return yield* skip("Avalon Flow is paused.");
         if (lead === undefined) return yield* skip("there is no agent to run it.");
         if (!admitted) return yield* skip("today's budget is used up.");
         if (row.checkIn === 1 && confirmed && outside !== undefined) {
@@ -672,15 +606,13 @@ const make = Effect.gen(function* () {
         Effect.provideService(SqlClient.SqlClient, sql),
       );
     const now = yield* Clock.currentTimeMillis;
-    for (const row of yield* KinSchedules.listSchedules(sql, orgId)) {
-      const task =
-        row.deletedAt === null ? yield* KinSchedules.readNativeTask(sql, row.taskId) : undefined;
+    for (const { row, task, on, nextRunAt } of yield* KinSchedules.listScheduleStates(sql, orgId)) {
       const widgetId = scheduledTaskWidgetId(orgId, row.scheduleId);
       const widget = yield* repo.getWidget({ orgId, widgetId });
       const card = Option.isSome(widget)
         ? Option.getOrUndefined(yield* decodeCard(widget.value.state).pipe(Effect.option))
         : undefined;
-      if (task === undefined) {
+      if (task === undefined || row.deletedAt !== null) {
         yield* sql.withTransaction(
           Effect.gen(function* () {
             yield* sql`DELETE FROM kin_schedules WHERE task_id = ${row.taskId}`;
@@ -701,7 +633,6 @@ const make = Effect.gen(function* () {
       if (every === undefined) continue;
       // A check-in has no card to post (`writeCard`).
       if (Option.isNone(widget) && row.checkIn === 1) continue;
-      const enabled = row.pendingEnabled === null ? task.enabled === 1 : row.pendingEnabled === 1;
       const chatOwn = yield* sharedChatOf(sql, orgId, sourceOf(row));
       const askedBy = chatOwn === undefined ? undefined : yield* askerOf(sql, orgId, row.saidBy);
       // A room's own shows its title only while everyone there could read where it was set.
@@ -711,8 +642,8 @@ const make = Effect.gen(function* () {
         title: titled ? task.title : "",
         every,
         timeZone: KinSchedules.hostTimeZone(),
-        status: enabled ? ("active" as const) : ("paused" as const),
-        nextRunAt: enabled ? task.nextRunAt : null,
+        status: on ? ("active" as const) : ("paused" as const),
+        nextRunAt,
         around: KinSchedules.isAround(task, row.looseAt),
         lastRun: card?.lastRun ?? null,
         ...(askedBy === undefined ? {} : { askedBy }),
@@ -738,170 +669,6 @@ const make = Effect.gen(function* () {
     }
   });
 
-  /** One run: a fire (`fire`) or a Run now tap (`runNowAt`). */
-  const run = Effect.fn("KinScheduledTasks.run")(function* (
-    orgId: KinOrgId,
-    itemId: KinMemoryItemId,
-    source:
-      | { readonly kind: "fire"; readonly fire: KinTriggerFired }
-      | { readonly kind: "now"; readonly at: number },
-    now: number,
-  ) {
-    const native = yield* KinSchedules.readSchedule(sql, orgId, itemId);
-    if (native !== undefined)
-      return source.kind === "fire" ? yield* runNative(orgId, native, source.fire, now) : undefined;
-    const runId =
-      source.kind === "fire"
-        ? source.fire.fireId
-        : `${scheduledTaskTriggerId(itemId)}:now:${source.at}`;
-    const dueAt = source.kind === "fire" ? Date.parse(source.fire.dueAt) : source.at;
-    const consume =
-      source.kind === "fire"
-        ? inbox.markConsumed(orgId, [source.fire.fireId])
-        : sql`UPDATE kin_scheduled_tasks SET run_now_at = NULL
-            WHERE org_id = ${orgId} AND item_id = ${itemId} AND run_now_at = ${source.at}`.pipe(
-            Effect.asVoid,
-          );
-    // Read-only I/O first: memory takes its own lock.
-    const item = yield* memory.readItemQuietly(orgId, itemId, "triggers").pipe(
-      Effect.map((found) => found.head),
-      Effect.catchTags({
-        MemoryNotFound: () => Effect.undefined,
-        MemoryDuplicateId: () => Effect.undefined,
-      }),
-    );
-    const timeZone = yield* cache.ownerTimeZone(orgId);
-    const lead =
-      item === undefined
-        ? undefined
-        : yield* liveLead(sql, orgId, { chatId: item.chat, prefer: CHIEF_OF_STAFF_DOMAIN });
-    // Run at no more than the chat the owner set it up from.
-    const origin = lead === undefined ? undefined : yield* firingOrigin(sql, orgId, item, lead);
-    const admitted =
-      lead === undefined
-        ? false
-        : yield* budget.admit(orgId, "P2").pipe(
-            // Held for a limit: the owner hears it once a day, with what waits.
-            Effect.tap((admission) =>
-              admission.allowed ? Effect.void : budget.notifyOwner(orgId, "org"),
-            ),
-            Effect.map((admission) => admission.allowed),
-            Effect.orElseSucceed(() => false),
-          );
-    const paused = yield* isOrgPaused(orgId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        // Taken, or held by a retirement, since the drain read it: it stays as it is.
-        if (
-          source.kind === "fire" &&
-          !(yield* KinTriggerInbox.fireOpen(sql, orgId, source.fire.fireId))
-        )
-          return;
-        const row = yield* readScheduledTask(sql, orgId, itemId);
-        const widget = yield* repo.getWidget({
-          orgId,
-          widgetId: scheduledTaskWidgetId(orgId, itemId),
-        });
-        // A paused, deleted or disarmed task drops its fire; Run now still runs while paused.
-        if (
-          row === undefined ||
-          row.state !== "active" ||
-          item === undefined ||
-          !armed(item) ||
-          (source.kind === "fire" && row.paused === 1) ||
-          (source.kind === "now" && row.runNowAt !== source.at)
-        )
-          return yield* consume;
-        const card = Option.isSome(widget)
-          ? yield* decodeCard(widget.value.state).pipe(Effect.option)
-          : Option.none<KinScheduledTaskCard>();
-        const nextRunAt = yield* triggerNext(sql, orgId, itemId);
-        const base =
-          Option.isSome(card) && item.every !== undefined
-            ? card.value
-            : item.every === undefined
-              ? undefined
-              : cardState(
-                  { id: item.id, title: item.title, every: item.every },
-                  timeZone,
-                  "active",
-                  nextRunAt,
-                  null,
-                );
-        if (base === undefined) return yield* consume;
-        const at = iso(dueAt);
-        const settleCard = (lastRun: KinScheduledTaskCard["lastRun"]) =>
-          Option.isSome(widget)
-            ? cards.update(
-                widget.value,
-                { ...base, nextRunAt: nextRunAt === null ? null : iso(nextRunAt), lastRun },
-                now,
-              )
-            : Effect.void;
-        const skip = Effect.fn("KinScheduledTasks.skip")(function* (why: string) {
-          yield* settleCard({ at, status: "skipped", note: why });
-          const chatId =
-            row.chatId === null
-              ? lead?.ownerChatId
-              : yield* cardChatFor(sql, orgId, row.chatId, lead?.ownerChatId ?? null);
-          if (chatId !== undefined && chatId !== null)
-            yield* notice(
-              orgId,
-              KinChatId.make(chatId),
-              runId,
-              `Skipped "${item.title}": ${why}`,
-              now,
-            );
-          yield* consume;
-        });
-        if (paused) return yield* skip("Kin is paused.");
-        if (lead === undefined) return yield* skip("there is no agent to run it.");
-        if (!admitted) return yield* skip("today's budget is used up.");
-        if (source.kind === "fire" && now - dueAt > SCHEDULED_RUN_LATE_MS) {
-          yield* recordSkips(orgId, "scheduled", [
-            { ref: source.fire.fireId, reason: "time_passed", at: dueAt },
-          ]).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-          return yield* skip("it was due too long ago to run now.");
-        }
-        const dedupeKey = `scheduled:${runId}`;
-        const eventId = KinEventId.make(`scheduled_${hex(`${orgId.length}:${orgId}${dedupeKey}`)}`);
-        const event = yield* decodeEvent({
-          _tag: "deferral.due",
-          eventId,
-          orgId,
-          agentId: lead.agentId,
-          receivedAt: iso(source.kind === "fire" ? Date.parse(source.fire.firedAt) : source.at),
-          provenance: { _tag: "system" },
-          dedupeKey,
-          subject: { type: "scheduled_task", itemId, runId },
-          lateByMs: Math.max(0, now - dueAt),
-          ...(origin === undefined ? {} : { origin }),
-        });
-        const running = {
-          ...base,
-          nextRunAt: nextRunAt === null ? null : iso(nextRunAt),
-          lastRun: { at, status: "running" as const },
-        };
-        yield* deliveries.handOff(event, {
-          orgId,
-          eventId,
-          kind: "scheduled_task",
-          agentId: KinAgentId.make(lead.agentId),
-          chatId: lead.ownerChatId,
-          widget: {
-            widgetId: scheduledTaskWidgetId(orgId, itemId),
-            type: "scheduled_task",
-            state: running,
-          },
-          fallbackBody: `${lead.name} couldn't finish "${item.title}" this time.`,
-          deadlineAt: now + LeadDelivery.DELIVERY_DEADLINE_MS.scheduled_task,
-        });
-        yield* settleCard(running.lastRun);
-        yield* consume;
-      }),
-    );
-  });
-
   const drain = Effect.fn("KinScheduledTasks.drain")(
     function* (orgId: KinOrgId) {
       // A feed the owner confirmed on a numbers card gets its schedule here, once.
@@ -916,30 +683,21 @@ const make = Effect.gen(function* () {
           Effect.catch((cause) => Effect.logWarning("Kin schedule taps failed", { orgId, cause })),
         );
       const now = yield* Clock.currentTimeMillis;
-      const fires = yield* inbox.listPending(orgId, 100, "scheduled_task");
+      const fires = yield* inbox.listPending(orgId, 100, "native_scheduled_task");
       for (const fire of fires) {
         if (fire.payload.kind !== "time" || fire.payload.subject.type !== "scheduled_task")
           continue;
-        yield* run(orgId, fire.payload.subject.itemId, { kind: "fire", fire }, now).pipe(
+        const native = yield* KinSchedules.readSchedule(sql, orgId, fire.payload.subject.itemId);
+        if (native === undefined) {
+          yield* inbox.markConsumed(orgId, [fire.fireId]);
+          continue;
+        }
+        yield* runNative(orgId, native, fire, now).pipe(
           Effect.catch((cause) =>
             Effect.logWarning("Kin scheduled run failed", { orgId, fireId: fire.fireId, cause }),
           ),
         );
       }
-      const taps = yield* sql<{ itemId: string; runNowAt: number }>`SELECT item_id AS "itemId",
-          run_now_at AS "runNowAt" FROM kin_scheduled_tasks
-        WHERE org_id = ${orgId} AND run_now_at IS NOT NULL ORDER BY run_now_at, item_id LIMIT 100`;
-      for (const tap of taps)
-        yield* run(
-          orgId,
-          KinMemoryItemId.make(tap.itemId),
-          { kind: "now", at: tap.runNowAt },
-          now,
-        ).pipe(
-          Effect.catch((cause) =>
-            Effect.logWarning("Kin scheduled run now failed", { orgId, itemId: tap.itemId, cause }),
-          ),
-        );
       yield* syncNative(orgId);
     },
     (effect, orgId) =>
@@ -1073,3 +831,5 @@ export const layer = Layer.effect(KinScheduledTasks, make).pipe(
   Layer.provide(MemoryCache.layer),
   Layer.provideMerge(KinSchedules.layer),
 );
+
+export { isScheduledTask, scheduledTaskWidgetId };

@@ -54,7 +54,7 @@ export const devMemoryRepository = Effect.fn("MemoryConfig.devRepository")(funct
   if (head.stdout.trim() === "") {
     const blob = yield* git(["hash-object", "-w", "--stdin"], SEED_RULES);
     const tree = yield* git(["mktree"], `100644 blob ${blob}\trules.md\n`);
-    const commit = yield* git(["commit-tree", tree, "-m", "Kin dev memory"]);
+    const commit = yield* git(["commit-tree", tree, "-m", "Avalon Flow dev memory"]);
     yield* git(["update-ref", "refs/heads/main", commit]);
   }
   yield* Effect.logWarning(`Kin dev memory lives in the local repository ${repoPath}`);

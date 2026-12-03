@@ -394,7 +394,7 @@ const make = Effect.gen(function* () {
     if (rule === "ask") {
       const open = yield* ask({
         message: "Open this address in your browser?",
-        detail: `Your team's Kin sent this window to ${url}`,
+        detail: `Your team's Avalon Flow sent this window to ${url}`,
         confirm: "Open",
         defaultToCancel: true,
       });
@@ -428,7 +428,14 @@ const make = Effect.gen(function* () {
         { role: "paste", enabled: params.editFlags.canPaste },
         { role: "selectAll", enabled: params.editFlags.canSelectAll },
       );
-      void runPromise(electronMenu.popupTemplate({ window, template }));
+      void runPromise(
+        electronMenu.popupTemplate({
+          window,
+          template,
+          ...(params.frame ? { frame: params.frame } : {}),
+          source: Option.some(params.menuSourceType),
+        }),
+      );
     });
   };
 

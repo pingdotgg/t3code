@@ -260,7 +260,7 @@ export const issue = Effect.fn("KinNumbers.issue")(function* (
           VALUES (${orgId}, ${def.id}, ${series}, 1)
           ON CONFLICT (org_id, register_id, series) DO UPDATE SET last_seq = last_seq + 1
           RETURNING last_seq AS seq`;
-      if (next === undefined) return yield* invalid("Kin couldn't issue a number.");
+      if (next === undefined) return yield* invalid("Avalon Flow couldn't issue a number.");
       const number = formatNumber(rule, year, next.seq);
       if (number.length > MAX_NUMBER_LENGTH)
         return yield* invalid(
@@ -440,7 +440,7 @@ export const adopt = Effect.fn("KinNumbers.adopt")(function* (
         return yield* invalid(`${row.key} already has the number ${had}.`);
       }
       if (!/^[A-Za-z0-9/-]{1,32}$/.test(number))
-        return yield* invalid(`${number.slice(0, 40)} isn't a number Kin can keep.`);
+        return yield* invalid(`${number.slice(0, 40)} isn't a number Avalon Flow can keep.`);
       const { series, seq } = seriesOf(
         rule,
         number,
@@ -456,7 +456,7 @@ export const adopt = Effect.fn("KinNumbers.adopt")(function* (
       const clash = yield* sql`SELECT 1 FROM kin_issued_numbers WHERE org_id = ${orgId}
         AND register_id = ${def.id}
         AND (number = ${number} OR (series = ${series} AND seq = ${seq})) LIMIT 1`;
-      if (clash.length > 0) return yield* invalid(`${number} is already issued in Kin.`);
+      if (clash.length > 0) return yield* invalid(`${number} is already issued in Avalon Flow.`);
       const by =
         writer.actor._tag === "person"
           ? { kind: "person", id: writer.actor.personId }
@@ -531,7 +531,7 @@ export const unvoidEntry = Effect.fn("KinNumbers.unvoid")(function* (
 const BY_THE_PERSON = new KinChatError({
   reason: "not_allowed",
   message:
-    "Words from a person's coding agent can't issue or void an entry: the person issues or voids it in Kin.",
+    "Words from a person's coding agent can't issue or void an entry: the person issues or voids it in Avalon Flow.",
 });
 /**
  * Issuing and voiding need a person: never a write through a coding agent's key, nor a turn that

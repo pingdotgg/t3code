@@ -130,7 +130,8 @@ describe("spent", () => {
 });
 
 describe("quoteRefusal", () => {
-  const said = "Hi Kin!  From now on,\nAcme’s invoices go to “billing@acme.example”, not Dana.";
+  const said =
+    "Hi Avalon Flow!  From now on,\nAcme’s invoices go to “billing@acme.example”, not Dana.";
 
   it.each([
     ["exact", "invoices go to “billing@acme.example”, not Dana"],

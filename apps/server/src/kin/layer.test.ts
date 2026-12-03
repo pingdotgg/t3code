@@ -125,7 +125,7 @@ it.effect.each(["identity", "defect", "unconfigured"] as const)(
       assert.deepStrictEqual(yield* client["server.probe"]({}), {});
       assert.include(yield* client["kin.orgs.list"]({}).pipe(Effect.flip), {
         reason: "disabled",
-        message: "Kin is not running on this host.",
+        message: "Avalon Flow is not running on this host.",
       });
       const push = yield* makeKinPushHandlers(session).pipe(
         Effect.provideService(Kin.KinServer, kin),
@@ -182,7 +182,7 @@ it.effect.each(["disabled", "invalid", "failed"] as const)(
       const logs: Array<unknown> = [];
       const broken = new Proxy(sql, {
         apply() {
-          throw new Error("Kin migration defect");
+          throw new Error("Avalon Flow migration defect");
         },
       });
       const runtime = Layer.mergeAll(
@@ -230,7 +230,7 @@ it.effect.each(["disabled", "invalid", "failed"] as const)(
             initialMessage: { ...input.initialMessage!, scheduledTaskId: kinTask },
           })
           .pipe(Effect.flip);
-        assert.include(String(refused.cause), "Kin scheduled task refused");
+        assert.include(String(refused.cause), "Avalon Flow scheduled task refused");
         assert.isDefined(management.sendToThread);
       }).pipe(Effect.provide(runtime));
       assert.deepStrictEqual(seen, [input]);
@@ -238,7 +238,7 @@ it.effect.each(["disabled", "invalid", "failed"] as const)(
       if (mode === "invalid")
         assert.include(JSON.stringify(kinDisabled(logs)), "invalid KIN_ENABLED");
       if (mode === "failed")
-        assert.include(JSON.stringify(kinDisabled(logs)), "Kin migration defect");
+        assert.include(JSON.stringify(kinDisabled(logs)), "Avalon Flow migration defect");
       assert.deepStrictEqual(
         yield* sql`SELECT name FROM sqlite_master WHERE name GLOB 'kin_*' ORDER BY name`,
         [],

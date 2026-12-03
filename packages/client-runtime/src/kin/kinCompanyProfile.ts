@@ -37,12 +37,12 @@ export const KIN_COMPANY = {
   timeZoneUse: "Check-ins, due days and your agents' times follow it.",
   /** How it changes: the owner's device sets it once per app run (`createKinOwnerTimeZoneSync`). */
   timeZoneFollows:
-    "It follows the time zone of the phone or computer the owner last opened Kin on.",
+    "It follows the time zone of the phone or computer the owner last opened Avalon Flow on.",
   timeZoneFromHost:
-    "None set yet, so Kin uses the computer's. Open Kin on your phone to set yours.",
+    "None set yet, so Avalon Flow uses the computer's. Open Avalon Flow on your phone to set yours.",
   empty: "Nothing here yet. Add what goes on your invoices.",
   /** The phone reads these; they are changed on the computer. */
-  onComputer: "Change these, the brand and the templates in Kin on your computer.",
+  onComputer: "Change these, the brand and the templates in Avalon Flow on your computer.",
   /** A new company's suggested country, the device's, which it takes only with a tap. */
   useCountry: (name: string) => `Use ${name}?`,
   country: "Country",
@@ -53,11 +53,11 @@ export const KIN_COMPANY = {
     "These changed while you were editing. What you typed is still here. Check what's new, then save again.",
   onlyOwner: {
     title: "Company details aren't open to you",
-    detail: "Company details are kept by whoever runs this Kin.",
+    detail: "Company details are kept by whoever runs this Avalon Flow.",
   },
   noKin: {
     title: "No company here",
-    detail: "Connect to the computer that runs your Kin to see its company details.",
+    detail: "Connect to the computer that runs your Avalon Flow to see its company details.",
   },
   export: {
     title: "Your data",
@@ -87,7 +87,7 @@ export const KIN_COMPANY_SETTINGS = {
   save: "Save details",
   countryHelp: "Type a country's name or code, such as India or GB.",
   exportRow: "Download everything",
-  exportDetail: "A copy of your company's work in Kin, in one zip",
+  exportDetail: "A copy of your company's work in Avalon Flow, in one zip",
   exportSubmit: "Download",
   timeAndLimits: "Time and limits",
   timeZoneDetail: (zone: string) => `${zone} · check-ins and due days follow it`,
@@ -758,9 +758,9 @@ export const KIN_COUNTRY_ASK = {
   save: "Save",
   notNow: "Not now",
   chose: (name: string, country: string) => `${name} chose ${country}.`,
-  notNowAgain: (by: string) => `${by} said not now. Kin asks again in 30 days.`,
+  notNowAgain: (by: string) => `${by} said not now. Avalon Flow asks again in 30 days.`,
   notNowDone: (by: string) =>
-    `${by} said not now. Kin won't ask again; Settings, Company details has it.`,
+    `${by} said not now. Avalon Flow won't ask again; Settings, Company details has it.`,
   setElsewhere: (country: string) => `Set to ${country} in Settings.`,
   failed: "Couldn't save the country.",
 };

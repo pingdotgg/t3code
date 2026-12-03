@@ -12,9 +12,10 @@ import { kinHostAtom, kinHostKeptTarget } from "./useKinHost";
 
 const KIN_STRAY_THREAD_COPY = {
   helperOf: (name: string) =>
-    `That was one of ${name}'s helper tasks. Kin doesn't open those: ask ${name} what it did.`,
-  workOf: (name: string) => `That was ${name}'s own working thread. Kin doesn't open those.`,
-  unknown: "That link was to an agent's working thread. Kin doesn't open those.",
+    `That was one of ${name}'s helper tasks. Avalon Flow doesn't open those: ask ${name} what it did.`,
+  workOf: (name: string) =>
+    `That was ${name}'s own working thread. Avalon Flow doesn't open those.`,
+  unknown: "That link was to an agent's working thread. Avalon Flow doesn't open those.",
 } as const;
 
 type StrayLanding =

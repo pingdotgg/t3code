@@ -108,14 +108,14 @@ it.effect(
       used.set("kin:lead-1", 350_000);
       yield* RunningSpend.check(read);
       const quarter =
-        "Finance has used a quarter of today's limit in one go\n\nFinance's turn for Zoya has been running 40 minutes and has used at least 300k units so far, past a quarter of today's limit for your agents. It is still running; Kin hasn't stopped or slowed it. To watch it or stop it, open Finance's chat.";
+        "Finance has used a quarter of today's limit in one go\n\nFinance's turn for Zoya has been running 40 minutes and has used at least 300k units so far, past a quarter of today's limit for your agents. It is still running; Avalon Flow hasn't stopped or slowed it. To watch it or stop it, open Finance's chat.";
       assert.deepStrictEqual(yield* notices, [{ body: quarter, open: 1 }]);
       yield* TestClock.adjust("50 minutes");
       used.set("kin:lead-1", 1_100_000);
       yield* RunningSpend.check(read);
       yield* RunningSpend.check(read);
       const all =
-        "Finance has used all of today's limit in one go\n\nFinance's turn for Zoya has been running 1 hour 30 minutes and has used at least 1.1M units so far, past the whole of today's limit for your agents. It is still running; Kin hasn't stopped or slowed it. To watch it or stop it, open Finance's chat.";
+        "Finance has used all of today's limit in one go\n\nFinance's turn for Zoya has been running 1 hour 30 minutes and has used at least 1.1M units so far, past the whole of today's limit for your agents. It is still running; Avalon Flow hasn't stopped or slowed it. To watch it or stop it, open Finance's chat.";
       assert.deepStrictEqual(yield* notices, [
         { body: quarter, open: 1 },
         { body: all, open: 1 },
@@ -170,7 +170,7 @@ it.effect(
       ledgers.set(ThreadId.make("task-thread"), running);
       yield* RunningSpend.check(read);
       assert.deepStrictEqual((yield* notices).at(-1), {
-        body: "A task Finance started has used a quarter of a usual day's limit in one go\n\nA task Finance started has been running 30 minutes and has used at least 1.6M units so far, past a quarter of a usual day's limit for tasks your agents start (you have set no daily limit). It is still running; Kin hasn't stopped or slowed it. To watch it or stop it, open its card in Finance's chat.",
+        body: "A task Finance started has used a quarter of a usual day's limit in one go\n\nA task Finance started has been running 30 minutes and has used at least 1.6M units so far, past a quarter of a usual day's limit for tasks your agents start (you have set no daily limit). It is still running; Avalon Flow hasn't stopped or slowed it. To watch it or stop it, open its card in Finance's chat.",
         open: 1,
       });
       // A provider can finish one segment while the task itself is still working.
@@ -182,7 +182,7 @@ it.effect(
       });
       yield* RunningSpend.check(read);
       assert.deepStrictEqual((yield* notices).at(-1), {
-        body: "A task Finance started has used all of a usual day's limit in one go\n\nA task Finance started has been running 30 minutes and has used at least 6.4M units so far, past the whole of a usual day's limit for tasks your agents start (you have set no daily limit). It is still running; Kin hasn't stopped or slowed it. To watch it or stop it, open its card in Finance's chat.",
+        body: "A task Finance started has used all of a usual day's limit in one go\n\nA task Finance started has been running 30 minutes and has used at least 6.4M units so far, past the whole of a usual day's limit for tasks your agents start (you have set no daily limit). It is still running; Avalon Flow hasn't stopped or slowed it. To watch it or stop it, open its card in Finance's chat.",
         open: 1,
       });
       // A lower budget can let a later, smaller estimate cross the next threshold.

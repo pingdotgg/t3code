@@ -236,7 +236,9 @@ const drawRun = Effect.fn("KinCardActions.drawRun")(function* (
         yield* ownerTier("kin_defer");
         // The tap checks this again; a card never offers a start Kin can't make now.
         if (yield* (yield* KinDeferralStopSwitch).isStopped(orgId))
-          return yield* refuse("Kin's deferred work is stopped, so a card can't start it now.");
+          return yield* refuse(
+            "Avalon Flow's deferred work is stopped, so a card can't start it now.",
+          );
         const sql = yield* SqlClient.SqlClient;
         const [run] = yield* sql<{ state: string; dueAt: number | null }>`SELECT state,
             due_at AS "dueAt" FROM kin_deferral_runs
@@ -734,7 +736,7 @@ const runOne = Effect.fn("KinCardActions.runOne")(function* (
       const why = yield* drawsHold(orgId, draws);
       if (why !== undefined) return nothingDone(why);
       if (yield* (yield* KinDeferralStopSwitch).isStopped(orgId))
-        return nothingDone("Kin's deferred work is stopped");
+        return nothingDone("Avalon Flow's deferred work is stopped");
       const card = yield* deferralCard(orgId, plan.itemId);
       if (card === undefined) return nothingDone(`${quoted(plan.title)} is no longer open`);
       const item = {

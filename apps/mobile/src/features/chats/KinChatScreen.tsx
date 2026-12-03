@@ -9,7 +9,6 @@ import {
   type KinChatRow,
 } from "@t3tools/client-runtime/kin/kinChatScreen";
 import { kinIsDealKey } from "@t3tools/client-runtime/kin/kinDeals";
-import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
 import { KIN_PEOPLE_CHAT } from "@t3tools/client-runtime/kin/kinPeopleChat";
 import { kinAwayLine } from "@t3tools/client-runtime/kin/kinAway";
 import { kinAccessEndedCopy } from "@t3tools/client-runtime/kin/kinJoin";
@@ -106,6 +105,7 @@ import { KinTurnReceiptSheet } from "./components/KinTurnReceiptSheet";
 import type { KinFace } from "./components/KinAgentFace";
 import { KinChatTitle } from "./components/KinChatTitle";
 import {
+  kinDeadEnd,
   KinOfflineState,
   KinStaleNoticeView,
   KinStandInLine,
@@ -930,9 +930,7 @@ function KinChatStateView(props: {
                   onAction: () => navigation.navigate("SettingsEnvironmentNew"),
                 }
               : {
-                  title: "No server with Kin yet",
-                  detail: "Connect this phone to a T3 Code server that has Kin turned on.",
-                  actionLabel: "Open environments",
+                  ...kinDeadEnd("noHost"),
                   onAction: () => navigation.navigate("SettingsEnvironments"),
                 })}
           />
@@ -948,9 +946,7 @@ function KinChatStateView(props: {
                 }
               : {
                   // Never paired and removed look the same here: no record of that server.
-                  title: "This phone isn't paired with that server",
-                  detail: KIN_DEVICE_COPY.pairToOpen,
-                  actionLabel: "Open environments",
+                  ...kinDeadEnd("unpaired"),
                   onAction: () => navigation.navigate("SettingsEnvironments"),
                 })}
           />
@@ -967,22 +963,11 @@ function KinChatStateView(props: {
         ) : (
           <EmptyState
             variant="plain"
-            {...(KIN_ONLY
-              ? KIN_ONLY_UNAUTHORIZED
-              : {
-                  title: KIN_DEVICE_COPY.cantReadChats("phone"),
-                  detail: KIN_DEVICE_COPY.pairAgain,
-                })}
+            {...(KIN_ONLY ? KIN_ONLY_UNAUTHORIZED : kinDeadEnd("unauthorized"))}
           />
         );
       case "noIdentity":
-        return (
-          <EmptyState
-            variant="plain"
-            title="You're not in Kin on this server yet"
-            detail="Ask whoever runs it to add you, then come back."
-          />
-        );
+        return <EmptyState variant="plain" {...kinDeadEnd("noIdentity")} />;
       case "gone":
         return (
           <EmptyState
@@ -2033,6 +2018,7 @@ function KinChatFeed(props: {
             }}
           >
             <KinPresenceLines
+              environmentId={props.environmentId}
               presence={props.presence}
               held={props.held}
               direct={props.direct}
@@ -2098,6 +2084,7 @@ function KinChatFeed(props: {
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
       {workingOpen && workingLabel !== null ? (
         <KinWorkingSheet
+          environmentId={props.environmentId}
           items={workingItems}
           canInterrupt={props.canInterrupt}
           stop={workingStop}

@@ -7,7 +7,7 @@ import { ownerLevel } from "../people/KinAccess.ts";
 /** Owner-level: the owner or a co-owner, by stored kind. */
 export const isOrgOwner = ownerLevel;
 
-export const STOP_REASON = "Stopped by the Kin stop switch.";
+export const STOP_REASON = "Stopped by the Avalon Flow stop switch.";
 
 /** The stop switch. Paused orgs start no wake-up, worker, dream or routine. */
 export const isOrgPaused = Effect.fn("KinOrgState.isOrgPaused")(

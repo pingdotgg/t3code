@@ -281,7 +281,7 @@ const make = Effect.gen(function* () {
     Effect.mapError((error) =>
       isChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+        : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
     ),
   );
 
@@ -444,7 +444,7 @@ const make = Effect.gen(function* () {
                           Effect.fail(
                             new KinChatError({
                               reason: "unavailable",
-                              message: "Kin is unavailable.",
+                              message: "Avalon Flow is unavailable.",
                             }),
                           ),
                         ),
@@ -523,7 +523,7 @@ const make = Effect.gen(function* () {
         Effect.logError("Kin gated read failed", error).pipe(
           Effect.andThen(
             Effect.fail(
-              new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+              new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
             ),
           ),
         ),
@@ -642,7 +642,7 @@ const make = Effect.gen(function* () {
           Effect.logError("Kin closing a replaced card failed", error).pipe(
             Effect.andThen(
               Effect.fail(
-                new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+                new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
               ),
             ),
           ),
@@ -689,7 +689,10 @@ const make = Effect.gen(function* () {
                 : Effect.logError("Kin ask on a press failed", error).pipe(
                     Effect.andThen(
                       Effect.fail(
-                        new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+                        new KinChatError({
+                          reason: "unavailable",
+                          message: "Avalon Flow is unavailable.",
+                        }),
                       ),
                     ),
                   ),

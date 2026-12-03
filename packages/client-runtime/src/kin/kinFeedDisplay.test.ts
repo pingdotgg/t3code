@@ -20,7 +20,7 @@ function message(
     type: "message",
     key,
     own,
-    authorLabel: fields.author === "system" ? "Kin" : "Tech lead",
+    authorLabel: fields.author === "system" ? "Avalon Flow" : "Tech lead",
     authorKind: "agent",
     showAuthor: fields.showAuthor ?? !own,
     continues: false,

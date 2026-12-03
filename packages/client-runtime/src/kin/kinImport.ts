@@ -42,7 +42,7 @@ export const KIN_IMPORT = {
   undo: "Undo this import",
   undoing: "Taking the import away…",
   reading: "Reading the file…",
-  columnsIntro: "Kin matched your columns by their names. Change any that are wrong.",
+  columnsIntro: "Avalon Flow matched your columns by their names. Change any that are wrong.",
   yourColumn: "Your column",
   unnamed: "(no header)",
   firstValue: "First value",
@@ -59,22 +59,22 @@ export const KIN_IMPORT = {
   monthFirst: "Month first",
   whatWillHappen: "What will happen",
   matchesTitle: "Matches what you have",
-  matchesHint: "Kin adds what's new to the one you have and changes nothing you typed",
+  matchesHint: "Avalon Flow adds what's new to the one you have and changes nothing you typed",
   inFile: "In the file",
-  inKin: "Already in Kin",
+  inKin: "Already in Avalon Flow",
   matchedBy: "Matched by",
   sameCompany: "Same company",
   newOne: "A new one",
   leaveOut: "Leave these rows out",
   decide: "Decide",
   needLook: "Need a look",
-  keeps: "Kin keeps your",
+  keeps: "Avalon Flow keeps your",
   leftOut: "Left out",
   back: "Back",
   import: "Import",
   decideFirst: "Decide the rows marked Decide first.",
   imported: "Imported",
-  noticed: "What Kin noticed",
+  noticed: "What Avalon Flow noticed",
   openDeals: "Open the Deals board",
   undoAfter:
     "Undo removes what this import made that nobody has changed since. It stays possible from Clients → Add → Import a file.",
@@ -140,7 +140,7 @@ const MB = 1024 * 1024;
 /** Said before the file is sent, in the host's own sentence. */
 export const kinImportTooBig = (bytes: number) =>
   bytes > KIN_IMPORT_MAX_FILE_BYTES
-    ? `The file is over ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB; Kin takes up to ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB at a time. Split it into smaller files and import each.`
+    ? `The file is over ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB; Avalon Flow takes up to ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB at a time. Split it into smaller files and import each.`
     : null;
 
 const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -205,12 +205,12 @@ export const kinImportStoppedLines = (run: KinImportRun) => [
   ...(run.stopped === undefined
     ? []
     : [
-        `Stopped after ${number(run.stopped.done)} of ${plural(run.stopped.of, "row", "rows")} when Kin stopped. Import the file again to bring in the rest, or undo what came in.`,
+        `Stopped after ${number(run.stopped.done)} of ${plural(run.stopped.of, "row", "rows")} when Avalon Flow stopped. Import the file again to bring in the rest, or undo what came in.`,
       ]),
   ...(run.undoStopped === undefined || run.undone !== null
     ? []
     : [
-        `The undo stopped after ${number(run.undoStopped.done)} of ${plural(run.undoStopped.of, "record", "records")} when Kin stopped. Undo it again to take the rest away.`,
+        `The undo stopped after ${number(run.undoStopped.done)} of ${plural(run.undoStopped.of, "record", "records")} when Avalon Flow stopped. Undo it again to take the rest away.`,
       ]),
 ];
 export const kinImportFileLine = (name: string, rows: number) =>
@@ -345,8 +345,8 @@ export const kinImportDoneLine = (applied: KinImportApplied, shell?: KinShell | 
     applied.added.prospects + applied.added.clients + applied.added.contacts + applied.added.deals;
   return [
     added.length === 0
-      ? "Nothing new: everything in the file is already in Kin."
-      : `${listed(added)} ${total === 1 ? "is" : "are"} in Kin.`,
+      ? "Nothing new: everything in the file is already in Avalon Flow."
+      : `${listed(added)} ${total === 1 ? "is" : "are"} in Avalon Flow.`,
     ...(applied.matched === 0 ? [] : [`${number(applied.matched)} matched what you had.`]),
   ].join(" ");
 };

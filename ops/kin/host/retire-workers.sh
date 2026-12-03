@@ -45,7 +45,7 @@ build="$(readlink "$KIN_HOME/kin-current" 2>/dev/null || true)"
 sha="${build##*/}"
 [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "can't tell which build kin-server runs ($KIN_HOME/kin-current -> '${build:-nothing}'). Nothing changed."
 runuser -u "$KIN_USER" -- git -C "$REPO" merge-base --is-ancestor "$RETIRED_IN" "$sha" 2>/dev/null ||
-  die "kin-server runs $sha, which still uses workers (or $REPO doesn't know ${RETIRED_IN:0:12}). Update Kin first (as kin: ~/t3code/ops/kin/host/update.sh), then run this again. Nothing changed."
+  die "kin-server runs $sha, which still uses workers (or $REPO doesn't know ${RETIRED_IN:0:12}). Update Avalon Flow first (as kin: ~/t3code/ops/kin/host/update.sh), then run this again. Nothing changed."
 say "kin-server runs $sha, which no longer starts workers."
 
 # What only you can remove: kin's own settings and keyring, and Kin's state. Printed, never run.
@@ -54,13 +54,13 @@ leftovers() {
   echo "  - kin environment list, then kin environment unlink <id> for the worker server at 127.0.0.1:3874" >&2
   echo "  - delete the KIN_WORKER_* lines from ~/.t3/service.env" >&2
   echo "  - then restart kin-server: $(restart_hint)" >&2
-  echo "  - keep Kin's GitHub App: until Kin Settings → Connections → GitHub shows it, keep KIN_GITHUB_APP_ID, KIN_GITHUB_BOT_LOGIN and the kin-github-app keyring item, which Kin adopts it from" >&2
+  echo "  - keep Avalon Flow's GitHub App: until Settings → Connections → GitHub shows it, keep KIN_GITHUB_APP_ID, KIN_GITHUB_BOT_LOGIN and the kin-github-app keyring item. Avalon Flow adopts its credentials from that item." >&2
   if runuser -u "$KIN_USER" -- git -C "$REPO" merge-base --is-ancestor "$HOOKS_RETIRED_IN" "$sha" 2>/dev/null; then
     echo "  - delete the owner-merge key, which nothing reads now: secret-tool clear service kin-owner-merge" >&2
-    echo "  - in Kin, Settings → Scheduled tasks: delete \"Kin · GitHub App · …\" (it already starts nothing)" >&2
-    echo "  - connect your own GitHub from the phone (Settings → Connections → GitHub): Kin watches your repos with it" >&2
+    echo "  - in Avalon Flow, Settings → Scheduled tasks: delete \"Kin · GitHub App · …\" (it already starts nothing)" >&2
+    echo "  - connect your own GitHub from the phone (Settings → Connections → GitHub): Avalon Flow watches your repos with it" >&2
   else
-    say "this build still merges with the owner-merge key; update Kin again before removing it."
+    say "this build still merges with the owner-merge key; update Avalon Flow again before removing it."
   fi
 }
 

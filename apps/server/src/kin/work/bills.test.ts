@@ -844,7 +844,7 @@ describe("Fix bills by talking", () => {
           assert.deepStrictEqual(yield* review, settled);
           return;
         }
-        assert.include((yield* recut).result, "read as one bill. Kin withdrew 2 pieces.");
+        assert.include((yield* recut).result, "read as one bill. Avalon Flow withdrew 2 pieces.");
         const pending = (yield* review).bills;
         assert.lengthOf(pending, 1);
         assert.include(pending[0], { sha256: initial.bills[0]!, state: "reading" });
@@ -1094,7 +1094,7 @@ describe("Fix bills by talking", () => {
         });
         assert.strictEqual(
           answer.result,
-          "Photo 1 goes back to be cut again with those words. Kin withdrew 1 piece. The card in this chat shows the new pieces. Say so in one line and stop.",
+          "Photo 1 goes back to be cut again with those words. Avalon Flow withdrew 1 piece. The card in this chat shows the new pieces. Say so in one line and stop.",
         );
         yield* endTurn(fixing);
         const cutting = yield* claimTurn(4);
@@ -1213,7 +1213,10 @@ describe("Fix bills by talking", () => {
           photo: named ? 1 : "1",
           words,
         });
-        assert.include(answer.result, named ? "Kin withdrew 3 pieces." : "Kin withdrew 2 pieces.");
+        assert.include(
+          answer.result,
+          named ? "Avalon Flow withdrew 3 pieces." : "Avalon Flow withdrew 2 pieces.",
+        );
         const sql = yield* SqlClient.SqlClient;
         const saved =
           yield* sql`SELECT 1 FROM kin_bill_reads WHERE sha256 = ${dismissed} AND dismissed_at IS NOT NULL`;
@@ -1317,7 +1320,7 @@ describe("Fix bills by talking", () => {
         }),
         {
           result:
-            "Photo 1 goes back to be cut again with those words. Kin withdrew 0 pieces. The card in this chat shows the new pieces. Say so in one line and stop.",
+            "Photo 1 goes back to be cut again with those words. Avalon Flow withdrew 0 pieces. The card in this chat shows the new pieces. Say so in one line and stop.",
         },
       );
       yield* endTurn(wakeupId);
@@ -1451,7 +1454,7 @@ describe("batched bill tools", () => {
       );
       assert.include(result.results[0]?.result, "Nothing was cut.");
       assert.include(result.results[1]?.result, "No bill B9 in this turn");
-      assert.include(result.results[2]?.result, "Kin couldn't cut this page");
+      assert.include(result.results[2]?.result, "Avalon Flow couldn't cut this page");
       assert.include(result.results[3]?.result, "Cut 1 piece");
       assert.include(result.results[4]?.result, "B1 is already answered.");
       const { bills } = yield* Bills.list(as(rhea), { orgId, batchId: added.batchId });
@@ -1527,7 +1530,7 @@ describe("bills in bulk", () => {
       assert.strictEqual(event._tag, "bills.read");
       if (event._tag !== "bills.read") return;
       const turn = (yield* billTurn(orgId, event))!;
-      assert.include(turn.text, " A .txt file is a mail's text as Kin saved it. ");
+      assert.include(turn.text, " A .txt file is a mail's text as Avalon Flow saved it. ");
       assert.notInclude(turn.text, "\nReceipt");
       assert.deepStrictEqual(
         turn.attachments.map((file) => file.name),
@@ -2154,7 +2157,7 @@ describe("bills in bulk", () => {
           [
             ["read", null],
             ["read", null],
-            ["unreadable", "Kin could not read this one"],
+            ["unreadable", "Avalon Flow could not read this one"],
           ],
         );
         assert.deepStrictEqual(JSON.parse(rows[1]!.readJson!), {
@@ -3090,7 +3093,7 @@ describe("bills in bulk", () => {
           added: 2,
           alreadyAdded: 0,
           notBills: 1,
-          next: "Kin reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
+          next: "Avalon Flow reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
         });
         // The files stay on Rhea's own message, where the owner level opens them (`KinChatService`).
         assert.deepStrictEqual(
@@ -3174,7 +3177,7 @@ describe("bills in bulk", () => {
           [
             "IMG_7001.heic",
             "unreadable",
-            "Kin can't read this kind of photo: add it as a JPEG or PNG.",
+            "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.",
           ],
           ["scan.png", "reading", null],
         ],
@@ -3185,6 +3188,12 @@ describe("bills in bulk", () => {
       assert.isUndefined(heic!.readClean);
       // Reading it again would read the same: the row offers no Read again.
       assert.isTrue(heic!.wrongKind);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_bill_reads
+        SET problem = 'Kin can''t read this kind of photo: add it as a JPEG or PNG.'
+        WHERE state = 'unreadable' AND batch_id = ${added.batchId}`;
+      const [legacy] = (yield* Bills.list(as(rhea), { orgId, batchId: added.batchId })).bills;
+      assert.isTrue(legacy!.wrongKind);
       const { events } = yield* claimTurn(1);
       const event = events[0]!;
       if (event._tag !== "bills.read") return assert.fail("no bills turn");
@@ -3258,7 +3267,7 @@ describe("bills in bulk", () => {
       assert.isTrue(yield* toolAdmitted(hers, "payment_record", {}));
       assert.include(yield* Bills.cut(hers, { bill: "B1", boxes: threeBoxes }).pipe(Effect.flip), {
         reason: "not_allowed",
-        message: "bill_cut answers only the bills Kin handed this turn. Nothing was cut.",
+        message: "bill_cut answers only the bills Avalon Flow handed this turn. Nothing was cut.",
       });
       yield* endTurn(asked.wakeupId);
       // The bills turn: a bill's text can reach nothing but its own answer.
@@ -3671,7 +3680,7 @@ describe("bills in bulk", () => {
       assert.include(suggestion, {
         confirmed: 0,
         notesBy: rhea,
-        notes: "Entered by Meera from a bill Kin couldn't read cleanly.",
+        notes: "Entered by Meera from a bill Avalon Flow couldn't read cleanly.",
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -4060,7 +4069,7 @@ describe("bills in bulk", () => {
       yield* Bills.sweep();
       assert.deepStrictEqual(
         (yield* billRows).map(({ state, problem }) => [state, problem]),
-        [["unreadable", "Kin could not read this one"]],
+        [["unreadable", "Avalon Flow could not read this one"]],
       );
       // Finance retired: Read again goes to the company's reader now, the Chief of staff.
       yield* sql`UPDATE kin_agents SET retired_at = ${at} WHERE agent_id = ${finance}`;
@@ -4430,7 +4439,7 @@ describe("bill_cut", () => {
         [
           ["read", undefined, "1"],
           ["read", undefined, "2"],
-          ["unreadable", "Kin could not read this one", undefined],
+          ["unreadable", "Avalon Flow could not read this one", undefined],
           ["read", undefined, "3"],
           ["read", undefined, "4"],
         ],
@@ -4764,7 +4773,7 @@ describe("bill_cut", () => {
           result: "Cut 1 piece; it comes back as its own bill.",
         });
         assert.include(yield* cut(9, threeBoxes[1]!).pipe(Effect.flip), {
-          message: "Kin couldn't cut this page. Nothing was cut.",
+          message: "Avalon Flow couldn't cut this page. Nothing was cut.",
         });
         assert.include(yield* cut(2, threeBoxes[1]!), {
           result: "Cut 1 piece; it comes back as its own bill.",
@@ -4812,7 +4821,7 @@ describe("bill_cut", () => {
           message: "Only PDFs take a page number. Nothing was cut.",
         });
         assert.include(yield* cut("B1", [800, 0, 201, 100]).pipe(Effect.flip), {
-          message: "Kin couldn't cut this page. Nothing was cut.",
+          message: "Avalon Flow couldn't cut this page. Nothing was cut.",
         });
         yield* read({ bill: "B2", readable: false });
         assert.include(yield* cut("B2", threeBoxes[0]!).pipe(Effect.flip), {
@@ -5181,7 +5190,7 @@ describe("bill picture copies made after the answer", () => {
           bills.map(({ state, problem, read }) => [state, problem, read.amount]),
           [1, 2, 3].map((n) =>
             damaged(n)
-              ? ["unreadable", "Kin could not read this one", undefined]
+              ? ["unreadable", "Avalon Flow could not read this one", undefined]
               : ["read", undefined, String(n)],
           ),
         );

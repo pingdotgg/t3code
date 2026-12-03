@@ -69,7 +69,7 @@ export const PictureResult = Schema.Struct({
 });
 
 const TOOL = "kin_picture";
-const PAUSED = "Kin is paused by the owner, so nothing new is made until they resume it.";
+const PAUSED = "Avalon Flow is paused by the owner, so nothing new is made until they resume it.";
 /** A prompt leaves Kin: after outside text, only a person's own ask sends one. */
 export const UNASKED_AFTER_OUTSIDE =
   "This turn read text from a connected service and no one asked for this picture in their own message, so nothing was generated or counted. Design it with html instead.";
@@ -239,17 +239,17 @@ type Made = {
 /** What one drawing may load of the chat's images, checked before any is read. */
 const PICTURE_INPUTS = { images: 8, bytes: 24 * 1024 * 1024 };
 export const TOO_MANY_INPUTS = `A picture can use at most ${PICTURE_INPUTS.images} of the chat's images, ${PICTURE_INPUTS.bytes / 1024 / 1024} MB together, so nothing was made. Use fewer or smaller ones, or put one in the page as a data: URL.`;
-const CANT_MAKE = "Kin can't make pictures right now, so nothing was made.";
+const CANT_MAKE = "Avalon Flow can't make pictures right now, so nothing was made.";
 /** A batch trimmed to the room left on the reply. */
 export const REPLY_ROOM = (count: number) =>
-  `The reply had room for ${count} more, so Kin made ${count}.`;
+  `The reply had room for ${count} more, so Avalon Flow made ${count}.`;
 
 /** Where a picture is placed in the chat, and its retry: one per picture of the call. */
 const placeOf = (wakeupId: string, one: string) => `kin-picture:${wakeupId}:${one}`;
 const isKinChatError = Schema.is(KinChatError);
 /** A generated batch Kin made and counted but couldn't place: it stays, for the same call. */
 export const KEPT =
-  "The pictures are made and counted, and Kin keeps them: call again with the same input in this turn to put them on your reply, with nothing new made or counted.";
+  "The pictures are made and counted, and Avalon Flow keeps them: call again with the same input in this turn to put them on your reply, with nothing new made or counted.";
 
 const SENTENCE_REASONS = {
   no_key: "unavailable",
@@ -292,7 +292,10 @@ export const makePicture = leadTool("KinPictures.make", (lead: Lead, input: Pict
     const wakeupId = KinWakeupId.make(lead.wakeupId);
     const lane = yield* laneFor({ orgId: lead.orgId, agentId: lead.agentId, wakeupId });
     if (Option.isNone(lane))
-      return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+      return yield* new KinChatError({
+        reason: "not_found",
+        message: "Avalon Flow record not found.",
+      });
     const chatId = lane.value.chatId;
     const found = input.doc === undefined ? undefined : yield* earlierPicture(lead, input.doc);
     // A doc's versions are all one chat's: a change asked for elsewhere starts this chat's own,
@@ -508,7 +511,7 @@ export const makePicture = leadTool("KinPictures.make", (lead: Lead, input: Pict
             ? error
             : new KinChatError({
                 reason: "unavailable",
-                message: `${isKinChatError(error) && error.reason !== "unavailable" ? error.message : "Kin couldn't put the pictures on your reply."} ${KEPT}`,
+                message: `${isKinChatError(error) && error.reason !== "unavailable" ? error.message : "Avalon Flow couldn't put the pictures on your reply."} ${KEPT}`,
               }),
         ),
       );

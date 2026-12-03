@@ -11,6 +11,15 @@ export const kinDraftKey = (environmentId: string, orgId: string, chatId: string
 export const kinDraftGoesWith = (draftKey: string, environmentId: string): boolean =>
   draftKey.startsWith(`${environmentId}:`);
 
+/** A Kin chat's draft in T3's composer drafts, web's and the phone's: a key no thread has. */
+export const KIN_COMPOSER_DRAFT_PREFIX = "kin:";
+export const kinComposerDraftKey = (draftKey: string) => `${KIN_COMPOSER_DRAFT_PREFIX}${draftKey}`;
+
+/** Whether a composer draft is a Kin chat's that goes when its host is removed. */
+export const kinComposerDraftGoesWith = (composerKey: string, environmentId: string): boolean =>
+  composerKey.startsWith(KIN_COMPOSER_DRAFT_PREFIX) &&
+  kinDraftGoesWith(composerKey.slice(KIN_COMPOSER_DRAFT_PREFIX.length), environmentId);
+
 /** An unsent body put back in a chat's box, ahead of anything typed since. */
 export const kinDraftJoin = (typed: string, body: string): string =>
   typed.trim().length === 0 ? body : `${body}\n\n${typed}`;

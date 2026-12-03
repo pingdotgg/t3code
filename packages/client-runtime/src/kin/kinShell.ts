@@ -89,11 +89,11 @@ const NO_SINGULAR: Readonly<Record<string, string>> = {
     "A receipt is the note you give for money received. None yet.",
   "This client has no open invoice to set it against.": "No open invoice to set it against.",
   "Taken off its client.": "Taken out of Clients.",
-  "Kin doesn't message your client. Forward the link yourself.":
-    "Kin doesn't message them. Forward the link yourself.",
-  "Your company's accounts and each client's, through one posting service. Social drafts the week; nothing goes out until you confirm.":
-    "Your company's accounts and those of your clients, through one posting service. Social drafts the week; nothing goes out until you confirm.",
-  "Add the client in Kin first; each client's accounts connect on their own.":
+  "Avalon Flow doesn't message your client. Forward the link yourself.":
+    "Avalon Flow doesn't message them. Forward the link yourself.",
+  "Your company's accounts and each client's, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.":
+    "Your company's accounts and those of your clients, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.",
+  "Add the client in Avalon Flow first; each client's accounts connect on their own.":
     "Add them in Clients first; each one's accounts connect on their own.",
   "Make a preview to send the client": "Make a preview to send them",
   "Add the tag to contacts on their client's page to put them on it.":
@@ -525,12 +525,12 @@ const sectionWords = (
 export const KIN_SECTION_SWITCHES: Readonly<Record<KinSwitchableSection, KinSectionSwitchWords>> = {
   clients: sectionWords(
     "clients",
-    "Shows Clients and Projects to everyone, with their pickers and Kin's nudges. Deals need it.",
+    "Shows Clients and Projects to everyone, with their pickers and Avalon Flow's nudges. Deals need it.",
   ),
   deals: {
     title: "Deals",
     detail:
-      "Shows the Deals tab, deals on client and project pages and in search, and Kin's deal nudges.",
+      "Shows the Deals tab, deals on client and project pages and in search, and Avalon Flow's deal nudges.",
     kept: KEPT,
     inactive: "Deals is off, so these settings aren't used until you turn it back on.",
     off: "Deals is turned off for this company.",
@@ -543,7 +543,7 @@ export const KIN_SECTION_SWITCHES: Readonly<Record<KinSwitchableSection, KinSect
   ),
   invoices: sectionWords(
     "invoices",
-    "Shows invoices and quotes to everyone, with Kin's overdue-invoice nudges.",
+    "Shows invoices and quotes to everyone, with Avalon Flow's overdue-invoice nudges.",
   ),
 };
 
@@ -551,21 +551,21 @@ export const KIN_SECTION_SWITCHES: Readonly<Record<KinSwitchableSection, KinSect
 export const KIN_SECTIONS_PAGE = {
   title: "Sections",
   intro:
-    "The parts of Kin your company uses. Turning one off hides it for everyone; nothing is deleted. Chats, Tasks and Docs are always on.",
-  olderHost: "This computer's Kin is older than sections. Update it to choose them.",
+    "The parts of Avalon Flow your company uses. Turning one off hides it for everyone; nothing is deleted. Chats, Tasks and Docs are always on.",
+  olderHost: "This computer's Avalon Flow is too old for sections. Update it to choose them.",
   onlyOwner: {
     title: "Sections aren't open to you",
     detail: "The owner or a co-owner chooses the sections this company uses.",
   },
   rename: {
     title: "What you call clients",
-    detail: "Such as Patients or Donors. Kin uses it on every screen.",
+    detail: "Such as Patients or Donors. Avalon Flow uses it on every screen.",
     name: "Plural",
     namePlaceholder: "Patients",
     noun: "Singular",
     nounPlaceholder: "patient",
     save: "Save name",
-    backToKins: "Use Kin's name",
+    backToKins: "Use Avalon Flow's name",
     rename: "Rename",
     /** The phone's one row for the name, which opens the form. */
     nameRow: "Name",

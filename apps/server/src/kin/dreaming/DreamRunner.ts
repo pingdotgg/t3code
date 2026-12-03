@@ -120,7 +120,7 @@ const leftOutLine = (leftOut: ReadonlyArray<string>) =>
 const zoned = (ms: number, timeZone: string) => DateTime.makeZonedUnsafe(ms, { timeZone });
 
 const extractPrompt = (input: { orgId: string; head: string; full: boolean }) =>
-  `You are Kin's nightly dream for organization ${input.orgId}. Your working directory is a scratch copy of the memory repository at main ${input.head}.
+  `You are Avalon Flow's nightly dream for organization ${input.orgId}. Your working directory is a scratch copy of the memory repository at main ${input.head}. Older material and items that say "Kin" mean Avalon Flow, which was called Kin until December 2026; leave their wording as it is.
 
 Read ${scratch}/material.json. It lists every original since the last good dream${input.full ? ", plus every current item" : ""}. Cite entries by their "ref".
 
@@ -463,7 +463,7 @@ const make = Effect.gen(function* () {
       failures,
     });
     const paused = isOrgPaused(orgId).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-    const pausedFailure = "Kin was paused during the dream";
+    const pausedFailure = "Avalon Flow was paused during the dream";
     if (Option.isNone(writer)) return failed(["The memory writer is not available"]);
     yield* retireSpent(orgId, writer.value);
     const base = yield* writer.value.dreamBase(orgId);

@@ -33,13 +33,13 @@ export const KIN_MONEY_HOME = {
   bank: "In the bank",
   notRead: "Not read yet",
   notReadDetail:
-    "Kin reads the balance from your bank's alert mails, or from a statement you send.",
+    "Avalon Flow reads the balance from your bank's alert mails, or from a statement you send.",
   turnOnAlerts: "Turn on bank alerts",
   sendStatement: "Send a statement instead",
   estimate: "Estimate",
   accounts: (count: number) => kinCount(count, "account"),
   recent: "Recent",
-  recorded: "Recorded in Kin",
+  recorded: "Recorded in Avalon Flow",
   all: "All",
   unexplained: "Unexplained",
   owed: "Owed",
@@ -67,24 +67,26 @@ export const KIN_MONEY_HOME = {
   rates: {
     updated: (day: string) => `ECB reference rates, updated ${day}`,
     own: (currencies: ReadonlyArray<string>) => `your own for ${currencies.join(", ")}`,
-    retrying: "the last fetch failed, Kin tries again each day",
-    never: "Not fetched yet. Kin fetches the ECB's rates each day and uses them once it has them",
-    failing: "Kin couldn't fetch the ECB's rates yet and tries again each day",
+    retrying: "the last fetch failed, Avalon Flow tries again each day",
+    never:
+      "Not fetched yet. Avalon Flow fetches the ECB's rates each day and uses them once it has them",
+    failing: "Avalon Flow couldn't fetch the ECB's rates yet and tries again each day",
     off: "Reference rates are off, so only rates you set are used",
     offShort: "reference rates are off",
   },
   nothingBehind: "Nothing is behind this figure now.",
   loading: "Loading…",
   loadFailed: "Couldn't load the bank figure",
-  recordedSince: "recorded in Kin",
+  recordedSince: "recorded in Avalon Flow",
   /** "Since then: ₹12,000 in · ₹3,200 out, recorded in Kin". */
-  since: (parts: ReadonlyArray<string>) => `Since then: ${parts.join(" · ")}, recorded in Kin`,
+  since: (parts: ReadonlyArray<string>) =>
+    `Since then: ${parts.join(" · ")}, recorded in Avalon Flow`,
   sinceDay: (day: string, parts: ReadonlyArray<string>) =>
-    `Since ${day}: ${parts.join(" · ")}, recorded in Kin`,
+    `Since ${day}: ${parts.join(" · ")}, recorded in Avalon Flow`,
   estimateMadeOf: (bank: string, day: string, moved: ReadonlyArray<string>) =>
     moved.length === 0
       ? `The bank said ${bank} on ${day}. Nothing recorded since changes it.`
-      : `The bank said ${bank} on ${day}. Since then Kin recorded ${moved.join(" and ")}.`,
+      : `The bank said ${bank} on ${day}. Since then Avalon Flow recorded ${moved.join(" and ")}.`,
   alertWord: "bank alert",
   statementWord: "statement",
   asOfWord: (day: string) => `as of ${day}`,
@@ -94,7 +96,7 @@ export const KIN_MONEY_HOME = {
     closed: (day: string) => `Closed ${day}`,
     daysOld: (days: number) => `${days} days old`,
     noStatement: "No confirmed statement yet",
-    noStatementLine: "Send one so Kin can check this account",
+    noStatementLine: "Send one so Avalon Flow can check this account",
     apart: "Looks like another account",
     apartLine: "Send the missing month's statement so the two link up",
     moneyIn: "Money in",
@@ -111,9 +113,9 @@ export const KIN_MONEY_HOME = {
       "its confirm was undone": "Confirmed, then undone",
     },
     ownedOnCard: "owed on card",
-    note: "The figure at the top is the bank's own. Kin shows what it recorded since then beside it and never adds it in.",
+    note: "The figure at the top is the bank's own. Avalon Flow shows what it recorded since then beside it and never adds it in.",
     estimateNote:
-      "The estimate is the bank's last figure plus what Kin recorded since. It assumes every payment went through these accounts.",
+      "The estimate is the bank's last figure plus what Avalon Flow recorded since. It assumes every payment went through these accounts.",
   },
   /** The computer's wider home: the month and the next 30 days under one heading. */
   monthAndNext: "This month and next",

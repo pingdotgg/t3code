@@ -1,10 +1,12 @@
-# Kin look book
+# Avalon Flow look book
 
-The look book captures every main Kin screen on the invented company (Ambermill) at one frozen moment, wide (1440×900) and at phone width (390×844), and compares the set with the one the owner last accepted. It exists so that nothing a person already has changes without someone seeing it.
+The code keeps the earlier name "Kin" in its identifiers (commands, file and folder names, environment variables, tool names), and this document writes them as they are.
+
+The look book captures every main Avalon Flow screen on the invented company (Ambermill) at one frozen moment, wide (1440×900) and at phone width (390×844), and compares the set with the one the owner last accepted. It exists so that nothing a person already has changes without someone seeing it.
 
 ## When
 
-Before every deploy and every phone build. A `--full` release check runs capture and compare as its `lookbook` stage ([Releasing Kin](kin-release.md)); before a phone build, run them yourself. It makes no model turns and costs nothing; a capture takes about nine minutes, most of it waiting for each staged message to start on a fresh minute.
+Before every deploy and every phone build. A `--full` release check runs capture and compare as its `lookbook` stage ([Releasing Avalon Flow](kin-release.md)); before a phone build, run them yourself. It makes no model turns and costs nothing; a capture takes about nine minutes, most of it waiting for each staged message to start on a fresh minute.
 
 ## Commands
 

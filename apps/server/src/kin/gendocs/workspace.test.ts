@@ -162,7 +162,7 @@ it.layer(layer)("KinWorkspace", (it) => {
         assert.match(reasons[1]!, /never commits/);
         assert.match(reasons[2]!, /doesn't read/);
         assert.match(reasons[3]!, /names other, not report/);
-        assert.match(reasons[4]!, /commits Kin didn't make/);
+        assert.match(reasons[4]!, /commits Avalon Flow didn't make/);
         assert.strictEqual(reasons[5], "unchanged");
         const report = (yield* workspace.recipes(orgId)).find((recipe) => recipe.name === "report");
         assert.deepStrictEqual(report?.changed, { _tag: "starter" });
@@ -236,7 +236,7 @@ it.layer(layer)("KinWorkspace", (it) => {
       );
       assert.match(
         unrendered._tag === "refused" ? unrendered.reason : unrendered._tag,
-        /can't be kept, so Kin left the recipe as it is: invoice\.pdf: an invented error/,
+        /can't be kept, so Avalon Flow left the recipe as it is: invoice\.pdf: an invented error/,
       );
       assert.strictEqual(samples.at(-1), STARTER_FILES["recipes/invoice/sample.json"]);
       assert.strictEqual((yield* described("invoice"))!.description, "Change 2.");

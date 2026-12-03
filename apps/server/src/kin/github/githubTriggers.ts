@@ -7,7 +7,10 @@ import { isAgentText, postKey } from "./agentMark.ts";
  * (`GitHubWatch.ts`) reads one issue or PR and what is new on it; this says what to wake for.
  */
 
-export const KIN_LABEL = "kin";
+const KIN_LABEL = "kin";
+export const GITHUB_TRIGGER_WORDS = ["avalon", KIN_LABEL] as const;
+export const isWakeLabel = (label: string) =>
+  GITHUB_TRIGGER_WORDS.some((word) => word === label.toLowerCase());
 export const TRIAGE_REPLIES = 3;
 const TEXT_CAP = 4_000;
 
@@ -82,7 +85,7 @@ export interface DecideContext {
   readonly writes: (login: string) => boolean;
   /** A PR Kin opened, by its record or the App's login: only its failing checks start work. */
   readonly kinsPull?: boolean | undefined;
-  /** Who applied the `kin` label, when GitHub says. */
+  /** Who applied a wake label, when GitHub says. */
   readonly labeledBy?: string | undefined;
   readonly labelActorKnown?: boolean | undefined;
   readonly triageFrom?: number | undefined;
@@ -167,8 +170,13 @@ const ownLines = (text: string) => {
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+const slashCall = new RegExp(
+  `^\\s*/(?:${GITHUB_TRIGGER_WORDS.map(escaped).join("|")})\\b[\\s,:]*(.*)$`,
+  "i",
+);
+
 /**
- * The agent a text calls, or undefined: a line starting with `/kin`, or with a Kin agent's name
+ * The agent a text calls, or undefined: a slash call, or a line starting with an agent's name
  * followed by a comma or colon ("Tech lead, …"); with `mentions` on, the owner's @login too.
  */
 const calledAgent = (
@@ -177,10 +185,10 @@ const calledAgent = (
 ): string | undefined => {
   const names = context.agents.toSorted((a, b) => b.name.length - a.name.length);
   for (const line of ownLines(text)) {
-    const kin = /^\s*\/kin\b[\s,:]*(.*)$/i.exec(line);
-    if (kin !== null) {
+    const call = slashCall.exec(line);
+    if (call !== null) {
       const named = names.find((agent) =>
-        new RegExp(`^${escaped(agent.name)}\\b`, "i").test(kin[1] ?? ""),
+        new RegExp(`^${escaped(agent.name)}\\b`, "i").test(call[1] ?? ""),
       );
       return named?.agentId ?? context.defaultAgentId;
     }
@@ -259,7 +267,7 @@ export const decideTriggers = (
     !agentsOwn &&
     context.labeledBy !== undefined &&
     context.writes(context.labeledBy) &&
-    thread.labels.some((label) => label.toLowerCase() === KIN_LABEL)
+    thread.labels.some(isWakeLabel)
   )
     triggers.push({
       ...onItem,

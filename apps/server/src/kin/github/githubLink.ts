@@ -54,7 +54,10 @@ export const linkGithubItem = Effect.fn("KinGitHubLink.link")(function* (
       key FROM kin_records WHERE org_id = ${lead.orgId} AND key = ${input.entry}
     ORDER BY record_id`.pipe(Effect.orDie);
   if (entry === undefined)
-    return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+    return yield* new KinChatError({
+      reason: "not_found",
+      message: "Avalon Flow record not found.",
+    });
   const writer = yield* writerFor(lead).pipe(Effect.orDie);
   yield* (yield* KinRecords).link(lead.orgId, writer, entry.recordId, {
     kind: issue ? "url" : "pull_request",

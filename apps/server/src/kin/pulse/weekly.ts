@@ -32,7 +32,7 @@ import { ownerLevelSql } from "../people/KinAccess.ts";
 import { lastCompleteWeek, weekMeasure } from "./weekMeasure.ts";
 
 export const WEEKLY_RULE =
-  "This is the weekly brief, the owner's one post this morning. Kin writes the week's figures into the page as its own section: goals, money, overdue invoices, open quotes, renewals, cold and quiet clients, projects behind, meetings, and how many of its promises were late or missed, which you don't see: never say nothing slipped. Below is the rest of the week, for your judgement: how projects moved, last week's meetings, who is overloaded or free, and what falls due next week. In a few short lines: what matters most this week and why, and each decision as what you did or will do and how to stop it. A meeting that already happened is not coming up; a follow-up you set is not a meeting. An overdue invoice's fact says what mail went and what waits on a Confirm, as recorded now: never call something sent a draft.";
+  "This is the weekly brief, the owner's one post this morning. Avalon Flow writes the week's figures into the page as its own section: goals, money, overdue invoices, open quotes, renewals, cold and quiet clients, projects behind, meetings, and how many of its promises were late or missed, which you don't see: never say nothing slipped. Below is the rest of the week, for your judgement: how projects moved, last week's meetings, who is overloaded or free, and what falls due next week. In a few short lines: what matters most this week and why, and each decision as what you did or will do and how to stop it. A meeting that already happened is not coming up; a follow-up you set is not a meeting. An overdue invoice's fact says what mail went and what waits on a Confirm, as recorded now: never call something sent a draft.";
 /** The seeded weekly check-in's schedule (`checkin-<slug>`), which arrives as a pulse event. */
 const WEEKLY_CHECK_IN = "checkin-weekly";
 /** A page the week's figures go on: the weekly brief, or the morning one on its day. */
@@ -498,12 +498,12 @@ const measureLines = Effect.fn("KinWeekly.measureLines")(function* (
     ...(counts.due === 0
       ? []
       : [
-          `Things Kin said it would do: ${counts.due} came due, ${counts.kept} on time, ${counts.late} late, ${counts.missed} missed.`,
+          `Things Avalon Flow said it would do: ${counts.due} came due, ${counts.kept} on time, ${counts.late} late, ${counts.missed} missed.`,
         ]),
   ];
 });
 
-export const WEEK_FIGURES_TITLE = "The week, from Kin's records";
+export const WEEK_FIGURES_TITLE = "The week, from Avalon Flow's records";
 
 /**
  * The week's figures as Kin writes them into the weekly brief's page, one titled section the
@@ -553,7 +553,7 @@ export const weeklyFigures = Effect.fn("KinWeekly.figures")(function* (input: {
     ),
     block("Coming up", week.meetings.comingUp),
     block(
-      "How Kin did",
+      "How Avalon Flow did",
       input.chatId === undefined
         ? []
         : yield* measureLines(input.orgId, input.chatId, input.now).pipe(

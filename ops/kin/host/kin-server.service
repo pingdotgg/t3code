@@ -1,8 +1,8 @@
-# Kin server: a source build of GLDRoger/t3code (branch `kin`), run as the `kin` user.
+# Kin server: a source build of Questili/avalon-flow (branch `kin`), run as the `kin` user.
 # Installed by setup.sh into ~kin/.config/systemd/user/. See ops/kin/host/README.md.
 [Unit]
-Description=Kin server (T3 Code source build)
-Documentation=https://github.com/GLDRoger/t3code/tree/kin/ops/kin/host
+Description=Avalon Flow server (T3 Code source build)
+Documentation=https://github.com/Questili/avalon-flow/tree/kin/ops/kin/host
 # The user manager has no reliable network-online target; server networking retries itself.
 StartLimitIntervalSec=300
 StartLimitBurst=10

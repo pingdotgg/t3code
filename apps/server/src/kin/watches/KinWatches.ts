@@ -47,7 +47,10 @@ const encodeCounts = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Number)),
 );
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin isn't watching that." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow isn't watching that.",
+});
 
 const watchColumns = (sql: SqlClient.SqlClient) => sql`w.watch_id AS "watchId", w.kind,
   w.source_key AS "sourceKey", w.record_id AS "recordId", w.subject_ref AS "subjectRef", w.about,
@@ -358,7 +361,7 @@ export const look = Effect.fn("KinWatches.look")(function* (
       if (watch.state !== "open")
         return yield* new KinChatError({
           reason: "invalid_state",
-          message: "Kin isn't watching this now. Watch again first.",
+          message: "Avalon Flow isn't watching this now. Watch again first.",
         });
       const asked = yield* sql`UPDATE kin_watches SET asked_look_at = ${at}, updated_at = ${at}
         WHERE org_id = ${orgId} AND watch_id = ${watchId} AND asked_look_at IS NULL
@@ -386,7 +389,7 @@ export const stop = Effect.fn("KinWatches.stop")(function* (
       if (watch.state !== "open")
         return yield* new KinChatError({
           reason: "invalid_state",
-          message: "Kin isn't watching this now.",
+          message: "Avalon Flow isn't watching this now.",
         });
       if (
         reader.viewer._tag === "people" &&

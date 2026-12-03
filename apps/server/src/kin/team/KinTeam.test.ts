@@ -827,6 +827,17 @@ it.effect("an agent-started discussion is capped, held, and told at the owner's 
       const cards = sql<{ n: number }>`SELECT COUNT(*) AS n FROM kin_widgets
         WHERE org_id = ${orgId} AND chat_id = ${chatOf("chief")} AND type = 'choice'`;
       assert.strictEqual((yield* cards)[0]!.n, 0);
+      yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
+          project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+          created_by, creation_source, created_at, updated_at, last_run_status, run_count, next_run_at)
+        VALUES ('test-check-in', 'Morning', 'Check in', 1, '{"type":"fixed_time","timeOfDay":"09:00"}',
+          'project', '{}', '{}', 'approval-required', 'plan', 'system', 'server', ${at}, ${at},
+          'never', 0, '2026-11-17T09:00:00.000Z')`;
+      yield* sql`INSERT INTO kin_schedules (task_id, org_id, schedule_id, agent_id, chat_id,
+          source_event, said_by, audience, content_sha256, inbox_thread_id, created_at, updated_at,
+          check_in, pending_enabled)
+        VALUES ('test-check-in', ${orgId}, 'checkin-test', 'chief', ${chatOf("chief")},
+          'seed', ${owner.personId}, 'owner_only', 'hash', 'inbox', 0, 0, 1, 0)`;
       yield* team.sweep();
       yield* team.sweep();
       assert.strictEqual((yield* cards)[0]!.n, 1);

@@ -48,7 +48,7 @@ const isKinChatError = Schema.is(KinChatError);
 const failure = (error: unknown) =>
   isKinChatError(error)
     ? error
-    : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 
 const admitted = (
   lead: Effect.Success<ReturnType<typeof resolveLead>>,
@@ -147,7 +147,10 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
       const wakeupId = KinWakeupId.make(lead.wakeupId);
       const lane = yield* laneFor({ orgId: lead.orgId, agentId: lead.agentId, wakeupId });
       if (Option.isNone(lane))
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       // An identical call in the same wake-up is a retry and returns the same card.
       const key = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
       const result = yield* (yield* KinLevelGate).chart(
@@ -174,7 +177,10 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
       const wakeupId = KinWakeupId.make(lead.wakeupId);
       const lane = yield* laneFor({ orgId: lead.orgId, agentId: lead.agentId, wakeupId });
       if (Option.isNone(lane))
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       // An identical call in the same wake-up is a retry and returns the same card.
       const key = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
       const result = yield* (yield* KinLevelGate).visual(
@@ -240,7 +246,10 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
       const wakeupId = KinWakeupId.make(lead.wakeupId);
       const lane = yield* laneFor({ orgId: lead.orgId, agentId: lead.agentId, wakeupId });
       if (Option.isNone(lane))
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       return yield* (yield* KinLevelGate).react(
         { ...lead, wakeupId },
         { ...input, chatId: lane.value.chatId },
@@ -417,13 +426,13 @@ export const handlers = McpToolAccess.toLayer(KinLeadToolkit, {
           return yield* new KinChatError({
             reason: "not_allowed",
             message:
-              "That is Kin's memory repo. Kin never watches it: its own memory PRs would wake an agent for every memory write.",
+              "That is Avalon Flow's memory repo. Avalon Flow never watches it: its own memory PRs would wake an agent for every memory write.",
           });
         if (!repos.some((repo) => repo.repo.toLowerCase() === named))
           return yield* new KinChatError({
             reason: "not_found",
             message:
-              "Kin doesn't watch that repo: it isn't the owner's or their organisations', or GitHub isn't connected.",
+              "Avalon Flow doesn't watch that repo: it isn't the owner's or their organisations', or GitHub isn't connected.",
           });
         const changed =
           input.watch === undefined && input.mentions === undefined && input.triage === undefined

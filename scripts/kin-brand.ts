@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Brands a copy of this checkout as Kin from branding/rules.yaml; source keeps upstream's names.
+// Brands a copy of this checkout as Avalon Flow from branding/rules.yaml; source keeps upstream's names.
 // See KIN.md "Branding at build time" and `node scripts/kin-brand.ts --help`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -37,6 +37,7 @@ import {
   MOBILE_OPS_ENV,
   brandMobileConfig,
 } from "./lib/kinBrandMobileConfig.ts";
+import { decodeBrandVersion, versionGuards } from "./lib/kinBrandVersion.ts";
 
 const MARKER_FILE = ".kin-brand";
 const DRIFT_BASELINE_FILE = "drift-baseline.txt";
@@ -194,8 +195,9 @@ const sha256 = (bytes: Uint8Array) =>
   );
 
 /**
- * Copies branding assets over the copy's files. Problems: an asset with no upstream file, and a
- * source-file asset (a copied .tsx) whose upstream file no longer has the hash in `sourceAssets`.
+ * Copies branding assets over the copy's files. Problems: an asset with no upstream file that
+ * `addAssets` doesn't name, and a source-file asset (a copied .tsx) whose upstream file no longer
+ * has the hash in `sourceAssets`.
  */
 const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   rules: BrandRules,
@@ -203,13 +205,16 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   target: string,
   write = true,
   inScope: (file: string) => boolean = () => true,
+  checkoutFiles: ReadonlyArray<string> = [],
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const tracked = new Set(checkoutFiles);
   const entries = (yield* fs.readDirectory(assetsRoot, { recursive: true })).filter(
     (entry) => entry !== "README.md" && !entry.endsWith(".DS_Store"),
   );
   const hashes = rules.sourceAssets ?? {};
+  const added = new Set(rules.addAssets ?? []);
   const problems: Array<string> = [];
   const copied: Array<string> = [];
   for (const asset of entries.toSorted()) {
@@ -219,6 +224,21 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
     if (!inScope(file)) continue;
     const destination = path.join(target, file);
     yield* assertNoSymlink(target, file);
+    if (added.has(file)) {
+      // The checkout's own files, not the disk: an in-place run leaves its added file behind.
+      if (tracked.has(file)) {
+        problems.push(
+          `addAssets names ${file}, but the copy now has that file; review it, then drop the entry`,
+        );
+        continue;
+      }
+      if (write) {
+        yield* fs.makeDirectory(path.dirname(destination), { recursive: true });
+        yield* fs.copyFile(source, destination);
+      }
+      copied.push(file);
+      continue;
+    }
     if (!(yield* fs.exists(destination))) {
       problems.push(`asset replaces nothing: ${file} (the copy has no such file)`);
       continue;
@@ -245,6 +265,9 @@ const copyAssets = Effect.fn("kinBrand.copyAssets")(function* (
   const assetFiles = new Set(entries.map((entry) => entry.split(path.sep).join("/")));
   for (const file of Object.keys(hashes).filter((file) => inScope(file) && !assetFiles.has(file))) {
     problems.push(`sourceAssets names ${file}, but branding/assets has no such file`);
+  }
+  for (const file of [...added].filter((file) => inScope(file) && !assetFiles.has(file))) {
+    problems.push(`addAssets names ${file}, but branding/assets has no such file`);
   }
   return { copied, problems };
 });
@@ -333,7 +356,9 @@ const manifestValue = (key: "name" | "short_name") => (source: string) => {
   return typeof value === "string" ? value : undefined;
 };
 
-/** The name a Kin web build shows before any script runs: tab title, installed app, its stage. */
+const WEB_NAME = "Avalon Flow";
+
+/** The name an Avalon Flow web build shows before any script runs: tab title, installed app, its stage. */
 const NAME_CHECKS: ReadonlyArray<{
   readonly file: string;
   readonly what: string;
@@ -345,19 +370,19 @@ const NAME_CHECKS: ReadonlyArray<{
     what: "<title>",
     read: (source) =>
       /<title[^>]*>([^<]*)<\/title>/i.exec(source.replace(/<!--[\s\S]*?-->/g, ""))?.[1]?.trim(),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/vite.config.ts",
     what: "the title the build stamps",
     read: scriptValue(/formatAppDisplayName\(\s*\{[^}]*?\bbaseName:\s*(["'`])([^"'`]*)\1/),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/src/branding.ts",
     what: "APP_BASE_NAME",
     read: scriptValue(/\bAPP_BASE_NAME\s*=[^;]*?\?\?\s*(["'`])([^"'`]*)\1/),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/src/branding.logic.ts",
@@ -369,13 +394,13 @@ const NAME_CHECKS: ReadonlyArray<{
     file: "apps/web/public/manifest.webmanifest",
     what: "name",
     read: manifestValue("name"),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/public/manifest.webmanifest",
     what: "short_name",
     read: manifestValue("short_name"),
-    want: "Kin",
+    want: WEB_NAME,
   },
 ];
 
@@ -387,12 +412,8 @@ const ONBOARDING_T3_NAMES: ReadonlyMap<string, string> = new Map([
   ["Use T3 Code on your phone", "the Phone row installs T3 Code's own phone app"],
   ["T3 Code app for iPhone and Android", "the Phone row's QR code opens T3 Code's own phone app"],
   [
-    "T3 Code collects anonymous usage data to improve the app.",
+    "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the",
     "the server's usage data goes to T3 Code under T3's privacy policy, which the line links",
-  ],
-  [
-    "T3 Code collects anonymous usage data to improve the app. To opt out, see the",
-    "the same notice, translated as one sentence with its privacy link",
   ],
 ]);
 
@@ -458,6 +479,17 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
       );
   const inScope = (file: string) => scope === undefined || matchesAny(file, scope.files);
 
+  const guards = (
+    options.guards ?? [
+      ...GUARDS,
+      ...versionGuards(
+        (yield* decodeBrandVersion(
+          yield* fs.readFileString(path.join(brandingDir, "version.json")),
+        )).version,
+      ),
+    ]
+  ).filter((guard) => inScope(guard.file));
+
   const assetsDir = path.join(brandingDir, "assets");
   // A scan reads the checkout in place, and an asset's own file where one replaces a path.
   const root = scan ? repoRoot : target;
@@ -477,10 +509,9 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
         remove: allRules.remove?.filter((entry) => hitsScope(entry.files)),
       }
     : allRules;
-  const guards = (options.guards ?? GUARDS).filter((guard) => inScope(guard.file));
   const removal = yield* removeFiles(rules, copiedFiles, root, !scan);
   const files = copiedFiles.filter((file) => !removal.removed.has(file));
-  const assets = yield* copyAssets(rules, assetsDir, root, !scan, inScope);
+  const assets = yield* copyAssets(rules, assetsDir, root, !scan, inScope, checkoutFiles);
   const replaced = new Set(assets.copied);
 
   const matches = new Map<number, number>();
@@ -504,7 +535,11 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
 
   // Ignored files take no rules and add no drift, but still get guards and the leak scan.
   const unbranded: BrandRules = { ...rules, text: [] };
-  const scanned = files.filter((file) => !isTestPath(file));
+  // Files `addAssets` put in are scanned like the checkout's own.
+  const present = new Set(files);
+  const scanned = [...files, ...assets.copied.filter((file) => !present.has(file))].filter(
+    (file) => !isTestPath(file),
+  );
   yield* Effect.forEach(
     scanned,
     // Runs once per file, thousands of times; a span each would swamp the run's trace.
@@ -596,7 +631,9 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
       for (const literal of brandSource({ ...rules, text: [] }, file, source).uncovered) {
         const text = literal.text.replace(/\s+/g, " ");
         if (text.includes("T3 Code") && !ONBOARDING_T3_NAMES.has(text))
-          problems.push(`${file}:${literal.line} says ${excerpt(text)}; the web app is Kin`);
+          problems.push(
+            `${file}:${literal.line} says ${excerpt(text)}; the web app is ${WEB_NAME}`,
+          );
       }
     }
   }
@@ -734,7 +771,7 @@ export const kinBrandCommand = Command.make(
     ),
   },
   kinBrand,
-).pipe(Command.withDescription("Copy this checkout and apply Kin's branding to the copy."));
+).pipe(Command.withDescription("Copy this checkout and apply Avalon Flow's branding to the copy."));
 
 if (import.meta.main) {
   Command.run(kinBrandCommand, { version: "0.0.0" }).pipe(

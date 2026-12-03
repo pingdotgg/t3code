@@ -243,7 +243,7 @@ describe("kinInvoiceView", () => {
       "Not recorded as paid. Bank known to Oct 31.",
     );
     expect(bankOf({ ...unpaid, bankKnown: { through: null } })).toBe(
-      "Not recorded as paid. Kin can't see the bank yet.",
+      "Not recorded as paid. Avalon Flow can't see the bank yet.",
     );
     expect(bankOf({ bankKnown: { through: "2025-12-31" } })).toBe(
       "The rest isn't recorded as paid. Bank known to Dec 31, 2025.",
@@ -279,7 +279,7 @@ describe("kinInvoiceView", () => {
       "recorded by Rhea",
       "recorded by Finance on Rhea's word",
       "recorded by Finance",
-      "recorded in Kin",
+      "recorded in Avalon Flow",
       null,
     ]);
   });
@@ -513,7 +513,7 @@ describe("kinInvoiceMissingClient", () => {
     const reason =
       "Nothing was made: the client has no place of supply: give it a GSTIN or a place of supply";
     expect(kinInvoiceMissingClient(reason, party)).toEqual({ key: "C-4", name: "Invented Foods" });
-    expect(kinInvoiceMissingClient("Kin couldn't make it.", party)).toBeNull();
+    expect(kinInvoiceMissingClient("Avalon Flow couldn't make it.", party)).toBeNull();
     expect(kinInvoiceMissingClient(reason, null)).toBeNull();
   });
 });
@@ -661,7 +661,7 @@ describe("receipts", () => {
     expect(
       kinReceiptNotice({ receipt: receipt({ invoice: "INV-8" as never }), problems: ["no font"] }),
     ).toBe(
-      "Receipt R/26-27/003 is set against INV-8. The receipt and its number stand, but Kin couldn't make its PDF: no font",
+      "Receipt R/26-27/003 is set against INV-8. The receipt and its number stand, but Avalon Flow couldn't make its PDF: no font",
     );
     expect(
       kinReceiptNotice({

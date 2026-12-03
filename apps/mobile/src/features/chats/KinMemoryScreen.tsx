@@ -138,7 +138,7 @@ export function KinMemoryScreen({ route }: StaticScreenProps<KinMemoryParams>) {
             <EmptyState
               variant="plain"
               title="This link doesn't open anything"
-              detail="Open Memory from your Kin chats."
+              detail="Open Memory from your Avalon Flow chats."
             />
           </ScreenScrollView>
         </ScreenContent>

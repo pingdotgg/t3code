@@ -105,7 +105,9 @@ const authServer = Effect.fn("KinOAuth.authServer")(function* (
       return yield* fail("The service's sign-in server is missing its sign-in addresses.");
     // The MCP spec makes PKCE support a MUST, and its absence a reason to stop.
     if (!(strings(document, "code_challenge_methods_supported") ?? []).includes("S256"))
-      return yield* fail("The service's sign-in server doesn't support Kin's secure sign-in.");
+      return yield* fail(
+        "The service's sign-in server doesn't support Avalon Flow's secure sign-in.",
+      );
     const methods = strings(document, "token_endpoint_auth_methods_supported");
     return {
       issuer,
@@ -121,7 +123,7 @@ const authServer = Effect.fn("KinOAuth.authServer")(function* (
         !methods.includes("client_secret_post"),
     } satisfies AuthServer;
   }
-  return yield* fail("Kin couldn't find the service's sign-in server.");
+  return yield* fail("Avalon Flow couldn't find the service's sign-in server.");
 });
 
 /**
@@ -148,9 +150,11 @@ export const discover = Effect.fn("KinOAuth.discover")(function* (
         }),
       ),
     )
-    .pipe(Effect.mapError(() => fail(`Kin couldn't reach ${new URL(mcpUrl).host}.`)));
+    .pipe(Effect.mapError(() => fail(`Avalon Flow couldn't reach ${new URL(mcpUrl).host}.`)));
   if (probe.status !== 401)
-    return yield* fail(`${new URL(mcpUrl).host} didn't ask Kin to sign in (HTTP ${probe.status}).`);
+    return yield* fail(
+      `${new URL(mcpUrl).host} didn't ask Avalon Flow to sign in (HTTP ${probe.status}).`,
+    );
   const challenge = challengeParams(probe.headers["www-authenticate"]);
   const target = new URL(mcpUrl);
   const metadataUrls =
@@ -186,7 +190,7 @@ export const register = Effect.fn("KinOAuth.register")(function* (
       HttpClientRequest.post(server.registrationEndpoint).pipe(
         HttpClientRequest.acceptJson,
         HttpClientRequest.bodyJsonUnsafe({
-          client_name: "Kin",
+          client_name: "Avalon Flow",
           redirect_uris: [redirectUri],
           grant_types: ["authorization_code", "refresh_token"],
           response_types: ["code"],
@@ -195,11 +199,11 @@ export const register = Effect.fn("KinOAuth.register")(function* (
         }),
       ),
     )
-    .pipe(Effect.mapError(() => fail("Kin couldn't register with the service's sign-in.")));
+    .pipe(Effect.mapError(() => fail("Avalon Flow couldn't register with the service's sign-in.")));
   const body = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
   const clientId = str(body, "client_id");
   if (response.status >= 300 || clientId === undefined)
-    return yield* fail("The service refused Kin's sign-in registration.");
+    return yield* fail("The service refused Avalon Flow's sign-in registration.");
   return { clientId, clientSecret: str(body, "client_secret") } satisfies Client;
 });
 
@@ -269,14 +273,14 @@ const tokenRequest = Effect.fn("KinOAuth.tokenRequest")(function* (
     );
   const response = yield* http
     .execute(request)
-    .pipe(Effect.mapError(() => fail("Kin couldn't reach the service's sign-in server.")));
+    .pipe(Effect.mapError(() => fail("Avalon Flow couldn't reach the service's sign-in server.")));
   const body = yield* response.json.pipe(Effect.orElseSucceed(() => undefined));
   if (response.status === 400 && str(body, "error") === "invalid_grant")
     return yield* new SignInExpired();
   const accessToken = str(body, "access_token");
   if (response.status !== 200 || accessToken === undefined)
     return yield* fail(
-      `The service's sign-in server refused Kin (${str(body, "error") ?? `HTTP ${response.status}`}).`.replace(
+      `The service's sign-in server refused Avalon Flow (${str(body, "error") ?? `HTTP ${response.status}`}).`.replace(
         /[^\w .,()'-]/g,
         "",
       ),

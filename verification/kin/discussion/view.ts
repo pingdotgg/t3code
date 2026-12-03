@@ -21,7 +21,7 @@ export const rules: Record<string, string> = {
   UnaskedStaysThere:
     "An answer the agent who handed something off didn't ask for is not copied back to it.",
   AskAnsweredOnce:
-    "Your Team-room message naming two agents gets one answer: their discussion, or while another is open an ordinary reply; never both, never twice, and never a second discussion beside the one Kin opened.",
+    "Your Team-room message naming two agents gets one answer: their discussion, or while another is open an ordinary reply; never both, never twice, and never a second discussion beside the one Avalon Flow opened.",
   AlwaysEnds: "Every discussion ends: decided, parked, or brought to you.",
   OwnerTold:
     "You are always told how a discussion ended: at once if you asked for it, else with your next check-in.",
@@ -200,7 +200,7 @@ export const step = (action: string, from: Vars, to: Vars) => {
         ? "Its turn ends: the answer stays where it was given"
         : "Its turn ends: the answer goes back to the asker";
     case "AskHandled":
-      return "Kin reads your message naming two agents";
+      return "Avalon Flow reads your message naming two agents";
     case "OpensBeside":
       return `${who(from)} opens a second discussion for your ask`;
     default:

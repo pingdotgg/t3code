@@ -1,12 +1,12 @@
 import type { KinCacheDailyResult } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as MFunctionType } from "gt-i18n";
 
 /** The Usage page's cache line for Kin: one set of words on web and phone. */
 export const KIN_CACHE_DAILY_COPY = {
   reading: "reading…",
-  failed: "Couldn't read Kin's cache figures.",
+  failed: "Couldn't read Avalon Flow's cache figures.",
   retry: "Retry",
   byKind: "By kind of work",
 } as const;
@@ -87,7 +87,7 @@ function freshPart(figure: KinCacheDailyResult, resolve: MFunctionType) {
 type KinCacheDay = "today" | "yesterday";
 
 export const kinCacheLabel = (day: KinCacheDay) =>
-  day === "today" ? "Kin today" : "Kin yesterday";
+  day === "today" ? "Avalon Flow today" : "Avalon Flow yesterday";
 
 /**
  * One day's line: whole parts, so a narrow screen wraps between them and never cuts a number.

@@ -48,7 +48,7 @@ describe("memory commits' author", () => {
       ])
         assert.strictEqual(
           author(yield* memoryIdentity({}, app)),
-          "Kin Memory Bot <kin-memory@localhost>",
+          "Avalon Flow Memory Bot <kin-memory@localhost>",
         );
       const configured = yield* memoryIdentity(
         { botName: "Invented Writer", botEmail: "writer@invented.example" },

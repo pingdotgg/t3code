@@ -97,7 +97,7 @@ export const updateAgent = Effect.fn("KinAgentUpdate.update")(function* (
   // Not every MCP context carries the host's settings; without them nothing is changed.
   const settings = yield* Effect.serviceOption(ServerSettingsService);
   if (Option.isNone(settings))
-    return yield* refused("unavailable", "Kin can't change models from here right now.");
+    return yield* refused("unavailable", "Avalon Flow can't change models from here right now.");
   const { kinNonClaudeAgents } = yield* settings.value.getSettings;
   const registry = yield* Effect.serviceOption(ProviderRegistry);
   const providers = Option.isSome(registry) ? yield* registry.value.getProviders : [];

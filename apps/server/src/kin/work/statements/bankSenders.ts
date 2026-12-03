@@ -113,7 +113,7 @@ export const approve = Effect.fn("KinBankSenders.approve")(function* (
       )
         return yield* new KinChatError({
           reason: "invalid_state",
-          message: "Choose an account ending Kin saw in those alerts.",
+          message: "Choose an account ending Avalon Flow saw in those alerts.",
         });
       yield* sql`UPDATE kin_bank_senders SET state = 'approved', accounts_json = ${yield* encodeAccounts(accounts)},
         decided_by_person_id = ${personId}, decided_at = ${now}

@@ -85,7 +85,7 @@ export function KinTeamScreen({ route }: StaticScreenProps<KinTeamParams>) {
             <EmptyState
               variant="plain"
               title="This link doesn't open anything"
-              detail="Open Team from your Kin chats."
+              detail="Open Team from your Avalon Flow chats."
             />
           </ScreenScrollView>
         </ScreenContent>

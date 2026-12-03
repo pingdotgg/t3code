@@ -43,7 +43,7 @@ export const updatePeople = Effect.fn("KinPeopleUpdate.update")(function* (
   const asker = yield* turnAsker(lead);
   if (asker === null)
     return yield* refused(
-      "Kin can't tell which one person asked for this, so nothing was saved. Ask them to say it in a message.",
+      "Avalon Flow can't tell which one person asked for this, so nothing was saved. Ask them to say it in a message.",
     );
   const [owner] = yield* sql<{ personId: string }>`SELECT owner_person_id AS "personId"
     FROM kin_agents WHERE org_id = ${lead.orgId} AND agent_id = ${lead.agentId}`;

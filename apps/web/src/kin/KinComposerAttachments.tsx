@@ -23,9 +23,11 @@ import {
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
   normalizeComposerImageFileMimeType,
+  readComposerImageBytes,
 } from "../components/chat/composerAttachmentFiles";
 import { serializeComposerImages } from "../components/chat/composerImagePersistence";
 import { openExpandedImagePreview } from "../components/chat/ExpandedImageDialog";
+import type { EditedImage } from "../components/chat/ImageAnnotationOverlay";
 import {
   addPreparingComposerImages,
   countPreparingComposerImages,
@@ -144,9 +146,12 @@ export function useKinComposerAttachments(input: {
     images: ReadonlyArray<ComposerImageAttachment>,
   ): Promise<ReadonlyArray<ComposerImageAttachment> | null> => {
     const current = store().getComposerDraft(target);
+    const replacing = new Set(images.map((image) => image.id));
     const held = [...(current?.images ?? []), ...(current?.files ?? [])]
       .filter(
-        (one) => one.type === "image" || isProviderSendTurnSupportedImageMimeType(one.mimeType),
+        (one) =>
+          !replacing.has(one.id) &&
+          (one.type === "image" || isProviderSendTurnSupportedImageMimeType(one.mimeType)),
       )
       .reduce((sum, one) => sum + one.sizeBytes, 0);
     const fitted = await kinPhotosFit({
@@ -225,7 +230,7 @@ export function useKinComposerAttachments(input: {
     }
     setError(refusal);
     const storedFiles = new Set(
-      store().addFiles(target, acceptedFiles, { appendReference: false }),
+      store().addFiles(target, acceptedFiles, { appendReference: false }).addedIds,
     );
     for (const file of acceptedFiles) {
       if (storedFiles.has(file.id))
@@ -294,6 +299,44 @@ export function useKinComposerAttachments(input: {
     if (removePreparingComposerImages(target, new Set([imageId])).size > 0) return;
     releaseAttachmentUpload(imageId);
     store().removeImage(target, imageId);
+  };
+
+  /** T3's drawing tool saved: the flattened picture takes the draft picture's place and id. */
+  const saveImageEdit = async (imageId: string, file: File): Promise<EditedImage | null> => {
+    const previous = store()
+      .getComposerDraft(target)
+      ?.images.find((image) => image.id === imageId);
+    if (!canPost || previous === undefined) return null;
+    const prepared = await prepareImageForAttachment(
+      file,
+      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      photoMaxEdge,
+    ).catch(() => null);
+    if (!prepared?.ok) return null;
+    await readComposerImageBytes(prepared.file);
+    const fitted = await fitPhotos([
+      {
+        ...previous,
+        name: prepared.file.name,
+        mimeType: prepared.file.type,
+        sizeBytes: prepared.file.size,
+        file: prepared.file,
+      },
+    ]);
+    const fit = fitted?.[0];
+    if (fit === undefined) return null;
+    // A re-encode made its own preview; the draft store makes the one it keeps.
+    if (fit.previewUrl !== previous.previewUrl) URL.revokeObjectURL(fit.previewUrl);
+    const edited = fit.file;
+    // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+    releaseAttachmentUpload(imageId);
+    if (!store().replaceImageFile(target, imageId, edited)) return null;
+    const stored = store()
+      .getComposerDraft(target)
+      ?.images.find((image) => image.id === imageId);
+    if (stored === undefined) return null;
+    startAttachmentUpload({ environmentId, image: stored, draftTarget: target });
+    return { src: stored.previewUrl, file: stored.file };
   };
 
   const removeFile = (fileId: string) => {
@@ -372,6 +415,7 @@ export function useKinComposerAttachments(input: {
     stagingLimit,
     add,
     removeImage,
+    saveImageEdit,
     removeFile,
     settle,
     clear,
@@ -416,6 +460,7 @@ export function KinComposerAttachmentStrip(props: {
           onFileOpen={noop}
           // Only SnapShot captures offer a copy, and a Kin chat takes none.
           onCopySnapshot={noCopy}
+          onSaveImageEdit={state.saveImageEdit}
           onRemoveImage={state.removeImage}
           onRemoveFile={state.removeFile}
         />

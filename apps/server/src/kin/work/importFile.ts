@@ -37,7 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
-import { mayActAsOwner } from "../people/KinAccess.ts";
+import { requireOwnerLevel } from "../people/KinAccess.ts";
 import { sectionOnFor as sectionOn } from "../shell/KinShell.ts";
 import { DEALS_OFF } from "../shell/sections.ts";
 import { companyMoneyState } from "./companyProfile.ts";
@@ -65,13 +65,13 @@ const OWNERS_ONLY = new KinChatError({
   message: "Only the owner or a co-owner brings a file in.",
 });
 const MB = 1024 * 1024;
-export const TOO_BIG = `The file is over ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB; Kin takes up to ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB at a time. Split it into smaller files and import each.`;
+export const TOO_BIG = `The file is over ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB; Avalon Flow takes up to ${KIN_IMPORT_MAX_FILE_BYTES / MB} MB at a time. Split it into smaller files and import each.`;
 const tooManyRows = (rows: string) =>
-  `The file has ${rows} rows; Kin takes up to ${KIN_IMPORT_MAX_ROWS.toLocaleString("en-US")} at a time. Split it into smaller files and import each.`;
+  `The file has ${rows} rows; Avalon Flow takes up to ${KIN_IMPORT_MAX_ROWS.toLocaleString("en-US")} at a time. Split it into smaller files and import each.`;
 const NOT_TEXT =
-  "Kin reads files saved as CSV in UTF-8 or UTF-16, and this one is neither. Save it again as CSV UTF-8 and choose it again.";
+  "Avalon Flow reads files saved as CSV in UTF-8 or UTF-16, and this one is neither. Save it again as CSV UTF-8 and choose it again.";
 const MAIL_BASIS =
-  "Why we may mail them comes in with sending to a list. Kin doesn't import it yet.";
+  "Why we may mail them comes in with sending to a list. Avalon Flow doesn't import it yet.";
 const LISTED = 2_000;
 
 export type CsvRow = { readonly line: number; readonly cells: ReadonlyArray<string> };
@@ -622,7 +622,10 @@ const clientGroups = (rows: ReadonlyArray<Row>, leave: (line: number, reason: st
       if (row.name !== "") return false;
       if (row.emails.length > 0) return true;
       if (row.contact !== "" || row.deal !== "" || row.notes !== "")
-        leave(row.line, "This row names no client and no email, so Kin can't tell whose it is.");
+        leave(
+          row.line,
+          "This row names no client and no email, so Avalon Flow can't tell whose it is.",
+        );
       return false;
     }),
     (row) => [...emailKeys(row), ...domainKeys(row)],
@@ -962,7 +965,7 @@ const resolve = (
     }
     if (target === "new" && name === "") {
       for (const line of lines0)
-        leave(line, "This row names no client, and no client Kin has uses its email.");
+        leave(line, "This row names no client, and no client Avalon Flow has uses its email.");
       continue;
     }
     const ownerId = personFor(firstOf(group, (row) => row.owner));
@@ -1099,7 +1102,7 @@ const resolve = (
       if (first.value !== "" && money === undefined)
         leave(
           first.line,
-          `${clip(first.value, 40)} isn't an amount Kin can read, so the deal comes in without a value.`,
+          `${clip(first.value, 40)} isn't an amount Avalon Flow can read, so the deal comes in without a value.`,
         );
       const currency =
         money?.currency ??
@@ -1110,7 +1113,7 @@ const resolve = (
       if (first.expected !== "" && expected === undefined && !needsDateFormat)
         leave(
           first.line,
-          `${clip(first.expected, 40)} isn't a day Kin can read, so the deal comes in without an expected day.`,
+          `${clip(first.expected, 40)} isn't a day Avalon Flow can read, so the deal comes in without an expected day.`,
         );
       const fresh = !stored.dealOrigins.has(`import:${header.batch}:deal:${dealSource}`);
       if (fresh) {
@@ -1184,12 +1187,12 @@ const decodeBase64 = (file: KinImportFile) => {
 const hashOf = (bytes: Uint8Array) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 const FILE_GONE = new KinChatError({
   reason: "not_found",
-  message: "Kin no longer has this file. Choose it again.",
+  message: "Avalon Flow no longer has this file. Choose it again.",
 });
 const NOT_CHECKED = invalid("This isn't the file you checked. Check it again before importing.");
 
 /** The owner level, from the session; `guard` asks again inside the write's own transaction. */
-const ownerLevel = Effect.fn("KinImportFile.ownerLevel")(function* (
+const importer = Effect.fn("KinImportFile.ownerLevel")(function* (
   people: ReadonlyArray<PersonIdentity>,
   orgId: KinOrgId,
 ) {
@@ -1197,10 +1200,7 @@ const ownerLevel = Effect.fn("KinImportFile.ownerLevel")(function* (
   if (viewer.teammate) return yield* OWNERS_ONLY;
   const { owner } = yield* KinIdentity;
   const personId = viewer.person.personId;
-  const guard = mayActAsOwner(orgId, personId, owner).pipe(
-    workFailure,
-    Effect.flatMap((may) => (may ? Effect.void : Effect.fail(OWNERS_ONLY))),
-  );
+  const guard = requireOwnerLevel(orgId, personId, owner, OWNERS_ONLY).pipe(workFailure);
   return { personId, guard };
 });
 
@@ -1252,7 +1252,7 @@ export const check = Effect.fn("KinImportFile.check")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportCheckInput,
 ) {
-  const { personId } = yield* ownerLevel(people, input.orgId);
+  const { personId } = yield* importer(people, input.orgId);
   const { csv, batch, bytes, hash, ...file } = yield* fileOf(input.orgId, personId, input.file);
   const upload = file.upload ?? (yield* holdImportFile(input.orgId, personId, bytes, hash));
   const sample = (index: number) =>
@@ -1303,7 +1303,7 @@ export const apply = Effect.fn("KinImportFile.apply")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportApplyInput,
 ) {
-  const { personId, guard } = yield* ownerLevel(people, input.orgId);
+  const { personId, guard } = yield* importer(people, input.orgId);
   const { csv, batch, upload } = yield* fileOf(input.orgId, personId, input.file);
   if (batch !== input.batch) return yield* NOT_CHECKED;
   const resolved = yield* resolvedFor(
@@ -1346,7 +1346,7 @@ export const undo = Effect.fn("KinImportFile.undo")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportUndoInput,
 ) {
-  const { personId, guard } = yield* ownerLevel(people, input.orgId);
+  const { personId, guard } = yield* importer(people, input.orgId);
   const sql = yield* SqlClient.SqlClient;
   yield* sql.withTransaction(guard).pipe(workFailure);
   const done = yield* (yield* KinImport).undo(input.orgId, personId, input.batch, {
@@ -1397,7 +1397,7 @@ export const runs = Effect.fn("KinImportFile.runs")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportRunsInput,
 ) {
-  yield* ownerLevel(people, input.orgId);
+  yield* importer(people, input.orgId);
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
     seq: number;

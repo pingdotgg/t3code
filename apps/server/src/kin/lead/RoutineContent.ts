@@ -158,7 +158,7 @@ const OUTCOME_CHARS = 240;
 const outcomeNote = (starter: string | null, found: string | null | undefined) => {
   const who = starter === null ? "An agent's task" : `${starter}'s task`;
   if (found === undefined) return who;
-  if (found === null) return `${who}; Kin couldn't read what it found`;
+  if (found === null) return `${who}; Avalon Flow couldn't read what it found`;
   const whole = found.trim().replace(/\s+/g, " ");
   const opening = draftOpening(whole, OUTCOME_CHARS - 1);
   return opening.length === whole.length

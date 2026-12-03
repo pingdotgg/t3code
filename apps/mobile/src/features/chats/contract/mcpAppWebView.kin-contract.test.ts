@@ -9,12 +9,13 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import { MCP_APP_DOCUMENT_MESSAGE, type McpAppReference } from "@t3tools/shared/mcpApp";
 import * as Schema from "effect/Schema";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { outerDocument, ThreadMcpApp } from "../../threads/McpAppWebView";
+import { ThreadMcpApp } from "../../threads/McpAppWebView";
+import { mcpAppRelayDocument } from "../../threads/mcpAppRelayDocument";
 
 // Stubs only what keeps McpAppWebView.tsx from loading in Node; a new native import upstream needs one here.
 vi.mock("react-native", () => ({}));
@@ -64,30 +65,40 @@ interface Envelope {
   readonly message: unknown;
 }
 
-/** Runs the outer document's script against a minimal WebView DOM. */
+type PortEnd = {
+  onmessage: ((event: { data: unknown }) => void) | null;
+  postMessage: (data: unknown) => void;
+};
+
+/** A MessageChannel that delivers synchronously, so activation is read in the same tick. */
+function syncChannel(): [PortEnd, PortEnd] {
+  const a: PortEnd = { onmessage: null, postMessage: (data) => b.onmessage?.({ data }) };
+  const b: PortEnd = { onmessage: null, postMessage: (data) => a.onmessage?.({ data }) };
+  return [a, b];
+}
+
+/**
+ * Runs the outer document's script against a minimal WebView DOM. The fake app document does what
+ * the server's injectMcpAppDocumentBootstrap does: hands the relay a port first, confirms each
+ * message is alive, and receives host messages over that port.
+ */
 function mountOuterDocument(toReactNative: (data: string) => void = () => {}) {
-  const html = outerDocument("https://app.test/widget.html", "", SECRET);
+  const html = mcpAppRelayDocument("https://app.test/widget.html", "", SECRET);
   const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
   if (script === undefined) throw new Error("outer document has no script");
 
   const toNative: Array<Envelope> = [];
   const toFrame: Array<unknown> = [];
   let awaitingFrame: ((message: unknown) => void) | undefined;
-  const contentWindow = {
-    postMessage: (message: unknown) => {
-      const resolve = awaitingFrame;
-      awaitingFrame = undefined;
-      if (resolve === undefined) toFrame.push(message);
-      else resolve(message);
-    },
-  };
+  const contentWindow = {};
   const frame = { contentWindow, src: "", addEventListener: () => {} };
   const userActivation = { isActive: false };
   const document = {
     activeElement: null as unknown,
     getElementById: (id: string) => (id === "app" ? frame : null),
   };
-  const listeners: Array<(event: { source: unknown; data: unknown }) => void> = [];
+  type MessageListener = (event: { source: unknown; data: unknown; ports: unknown[] }) => void;
+  const listeners: Array<MessageListener> = [];
   const window: Record<string, unknown> = {
     ReactNativeWebView: {
       postMessage: (data: string) => {
@@ -95,11 +106,27 @@ function mountOuterDocument(toReactNative: (data: string) => void = () => {}) {
         toReactNative(data);
       },
     },
-    addEventListener: (type: string, listener: (typeof listeners)[number]) => {
+    addEventListener: (type: string, listener: MessageListener) => {
       if (type === "message") listeners.push(listener);
     },
   };
-  new Function("window", "document", "navigator", script)(window, document, { userActivation });
+  new Function("window", "document", "navigator", "location", script)(
+    window,
+    document,
+    { userActivation },
+    { origin: "null" },
+  );
+  const [own, relay] = syncChannel();
+  own.onmessage = ({ data }) => {
+    if (!Predicate.isObject(data)) return;
+    if ("alive" in data) return own.postMessage({ alive: data.alive });
+    const resolve = awaitingFrame;
+    awaitingFrame = undefined;
+    if (resolve === undefined) toFrame.push(data.message);
+    else resolve(data.message);
+  };
+  for (const listener of listeners)
+    listener({ source: contentWindow, data: { t3: MCP_APP_DOCUMENT_MESSAGE }, ports: [relay] });
 
   return {
     html,
@@ -111,7 +138,8 @@ function mountOuterDocument(toReactNative: (data: string) => void = () => {}) {
     ) => {
       userActivation.isActive = options.activation ?? false;
       document.activeElement = options.focus === "frame" ? frame : null;
-      for (const listener of listeners) listener({ source: options.source ?? contentWindow, data });
+      for (const listener of listeners)
+        listener({ source: options.source ?? contentWindow, data, ports: [] });
     },
     /** What React Native's `post` injects: `window.__t3McpAppReceive(message)`. */
     hostPosts: (message: unknown) => (window.__t3McpAppReceive as (m: unknown) => void)(message),

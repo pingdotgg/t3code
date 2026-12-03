@@ -64,14 +64,14 @@ export const leadProviderProblem = (
   const driver = driverOf(settings, model);
   if (kinAgentDriverAllowed(driver, settings.kinNonClaudeAgents, devServer)) return undefined;
   const facts = kinProviderFacts(driver);
-  return `Kin agents can't run on ${model.instanceId}: ${
+  return `Avalon Flow agents can't run on ${model.instanceId}: ${
     driver === undefined
       ? "it isn't a configured provider"
       : facts === undefined
-        ? `Kin doesn't run agents on ${driver} yet`
+        ? `Avalon Flow doesn't run agents on ${driver} yet`
         : facts.devOnly && !devServer
           ? "it runs agents only on a dev server"
-          : "turn on Agents on other providers in Kin's Settings first"
+          : "turn on Agents on other providers in Avalon Flow's Settings first"
   }. Helper tasks follow the same rule.`;
 };
 
@@ -176,9 +176,9 @@ const helperModelProblem = (
 ) => {
   const { instanceId } = selection;
   if (leadProviderProblem(settings, { instanceId, model: "" }, devServer) !== undefined)
-    return `Kin's agents don't run on ${instanceId}`;
+    return `Avalon Flow's agents don't run on ${instanceId}`;
   if (driverOf(settings, { instanceId, model: "" }) === "acpRegistry") return undefined;
-  const unreadable = `Kin can't read ${instanceId}'s model list right now, so it can't check the model`;
+  const unreadable = `Avalon Flow can't read ${instanceId}'s model list right now, so it can't check the model`;
   if (providers === null) return unreadable;
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (provider === undefined || !provider.enabled || !provider.installed)
@@ -243,11 +243,11 @@ export const helperModelRefusal = (input: {
           .join(", ")} on ${instanceId}`,
     );
     return [
-      `Kin didn't start this task on ${named}: ${why}. Nothing started, and no one was told.`,
+      `Avalon Flow didn't start this task on ${named}: ${why}. Nothing started, and no one was told.`,
       providers === null
         ? ""
         : list.length === 0
-          ? "No other model is offered to Kin's agents here."
+          ? "No other model is offered to Avalon Flow's agents here."
           : `Models you may use, as target.model with its target.providerInstanceId: ${list.join("; ")}.`,
       "Or leave target.model and target.providerInstanceId out, and it runs on your own model.",
     ]

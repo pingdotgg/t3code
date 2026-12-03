@@ -26,25 +26,25 @@ it.each([
   [
     "into its own Money section, however it is headed",
     "## Needs you\n- A card waits.\n\nCash:\n- Nothing new.\n\n## Coming up\n- A call.",
-    "## Needs you\n- A card waits.\n\nCash:\n- Nothing new.\n- Kin's line.\n\n## Coming up\n- A call.",
+    "## Needs you\n- A card waits.\n\nCash:\n- Nothing new.\n- Avalon Flow's line.\n\n## Coming up\n- A call.",
   ],
   [
     "as a section after Needs you when it has none",
     "## Needs you\n- A card waits.\n\n## Clients\n- Quiet.",
-    "## Needs you\n- A card waits.\n\n## Money\n\n- Kin's line.\n\n## Clients\n- Quiet.",
+    "## Needs you\n- A card waits.\n\n## Money\n\n- Avalon Flow's line.\n\n## Clients\n- Quiet.",
   ],
   [
     "first when it has neither, after its greeting",
     "Good morning, Rhea.\n\n## Clients\n- Quiet.",
-    "Good morning, Rhea.\n\n## Money\n\n- Kin's line.\n\n## Clients\n- Quiet.",
+    "Good morning, Rhea.\n\n## Money\n\n- Avalon Flow's line.\n\n## Clients\n- Quiet.",
   ],
   [
     "never into a heading inside a code block",
     "## Needs you\n- A card waits.\n\n```md\n## Money\n```",
-    "## Needs you\n- A card waits.\n\n```md\n## Money\n```\n\n## Money\n\n- Kin's line.",
+    "## Needs you\n- A card waits.\n\n```md\n## Money\n```\n\n## Money\n\n- Avalon Flow's line.",
   ],
 ])("puts Kin's own lines in a page %s", (_, page, placed) => {
-  expect(kinPageWithLines(page, KIN_MONEY_SECTION, ["Kin's line."])).toBe(placed);
+  expect(kinPageWithLines(page, KIN_MONEY_SECTION, ["Avalon Flow's line."])).toBe(placed);
 });
 
 it.each([

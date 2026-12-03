@@ -70,7 +70,10 @@ import {
   modelLabel,
 } from "./leadModels.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "./orgLeads.ts";
-import { ProviderRegistry } from "../../provider/ProviderRegistry.ts";
+import {
+  ProviderRegistry,
+  shouldRetainMissingProviderModels,
+} from "../../provider/ProviderRegistry.ts";
 import { ServerConfig } from "../../config.ts";
 import {
   readProviderStatusCache,
@@ -223,7 +226,7 @@ const creatorFor = Effect.fn("KinLeadProvision.creatorFor")(function* (creator: 
     if (person === undefined)
       return yield* refuse(
         "not_owner",
-        "That session doesn't map to the Kin owner. Pair a client with the standard scopes, or pass --person.",
+        "That session doesn't map to the Avalon Flow owner. Pair a client with the standard scopes, or pass --person.",
       );
     return person;
   }
@@ -243,7 +246,7 @@ const mayCreate = Effect.fn("KinLeadProvision.mayCreate")(function* (person: Per
     return;
   return yield* refuse(
     "not_owner",
-    `Person ${person.personId} isn't owner-level in Kin org ${owner.orgId}. Only the owner or a co-owner can create agents.`,
+    `Person ${person.personId} isn't owner-level in Avalon Flow org ${owner.orgId}. Only the owner or a co-owner can create agents.`,
   );
 });
 
@@ -440,11 +443,12 @@ const checkModel = Effect.fn("KinLeadProvision.checkModel")(function* (model: Mo
     provider.status !== "error" &&
     provider.availability !== "unavailable" &&
     provider.models.length > 0 &&
+    !shouldRetainMissingProviderModels(provider) &&
     findProviderModel(provider.models, model.model) === undefined
   )
     return yield* refuse(
       "not_claude",
-      `Model "${model.model}" is not listed for provider instance "${model.instanceId}". Open Kin Settings and use the agent model picker to see its models.`,
+      `Model "${model.model}" is not listed for provider instance "${model.instanceId}". Open Avalon Flow Settings and use the agent model picker to see its models.`,
     );
   return { settings, provider };
 });

@@ -453,7 +453,7 @@ const arrivalOf = Effect.fn("KinGoogle.arrival")(function* (
     threadId === undefined ||
     !Number.isSafeInteger(receivedAt)
   )
-    return yield* failure("protocol", `${GOOGLE.name} sent an answer Kin couldn't read.`);
+    return yield* failure("protocol", `${GOOGLE.name} sent an answer Avalon Flow couldn't read.`);
   const arrival = {
     messageId,
     threadId,
@@ -612,7 +612,7 @@ const attachmentOf: MailVendor["attachment"] = Effect.fn("KinGoogle.attachment")
     if (found === undefined)
       return yield* failure(
         "protocol",
-        "Kin couldn't find that mail attachment. Read the thread again with mail_read_thread and use its messageId and attachmentId.",
+        "Avalon Flow couldn't find that mail attachment. Read the thread again with mail_read_thread and use its messageId and attachmentId.",
       );
     const part = { ...found, type: mailFileType(found.name) };
     const problem = checkMailFile(part);
@@ -751,7 +751,9 @@ const google: MailVendor = {
       Effect.flatMap((profile) => {
         const position = text(field(profile, "historyId"));
         return position === undefined
-          ? Effect.fail(failure("protocol", `${GOOGLE.name} sent an answer Kin couldn't read.`))
+          ? Effect.fail(
+              failure("protocol", `${GOOGLE.name} sent an answer Avalon Flow couldn't read.`),
+            )
           : Effect.succeed(position);
       }),
     ),

@@ -1,6 +1,8 @@
-# Kin memory purge
+# Avalon Flow memory purge
 
-> For maintainers operating a Kin host. The design is in [the triggers spec](../kin/specs/triggers.md#owner-signed-purge-gap-5).
+The code keeps the earlier name "Kin" in its identifiers (commands, file and folder names, environment variables, tool names), and this document writes them as they are.
+
+> For maintainers operating an Avalon Flow host. The design is in [the triggers spec](../kin/specs/triggers.md#memory-history-purge-not-available).
 
 ## Refs a purge can't rewrite
 
@@ -12,7 +14,7 @@ A purge writes `<state>/kin/<org path>/purge-in-flight` before it force-pushes, 
 
 The marker and the `purge-plans/*.tombstones.json` files live beside the lead's read workspace, and `reconcile` trusts them, so a lead with full filesystem access could tamper with them.
 
-Delete the marker by hand only when `reconcile` keeps answering `unknown` and you have checked the remote yourself. First stop the T3 server, or confirm that no purge or `reconcile` for the org is running: both hold the memory writer lock and write these paths. Deleting the marker tells Kin that no local copy of the old history will be pushed again, so first delete everything under `<org path>` that can hold it:
+Delete the marker by hand only when `reconcile` keeps answering `unknown` and you have checked the remote yourself. First stop the T3 server, or confirm that no purge or `reconcile` for the org is running: both hold the memory writer lock and write these paths. Deleting the marker tells Avalon Flow that no local copy of the old history will be pushed again, so first delete everything under `<org path>` that can hold it:
 
 - `memory`, `memory-read` and each lead's `memory-read-<agentId>` (the writer and read checkouts);
 - `dreams` (dream scratch copies);
@@ -25,7 +27,7 @@ Last, resume the org's queue. Until LEAD-11 builds the org pause there is no ope
 
 ## The ruleset window
 
-`kin-main` on the memory repo has no bypass actors and blocks force-pushes, so a purge's push needs an owner window. Do it with your own credential on your own device, never with an owner credential stored on the Kin host:
+`kin-main` on the memory repo has no bypass actors and blocks force-pushes, so a purge's push needs an owner window. Do it with your own credential on your own device, never with an owner credential stored on the Avalon Flow host:
 
 1. Set `kin-main` to `enforcement: disabled` (repo Settings, Rules, Rulesets).
 2. Let the purge push.

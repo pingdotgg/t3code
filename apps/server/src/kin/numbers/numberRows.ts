@@ -15,6 +15,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { KinOrgId } from "@t3tools/contracts";
 import { fieldText, type FieldValues } from "../work/lists.ts";
 
+import { scheduleState } from "../triggers/scheduleLive.ts";
 export const NumberSpec = Schema.Union([
   Schema.Struct({
     builtin: Schema.Literals([
@@ -132,15 +133,14 @@ export const feedSchedules = Effect.fn("KinNumbers.feedSchedules")(function* (or
     running: number;
     effective: string;
   }>`SELECT s.schedule_id AS "scheduleId", s.agent_id AS "agentId", s.chat_id AS "chatId",
-      c.patch_json AS patch, COALESCE(s.pending_enabled, t.enabled, 1) = 1 AS running,
-      json_array(s.owner_time_json, s.content_sha256, s.loose_at, t.schedule_json, t.prompt,
-        s.pending_enabled, t.enabled) AS effective
-    FROM kin_schedules s
+      c.patch_json AS patch, s.configured_on AS running,
+      json_array(s.owner_time_json, s.content_sha256, s.loose_at, s.schedule_json, s.prompt,
+        s.pending_enabled, s.native_enabled) AS effective
+    FROM (${scheduleState(sql)}) s
     JOIN kin_profile_changes c ON c.org_id = s.org_id
       AND c.change_id = substr(s.source_event, ${FEED_EVENT.length + 1})
       AND substr(c.change_id, 1, ${NUMBERS_CHANGE.length}) = ${NUMBERS_CHANGE}
       AND c.applied_at IS NOT NULL
-    LEFT JOIN scheduled_tasks t ON t.task_id = s.task_id
     WHERE s.org_id = ${orgId} AND s.deleted_at IS NULL
       AND substr(s.schedule_id, 1, ${FEED_SCHEDULE.length}) = ${FEED_SCHEDULE}
       AND substr(s.source_event, 1, ${FEED_EVENT.length}) = ${FEED_EVENT}

@@ -49,7 +49,7 @@ export const KIN_TEAM_ADD_COPY = {
     `The connection dropped before the link could be shown. Make a new link for ${name} from Team once you're back online.`,
   title: "Add a teammate",
   detail: (kinOnly: boolean) =>
-    `Kin makes a link for you to send them. Opening it lets them chat with you, your agents and the groups you add them to. ${kinTeamPrivacy(kinOnly)}`,
+    `Avalon Flow makes a link for you to send them. Opening it lets them chat with you, your agents and the groups you add them to. ${kinTeamPrivacy(kinOnly)}`,
   nameLabel: "Their name",
   nameHint: "This is how they appear in chats.",
   submit: "Make link",
@@ -469,7 +469,7 @@ export function kinInviteLink(httpBaseUrl: string, secret: string): string {
 }
 
 export const KIN_INVITE_LOCAL_ONLY_NOTE =
-  "This link uses an address that only works on this device, so it won't open on anyone else's. Open Kin at the address your team can reach, then make the link there.";
+  "This link uses an address that only works on this device, so it won't open on anyone else's. Open Avalon Flow at the address your team can reach, then make the link there.";
 
 /**
  * A link for another device or person: on the host's public address (`kin.access.me`
@@ -499,7 +499,7 @@ export function kinInviteLinkCopy(invite: {
   const name = invite.displayName;
   return {
     title: `Send this link to ${name}`,
-    detail: `Anyone with this link can join as ${name} until it is used. It works once, until ${formatKinInviteDay(invite.expiresAt)}. Kin doesn't send it for you and won't show it again; if it gets lost, make a new one here.${invite.replaced ? " The earlier link no longer works." : ""}`,
+    detail: `Anyone with this link can join as ${name} until it is used. It works once, until ${formatKinInviteDay(invite.expiresAt)}. Avalon Flow doesn't send it for you and won't show it again; if it gets lost, make a new one here.${invite.replaced ? " The earlier link no longer works." : ""}`,
   };
 }
 
@@ -679,7 +679,8 @@ const isChatError = Schema.is(KinChatError);
 
 /** Why a team change didn't happen, in the owner's words. `doing` reads "make this link". */
 function kinTeamProblem(error: unknown, doing: string): string {
-  if (isChatError(error) && error.reason === "disabled") return "Kin is turned off on this server.";
+  if (isChatError(error) && error.reason === "disabled")
+    return "Avalon Flow is turned off on this server.";
   return kinFailureText(error, `Couldn't ${doing}.`, {
     refused: `Only the owner can ${doing}.`,
     gone: "That person or link is no longer here.",

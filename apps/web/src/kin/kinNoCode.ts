@@ -42,6 +42,8 @@ export const KIN_CODING_SETTINGS: ReadonlySet<string> = new Set([
   "/settings/source-control",
   "/settings/worktrees",
   "/settings/archived",
+  // Kin keeps nothing in Labs once linking to other machines is off
+  "/settings/labs",
 ]);
 
 /**
@@ -70,6 +72,8 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "prompt-font",
   "terminal-font",
   "separate-fonts",
+  "html-preview-width",
+  "sidebar-row-layout",
   // Providers
   "text-generators",
   // Environments
@@ -77,6 +81,11 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "pull-request-routing",
   // Connections: the browser preview's tunnel, for the Browser page Kin hides
   "preview-tunnel",
+  // Connections: the address outside agents use to reach T3 Code's coding tools
+  "mcp-url",
+  // Connections and Labs: linking to other machines, which stays off on Kin
+  "linked-environments",
+  "linked-environments-beta",
   // Maintenance
   "git-fetch-interval",
   // Labs
@@ -87,6 +96,7 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "simlock-hosts",
   "worktree-fast-checkout",
   "workflows-beta",
+  "workflow-skipped-runs",
   "agent-feedback",
   // About: T3 Code's CLI, and T3 Code's phone app in the stores
   "cli-command",

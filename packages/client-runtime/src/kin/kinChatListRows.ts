@@ -226,7 +226,7 @@ export const KIN_CHATS_SETTLE_OPTIONS: ReadonlyArray<{
 
 /** Settings copy for when a read chat moves under Settled, shared by web and phone. */
 export const KIN_CHATS_SETTLE = {
-  section: msg("Chats", { $context: "settings section for chat list preferences" }),
+  section: msg({ context: "settings section for chat list preferences" })`Chats`,
   label: msg("Move read chats to Settled"),
   hint: msg("Unread chats and chats that need you always stay up."),
   failed: msg("Couldn't save that."),
@@ -304,7 +304,7 @@ export const KIN_CHATS_AGENTS_TITLE = "Agents you can message";
 
 /** One line on the first Chats screen until the person dismisses it on this phone. */
 export const KIN_CHATS_INTRO = {
-  line: "Kin is your company's assistant: tell one of its agents what you need, and it gets started.",
+  line: "Avalon Flow is your company's assistant: tell one of its agents what you need, and it gets started.",
   dismiss: "Dismiss",
 } as const;
 

@@ -108,7 +108,7 @@ describe("kinGitHubAgentsView", () => {
     expect(
       kinGitHubAgentsView({ ...app, installed: 0, elsewhere: 1 }, "invented-owner", now).headline,
     ).toBe(
-      "Invented Kin works only on 1 repo Kin doesn't watch, so on watched repos agents work as you (invented-owner).",
+      "Invented Kin works only on 1 repo Avalon Flow doesn't watch, so on watched repos agents work as you (invented-owner).",
     );
     expect(nowhere.detail).toMatch(
       /^Their commits, pull requests and reviews there carry your name/,
@@ -143,7 +143,7 @@ describe("kinGitHubAgentsView", () => {
       false,
       "https://github.com/settings/apps/invented-kin",
     ]);
-    expect(made.setUpLine).toMatch(/^Invented Kin, set up in Kin by Owner on /);
+    expect(made.setUpLine).toMatch(/^Invented Kin, set up in Avalon Flow by Owner on /);
     const adopted = kinGitHubAgentsView(
       {
         ...app,
@@ -282,7 +282,7 @@ describe("kinGitHubAccountRows", () => {
     expect(kinGitHubAccountsHint(all)).toBeNull();
     expect(shown([{ ...row, elsewhere: 1 }])[0]?.slice(0, 2)).toEqual([
       "Only selected repositories (0 of 48 watched)",
-      "Works on 1 repo Kin doesn't watch. Agents work as you on its 48 watched repos.",
+      "Works on 1 repo Avalon Flow doesn't watch. Agents work as you on its 48 watched repos.",
     ]);
     expect(shown([{ ...row, covered: 40 }])[0]?.[0]).toBe(
       "Only selected repositories (40 of 48 watched)",
@@ -347,7 +347,9 @@ describe("createKinGitHubLookActions", () => {
         refresh: () => {},
       }).look();
     expect(await look(true)).toBeNull();
-    expect(await look(false)).toBe("Kin looked a moment ago. Try again in a couple of minutes.");
+    expect(await look(false)).toBe(
+      "Avalon Flow looked a moment ago. Try again in a couple of minutes.",
+    );
   });
 });
 
@@ -373,7 +375,12 @@ describe("kinGitHubInstantRow", () => {
     [
       "on, never heard",
       instant("on"),
-      ["ok", "At once", "GitHub tells Kin the moment something happens on your repos.", null],
+      [
+        "ok",
+        "At once",
+        "GitHub tells Avalon Flow the moment something happens on your repos.",
+        null,
+      ],
     ],
     [
       "on, last heard",
@@ -381,7 +388,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "ok",
         "At once",
-        "GitHub tells Kin the moment something happens on your repos. Last heard 3 min ago.",
+        "GitHub tells Avalon Flow the moment something happens on your repos. Last heard 3 min ago.",
         null,
       ],
     ],
@@ -391,7 +398,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "attention",
         "At once",
-        "GitHub tells Kin the moment something happens on your repos. GitHub's last message, 3 min ago, didn't get through.",
+        "GitHub tells Avalon Flow the moment something happens on your repos. GitHub's last message, 3 min ago, didn't get through.",
         null,
       ],
     ],
@@ -401,7 +408,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "attention",
         "Events to tick",
-        `On GitHub, tick "Pull request", "Issue comment" and "Check suite" under Subscribe to events on the App's Permissions & events page. Also make sure Active is ticked under Webhook on the App's General page: GitHub doesn't let Kin check that. Until then Kin checks GitHub every minute, so nothing is missed.`,
+        `On GitHub, tick "Pull request", "Issue comment" and "Check suite" under Subscribe to events on the App's Permissions & events page. Also make sure Active is ticked under Webhook on the App's General page: GitHub doesn't let Avalon Flow check that. Until then Avalon Flow checks GitHub every minute, so nothing is missed.`,
         `Open Permissions & events -> ${settingsUrl}`,
       ],
     ],
@@ -411,7 +418,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "attention",
         "Events to tick",
-        `On GitHub, tick "Issues" under Subscribe to events on the App's Permissions & events page. Also make sure Active is ticked under Webhook on the App's General page: GitHub doesn't let Kin check that. Until then Kin checks GitHub every minute, so nothing is missed.`,
+        `On GitHub, tick "Issues" under Subscribe to events on the App's Permissions & events page. Also make sure Active is ticked under Webhook on the App's General page: GitHub doesn't let Avalon Flow check that. Until then Avalon Flow checks GitHub every minute, so nothing is missed.`,
         null,
       ],
     ],
@@ -421,7 +428,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "muted",
         "Every minute",
-        "This Kin has no public address, so GitHub can't reach it. Kin checks GitHub every minute instead.",
+        "This Avalon Flow has no public address, so GitHub can't reach it. Avalon Flow checks GitHub every minute instead.",
         null,
       ],
     ],
@@ -431,7 +438,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "attention",
         "Every minute",
-        "Kin couldn't set up GitHub to tell it at once. Kin keeps checking GitHub every minute instead.",
+        "Avalon Flow couldn't set up GitHub to tell it at once. Avalon Flow keeps checking GitHub every minute instead.",
         null,
       ],
     ],
@@ -441,7 +448,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "attention",
         "Every minute",
-        "This App already sends its events to another address, so Kin left it as it is. Kin keeps checking GitHub every minute.",
+        "This App already sends its events to another address, so Avalon Flow left it as it is. Avalon Flow keeps checking GitHub every minute.",
         null,
       ],
     ],
@@ -451,7 +458,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "muted",
         "Every minute",
-        "Kin didn't make this GitHub App, so it hasn't touched the App's webhook. Kin can set it, so GitHub tells Kin the moment something happens. If the App already sends its events somewhere else, Kin leaves it as it is.",
+        "Avalon Flow didn't make this GitHub App, so it hasn't touched the App's webhook. Avalon Flow can set the webhook so GitHub tells it the moment something happens. If the App already sends its events somewhere else, Avalon Flow leaves it as it is.",
         null,
       ],
     ],
@@ -468,7 +475,7 @@ describe("kinGitHubInstantRow", () => {
             row.action === null ? null : `${row.action.label} -> ${row.action.url}`,
           ],
     ).toEqual(expected);
-    if (row !== null) expect(row.title).toBe("How fast Kin hears from GitHub");
+    if (row !== null) expect(row.title).toBe("How fast Avalon Flow hears from GitHub");
   });
 });
 
@@ -525,18 +532,18 @@ describe("protecting a repo's main branch from Kin's App", () => {
         kinGitHubGuardAction(guard),
       ]),
     ).toEqual([
-      ["main unprotected: Kin's App can change it", "protect"],
+      ["main unprotected: Avalon Flow's App can change it", "protect"],
       ["main unprotected; the App isn't on this repo", "protect"],
       ["main unprotected; the App isn't on this repo", "protect"],
-      ["main needs a review, but Kin's App can merge once approved", "protect"],
+      ["main needs a review, but Avalon Flow's App can merge once approved", "protect"],
       ["trunk needs a review; the App isn't on this repo", "protect"],
-      ["main needs a review, but Kin's App can merge once approved", "protect"],
-      ["Kin protects main", "remove"],
+      ["main needs a review, but Avalon Flow's App can merge once approved", "protect"],
+      ["Avalon Flow protects main", "remove"],
       ["Your rules protect trunk", null],
       ["GitHub's plan offers no protection for main here", null],
       ["main protection unknown: it takes admin on this repo", null],
       ["main protection unknown: GitHub hides its rules from your login", null],
-      ["main protection unknown: Kin couldn't reach GitHub", null],
+      ["main protection unknown: Avalon Flow couldn't reach GitHub", null],
       ["No trunk branch yet: the repo is empty", null],
       ["main protection unknown: GitHub didn't say", null],
       ["main protection unknown: GitHub didn't say", null],
@@ -552,10 +559,10 @@ describe("protecting a repo's main branch from Kin's App", () => {
     ).toBeNull();
     // One count for open and review-only branches, true whether or not the App is on the repo.
     expect(KIN_GITHUB_GUARD_COPY.open(1)).toBe(
-      "1 watched repo has a main branch that isn't closed to Kin's App.",
+      "1 watched repo has a main branch that isn't closed to Avalon Flow's App.",
     );
     expect(KIN_GITHUB_GUARD_COPY.open(3)).toBe(
-      "3 watched repos have main branches that aren't closed to Kin's App.",
+      "3 watched repos have main branches that aren't closed to Avalon Flow's App.",
     );
   });
 

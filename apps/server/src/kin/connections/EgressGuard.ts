@@ -11,14 +11,14 @@ import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 /** Why the gateway won't send a request to this URL, or `undefined` when it may. */
 export const urlRefusal = (url: URL): string | undefined => {
-  if (url.protocol !== "https:") return "Kin connects only over https.";
+  if (url.protocol !== "https:") return "Avalon Flow connects only over https.";
   if (url.username !== "" || url.password !== "")
     return "A connection's address can't carry a name or password; use the key field.";
   const host = normalizeHostname(url.hostname);
   const literal = host.includes(":") || /^[\d.]+$/.test(host);
   // A name is checked again on the address it resolves to; a literal never resolves.
   if (literal ? !isPublicFaviconHost(host) : !isPublicName(host))
-    return "Kin connects only to public internet addresses, not to this machine or its networks.";
+    return "Avalon Flow connects only to public internet addresses, not to this machine or its networks.";
   return undefined;
 };
 
@@ -56,7 +56,7 @@ export const guardedLookup =
         return callback(
           Object.assign(
             new EgressRefused(
-              "Kin connects only to public internet addresses, not to this machine or its networks.",
+              "Avalon Flow connects only to public internet addresses, not to this machine or its networks.",
             ),
             { code: "EKINEGRESS" },
           ),
@@ -87,7 +87,7 @@ export const guard = (client: HttpClient.HttpClient): HttpClient.HttpClient =>
           ? Effect.fail(
               refuse(
                 response.request,
-                `The server answered with a redirect (${response.status}); Kin doesn't follow them.`,
+                `The server answered with a redirect (${response.status}); Avalon Flow doesn't follow them.`,
               ),
             )
           : Effect.succeed(response),

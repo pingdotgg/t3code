@@ -16,7 +16,7 @@ import type { TasksKeyHolder } from "./TasksKeys.ts";
 const notAnAgent = new KinChatError({
   reason: "invalid_state",
   message:
-    "ask_agent asks one of Kin's agents. To reach a person, comment on a task or give them one.",
+    "ask_agent asks one of Avalon Flow's agents. To reach a person, comment on a task or give them one.",
 });
 
 const personOf = (holder: TasksKeyHolder): PersonIdentity => ({

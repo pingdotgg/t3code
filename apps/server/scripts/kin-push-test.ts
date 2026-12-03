@@ -51,7 +51,7 @@ const program = Effect.gen(function* () {
     environment,
     payload: {
       aps: {
-        alert: { title: "Kin", body: "Test push from the Kin host" },
+        alert: { title: "Avalon Flow", body: "Test push from the Avalon Flow host" },
         category: "kin.message",
         sound: "default",
       },

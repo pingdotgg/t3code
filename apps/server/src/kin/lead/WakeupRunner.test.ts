@@ -383,7 +383,7 @@ const chatLayers = Layer.mergeAll(
 const hostCare = HostCare.layerWithoutRunner.pipe(
   Layer.provide(
     Layer.mock(ProcessRunner.ProcessRunner)({
-      run: () => Effect.die("This fixture is not a managed Kin host"),
+      run: () => Effect.die("This fixture is not a managed Avalon Flow host"),
     }),
   ),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "kin-wakeup-host-" })),
@@ -698,7 +698,7 @@ describe("WakeupRunner", () => {
             ? [
                 {
                   chat_id: chatId,
-                  body: "The mail rule on Accounts was changed outside Kin, so it won't run. Remove it in Settings → Connections, then ask here for it again.",
+                  body: "The mail rule on Accounts was changed outside Avalon Flow, so it won't run. Remove it in Settings → Connections, then ask here for it again.",
                 },
               ]
             : [],
@@ -1881,7 +1881,7 @@ describe("WakeupRunner", () => {
       yield* (yield* KinEventQueue.KinEventQueue).enqueue(event("codex-lead"));
       const exit = yield* Fiber.await(yield* run());
       assert.strictEqual(exit._tag, "Failure");
-      assert.include(String(exit), "Kin agents can't run on codex");
+      assert.include(String(exit), "Avalon Flow agents can't run on codex");
       assert.deepStrictEqual(
         yield* sql`SELECT status, thread_id FROM kin_wakeups WHERE org_id = ${orgId}`,
         [{ status: "failed", thread_id: null }],
@@ -9612,7 +9612,7 @@ describe("WakeupRunner", () => {
           ON w.org_id = m.org_id AND w.message_id = m.message_id
           WHERE m.org_id = ${orgId} AND w.type = 'host_trouble' ORDER BY m.message_id`;
           assert.deepStrictEqual(yield* notices, [
-            { body: "Kin couldn't load saved memory, so Lead couldn't work." },
+            { body: "Avalon Flow couldn't load saved memory, so Lead couldn't work." },
           ]);
           assert.deepStrictEqual(
             yield* sql`SELECT cause FROM kin_troubles WHERE org_id = ${orgId} AND closed_at IS NULL`,
@@ -9934,7 +9934,7 @@ describe("WakeupRunner", () => {
             assert.isDefined(yield* credentials.resolve(token));
             const denied = yield* identity.resolveAgent(caller!).pipe(Effect.flip);
             assert.propertyVal(denied, "reason", "not_allowed");
-            assert.strictEqual(denied.message, "Kin agent thread is not active.");
+            assert.strictEqual(denied.message, "Avalon Flow agent thread is not active.");
           }
           yield* Deferred.succeed(hold, undefined);
           yield* Fiber.join(active);
@@ -10237,7 +10237,7 @@ describe("WakeupRunner", () => {
       assert.isTrue(Context.get(context, Core).ready);
       const defect = Layer.mergeAll(
         Layer.succeed(Core, { ready: true }),
-        KinLead.containStartup(Layer.effectDiscard(Effect.die("Kin layer defect"))),
+        KinLead.containStartup(Layer.effectDiscard(Effect.die("Avalon Flow layer defect"))),
       );
       assert.isTrue(Context.get(yield* Layer.build(defect), Core).ready);
     }).pipe(

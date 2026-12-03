@@ -130,7 +130,7 @@ describe("a bill on the review list", () => {
       row({
         state: "unreadable",
         expense: undefined,
-        problem: "Kin can't read this kind of photo: add it as a JPEG or PNG.",
+        problem: "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.",
         wrongKind: true,
       }),
     );
@@ -329,13 +329,13 @@ describe("a bill on the review list", () => {
     const line = (zone: string) =>
       kinBillRowView(row({ mail }), { zone, locale: "en-GB" }).mailLine;
     expect(line("UTC")).toBe(
-      "Read by Kin from a mail from billing@inkspot.example, received 24 Nov.",
+      "Read by Avalon Flow from a mail from billing@inkspot.example, received 24 Nov.",
     );
     expect(line("Asia/Kolkata")).toBe(
-      "Read by Kin from a mail from billing@inkspot.example, received 25 Nov.",
+      "Read by Avalon Flow from a mail from billing@inkspot.example, received 25 Nov.",
     );
     expect(kinBillRowView(row({ mail }), { zone: "UTC" }).accessibilityLabel).toContain(
-      "Read by Kin from a mail from billing@inkspot.example",
+      "Read by Avalon Flow from a mail from billing@inkspot.example",
     );
     expect(kinBillRowView(row()).mailLine).toBeNull();
   });
@@ -394,11 +394,11 @@ describe("telling bills on one review apart", () => {
   });
 
   it("says once that Kin couldn't read a bill", () => {
-    const generic = kinBillRowView(
-      row({ state: "unreadable", problem: "Kin could not read this one" }),
-    );
-    expect([generic.label, generic.problem]).toEqual(["Couldn't read this one", null]);
-    expect(generic.accessibilityLabel).not.toContain("could not read");
+    for (const problem of ["Avalon Flow could not read this one", "Kin could not read this one"]) {
+      const generic = kinBillRowView(row({ state: "unreadable", problem }));
+      expect([generic.label, generic.problem]).toEqual(["Couldn't read this one", null]);
+      expect(generic.accessibilityLabel).not.toContain("could not read");
+    }
     const why = kinBillRowView(row({ state: "unreadable", problem: "It is for 0" }));
     expect(why.problem).toBe("It is for 0");
   });
@@ -497,7 +497,7 @@ describe("adding bills", () => {
     const held = harness(["a", "b"]);
     const sent: Array<string> = [];
     const answers = [
-      { ok: false as const, problem: "Couldn't reach Kin." },
+      { ok: false as const, problem: "Couldn't reach Avalon Flow." },
       { ok: true as const, value: answered(["a", "b"]) },
     ];
     const run = () =>
@@ -510,7 +510,7 @@ describe("adding bills", () => {
         },
       });
     await run();
-    expect(held.state().problem).toBe("Couldn't reach Kin.");
+    expect(held.state().problem).toBe("Couldn't reach Avalon Flow.");
     expect(kinBillsButton(held.state())).toMatchObject({ count: 2, disabled: false });
     await run();
     expect(sent).toEqual(["request-1", "request-1"]);
@@ -813,7 +813,7 @@ describe("a batch", () => {
       sha256: SHA(5),
       state: "unreadable",
       expense: undefined,
-      problem: "Kin could not read this one",
+      problem: "Avalon Flow could not read this one",
     });
     const host = {
       reading: 0,
@@ -884,7 +884,7 @@ describe("a batch", () => {
       unread(1, { problem: "Finance: The photo is blurred." }),
       unread(2, { problem: "Couldn't read: date", read: { vendor: "Harbor Cafe" } }),
       unread(3, { problem: "The date is after today: check it.", readClean: true, check: "date" }),
-      unread(4, { problem: "Kin can't read this kind of photo.", wrongKind: true }),
+      unread(4, { problem: "Avalon Flow can't read this kind of photo.", wrongKind: true }),
       row({ sha256: SHA(5) }),
       row({ sha256: SHA(6), state: "reading", expense: undefined }),
     ]);

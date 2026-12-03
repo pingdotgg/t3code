@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../components/ui/button";
 import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
 import { useAttachmentUploadStore } from "../lib/attachmentUploadQueue";
-import { carryKinDraftsAcrossReload, hasUnsentKinDraft, reloadKeepingKinDrafts } from "./kinDraft";
+import { hasUnsentKinDraft } from "./kinDraft";
 import { devBundle, pageBuild, reloadPage, serverBuildAtom } from "./kinPageBuild";
 
 /** Marks a form whose contents a reload would lose. */
@@ -96,14 +96,7 @@ export function KinUpdatedLine() {
       className="shrink-0 border-b border-border px-4 py-1.5 text-center text-xs text-muted-foreground"
     >
       {KIN_UPDATED_LINE}{" "}
-      <Button
-        size="xs"
-        variant="link"
-        onClick={() => {
-          carryKinDraftsAcrossReload();
-          reloadFor(serverBuild);
-        }}
-      >
+      <Button size="xs" variant="link" onClick={() => reloadFor(serverBuild)}>
         {KIN_UPDATED_RELOAD}
       </Button>
     </p>
@@ -119,7 +112,7 @@ export function KinUpdatedPage() {
         description={KIN_UPDATED_CONTINUE.detail}
       />
       <div className="mt-5">
-        <Button size="sm" onClick={reloadKeepingKinDrafts}>
+        <Button size="sm" onClick={reloadPage}>
           {KIN_UPDATED_RELOAD}
         </Button>
       </div>

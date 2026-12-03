@@ -1,8 +1,7 @@
 <!--
-Read CONTRIBUTING.md before opening a PR. Review capacity is limited, and meeting
-the requirements does not guarantee review or merging. Solve one underlying problem.
-The same requirements apply to drafts. Draft status does not defer triage or closure.
-Use a conventional commit title in plain language, such as "fix(web): new threads no longer spike CPU".
+Read CONTRIBUTING.md before opening a PR, and open it against `kin`. Solve one underlying
+problem. Use a conventional commit title in plain language, such as
+"fix(kin): the chat list no longer jumps on a new message".
 -->
 
 ## Problem
@@ -17,9 +16,8 @@ explain why those changes are needed for the same fix. Split independent fixes. 
 
 ## Scope
 
-<!-- We accept bug fixes, not features. Link the issue that shows the bug. For a
-small fix of an obvious bug, say why it needs no issue. If a maintainer asked for
-this PR, link the request. -->
+<!-- Link the task in docs/kin/PLAN.md or the issue this PR addresses. For a small
+fix of an obvious bug, say why it needs no issue. -->
 
 ## Verification
 

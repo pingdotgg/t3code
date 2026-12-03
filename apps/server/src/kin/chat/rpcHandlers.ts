@@ -29,10 +29,13 @@ import { KinVisualHosts } from "./KinVisualHosts.ts";
 import { KinChatPins } from "./pins.ts";
 
 const rpcs = RpcGroup.make(...KinChatAndBudgetRpcs);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 const isKinChatError = Schema.is(KinChatError);
 const leadRefusal = Schema.is(LeadProvision.KinLeadProvisionError);

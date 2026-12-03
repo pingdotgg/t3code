@@ -36,9 +36,11 @@ export const CompanySectionsInput = Schema.Struct({
         description: "A list section only: in the phone's dock.",
       }),
       name: Schema.optional(Word).annotate({
-        description: "Clients only: plural, as shown; null for Kin's.",
+        description: "Clients only: plural, as shown; null for Avalon Flow's.",
       }),
-      noun: Schema.optional(Word).annotate({ description: "Clients only: one; null for Kin's." }),
+      noun: Schema.optional(Word).annotate({
+        description: "Clients only: one; null for Avalon Flow's.",
+      }),
     }),
   ).check(Schema.isMinLength(1)),
 });
@@ -49,7 +51,7 @@ export const CompanySectionsResult = Schema.Struct({
 });
 
 export const SECTIONS_PROPOSED_NEXT =
-  "Nothing has changed yet. Kin showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
+  "Nothing has changed yet. Avalon Flow showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
 
 const runPropose = Effect.fnUntraced(function* (
   lead: Lead,
@@ -84,7 +86,7 @@ const runPropose = Effect.fnUntraced(function* (
     {
       chatId: chat.chatId,
       clientMessageId: `kin-shell:${changeId}`,
-      question: "Change how Kin is set up for this company?",
+      question: "Change how Avalon Flow is set up for this company?",
       detail: lines.join("\n"),
       yes: "Confirm",
       no: "Cancel",
@@ -140,7 +142,7 @@ export const companySections = Tool.make("company_sections", {
     SqlClient.SqlClient,
   ],
   description:
-    "Proposes turning a section of Kin on or off for this company (Clients, Deals, Money, Invoices and quotes, or a company list shown as a section of its own), or calling a section by the company's own word. Kin shows the owner or a co-owner one card listing each change; nothing changes until they tap Confirm, and a newer card replaces an unanswered one. When someone else asks, pass it to the owner with kin_relay.",
+    "Proposes turning a section of Avalon Flow on or off for this company (Clients, Deals, Money, Invoices and quotes, or a company list shown as a section of its own), or calling a section by the company's own word. Avalon Flow shows the owner or a co-owner one card listing each change; nothing changes until they tap Confirm, and a newer card replaces an unanswered one. When someone else asks, pass it to the owner with kin_relay.",
   parameters: CompanySectionsInput,
   success: CompanySectionsResult,
 }).annotate(McpSchema.EnabledWhen, enabled);
@@ -154,7 +156,10 @@ export const proposeHandler = McpToolAccess.actsAsCaller(
     Effect.mapError((error) =>
       isKinChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin couldn't do that right now." }),
+        : new KinChatError({
+            reason: "unavailable",
+            message: "Avalon Flow couldn't do that right now.",
+          }),
     ),
   ),
 );

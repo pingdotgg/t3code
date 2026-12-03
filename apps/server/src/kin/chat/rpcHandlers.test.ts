@@ -341,7 +341,7 @@ it.effect("refuses bad input plainly over the wire, and only after the access ch
     };
     const unreadable = {
       _tag: "EnvironmentAuthorizationError",
-      message: "Kin couldn't read that request.",
+      message: "Avalon Flow couldn't read that request.",
     };
     for (const client of [owner, member]) {
       const exits = yield* Effect.all([
@@ -645,7 +645,7 @@ it.effect("serves real WS sends, subscriptions and afterSeq resume with org isol
     for (const [method, request] of denials)
       assert.include(
         yield* request.pipe(Effect.flip),
-        { reason: "not_found", message: "Kin record not found." },
+        { reason: "not_found", message: "Avalon Flow record not found." },
         method,
       );
     const sql = yield* SqlClient.SqlClient;
@@ -1051,7 +1051,10 @@ it.effect("drops a failed waiting read without ending the chat list stream", () 
               ...repo,
               getWaiting: () =>
                 Effect.fail(
-                  new KinChatError({ reason: "not_found", message: "Kin record not found." }),
+                  new KinChatError({
+                    reason: "not_found",
+                    message: "Avalon Flow record not found.",
+                  }),
                 ),
             }),
           ),

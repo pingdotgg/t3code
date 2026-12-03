@@ -783,7 +783,7 @@ describe("KinPushSender", () => {
         const question =
           "Arjun got 10,000 on 4 Jul and 5,000 on 10 Jul. What were these two transfers?";
         const reply =
-          "Your 36,000 to yourself on 21 Oct is already accounted for: Kin applied it across your older expenses.";
+          "Your 36,000 to yourself on 21 Oct is already accounted for: Avalon Flow applied it across your older expenses.";
         const options = [
           { optionId: "reimbursement", label: "Reimbursements" },
           { optionId: "advance", label: "Advances" },

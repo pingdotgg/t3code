@@ -9,7 +9,7 @@ import { checkServedBrand } from "./kin-served-brand.ts";
 const FAVICON = '<link rel="icon" href="/favicon.ico" sizes="48x48" />';
 const APPLE = '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />';
 const MANIFEST = '<link rel="manifest" href="/manifest.webmanifest" />';
-const TITLE = "<title>Kin</title>";
+const TITLE = "<title>Avalon Flow</title>";
 const HEAD_END = "</head>";
 
 type Edit = (client: { html: string; manifest: string }) => void;
@@ -31,18 +31,28 @@ const CASES: ReadonlyArray<readonly [string, ReadonlyArray<Edit>, string | undef
   ["the page as Vite builds it", [], undefined],
   ["a cache-busting query", [inHtml('href="/favicon.ico"', 'href="/favicon.ico?v=2"')], undefined],
   [
-    "Kin only in <noscript>, inert with scripts on",
-    [inHtml(TITLE, "<noscript><title>Kin</title></noscript><title>T3 Code</title>")],
+    "Avalon Flow only in <noscript>, inert with scripts on",
+    [inHtml(TITLE, "<noscript><title>Avalon Flow</title></noscript><title>T3 Code</title>")],
     '<title> is "T3 Code"',
   ],
   [
-    "Kin only in a script string",
-    [inHtml(TITLE, '<script>const t = "<title>Kin</title>";</script><title>T3 Code</title>')],
+    "Avalon Flow only in a script string",
+    [
+      inHtml(
+        TITLE,
+        '<script>const t = "<title>Avalon Flow</title>";</script><title>T3 Code</title>',
+      ),
+    ],
     '<title> is "T3 Code"',
   ],
   [
-    "Kin only in a template or a comment",
-    [inHtml(TITLE, "<template><title>Kin</title></template><!-- <title>Kin</title> -->")],
+    "Avalon Flow only in a template or a comment",
+    [
+      inHtml(
+        TITLE,
+        "<template><title>Avalon Flow</title></template><!-- <title>Avalon Flow</title> -->",
+      ),
+    ],
     "<head> has 0 <title> elements",
   ],
   ["two titles", [inHtml(TITLE, `${TITLE}<title>T3 Code</title>`)], "2 <title> elements"],
@@ -107,35 +117,36 @@ const CASES: ReadonlyArray<readonly [string, ReadonlyArray<Edit>, string | undef
 ];
 
 describe("checkServedBrand", () => {
-  it.effect("reads the page's head as a browser does and requires Kin's name and icons", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const checkout = yield* path.fromFileUrl(new URL("..", import.meta.url));
-      const kinIcons = path.join(checkout, "branding/assets/apps/web/public");
-      const page = (yield* fs.readFileString(path.join(checkout, "apps/web/index.html")))
-        .replace("<title>T3 Code</title>", TITLE)
-        // What the build adds to the head.
-        .replace(
-          HEAD_END,
-          `<script type="module" crossorigin src="/assets/index-a1.js"></script>\n${HEAD_END}`,
-        );
-      const manifest = (yield* fs.readFileString(
-        path.join(checkout, "apps/web/public/manifest.webmanifest"),
-      )).replaceAll('"T3 Code"', '"Kin"');
-      for (const [name, edits, problem] of CASES) {
-        const client = yield* fs.makeTempDirectoryScoped({ prefix: "kin-served-brand-" });
-        for (const icon of yield* fs.readDirectory(kinIcons))
-          yield* fs.copyFile(path.join(kinIcons, icon), path.join(client, icon));
-        const files = { html: page, manifest };
-        for (const edit of edits) edit(files);
-        yield* fs.writeFileString(path.join(client, "index.html"), files.html);
-        yield* fs.writeFileString(path.join(client, "manifest.webmanifest"), files.manifest);
-        const problems = (yield* checkServedBrand(client, kinIcons)).join("\n");
-        if (problem === undefined) assert.strictEqual(problems, "", name);
-        else assert.include(problems, problem, name);
-      }
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  it.effect(
+    "reads the page's head as a browser does and requires Avalon Flow's name and icons",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const checkout = yield* path.fromFileUrl(new URL("..", import.meta.url));
+        const kinIcons = path.join(checkout, "branding/assets/apps/web/public");
+        const page = (yield* fs.readFileString(path.join(checkout, "apps/web/index.html")))
+          .replace("<title>T3 Code</title>", TITLE)
+          // What the build adds to the head.
+          .replace(
+            HEAD_END,
+            `<script type="module" crossorigin src="/assets/index-a1.js"></script>\n${HEAD_END}`,
+          );
+        const manifest = (yield* fs.readFileString(
+          path.join(checkout, "apps/web/public/manifest.webmanifest"),
+        )).replaceAll('"T3 Code"', '"Avalon Flow"');
+        for (const [name, edits, problem] of CASES) {
+          const client = yield* fs.makeTempDirectoryScoped({ prefix: "kin-served-brand-" });
+          yield* fs.copy(kinIcons, client, { overwrite: true });
+          const files = { html: page, manifest };
+          for (const edit of edits) edit(files);
+          yield* fs.writeFileString(path.join(client, "index.html"), files.html);
+          yield* fs.writeFileString(path.join(client, "manifest.webmanifest"), files.manifest);
+          const problems = (yield* checkServedBrand(client, kinIcons)).join("\n");
+          if (problem === undefined) assert.strictEqual(problems, "", name);
+          else assert.include(problems, problem, name);
+        }
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("fails on an icon that isn't Kin's", () =>
@@ -145,8 +156,7 @@ describe("checkServedBrand", () => {
       const checkout = yield* path.fromFileUrl(new URL("..", import.meta.url));
       const kinIcons = path.join(checkout, "branding/assets/apps/web/public");
       const client = yield* fs.makeTempDirectoryScoped({ prefix: "kin-served-brand-" });
-      for (const icon of yield* fs.readDirectory(kinIcons))
-        yield* fs.copyFile(path.join(kinIcons, icon), path.join(client, icon));
+      yield* fs.copy(kinIcons, client, { overwrite: true });
       yield* fs.copyFile(
         path.join(checkout, "assets/dev/blueprint-web-favicon.ico"),
         path.join(client, "favicon.ico"),
@@ -157,7 +167,7 @@ describe("checkServedBrand", () => {
       );
       yield* fs.writeFileString(
         path.join(client, "manifest.webmanifest"),
-        '{ "name": "Kin", "short_name": "Kin", "icons": [{ "src": "/icon-192x192.png" }] }',
+        '{ "name": "Avalon Flow", "short_name": "Avalon Flow", "icons": [{ "src": "/icon-192x192.png" }] }',
       );
       assert.deepStrictEqual(yield* checkServedBrand(client, kinIcons), [
         `favicon.ico is not Kin's icon (${kinIcons}/favicon.ico)`,

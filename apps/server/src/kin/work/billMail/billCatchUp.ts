@@ -68,7 +68,7 @@ export const readSince = Effect.fn("KinBillSenders.readSince")(function* (
       WHERE org_id = ${orgId} AND address = ${address} AND state = 'approved'`;
     if (approved === undefined)
       return yield* invalid(
-        `Approve ${address} first: Kin reads bills only from approved senders.`,
+        `Approve ${address} first: Avalon Flow reads bills only from approved senders.`,
       );
   });
   yield* requireReadable;
@@ -80,7 +80,8 @@ export const readSince = Effect.fn("KinBillSenders.readSince")(function* (
   const sinceMs = startOfDay(since, zone);
   const connections = yield* KinConnections;
   const mailboxes = yield* connections.billMailboxes(orgId);
-  if (mailboxes.length === 0) return yield* invalid("Kin has no company mailbox it can search.");
+  if (mailboxes.length === 0)
+    return yield* invalid("Avalon Flow has no company mailbox it can search.");
 
   const saved = continuations.get(connections) ?? new Map<string, Continuation>();
   continuations.set(connections, saved);
@@ -150,12 +151,12 @@ export const readSince = Effect.fn("KinBillSenders.readSince")(function* (
             .billSearch(orgId, cursor.connectionId, address, sinceMs, cursor.pageToken)
             .pipe(Effect.timeoutOption(remaining));
     if (Option.isNone(found)) {
-      stopped = "Kin stopped looking after 20 seconds. Run this again to continue.";
+      stopped = "Avalon Flow stopped looking after 20 seconds. Run this again to continue.";
       break;
     }
     const page = found.value;
     if ("_tag" in page) {
-      stopped = `${cursor.service} asked Kin to wait before looking further: run this again in a few minutes.`;
+      stopped = `${cursor.service} asked Avalon Flow to wait before looking further: run this again in a few minutes.`;
       break;
     }
     if (page.messages.length > 0) {
@@ -196,9 +197,9 @@ export const readSince = Effect.fn("KinBillSenders.readSince")(function* (
   const date = formatKinWhen(sinceMs, "date", { zone, locale: KIN_TEXT_LOCALE });
   const text =
     queued === 0 && stopped === ""
-      ? `Kin found no new mail from ${address} since ${date}.`
+      ? `Avalon Flow found no new mail from ${address} since ${date}.`
       : [
-          `Kin is reading ${queued} ${queued === 1 ? "mail" : "mails"} from ${address} since ${date}.`,
+          `Avalon Flow is reading ${queued} ${queued === 1 ? "mail" : "mails"} from ${address} since ${date}.`,
           ...(older ? ["There are older mails. Run this again to read the next 200."] : []),
           ...(stopped === "" ? [] : [stopped]),
         ].join(" ");

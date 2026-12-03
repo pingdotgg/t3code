@@ -58,7 +58,7 @@ type People = ReadonlyArray<PersonIdentity>;
 
 const fail = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
-const notFound = fail("not_found", "Kin couldn't find that connection.");
+const notFound = fail("not_found", "Avalon Flow couldn't find that connection.");
 const notOwner = fail("not_allowed", "Only the owner or a co-owner manages connections.");
 const isChatError = Schema.is(KinChatError);
 
@@ -151,7 +151,9 @@ const settle = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
       (cause): cause is Exclude<E, KinChatError> => !isChatError(cause),
       (cause) =>
         Effect.logWarning("Kin's GitHub connection failed", { cause }).pipe(
-          Effect.andThen(Effect.fail(fail("unavailable", "Kin couldn't reach its GitHub login."))),
+          Effect.andThen(
+            Effect.fail(fail("unavailable", "Avalon Flow couldn't reach its GitHub login.")),
+          ),
         ),
     ),
   );
@@ -244,7 +246,7 @@ export const make = Effect.fn("KinGitHubLogin.make")(function* (
         scopes: [],
         problem: lost
           ? "GitHub no longer accepts this login: it was revoked or lost access. Reconnect to sign in again."
-          : "Kin couldn't reach GitHub to check this login just now.",
+          : "Avalon Flow couldn't reach GitHub to check this login just now.",
       } satisfies KinGitHubAccount;
     }
     const body = user.out.slice(user.out.indexOf("{"));
@@ -428,7 +430,7 @@ export const make = Effect.fn("KinGitHubLogin.make")(function* (
     );
     if (Option.isNone(shown)) {
       yield* Fiber.interrupt(fiber);
-      const reason = (yield* Ref.get(failed)) ?? "GitHub didn't give Kin a sign-in code.";
+      const reason = (yield* Ref.get(failed)) ?? "GitHub didn't give Avalon Flow a sign-in code.";
       yield* Ref.set(failed, reason);
       return yield* fail("unavailable", reason);
     }

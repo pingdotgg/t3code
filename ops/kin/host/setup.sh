@@ -228,7 +228,7 @@ fi
 
 # 5. Checklist.
 say ""
-say "Kin host checklist ($KIN_USER, $KIN_HOME)"
+say "Avalon Flow host checklist ($KIN_USER, $KIN_HOME)"
 FAILED=0
 check() {
   local label="$1"

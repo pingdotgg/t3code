@@ -1,10 +1,15 @@
-# Kin
+# Avalon Flow
 
-Kin is where your company works together: the owner, co-owners, teammates and AI agents, in one
+Avalon Flow is where your company works together: the owner, co-owners, teammates and AI agents, in one
 chat list. Agents are contacts like anyone else. You ask them for things in plain words, and they
 keep Tasks, Money, Clients and Docs current for you.
 
-Kin has five places: **Chats**, **Tasks**, **Money**, **Clients** and **Docs**. On the phone they
+Avalon Flow was called Kin before, and a few names you type or see keep that name: the
+`t3 kin` commands and the `Kin-Agent:` line on agents' commits. Use them as shown here.
+A coding agent you set up earlier has Avalon Flow under the name `kin` in its settings; that keeps
+working, so there is no need to add it again under the new name.
+
+Avalon Flow has five places: **Chats**, **Tasks**, **Money**, **Clients** and **Docs**. On the phone they
 are the dock; on the web and the desktop app they sit at the top of the sidebar, which in a narrow
 window slides in from the menu button at the top left. `⌘1` to `⌘5` (`Ctrl` on Windows and Linux)
 open them.
@@ -17,14 +22,14 @@ Settings has **You** (your profile, notifications and appearance) for everyone, 
 **Company** (Team, Agents, Check-ins, Connections, Deals, Memory, Company details, Approvals, and
 Standing rules and Recommendations for the owner alone). A member with **Can see Clients** has a Company group with
 Deals only, to read the company's deal stages. On the
-computer Kin runs on, **This computer** holds the app's own settings, such as providers and models,
+computer Avalon Flow runs on, **This computer** holds the app's own settings, such as providers and models,
 and how much of each provider's usage your agents have spent.
 
 ## Getting started
 
 ### Joining a team
 
-Someone who runs the company sends you a join link. Open it in a browser, or in the Kin phone app:
+Someone who runs the company sends you a join link. Open it in a browser, or in the Avalon Flow phone app:
 on its first screen, tap **I have a join link**. You're in straight away, with your chats and the
 places the owner turned on for you.
 
@@ -33,23 +38,23 @@ A join link works once and lasts a week. If yours has expired or was used, ask f
 ### Your devices
 
 Once you're in, you add your other devices yourself. Open **Your devices** (under your name on the
-web, in **Settings** on the phone) and choose **Link a device**. Kin shows a link and a QR code that
+web, in **Settings** on the phone) and choose **Link a device**. Avalon Flow shows a link and a QR code that
 work once, for 10 minutes. Scan the QR code with the new phone, or open the link in the new
-browser. Each time a device is linked, Kin tells you in your chat with the Team agent; without a
+browser. Each time a device is linked, Avalon Flow tells you in your chat with the Team agent; without a
 Team agent, in your direct chats. Your phones with notifications on also get an alert, when phone
-alerts are set up for your company's Kin. If no notice reaches you, check **Your devices** for any
+alerts are set up for your team's Avalon Flow. If no notice reaches you, check **Your devices** for any
 you didn't add.
 
 A linked device stays signed in for 30 days, then you link it again the same way. You can have 10
 devices at a time. Remove a device from the same list to sign it out at once, along with every
 device linked from it and the coding agent keys made on them. Signing a device out from **Sharing &
 access** does the same. On a phone, **Sign out of** your team under **Settings → This phone** forgets the team on that
-phone, on every computer the phone holds for it, and asks your Kin to stop that team's
-notifications there. If a computer doesn't confirm, because the phone is offline or Kin doesn't
+phone, on every computer the phone holds for it, and asks your team's Avalon Flow to stop that team's
+notifications there. If a computer doesn't confirm, because the phone is offline or Avalon Flow doesn't
 answer, the phone says so once, and its notifications may keep coming until the phone is removed
 from your devices. The phone stays in your list until it is removed. A device you linked can
 remove itself and the devices linked from it, but not the device you joined with: for that one, ask
-whoever runs your Kin. The owner can see and remove a teammate's devices on the **Team** page.
+whoever runs your team's Avalon Flow. The owner can see and remove a teammate's devices on the **Team** page.
 
 ### Your profile
 
@@ -69,8 +74,8 @@ phone rings by the same rule, except that a teammate's direct message in your qu
 only when they end, once per teammate. Only you can change these two.
 
 **Settings → Notifications** sets how this device tells you about new messages. On the web and the
-desktop app it alerts you while Kin is open in a window you aren't looking at; on the phone it opens
-the phone's own notification settings. On Android those list Kin's kinds apart (Messages, Questions
+desktop app it alerts you while Avalon Flow is open in a window you aren't looking at; on the phone it opens
+the phone's own notification settings. On Android those list Avalon Flow's kinds apart (Messages, Questions
 and approvals, Briefs, Devices and security), so you can silence one and keep the rest.
 
 Opening a chat clears its unread dot and takes its notifications away. A **New** line marks where
@@ -82,9 +87,9 @@ Settle read chats**).
 
 ### Adding a teammate (owner and co-owners)
 
-Choose **New**, then **Add teammate**, and give their name. Kin makes a link for you to send; it
+Choose **New**, then **Add teammate**, and give their name. Avalon Flow makes a link for you to send; it
 doesn't send it for you and won't show it again. Make the link from the address your team uses to
-reach Kin, not from `localhost`, or it won't open on anyone else's device.
+reach Avalon Flow, not from `localhost`, or it won't open on anyone else's device.
 
 Each teammate starts as a **Member**. Open them under **Settings → Team** to make them a **Co-owner**, to
 turn on what they can see (Money, Clients, Docs), to restrict who they can message, or to
@@ -144,12 +149,12 @@ Open an agent in Chats and write to it as you would to a colleague: "what's late
   On a phone, the notice of an agent's question with two answers lists them as 1 and 2; press
   and hold it (on Android, expand it) and tap **Answer 1** or **Answer 2** to answer without
   finding the chat. The phone
-  unlocks, opens the card and answers it once it reaches your Kin. Something to confirm, and a
+  unlocks, opens the card and answers it once it reaches your team's Avalon Flow. Something to confirm, and a
   question with more answers, opens the card instead.
 - **It asks once, and says what it will do.** When the default option shows an action to mark a task
-  or list entry done or drop it, Kin can take it on the day shown if you haven't answered. Kin tells
+  or list entry done or drop it, Avalon Flow can take it on the day shown if you haven't answered. Avalon Flow tells
   you what it did and gives you an Undo button. If the agent asks a question for itself without an
-  automatic default, Kin raises the question once more the next working morning and waits for you.
+  automatic default, Avalon Flow raises the question once more the next working morning and waits for you.
   Another agent won't ask you the same thing while it is open. Tap an option to answer. You can
   also answer in words in the chat it asked in: only that agent takes it from what you wrote,
   the card says so, and Undo beside it opens the question again. It then waits for your answer with no default, and anything already
@@ -207,7 +212,7 @@ card, and typing "yes" in the chat doesn't count:
 - changing the company details.
 
 Changing what an agent may do needs more: an approval with Face ID on a
-phone set up under **Settings → Approvals** in the Kin app. Until one is set up, nothing that needs
+phone set up under **Settings → Approvals** in the Avalon Flow app. Until one is set up, nothing that needs
 approval can happen.
 
 ## Messaging a teammate or an agent
@@ -272,8 +277,8 @@ Each task says who has it first, agents by name, then when it's due and its proj
 
 **On me** starts with what can't wait, each marked **Late**, **Due today** or **Stuck**. For
 teammates, the Tasks badge counts your late and due-today tasks. When one of your tasks is late or
-due today, Kin tells you in your own chat, counting a private task without naming it; teammates
-and co-owners get this plain notice from Kin, while the Chief of staff tells its own owner itself.
+due today, Avalon Flow tells you in your own chat, counting a private task without naming it; teammates
+and co-owners get this plain notice from Avalon Flow, while the Chief of staff tells its own owner itself.
 
 The owner and co-owners also see **Needs attention** at the top, for what wants attention across
 the company: other people's late or stuck work, quiet clients, projects with nothing moving. Each
@@ -297,51 +302,51 @@ handling one. When nothing needs attention, the section isn't there.
 - **Add a link** under **Linked** keeps a web page with a task, such as its design file, with a
   name if you like. Whoever can change the task adds or removes one; everyone who sees it opens it.
 
-When you open a task or list entry, Kin says what changed since you last opened it; tap the line to jump to its history.
+When you open a task or list entry, Avalon Flow says what changed since you last opened it; tap the line to jump to its history.
 
 Keep amounts, rates and client terms out of task titles and notes. Project people read those; put
 the figures in the quote or the invoice.
 
 ### Your tasks in your own coding agent
 
-A coding agent key lets your own coding agent, such as Claude Code, Codex or Cursor, work in Kin as
-you. It sees what you can see in Kin and does what you can do there, under the same rules: it makes
+A coding agent key lets your own coding agent, such as Claude Code, Codex or Cursor, work in Avalon Flow as
+you. It sees what you can see in Avalon Flow and does what you can do there, under the same rules: it makes
 tasks and gives them to people or agents, changes them, comments on them and sets them going or
 done; adds and changes clients, contacts, deals, promises and entries on the team's lists; logs
 contact with a client; writes a new version of a doc; records a watched number; reads what waits on
-you; and sends your agents messages in your own chats with them, whose answers you read in Kin.
+you; and sends your agents messages in your own chats with them, whose answers you read in Avalon Flow.
 It can also tick task steps, hand tasks back or over, nudge holders, add links to entries and restart
 watches. Owners and co-owners can also make projects, pin project notes, restore document versions,
 undo changes to team-readable memory they manage, save goals, read budgets and draft invoices with
 Money. Everything it changes,
-and every message it sends, shows as from your coding agent. Some things stay a tap in Kin itself
+and every message it sends, shows as from your coding agent. Some things stay a tap in Avalon Flow itself
 and have no way in through a key: answering cards (Confirm, choices, approvals), sending money or
 mail out of the company, recording or changing money (an invoice draft aside), people and their
 access, connections, sign-ins and keys, updates, backups and company settings, and deleting or
 archiving anything.
 
 Clients, projects, tasks, deals, docs and money entries marked private, and everything under a
-private client or project, stay in Kin: no key reads them, whoever holds it, the owner's included.
+private client or project, stay in Avalon Flow: no key reads them, whoever holds it, the owner's included.
 Money lists such as invoices and expenses keep every entry private from people without Money; that
 default alone doesn't hide an entry from your key, but marking one private yourself does. A key's
 Money figures leave those entries out and say when they did.
 
 To make one, open **Settings → Profile** and choose **Make a
-key** under **Coding agent keys**. Name it for the computer or tool it's for. Kin shows the key, its
+key** under **Coding agent keys**. Name it for the computer or tool it's for. Avalon Flow shows the key, its
 address and ready-to-paste setup for common coding agents once; copy them before you close it. You
 can hold three keys at a time, and each works for 30 days. If your coding agent's computer reaches
-Kin at a different address than the app you made the key in, use that address with the same ending.
+Avalon Flow at a different address than the app you made the key in, use that address with the same ending.
 
 Each setup keeps the key in the coding agent's own settings, so it works in every session:
 
-- **Claude Code:** run the one line Kin shows in a terminal.
-- **Codex:** add the three lines Kin shows to the end of `~/.codex/config.toml`, then start a new
+- **Claude Code:** run the one line Avalon Flow shows in a terminal.
+- **Codex:** add the three lines Avalon Flow shows to the end of `~/.codex/config.toml`, then start a new
   Codex session.
-- **Cursor:** add the block Kin shows to `~/.cursor/mcp.json`, beside any servers already there.
+- **Cursor:** add the block Avalon Flow shows to `~/.cursor/mcp.json`, beside any servers already there.
 
-To check it worked, ask your coding agent to list your Kin tasks; the key's row then says when it
+To check it worked, ask your coding agent to list your tasks in Avalon Flow; the key's row then says when it
 was last used. If you set Codex up before with a `bearer_token_env_var` line, remove that line from
-the `[mcp_servers.kin]` section and add the `http_headers` line Kin shows instead.
+the `[mcp_servers.kin]` section and add the `http_headers` line Avalon Flow shows instead.
 
 Choose **Remove** beside a key to stop it; the coding agent loses access on its next call. The owner
 and co-owners can see and remove a teammate's keys on their profile, and removing someone's access
@@ -358,7 +363,7 @@ while, the client shows up under Needs attention.
 A project has a lead, a target day, milestones and its tasks. Its page says whether it's on track,
 what's late or stuck, and who's on it. An overdue invoice for it, or no contact with its client
 for longer than their check-in days (`client_checkin_days`, 14 by default), puts it at risk. Only
-invoices linked to the project count; Kin never guesses which project an invoice is for. The
+invoices linked to the project count; Avalon Flow never guesses which project an invoice is for. The
 owner, co-owners and the project's lead add milestones;
 everyone on the project sees them. The owner or a co-owner sets the lead under **Project lead**.
 
@@ -377,7 +382,7 @@ A member sees client names and contacts only when the owner turns on **Can see C
 what a client is charged or owes. With it on, they also find the projects they're on, under their
 clients.
 
-When you open a project, Kin says what changed since you last opened it; tap the line for its history.
+When you open a project, Avalon Flow says what changed since you last opened it; tap the line for its history.
 
 ### Deals
 
@@ -388,7 +393,7 @@ prospect a client. Losing one keeps a one-line reason. A won or lost deal can be
 back to its last stage, and a client stays a client.
 
 A new deal names its first next step, a follow-up for whoever looks after it, or says there is none
-yet. Kin tells whoever looks after a deal when it has no next step, when it has gone quiet (14 days
+yet. Avalon Flow tells whoever looks after a deal when it has no next step, when it has gone quiet (14 days
 with nothing done on it, unless you change that) and when it's past its expected day. Totals are
 kept per currency and never converted.
 
@@ -428,8 +433,8 @@ Money shows what you're owed, what's overdue, who owes you, the next 30 days, ca
 each month. **Needs attention** at the top lists overdue invoices and renewals coming up.
 
 A new company chooses its country first: the owner or a co-owner sets it in **Settings → Company
-details**, and its currency follows, with its financial year and tax name where Kin knows them.
-Until then Kin records no money, and agents say so; once it is chosen, an agent that was asked
+details**, and its currency follows, with its financial year and tax name where Avalon Flow knows them.
+Until then Avalon Flow records no money, and agents say so; once it is chosen, an agent that was asked
 for something it couldn't record picks it up again without being asked twice.
 
 Most of the bookkeeping happens by telling an agent: "Acme paid ₹48,250 today", "we spent $120 on
@@ -447,15 +452,15 @@ hosting", "the GST filing is due on the 20th". It records the entry and answers 
 - **Statements.** Send your bank or card statement in a chat to match its rows to invoices and
   expenses. See [Bank and card statements](./kin-statements.md).
 - **Bills in bulk.** For a pile of bills or receipts to enter, choose **Add → Bills (photos or
-  PDFs)** and pick them all at once; on the phone, from the photo library, Files or the camera. Kin
+  PDFs)** and pick them all at once; on the phone, from the photo library, Files or the camera. Avalon Flow
   reads each one in the background, and a card in your chat with the agent reading them (Finance,
   where the company has one) counts as it goes. A bill read cleanly becomes a _suggested_ expense
   with the photo or PDF as its receipt: it counts in no Money figure until you keep it. One that
-  looks like an expense already recorded, that Kin couldn't read, or whose amount or date needs a
+  looks like an expense already recorded, that Avalon Flow couldn't read, or whose amount or date needs a
   check, is not added; it waits for you on the batch's list, from the card's **Review** or **Bills
   added** on Expenses. There you keep, edit or drop each one, or keep all that read cleanly at
-  once; add a look-alike anyway; and type one Kin couldn't read by hand, with its file already
-  attached. A field Kin couldn't read stays empty rather than guessed. A bill you dismissed is read
+  once; add a look-alike anyway; and type one Avalon Flow couldn't read by hand, with its file already
+  attached. A field Avalon Flow couldn't read stays empty rather than guessed. A bill you dismissed is read
   again if you add it again.
 - **Paid by a partner.** When a partner pays a company expense from their own money, set **Funded
   by** on the expense to that partner, in **Add → Expense** or on the expense itself. Leave it as
@@ -469,7 +474,7 @@ hosting", "the GST filing is due on the 20th". It records the entry and answers 
   Under **Partners to name**, pick **Who is this?** beside expenses marked owed with an address or
   no partner, to set that teammate as Funded by on all of them.
 - **Imported expenses a partner paid.** An import can say a partner paid with an email address,
-  without saying who that is in Kin or whether they were paid back. Until you say, those expenses
+  without saying who that is in Avalon Flow or whether they were paid back. Until you say, those expenses
   count as the company's own spending, as they did before. **Paid personally, not counted as owed
   yet** under **Next 30 days** lists each address. Pick **Say who paid**, choose the teammate, and
   say whether the company still owes them or already paid them back. **Still owed** counts them as
@@ -487,7 +492,7 @@ hosting", "the GST filing is due on the 20th". It records the entry and answers 
 - **Coming-up dates** lists renewals, dues and milestones in one calendar. Beside them it shows the
   events in the main calendar of each mailbox you connected yourself; owners and co-owners also see
   the company's. Tap an event to open it in Google Calendar or Outlook. **Calendar events** hides
-  them, and each device remembers your choice. Kin reads them as you look and keeps no copy.
+  them, and each device remembers your choice. Avalon Flow reads them as you look and keeps no copy.
 - **Currencies.** Every amount stays in its own currency, and totals are kept per currency. Set
   **Exchange rates** to see an "about" figure beside foreign amounts; invoices, receipts and exports
   always keep their own currency.
@@ -496,15 +501,15 @@ Money is for the owner and co-owners. A project's lead sees the money filed unde
 lead. A member sees no amounts unless the owner turns on **Can see Money**, and then only read-only
 figures the owner shares with the team.
 
-Moving from another system? See [Moving your records into Kin](./kin-import.md).
+Moving from another system? See [Moving your records into Avalon Flow](./kin-import.md).
 
 ## Docs and how we work
 
-Docs holds what's written for someone to read: briefs, specs, plans, notes, and the PDFs Kin makes.
+Docs holds what's written for someone to read: briefs, specs, plans, notes, and the PDFs Avalon Flow makes.
 Each doc is filed under a client, a project or the company; **Unfiled** shows what still needs a
 home; a doc an agent writes for a project is filed under it. Ask an agent to write or change a doc
 and it edits only the sections that change. Every version is kept: open **History** to see what
-changed and, as owner or co-owner, restore an older one. When you open a doc, Kin says what changed
+changed and, as owner or co-owner, restore an older one. When you open a doc, Avalon Flow says what changed
 since you last opened it; tap the line to compare with the version you last saw.
 
 A doc is private when it's marked private or it's a quote. Otherwise a project's people can read the
@@ -530,12 +535,12 @@ from the account and thread the email is in.
 Anyone can also connect their own mail under **Settings → Connections → Your mailboxes**, one
 account or several (**Connect another mailbox**). Their calendars' events show beside your
 coming-up dates, to you alone. Agents read them only when working for that person
-alone: in their own direct chats, and for the owner also when Kin prepares something for him. Never
-in a shared or group chat, and Kin never watches them for the company. Only they confirm what goes
+alone: in their own direct chats, and for the owner also when Avalon Flow prepares something for him. Never
+in a shared or group chat, and Avalon Flow never watches them for the company. Only they confirm what goes
 from them. The owner can make an account connected as the company's his own without a new sign-in:
 open it on the computer and choose **Make this my own mailbox**; a co-owner whose own account sits
 there disconnects it and connects it under Your mailboxes. **Make this the company's mailbox** on one
-of Your mailboxes gives it to the company (owner or co-owner). From then on Kin watches it, or stops
+of Your mailboxes gives it to the company (owner or co-owner). From then on Avalon Flow watches it, or stops
 watching it, for the company; notes, tasks and drafts it already made from that mail stay.
 
 Google and Microsoft each need a sign-in client set up once; Settings shows the steps. If your
@@ -551,21 +556,21 @@ them too. If the card changed meanwhile, your words stay on that device until th
 or the app restarts, and show again on the card for you to check and save. **Discard edits** puts
 the agent's draft back. Attached files go as they were.
 
-If an earlier try at a mail may already have gone (the account gave no clear answer, or Kin
+If an earlier try at a mail may already have gone (the account gave no clear answer, or Avalon Flow
 restarted while sending), every card for that mail says so, in any chat. Check the account's sent
 mail, then tick **I've checked the sent mail** to Confirm. From Tasks, open the card with
 **Review**.
 
 ### GitHub
 
-GitHub connects as your own login on your Kin's computer, from the phone or the web: **Settings →
+GitHub connects as your own login on the computer your team's Avalon Flow runs on, from the phone or the web: **Settings →
 Connections → GitHub → Connect**, then **Get a code**. Tap **Open GitHub**, enter the code, and tap
-**Authorize** (grant your organizations if GitHub asks). Kin then shows who it is connected as and
+**Authorize** (grant your organizations if GitHub asks). Avalon Flow then shows who it is connected as and
 which organizations it reaches. Git and T3 Code on that computer act as you from then on. If you'd
 rather not use a code, paste a classic token with `repo`, `read:org` and `workflow` instead.
 
 One account is connected at a time; to switch, **Disconnect** and connect again. Disconnect signs
-Kin's computer out; to end it on GitHub too, revoke GitHub CLI under GitHub's Settings →
+out the computer Avalon Flow runs on; to end it on GitHub too, revoke GitHub CLI under GitHub's Settings →
 Applications. If GitHub stops accepting the login, the row says so and offers **Reconnect**.
 
 Once GitHub is connected, an agent works on GitHub in chats only you and co-owners can read. It clones, branches, commits, pushes, opens pull requests and issues, reviews and comments. On your
@@ -577,38 +582,38 @@ once with what changed and the pull request. Teammates' chats and shared rooms s
 
 #### Who agents work as
 
-If your Kin has its own GitHub App, agents' commits, pushes, pull requests, comments and reviews go
+If your team's Avalon Flow has its own GitHub App, agents' commits, pushes, pull requests, comments and reviews go
 out as that App, so blame and history show what an agent did; each commit carries the agent's name
 (`Kin-Agent: Tech lead`). On repos the App isn't installed on, and without an App, they go out as
 you. When GitHub refuses the App, or you say "do it as me", the agent runs that one command as you
 and says so. Memory commits are by the App too. The App's tokens can't change a repo's settings,
 but GitHub would let them merge or approve: what stops an agent is its own `gh` and `git`, which run
 in a shell that can also read those tokens. To be sure the App changes no default branch, protect
-the branches from Kin, as below.
+the branches from Avalon Flow, as below.
 
-**Settings → Connections → GitHub** says how many watched repos have a default branch Kin's App
+**Settings → Connections → GitHub** says how many watched repos have a default branch Avalon Flow's App
 isn't kept out of, and each repo in the watched list says whether its branch is unprotected (and
-whether the App is on that repo to change it), needs a review first, protected by Kin, protected by
-your own rules, not checked yet, or why Kin can't tell. A required review alone doesn't count as
+whether the App is on that repo to change it), needs a review first, protected by Avalon Flow, protected by
+your own rules, not checked yet, or why Avalon Flow can't tell. A required review alone doesn't count as
 protection: once someone approves, the App can merge, so those repos still offer **Protect**. Your
-own rules count only when they restrict updates and their bypass list can't include the App (Kin
+own rules count only when they restrict updates and their bypass list can't include the App (Avalon Flow
 can't tell whether a write or maintain role, or a team, covers an App, so those don't count).
 GitHub offers no protection on a private repo on its free plan, and only a repo's admins can see or
 set it. Protecting a repo the App isn't on yet covers the day you add it. **Protect** on a repo,
 or **Protect all**, adds one ruleset on GitHub with your login: only the repo's admins (and an
 organization's owners) may update, delete or force-push the default branch. You keep merging your
 own pull requests and pushing as before; the App can't change the branch by any route, and no review
-is required, so you can't lock yourself out. Kin checks again with each repo refresh, every few
-hours. **Remove Kin's protection** deletes only the ruleset Kin made; protection you set up yourself
-is never Kin's to change. It guards against the App only: when an agent works as you, Kin's guard on
+is required, so you can't lock yourself out. Avalon Flow checks again with each repo refresh, every few
+hours. **Remove Avalon Flow's protection** deletes only the ruleset Avalon Flow made; protection you set up yourself
+is never Avalon Flow's to change. It guards against the App only: when an agent works as you, Avalon Flow's guard on
 its `gh` and `git` is what stands.
 
-To give your Kin an App, open **Settings → Connections → GitHub → Create Kin's GitHub App** (owner
-and co-owners). Kin suggests a name, GitHub opens with everything filled in, and after you choose
-**Create GitHub App** you land back in Kin with the App working; then install it from the account
+To give your team's Avalon Flow an App, open **Settings → Connections → GitHub → Create Avalon Flow's GitHub App** (owner
+and co-owners). Avalon Flow suggests a name, GitHub opens with everything filled in, and after you choose
+**Create GitHub App** you land back in Avalon Flow with the App working; then install it from the account
 rows below. The section says which App agents use and who set it up when. **Disconnect the App**
-makes Kin forget it and its key, and links to the App on GitHub if you want to delete it there. An
-App set up on Kin's computer instead is changed there; your host guide covers that.
+makes Avalon Flow forget it and its key, and links to the App on GitHub if you want to delete it there. An
+App set up on the computer Avalon Flow runs on instead is changed there; your host guide covers that.
 
 **Settings → Connections → GitHub** has a row for each of your accounts and organizations with
 watched repos, saying whether the App is on all its repositories, only some, or none. To cover
@@ -616,7 +621,7 @@ everything, tap the row's button: it opens the exact GitHub page, where you choo
 repositories** and save; repos you make later are covered too, and the row updates within a minute.
 To keep the App to some repos instead, choose **Only select repositories** there; then **Choose
 repos** on the row lets you switch it on or off per repo, or add or remove all watched repos at
-once, from Kin, with your GitHub login (GitHub asks for admin on each repo; if it refuses, Kin says
+once, from Avalon Flow, with your GitHub login (GitHub asks for admin on each repo; if it refuses, Avalon Flow says
 why and links to the page). Each repo in the watched list says whether agents work there as the App
 or as you. Only an organization's owners can put the App on it; if you aren't one, GitHub sends
 them your request. An App that is private to one account can't go on another until you make it public in its
@@ -624,28 +629,32 @@ settings on GitHub; then choose **Check again** on its row. The section also lis
 
 #### When things happen on GitHub
 
-Kin hears at once about repos its GitHub App is on, and about your other watched repos within a
-minute, from its own checks with your login. When your Kin has a public address, Kin sets up the
-webhook of an App it made; for an App it didn't make, choose **Let Kin set it up** under **How fast
-Kin hears from GitHub**, on the web or desktop. It leaves a webhook that points somewhere else alone.
+Avalon Flow hears at once about repos its GitHub App is on, and about your other watched repos within a
+minute, from its own checks with your login. When your team's Avalon Flow has a public address, Avalon Flow sets up the
+webhook of an App it made; for an App it didn't make, choose **Let Avalon Flow set it up** under **How fast
+Avalon Flow hears from GitHub**, on the web or desktop. It leaves a webhook that points somewhere else alone.
 If **Settings → Connections → GitHub** lists events to tick, tick them once on GitHub; it links to
 the page. On your repos and your organizations' repos, these start an agent on their own:
 
 - **A teammate opens a pull request**, or marks a draft ready: it is reviewed and the review posted.
   On your own pull requests the review is a comment, since GitHub doesn't let you approve your own.
-- **New commits on a pull request Kin reviewed**: one more review of what changed, five minutes
+- **New commits on a pull request Avalon Flow reviewed**: one more review of what changed, five minutes
   after the last push.
-- **A call in a comment, an issue or a line comment**: a line that starts with `/kin`, or with an
+- **A call in a comment, an issue or a line comment**: a line that starts with `/avalon`, or with an
   agent's name and a comma ("Tech lead, rename this"), which goes to that agent. On an issue the
   agent says what it will do, works on a branch and opens a pull request that closes the issue. On a
   pull request it pushes a commit to that pull request's branch and replies in the thread, or says it
   can't push there and offers a pull request instead.
-- **The `kin` label** on an issue, which works the issue the same way.
+- **The `avalon` label** on an issue or pull request, which starts work the same way.
+  If the repo doesn't have that label, add it in GitHub or use `/avalon` instead.
 - **A review requested from you**, and **failing checks on an agent's own pull request**, which it
   fixes or explains.
 
-Only people GitHub lets write to the repo can call an agent or start one with the `kin` label.
-Anyone else's `/kin` starts nothing, and their pull request gets one comment review from its diff
+The old `/kin` command and `kin` label still work. Using both labels on the same issue or pull
+request won't start the agent twice.
+
+Only people GitHub lets write to the repo can start an agent with a call or a label.
+Anyone else's call starts nothing, and their pull request gets one comment review from its diff
 and nothing else: their code never runs, and that review is written knowing nothing private. An agent never reacts
 to its own posts, and a mention of you doesn't call it unless you tell it in chat to let mentions
 of you call it in a repo. Everything an agent posts on GitHub ends with its name ("_Tech lead, via
@@ -653,7 +662,7 @@ Kin_"). It tells you once, in one line with the link; quiet hours hold that line
 thread that keeps calling an agent gets five turns an hour, then one comment saying it has stopped
 until the hour is up.
 
-Kin watches every repo yours or your organizations' unless you say "leave acme/site alone" in chat.
+Avalon Flow watches every repo yours or your organizations' unless you say "leave acme/site alone" in chat.
 **Settings → Connections → GitHub** shows how many repos it watches, when it last checked and how
 much it handled today; **Show repos** lists them with a switch each, and **Watch every repo** undoes
 the switches. Forks are watched too, for their own pull requests and issues. If a check fails, the
@@ -669,7 +678,7 @@ client's) is one Zernio profile with its own key, so one client's posts can neve
 accounts.
 
 To connect a group: in Zernio, make a profile for it and connect its accounts (or connect them later
-with **Send a connect link**), then make an API key limited to that profile. In Kin, open **Settings →
+with **Send a connect link**), then make an API key limited to that profile. In Avalon Flow, open **Settings →
 Connections → Social accounts → Connect accounts**, pick **Our own accounts** or the client, paste the
 key, tap **Check the key**, look over the accounts it lists, and tap **Connect these accounts**. A key
 that reaches more than one profile is refused. If an account needs reconnecting or the key stops
@@ -682,7 +691,7 @@ shows Scheduled, then Posted with its link, or Failed with the reason and **Retr
 post until 5 minutes before it goes out. A client's card also has a switch for the client's OK, which
 Confirm needs, and **Make a preview to send the client** makes a PDF you send them yourself.
 
-With nothing connected, or for what Kin can't post (a WhatsApp channel, a personal account, a Story
+With nothing connected, or for what Avalon Flow can't post (a WhatsApp channel, a personal account, a Story
 sticker), Social makes a ready-to-post pack: the caption to copy, the picture to save, and a reminder
 at the time to post it. Ask "how did last week go?" and it answers from the numbers; its Monday
 check-in opens with what worked.
@@ -694,8 +703,8 @@ moved. By default the Chief of staff sends you a **Morning brief** around 9:30 e
 around 15:30 on weekdays, sends an **Evening summary** of the day around 18:30 on weekdays (what got
 done, what moved, what carries to tomorrow), and writes the **Weekly brief** around 9:00 on Mondays.
 On Monday you get one page: whichever of the morning and weekly briefs comes first carries the week's
-figures, written by Kin from its records, and the other isn't sent. On the other mornings, the
-morning brief's **Money** section carries a line from Kin for each overdue invoice and each quote
+figures, written by Avalon Flow from its records, and the other isn't sent. On the other mornings, the
+morning brief's **Money** section carries a line from Avalon Flow for each overdue invoice and each quote
 with no answer for five days (a playbook can change that number): who, how much and for how long,
 three of each at most, until it is settled.
 
@@ -709,7 +718,7 @@ morning brief comes and when, and whether and when the afternoon check-in and ev
 Your quiet hours hold any of them that would land inside them; an evening summary that would reach
 you after its day is over isn't sent.
 
-A teammate who looks after clients, and has no agent of their own, gets Kin's **Morning page**
+A teammate who looks after clients, and has no agent of their own, gets Avalon Flow's **Morning page**
 instead: on a working morning with something new about their clients, a "Good morning" page with
 what needs them, their clients and what's coming up. Someone who may see Money also gets those
 Money lines on it, for what they may see, every morning until settled. It comes at the start of their working hours,
@@ -729,35 +738,35 @@ for everyone: work in progress stops, scheduled work due while they are stopped 
 nothing anyone confirms goes out. Messages wait up to a day, and every chat with an agent says the
 agents are stopped. **Resume** starts them again.
 
-## Kin keeps watch
+## Avalon Flow keeps watch
 
-Kin keeps a list of open loops, such as an overdue invoice waiting to be paid, and looks at each one
+Avalon Flow keeps a list of open loops, such as an overdue invoice waiting to be paid, and looks at each one
 every 45 minutes, day and night. It waits longer between looks while nothing changes and looks again
-soon after the thing itself changes. Most looks only read Kin's own records, so they cost nothing.
-When a loop closes, for example when the invoice is marked paid, Kin stops watching it by itself.
+soon after the thing itself changes. Most looks only read Avalon Flow's own records, so they cost nothing.
+When a loop closes, for example when the invoice is marked paid, Avalon Flow stops watching it by itself.
 
-A record Kin watches shows one quiet line under its header: what Kin is watching for, when it last
+A record Avalon Flow watches shows one quiet line under its header: what Avalon Flow is watching for, when it last
 looked and what it found, and when it looks next. **Look now** asks for a look at once without
 changing when the next one comes. **Stop watching** takes it off the list, and **Watch again** puts
 it back for three days after it closed or stopped.
 
-**What Kin checked** lists every look, one day at a time, with why it ran and what it did. Looks that
+**What Avalon Flow checked** lists every look, one day at a time, with why it ran and what it did. Looks that
 found nothing new are folded into one row you can open. Open it from a watch line, or from
-**Settings → What Kin checked** (on the phone, the gear on Chats). Owners and co-owners see every
+**Settings → What Avalon Flow checked** (on the phone, the gear on Chats). Owners and co-owners see every
 watch; a teammate sees only the watches on their own things, never money.
 
 ## Recommendations
 
-When the same hold-up keeps happening and a setting would end it, Kin suggests the change once, as a
-card in your chat with the Chief of staff, so it waits in Needs you without ringing. Kin suggests:
+When the same hold-up keeps happening and a setting would end it, Avalon Flow suggests the change once, as a
+card in your chat with the Chief of staff, so it waits in Needs you without ringing. Avalon Flow suggests:
 
 - letting a teammate message an agent directly, when they keep asking for its work and your cards on it run out;
-- raising the daily limit one step, when it is one of the choices in **Daily limit** and Kin told you on three of the last seven days that it was reached (this can cost more);
+- raising the daily limit one step, when it is one of the choices in **Daily limit** and Avalon Flow told you on three of the last seven days that it was reached (this can cost more);
 - resuming a connection that has been paused for days while your agents keep being refused on it for that pause, unless something else would still stop it: an error, a sign-in, changes waiting for your look, or no tool switched on;
-- resuming an agent that has been paused for days with work queued for it since, unless Kin is stopped for the whole company.
+- resuming an agent that has been paused for days with work queued for it since, unless Avalon Flow is stopped for the whole company.
 
 Nothing changes until you tap the change itself;
-**Not now** keeps it quiet for 30 days, then 90, then for good. Kin suggests at most one thing a day, never in your
+**Not now** keeps it quiet for 30 days, then 90, then for good. Avalon Flow suggests at most one thing a day, never in your
 quiet hours, never while Needs you is full, and not in a company's first two weeks.
 
 **Settings → Recommendations**, under Company (the owner only), lists every suggestion and what came of it, with
@@ -772,7 +781,7 @@ yes** when an agent thinks the team could know it. Anything about access, money 
 stays with the owner. **Forget** an item and agents stop using it; bring it back from **Forgotten**.
 
 Agents use what the team can know in chats with teammates only while **Agents use team memory in
-chats with teammates** is on, at the top of the page. It starts off on a new Kin, and a change applies from the
+chats with teammates** is on, at the top of the page. It starts off when your team's Avalon Flow is new, and a change applies from the
 next reply. Nothing under **Only you** reaches a teammate's chat either way.
 
 ### Standing rules
@@ -784,9 +793,9 @@ command palette finds them too. Only the owner sees them, from their own signed-
 teammates don't.
 
 Your agents follow saved rules from their next turn. If the rules changed since you opened them,
-from another device or in the repository, Kin keeps your text and shows the current rules with
+from another device or in the repository, Avalon Flow keeps your text and shows the current rules with
 it; nothing is overwritten until you save again and confirm. Rules can be up to 256 KiB and can't
-contain passwords or keys. If rules changed outside Kin grow past that, Kin can't show them and
+contain passwords or keys. If rules changed outside Avalon Flow grow past that, Avalon Flow can't show them and
 your agents can't work until they're replaced: write shorter ones in their place, or shorten them in
 the repository. Saving them empty withdraws every rule. Where your memory repository takes
 changes by pull request, closing that pull request doesn't withdraw a rule: to withdraw one, change
@@ -794,7 +803,7 @@ it here.
 
 ### Finding a decision again
 
-Kin keeps a decision as soon as it's made: when you or a co-owner answer an agent's question card
+Avalon Flow keeps a decision as soon as it's made: when you or a co-owner answer an agent's question card
 (a plan, a choice), and when a Team-room discussion ends decided. It is saved in the card's or the
 outcome's own words, with who decided and when, and is **Only you** until you let the team know.
 
@@ -830,9 +839,9 @@ The owner and co-owners edit a member's profile. Only the owner himself edits a 
 profile, manages co-owners, and sees his own private chats. Agents act with the authority of
 whoever is asking, never more.
 
-## Running Kin on your own host
+## Running Avalon Flow on your own host
 
-Kin runs inside the T3 Code server on the owner's computer, and its data stays there. Teammates
+Avalon Flow runs inside the T3 Code server on the owner's computer, and its data stays there. Teammates
 reach it the way any remote client does: T3 Connect, your local network, or Tailscale. See
 [Remote access](./remote-access.md). Keep the computer on and awake while the team works; see
 [Run T3 Code in the background](./background-service.md). Make join links from the address
@@ -848,7 +857,7 @@ the same row downloads the zip and opens the share sheet.
 
 Your clients, contacts, projects, every list with its entries and their payments, each entry's
 comments, the contact logged with each client, each doc as it reads now, and the files entries,
-comments and docs hold, in one zip. Kin's import makes the clients, contacts, projects and entries
+comments and docs hold, in one zip. Avalon Flow's import makes the clients, contacts, projects and entries
 again; the comments, logged contact, docs and files are there to keep.
 
 It is not a full backup. Not in it: memory, which stays in your memory repository; chats; people
@@ -857,8 +866,8 @@ accounts and their posts; budgets, bank statements and company details; settings
 and members; and who holds each entry, how it repeats and its history. Keys, tokens, sign-in
 sessions, pairing codes and bank details never leave.
 
-`kin.jsonl` inside it is the file [Kin's import](./kin-import.md) reads. On the computer running a
-new Kin, unzip the file, then:
+`kin.jsonl` inside it is the file [Avalon Flow's import](./kin-import.md) reads. On the computer running a
+new Avalon Flow, unzip the file, then:
 
 ```sh
 t3 kin import --file kin.jsonl          # what it would make

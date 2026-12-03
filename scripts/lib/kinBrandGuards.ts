@@ -4,11 +4,11 @@
 // fails the run, so an upstream rename can't silently drop a guard.
 import { Lang, parse, type Edit, type NapiConfig, type SgNode } from "@ast-grep/napi";
 
-const NO_RELEASES = "Kin doesn't publish releases yet; run Kin from source.";
+const NO_RELEASES = "Avalon Flow doesn't publish releases yet; run Avalon Flow from source.";
 const NO_TRIAGE =
-  "Kin has no triage yet: this flow files issues into T3 Code's repository. Report Kin problems to Kin's maintainers.";
+  "Avalon Flow has no triage yet: this flow files issues into T3 Code's repository. Report Avalon Flow problems to Avalon Flow's maintainers.";
 const NO_MOBILE_DEV_CLIENT =
-  "Kin has no prebuilt mobile dev client yet; this installs T3 Code's. Build Kin's with Expo prebuild (apps/mobile).";
+  "Avalon Flow has no prebuilt mobile dev client yet; this installs T3 Code's. Build Avalon Flow's with Expo prebuild (apps/mobile).";
 
 export type Guard = {
   readonly file: string;
@@ -29,6 +29,152 @@ export type Guard = {
 );
 
 export const GUARDS: ReadonlyArray<Guard> = [
+  {
+    file: "apps/web/src/components/auth/ConnectAgentSurface.tsx",
+    reason: "Pairing codes are created in Sharing & access, not with an unshipped command.",
+    pattern:
+      '<T>\n                Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or{" "}\n                <code>t3 auth pairing create</code> on this machine.\n              </T>',
+    replace: "<T>Get a pairing code in Settings → Sharing & access.</T>",
+  },
+  {
+    file: "apps/server/src/cli/up.ts",
+    reason: "Do not print examples for managing the upstream boot service.",
+    pattern:
+      'Command.withExamples([{ command: "t3 up", description: "Choose remote access." }, $$$REST])',
+    replace:
+      'Command.withExamples([{ command: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless", description: "Link remote access on the Avalon Flow host." }])',
+  },
+  {
+    file: "apps/server/src/cli/up.ts",
+    reason: "Print the actual source command for status.",
+    pattern:
+      'Command.withExamples([{ command: "t3 status", description: "Show the settings." }, $$$REST])',
+    replace:
+      'Command.withExamples([{ command: "node ~/kin-current/apps/server/dist/bin.mjs connect status", description: "Check remote access on the Avalon Flow host." }])',
+  },
+  {
+    file: "apps/web/src/browser/ServerBrowserSurface.tsx",
+    reason: "Browser sandbox setup belongs to the server owner, not an upstream npm package.",
+    pattern: '<CommandBlock command={hostSetup.command} className="w-full max-w-md text-left" />',
+    replace:
+      '<p className="text-sm text-muted-foreground"><T>Ask the server owner to finish browser setup on the host.</T></p>',
+  },
+  {
+    file: "apps/web/src/browser/ServerBrowserSurface.tsx",
+    reason: "The source-host message does not display a shell command.",
+    pattern: 'import { CommandBlock } from "~/components/CommandBlock";',
+    replace: "",
+  },
+  {
+    file: "apps/web/src/components/ServerUpdateAction.tsx",
+    reason:
+      "A source-built host has no npm command to copy. Reuse the disabled control for the owner instruction.",
+    pattern:
+      "const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages);",
+    replace:
+      "const updatesDenial = managedUpdatesDenial(useManagedPolicy(environmentId), messages) ?? (selfUpdate === null ? gt`Ask the server owner to update Avalon Flow on the host.` : undefined);",
+  },
+  {
+    file: "apps/web/src/components/sidebar/updateEverything.logic.ts",
+    reason: "Server release tracks cannot be switched with the upstream CLI.",
+    pattern: "skip(resolve(msg`run \\`${{ command: $CLI }}\\` there`));",
+    replace: 'skip(resolve(msg("Ask the server owner to update Avalon Flow on the host.")));',
+  },
+  {
+    file: "apps/server/src/cli/pair.ts",
+    reason: "A mismatched source build cannot be fixed by downloading a T3 Code release.",
+    pattern: "`Pair with the matching CLI instead: \\`${this.pairCommand}\\`.`",
+    replace:
+      '"Ask the server owner for the matching Avalon Flow build, then create a new pairing code."',
+  },
+  {
+    file: "apps/server/src/cli/pair.ts",
+    reason: "The diagnostic no longer exposes an upstream npm invocation.",
+    pattern: {
+      context: "({pairCommand: `npx t3@${$VERSION} pair${baseDirArgs}`})",
+      selector: "pair",
+    },
+    replace: "pairCommand: `node ~/kin-current/apps/server/dist/bin.mjs pair${baseDirArgs}`",
+  },
+  {
+    file: "apps/server/src/cli/connect.ts",
+    reason: "Headless status prints the same supported link command as hosted setup.",
+    pattern: {
+      context: '({link: yield* resolveHostCliHint("connect link", flags.baseDir)})',
+      selector: "pair",
+    },
+    replace: 'link: "node ~/kin-current/apps/server/dist/bin.mjs connect link --headless"',
+  },
+  {
+    file: "apps/server/src/cli/connect.ts",
+    reason: "The upstream background service is not how the Avalon Flow host is operated.",
+    pattern:
+      "`No running server answered, so reachability was not checked. Check the background service with \\`${commands.serviceStatus}\\`.`",
+    replace:
+      '"No running server answered, so reachability was not checked. Ask the server owner to check the Avalon Flow service."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "The source host is installed by its owner rather than by the upstream installer.",
+    pattern: "`T3 Code service\\n  Status: not installed\\n  Next: Run \\`${commands.install}\\`.`",
+    replace:
+      '"Avalon Flow service\\n  Status: no upstream background service installed\\n  The server owner manages the Avalon Flow host service separately."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "An older release command cannot repair a source-built host.",
+    pattern:
+      "`  Next: Run \\`${commands.update}\\` to match it, or pass \\`--allow-downgrade\\` to \\`${commands.install}\\` explicitly.`",
+    replace: '"  Next: ask the server owner to check the running Avalon Flow build."',
+  },
+  {
+    file: "apps/server/src/cli/service.ts",
+    reason: "Repair a source-built server via its owner, not the upstream installer.",
+    pattern: "`  Next: Run \\`${commands.install}\\` to repair it.`",
+    replace: '"  Next: ask the server owner to check the Avalon Flow host service."',
+  },
+  {
+    file: "apps/server/src/cloud/bootService.ts",
+    reason: "Tell readers to check Avalon Flow, not the upstream service.",
+    pattern:
+      "`The service is not running. Check the service log (on Linux, also \\`systemctl --user status kin.service\\`), then run \\`${commands.install}\\`.`",
+    replace:
+      '"The service is not running. Ask the server owner to check the Avalon Flow service and its logs."',
+  },
+  {
+    file: "apps/server/src/cloud/bootService.ts",
+    reason: "The upstream repair command cannot install Avalon Flow.",
+    pattern:
+      "`The service is not enabled to start automatically. Run \\`${commands.install}\\` to repair it.`",
+    replace:
+      '"The service does not start automatically. Ask the server owner to check the Avalon Flow service."',
+  },
+  {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason:
+      "Avalon Flow keeps startup log policy separate from the probe result and connector recovery.",
+    pattern: 'import * as ServerSecretStore from "../auth/ServerSecretStore.ts";',
+    replace:
+      'import * as ServerSecretStore from "../auth/ServerSecretStore.ts";\n' +
+      'import { makeConnectReachabilityLog } from "../kin/host/connectReachabilityLog.ts";',
+  },
+  {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason: "The startup grace window starts when the reachability monitor starts.",
+    pattern: "const checkCounter = yield* Ref.make(0);",
+    replace:
+      "const checkCounter = yield* Ref.make(0);\n" +
+      "  const changedConnectReachabilityLog = yield* makeConnectReachabilityLog;",
+  },
+  {
+    file: "apps/server/src/cloud/ConnectReachability.ts",
+    reason:
+      "A transient startup 530 should not report an outage, but a persistent miss still should.",
+    pattern: "const changed = Option.match(previous, $CASES);",
+    replace:
+      "if (!(yield* isLatest(order))) return result;\n" +
+      "    const changed = yield* changedConnectReachabilityLog(result);",
+  },
   {
     file: "apps/server/src/cli/update.ts",
     reason: "`t3 update` would find, download and switch this machine to T3 Code's latest release.",
@@ -57,8 +203,9 @@ export const GUARDS: ReadonlyArray<Guard> = [
     reason:
       "Its default key and host are T3 Code's PostHog project, so a Kin server would report " +
       "usage, including install owners, to T3's account. Off unless T3CODE_TELEMETRY_ENABLED=true.",
-    pattern: 'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(true))',
-    replace: 'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(false))',
+    pattern: "const enabledByDefault = !isCiEnvironment(hostEnvironment);",
+    // Keeps the import in use so the copy still lints.
+    replace: "const enabledByDefault = !isCiEnvironment(hostEnvironment) && false;",
   },
   {
     file: "apps/server/src/cli/triage.ts",
@@ -99,8 +246,8 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     file: "apps/desktop/src/app/DesktopEnvironment.ts",
     reason:
-      "Kin's desktop app has no release stage, so its window, menu and About panel say Kin, " +
-      'never "Kin (Beta)".',
+      "The desktop app has no release stage, so its window, menu and About panel say Avalon Flow, " +
+      'never "Avalon Flow (Beta)".',
     pattern: {
       context: "({ displayName: `${APP_BASE_NAME} (${stageLabel})` })",
       selector: "pair",
@@ -110,8 +257,8 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     file: "apps/desktop/src/app/DesktopAppIdentity.ts",
     reason:
-      "The app's name labels its macOS menu (About, Hide and Quit Kin), so it is Kin, never " +
-      '"Kin Beta".',
+      "The app name labels its macOS menu, which says About, Hide and Quit Avalon Flow, not " +
+      '"Avalon Flow Beta".',
     pattern:
       "electronApp.setName(`${environment.branding.baseName} ${environment.branding.stageLabel}`)",
     replace: "electronApp.setName(environment.branding.baseName)",
@@ -172,6 +319,24 @@ export const GUARDS: ReadonlyArray<Guard> = [
       "The Welcome page's Phone section shows a QR code for T3 Code's mobile app, which can't " +
       "open Kin's kin:// pairing links.",
     function: "PhoneSection",
+  },
+  {
+    file: "apps/web/src/hostedPairing.ts",
+    reason: "Recognize preview origins as hosted without advertising a latest/nightly switch.",
+    pattern: "if (configuredHostedAppChannel()) { return true; }",
+    replace:
+      'if (import.meta.env.VITE_HOSTED_APP_CHANNEL === "avalon" || configuredHostedAppChannel()) { return true; }',
+  },
+  {
+    file: "apps/web/src/components/onboarding/WelcomePage.tsx",
+    reason: "Avalon Flow does not send users to T3 Code's privacy policy.",
+    function: "TelemetryNotice",
+  },
+  {
+    file: "apps/web/src/components/settings/SettingsPanels.tsx",
+    reason: "Do not link to T3 Code's privacy policy from Avalon Flow settings.",
+    pattern: '<SettingsRow {...setting("privacy-policy")} $$$PROPS />',
+    replace: "{null}",
   },
   {
     file: "scripts/build-desktop-artifact.ts",

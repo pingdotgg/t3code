@@ -1874,7 +1874,7 @@ it.effect(
       assert.include(yield* Effect.flip(make("again-event", [report])), {
         reason: "conflict",
         message:
-          'W-1 "Invented monthly report" is open with the same title, client and due day: it is tracked already, held by Lead lead (you), due Mon 5 Jan. Tell them so in one line, and nothing about when or how to do it; Kin tells its holder on its day. Pass besides: ["W-1"] only if this is another one.',
+          'W-1 "Invented monthly report" is open with the same title, client and due day: it is tracked already, held by Lead lead (you), due Mon 5 Jan. Tell them so in one line, and nothing about when or how to do it; Avalon Flow tells its holder on its day. Pass besides: ["W-1"] only if this is another one.',
       });
       // Named as known, a second is made.
       assert.deepStrictEqual(shown(yield* make("again-event", [{ ...report, besides: ["W-1"] }])), [
@@ -4043,6 +4043,29 @@ it.effect(
         sum(owing.filter((row) => row.late).map((row) => row.balance)),
       );
     }).pipe(Effect.provide(layer)),
+);
+
+it.effect("Work refuses a save after a co-owner becomes a member", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const personId = KinPersonId.make("meera");
+    yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+      VALUES (${personId}, ${orgId}, 'meera', 'Meera', ${at}, 'co_owner')`;
+    const viewer = yield* OwnerWork.viewerOf([{ _tag: "person", orgId, personId }], orgId);
+    assert.isFalse(viewer.teammate);
+    yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${orgId} AND person_id = ${personId}`;
+
+    let wrote = false;
+    const result = yield* OwnerWork.asViewer(
+      viewer,
+      Effect.sync(() => {
+        wrote = true;
+      }),
+    ).pipe(Effect.result);
+    assert.deepEqual([result._tag, wrote], ["Failure", false]);
+    if (result._tag === "Failure") assert.strictEqual(result.failure, OwnerWork.ownerOnly);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect(

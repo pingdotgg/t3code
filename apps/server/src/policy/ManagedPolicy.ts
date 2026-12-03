@@ -51,7 +51,7 @@ export class ManagedPolicy extends Context.Service<
 
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
-const kinPolicySource = "Kin's built-in policy";
+const kinPolicySource = "Avalon Flow's built-in policy";
 const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
 
 /** What `t3 policy show` compares to tell whether a running server loaded the effective policy. */
@@ -77,7 +77,7 @@ export const loadedPolicy = Effect.fn("ManagedPolicy.loadedPolicy")(function* (
  */
 export function deniedBy(
   policy: Pick<ManagedPolicy["Service"], "document">,
-  capability: "webhookTasks" | "telemetry" | "previewTunnel",
+  capability: "webhookTasks" | "telemetry" | "previewTunnel" | "worktreeLayoutCommands",
 ): string | undefined {
   return policy.document?.limits?.[capability] === false ? policy.document.organization : undefined;
 }
@@ -167,6 +167,7 @@ function summarizeLimits(
     telemetry,
     browserCookieImport,
     previewTunnel,
+    worktreeLayoutCommands,
     providers,
     updates,
   } = document.limits ?? {};
@@ -179,6 +180,7 @@ function summarizeLimits(
     ...(telemetry === undefined ? {} : { telemetry }),
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),
+    ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
       : {
@@ -219,10 +221,10 @@ const make = Effect.gen(function* () {
     onSome: (source) =>
       readManagedPolicyFile(source).pipe(Effect.map((document) => ({ source, document }))),
     onNone: () =>
-      readManagedPolicy(
-        platform,
-        ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
-      ),
+      readManagedPolicy(platform, [
+        ...ManagedProviders.knownDriverLabels().map(({ driver }) => driver),
+        "grok",
+      ]),
   });
   const { enabled } = yield* KinEnabled.KinEnabled;
   const policy = yield* fromDocument(
@@ -232,7 +234,7 @@ const make = Effect.gen(function* () {
   );
   if (policy.summary !== undefined) {
     yield* Effect.logInfo("Managed policy applies.", {
-      path: policy.hasInstalledPolicy ? policy.path : kinPolicySource,
+      path: policy.hasInstalledPolicy ? policy.path : "Kin's built-in policy",
       organization: policy.summary.organization,
       lockedSettings: policy.summary.lockedSettings,
     });

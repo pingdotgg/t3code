@@ -319,7 +319,7 @@ describe("bills added in bulk", () => {
     await expect.element(screen.getByText("No currency printed: read as INR")).toBeVisible();
 
     await userEvent.click(screen.getByRole("button", { name: "Open bill-1.jpg" }));
-    await userEvent.click(page.getByRole("button", { name: "Back, close image preview" }));
+    await userEvent.click(page.getByRole("button", { name: "Close image preview" }));
 
     await userEvent.click(screen.getByRole("button", { name: "Keep: Sample Cloud, $49.00" }));
     expect(host.act).toHaveBeenLastCalledWith(expect.objectContaining({ key: SHA(1) }), "keep");
@@ -409,7 +409,7 @@ describe("bills added in bulk", () => {
     await expect.element(dialog.getByText("Still needed: date.")).toBeVisible();
     // The bill itself is on the form, and opens whole without leaving it.
     await userEvent.click(dialog.getByRole("button", { name: "Open bill-5.jpg" }));
-    await userEvent.click(page.getByRole("button", { name: "Back, close image preview" }));
+    await userEvent.click(page.getByRole("button", { name: "Close image preview" }));
     await expect.element(dialog.getByLabelText("Who was paid")).toHaveValue("Harbor Cafe");
     await expect.element(dialog.getByLabelText("Amount")).toHaveValue("1200");
     await expect.element(dialog.getByLabelText("Tax")).toHaveValue("60");

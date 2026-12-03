@@ -7,10 +7,11 @@ import type { ManagedPolicyDocument } from "./managedPolicy.ts";
  */
 export const KIN_HOST_POLICY = {
   schemaVersion: 1,
-  organization: "Kin",
+  organization: "Avalon Flow",
   settings: {
     linkedEnvironmentsEnabled: { value: false, locked: true },
     guestSharingEnabled: { value: false, locked: true },
+    workflowsEnabled: { value: false, locked: true },
   },
   limits: {
     telemetry: false,

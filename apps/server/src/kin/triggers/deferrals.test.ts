@@ -1,3 +1,4 @@
+import * as Handler from "../handler/KinHandler.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -98,7 +99,7 @@ const layerFor = <E = never>(
   items: ReadonlyArray<MemoryItemHead>,
   options: Parameters<typeof fixture<E>>[1] = {},
 ) =>
-  Layer.merge(DeferralFlow.layer, attachItems).pipe(
+  Layer.mergeAll(DeferralFlow.layer, Handler.layer, attachItems).pipe(
     Layer.provideMerge(TriggerService.layer),
     Layer.provideMerge(LeadDelivery.layer),
     Layer.provideMerge(Budget.layer.pipe(Layer.provide(MemoryCache.layer))),
@@ -131,6 +132,7 @@ const tick = Effect.fn("test.deferralTick")(function* (at: number) {
   yield* TestClock.setTime(at);
   yield* (yield* TriggerScheduler.KinTriggerScheduler).runDue();
   yield* (yield* DeferralFlow.KinDeferralFlow).drain(orgId);
+  yield* (yield* Handler.KinHandler).drain(orgId);
 });
 
 const runOf = Effect.fn("test.deferralRun")(function* (itemId: string) {
@@ -263,7 +265,7 @@ it.effect("the heads-up asks once, even after replay, without touching another c
     assert.equal((yield* runOf("def-1"))?.state, "asked");
     const asked = yield* cardOf("def-1");
     assert.equal(asked.phase, "asked");
-    assert.include(asked.text, "Kin asks before every start for now");
+    assert.include(asked.text, "Avalon Flow asks before every start for now");
     assert.notInclude(asked.text, "changed:");
     yield* tick(dueAt);
     assert.deepStrictEqual(yield* cardOf("def-1"), asked);
@@ -318,7 +320,7 @@ it.effect("asks exactly at heads-up by default and never starts on its own", () 
     yield* tick(headsUpAt);
     assert.equal((yield* runOf("def-1"))?.state, "asked");
     const atHeadsUp = yield* cardOf("def-1");
-    assert.include(atHeadsUp.text, "Kin asks before every start for now");
+    assert.include(atHeadsUp.text, "Avalon Flow asks before every start for now");
     assert.deepStrictEqual(atHeadsUp.actions, ["start_now", "monday", "cancel"]);
     assert.isEmpty(yield* starts());
     yield* tick(dueAt);
@@ -334,7 +336,7 @@ it.effect("asks exactly at heads-up by default and never starts on its own", () 
     const text = (yield* cardOf("def-2")).text;
     for (const reason of [
       "couldn't verify GitHub",
-      "Kin asks before every start for now",
+      "Avalon Flow asks before every start for now",
       "starting work isn't open to me here",
     ])
       assert.include(text, reason);
@@ -406,7 +408,7 @@ it.effect.each([
     assert.deepStrictEqual(asked.actions, ["start_now", "monday", "cancel"]);
     assert.equal(
       asked.text,
-      "Due at 9:00 am. Tap Start now to start it, Monday to move it, or Cancel. I won't start it on my own: Kin asks before every start for now.",
+      "Due at 9:00 am. Tap Start now to start it, Monday to move it, or Cancel. I won't start it on my own: Avalon Flow asks before every start for now.",
     );
     if (role !== "owner") yield* joinChat(role, role === "co-owner" ? "co_owner" : "member");
     const person = role === "owner" ? `owner-${orgId}` : role;
@@ -536,12 +538,12 @@ it.effect.each([
   [
     true,
     "start",
-    "Tap Start now to start it, Monday to move it, or Cancel. I won't start it on my own: Kin asks before every start for now.",
+    "Tap Start now to start it, Monday to move it, or Cancel. I won't start it on my own: Avalon Flow asks before every start for now.",
   ],
   [
     false,
     "start",
-    "Tap Monday to move it, or Cancel. I can't start it now: Kin asks before every start for now; there is no active agent.",
+    "Tap Monday to move it, or Cancel. I can't start it now: Avalon Flow asks before every start for now; there is no active agent.",
   ],
   [true, "ask", "Tap Start now to start it, Monday to move it, or Cancel."],
   [false, "ask", "Tap Monday to move it, or Cancel."],
@@ -775,7 +777,7 @@ it.effect(
       for (const startable of [true, false])
         for (const why of [
           [],
-          ["Kin asks before every start for now"],
+          ["Avalon Flow asks before every start for now"],
           ["acme/api#12 is closed", "it's more than 30 minutes late"],
         ])
           for (const lateBy of [
@@ -1284,7 +1286,7 @@ it.effect("late due fires ask immediately with the right reason on each side of 
     assert.equal((yield* runOf("def-2"))?.state, "asked");
     const second = yield* cardOf("def-2");
     assert.equal(second.phase, "asked");
-    assert.include(second.text, "Kin asks before every start for now");
+    assert.include(second.text, "Avalon Flow asks before every start for now");
     assert.include(second.text, "This was due at 10:00 am.");
     assert.notInclude(second.text, "it's more than 30 minutes late");
     assert.equal(second.lateSince, DateTime.formatIso(DateTime.makeUnsafe(lessLateDue)));
@@ -1326,6 +1328,7 @@ it.effect("drops queued fires for disarmed or moved deferrals", () => {
     items[1] = moved;
     assert.equal(yield* service.syncItem(moved), "armed");
     yield* (yield* DeferralFlow.KinDeferralFlow).drain(orgId);
+    yield* (yield* Handler.KinHandler).drain(orgId);
     assert.lengthOf(yield* pendingFires(), 0);
     assert.equal((yield* runOf("def-1"))?.state, "disarmed");
     assert.equal((yield* runOf("def-2"))?.state, "armed");
@@ -2446,7 +2449,7 @@ it.effect("a reminder whose wake-up fails falls back to Kin's line, marked as a 
       WHERE org_id = ${orgId} AND message_id = ${card.messageId} ORDER BY seq`;
     assert.equal(line?.kind, "system");
     assert.include(line?.body ?? "", "Reminder: def-r.");
-    assert.include(line?.body ?? "", "couldn't write this one, so Kin sent it.");
+    assert.include(line?.body ?? "", "couldn't write this one, so Avalon Flow sent it.");
   }).pipe(Effect.provide(layerFor([remind])));
 });
 

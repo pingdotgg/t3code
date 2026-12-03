@@ -36,7 +36,7 @@ const TYPE = KIN_MONEY_IN_CHECK_CARD;
 const MATCH_DAYS = 3;
 const PAIR_DAYS = 10;
 const NO_BANK_LINES =
-  "Kin has no bank lines yet: approve a bank's alert address in Settings → Connections, or add a statement here.";
+  "Avalon Flow has no bank lines yet: approve a bank's alert address in Settings → Connections, or add a statement here.";
 
 export const MoneyInCheckInput = Schema.Struct({
   from: KinDay.annotate({ description: "First day to check, in the owner's time zone." }),
@@ -47,7 +47,7 @@ export const MoneyInCheckInput = Schema.Struct({
     description: "One bank account, by its last four digits.",
   }),
   client: Schema.optional(Schema.String.check(Schema.isMaxLength(80))).annotate({
-    description: "One client's Kin key, such as C-3.",
+    description: "One client's Avalon Flow key, such as C-3.",
   }),
 });
 type Input = typeof MoneyInCheckInput.Type;
@@ -373,7 +373,7 @@ const readCheck = Effect.fn("KinMoneyInCheck.read")(function* (
   );
   const looseBank = Map.groupBy(loose, (o) => o.b.recordId);
   const loosePay = Map.groupBy(loose, (o) => o.p.paymentId);
-  const unsettled = `, and Kin can't tell which goes with which.`;
+  const unsettled = `, and Avalon Flow can't tell which goes with which.`;
   const lines: Array<Line> = [];
   for (const b of banks) {
     const paid = tied.get(b.recordId) ?? [];
@@ -459,9 +459,9 @@ const readCheck = Effect.fn("KinMoneyInCheck.read")(function* (
           ? bankLine(
               b,
               "bankOnly",
-              `${bankWords(b)}, names ${choice.client}, and Kin can't tell which of ${choice.client}'s open invoices it pays.`,
+              `${bankWords(b)}, names ${choice.client}, and Avalon Flow can't tell which of ${choice.client}'s open invoices it pays.`,
             )
-          : bankLine(b, "bankOnly", `${bankWords(b)}: Kin can't tell what it is.`),
+          : bankLine(b, "bankOnly", `${bankWords(b)}: Avalon Flow can't tell what it is.`),
     );
   }
 
@@ -471,7 +471,7 @@ const readCheck = Effect.fn("KinMoneyInCheck.read")(function* (
       `${leftOut} Bank transactions ${leftOut === 1 ? "entry" : "entries"} that an agent wrote or changed ${leftOut === 1 ? "is" : "are"} not counted as the bank's word.`,
     );
   if (input.account !== undefined)
-    covered.push("Kin does not know which account an unpaired payment went into.");
+    covered.push("Avalon Flow does not know which account an unpaired payment went into.");
   if (def === undefined) covered.push(NO_BANK_LINES);
 
   const counts = { matched: explained, bankOnly: 0, kinOnly: 0, notSeenYet: 0, differs: 0 };

@@ -43,8 +43,8 @@ const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
 const refused = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
 const notAllowed = refused("not_allowed", "Only the agent's owner can change what it may do.");
-const notFound = refused("not_found", "Kin record not found.");
-const unavailable = refused("unavailable", "Kin is unavailable.");
+const notFound = refused("not_found", "Avalon Flow record not found.");
+const unavailable = refused("unavailable", "Avalon Flow is unavailable.");
 const LEVEL_REFUSALS: Record<KinLevels.KinLevelRefused["reason"], KinChatError> = {
   not_a_lead: notFound,
   not_found: notFound,

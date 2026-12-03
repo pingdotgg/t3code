@@ -19,7 +19,8 @@ const decodeCard = Schema.decodeUnknownEffect(KinMailRuleCardState);
 const decodeCardOption = Schema.decodeUnknownOption(KinMailRuleCardState);
 const changed = new KinChatError({
   reason: "widget_changed",
-  message: "This mail rule card no longer matches what Kin showed, so nothing was turned on.",
+  message:
+    "This mail rule card no longer matches what Avalon Flow showed, so nothing was turned on.",
 });
 const stale = new KinChatError({
   reason: "widget_changed",

@@ -1,9 +1,9 @@
 /** The files a new workspace starts with, as they are copied into it: its README and its recipes. */
 export const STARTER_FILES: Readonly<Record<string, string>> = {
-  "README.md": String.raw`# Kin workspace
+  "README.md": String.raw`# Avalon Flow workspace
 
-This repository holds the company's recipes: how its documents are made. Kin keeps it on the
-host and never pushes it anywhere. Kin renders every document itself, from the recipe as it is
+This repository holds the company's recipes: how its documents are made. Avalon Flow keeps it on the
+host and never pushes it anywhere. Avalon Flow renders every document itself, from the recipe as it is
 committed here, with no worker and no model.
 
 ## A recipe
@@ -14,14 +14,14 @@ shows (a logo, a font). <name> is lowercase letters, digits and dashes.
 RECIPE.md starts with front matter between --- lines:
 
 - name: the folder's name.
-- kind: typst (template.typ makes each PDF in outputs; the default) or table (Kin writes the
+- kind: typst (template.typ makes each PDF in outputs; the default) or table (Avalon Flow writes the
   sheets below as CSVs and a workbook).
 - title: what the document is called, such as Quote. Shown in chats others can read, so never a
   client's name or an amount.
 - description: one line on what it makes and when to use it.
 - list (optional): the list whose entry it is made for, such as invoices. Requests then name an entry.
-- numbered (optional): the document carries the number Kin issues for the entry.
-- sensitive (optional): Kin labels a document confidential by where its inputs come from; true
+- numbered (optional): the document carries the number Avalon Flow issues for the entry.
+- sensitive (optional): Avalon Flow labels a document confidential by where its inputs come from; true
   labels it so anyway.
 - inputs: each input's type (text, integer, decimal, money, date, month, boolean, code for a
   SAC or HSN code of 4 to 8 digits, or table with columns), whether it is required, a
@@ -40,7 +40,7 @@ RECIPE.md starts with front matter between --- lines:
     advance's receipt), tds (tax the client deducted) or received; entry.advances is only the
     advances;
   - rows.<list> (a table, with period: naming a month input): that list's entries dated in the
-    month (states: narrows it to Kin's own states open, doing, waiting, done, dropped), with
+    month (states: narrows it to Avalon Flow's own states open, doing, waiting, done, dropped), with
     columns from key, title, state, stateKey (that own state), amount, tax, taxable, date,
     due, client, clientGstin, placeOfSupply, category, number, matched (what a bank row was
     confirmed as) and field_<field>;
@@ -50,7 +50,7 @@ RECIPE.md starts with front matter between --- lines:
     owed them at the month's end or paid back in it, with columns key, title, date, partner,
     state (owed or repaid), repaidOn and amount;
   - system.number, system.draft, system.today.
-- computed (typst): fields Kin works out, in order, each one function: times [amount, factor],
+- computed (typst): fields Avalon Flow works out, in order, each one function: times [amount, factor],
   percent [amount, rate] (round: half-up, half-even, down or up), sum [amounts or table.column],
   minus [a, b], first [values], each { rows, set: { column: field } } (one value per row in
   each column it sets, never a table), words amount,
@@ -70,15 +70,15 @@ The body is notes for the agent.
 
 ## How a document is made
 
-Kin reads the declared inputs, works out the computed fields in exact integers, and writes them
+Avalon Flow reads the declared inputs, works out the computed fields in exact integers, and writes them
 to /inputs.json beside a copy of the recipe: money as { "minor": 11800000, "currency": "INR",
 "text": "₹1,18,000.00" }, days as 2026-11-12. template.typ reads json("/inputs.json") and lays
 it out; sys.inputs.output names the PDF being made. It never adds up money itself.
 
 Typst 0.15 runs with only this recipe's files, the inputs and the company logo when an input
 reads it, no packages and no network, for at most 20 seconds. Fonts: Typst's own (Libertinus
-Serif, New Computer Modern, DejaVu Sans Mono), Poppins and Mukta (fetched by Kin, SIL OFL), and
-any font in the folder. sample.json holds invented inputs: Kin renders it before it keeps a
+Serif, New Computer Modern, DejaVu Sans Mono), Poppins and Mukta (fetched by Avalon Flow, SIL OFL), and
+any font in the folder. sample.json holds invented inputs: Avalon Flow renders it before it keeps a
 change to the recipe.
 `,
   "recipes/invoice/RECIPE.md": String.raw`---
@@ -177,7 +177,7 @@ default: true
 outputs: [invoice.pdf]
 ---
 
-One invoice PDF from the entry, its client and the company profile. Kin works out every figure:
+One invoice PDF from the entry, its client and the company profile. Avalon Flow works out every figure:
 each line's value (quantity times rate), the tax lines (CGST and SGST, or UTGST, in the same
 state; IGST between states; none for an export under a letter of undertaking, with the
 endorsement, the LUT's number and date from the company profile, and the country), the total
@@ -478,11 +478,11 @@ outputs: [quotation.pdf]
 
 One quotation PDF for a quotes entry: what is offered line by line, the GST it will carry (CGST and
 SGST in the same state, IGST between states, none for an export under a letter of undertaking),
-the total in figures and words, and the day it is valid until (the entry's due day). Kin works out
+the total in figures and words, and the day it is valid until (the entry's due day). Avalon Flow works out
 every figure. A draft (no number yet) carries a DRAFT mark; issuing it (kin_issue) numbers it in
 the quotes series and records its total.
 
-To invoice it once the client agrees, make the invoice with from: the quote's key. Kin makes a
+To invoice it once the client agrees, make the invoice with from: the quote's key. Avalon Flow makes a
 draft invoice for the same client with the same lines.
 
 It is never a tax invoice: the heading says Quotation and nothing on it claims tax was charged.
@@ -685,7 +685,7 @@ amount: { total: amount }
 outputs: [credit-note.pdf]
 ---
 
-A draft carries a DRAFT mark until the owner issues it in Kin.
+A draft carries a DRAFT mark until the owner issues it in Avalon Flow.
 `,
   "recipes/credit-note/template.typ": String.raw`
 #let d = json("/inputs.json")
@@ -762,7 +762,7 @@ outputs: [receipt.pdf]
 One receipt PDF for a receipts entry: who it was received from, towards what (an invoice's number
 or an advance), the amount in figures and words, the mode and its reference, numbered in the
 receipts series. Make it with kin_receipt, which numbers it first; asked again it is the same
-receipt. A receipt Kin hasn't numbered yet carries a DRAFT mark.
+receipt. A receipt Avalon Flow hasn't numbered yet carries a DRAFT mark.
 
 It shows the company logo and brand colours, font and footer line when they are set. The wording
 the owner may change is at the top of template.typ.
@@ -998,13 +998,13 @@ sheets:
 outputs: ["accounts-{month}.xlsx", "sales-register-{month}.csv", "receipts-{month}.csv", "tax-withheld-{month}.csv", "expenses-{month}.csv", "unpaid-expenses-{month}.csv", "owed-to-partners-{month}.csv", "bank-{month}.csv"]
 ---
 
-The month's pack for the accountant. Kin writes the rows as they are stored and adds the totals
+The month's pack for the accountant. Avalon Flow writes the rows as they are stored and adds the totals
 in exact amounts, one per currency, leaving void and draft invoices and void bank rows out of
 them. Expenses are the paid ones, as Money counts them, totalled per category; unpaid ones are on
 their own sheet with their state and one subtotal; void ones are in neither. Bank rows total per
 direction. A bank row still Unexplained has nothing in Matched to.
 
-Tax is the invoice's tax as recorded, one figure: Kin holds no CGST, SGST or IGST split, so the
+Tax is the invoice's tax as recorded, one figure: Avalon Flow holds no CGST, SGST or IGST split, so the
 pack has none. Taxable value is the total less that tax, blank when no tax was recorded. Tax
 withheld by a client settles the invoice but is no money received, so Receipts leave it out.
 
@@ -1044,7 +1044,7 @@ inputs:
   subtitle: { type: text, required: false }
   organisation: { type: text, required: false }
   date: { type: text, required: false, description: "As it should read, such as 12 Nov 2026" }
-  body: { type: text, required: true, description: "Markdown: headings, paragraphs, lists, tables, and a line [chart: name] where a chart goes. Only figures the owner gave or Kin showed you; never work one out." }
+  body: { type: text, required: true, description: "Markdown: headings, paragraphs, lists, tables, and a line [chart: name] where a chart goes. Only figures the owner gave or Avalon Flow showed you; never work one out." }
   logo: { type: text, from: company.logo, required: false }
   brandPrimary: { type: text, from: company.brand.primaryColor, required: false }
   brandFont: { type: text, from: company.brand.font, required: false }

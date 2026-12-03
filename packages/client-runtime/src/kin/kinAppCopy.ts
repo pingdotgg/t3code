@@ -4,22 +4,24 @@ import type { KinLink } from "./kinHost.ts";
 /** The words of the phone's update screen and of Settings › Kin's computer › Phone apps. */
 export const KIN_APP_COPY = {
   update: {
-    title: "Update Kin",
+    title: "Update Avalon Flow",
     detail:
-      "This Kin app is older than your company's Kin. Install the newest version to keep going.",
-    openFailed: "Couldn't open the link. Ask the person who runs your company's Kin for it.",
-    alreadyUpdated: "Already updated? Close Kin and open it again.",
-    noLink: "Ask the person who runs your company's Kin for the update link.",
+      "This app is older than your company's Avalon Flow. Install the newest version to keep going.",
+    openFailed:
+      "Couldn't open the link. Ask the person who runs your company's Avalon Flow for it.",
+    alreadyUpdated: "Already updated? Close Avalon Flow and open it again.",
+    noLink: "Ask the person who runs your company's Avalon Flow for the update link.",
   },
   updating: {
-    title: "Updating Kin",
-    detail: "Getting the newest Kin. It opens again by itself.",
+    title: "Updating Avalon Flow",
+    detail: "Getting the newest Avalon Flow. It opens again by itself.",
   },
-  hostOlder: "This company's Kin is older than this app. Ask its owner to update Kin's computer.",
+  hostOlder:
+    "This company's Avalon Flow is older than this app. Ask its owner to update its computer.",
   phoneApps: {
     title: "Phone apps",
     unreadable: "Couldn't load the phone apps.",
-    minimum: (level: number) => `Oldest app Kin accepts: level ${level}`,
+    minimum: (level: number) => `Oldest app Avalon Flow accepts: level ${level}`,
     anyVersion: "Any app version is accepted",
     iosLink: (set: boolean) => `iPhone update link: ${set ? "set" : "not set"}`,
     androidLink: (set: boolean) => `Android update link: ${set ? "set" : "not set"}`,
@@ -27,9 +29,10 @@ export const KIN_APP_COPY = {
     os: (os: string | null) => (os === "iOS" ? "iPhone" : os === "Android" ? "Android" : null),
     build: (version: string, level: number | null) =>
       `${version}, ${level === null ? "level unknown" : `level ${level}`}`,
-    below: "Can't open Kin",
-    none: "No phone has opened Kin in the last 30 days.",
-    footer: "The minimum and the links are set on Kin's computer. Kin restarts to apply them.",
+    below: "Can't open Avalon Flow",
+    none: "No phone has opened Avalon Flow in the last 30 days.",
+    footer:
+      "The minimum and the links are set on Avalon Flow's computer. Avalon Flow restarts to apply them.",
   },
 } as const;
 

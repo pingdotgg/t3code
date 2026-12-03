@@ -280,14 +280,16 @@ describe("kinAskView", () => {
         card({
           ...payment,
           show: [{ type: "chart", fallback: "Received 25,000 of 40,000" }],
-          ask: [{ type: "signature", fallback: "Sign in the Kin app on your phone" }],
+          ask: [{ type: "signature", fallback: "Sign in the Avalon Flow app on your phone" }],
         }),
         rhea,
         to("rhea"),
       ),
     );
     expect(view.show).toEqual([{ kind: "fallback", text: "Received 25,000 of 40,000" }]);
-    expect(view.ask).toEqual([{ kind: "fallback", text: "Sign in the Kin app on your phone" }]);
+    expect(view.ask).toEqual([
+      { kind: "fallback", text: "Sign in the Avalon Flow app on your phone" },
+    ]);
   });
 
   it("a fill ask submits the typed values; an untouched field submits the host's suggestion", () => {

@@ -161,6 +161,17 @@ describe("brandSource", () => {
     assert.throws(() => brand("const s = `a${x}`;", { from: "a", to: "${y}" }));
   });
 
+  it("can remove escaped command delimiters without changing template substitutions", () => {
+    const source = "const label = `On ${host}, check settings or run \\`t3 connect status\\`.`;";
+    assert.strictEqual(
+      brand(source, {
+        from: " or run \\`t3 connect status\\`",
+        to: "",
+      }),
+      "const label = `On ${host}, check settings.`;",
+    );
+  });
+
   it("rewrites literals that hold escaped delimiters", () => {
     assert.strictEqual(
       brand('const s = `cd "$HOME/.t3" && echo \\${X:-}`;', {
@@ -314,7 +325,7 @@ describe("brandMobileConfig", () => {
     "const config = {",
     '  slug: "t3-code",',
     '  updates: { enabled: on !== "0", url: "https://u.expo.dev/d763fcb8" },',
-    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${host}`] },',
+    '  ios: { appleTeamId: "ARK85ZXQ4Z", associatedDomains: [`applinks:${HOSTED_APP_HOST}`] },',
     "  android: { intentFilters: [{ autoVerify: true }] },",
     '  extra: { eas: { projectId: "d763fcb8", observe: {} } },',
     '  owner: "pingdotgg",',
@@ -328,7 +339,11 @@ describe("brandMobileConfig", () => {
     assert.notInclude(output, "ARK85ZXQ4Z");
     assert.notInclude(output, "d763fcb8");
     assert.notInclude(output, "clerk.t3.codes");
-    assert.notInclude(output, "autoVerify");
+    assert.include(
+      output,
+      'associatedDomains: APP_VARIANT === "production" && !isIosPersonalTeamBuild ? [`applinks:${HOSTED_APP_HOST}`] : []',
+    );
+    assert.include(output, "intentFilters: [{ autoVerify: true }]");
     assert.include(output, 'slug: "kin"');
     assert.include(output, "owner: process.env.KIN_EXPO_OWNER");
     assert.include(output, "appleTeamId: process.env.KIN_APPLE_TEAM_ID");
@@ -363,7 +378,7 @@ describe("applyGuards", () => {
       output,
       update.replace(
         /\}\);$/,
-        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Kin doesn't publish releases yet; run Kin from source." })), effect));`,
+        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
       ),
     );
   });
@@ -390,15 +405,14 @@ describe("applyGuards", () => {
 
   it("replaces a pattern found once and refuses a second match", () => {
     const file = "apps/server/src/telemetry/AnalyticsService.ts";
-    const config =
-      'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(\n    Config.withDefault(true),\n  )';
-    const once = applyGuards(file, `const a = { enabled: ${config} };`);
+    const config = "const enabledByDefault = !isCiEnvironment(hostEnvironment);";
+    const once = applyGuards(file, config);
     assert.deepStrictEqual(once.problems, []);
     assert.strictEqual(
       once.output,
-      'const a = { enabled: Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(false)) };',
+      "const enabledByDefault = !isCiEnvironment(hostEnvironment) && false;",
     );
-    const twice = applyGuards(file, `const a = ${config};\nconst b = ${config};`);
+    const twice = applyGuards(file, `${config}\n${config}`);
     assert.strictEqual(twice.problems.length, 1);
     assert.strictEqual(twice.applied, 0);
 

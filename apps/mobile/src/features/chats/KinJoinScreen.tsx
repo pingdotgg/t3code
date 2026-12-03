@@ -168,7 +168,7 @@ function KinJoinForm(props: { readonly openedLink: string }) {
               detail={
                 standing._tag === "member"
                   ? kinJoinSwitchCopy(readKinSignedInAs(standing.environmentId)).already
-                  : "It's already connected to this Kin, so it doesn't need a join link."
+                  : "It's already connected to this Avalon Flow, so it doesn't need a join link."
               }
               action={
                 <View className="items-center gap-3">
@@ -233,7 +233,7 @@ function KinJoinForm(props: { readonly openedLink: string }) {
                 </ListSection>
                 {target === null ? null : (
                   <Text textRole="footnote" className="px-4 text-foreground-muted">
-                    {`This joins the Kin at ${target.address}.`}
+                    {`This joins Avalon Flow at ${target.address}.`}
                   </Text>
                 )}
               </View>

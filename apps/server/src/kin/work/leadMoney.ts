@@ -272,7 +272,7 @@ export const proposeMoney = Effect.fn("KinOwnerCards.proposeMoney")(function* (
     return yield* new KinChatError({
       reason: "conflict",
       message:
-        "The figures changed while Kin was asking the owner, so no card was shown and nothing changed. Ask them to do this themselves in Money.",
+        "The figures changed while Avalon Flow was asking the owner, so no card was shown and nothing changed. Ask them to do this themselves in Money.",
     });
   const noBankEvidence = row?.noBankEvidence === 1;
   const { noBankEvidence: _computedEvidence, ...firstAsk } = asked;
@@ -336,7 +336,7 @@ export const DefineInput = Schema.Struct({
     description: "A proposal this tool returned in an earlier turn: creates exactly that.",
   }),
   template: Schema.optional(Schema.Literals(PRESET_IDS)).annotate({
-    description: "Start from Kin's expenses, invoices, dates, receipts or quotes list.",
+    description: "Start from Avalon Flow's expenses, invoices, dates, receipts or quotes list.",
   }),
   list: Schema.optional(KinListId).annotate({
     description: "An existing defined list to add fields, choices or categories to.",
@@ -366,7 +366,7 @@ export const DefineInput = Schema.Struct({
   }),
   remindOn: Schema.optional(Schema.NullOr(Label)).annotate({
     description:
-      "A date field, or the list's own date, that Kin reminds an entry's holder on; null stops.",
+      "A date field, or the list's own date, that Avalon Flow reminds an entry's holder on; null stops.",
   }),
   check: Schema.optional(
     Schema.NullOr(
@@ -478,7 +478,7 @@ const runDefine = Effect.fnUntraced(function* (lead: Lead, input: typeof DefineI
       const made: typeof DefineResult.Type = {
         status: "defined",
         ...(yield* describeDefined(lead, def.id)),
-        next: "Kin's own list, made as it ships; no card needed. Go on with the quote or invoice.",
+        next: "Avalon Flow's own list, made as it ships; no card needed. Go on with the quote or invoice.",
       };
       return made;
     }
@@ -567,15 +567,17 @@ const runDefine = Effect.fnUntraced(function* (lead: Lead, input: typeof DefineI
           : []),
         ...(watched.check === undefined
           ? []
-          : [`Kin will warn about each entry whose ${checkText(watched.fields, watched.check)}.`]),
+          : [
+              `Avalon Flow will warn about each entry whose ${checkText(watched.fields, watched.check)}.`,
+            ]),
         ...(reminder === undefined
           ? []
-          : [`Kin will remind whoever holds an entry on its ${reminder} day.`]),
+          : [`Avalon Flow will remind whoever holds an entry on its ${reminder} day.`]),
         ...(proposal._tag === "extend" && proposal.unwatch?.includes("check") === true
-          ? ["Kin will stop warning about its entries."]
+          ? ["Avalon Flow will stop warning about its entries."]
           : []),
         ...(proposal._tag === "extend" && proposal.unwatch?.includes("remindOn") === true && !onDue
-          ? ["Kin will stop reminding on its entries' date."]
+          ? ["Avalon Flow will stop reminding on its entries' date."]
           : []),
       ].join("\n"),
       yes: proposal._tag === "new" ? "Create it" : "Add them",
@@ -608,7 +610,7 @@ const runDefine = Effect.fnUntraced(function* (lead: Lead, input: typeof DefineI
     next:
       card === undefined
         ? "Nothing is created yet. Put these fields to the owner in one short message and ask. Once they say yes, call list_define with this proposal in that later turn."
-        : "Nothing is created yet. Kin has posted the card that asks the owner, with Create it and Not now: add no kin_ask or card of your own. Ask in one short line without listing the fields again. Once they tap yes or say yes, call list_define with this proposal in that later turn.",
+        : "Nothing is created yet. Avalon Flow has posted the card that asks the owner, with Create it and Not now: add no kin_ask or card of your own. Ask in one short line without listing the fields again. Once they tap yes or say yes, call list_define with this proposal in that later turn.",
   };
 });
 export const define = leadTool("KinWorkTools.define", runDefine);
@@ -674,7 +676,7 @@ export const PaymentResult = Schema.Union([
 ]);
 
 const PAYMENT_PROPOSED_NEXT =
-  "Nothing is recorded yet. Kin put this payment to the owner on a card. Say in one short line that it is there to check and confirm, and that nothing is recorded until they tap Confirm; a typed yes doesn't record it. Never say it is recorded, marked paid or done.";
+  "Nothing is recorded yet. Avalon Flow put this payment to the owner on a card. Say in one short line that it is there to check and confirm, and that nothing is recorded until they tap Confirm; a typed yes doesn't record it. Never say it is recorded, marked paid or done.";
 export const paymentProposedNext = (noBankEvidence: boolean) =>
   noBankEvidence
     ? `${PAYMENT_PROPOSED_NEXT} The card tells the owner that no bank statement or alert shows this money yet.`
@@ -702,16 +704,16 @@ export const alreadyRecordedNext = (
 };
 
 export const TAKE_BACK_PROPOSED_NEXT =
-  "Nothing is taken back yet. Kin put this to the owner on a card. Say in one short line that it is there to check and confirm, and that the payment stays recorded until they tap Confirm. Never say it is taken back or done.";
+  "Nothing is taken back yet. Avalon Flow put this to the owner on a card. Say in one short line that it is there to check and confirm, and that the payment stays recorded until they tap Confirm. Never say it is taken back or done.";
 const TAKE_BACK_NO_CARD_NEXT =
-  "Nothing was taken back. Kin couldn't show the owner a card for it, so ask them to take the payment back themselves on the invoice in Money.";
+  "Nothing was taken back. Avalon Flow couldn't show the owner a card for it, so ask them to take the payment back themselves on the invoice in Money.";
 const PAYMENT_NO_CARD_NEXT =
-  "Nothing was recorded. Kin couldn't show the owner a card for this payment, so ask them to record it themselves in Money.";
+  "Nothing was recorded. Avalon Flow couldn't show the owner a card for this payment, so ask them to record it themselves in Money.";
 
 const CORRECT_PROPOSED_NEXT =
-  "Nothing is changed yet. Kin put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.";
+  "Nothing is changed yet. Avalon Flow put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.";
 const CORRECT_NO_CARD_NEXT =
-  "Nothing was changed. Kin couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
+  "Nothing was changed. Avalon Flow couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
 
 /**
  * A recorded payment taken back or corrected, validated and read as its card would show it: the
@@ -1086,7 +1088,7 @@ const Month = Schema.String.check(Schema.isPattern(/^\d{4}-(?:0[1-9]|1[0-2])$/))
 export const MoneyQueryInput = Schema.Struct({
   view: Schema.Literals(["cash", "outlook", "budgets", "partners"]).annotate({
     description:
-      "cash: balances from the bank statements Kin read. outlook: due in and out ahead, and runway. budgets: this month's spending against each limit. partners: what the company owes each partner back for expenses they paid themselves.",
+      "cash: balances from the bank statements Avalon Flow read. outlook: due in and out ahead, and runway. budgets: this month's spending against each limit. partners: what the company owes each partner back for expenses they paid themselves.",
   }),
   days: Schema.optional(
     Schema.Int.check(Schema.isGreaterThanOrEqualTo(1), Schema.isLessThanOrEqualTo(366)),
@@ -1427,7 +1429,7 @@ const runProfile = Effect.fnUntraced(function* (lead: Lead, input: typeof Profil
       ? {}
       : {
           proposed: [...proposed],
-          next: "Nothing has changed yet. Kin showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.",
+          next: "Nothing has changed yet. Avalon Flow showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.",
         }),
     ...(taxNote === undefined ? {} : { taxNote }),
     ...(countryNeeded === undefined ? {} : { countryNeeded }),

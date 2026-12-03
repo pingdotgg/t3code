@@ -556,7 +556,7 @@ describe("KinIdentity", () => {
       const unknown = yield* Effect.flip(start);
       assert.strictEqual(unknown._tag, "KinIdentityBootstrapError");
       assert.include(unknown.message, "unknown org");
-      assert.include(unknown.message, "recreate the Kin tables");
+      assert.include(unknown.message, "recreate the tables");
       assert.lengthOf(yield* repository.listAllOrgs(), 1);
       assert.deepStrictEqual(yield* repository.listPeople({ orgId }), []);
       const sql = yield* SqlClient.SqlClient;
@@ -569,14 +569,14 @@ describe("KinIdentity", () => {
       const missingOwner = yield* Effect.flip(start);
       assert.strictEqual(missingOwner._tag, "KinIdentityBootstrapError");
       assert.include(missingOwner.message, "exists without owner person `kin-default-owner`");
-      assert.include(missingOwner.message, "restore it or recreate the Kin tables");
+      assert.include(missingOwner.message, "restore it or recreate the tables");
     }).pipe(Effect.provide(repositoryLayer)),
   );
 
   it.effect("loads bootstrap defaults and configured names without personal data", () =>
     Effect.gen(function* () {
       for (const [env, expected] of [
-        [{}, { orgName: "Kin", ownerHandle: "owner", ownerDisplayName: "Owner" }],
+        [{}, { orgName: "Avalon Flow", ownerHandle: "owner", ownerDisplayName: "Owner" }],
         [
           {
             KIN_ORG_NAME: "Example",

@@ -14,7 +14,7 @@ import { KinConnections } from "../connections/ConnectionsService.ts";
 import { KinBudget } from "../lead/KinBudget.ts";
 import * as LeadProvision from "../lead/KinLeadProvision.ts";
 import { isOrgPaused } from "../lead/orgState.ts";
-import { accessSql } from "../people/KinAccess.ts";
+import { isOwnerLevelSql } from "../people/KinAccess.ts";
 import * as BankSenders from "../work/statements/bankSenders.ts";
 import type { RecommendPlan } from "../widgets/cardPlans.ts";
 import { DECLINE_QUIET_MS, onlyOwner, ruleContext, storedRows } from "./ledger.ts";
@@ -84,7 +84,7 @@ export const recommendShown = (plan: Pick<RecommendPlan, "answer" | "change">) =
 
 const isChatError = Schema.is(KinChatError);
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 
 /**
  * What a tap may no longer mean, either answer: what the card is about is no longer as it said
@@ -95,7 +95,7 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
   change: RecommendChange,
 ) {
   const sql = yield* SqlClient.SqlClient;
-  const renamed = "the names on this card have changed since Kin drew it";
+  const renamed = "the names on this card have changed since Avalon Flow drew it";
   switch (change.kind) {
     case "bank_sender": {
       const sender = (yield* BankSenders.list(orgId)).find((one) => one.address === change.address);
@@ -105,7 +105,7 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
     }
     case "lead_access": {
       const [person] = yield* sql<{ name: string; ownerLevel: number }>`SELECT
-          p.display_name AS name, ${sql.literal(accessSql("p"))} IN ('owner', 'co_owner') AS "ownerLevel"
+          p.display_name AS name, ${sql.literal(isOwnerLevelSql("p"))} AS "ownerLevel"
         FROM kin_people p WHERE p.org_id = ${orgId} AND p.person_id = ${change.personId}`;
       const [agent] = yield* sql<{ name: string }>`SELECT name FROM kin_leads
         WHERE org_id = ${orgId} AND agent_id = ${change.agentId}`;
@@ -120,7 +120,7 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
       if (limit.leadUnits === change.fromLeadUnits && limit.workerUnits === change.fromWorkerUnits)
         return null;
       return limit.name === null
-        ? "the daily limit was set to its own amount since Kin drew this card"
+        ? "the daily limit was set to its own amount since Avalon Flow drew this card"
         : `the daily limit is now ${limit.name}`;
     }
     case "connection_resume": {
@@ -129,7 +129,7 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
       if (now === undefined || now.removedAt !== null) return `${name} is no longer connected`;
       if (now.pausedAt === null) return `${name} isn't paused any more`;
       if (now.pausedAt !== change.pausedAt)
-        return `${name} was resumed and paused again since Kin drew this card`;
+        return `${name} was resumed and paused again since Avalon Flow drew this card`;
       return now.name === change.connectionName ? null : renamed;
     }
     case "agent_resume": {
@@ -138,9 +138,9 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
       if (now === undefined || now.retired) return `${name} is no longer there`;
       if (now.pausedAt === null) return `${name} isn't paused any more`;
       if (now.pausedAt !== change.pausedAt)
-        return `${name} was resumed and paused again since Kin drew this card`;
+        return `${name} was resumed and paused again since Avalon Flow drew this card`;
       if (yield* isOrgPaused(orgId))
-        return `Kin is stopped for the whole company, so ${name} wouldn't start`;
+        return `Avalon Flow is stopped for the whole company, so ${name} wouldn't start`;
       return now.name === change.agentName ? null : renamed;
     }
   }
@@ -155,7 +155,7 @@ const stillHolds = Effect.fn("KinRecommendCard.stillHolds")(function* (
 ) {
   const ctx = yield* ruleContext(orgId, ownerId, at);
   const asked = ruleFor(ctx, plan.change);
-  if (asked.rule !== plan.rule) return "Kin no longer makes this suggestion";
+  if (asked.rule !== plan.rule) return "Avalon Flow no longer makes this suggestion";
   const verdict = (yield* asked.verdicts).find((one) =>
     one._tag === "fires" ? one.candidate.subject === plan.subject : one.subject === plan.subject,
   );
@@ -281,11 +281,11 @@ export const runRecommend = Effect.fn("KinRecommendCard.run")(function* (
     return decline
       ? {
           title: "No",
-          text: "Kin won't ask about this address again. To count its alerts, add it in Settings under Bank alert addresses.",
+          text: "Avalon Flow won't ask about this address again. To count its alerts, add it in Settings under Bank alert addresses.",
         }
       : {
           title: "Done",
-          text: `Kin will count alerts from ${address} about the ${accountList(accounts)}.`,
+          text: `Avalon Flow will count alerts from ${address} about the ${accountList(accounts)}.`,
         };
   }
   if (plan.answer === "not_now") {

@@ -1146,7 +1146,7 @@ it.effect("an urgent message replaces what the agent held for them from the same
         (_, n) => `Pointer ${n + 1}: open Tasks, pick the Lumen Grove brochure, and add a note.`,
       ).join(" ");
       assert.isAbove(pointers.length, 600);
-      const ask = yield* says(owner, ownerChat, "Give Zoya some pointers for using Kin.");
+      const ask = yield* says(owner, ownerChat, "Give Zoya some pointers for using Avalon Flow.");
       const tooLong = yield* Effect.flip(
         call("kin_relay", { to: "Zoya", text: "x".repeat(2_001), sourceEventId: ask }),
       );

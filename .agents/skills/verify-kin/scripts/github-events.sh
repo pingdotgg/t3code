@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # With the owner's GitHub connected, Kin watches it on its own: a teammate's PR gets one review, a
-# teammate's "/kin" on a PR gets a pushed commit and a reply, the kin label gets a PR that closes the
+# teammate's "/avalon" on a PR gets a pushed commit and a reply, the avalon label gets a PR that closes the
 # issue. A stranger's "/kin" and the agent's own signed comment start nothing, and a restart neither
 # loses what happened while the server was down nor handles anything twice. All on the fake GitHub.
 source "$(dirname "$0")/lib.sh"
@@ -68,16 +68,16 @@ expect_in "$SHOW" "\"on\":\"$REPO/issues/$PR/reactions\",\"content\":\"eyes\"" "
 wait_for "select count(*) from kin_messages where author_kind = 'agent' and body = 'Reviewed the hello PR ($RUN).'" 1 \
   "the owner wasn't told once, in one line"
 
-# 2. "/kin please rename" on that PR: a commit on its branch, and a reply in the thread.
+# 2. "/avalon please rename" on that PR: a commit on its branch, and a reply in the thread.
 turn "call-$RUN" "git clone -q '$ORIGIN' '$WORK/w' && cd '$WORK/w' && git checkout -q rename-$RUN &&
 perl -pi -e s/helloName/greeting/ hello.js &&
 git -c user.name=invented-owner -c user.email=1+invented-owner@users.noreply.github.com commit -qam 'refactor: rename helloName to greeting' &&
 git push -q origin rename-$RUN &&
 gh pr comment $PR --repo $REPO --body \"Renamed helloName to greeting in \$(git rev-parse --short HEAD).\"" \
   "Renamed it on the hello PR."
-world comment "{\"repo\":\"$REPO\",\"number\":$PR,\"author\":\"dev-teammate\",\"association\":\"MEMBER\",\"body\":\"/kin please rename helloName to greeting [kv:call-$RUN]\"}" >/dev/null
+world comment "{\"repo\":\"$REPO\",\"number\":$PR,\"author\":\"dev-teammate\",\"association\":\"MEMBER\",\"body\":\"/avalon please rename helloName to greeting [kv:call-$RUN]\"}" >/dev/null
 for _ in $(seq 1 90); do [[ -f "$VERIFY/turns/call-$RUN.result.json" ]] && break; sleep 1; done
-[[ -f "$VERIFY/turns/call-$RUN.result.json" ]] || fail "the teammate's /kin didn't start a turn"
+[[ -f "$VERIFY/turns/call-$RUN.result.json" ]] || fail "the teammate's /avalon didn't start a turn"
 TRAILER="$(git --git-dir "$ORIGIN" log -1 --format='%s|%(trailers:key=Kin-Agent,valueonly)' "rename-$RUN")"
 expect_in "$TRAILER" "refactor: rename helloName to greeting|Chief of staff" \
   "no commit marked with the agent's name on the PR's branch: $TRAILER"
@@ -90,16 +90,16 @@ looked
 looked
 [[ ! -e "$VERIFY/turns/stranger-$RUN.prompt.txt" ]] || fail "a stranger's /kin started a turn"
 calls_on_pr=$(q "select count(*) from kin_github_handled where repo = '$REPO' and number = $PR and outcome = 'woke'")
-[[ "$calls_on_pr" == 2 ]] || fail "the PR woke an agent $calls_on_pr times, not twice (review, /kin)"
+[[ "$calls_on_pr" == 2 ]] || fail "the PR woke an agent $calls_on_pr times, not twice (review, /avalon)"
 
-# 4. A teammate labels an issue kin: a PR whose body closes it, signed.
+# 4. A teammate labels an issue avalon: a PR whose body closes it, signed.
 turn "label-$RUN" "cd '$WORK/seed' && gh pr create --title 'Add a shellcheck workflow' --body \"Closes #\$I\"" \
   "Opened a PR for the shellcheck issue."
 ISSUE=$(world open "{\"repo\":\"$REPO\",\"pull\":false,\"author\":\"dev-teammate\",\"association\":\"COLLABORATOR\",\"title\":\"Add a shellcheck workflow\",\"body\":\"CI should run shellcheck [kv:label-$RUN]\"}")
 perl -pi -e "s/\\\$I/$ISSUE/" "$VERIFY/turns/label-$RUN.json"
-world label "{\"repo\":\"$REPO\",\"number\":$ISSUE,\"label\":\"kin\",\"actor\":\"dev-teammate\"}" >/dev/null
+world label "{\"repo\":\"$REPO\",\"number\":$ISSUE,\"label\":\"avalon\",\"actor\":\"dev-teammate\"}" >/dev/null
 for _ in $(seq 1 90); do [[ -f "$VERIFY/turns/label-$RUN.result.json" ]] && break; sleep 1; done
-[[ -f "$VERIFY/turns/label-$RUN.result.json" ]] || fail "the kin label didn't start a turn"
+[[ -f "$VERIFY/turns/label-$RUN.result.json" ]] || fail "the avalon label didn't start a turn"
 expect_in "$(cat "$FAKE/state/calls")" "pr create --title Add a shellcheck workflow --body Closes #$ISSUE
 
 _Chief of staff, via Kin_
@@ -118,4 +118,4 @@ looked
 [[ "$(woke)" == $((woke_before + 1)) ]] || fail "after the restart $(($(woke) - woke_before)) things woke an agent, not one"
 [[ "$(woke)" == $((before + 4)) ]] || fail "the run woke an agent $(($(woke) - before)) times, not 4"
 [[ "$(events)" == "$(woke)" ]] || fail "$(events) GitHub events for $(woke) handled triggers"
-pass "teammate PR reviewed once and signed; /kin on it pushed a commit and replied; the kin label opened a PR that closes the issue; a stranger's /kin and the agent's own replies started nothing; a call made while Kin was down was handled once after the restart"
+pass "teammate PR reviewed once and signed; /avalon on it pushed a commit and replied; the avalon label opened a PR that closes the issue; a stranger's /kin and the agent's own replies started nothing; a call made while Kin was down was handled once after the restart"

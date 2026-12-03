@@ -56,6 +56,6 @@ export const wakeupOfRuns = (
           AND root.ordinal > (SELECT own.ordinal FROM orchestration_v2_projection_runs own
             WHERE own.thread_id = w.thread_id AND own.run_id = w.run_id))))
         -- T3's notice that a delegated task finished, in the run this wake-up took over: only
-        -- Kin sets run_id, and only to such a run (TaskWake).
+        -- Avalon Flow sets run_id, and only to such a run (TaskWake).
         OR (json_extract(m.payload_json, '$.createdBy') = 'agent' AND root.run_id = w.run_id))
     ORDER BY w.wakeup_id ${selection === "first" ? sql`LIMIT 1` : sql``}`;

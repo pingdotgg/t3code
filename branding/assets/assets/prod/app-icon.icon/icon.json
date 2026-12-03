@@ -1,13 +1,71 @@
 {
-  "fill": {
-    "solid": "srgb:0.09412,0.14510,0.26275,1.00000"
-  },
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.90588,0.82745,0.70980,1.00000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.16471,0.09412,0.06275,1.00000"
+      }
+    }
+  ],
   "groups": [
     {
       "layers": [
         {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.90980,0.39216,0.10196,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:1.00000,0.54118,0.16471,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:1.00000,1.00000,1.00000,1.00000"
+              }
+            }
+          ],
+          "glass": false,
+          "image-name": "star.svg",
+          "name": "Star",
+          "position": {
+            "scale": 1,
+            "translation-in-points": [0, 0]
+          }
+        },
+        {
+          "fill-specializations": [
+            {
+              "value": {
+                "solid": "srgb:0.16471,0.09412,0.06275,1.00000"
+              }
+            },
+            {
+              "appearance": "dark",
+              "value": {
+                "solid": "srgb:0.95294,0.89020,0.80000,1.00000"
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.95294,0.89020,0.80000,1.00000"
+              }
+            }
+          ],
+          "glass": false,
           "image-name": "text.svg",
-          "name": "Hearth",
+          "name": "Petals",
           "position": {
             "scale": 1,
             "translation-in-points": [0, 0]
@@ -15,7 +73,7 @@
         }
       ],
       "shadow": {
-        "kind": "neutral",
+        "kind": "none",
         "opacity": 0.5
       },
       "translucency": {

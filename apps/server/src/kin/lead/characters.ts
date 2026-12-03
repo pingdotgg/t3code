@@ -167,7 +167,9 @@ export const seedCharacters = Effect.fn("KinCharacters.seed")(function* (orgId: 
         body: fixed === undefined ? starterCharacter(lead.name, lead.domain, lead.charter) : "",
         owner: { _tag: "agent", agentId: lead.agentId as KinAgentId },
         summary:
-          fixed === undefined ? "Kin's starter character" : "Your part, empty until you write it",
+          fixed === undefined
+            ? "Avalon Flow's starter character"
+            : "Your part, empty until you write it",
         kind: "other",
         company: true,
         sensitive: true,
@@ -301,7 +303,7 @@ export const splitCharacters = Effect.fn("KinCharacters.split")(function* (
           { key: doc.key },
           {
             body: own,
-            summary: "Kept your own lines; Kin's part is now separate",
+            summary: "Kept your own lines; Avalon Flow's part is now separate",
             originKey: `kin-character-split:${doc.agentId}`,
             atVersion: doc.version,
           },
@@ -325,7 +327,7 @@ export const splitCharacters = Effect.fn("KinCharacters.split")(function* (
           widgetId,
           outcome: {
             title: "Closed",
-            text: `${lead?.name ?? "This agent"} now has Kin's part and yours; nothing to choose.`,
+            text: `${lead?.name ?? "This agent"} now has Avalon Flow's part and yours; nothing to choose.`,
           },
         });
       }

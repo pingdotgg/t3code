@@ -336,7 +336,9 @@ export function kinStatementRowNote(
   if (row.suggestion !== "later" && action !== row.suggestion) {
     const what = KIN_STATEMENT_ACTION_LABELS[row.suggestion].toLowerCase();
     const detail = row.suggestion === "expense" ? expense : (row.why ?? "");
-    return detail === "" ? `Kin suggests ${what}` : `Kin suggests ${what}: ${detail}`;
+    return detail === ""
+      ? `Avalon Flow suggests ${what}`
+      : `Avalon Flow suggests ${what}: ${detail}`;
   }
   return row.why ?? null;
 }
@@ -406,7 +408,7 @@ export function kinStatementStatusLines(card: KinStatementReviewCard): ReadonlyA
         ]
       );
     case "replaced":
-      return ["Kin read this statement again: its newer card replaces this one."];
+      return ["Avalon Flow read this statement again: its newer card replaces this one."];
     case "open":
       return [];
   }
@@ -424,7 +426,7 @@ export const kinStatementPasswordLines = (
   switch (card.status) {
     case "locked":
       return [
-        `${card.fileName} is password-protected. The password goes to Kin only.`,
+        `${card.fileName} is password-protected. The password goes to Avalon Flow only.`,
         ...(card.detail === undefined ? [] : [card.detail]),
       ];
     case "wrong":
@@ -434,10 +436,10 @@ export const kinStatementPasswordLines = (
         `Opened ${card.fileName}. Its review card follows.`,
         ...(card.remembered === undefined
           ? []
-          : [`Kin keeps the password for ${card.remembered}.`]),
+          : [`Avalon Flow keeps the password for ${card.remembered}.`]),
       ];
     case "unreadable":
-      return [card.detail ?? `Kin opened ${card.fileName} but couldn't read it.`];
+      return [card.detail ?? `Avalon Flow opened ${card.fileName} but couldn't read it.`];
     case "limit":
       return ["Too many wrong passwords for this file. Send the statement again to try once more."];
   }
@@ -448,15 +450,13 @@ export const kinStatementNeedsPassword = (card: KinStatementPasswordCard) =>
 
 /** Why the server refused, in its own words, which statements write for the owner. */
 /** What Read again led to, when the card itself doesn't change: a new card replaces this one. */
-export const kinStatementRereadText = (
-  status: KinStatementRereadResult["status"],
-): string | null =>
+export const kinStatementRereadText = (status: KinStatementRereadResult["status"]): string | null =>
   status === "reading"
     ? "Your agent is reading its pages again; a fresh card follows."
     : status === "needs_password"
       ? "It's locked: its password card is in the chat."
       : status === "unreadable"
-        ? "Kin couldn't read the file again. Nothing changed."
+        ? "Avalon Flow couldn't read the file again. Nothing changed."
         : null;
 
 export const kinStatementFailureText = (cause: unknown): string =>
@@ -470,8 +470,8 @@ export const KIN_STATEMENT_COPY = {
   forgetPassword: "Forget the password",
   takeSuggestions: (rows?: number) =>
     rows === undefined
-      ? "Use Kin's suggestions"
-      : `Use Kin's suggestions for ${rows} ${rows === 1 ? "row" : "rows"}`,
+      ? "Use Avalon Flow's suggestions"
+      : `Use Avalon Flow's suggestions for ${rows} ${rows === 1 ? "row" : "rows"}`,
   remember: "Remember for this account, so the next statement opens on its own",
   leftRows: "Rows you leave stay unexplained for later.",
 } as const;

@@ -8,7 +8,7 @@ const ofA = (value: Value | undefined, a: number): Value | undefined =>
 export const title = "One ask: a card one person answers, and what its button runs";
 
 export const guide =
-  "Finance asks Meera (a co-owner), or the owner level (Rhea or Meera, whoever taps first), from the team chat while in quiet hours, and may ask Meera, Rhea (the owner), Zoya (a member) or the owner level again from their own chat. An ask may carry a protected button (a payment correction) or an ordinary one (mark a task done), each sealed when the card is made. Meera taps from her phone or laptop, someone else may try, Meera may reply in words from an old phone, the record may change underneath, the owner may demote or remove someone, the bank credit for the same money may arrive, the agent may retry its call or withdraw, the ask may run out of time, and Kin may restart. Red boxes are where a rule below breaks.";
+  "Finance asks Meera (a co-owner), or the owner level (Rhea or Meera, whoever taps first), from the team chat while in quiet hours, and may ask Meera, Rhea (the owner), Zoya (a member) or the owner level again from their own chat. An ask may carry a protected button (a payment correction) or an ordinary one (mark a task done), each sealed when the card is made. Meera taps from her phone or laptop, someone else may try, Meera may reply in words from an old phone, the record may change underneath, the owner may demote or remove someone, the bank credit for the same money may arrive, the agent may retry its call or withdraw, the ask may run out of time, and Avalon Flow may restart. Red boxes are where a rule below breaks.";
 
 export const rules: Record<string, string> = {
   OneRecord:
@@ -16,7 +16,7 @@ export const rules: Record<string, string> = {
   AtMostOneRun:
     "A protected action runs at most once per ask, whatever the order of taps from two devices, another person's tap, expiry, withdrawal, replacement, a restart or the record changing.",
   ExactlyOneOutcome:
-    "The agent that asked is told exactly one ending (answered, withdrawn, replaced, expired or no longer needed), even if Kin restarts between the ending and the telling, and no other agent is told instead.",
+    "The agent that asked is told exactly one ending (answered, withdrawn, replaced, expired or no longer needed), even if Avalon Flow restarts between the ending and the telling, and no other agent is told instead.",
   WhoMayAnswer:
     "A personal ask is answered only by its own person, and a protected one only if that person is the owner or a co-owner at the tap; an ask addressed to the owner level is answered by whoever is the owner or a co-owner at the tap, and records who that was; always by a person's own tap, checked against the roles as they are then; nobody who may not answer an ask ever reads its content.",
   StaleRunsNothing:
@@ -30,8 +30,8 @@ export const rules: Record<string, string> = {
   CorrectionOnce:
     "The same money is recorded at most once across a correction, a take-back and the bank credit.",
   AlwaysEnds:
-    "Every open ask ends: answered, withdrawn, replaced, no longer needed, or expired seven days after its due day, however Kin restarts.",
-  OutcomeArrives: "Every ending reaches the agent that asked, however Kin restarts.",
+    "Every open ask ends: answered, withdrawn, replaced, no longer needed, or expired seven days after its due day, however Avalon Flow restarts.",
+  OutcomeArrives: "Every ending reaches the agent that asked, however Avalon Flow restarts.",
   PromisedDefaultHonoured:
     "A default the old questions already promised is still taken (or the question answered) after this change.",
 };
@@ -232,7 +232,7 @@ const one = (vars: Vars, a: number) => {
 
 export const state = (vars: Vars) => {
   const parts = [1, 2, 3].map((a) => one(vars, a)).filter((part) => part !== null);
-  return `Day ${String(vars["clock"])}${vars["up"] === true ? "" : ", Kin stopped"}: ${
+  return `Day ${String(vars["clock"])}${vars["up"] === true ? "" : ", Avalon Flow stopped"}: ${
     parts.length === 0 ? "nothing asked" : parts.join("; ")
   }; ${Number(vars["live"])} payment row(s) live`;
 };
@@ -286,9 +286,9 @@ export const step = (action: string, _from: Vars, _to: Vars) => {
     case "Tick":
       return "A day passes";
     case "Stop":
-      return "Kin's host stops";
+      return "Avalon Flow's host stops";
     case "Start":
-      return "Kin's host starts again";
+      return "Avalon Flow's host starts again";
     default:
       return null;
   }

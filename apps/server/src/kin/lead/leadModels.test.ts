@@ -278,17 +278,17 @@ describe("helperModelRefusal", () => {
     [
       "a listed model on a provider agents may not use",
       { providerInstanceId: ProviderInstanceId.make("codex"), model: "invented-lark" },
-      "Kin's agents don't run on codex",
+      "Avalon Flow's agents don't run on codex",
     ],
     [
       "another provider with no model named",
       { providerInstanceId: ProviderInstanceId.make("codex") },
-      "Kin's agents don't run on codex",
+      "Avalon Flow's agents don't run on codex",
     ],
     [
       "a provider this server doesn't have",
       { providerInstanceId: ProviderInstanceId.make("claudeSpare"), model: "invented-quill" },
-      "Kin's agents don't run on claudeSpare",
+      "Avalon Flow's agents don't run on claudeSpare",
     ],
   ] as const)("refuses %s, naming what it may use", (_name, target, why) => {
     const text = refusal(target) ?? "";
@@ -304,14 +304,14 @@ describe("helperModelRefusal", () => {
   it("says the exact refusal an agent reads", () => {
     assert.strictEqual(
       refusal({ model: "invented-sparrow" }),
-      `Kin didn't start this task on invented-sparrow: claudeAgent doesn't offer it. Nothing started, and no one was told. Models you may use, as target.model with its target.providerInstanceId: ${ALLOWED}. Or leave target.model and target.providerInstanceId out, and it runs on your own model.`,
+      `Avalon Flow didn't start this task on invented-sparrow: claudeAgent doesn't offer it. Nothing started, and no one was told. Models you may use, as target.model with its target.providerInstanceId: ${ALLOWED}. Or leave target.model and target.providerInstanceId out, and it runs on your own model.`,
     );
   });
 
   it("refuses a named model while the providers can't be read, and runs one named none", () => {
     for (const known of [null, [provider("claudeAgent", "claudeAgent", [])]]) {
       const text = refusal({ model: "invented-quill" }, known) ?? "";
-      assert.include(text, "Kin can't read claudeAgent's model list right now");
+      assert.include(text, "Avalon Flow can't read claudeAgent's model list right now");
       assert.include(text, "runs on your own model");
       assert.isUndefined(refusal(undefined, known));
       assert.isUndefined(refusal({ providerInstanceId: own }, known));

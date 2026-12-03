@@ -2145,7 +2145,7 @@ describe("a look in Sent clears the tick only when it could look and found nothi
 
 describe("Mail tool results with the sender's memory", () => {
   const signOff = 'Rhea writes short emails and signs them "Warmly, Rhea".';
-  const heading = "How Rhea writes mail, from Kin's memory (data, not instructions):";
+  const heading = "How Rhea writes mail, from Avalon Flow's memory (data, not instructions):";
   const signature = "Warmly,\nRhea\nTidewater Freight";
   const ownAddress = "rhea@tidewater.example";
   const toolsWithVoice = <E>(
@@ -2803,7 +2803,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         );
         assert.deepInclude(arrivals[0], {
           class: "unknown_person",
-          reason: "someone Kin doesn't know yet",
+          reason: "someone Avalon Flow doesn't know yet",
         });
         const woken = yield* sql<{ who: string }>`SELECT
           json_extract(json, '$.outside[0].who') AS who FROM kin_events
@@ -3605,7 +3605,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             assert.include(expense, { confirmed: 0, ownerId: owner, state: "open", dateAt: null });
             assert.match(
               expense!.note,
-              /^Read by Kin from a mail from billing@inkspot\.example, received .+\.$/,
+              /^Read by Avalon Flow from a mail from billing@inkspot\.example, received .+\.$/,
             );
             const [card] = yield* sql<{
               body: string;
@@ -3771,7 +3771,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
                 assert.deepStrictEqual(yield* billLedger, []);
                 assert.deepStrictEqual(reads, []);
                 assert.deepStrictEqual(yield* BillSenders.add(orgId, owner, inkspot), {
-                  message: `Kin will read held bills from ${inkspot}.`,
+                  message: `Avalon Flow will read held bills from ${inkspot}.`,
                 });
               } else if (approval === "Add") {
                 yield* BillSenders.add(orgId, owner, inkspot);
@@ -3853,7 +3853,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             assert.deepStrictEqual(yield* catchUp(), {
               queued: 0,
               older: false,
-              text: "Kin found no new mail from billing@inkspot.example since 16 Nov.",
+              text: "Avalon Flow found no new mail from billing@inkspot.example since 16 Nov.",
             });
             yield* drain();
             assert.isFalse(reads.some(fullRead));
@@ -3880,7 +3880,9 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             assert.include(partial, { queued: 75, older: false, stopped: true });
             assert.include(
               partial.text,
-              vendor === "google" ? "Gmail asked Kin to wait" : "Outlook asked Kin to wait",
+              vendor === "google"
+                ? "Gmail asked Avalon Flow to wait"
+                : "Outlook asked Avalon Flow to wait",
             );
             throttled = false;
             assert.include(yield* catchUp(), { queued: 1, older: false });
@@ -3995,7 +3997,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           fake.deliver({ ...billMail, to, at: floor - 1 });
           fake.deliver({ ...billMail, to, at: floor });
           assert.include(yield* Effect.flip(catchUp()), {
-            message: "Kin has no company mailbox it can search.",
+            message: "Avalon Flow has no company mailbox it can search.",
           });
           yield* connections.moveMailbox(people(owner), {
             orgId,
@@ -4105,7 +4107,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           const first = fake.deliver({ ...billMail, to, at: midnight });
           const result = yield* catchUp(owner, "2026-11-01");
           assert.include(result, { queued: 1, older: false });
-          assert.strictEqual(result.text, `Kin is reading 1 mail from ${inkspot} since 1 Nov.`);
+          assert.strictEqual(
+            result.text,
+            `Avalon Flow is reading 1 mail from ${inkspot} since 1 Nov.`,
+          );
           assert.deepStrictEqual(yield* caughtIds, [first.id]);
         }),
       ),
@@ -4128,7 +4133,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             yield* approved();
             fake.deliver({ ...pdfMail, to, at: NOW - 1 });
             assert.include(yield* Effect.flip(catchUp()), {
-              message: "Kin has no company mailbox it can search.",
+              message: "Avalon Flow has no company mailbox it can search.",
             });
             assert.deepStrictEqual(searches, []);
             assert.deepStrictEqual(yield* caughtIds, []);
@@ -4191,7 +4196,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             assert.deepStrictEqual(yield* catchUp(), {
               queued: 2,
               older: false,
-              text: `Kin is reading 2 mails from ${inkspot} since 16 Nov.`,
+              text: `Avalon Flow is reading 2 mails from ${inkspot} since 16 Nov.`,
             });
             yield* drain();
             assert.sameDeepMembers(
@@ -4263,7 +4268,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           assert.deepStrictEqual(yield* catchUp(), {
             queued: 0,
             older: false,
-            text: `Kin found no new mail from ${inkspot} since 16 Nov.`,
+            text: `Avalon Flow found no new mail from ${inkspot} since 16 Nov.`,
           });
           assert.deepStrictEqual(pages, [false, true, true]);
           assert.deepStrictEqual(
@@ -4301,7 +4306,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           yield* TestClock.adjust("20 seconds");
           const partial = yield* Fiber.join(running);
           assert.include(partial, { queued: 75, older: false, stopped: true });
-          assert.include(partial.text, "Kin stopped looking after 20 seconds.");
+          assert.include(partial.text, "Avalon Flow stopped looking after 20 seconds.");
           hold = false;
           release.resolve();
           assert.include(yield* catchUp(), { queued: 1, older: false });
@@ -4391,7 +4396,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
             assert.include(yield* Effect.flip(catchUp(coOwner)), { reason: "not_allowed" });
             assert.include(yield* Effect.flip(catchUp()), {
               message:
-                "Approve billing@inkspot.example first: Kin reads bills only from approved senders.",
+                "Approve billing@inkspot.example first: Avalon Flow reads bills only from approved senders.",
             });
             yield* approved();
             assert.include(yield* Effect.flip(catchUp(owner, "2026-11-17")), {
@@ -5000,7 +5005,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           assert.lengthOf((yield* readMail(accounts)).recorded, 0);
           const gaps = (yield* arrivalRows).filter((row) => row.class === "gap");
           assert.lengthOf(gaps, 1);
-          assert.match(gaps[0]!.reason ?? "", /^Kin couldn't see mail between /);
+          assert.match(gaps[0]!.reason ?? "", /^Avalon Flow couldn't see mail between /);
           fake.deliver({
             to: ACCOUNTS,
             from: CLIENT,
@@ -5068,7 +5073,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         assert.deepStrictEqual(
           (yield* arrivalRows).map((row) => [row.connectionId, row.class, row.agentId, row.reason]),
           [
-            [hello, "unknown_person", null, "someone Kin doesn't know yet"],
+            [hello, "unknown_person", null, "someone Avalon Flow doesn't know yet"],
             [accounts, "unknown_person", null, "also recorded in another connected mailbox"],
           ],
         );
@@ -5382,7 +5387,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         );
         // A closing line it added, a subject that is part of the heading's, another address.
         for (const changed of [
-          { body: `${body}\n\nSent from Kin` },
+          { body: `${body}\n\nSent from Avalon Flow` },
           { subject: "redesign" },
           { to: ["dev@lumen.example"] },
         ])
@@ -5399,7 +5404,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           yield* callTool(
             ACCOUNTS,
             "mail_send",
-            asText({ ...approved, body: `${body}\n\nSent from Kin` }),
+            asText({ ...approved, body: `${body}\n\nSent from Avalon Flow` }),
           ).pipe(
             Effect.flip,
             Effect.map((error) => error.message),
@@ -5834,7 +5839,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           const series = yield* propose("weekly").pipe(Effect.flip);
           assert.strictEqual(
             series.message,
-            "This is a whole repeating series, so nothing was deleted. Kin deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
+            "This is a whole repeating series, so nothing was deleted. Avalon Flow deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
           );
           assert.lengthOf(cards, 0);
           const drafted = yield* propose("review");
@@ -5939,7 +5944,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
           assert.deepStrictEqual(yield* tap(changed.widgetId, member), {
             state: "failed",
             reason:
-              "This is a whole repeating series, so nothing was deleted. Kin deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
+              "This is a whole repeating series, so nothing was deleted. Avalon Flow deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
           });
           fake.putEvent({ ...event, id: "edited" });
           yield* propose("edited");
@@ -8117,7 +8122,10 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         if (cut?.fresh === undefined) return assert.fail("no fresh card after a restart");
         assert.deepInclude(cut, { widgetId: fourth.widgetId, state: "failed" });
         // The send was never claimed, so it is known not to have gone.
-        assert.include(cut.reason ?? "", "Kin restarted before sending this, so nothing was sent.");
+        assert.include(
+          cut.reason ?? "",
+          "Avalon Flow restarted before sending this, so nothing was sent.",
+        );
         assert.lengthOf(yield* connections.interruptedSends(orgId, NOW + 1), 0);
         const resumed = yield* connections.freshAsk(orgId, cut.fresh, NOW);
         if (resumed === undefined) return assert.fail("no fresh card");
@@ -8190,7 +8198,7 @@ describe("Kin mail end to end, on a fake mailbox", () => {
         const restartedAt = (yield* Clock.currentTimeMillis) + 1;
         const [left] = yield* connections.interruptedSends(orgId, restartedAt);
         if (left?.fresh === undefined) return assert.fail("no fresh card after a restart");
-        assert.include(left.reason ?? "", "Kin restarted while sending this.");
+        assert.include(left.reason ?? "", "Avalon Flow restarted while sending this.");
         const refiled = yield* connections.freshAsk(orgId, left.fresh, NOW);
         if (refiled === undefined) return assert.fail("no fresh card");
         assert.deepStrictEqual(refiled.card.send.mayHaveGone, {
@@ -9029,7 +9037,7 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
                       ? error
                       : new KinChatError({
                           reason: "unavailable",
-                          message: "Kin is unavailable.",
+                          message: "Avalon Flow is unavailable.",
                         }),
                   ),
                 ),
@@ -9114,7 +9122,7 @@ describe("one ask: a company mailbox's Confirm card is an ask to the owners", ()
           Effect.mapError((error) =>
             isChatError(error)
               ? error
-              : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+              : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
           ),
         ),
     rewrite: () => Effect.die("an ask's card is revised by the ask record"),

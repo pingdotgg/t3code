@@ -1,4 +1,4 @@
-// The web app a packaged Kin server serves says Kin before any script runs: the <title> of its
+// The web app a packaged server serves says Avalon Flow before any script runs: the <title> of its
 // <head>, the names in the install manifest it links, and every icon either links, byte for byte
 // Kin's (branding/assets/apps/web/public). ops/kin/host/update.sh runs it on the build's client.
 //   node scripts/kin-served-brand.ts <client dir>
@@ -12,7 +12,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Argument, Command } from "effect/cli";
 
-const NAME = "Kin";
+const NAME = "Avalon Flow";
 
 interface Head {
   readonly titles: ReadonlyArray<string>;
@@ -234,8 +234,10 @@ export const checkServedBrand = Effect.fn("checkServedBrand")(function* (
   }
 
   // Kin's own icons too, so an icon nothing links yet still has Kin's bytes.
+  // Files only: the folder also holds .well-known, which the hosted app publishes, not an icon.
   for (const file of yield* fs.readDirectory(kinIconsDir))
-    if (!icons.has(file)) icons.set(file, "branding");
+    if (!icons.has(file) && (yield* fs.stat(path.join(kinIconsDir, file))).type === "File")
+      icons.set(file, "branding");
 
   for (const [file, from] of [...icons].toSorted(([a], [b]) => a.localeCompare(b))) {
     const served = yield* servedBytes(file);
@@ -277,7 +279,9 @@ export const kinServedBrandCommand = Command.make(
         process.exitCode = 1;
       });
     }),
-).pipe(Command.withDescription("Fail unless a packaged web client is named Kin with Kin's icons."));
+).pipe(
+  Command.withDescription(`Fail unless a packaged web client is named ${NAME} with Kin's icons.`),
+);
 
 if (import.meta.main) {
   Command.run(kinServedBrandCommand, { version: "0.0.0" }).pipe(

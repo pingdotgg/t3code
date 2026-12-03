@@ -1,4 +1,3 @@
-import { KIN_DEVICE_COPY } from "@t3tools/client-runtime/kin/kinDevice";
 import { KIN_PEOPLE_CHAT } from "@t3tools/client-runtime/kin/kinPeopleChat";
 import { kinAwayLine } from "@t3tools/client-runtime/kin/kinAway";
 import { openKinProfile } from "./KinProfileSheet";
@@ -200,7 +199,7 @@ import {
 import { useKinPresenceNow, useNowMinuteMs } from "./useKinClock";
 import { KinStandInLine } from "./KinStandInLine";
 import { KIN_UNSENT_ATTRIBUTE } from "./KinUpdatedLine";
-import { kinAccessCopy } from "./kinTeammateMark";
+import { kinDeadEndCopy } from "./kinTeammateMark";
 import { useKinHostAt } from "./useKinHost";
 import { useKinCountryNeeded } from "./useKinMoney";
 import { useKinOwnerLevel } from "./useKinOwnerLevel";
@@ -605,30 +604,9 @@ function KinChatHeader(props: {
   );
 }
 
-const STATE_COPY: Record<
-  Exclude<KinChatScreenState["_tag"], "ready" | "loading" | "error" | "gone">,
-  { readonly title: string; readonly detail: string }
-> = {
-  offline: {
-    title: KIN_HOST_OFFLINE,
-    detail: "This chat loads when the Kin environment reconnects.",
-  },
-  noHost: {
-    title: "Kin isn't set up on this environment",
-    detail: "Connect to a server that runs Kin.",
-  },
-  unpaired: {
-    title: "This browser isn't connected to that server",
-    detail: KIN_DEVICE_COPY.pairToOpen,
-  },
-  unauthorized: {
-    title: KIN_DEVICE_COPY.cantReadChats("browser"),
-    detail: KIN_DEVICE_COPY.pairAgain,
-  },
-  noIdentity: {
-    title: "Kin doesn't know who you are on this server yet",
-    detail: "Ask whoever runs Kin here to add you, then come back.",
-  },
+const OFFLINE_COPY = {
+  title: KIN_HOST_OFFLINE,
+  detail: "This chat loads when Avalon Flow reconnects.",
 };
 
 function KinChatStateView(props: {
@@ -658,7 +636,9 @@ function KinChatStateView(props: {
   const copy =
     state._tag === "gone"
       ? kinChatGoneCopy(state.reason)
-      : kinAccessCopy(state._tag, STATE_COPY[state._tag]);
+      : state._tag === "offline"
+        ? OFFLINE_COPY
+        : kinDeadEndCopy(state._tag);
   return (
     <Empty size="compact">
       <EmptyHeader>

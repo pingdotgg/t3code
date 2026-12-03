@@ -72,6 +72,7 @@ import {
   type KinLeadPromptInput,
 } from "./LeadPrompt.ts";
 import { KinTurnContent } from "./turn/content.ts";
+import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -109,7 +110,7 @@ export const selection = {
 };
 const project = {
   id: ProjectId.make("kin:org"),
-  title: "Kin · Org",
+  title: "Avalon Flow · Org",
   workspaceRoot: "/private/tmp",
   repositoryIdentity: null,
   faviconPath: null,
@@ -373,7 +374,10 @@ export function harnessWith<A, E, R>(options: HarnessOptions, extra: Layer.Layer
 /** The fake-provider orchestration stack without the wake-up runner. */
 export function orchestrationHarness(options: HarnessOptions = {}) {
   const { stack, kin, database } = parts(options);
-  return Layer.mergeAll(kin, stack).pipe(Layer.provideMerge(database));
+  return Layer.mergeAll(kin, stack).pipe(
+    Layer.provideMerge(database),
+    Layer.provide(NodeCrypto.layer),
+  );
 }
 
 function parts(options: HarnessOptions) {
@@ -844,7 +848,17 @@ function parts(options: HarnessOptions) {
     settings,
   );
   const launch = ThreadLaunch.layer.pipe(
-    Layer.provide(Layer.mergeAll(external, management, receipts, orchestration, IdAllocator.layer)),
+    Layer.provide(
+      Layer.mergeAll(
+        external,
+        management,
+        receipts,
+        orchestration,
+        IdAllocator.layer,
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(database)),
+        NodeServices.layer,
+      ),
+    ),
   );
   const queueLayer =
     options.onReadyLeads === undefined && options.afterSteerClaim === undefined

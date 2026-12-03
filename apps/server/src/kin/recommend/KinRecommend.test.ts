@@ -340,7 +340,7 @@ it.effect(
         assert.deepStrictEqual(yield* tick(ctx), { _tag: "skipped", why: "nothing" });
         assert.deepStrictEqual(yield* list(ctx), [
           {
-            outcome: "Not answered. Kin may suggest it again after 11 Jan.",
+            outcome: "Not answered. Avalon Flow may suggest it again after 11 Jan.",
             action: { kind: "ask_again", label: "Ask again" },
           },
         ]);
@@ -403,7 +403,7 @@ it.effect(
         yield* ctx.chats.clear(owner, { chatId: ctx.chiefChat });
         assert.deepStrictEqual(yield* list(ctx), [
           {
-            outcome: "Not answered. Kin may suggest it again after 11 Jan.",
+            outcome: "Not answered. Avalon Flow may suggest it again after 11 Jan.",
             action: { kind: "ask_again", label: "Ask again" },
           },
         ]);
@@ -412,7 +412,7 @@ it.effect(
         assert.isNotNull(yield* techPausedAt(ctx));
         assert.strictEqual(
           (yield* KinRecommend.list(orgId, owner.personId)).rows[0]!.outcome,
-          "Not answered. Kin may suggest it again after 11 Jan.",
+          "Not answered. Avalon Flow may suggest it again after 11 Jan.",
         );
       }),
     ),
@@ -439,7 +439,7 @@ it.effect(
         });
         assert.isNotNull(yield* techPausedAt(ctx));
         assert.deepStrictEqual((yield* list(ctx))[0], {
-          outcome: "Not now on 3 Jan. Kin won't suggest this before 2 Feb.",
+          outcome: "Not now on 3 Jan. Avalon Flow won't suggest this before 2 Feb.",
           action: { kind: "ask_again", label: "Ask again" },
         });
         // Each step is a day on the clock, and the rest of the span for the stored rows.
@@ -463,9 +463,9 @@ it.effect(
         assert.deepStrictEqual(yield* tick(ctx), { _tag: "skipped", why: "nothing" });
         const [latest] = (yield* KinRecommend.list(orgId, owner.personId)).rows;
         assert.deepStrictEqual(latest!.action, { kind: "ask_again", label: "Ask again" });
-        assert.include(latest!.outcome, "Kin won't suggest this again.");
+        assert.include(latest!.outcome, "Avalon Flow won't suggest this again.");
         const after = yield* KinRecommend.askAgain(orgId, owner.personId, latest!.recId);
-        assert.include(after.rows[0]!.outcome, "Kin may suggest it again.");
+        assert.include(after.rows[0]!.outcome, "Avalon Flow may suggest it again.");
         assert.isNull(after.rows[0]!.action);
         assert.strictEqual((yield* tick(ctx))._tag, "posted");
       }),
@@ -577,7 +577,7 @@ it.effect(
           });
         const renamed = {
           title: "Nothing changed",
-          text: "Nothing changed: the names on this card have changed since Kin drew it.",
+          text: "Nothing changed: the names on this card have changed since Avalon Flow drew it.",
         };
         const rename = (name: string) =>
           sql`UPDATE kin_leads SET name = ${name} WHERE org_id = ${orgId} AND agent_id = ${tech}`;
@@ -758,7 +758,7 @@ const limitDay = (ctx: Ctx, day: string, units: number, told = true) =>
     ON CONFLICT (org_id, day) DO UPDATE SET lead_units = excluded.lead_units,
       exhausted_notified_at = excluded.exhausted_notified_at`;
 const LIMIT_NOTICED =
-  "Kin told you on 3 of the last 7 days that the daily limit was reached. It is The usual now.";
+  "Avalon Flow told you on 3 of the last 7 days that the daily limit was reached. It is The usual now.";
 /** At The usual, used up on three of the last seven days: the threshold, exactly. */
 const limitReached = (ctx: Ctx) =>
   Effect.gen(function* () {
@@ -956,7 +956,7 @@ it.effect(
           yield* tap(ctx, (yield* cards(ctx)).at(-1)!.widgetId, option);
           assert.deepStrictEqual(yield* outcomeOf(ctx), {
             title: "Nothing changed",
-            text: "Nothing changed: the daily limit was set to its own amount since Kin drew this card.",
+            text: "Nothing changed: the daily limit was set to its own amount since Avalon Flow drew this card.",
           });
           assert.deepInclude(yield* limits(ctx), { leadUnits: USUAL, workerUnits: 30_000_000 });
         }
@@ -1246,7 +1246,7 @@ it.effect(
           yield* tap(ctx, (yield* cards(ctx)).at(-1)!.widgetId, option);
           assert.deepStrictEqual(yield* outcomeOf(ctx), {
             title: "Nothing changed",
-            text: "Nothing changed: Zoho Books was resumed and paused again since Kin drew this card.",
+            text: "Nothing changed: Zoho Books was resumed and paused again since Avalon Flow drew this card.",
           });
           assert.strictEqual(yield* zohoPausedAt(ctx), repaused);
         }
@@ -1425,7 +1425,7 @@ it.effect(
           yield* tap(ctx, (yield* cards(ctx)).at(-1)!.widgetId, option);
           assert.deepStrictEqual(yield* outcomeOf(ctx), {
             title: "Nothing changed",
-            text: "Nothing changed: Tech lead was resumed and paused again since Kin drew this card.",
+            text: "Nothing changed: Tech lead was resumed and paused again since Avalon Flow drew this card.",
           });
           assert.strictEqual(yield* techPausedAt(ctx), repaused);
         }
@@ -1446,7 +1446,7 @@ it.effect(
           yield* tap(ctx, (yield* cards(ctx)).at(-1)!.widgetId, option);
           assert.deepStrictEqual(yield* outcomeOf(ctx), {
             title: "Nothing changed",
-            text: "Nothing changed: Kin is stopped for the whole company, so Tech lead wouldn't start.",
+            text: "Nothing changed: Avalon Flow is stopped for the whole company, so Tech lead wouldn't start.",
           });
           assert.strictEqual(yield* techPausedAt(ctx), paused);
           yield* sql`UPDATE kin_org_state SET paused = 0, paused_at = NULL, paused_by = NULL,
@@ -1597,17 +1597,17 @@ it.effect.each([
         card!.state.detail.replace(/\s+/g, " "),
         [
           copies === 3
-            ? `Kin has had 3 mails from ${harborAddress} in the Tidewater Freight mailbox ops@tidewater.example since 24 Nov. The mail server that received them confirmed they were sent by harborbank.example. Kin noticed this address because it matches Harbor Bank, the bank in Company details, and the mails mention the account ending 4821.`
-            : `Kin has had 1 mail from ${harborAddress} in the Tidewater Freight mailbox ops@tidewater.example since 24 Nov. The mail server that received it confirmed it was sent by harborbank.example. Kin noticed this address because it matches Harbor Bank, the bank in Company details, and the mail ${variant.phrase.replace("mention", "mentions")}.`,
+            ? `Avalon Flow has had 3 mails from ${harborAddress} in the Tidewater Freight mailbox ops@tidewater.example since 24 Nov. The mail server that received them confirmed they were sent by harborbank.example. Avalon Flow noticed this address because it matches Harbor Bank, the bank in Company details, and the mails mention the account ending 4821.`
+            : `Avalon Flow has had 1 mail from ${harborAddress} in the Tidewater Freight mailbox ops@tidewater.example since 24 Nov. The mail server that received it confirmed it was sent by harborbank.example. Avalon Flow noticed this address because it matches Harbor Bank, the bank in Company details, and the mail ${variant.phrase.replace("mention", "mentions")}.`,
           ...("sibling" in variant
             ? [
-                `Kin already counts Harbor Bank's alerts from ${siblingAddress}. This is a different address.`,
+                `Avalon Flow already counts Harbor Bank's alerts from ${siblingAddress}. This is a different address.`,
               ]
             : []),
           `If you say yes, each alert from this address ${variant.gives} becomes a Bank transaction, marked Unexplained, and the ${copies === 3 ? "3 mails already here are" : "1 mail already here is"} added. Nothing is marked paid without you.`,
           ...("multiple" in variant
             ? [
-                "Kin won't count alerts about accounts ending 7310 unless you add that account in Settings.",
+                "Avalon Flow won't count alerts about accounts ending 7310 unless you add that account in Settings.",
               ]
             : []),
           "Say yes only if you know Harbor Bank sends alerts from exactly this address. Anyone can set up an address that looks like a bank's.",
@@ -1624,7 +1624,7 @@ it.effect.each([
         yield* tap(ctx, posted.widgetId, "option-1");
         assert.deepStrictEqual(yield* outcomeOf(ctx), {
           title: "Done",
-          text: `Kin will count alerts from ${harborAddress} about the account ending 4821.`,
+          text: `Avalon Flow will count alerts from ${harborAddress} about the account ending 4821.`,
         });
         const [approved] = yield* BankSenders.list(ctx.orgId);
         assert.include(approved, { state: "approved" });
@@ -1654,7 +1654,7 @@ it.effect.each([
         yield* tap(ctx, posted.widgetId, "option-2");
         assert.deepStrictEqual(yield* outcomeOf(ctx), {
           title: "No",
-          text: "Kin won't ask about this address again. To count its alerts, add it in Settings under Bank alert addresses.",
+          text: "Avalon Flow won't ask about this address again. To count its alerts, add it in Settings under Bank alert addresses.",
         });
         assert.include(
           yield* Effect.flip(KinRecommend.askAgain(ctx.orgId, ctx.owner.personId, posted.recId)),
@@ -1702,7 +1702,7 @@ it.each([
     const domain = address.slice(address.indexOf("@") + 1);
     assert.include(
       noticed,
-      `confirmed it was sent by ${domain}. ${owns === undefined ? "Kin noticed" : `${owns} Kin noticed`}`,
+      `confirmed it was sent by ${domain}. ${owns === undefined ? "Avalon Flow noticed" : `${owns} Avalon Flow noticed`}`,
     );
   },
 );
@@ -1882,14 +1882,17 @@ it.effect(
           options: ReadonlyArray<{ label: string }>;
         };
         assert.strictEqual(state.question, "Read bills from billing@harbor.example?");
-        assert.include(state.detail, "Kin saw 2 mails from this address that look like bills");
+        assert.include(
+          state.detail,
+          "Avalon Flow saw 2 mails from this address that look like bills",
+        );
         assert.include(
           state.detail,
           "Approving lets mail from this exact address, when its mail server vouches for it, become suggested expenses.",
         );
         assert.include(
           state.detail,
-          "Approving also reads the mail Kin held from it in the last 30 days.",
+          "Approving also reads the mail Avalon Flow held from it in the last 30 days.",
         );
         assert.include(state.detail, "Nothing counts in Money until you keep it.");
         assert.deepStrictEqual(
@@ -2120,7 +2123,7 @@ it.effect(
           VALUES (${ctx.orgId}, 'hold', ${address}, 'mailbox', 'message', 'thread', ${now})`;
         assert.deepStrictEqual(
           yield* meera["kin.billSenders.add"]({ ...ref, address: " BILLS@INKSPOT.EXAMPLE " }),
-          { message: "Kin will read held bills from bills@inkspot.example." },
+          { message: "Avalon Flow will read held bills from bills@inkspot.example." },
         );
         assert.deepStrictEqual(
           yield* ctx.sql`SELECT address, message_id, state FROM kin_bill_mail WHERE org_id = ${ctx.orgId}`,

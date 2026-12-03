@@ -80,14 +80,14 @@ const declaring = (bytes: Buffer, name: string, size: number) => {
   throw new Error(`no ${name}`);
 };
 
-const TOO_LARGE = "unpacks to more than Kin reads in one file";
+const TOO_LARGE = "unpacks to more than Avalon Flow reads in one file";
 
 /** Both of Kin's ZIP readers on one file: the office checker's reason and the statement reader's. */
 const bothRefuse = async (bytes: Uint8Array, reason: string) => {
   assert.strictEqual(await typeMismatch("xlsx", bytes), `it's an XLSX that ${reason}`);
   assert.deepStrictEqual(await readStatementFile(bytes), {
     _tag: "unreadable",
-    reason: `Kin doesn't open this spreadsheet: it ${reason}.`,
+    reason: `Avalon Flow doesn't open this spreadsheet: it ${reason}.`,
   });
 };
 
@@ -100,7 +100,7 @@ it("refuses a ZIP past a cap, or cut short, the same through the office checker 
       TOO_LARGE,
     ],
     [
-      "a part larger than any Kin reads",
+      "a part larger than any Avalon Flow reads",
       declaring(xlsx(STATEMENT), "xl/worksheets/sheet1.xml", 300 * 1024 * 1024),
       TOO_LARGE,
     ],
@@ -158,6 +158,6 @@ it("reads a real-shaped XLSX and DOCX through both callers", async () => {
   // A letter is no statement: the statement reader says what it lacks, in the same words.
   assert.deepStrictEqual(await readStatementFile(letter), {
     _tag: "unreadable",
-    reason: "Kin doesn't open this spreadsheet: it has no xl/workbook.xml.",
+    reason: "Avalon Flow doesn't open this spreadsheet: it has no xl/workbook.xml.",
   });
 });

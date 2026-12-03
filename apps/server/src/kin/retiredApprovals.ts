@@ -20,26 +20,28 @@ import { KinLevelControl } from "./levels/LevelControl.ts";
 import { ownerLevel } from "./people/KinAccess.ts";
 
 const group = RpcGroup.make(...KinApprovalRpcs, ...KinLevelRpcs);
-const message = "Approvals were removed from Kin. Nothing waits on you here.";
+const message = "Approvals were removed from Avalon Flow. Nothing waits on you here.";
 const unavailable = Effect.fail(new KinApprovalError({ reason: "unavailable", message }));
 const levelUnavailable = Effect.fail(new KinChatError({ reason: "unavailable", message }));
 const disabled = new KinApprovalError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 const levelDisabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 const levelDefect = (cause: unknown) =>
   Effect.logWarning("Kin RPC defect.", cause).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 
 const failed = () =>
-  new KinApprovalError({ reason: "unavailable", message: "Kin audit is unavailable." });
+  new KinApprovalError({ reason: "unavailable", message: "Avalon Flow audit is unavailable." });
 
 export const makeKinRetiredApprovalHandlers = Effect.fn("makeKinRetiredApprovalHandlers")(
   function* (

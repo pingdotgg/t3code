@@ -92,7 +92,7 @@ export const partnersOwed = Effect.fn("KinPartnersOwed.read")(function* (
         group.personId !== null
           ? (names.get(group.personId) ?? "a former teammate")
           : group.address === ""
-            ? "a partner Kin can't name"
+            ? "a partner Avalon Flow can't name"
             : group.address!,
       address: group.address === "" ? null : group.address,
       owed: addUp(

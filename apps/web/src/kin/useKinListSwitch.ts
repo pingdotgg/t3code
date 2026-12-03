@@ -46,11 +46,11 @@ export function useKinListSwitch(): KinListSwitch | null {
 }
 
 /** What the sidebar's mark names, or null where it stays T3 Code's home link. */
-export function useKinBrandProduct(): "Kin" | "Code" | null {
+export function useKinBrandProduct(): "Avalon Flow" | "Code" | null {
   const kinSwitch = useKinListSwitch();
   // A teammate's session and the Kin web app have no coding threads to switch to or go home to.
-  if (isChatOnlySession() || KIN_WEB_ONLY) return "Kin";
+  if (isChatOnlySession() || KIN_WEB_ONLY) return "Avalon Flow";
   // With Kin on, the mark names the area you're in; the destinations above the list move between them.
-  if (kinSwitch !== null) return kinSwitch.current === "kin" ? "Kin" : "Code";
+  if (kinSwitch !== null) return kinSwitch.current === "kin" ? "Avalon Flow" : "Code";
   return null;
 }

@@ -236,7 +236,7 @@ export const tableTooLarge = (
   inputs: Readonly<Record<string, Value>>,
 ): string | undefined => {
   const reason =
-    "this recipe's sheets grow too large for Kin to write: keep each sheet to the rows and columns it needs";
+    "this recipe's sheets grow too large for Avalon Flow to write: keep each sheet to the rows and columns it needs";
   let cells = 0;
   let textChars = 0;
   for (const sheet of recipe.sheets) {

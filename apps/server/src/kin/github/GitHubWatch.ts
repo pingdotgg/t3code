@@ -42,9 +42,10 @@ import { AGENT_POSTS_FILE, GH_APP_FOLDER } from "./ghSign.ts";
 import {
   type DecideContext,
   decideTriggers,
+  GITHUB_TRIGGER_WORDS,
   isAgentsOwn,
   isTriage,
-  KIN_LABEL,
+  isWakeLabel,
   TRIAGE_REPLIES,
   triageReplies,
   type ThreadComment,
@@ -114,7 +115,7 @@ const IDLE_KEPT_MS = 30 * MINUTE_MS;
 const PERMISSION_KEPT_MS = 10 * MINUTE_MS;
 
 export const capNote = (count: number) =>
-  `I've replied ${count} times here in an hour, so I'm stopping for now; say /kin again to continue.`;
+  `I've replied ${count} times here in an hour, so I'm stopping for now; say /${GITHUB_TRIGGER_WORDS[0]} again to continue.`;
 
 export interface ApiAnswer {
   /** 0 when gh couldn't reach GitHub or holds no login. */
@@ -215,12 +216,12 @@ export const ghApiLayer = Layer.effect(
 /** The plain words for a failed look, and how to fix it. */
 const problemOf = (answer: ApiAnswer) => {
   if (answer.status === 401 || /bad credentials|HTTP 401/i.test(answer.text))
-    return "GitHub signed Kin out. Reconnect GitHub in Settings → Connections.";
+    return "GitHub signed Avalon Flow out. Reconnect GitHub in Settings → Connections.";
   if (answer.status === 403 || answer.status === 404)
     return "This GitHub login can't read notifications. Reconnect GitHub, or use a token with the repo and notifications scopes.";
   if (answer.status === 0)
-    return "Kin couldn't reach GitHub just now. It tries again in a few minutes.";
-  return `GitHub answered ${answer.status}. Kin tries again in a few minutes.`;
+    return "Avalon Flow couldn't reach GitHub just now. It tries again in a few minutes.";
+  return `GitHub answered ${answer.status}. Avalon Flow tries again in a few minutes.`;
 };
 
 const Login = Schema.Struct({ login: Schema.String, type: Schema.optional(Schema.String) });
@@ -481,21 +482,25 @@ export const writesTo = Effect.fn("KinGitHubWatch.writesTo")(function* (
   return WRITE_ROLES.has(found.value.permission) || WRITE_ROLES.has(found.value.role_name ?? "");
 });
 
-/** Who last applied the `kin` label to an issue or PR, from its first page of events. */
-const labelActor = Effect.fn("KinGitHubWatch.labelActor")(function* (
+/** The latest applier of each active wake label, newest first, from the first page of events. */
+const labelActors = Effect.fn("KinGitHubWatch.labelActor")(function* (
   get: (path: string) => Effect.Effect<ApiAnswer>,
-  repo: string,
-  number: number,
+  { repo, number, labels }: ThreadSnapshot,
 ) {
   const pageSize = 100;
   const answer = yield* get(`repos/${repo}/issues/${number}/events?per_page=${pageSize}`);
   const found = answer.status === 200 ? decodeIssueEvents(answer.body) : Option.none();
   if (Option.isNone(found)) return undefined;
-  const login = found.value.findLast(
-    (event) => event.event === "labeled" && event.label?.name.toLowerCase() === KIN_LABEL,
-  )?.actor?.login;
+  const active = new Set(labels.filter(isWakeLabel).map((label) => label.toLowerCase()));
+  const logins: string[] = [];
+  for (let index = found.value.length - 1; index >= 0 && active.size > 0; index--) {
+    const event = found.value[index];
+    if (event?.event !== "labeled" || event.label === undefined) continue;
+    if (active.delete(event.label.name.toLowerCase()) && event.actor?.login !== undefined)
+      logins.push(event.actor.login);
+  }
   return {
-    login,
+    logins,
     latest: found.value.length < pageSize && !/rel="next"/i.test(answer.headers.link ?? ""),
   };
 });
@@ -713,7 +718,7 @@ export const diffGoesOn = (rest: number, from: number) =>
   `…[the diff goes on for ${rest} more characters: read them with kin_github_diff, from ${from}]`;
 /** Where Kin's read of a diff stopped short of its end. */
 const DIFF_CUT_SHORT =
-  "…[GitHub's answer stopped here, so Kin couldn't read the rest of this diff: your review is partial]";
+  "…[GitHub's answer stopped here, so Avalon Flow couldn't read the rest of this diff: your review is partial]";
 
 /** A PR's diff as the server reads it for a turn with no shell, its first `DIFF_CAP` characters. */
 export const readDiff = (
@@ -729,7 +734,7 @@ export const readDiff = (
         const cut = pieceEnd(text, DIFF_CAP);
         const note =
           at.canReadOn === false
-            ? "…[Kin only shows the first part of this diff here.]"
+            ? "…[Avalon Flow only shows the first part of this diff here.]"
             : diffGoesOn(text.length - cut, cut);
         return `${text.slice(0, cut)}\n${note}`;
       }
@@ -1538,7 +1543,7 @@ export const make = Effect.gen(function* () {
       labeledBy: "",
     };
     const possible = [...decideTriggers(current, everyone)];
-    // A stranger's apparent /kin can hide a triage candidate in the all-writers pass.
+    // A stranger's apparent call can hide a triage candidate in the all-writers pass.
     if (triageFrom !== undefined)
       possible.push(
         ...decideTriggers(current, { ...everyone, writes: () => false }).filter(({ kind }) =>
@@ -1564,10 +1569,9 @@ export const make = Effect.gen(function* () {
     if (open.some(({ kind }) => isTriage(kind))) logins.add(current.author);
     for (const comment of replyComments) logins.add(comment.author);
     const label = open.some((one) => one.kind === "label")
-      ? yield* labelActor(get, current.repo, current.number)
+      ? yield* labelActors(get, current)
       : undefined;
-    const labeledBy = label?.login;
-    if (labeledBy !== undefined) logins.add(labeledBy);
+    for (const login of label?.logins ?? []) logins.add(login);
     const writers = new Set<string>();
     for (const login of logins)
       if (yield* canWrite(orgId, current.repo, login, account.login, now))
@@ -1575,7 +1579,7 @@ export const make = Effect.gen(function* () {
     const decide: DecideContext = {
       ...base,
       writes: (login) => writers.has(login.toLowerCase()),
-      labeledBy,
+      labeledBy: label?.logins.find((login) => writers.has(login.toLowerCase())),
       labelActorKnown: label?.latest === true,
     };
     const triggerTime = ({ kind, reactTo }: Trigger) => {
@@ -2020,7 +2024,7 @@ const ownerReview = Effect.fn("KinGitHubWatch.review")(
       Effect.succeed<Sent>({
         _tag: "refused",
         reason: "unavailable",
-        message: "Kin couldn't read its repo list.",
+        message: "Avalon Flow couldn't read its repo list.",
       }),
   }),
 );
@@ -2104,10 +2108,10 @@ const decodePostedComment = Schema.decodeUnknownOption(
 // Words under eval: change them only with the triage cases.
 const COMMENT_SEND = {
   notCompany: "That repo isn't the company's. Nothing was posted.",
-  app: (repo: string) => `Kin's GitHub App isn't installed on ${repo}. Nothing was posted.`,
+  app: (repo: string) => `Avalon Flow's GitHub App isn't installed on ${repo}. Nothing was posted.`,
   disconnected: "GitHub isn't connected. The owner connects it in Settings, Connections.",
   rejected: (status: number) => `GitHub didn't post the comment (HTTP ${status}).`,
-  unavailable: "Kin couldn't read its repo list. Nothing was posted.",
+  unavailable: "Avalon Flow couldn't read its repo list. Nothing was posted.",
 };
 
 type SentIssueComment =
@@ -2202,7 +2206,7 @@ export const postedResult = (
   review?: "asked" | "kins" | "outside",
   checks?: string,
 ) => {
-  const asOwner = sent.asOwner ? " as the owner: Kin's GitHub App can't write there" : "";
+  const asOwner = sent.asOwner ? " as the owner: Avalon Flow's GitHub App can't write there" : "";
   return {
     status: "posted" as const,
     url: sent.url,
@@ -2212,13 +2216,13 @@ export const postedResult = (
         : review === "kins"
           ? `Posted on the PR${asOwner}. If nothing in it blocks, end with kin_skip; if it blocks, send the owner the one sentence your instructions shape, with the link.`
           : review === "outside"
-            ? "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more."
+            ? "Posted on the PR as a comment. Avalon Flow tells the owner itself if it blocks; write nothing more."
             : sent.asOwner
-              ? "Posted on the PR as the owner: Kin's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
+              ? "Posted on the PR as the owner: Avalon Flow's GitHub App can't write there. Tell the owner in one line with the link, and that it went out as them."
               : "Posted on the PR. Tell the owner in one line with the link.") +
       (checks === undefined || review === "outside" || review === "kins"
         ? ""
-        : ` Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`),
+        : ` Avalon Flow added this line to the review: "${checks}" Say it as written; you ran no tests.`),
   };
 };
 
@@ -2254,7 +2258,7 @@ export const ownerGitHubReview = Effect.fn("KinGitHubWatch.ownerGitHubReview")(f
   if (!head)
     return yield* new KinChatError({
       reason: "unavailable",
-      message: "Kin couldn't read the pull request's head. Nothing was posted.",
+      message: "Avalon Flow couldn't read the pull request's head. Nothing was posted.",
     });
   const author = pull?.user?.login;
   const inside =

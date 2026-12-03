@@ -26,6 +26,7 @@ import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { KinLevelGate } from "../lead/LevelGate.ts";
 import { inheritOutside, OUTSIDE_REFUSAL, stampEvent } from "../lead/OutsideContent.ts";
 import * as KinPersistence from "../persistence/KinPersistence.ts";
+import { numberSenses } from "../pulse/senses/numbers.ts";
 import * as KinSchedules from "../triggers/kinSchedules.ts";
 import { recordingSchedules } from "../triggers/kinSchedules.testkit.ts";
 import { answerChange } from "../work/companyProfile.ts";
@@ -219,6 +220,83 @@ const dailyUsers = {
   feed: { source: SOURCE, every: "day" as const, at: "08:00" },
 };
 
+const seedNativeFeed = Effect.fn("NumbersWatchTest.seedNativeFeed")(function* (scheduleId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
+      project_id, workspace_strategy_json, model_selection_json, runtime_mode, interaction_mode,
+      created_by, creation_source, created_at, updated_at, last_run_status, run_count)
+    VALUES (${KinSchedules.scheduleTaskId(orgId, scheduleId)}, 'Invented feed', ${SOURCE}, 1,
+      '{"type":"fixed_time","timeOfDay":"08:00"}', 'project', '{}', '{}', 'approval-required',
+      'plan', 'system', 'server', ${at}, ${at}, 'never', 0)`;
+});
+
+const enabledFeed = Effect.gen(function* () {
+  yield* seed;
+  yield* turn(1);
+  yield* watch(scope, dailyUsers);
+  yield* answer((yield* cards)[0]!.widgetId, ownerId);
+  yield* makeFeeds(orgId, yield* KinSchedules.KinSchedules);
+  const scheduleId = saves[0]!.scheduleId;
+  yield* seedNativeFeed(scheduleId);
+  return scheduleId;
+});
+
+it.effect("an orphaned Figures feed produces neither a fetch instruction nor a stale warning", () =>
+  Effect.gen(function* () {
+    const scheduleId = yield* enabledFeed;
+    const sql = yield* SqlClient.SqlClient;
+    assert.isDefined(yield* feedTurn(orgId, scheduleId, NOW));
+    yield* sql`DELETE FROM scheduled_tasks WHERE task_id = ${KinSchedules.scheduleTaskId(orgId, scheduleId)}`;
+    assert.isUndefined(yield* feedTurn(orgId, scheduleId, NOW));
+    const facts = yield* numberSenses({
+      orgId,
+      at: NOW + 3 * 24 * 60 * 60_000,
+      zone: "UTC",
+      chief: lead,
+      finance: lead,
+      tech: undefined,
+      liveAgents: new Set([lead]),
+    });
+    assert.isFalse(facts.some((fact) => fact.sense === "number_stale"));
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("company Stop leaves an unchanged Figures proposal confirmable", () =>
+  Effect.gen(function* () {
+    yield* enabledFeed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* turn(2);
+    yield* watch(scope, { ...dailyUsers, numbers: [{ name: "Daily users", below: "900" }] });
+    const card = (yield* cards).at(-1)!;
+    yield* sql`INSERT INTO kin_org_state (org_id, paused, paused_at, paused_by)
+      VALUES (${orgId}, 1, ${NOW}, ${ownerId})`;
+    assert.deepInclude(yield* answer(card.widgetId, ownerId), { title: "Watching" });
+    assert.equal((yield* watched).find((number) => number.key === "G-1")?.below, "900");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an intact enabled feed still produces stale warnings after its keeper retires", () =>
+  Effect.gen(function* () {
+    yield* enabledFeed;
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE kin_agents SET retired_at = ${at}
+      WHERE org_id = ${orgId} AND agent_id = ${lead}`;
+    const facts = yield* numberSenses({
+      orgId,
+      at: NOW + 3 * 24 * 60 * 60_000,
+      zone: "UTC",
+      chief: undefined,
+      finance: undefined,
+      tech: undefined,
+      liveAgents: new Set(),
+    });
+    assert.deepEqual(
+      facts.filter((fact) => fact.sense === "number_stale").map((fact) => fact.key),
+      ["number_stale:G-1:asOf=none", "number_stale:G-2:asOf=none"],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "an agent proposes numbers on one card; the owner's Confirm makes them and one feed in their chat",
   () =>
@@ -301,10 +379,11 @@ it.effect(
         },
       );
       const scheduleId = saves[0]!.scheduleId;
+      yield* seedNativeFeed(scheduleId);
 
       // Its run asks for every number it keeps from that source, as of yesterday.
       assert.deepStrictEqual(yield* feedTurn(orgId, scheduleId, NOW), {
-        text: `Record "Daily users" (G-1) and "Weekly users" (G-2) from "${SOURCE}" as of 2026-11-11. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Kin tells you separately if a number is outside its limit.`,
+        text: `Record "Daily users" (G-1) and "Weekly users" (G-2) from "${SOURCE}" as of 2026-11-11. If this is the first run, record up to 28 days back. If the source can't be read, say so in one line and record nothing. When it is recorded, end with kin_skip: a fetch that worked needs no message, and Avalon Flow tells you separately if a number is outside its limit.`,
       });
       // The keeper's prompt says where and when it fetches them.
       yield* turn(2);
@@ -497,8 +576,8 @@ it.effect(
         ],
       });
       assert.deepStrictEqual(counted.proposed, [
-        'Watch "Open deals": speak up below 5; Kin counts Deals in open or waiting, higher is better',
-        'Watch "Money in": no limit; Kin works out money received from its own records',
+        'Watch "Open deals": speak up below 5; Avalon Flow counts Deals in open or waiting, higher is better',
+        'Watch "Money in": no limit; Avalon Flow works out money received from its own records',
       ]);
     }).pipe(Effect.provide(layer)),
 );

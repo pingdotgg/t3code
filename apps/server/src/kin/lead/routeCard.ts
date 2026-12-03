@@ -39,7 +39,7 @@ export const forwardEventId = (messageId: string) =>
 
 const isChatError = Schema.is(KinChatError);
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 
 /** A teammate's own stored message in their direct chat with a lead, and who they are. */
 export type TeammateAsk = {
@@ -112,7 +112,7 @@ export const forward = Effect.fn("KinRouteCard.forward")(function* (input: {
       Effect.mapError((error) =>
         isChatError(error)
           ? error
-          : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+          : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
       ),
     );
   yield* stampEvent(orgId, eventId, input.outside);

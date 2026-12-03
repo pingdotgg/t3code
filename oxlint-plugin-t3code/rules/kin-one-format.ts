@@ -63,7 +63,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Kin writes money, days and times and judges local hosts from one source each, never a copy at the call site.",
+        "Avalon Flow writes money, days and times and judges local hosts from one source each, never a copy at the call site.",
     },
     schema: [],
   },

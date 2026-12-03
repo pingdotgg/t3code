@@ -57,6 +57,7 @@ import { stakeholders } from "./stakes.ts";
 import { TEAM_ROOM_MUTED, TEAM_ROOM_TITLE, namedAgents, teamRoomOf } from "./teamRoom.ts";
 import * as Turns from "./turns.ts";
 import { keySentSql } from "../chat/keySent.ts";
+import { scheduleState } from "../triggers/scheduleLive.ts";
 
 const Name = TrimmedNonEmptyString.check(Schema.isMaxLength(80));
 const Intent = Schema.Literals(["answer", "evidence", "objection", "decision", "question"]);
@@ -184,10 +185,10 @@ const encodeJson = Schema.encodeSync(Json);
 const NOTHING = "Nothing was posted.";
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
-const missing = (message = "Kin record not found.") =>
+const missing = (message = "Avalon Flow record not found.") =>
   new KinChatError({ reason: "not_found", message });
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 const isChatError = Schema.is(KinChatError);
 const guarded =
   (label: string) =>
@@ -823,7 +824,7 @@ const make = Effect.gen(function* () {
           ORDER BY created_at LIMIT 1`;
         if (mine !== undefined)
           return yield* refuse(
-            `Kin already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
+            `Avalon Flow already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
           );
         const room = yield* ensureRoom(ctx.orgId);
         const all = yield* agents(ctx.orgId);
@@ -1018,11 +1019,13 @@ const make = Effect.gen(function* () {
           return yield* refuse(
             open === undefined
               ? "No Team-room discussion is open. team_open starts one: the question, whose call it is and who joins."
-              : "It isn't your turn in any Team-room discussion. Kin wakes you when it is.",
+              : "It isn't your turn in any Team-room discussion. Avalon Flow wakes you when it is.",
           );
         }
         if (mine.length === 0)
-          return yield* refuse("It isn't your turn in that discussion. Kin wakes you when it is.");
+          return yield* refuse(
+            "It isn't your turn in that discussion. Avalon Flow wakes you when it is.",
+          );
         if (mine.length > 1)
           return yield* refuse(
             `You hold a turn in ${mine.map((m) => m.discussionId).join(" and ")}: say which in discussion.`,
@@ -1190,10 +1193,11 @@ const make = Effect.gen(function* () {
           d.org_id AS "orgId", a.owner_person_id AS owner FROM kin_discussions d
         JOIN kin_agents a ON a.org_id = d.org_id AND a.agent_id = d.opened_by_agent_id
         WHERE d.final = 1 AND d.told_at IS NULL AND d.origin = 'agent'
-          AND NOT EXISTS (SELECT 1 FROM kin_schedules s JOIN scheduled_tasks t ON t.task_id = s.task_id
-            JOIN kin_agents o ON o.org_id = s.org_id AND o.agent_id = s.agent_id
-            WHERE s.org_id = d.org_id AND o.owner_person_id = a.owner_person_id AND s.check_in = 1
-              AND s.deleted_at IS NULL AND t.enabled = 1)
+          AND NOT EXISTS (SELECT 1 FROM kin_org_state o WHERE o.org_id = d.org_id AND o.paused = 1)
+          AND NOT EXISTS (SELECT 1 FROM (${scheduleState(sql)}) s
+            WHERE s.org_id = d.org_id AND s.owner_person_id = a.owner_person_id
+              AND s.check_in = 1 AND s.live
+              AND (s.next_run_at IS NOT NULL OR s.pending_enabled = 1))
         ORDER BY d.org_id`;
       for (const { orgId, owner } of held)
         if ((yield* personQuietUntil(orgId, owner, now).pipe(access)) === undefined)

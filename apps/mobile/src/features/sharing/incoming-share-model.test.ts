@@ -445,6 +445,44 @@ describe("incoming native shares", () => {
     expect(removeOwnedFile.mock.calls.map(([uri]) => uri)).toEqual([resolvedUri, payloadUri]);
   });
 
+  it("names an image from its raw Android display name when a mixed share skips resolution", async () => {
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const persistFile = vi.fn(async (_uri: string, name: string) => `file:///documents/${name}`);
+
+    const result = await buildIncomingShareDraft({
+      id: "share-mixed",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        {
+          shareType: "image",
+          value: "content://com.android.providers.media.documents/document/image%3A42",
+          mimeType: "image/png",
+          originalName: "vacation.png",
+        },
+        {
+          shareType: "file",
+          value: "content://com.android.providers.media.documents/document/document%3A99",
+          mimeType: "application/pdf",
+          originalName: "notes.pdf",
+        },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => pngBase64,
+        persistFile,
+        readSize: async () => 68,
+        removeOwnedFile: () => {},
+      },
+    });
+
+    expect(result.attachments.map((attachment) => attachment.name)).toEqual([
+      "vacation.png",
+      "notes.pdf",
+    ]);
+    expect(persistFile.mock.calls.map(([, name]) => name)).toEqual(["vacation.png", "notes.pdf"]);
+  });
+
   it("uses current server support and limits when selecting a reserved share", () => {
     const file = {
       id: "file-1",
@@ -680,18 +718,18 @@ describe("share cleanup ownership", () => {
         cacheUri: `${data}/cache/`,
         otherRootUris: [`${data}/files/`],
       });
-    const copy = `${data}/cache/shared-0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11`;
+    const copy = `${data}/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11`;
     expect(owned(`file:${copy.slice("file://".length)}/report.pdf`)).toBe(true);
     expect(
       owned(
-        "file:///data/data/codes.t3.app/cache/shared-0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
+        "file:///data/data/codes.t3.app/cache/expo-sharing/0b0e3f0c-6c1d-4b53-9d0a-2f6f1c3a9e11/a.png",
       ),
     ).toBe(true);
     for (const uri of [
       `${data}/files/t3-composer-attachments/id-report.pdf`,
       `${data}/files/SQLite/state.db`,
       `${data}/cache/http-cache/journal`,
-      `${data}/cache/shared-notes/notes.txt`,
+      `${data}/cache/expo-sharing/notes/notes.txt`,
       `${copy}/..%2F..%2Ffiles%2FSQLite%2Fstate.db`,
       copy,
     ]) {

@@ -5,7 +5,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
 import { keySentSql } from "../chat/keySent.ts";
-import { accessSql } from "../people/KinAccess.ts";
+import { isOwnerLevelSql } from "../people/KinAccess.ts";
 import { NUDGE_PREFIX } from "../reply/promises.ts";
 import { dayIn } from "../work/money.ts";
 import { ownerZone } from "../work/recordRows.ts";
@@ -242,7 +242,7 @@ export const openDeclines = Effect.fn("KinDeclines.open")(function* (input: {
     input.at,
     sql`
     EXISTS (SELECT 1 FROM kin_people reader WHERE reader.org_id = h.org_id
-      AND reader.person_id = ${input.personId} AND ${sql.literal(accessSql("reader"))} IN ('owner', 'co_owner'))`,
+      AND reader.person_id = ${input.personId} AND ${sql.literal(isOwnerLevelSql("reader"))})`,
   );
   if (live.length === 0) return live;
   const keys = yield* encodeKeys(live.map(({ holdId }) => PREFIX + holdId));

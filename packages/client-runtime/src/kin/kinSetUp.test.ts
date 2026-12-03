@@ -39,6 +39,6 @@ it("asks the live Chief of staff, the same one on every client", () => {
 
 it("ends the intro's answer with one full stop, whatever the answer ended with", () => {
   expect(kinIntroSetUpLine("Chief of staff", "Candles, sold online.")).toBe(
-    "You said you sell: Candles, sold online. Say hello and Chief of staff will suggest how to set Kin up for that.",
+    "You said you sell: Candles, sold online. Say hello and Chief of staff will suggest how to set Avalon Flow up for that.",
   );
 });

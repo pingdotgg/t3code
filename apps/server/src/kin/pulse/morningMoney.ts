@@ -155,7 +155,7 @@ const reminderClauses = Effect.fn("KinMorningMoney.reminders")(function* (input:
         ? `a ${input.noun}${to === "" ? "" : ` to ${to}`} waits on your Confirm${open.agent === null ? "" : ` in ${open.agent}'s chat`}`
         : went !== undefined
           ? `${input.noun} sent ${formatKinWhen(went, "day", { zone, locale: KIN_TEXT_LOCALE }).replace(/,/g, "")}`
-          : `no ${input.noun} sent through Kin yet`,
+          : `no ${input.noun} sent through Avalon Flow yet`,
     );
   }
   return clauses;

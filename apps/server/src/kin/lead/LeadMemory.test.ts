@@ -739,7 +739,7 @@ it.live(
         for (const [quote, sourceEventId, refusal] of [
           ["The demo client prefers PDF reports", "fixture-event", "isn't in the message"],
           ["Invented teammate note", "fixture-event", "isn't in the message"],
-          ["Invented teammate note", "member-event", "Kin record not found."],
+          ["Invented teammate note", "member-event", "Avalon Flow record not found."],
         ] as const)
           assert.include(yield* refusedQuote({ ...input, quote, sourceEventId }), refusal);
         const quoted = { ...input, quote: "The demo client wants every report as a PDF" };
@@ -884,7 +884,7 @@ it.live(
         assert.strictEqual(first.scheduled, "due_card");
         assert.strictEqual(
           first.note,
-          "No question was posted. Planned for its due time: a card asking to start, move or cancel it; Kin checks then who and what still stand. Nothing starts on its own then, so confirm that they will be asked, not that it will start.",
+          "No question was posted. Planned for its due time: a card asking to start, move or cancel it; Avalon Flow checks then who and what still stand. Nothing starts on its own then, so confirm that they will be asked, not that it will start.",
         );
         // A due start asks first while LEAD-11's stop switch is unbuilt: the note says so.
         for (const [onDue, ask, scheduled, asks, planned] of [
@@ -913,7 +913,7 @@ it.live(
         assert.strictEqual(asked.scheduled, "ask_follow_up");
         assert.strictEqual(
           asked.note,
-          "No question was posted. Planned for its due time: a follow-up to ask Member; Kin checks then who and what still stand.",
+          "No question was posted. Planned for its due time: a follow-up to ask Member; Avalon Flow checks then who and what still stand.",
         );
         yield* sql`UPDATE kin_people SET away_until = '2026-11-16'
           WHERE org_id = ${orgId} AND person_id = 'fixture-member'`;

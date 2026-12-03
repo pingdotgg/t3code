@@ -45,7 +45,7 @@ export const requireRefreshObserver = (services: Context.Context<never>) =>
   Context.getOrUndefined(services, KinRefreshObserver) === undefined
     ? Effect.die(
         new Error(
-          "Kin's services were built without the refresh hub (KinRefreshHub.layer), so no change would reach open screens.",
+          "Avalon Flow's services were built without the refresh hub (KinRefreshHub.layer), so no change would reach open screens.",
         ),
       )
     : Effect.void;

@@ -1,8 +1,9 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  RunId,
+import {
+  ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type RunId,
 } from "@t3tools/contracts";
 
 /**
@@ -13,6 +14,7 @@ import type {
  */
 export type SetupFailure = "signin" | "access" | "model" | "program";
 export function setupFailure(failure: OrchestrationV2ProviderFailure): SetupFailure | null {
+  if (failure.code === ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE) return "program";
   if (failure.message.includes("program exited before the turn started")) return "program";
   if (failure.code === "authentication_failed" || failure.code === "api_error_401") return "signin";
   if (failure.code === "api_error_403" || failure.class === "permission_error") return "access";
@@ -224,7 +226,7 @@ const TOOL_LABELS: ReadonlyArray<readonly [RegExp, string | null]> = [
   [/(?:^|__|\.)memory_\w+$/, "Making a note"],
   [/(?:^|__|\.)kin_defer$/, "Setting a reminder"],
   [/(?:^|__|\.)kin_leads$/, "Checking who handles this"],
-  [/(?:^|__|\.)kin_computer$/, "Checking Kin's computer"],
+  [/(?:^|__|\.)kin_computer$/, "Checking Avalon Flow's computer"],
   [/(?:^|__|\.)people_read$/, "Checking who's on the team"],
   [/(?:^|__|\.)people_update$/, "Updating a profile"],
   [/(?:^|__|\.)away_set$/, "Noting when you're away"],
@@ -253,7 +255,7 @@ const TOOL_LABELS: ReadonlyArray<readonly [RegExp, string | null]> = [
   [/(?:^|__|\.)kin_github_read$/, "Reading a repository"],
   [/(?:^|__|\.)kin_github_review_ask$/, "Starting a pull request review"],
   [/(?:^|__|\.)kin_github_link$/, "Linking GitHub to Work"],
-  [/(?:^|__|\.)kin_github_watch$/, "Checking which repos Kin watches"],
+  [/(?:^|__|\.)kin_github_watch$/, "Checking which repos Avalon Flow watches"],
   [/(?:^|__|\.)kin_github_\w+$/, "Checking GitHub"],
   [/(?:^|__|\.)kin_chat_read$/, "Reading the chat"],
   [/(?:^|__|\.)kin_chat_post$/, "Writing"],

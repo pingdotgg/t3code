@@ -110,14 +110,14 @@ export const kinMockProblems = (
   Object.entries(mocks ?? {}).flatMap(([name, mock]) => {
     const tool = (world?.kinKey === true ? KIN_KEY_TOOLS : KIN_TOOLS).get(name);
     if (tool === undefined)
-      return known.has(name) ? [] : [`mocks ${name}, which no Kin toolkit or catalog has`];
+      return known.has(name) ? [] : [`mocks ${name}, which no Avalon Flow toolkit or catalog has`];
     return answers(mock, name).flatMap(({ at, answer: raw }) => {
       if (raw === "default")
         return [`${at} is "default", answered {"ok":true}, which ${name} never returns`];
       const answer = filledKinMock(raw, world, "arg");
       const unfilled = JSON.stringify(answer ?? null).match(/\{\{[^}]*\}\}/);
       if (unfilled !== null)
-        return [`${at} has a placeholder Kin's code doesn't fill: ${unfilled[0]}`];
+        return [`${at} has a placeholder Avalon Flow's code doesn't fill: ${unfilled[0]}`];
       const failed = isRecord(answer) && "$error" in answer;
       const problem = failed
         ? problemWith(tool.failureSchema, answer.$error)
@@ -151,11 +151,11 @@ export const kinPromptProblems = (text: string): ReadonlyArray<string> => {
   for (const line of text.split("\n")) {
     if (line.startsWith("# ")) {
       if (isHeading(line)) inRules = line === PROMPT_HEADINGS.standingRules;
-      else if (!inRules) problems.push(`heading Kin's prompt never writes: ${line}`);
+      else if (!inRules) problems.push(`heading Avalon Flow's prompt never writes: ${line}`);
     }
     const label = /^> BEGIN QUOTE: (.*)$/.exec(line)?.[1];
     if (label !== undefined && !LABELS.has(label) && !fits(label, humanMessageLabel))
-      problems.push(`quote label Kin's prompt never writes: ${label}`);
+      problems.push(`quote label Avalon Flow's prompt never writes: ${label}`);
   }
   return problems;
 };

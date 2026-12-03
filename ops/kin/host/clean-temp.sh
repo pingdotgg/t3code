@@ -201,7 +201,7 @@ main() {
   fi
   if [ -n "$low" ]; then printf ' Space was low, so anything untouched for %d hours counted as old.' $((LOW_SPACE_AGE_MINUTES / 60)); fi
   if [ $((removed_builds + removed_backups)) -gt 0 ]; then
-    printf ' Removed %d old version(s) of Kin and %d old backup(s).' "$removed_builds" "$removed_backups"
+    printf ' Removed %d old version(s) of Avalon Flow and %d old backup(s).' "$removed_builds" "$removed_backups"
   fi
   if [ "$failed" -gt 0 ]; then printf " %d item(s) couldn't be removed." "$failed"; fi
   printf '\n'

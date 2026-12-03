@@ -111,7 +111,7 @@ export const systemSenses = Effect.fn("KinPulse.systemSenses")(function* (ctx: S
       subject: { kind: "mailbox", key: mailbox, title: mailbox },
       scope: {},
       since: iso(row.to),
-      consequence: `Kin couldn't read mail for ${mailbox} between ${whenOf(ctx, row.from)} and ${whenOf(ctx, row.to)}; anything that arrived then hasn't been looked at.`,
+      consequence: `Avalon Flow couldn't read mail for ${mailbox} between ${whenOf(ctx, row.from)} and ${whenOf(ctx, row.to)}; anything that arrived then hasn't been looked at.`,
       actor:
         row.personId === null
           ? { _tag: "owner" }

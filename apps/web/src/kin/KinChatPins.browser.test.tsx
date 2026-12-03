@@ -234,12 +234,14 @@ describe("pinned live cards on web", () => {
 
     const list = page.getByRole("list");
     await expect.element(list.getByText("A pin you can't open")).toBeVisible();
-    await expect.element(list.getByText("No longer in Kin")).toBeVisible();
+    await expect.element(list.getByText("No longer in Avalon Flow")).toBeVisible();
     await expect
       .element(page.getByRole("button", { name: "Unpin A pin you can't open from chat" }))
       .not.toBeInTheDocument();
 
-    const unpinGone = page.getByRole("button", { name: "Unpin No longer in Kin from chat" });
+    const unpinGone = page.getByRole("button", {
+      name: "Unpin No longer in Avalon Flow from chat",
+    });
     await expect.element(unpinGone).toBeVisible();
     await userEvent.click(unpinGone);
     expect(host.unpinCalls).toEqual([{ chatId: "chat-1", pinId: "pin-gone" }]);

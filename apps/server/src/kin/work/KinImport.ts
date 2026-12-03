@@ -97,7 +97,7 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const isKinError = Schema.is(KinChatError);
 const COUNTRY_FIRST =
-  "This row has money, and Kin records none until the company's country is chosen in Settings, Company details. Import the file again once it is.";
+  "This row has money, and Avalon Flow records none until the company's country is chosen in Settings, Company details. Import the file again once it is.";
 /** Whether a row puts money on its entry: an amount, a payment, or an amount in a field. */
 const withMoney = (spec: ImportEntry, def: ListDef) =>
   spec.amount !== undefined ||
@@ -133,7 +133,7 @@ type Counts = {
 const zero = (): Counts => ({ create: 0, unchanged: 0, matched: 0, changed: 0, problems: 0 });
 type Kind = "client" | "project" | "entry" | "payment" | "contact" | "deal";
 const NO_DEALS_HERE =
-  "Deals come in through Clients, Add, Import a file, where Kin knows who imports them.";
+  "Deals come in through Clients, Add, Import a file, where Avalon Flow knows who imports them.";
 export type ImportProblem = {
   /** The file's line, from 1; null for the file as a whole. */
   readonly line: number | null;
@@ -328,7 +328,7 @@ const make = Effect.gen(function* () {
       return yield* invalid(`Line ${scan.long} is longer than a million characters.`);
     if (scan.rows > MAX_ROWS)
       return yield* invalid(
-        `The file has ${scan.rows} rows; Kin takes up to ${MAX_ROWS} at a time. Split it into files with the same batch and import them in order.`,
+        `The file has ${scan.rows} rows; Avalon Flow takes up to ${MAX_ROWS} at a time. Split it into files with the same batch and import them in order.`,
       );
     if (scan.header === undefined) return yield* invalid("The file is empty.");
     const doc = yield* decodeHeader(scan.header).pipe(
@@ -841,7 +841,7 @@ const make = Effect.gen(function* () {
         return money.money;
       }
       if (spec?.type === "file")
-        return yield* invalid(`${spec.label} holds files; Kin doesn't import files.`);
+        return yield* invalid(`${spec.label} holds files; Avalon Flow doesn't import files.`);
       if (spec?.type === "number" || spec?.type === "yesno")
         return (
           typedText(spec.type, value) ?? (yield* invalid(`${spec.label} takes ${describe(spec)}.`))
@@ -1022,7 +1022,7 @@ const make = Effect.gen(function* () {
       const clash = yield* sql`SELECT 1 FROM kin_issued_numbers WHERE org_id = ${orgId}
         AND register_id = ${registerId}
         AND (number = ${number} OR (series = ${series} AND seq = ${seq})) LIMIT 1`;
-      if (clash.length > 0) return yield* invalid(`${number} is already issued in Kin.`);
+      if (clash.length > 0) return yield* invalid(`${number} is already issued in Avalon Flow.`);
       yield* sql`INSERT INTO kin_issued_numbers (org_id, register_id, series, seq, number,
           record_id, issued_at, issued_by_kind, issued_by_id)
         VALUES (${orgId}, ${registerId}, ${series}, ${seq}, ${number}, ${recordId}, ${issuedAt},
@@ -1342,7 +1342,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const [party] = yield* sql<{ key: string }>`SELECT key FROM kin_records
             WHERE org_id = ${orgId} AND record_id = ${partyId}`;
-          if (party === undefined) return yield* invalid("Its client isn't in Kin.");
+          if (party === undefined) return yield* invalid("Its client isn't in Avalon Flow.");
           return yield* createAs(
             {
               orgId,
@@ -1711,14 +1711,14 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const info = yield* fs
           .stat(path)
-          .pipe(Effect.mapError(() => invalid(`Kin can't read ${path}.`)));
+          .pipe(Effect.mapError(() => invalid(`Avalon Flow can't read ${path}.`)));
         if (info.type !== "File") return yield* invalid(`${path} isn't a file.`);
         if (Number(info.size) > MAX_FILE_BYTES)
           return yield* invalid(
             `${path} is over a gigabyte. Split it into files with the same batch.`,
           );
         return fs.stream(path).pipe(
-          Stream.mapError(() => invalid(`Kin couldn't read ${path} to the end.`)),
+          Stream.mapError(() => invalid(`Avalon Flow couldn't read ${path} to the end.`)),
           Stream.decodeText,
           Stream.splitLines,
         );

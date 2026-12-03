@@ -1,18 +1,21 @@
-import type {
-  NodeId,
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ProviderFailureClass,
-  OrchestrationV2ProviderRetry,
-  OrchestrationV2TurnItem,
-  ProviderDriverKind,
-  ProviderThreadId,
-  ProviderTurnId,
-  RunId,
-  ThreadId,
-  TurnItemId,
+import {
+  GoogleAccountVerificationUrl,
+  ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
+  type NodeId,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ProviderRetry,
+  type OrchestrationV2TurnItem,
+  type ProviderDriverKind,
+  type ProviderThreadId,
+  type ProviderTurnId,
+  type RunId,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
 
 import * as IdAllocator from "./IdAllocator.ts";
 import type { ProviderAdapterFailureReason } from "./ProviderAdapter.ts";
@@ -48,9 +51,10 @@ const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
 const PROVIDER_FAILURE_CATEGORIES: Partial<
-  Record<string, { readonly summary: string; readonly guidance: string }>
+  Record<string, { readonly summary: string; readonly guidance: string; readonly startup?: true }>
 > = {
   ProviderAdapterTurnStartError: {
+    startup: true,
     summary: "The provider could not start this turn",
     guidance: "Retry the turn; if it keeps failing, check the provider setup and server logs.",
   },
@@ -59,6 +63,7 @@ const PROVIDER_FAILURE_CATEGORIES: Partial<
     guidance: "Retry the turn; if it keeps failing, check the provider and server logs.",
   },
   ProviderAdapterOpenSessionError: {
+    startup: true,
     summary: "The provider session could not be opened",
     guidance: "Check that the provider is installed and signed in, then retry the turn.",
   },
@@ -85,11 +90,18 @@ export function providerProcessExitGuidance(output: unknown): string {
 const CODEX_GOAL_VALIDATION_MESSAGE =
   /^goal objective must (?:not be empty|be at most \d{1,6} characters)$/u;
 
+// OpenCode's /goal command rejecting an objective longer than it accepts.
+const OPENCODE_GOAL_LENGTH_REJECTION =
+  /^A goal objective is limited to \d{1,6} characters \(got \d{1,9}\)\.$/u;
+
 // codex_config::ConstraintError::InvalidValue for a managed requirements.toml or cloud policy.
 const CODEX_ACCESS_REQUIREMENT_REJECTION =
   /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})` is not in the allowed set /u;
 
-const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
+const PROVIDER_FAILURE_REASONS: Record<
+  Exclude<ProviderAdapterFailureReason, "process_start_failed">,
+  string
+> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
 };
@@ -102,10 +114,12 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
 function curatedCauseMessages(cause: unknown): {
   readonly known: string | undefined;
   readonly category: string | undefined;
+  readonly processStartFailed?: boolean;
 } {
   const seen = new Set<unknown>();
   let category: (typeof PROVIDER_FAILURE_CATEGORIES)[string];
   let reason: string | undefined;
+  let processStartFailed = false;
   const categoryMessage = () => {
     if (category === undefined) return undefined;
     return reason
@@ -145,7 +159,13 @@ function curatedCauseMessages(cause: unknown): {
         case "ProviderSetupError":
         case "ProviderAdapterThreadInUseError":
         case "ProviderCompactionUnsupportedError":
-          return { known: stringField(cause, "message"), category: categoryMessage() };
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            processStartFailed:
+              category?.startup === true &&
+              (processStartFailed || tag === "ClaudeCodeStartupExitError"),
+          };
         case "CodexAppServerRequestError": {
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
@@ -167,6 +187,26 @@ function curatedCauseMessages(cause: unknown): {
           }
           break;
         }
+        case "CommandExecutionError": {
+          // Only OpenCode's fixed-shape goal text is shown; other command output stays hidden.
+          const rejection = stringField(cause, "message");
+          if ((cause as Record<string, unknown>).command !== "goal" || rejection === undefined) {
+            break;
+          }
+          if (OPENCODE_GOAL_LENGTH_REJECTION.test(rejection)) {
+            return {
+              known: `OpenCode rejected the goal: ${rejection} Shorten it and send /goal again.`,
+              category: categoryMessage(),
+            };
+          }
+          if (rejection === "No paused goal to resume.") {
+            return { known: "OpenCode has no paused goal to resume.", category: categoryMessage() };
+          }
+          break;
+        }
+        case "AcpSpawnError":
+          processStartFailed = true;
+          break;
         case "AcpProcessExitedError":
         case "CodexAppServerProcessExitedError": {
           const exit = `provider process exited${processExitStatus(cause)}`;
@@ -175,6 +215,7 @@ function curatedCauseMessages(cause: unknown): {
           return {
             known: `${stage}. ${guidance}`,
             category: categoryMessage(),
+            processStartFailed: category?.startup === true,
           };
         }
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
@@ -193,12 +234,15 @@ function curatedCauseMessages(cause: unknown): {
           };
         case "ProviderAdapterProtocolError": {
           const typedReason = (cause as Record<string, unknown>).reason;
-          if (
+          if (typedReason === "process_start_failed") {
+            processStartFailed = true;
+          } else if (
             category !== undefined &&
             typeof typedReason === "string" &&
             Object.hasOwn(PROVIDER_FAILURE_REASONS, typedReason)
           ) {
-            reason ??= PROVIDER_FAILURE_REASONS[typedReason as ProviderAdapterFailureReason];
+            reason ??=
+              PROVIDER_FAILURE_REASONS[typedReason as keyof typeof PROVIDER_FAILURE_REASONS];
           }
           break;
         }
@@ -212,7 +256,11 @@ function curatedCauseMessages(cause: unknown): {
       break;
     }
   }
-  return { known: undefined, category: categoryMessage() };
+  return {
+    known: undefined,
+    category: categoryMessage(),
+    processStartFailed: processStartFailed && category?.startup === true,
+  };
 }
 
 // Only the structured status; stderr and the spawner cause can carry provider output.
@@ -301,6 +349,8 @@ function boundedText(value: string, maxLength: number): string {
   return `${redacted.slice(0, end)}…`;
 }
 
+const decodeVerificationUrl = Schema.decodeUnknownOption(GoogleAccountVerificationUrl);
+
 export function makeProviderFailure(input: {
   readonly cause?: unknown;
   readonly message?: string | undefined;
@@ -308,6 +358,7 @@ export function makeProviderFailure(input: {
   readonly class?: OrchestrationV2ProviderFailureClass;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
+  readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
   const requestTooLarge =
@@ -317,9 +368,15 @@ export function makeProviderFailure(input: {
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const rawCode =
+    input.code ??
+    stringField(input.cause, "code") ??
+    (input.code === undefined && input.class !== "transport_error" && curated.processStartFailed
+      ? ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE
+      : null);
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
+  const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
 
   return {
     class: input.class ?? "unknown",
@@ -331,6 +388,7 @@ export function makeProviderFailure(input: {
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
       : {}),
+    ...(verificationUrl === undefined ? {} : { verificationUrl }),
   };
 }
 

@@ -114,7 +114,7 @@ const isKinChatError = Schema.is(KinChatError);
 const failure = (error: unknown) =>
   isKinChatError(error)
     ? error
-    : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 
 export const numbersHandlers = {
   number_record: McpToolAccess.actsAsCaller(

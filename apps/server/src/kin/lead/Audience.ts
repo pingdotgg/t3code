@@ -512,4 +512,4 @@ export const SESSION_REFUSAL = {
 export const SHARED_ELSEWHERE =
   "In a chat with other people you post only in the chat you were asked in. Nothing was sent.";
 export const PRIVATE_DESTINATION =
-  "Other people are in that chat, so nothing was sent there. Kin told the owner.";
+  "Other people are in that chat, so nothing was sent there. Avalon Flow told the owner.";

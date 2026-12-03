@@ -9,9 +9,9 @@ const KIN_MONEY_IN_FOLD = 10;
 
 const HEADINGS: Record<Group, string> = {
   matched: "Matches",
-  bankOnly: "At the bank, not in Kin",
-  kinOnly: "In Kin, not at the bank",
-  notSeenYet: "In Kin, not seen at the bank yet",
+  bankOnly: "At the bank, not in Avalon Flow",
+  kinOnly: "In Avalon Flow, not at the bank",
+  notSeenYet: "In Avalon Flow, not seen at the bank yet",
   differs: "Differs",
 };
 const GROUPS = Object.keys(HEADINGS) as ReadonlyArray<Group>;

@@ -494,7 +494,7 @@ describe("KinPulse", () => {
       const ownerGaps = yield* gaps();
       assert.lengthOf(ownerGaps, 2);
       const line =
-        "Kin couldn't read mail for rhea@tidewater.example between Wed 25 Nov, 09:00 and Wed 25 Nov, 14:00; anything that arrived then hasn't been looked at.";
+        "Avalon Flow couldn't read mail for rhea@tidewater.example between Wed 25 Nov, 09:00 and Wed 25 Nov, 14:00; anything that arrived then hasn't been looked at.";
       const company = ownerGaps.find((fact) => fact.key === `mail_gap:${stored!.id}`)!;
       assert.include(company, {
         sense: "mail_gap",
@@ -1133,7 +1133,7 @@ describe("KinPulse", () => {
       yield* promised("W-52", dev);
       yield* sql`UPDATE kin_people SET removed_at = 0 WHERE person_id = ${dev}`;
       const line =
-        "W-42 Homepage mockups, which Zoya promised you by Tue 3 Nov, is late. Kin has told Zoya.";
+        "W-42 Homepage mockups, which Zoya promised you by Tue 3 Nov, is late. Avalon Flow has told Zoya.";
       const late = (days: number) => B + (2 + days) * DAY + 12 * HOUR;
       for (const at of [late(1), late(2), late(3), late(6), late(7)]) {
         yield* TestClock.setTime(at);
@@ -3402,7 +3402,7 @@ describe("KinPulse", () => {
           },
           scope: {},
           consequence:
-            "BNK-2, ₹95,000 received 9 Nov, fits 2 open invoices equally, and Kin can't tell which: INV/26-27/020 (INV-20): same amount from Harbourline Logistics; INV/26-27/021 (INV-21): same amount from Harbourline Logistics. Nothing is recorded until one is chosen on a card.",
+            "BNK-2, ₹95,000 received 9 Nov, fits 2 open invoices equally, and Avalon Flow can't tell which: INV/26-27/020 (INV-20): same amount from Harbourline Logistics; INV/26-27/021 (INV-21): same amount from Harbourline Logistics. Nothing is recorded until one is chosen on a card.",
         });
         assert.notInclude((yield* KinPulse.tick(orgId, at + 2 * MINUTE)).woken, both!.key);
         assert.lengthOf(yield* wakes, 1);
@@ -3491,7 +3491,7 @@ describe("KinPulse", () => {
       });
     assert.strictEqual(
       line(["EXP-31"]),
-      "BNK-14, ₹4,000 paid 20 Nov, names Meera Rao and may not match what is still owed to Meera Rao: EXP-31 (₹23,500 over 1 expense). Not checked, so Kin marks nothing; the owner or a co-owner marks what it repaid on that expense in Money.",
+      "BNK-14, ₹4,000 paid 20 Nov, names Meera Rao and may not match what is still owed to Meera Rao: EXP-31 (₹23,500 over 1 expense). Not checked, so Avalon Flow marks nothing; the owner or a co-owner marks what it repaid on that expense in Money.",
     );
     assert.include(
       line(["EXP-1", "EXP-2", "EXP-3", "EXP-4", "EXP-5", "EXP-6"]),
@@ -3564,7 +3564,7 @@ describe("KinPulse", () => {
         assert.notInclude(short.consequence, "doesn't add up");
         assert.deepInclude(short, {
           consequence:
-            "BNK-11, ₹9,000 paid 25 Nov, names Meera and may not match what is still owed to Meera: EXP-4, EXP-7 and EXP-9 (₹12,400 over 3 expenses). Not checked, so Kin marks nothing; the owner or a co-owner marks what it repaid on those expenses in Money.",
+            "BNK-11, ₹9,000 paid 25 Nov, names Meera and may not match what is still owed to Meera: EXP-4, EXP-7 and EXP-9 (₹12,400 over 3 expenses). Not checked, so Avalon Flow marks nothing; the owner or a co-owner marks what it repaid on those expenses in Money.",
           actor: { _tag: "agent", agentId: finance },
           wake: "brief",
         });
@@ -4146,6 +4146,13 @@ describe("watched numbers", () => {
           feed: { source: SOURCE, every: "day", at: "08:00" },
           base: "invented",
         })}, 0, NULL, 0, 0)`;
+      yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
+          project_id, workspace_strategy_json, model_selection_json, runtime_mode,
+          interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status,
+          run_count)
+        VALUES ('task-feed', 'Invented feed', ${SOURCE}, 1,
+          '{"type":"fixed_time","timeOfDay":"08:00"}', 'project', '{}', '{}', 'approval-required',
+          'plan', 'system', 'server', ${stamp}, ${stamp}, 'never', 0)`;
       yield* sql`INSERT INTO kin_schedules (task_id, org_id, schedule_id, agent_id, chat_id,
           source_event, said_by, audience, content_sha256, inbox_thread_id, created_at, updated_at)
         VALUES ('task-feed', ${orgId}, 'feed-invented', ${finance}, ${`chat-${finance}`},

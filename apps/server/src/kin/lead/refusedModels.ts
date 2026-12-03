@@ -15,7 +15,7 @@ import { findProviderModel } from "./leadModels.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "./orgLeads.ts";
 
 const refusedModelNotice = (provider: string, model: string) =>
-  `${provider} on this server doesn't offer ${model}, so Kin stopped offering it. If that changes, turn it back on in Settings › Providers.`;
+  `${provider} on this server doesn't offer ${model}, so Avalon Flow stopped offering it. If that changes, turn it back on in Settings › Providers.`;
 
 /**
  * A model this server's provider refused: hidden in the owner's model list with when, so every

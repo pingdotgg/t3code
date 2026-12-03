@@ -98,7 +98,7 @@ export const KIN_INVOICES = {
   template: "Template",
   preview: "Preview",
   previewing: "Making a preview…",
-  previewFailed: "Kin couldn't make the preview.",
+  previewFailed: "Avalon Flow couldn't make the preview.",
   file: "File it",
   /** Names the document made, which Docs holds and this entry lists under Documents. */
   filed: (documents: ReadonlyArray<{ readonly key: string }>) =>
@@ -123,11 +123,11 @@ export const KIN_INVOICES = {
   issueNumber: (number: string) =>
     `It will be ${number}. The number is given when you issue, so if another invoice is issued first, this one gets the one after.`,
   missingClient: (client: string) =>
-    `${client} has no GSTIN or state yet, so Kin can't tell which GST applies. Add one, then make the invoice.`,
+    `${client} has no GSTIN or state yet, so Avalon Flow can't tell which GST applies. Add one, then make the invoice.`,
   editClient: (client: string) => `Edit ${client}`,
   readingNumber: "Checking the next number…",
   issued: (number: string | null) => (number === null ? "Issued." : `Issued as ${number}.`),
-  issuedProblems: "The number stands, but Kin couldn't make its PDF again:",
+  issuedProblems: "The number stands, but Avalon Flow couldn't make its PDF again:",
   voidAction: "Void",
   voidTitle: "Void this invoice?",
   voidDetail: "It stays in the list with its number and stops counting as owed. You can undo this.",
@@ -145,7 +145,7 @@ export const KIN_INVOICES = {
     number === null ? "Receipt made." : `Receipt ${number} made.`,
   receiptSet: (number: string | null, invoice: string) =>
     `${number === null ? "The receipt" : `Receipt ${number}`} is set against ${invoice}.`,
-  receiptProblems: "The receipt and its number stand, but Kin couldn't make its PDF:",
+  receiptProblems: "The receipt and its number stand, but Avalon Flow couldn't make its PDF:",
   amountTitle: "Change an issued invoice?",
   amountDetail: (
     number: string,

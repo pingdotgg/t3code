@@ -334,7 +334,7 @@ export const moneySheet = (summary: KinMoneySummary) => ({
  */
 const saidBy = (hit: KinMemoryHit, names: Effect.Success<ReturnType<typeof namer>>["names"]) => {
   if (hit.from !== null) return `${hit.from.name} in ${hit.from.chatName}`;
-  if (hit.trust === "external") return "from outside Kin's chats";
+  if (hit.trust === "external") return "from outside Avalon Flow's chats";
   if (hit.trust === "agent") {
     const agent = names.agents.get(hit.saidBy);
     return agent === undefined ? "an agent" : `${agent} (agent)`;

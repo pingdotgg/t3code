@@ -107,7 +107,7 @@ it.effect("done, running, none and unavailable map to their lines", () =>
         { ...ok({ check_runs: [] }), status: 403 },
         ok({ check_runs: [{ name: "dispatch" }] }),
         ok({ total_count: 101, check_runs: [run("dispatch", "success")] }),
-      ].map((answer) => ({ answer, line: "Checks at 1234567: Kin couldn't read them." })),
+      ].map((answer) => ({ answer, line: "Checks at 1234567: Avalon Flow couldn't read them." })),
     ]) {
       const result = yield* checksAt(orgId, repo, sha).pipe(
         Effect.provideService(KinGitHubApi, {
@@ -178,7 +178,10 @@ it.effect(
             statuses: ok({ total_count: 1, statuses: [{ context: "dispatch", state: "unknown" }] }),
           },
           { runs: { ...empty, truncated: true as const }, statuses: ok(contexts) },
-        ].map((result) => ({ ...result, line: "Checks at 1234567: Kin couldn't read them." })),
+        ].map((result) => ({
+          ...result,
+          line: "Checks at 1234567: Avalon Flow couldn't read them.",
+        })),
       ]) {
         const requested: string[] = [];
         const checks = yield* checksAt(orgId, repo, sha).pipe(

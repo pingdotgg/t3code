@@ -997,7 +997,7 @@ it.effect.each([
     );
     assert.strictEqual(result.status, expected);
     if (result.status === "unavailable" && "message" in result)
-      assert.strictEqual(result.message, "Kin couldn't read that mail.");
+      assert.strictEqual(result.message, "Avalon Flow couldn't read that mail.");
     assert.deepStrictEqual(calls, namesSender ? ["message"] : []);
     const count = expected === "queued" ? 1 : 0;
     assert.lengthOf(yield* sql`SELECT event_id FROM kin_events`, count);

@@ -135,7 +135,7 @@ export const usingText = (
   const temporary = usage.temporary ?? 0;
   const used = space === undefined ? undefined : space.totalBytes - space.freeBytes;
   const parts = [
-    { name: "Kin's data", bytes: kin },
+    { name: "Avalon Flow's data", bytes: kin },
     { name: "temporary files", bytes: temporary },
     ...(used === undefined
       ? []
@@ -148,7 +148,7 @@ export const usingText = (
   const clearable = sum(["temporary", "builds", "backups"]);
   return used === undefined || clearable * 10 >= used
     ? line
-    : `${line} Kin can't free this by itself: it can clear about ${kinBytesText(clearable)} of the ${kinBytesText(used)} in use. Whoever set up Kin's computer can make room.`;
+    : `${line} Avalon Flow can't free this by itself: it can clear about ${kinBytesText(clearable)} of the ${kinBytesText(used)} in use. Whoever set up Avalon Flow's computer can make room.`;
 };
 
 /** The clean script's summary line under `--now` (`ops/kin/host/clean-temp.sh`). */
@@ -253,7 +253,7 @@ export class KinHostCare extends Context.Service<
 
 const unavailable = new KinChatError({
   reason: "unavailable",
-  message: "Kin couldn't read its computer just now. Try again.",
+  message: "Avalon Flow couldn't read its computer just now. Try again.",
 });
 
 // Only finish's partway branch leaves a failed event attached to its wake-up.

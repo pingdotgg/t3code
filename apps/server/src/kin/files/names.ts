@@ -23,7 +23,7 @@ export const checkName = (raw: string): string | NameRefusal => {
   if (/\p{Cc}/u.test(name)) return { refused: "A name can't hold control characters." };
   if (name.startsWith(TEMP_PREFIX)) return { refused: `A name can't start with ${TEMP_PREFIX}` };
   if (new TextEncoder().encode(name).length > NAME_BYTES)
-    return { refused: "That name is too long for a file on Kin's computer." };
+    return { refused: "That name is too long for a file on Avalon Flow's computer." };
   return name;
 };
 

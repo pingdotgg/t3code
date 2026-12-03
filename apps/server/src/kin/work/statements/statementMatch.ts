@@ -1198,7 +1198,7 @@ export const matchRows = (
       const owed = partner.owed.reduce((sum, one) => sum + BigInt(one.amountMinor), 0n);
       return {
         action: "later",
-        why: `This doesn't match what ${partner.name} is owed (${formatMinor(owed, partner.currency)}). Kin settles a repayment only when it matches.`,
+        why: `This doesn't match what ${partner.name} is owed (${formatMinor(owed, partner.currency)}). Avalon Flow settles a repayment only when it matches.`,
       };
     }
     const payee = [...(input.partners ?? []), ...(input.payees ?? [])].find(named(row));

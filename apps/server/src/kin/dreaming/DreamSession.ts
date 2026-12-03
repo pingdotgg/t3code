@@ -106,7 +106,7 @@ export const layer = Layer.effect(
             commandId: CommandId.make(`kin-dream-project:${turn.orgId}${suffix}`),
             projectId: ProjectId.make(`kin-dream:${turn.orgId}${suffix}`),
             workspaceRoot: turn.workspaceRoot,
-            title: `Kin dreams · ${turn.orgId}`,
+            title: `Avalon Flow dreams · ${turn.orgId}`,
           });
         const shared = (yield* bootstrap("")).project;
         // Someone deleted the org's dream project; its id and command now replay the deletion.

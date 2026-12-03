@@ -68,7 +68,7 @@ export function kinSwitcherDot(kin: KinListAttention): KinSwitcherDot {
 
 const DOT_SUFFIX = { waiting: ", something is waiting on you", unread: ", unread" } as const;
 
-const KIN_SWITCH_TITLE = "Switch to Kin chats";
+const KIN_SWITCH_TITLE = "Switch to Avalon Flow chats";
 
 export function kinSwitcherLabel(dot: KinSwitcherDot): {
   readonly title: string;

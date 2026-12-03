@@ -229,7 +229,7 @@ const groups = [
   {
     label: "bank-only credit has several of one client's open invoices",
     group: "bankOnly",
-    words: "Kin can't tell which of Juniper Cold Chain's open invoices it pays",
+    words: "Avalon Flow can't tell which of Juniper Cold Chain's open invoices it pays",
     setup: Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* payment(1, { minor: 7_000, voided: true });
@@ -330,14 +330,14 @@ it.effect("an exact pair Kin can't settle is a difference, never missing from ei
       ],
     );
     assert.notInclude(text, "has no credit like it");
-    assert.notInclude(text, "Kin can't tell what it is");
+    assert.notInclude(text, "Avalon Flow can't tell what it is");
     assert.include(
       text,
-      "INV-1: ₹50.00 recorded as received 20 Nov from Juniper Cold Chain; BNK-1, BNK-2 at the bank are like it, and Kin can't tell which goes with which.",
+      "INV-1: ₹50.00 recorded as received 20 Nov from Juniper Cold Chain; BNK-1, BNK-2 at the bank are like it, and Avalon Flow can't tell which goes with which.",
     );
     assert.include(
       text,
-      "BNK-3, ₹120.00 received 10 Nov, is like the payments recorded on INV-2, INV-3, and Kin can't tell which goes with which.",
+      "BNK-3, ₹120.00 received 10 Nov, is like the payments recorded on INV-2, INV-3, and Avalon Flow can't tell which goes with which.",
     );
   }).pipe(Effect.provide(layer)),
 );
@@ -394,10 +394,10 @@ it.effect(
         "Harbor Bank ••4821: statement confirmed for 1 Nov to 28 Nov, so every credit on those days is checked.",
         "Harbor Bank ••7310: no statement for 1 Nov to 28 Nov. Alert mails from 3 Nov to 28 Nov are checked, and they show only what the bank mailed about.",
         "••9119: nothing from the bank for these days, so payments into it are not checked.",
-        "Kin reads Harbor Bank's alerts only from 3 Nov, when they were approved; earlier days are not checked.",
+        "Avalon Flow reads Harbor Bank's alerts only from 3 Nov, when they were approved; earlier days are not checked.",
         "2 alert mails from Harbor Bank sent between 10 Nov and 12 Nov could not be read; any money in them is not checked.",
-        "Kin couldn't read the company mailbox between 14 Nov and 15 Nov; alerts sent then haven't been looked at.",
-        "Kin is holding 3 mails from candidate@harborbank.example until you say whether it is Harbor Bank's alert address.",
+        "Avalon Flow couldn't read the company mailbox between 14 Nov and 15 Nov; alerts sent then haven't been looked at.",
+        "Avalon Flow is holding 3 mails from candidate@harborbank.example until you say whether it is Harbor Bank's alert address.",
         "2 Bank transactions entries that an agent wrote or changed are not counted as the bank's word.",
       ]);
       yield* alert("earlier-held-replay", 2, "duplicate", "7310");
@@ -422,7 +422,7 @@ it.effect(
       assert.notInclude(account.text, "INV-1");
       assert.include(
         account.text,
-        "Kin does not know which account an unpaired payment went into.",
+        "Avalon Flow does not know which account an unpaired payment went into.",
       );
       const client = yield* checkMoneyIn(org, { ...range, client: "C-3" }, now);
       assert.deepStrictEqual(
@@ -600,7 +600,7 @@ it.effect("with no Bank transactions list yet, still posts the card with the way
     const [widget] = yield* sql<{ state: string }>`SELECT state_json AS state FROM kin_widgets`;
     assert.include(
       JSON.parse(widget!.state).text,
-      "Kin has no bank lines yet: approve a bank's alert address in Settings → Connections, or add a statement here.",
+      "Avalon Flow has no bank lines yet: approve a bank's alert address in Settings → Connections, or add a statement here.",
     );
     assert.isEmpty(yield* sql`SELECT 1 FROM kin_registers WHERE register_id = 'bank_transactions'`);
   }).pipe(Effect.provide(layer)),

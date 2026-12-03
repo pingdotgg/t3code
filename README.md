@@ -1,110 +1,68 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
+  <img src="./branding/assets/assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="Avalon Flow's icon: three interlaced petals around a four-point star" />
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">Avalon Flow</h1>
 
-> **This fork is building Kin**, AI team leads in chat, on the [`kin`](https://github.com/GLDRoger/t3code/tree/kin) branch. Start with the [handover brief](docs/kin/KT.md).
+Avalon Flow is the place where a team's people and AI agents work together. The owner, teammates and a few agents, one for each part of the business such as engineering, finance or growth, talk in chats the way colleagues do. Around the chats are the team's tasks, docs, clients and money, and the agents keep them current and prepare the next step for a person to confirm.
 
-<p align="center">The open-source control plane for coding agents.</p>
+It runs on your team's own computer, and its agents use your team's own AI subscriptions.
 
-<p align="center">
-  <a href="https://t3.codes/download"><strong>Download</strong></a> ·
-  <a href="https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824">iOS</a> ·
-  <a href="https://play.google.com/store/apps/details?id=com.t3tools.t3code">Android</a> ·
-  <a href="https://app.t3.codes">Web</a> ·
-  <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
-</p>
+**Avalon Flow is an unofficial fork built on the [T3 Code](https://github.com/pingdotgg/t3code#readme) source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. Please don't take Avalon Flow's questions or problems to T3 Code.
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+## What it does today
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+- **Chats.** Direct chats with an agent or a person, and group chats where several people and agents talk together. Avalon Flow runs in a browser, in a desktop app and in a phone app.
+- **Waiting on you.** One list of what needs you: an agent's question with the default it will take, mail ready to send, a draft to approve.
+- **Work.** Tasks, projects and milestones, clients and contacts, deals by stage, and docs with their versions.
+- **Money.** Invoices and quotes as PDFs, expenses read from photos or PDFs, bank statements matched row by row, and what is owed or overdue.
+- **Mail and social posts.** An agent drafts mail or posts, and nothing goes out until a person confirms it on a card.
+- **Memory and follow-up.** Agents remember the team's rules, decisions and commitments as Markdown files in a private git repository, and each change shows on a card with Undo. They come back to something at a set time and check in on a schedule.
+- **Code.** An agent hands coding work to T3 Code threads and follows GitHub reviews and issues. Avalon Flow never merges code; a person merges it on GitHub.
+- **Limits.** The owner sets a daily limit on the agents' work and can stop every agent at once.
 
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+The [user guide](docs/user/kin.md) covers each of these.
 
-## What you get
+## Where it stands
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** MIT licensed. If you don't like something, fork it.
+- Early, and changing every day.
+- Self-hosted: one Avalon Flow server per team, on a computer you own. The reference setup is an always-on Linux machine.
+- No published releases, installers or app store listings. Run it from source.
+- Each agent runs on Claude, signed in to your own plan. Every agent reply is a real model turn and costs money.
 
-## Install
+## Run it
 
-### Desktop app
+You need [Vite+](https://viteplus.dev/guide/) (`vp`) and [Claude Code](https://claude.com/product/claude-code), signed in. From a clone of this repository (its default branch is `kin`):
 
-[Download T3 Code](https://t3.codes/download) for macOS, Windows, or Linux. You can also use a package manager:
-
-| Platform       | Command                                                              |
-| -------------- | -------------------------------------------------------------------- |
-| macOS          | `brew install --cask t3-code`                                        |
-| Windows        | `winget install T3Tools.T3Code` or `scoop install extras/t3code`     |
-| Arch Linux     | `yay -S t3code-bin`                                                  |
-| Nix            | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`         |
-| Debian, Ubuntu | `.deb` from [Releases](https://github.com/pingdotgg/t3code/releases) |
-
-### Command line
-
-This installs the `t3` command. Run `t3` to start the server and open the web app.
-
-```bash
-curl -fsSL https://t3.codes/install.sh | sh
+```sh
+vp i
+KIN_ENABLED=true T3CODE_DEV_SEED=0 vp run dev --home-dir .t3
 ```
 
-On Windows, in PowerShell:
+`--home-dir .t3` keeps this server's data inside the clone, apart from any T3 Code you already use. Open the pairing URL the dev server prints. Then, from another shell, create the first agent with a Claude model:
 
-```powershell
-irm https://t3.codes/install.ps1 | iex
+```sh
+KIN_ENABLED=true node apps/server/src/bin.ts kin lead create --base-dir .t3 \
+  --person kin-default-owner --name "Tech lead" \
+  --model claudeAgent:<model>
 ```
 
-To try it once without an install, run `npx t3@latest`.
+[Running Avalon Flow locally](docs/kin/KT.md#running-avalon-flow-locally) covers memory, test mail accounts and a way to try it without a model. [The Avalon Flow host](ops/kin/host/README.md) covers installing it on an always-on Linux machine, with updates and backups.
 
-### Phone
+## The repository
 
-Get the app from the [App Store](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) or [Google Play](https://play.google.com/store/apps/details?id=com.t3tools.t3code). Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+The code keeps the product's earlier name, Kin, in its identifiers: the `kin` branch and command, `KIN_*` settings, `kin_*` tools, and folders such as `docs/kin/`. `main` mirrors T3 Code and is never committed to.
 
-### Sign in to an agent
+- [docs/kin/KT.md](docs/kin/KT.md) is the handover brief: what exists, where it lives and how to run it. Start there.
+- [docs/kin/VISION.md](docs/kin/VISION.md) is the end goal, [DESIGN.md](docs/kin/DESIGN.md) the design, [PLAN.md](docs/kin/PLAN.md) the roadmap, and [specs/](docs/kin/specs/) each area as built.
+- Avalon Flow's code is in its own files: [apps/server/src/kin/](apps/server/src/kin/) for the server, [apps/web/src/kin/](apps/web/src/kin/) for web and desktop, [apps/mobile/src/features/chats/](apps/mobile/src/features/chats/) for the phone, and `packages/contracts/src/kin*.ts` and [packages/client-runtime/src/kin/](packages/client-runtime/src/kin/) for what they share.
+- T3 Code's files keep T3 Code's text so merges from T3 Code stay clean. [scripts/kin-brand.ts](scripts/kin-brand.ts) applies Avalon Flow's name, icons and app identities at build time, on a copy. [KIN.md](KIN.md) has the branch, branding and sync rules.
+- [docs/kin/RULES.md](docs/kin/RULES.md) lists the mistakes the checks refuse, and [CONTRIBUTING.md](CONTRIBUTING.md) says how changes come in.
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+## Security
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
+Report a vulnerability privately as [SECURITY.md](SECURITY.md) describes, not in a public issue.
 
-## "Wait, what are you selling me?"
+## Licence and credit
 
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork and build the tool that you want.
-
-## Documentation
-
-- [Install and first run](./docs/user/install.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [FAQ](./docs/user/faq.md)
-
-[All docs](./docs/README.md) has the full list.
-
-## Contributing
-
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
-
-## License
-
-[MIT](./LICENSE)
+Avalon Flow is built on T3 Code, the open-source app for running coding agents, made by T3 Tools, Inc. T3 Code's code stays MIT licensed under its own copyright notice in [LICENSE-T3-CODE](LICENSE-T3-CODE). What Avalon Flow adds is source-available under the Functional Source License in [LICENSE](LICENSE): use it, change it and run it for your own company, but don't sell or host it as a competing product; each version becomes MIT after two years. [NOTICE.md](NOTICE.md) says which licence covers what. Neither licence covers T3 Code's name, logos or icons; [TRADEMARK.md](TRADEMARK.md) is T3 Tools' policy for forks, and this fork follows it.

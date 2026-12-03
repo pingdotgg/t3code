@@ -95,7 +95,7 @@ export const ownerLevelUndoAgentChange = Effect.fn("KinAgentChanges.undo")(funct
   if (changeOf(row).since)
     return yield* new KinChatError({
       reason: "invalid_state",
-      message: `${row.key} changed since, so Kin won't put this back over it. Open it to change it yourself.`,
+      message: `${row.key} changed since, so Avalon Flow won't put this back over it. Open it to change it yourself.`,
     });
   const writer = {
     actor: { _tag: "person", personId: input.by },
@@ -119,7 +119,7 @@ export const ownerLevelUndoAgentChange = Effect.fn("KinAgentChanges.undo")(funct
   if (patch === undefined)
     return yield* new KinChatError({
       reason: "invalid_state",
-      message: `Kin can't put this change to ${row.key} back on its own. Open it to change it yourself.`,
+      message: `Avalon Flow can't put this change to ${row.key} back on its own. Open it to change it yourself.`,
     });
   const questionId = takenBy(fields);
   if (questionId !== undefined)

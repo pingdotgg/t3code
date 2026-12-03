@@ -27,7 +27,7 @@ import { WebView } from "react-native-webview";
 
 import { AppActivityIndicator } from "../../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../../components/ui/AppText";
-import { REVIEW_MONO_FONT_FAMILY } from "../../review/reviewDiffRendering";
+import { MOBILE_MONO_FONT_FAMILIES } from "../../../lib/fontFamilies";
 import * as Dialog from "../../../components/ui/Dialog";
 import {
   downloadAndShareAttachment,
@@ -159,7 +159,7 @@ function KinVisualWebView(props: {
       onCancel: done,
       onConfirm: () => {
         done();
-        void tryOpenExternalUrl(url, "html-render");
+        void tryOpenExternalUrl(url, "external-link");
       },
     });
   };
@@ -456,7 +456,7 @@ export const KinVisual = memo(function KinVisual(props: {
             <Text
               textRole="caption"
               className="text-foreground"
-              style={{ fontFamily: REVIEW_MONO_FONT_FAMILY }}
+              style={{ fontFamily: MOBILE_MONO_FONT_FAMILIES.system }}
             >
               {blocked}
             </Text>
