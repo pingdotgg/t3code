@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
-import { captureGuestPage } from "./GuestCapture.ts";
+import { captureGuestPage, hasPendingGuestCapture } from "./GuestCapture.ts";
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -402,7 +402,7 @@ export const make = Effect.gen(function* () {
             syncPainting(tab);
           }
           const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
+          if (inFlight < PAINT_NUDGE_IN_FLIGHT && !hasPendingGuestCapture(webContents)) {
             nativeCaptures.set(webContents, inFlight + 1);
             const settled = () => {
               nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);

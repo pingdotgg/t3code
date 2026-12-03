@@ -291,6 +291,50 @@ describe("DesktopBrowserHost", () => {
       }).pipe(Effect.provideService(HostProcess.Platform, platform), Effect.scoped),
   );
 
+  it.effect("does not nudge a guest with an unfinished native screenshot copy", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      host.setCaptureDrawn(key, true);
+      const started = Promise.withResolvers<void>();
+      const captured = Promise.withResolvers<Electron.NativeImage>();
+      let copies = 0;
+      const debuggee = makeDebuggee({
+        answer: (method) => {
+          if (method === "Page.getFrameTree") return { frameTree: { frame: { id: "main" } } };
+          if (method === "Page.createIsolatedWorld") return { executionContextId: 1 };
+          if (method === "Runtime.evaluate") return { result: { value: true } };
+        },
+      });
+      debuggee.tab.webContents.capturePage = () => {
+        copies += 1;
+        started.resolve();
+        return captured.promise;
+      };
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Page.captureScreenshot",
+            params: { format: "png" },
+            sessionId: "t3-preview-page",
+          }),
+        }),
+      );
+      yield* Effect.promise(() => started.promise);
+      try {
+        yield* TestClock.adjust("5 seconds");
+        expect(copies).toBe(1);
+      } finally {
+        captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
+      }
+      expect(yield* Queue.take(replies)).toBe(1);
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
