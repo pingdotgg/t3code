@@ -1,6 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
+import {
+  deadlineStore,
+  minuteTickToEpochMs,
+  recordServerClock,
+  secondTick,
+  toServerClock,
+} from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -138,6 +144,10 @@ describe("secondTick", () => {
     unsubscribeNext();
     expect(vi.getTimerCount()).toBe(0);
   });
+});
+
+it("reads the minute tick as UTC regardless of the device timezone", () => {
+  expect(minuteTickToEpochMs("2026-10-26T02:14")).toBe(Date.UTC(2026, 9, 26, 2, 14));
 });
 
 describe("server clock", () => {
