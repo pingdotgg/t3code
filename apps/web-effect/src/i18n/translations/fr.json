@@ -8252,6 +8252,12 @@
     " ne modifie aucun fichier."
   ],
   "3d254f51c3c13c52": "Ce commit ne modifie aucun fichier.",
+  "1968340fef77df87": "Résolue",
+  "4100e38c3ee5783a": "Ouverte",
+  "bf783191a452b78a": "Obsolète",
+  "3f3738530c034958": "Corriger dans un fil",
+  "0a1e46afca4b6be6": "Rouvrir",
+  "fa70d2a49fb3a393": "Résoudre",
   "8d52ebcde45a54df": ["Commentaire sur l’ancienne ligne ", ["line"]],
   "e311ebe5e1ef0195": ["Commentaire sur la ligne ", ["line"]],
   "ce7275df0e391eb5": "Côté du diff",
@@ -8263,11 +8269,6 @@
   "7629a52e715e3b44": "Ajouter à la revue",
   "191d679d77d4fa30": "Fichier",
   "85f11a02707e14fa": ["Ligne ", ["line"]],
-  "1968340fef77df87": "Résolue",
-  "bf783191a452b78a": "Obsolète",
-  "3f3738530c034958": "Corriger dans un fil",
-  "0a1e46afca4b6be6": "Rouvrir",
-  "fa70d2a49fb3a393": "Résoudre",
   "a9432f05227b9193": "Développer le diff",
   "db284bdce8444503": "Réduire le diff",
   "4fbdecc960c21b3b": ["Commenter une ligne de ", ["path"]],
@@ -8289,6 +8290,18 @@
     ["number"]
   ],
   "050b22cc7940fd2c": "Redimensionner les fichiers du code de la PR",
+  "dfe5565a158d0542": "Conversations absentes du diff actuel",
+  "4133604b272aa20f": "Conversations absentes du diff chargé jusqu’ici",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation"],
+        "other": [["count"], " conversations"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Commenter",
   "1549a5d96bbb3b25": "Approuver",
   "0521b5748d7f17ca": "Demander des modifications",
@@ -9986,6 +9999,7 @@
   "78807d2cfb173b59": "Automatisations",
   "bc3eb65b3b8e1dd9": "Lignée",
   "f3867dc4375508d8": "Discussions annexes",
+  "ae019410a77801db": "Tâches de l’agent",
   "053874d81eaeaa89": "Limites d’utilisation",
   "f70dcd91536eb023": "Fenêtre de contexte",
   "8adb8d5bf0dd8021": "Charge de la machine",
@@ -14909,6 +14923,5 @@
   "c881c77ced4aa81e": ["Contexte : ", ["usedTokens"], " tokens utilisés"],
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Lignée et discussions annexes",
-  "ae019410a77801db": "Tâches de l’agent"
+  "65ffeb57c792abf4": "Lignée et discussions annexes"
 }

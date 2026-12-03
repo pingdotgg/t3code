@@ -8035,6 +8035,12 @@
     " has no file changes."
   ],
   "3d254f51c3c13c52": "This commit has no file changes.",
+  "1968340fef77df87": "Resolved",
+  "4100e38c3ee5783a": "Open",
+  "bf783191a452b78a": "Outdated",
+  "3f3738530c034958": "Fix in a thread",
+  "0a1e46afca4b6be6": "Unresolve",
+  "fa70d2a49fb3a393": "Resolve",
   "8d52ebcde45a54df": ["Commenting on old line ", ["line"]],
   "e311ebe5e1ef0195": ["Commenting on line ", ["line"]],
   "ce7275df0e391eb5": "Diff side",
@@ -8046,11 +8052,6 @@
   "7629a52e715e3b44": "Add to review",
   "191d679d77d4fa30": "File",
   "85f11a02707e14fa": ["Line ", ["line"]],
-  "1968340fef77df87": "Resolved",
-  "bf783191a452b78a": "Outdated",
-  "3f3738530c034958": "Fix in a thread",
-  "0a1e46afca4b6be6": "Unresolve",
-  "fa70d2a49fb3a393": "Resolve",
   "a9432f05227b9193": "Expand diff",
   "db284bdce8444503": "Collapse diff",
   "4fbdecc960c21b3b": ["Comment on a line of ", ["path"]],
@@ -8072,6 +8073,18 @@
     " files"
   ],
   "050b22cc7940fd2c": "Resize PR Code files",
+  "dfe5565a158d0542": "Conversations not on the current diff",
+  "4133604b272aa20f": "Conversations not on the diff loaded so far",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversation"],
+        "other": [["count"], " conversations"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Comment",
   "1549a5d96bbb3b25": "Approve",
   "0521b5748d7f17ca": "Request changes",
@@ -9767,6 +9780,7 @@
   "78807d2cfb173b59": "Automations",
   "bc3eb65b3b8e1dd9": "Lineage",
   "f3867dc4375508d8": "Side chats",
+  "ae019410a77801db": "Agent tasks",
   "053874d81eaeaa89": "Usage limits",
   "f70dcd91536eb023": "Context window",
   "8adb8d5bf0dd8021": "Machine load",
@@ -14573,6 +14587,5 @@
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],
   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Lineage and side chats",
-  "ae019410a77801db": "Agent tasks"
+  "65ffeb57c792abf4": "Lineage and side chats"
 }

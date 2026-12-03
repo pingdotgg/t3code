@@ -8194,6 +8194,12 @@
     " não tem alterações em arquivos."
   ],
   "3d254f51c3c13c52": "Este commit não tem alterações de arquivos.",
+  "1968340fef77df87": "Resolvida",
+  "4100e38c3ee5783a": "Aberta",
+  "bf783191a452b78a": "Desatualizada",
+  "3f3738530c034958": "Corrigir em uma thread",
+  "0a1e46afca4b6be6": "Marcar como não resolvida",
+  "fa70d2a49fb3a393": "Resolver",
   "8d52ebcde45a54df": ["Comentando na linha antiga ", ["line"]],
   "e311ebe5e1ef0195": ["Comentando na linha ", ["line"]],
   "ce7275df0e391eb5": "Lado do diff",
@@ -8205,11 +8211,6 @@
   "7629a52e715e3b44": "Adicionar à revisão",
   "191d679d77d4fa30": "Arquivo",
   "85f11a02707e14fa": ["Linha ", ["line"]],
-  "1968340fef77df87": "Resolvida",
-  "bf783191a452b78a": "Desatualizada",
-  "3f3738530c034958": "Corrigir em uma thread",
-  "0a1e46afca4b6be6": "Marcar como não resolvida",
-  "fa70d2a49fb3a393": "Resolver",
   "a9432f05227b9193": "Expandir diff",
   "db284bdce8444503": "Recolher diff",
   "4fbdecc960c21b3b": ["Comentar em uma linha de ", ["path"]],
@@ -8231,6 +8232,18 @@
     ["number"]
   ],
   "050b22cc7940fd2c": "Redimensionar arquivos de Código do PR",
+  "dfe5565a158d0542": "Discussões fora do diff atual",
+  "4133604b272aa20f": "Discussões fora do diff carregado até agora",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussão"],
+        "other": [["count"], " discussões"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Comentar",
   "1549a5d96bbb3b25": "Aprovar",
   "0521b5748d7f17ca": "Solicitar alterações",
@@ -9916,6 +9929,7 @@
   "78807d2cfb173b59": "Automações",
   "bc3eb65b3b8e1dd9": "Linhagem",
   "f3867dc4375508d8": "Chats paralelos",
+  "ae019410a77801db": "Tarefas do agente",
   "053874d81eaeaa89": "Limites de uso",
   "f70dcd91536eb023": "Janela de contexto",
   "8adb8d5bf0dd8021": "Carga da máquina",
@@ -14839,6 +14853,5 @@
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Linhagem e conversas paralelas",
-  "ae019410a77801db": "Tarefas do agente"
+  "65ffeb57c792abf4": "Linhagem e conversas paralelas"
 }

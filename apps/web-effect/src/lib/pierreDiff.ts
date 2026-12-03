@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FiberSet from "effect/FiberSet";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
 import { msg } from "gt-i18n";
@@ -237,6 +238,92 @@ export const PierreLineRange = Schema.Struct({
 });
 export type PierreLineRange = typeof PierreLineRange.Type;
 
+/** A review conversation drawn at its diff line, its words already translated by the caller. */
+export const DiffThreadAnnotation = Schema.Struct({
+  side: Schema.Literals(["additions", "deletions"]),
+  lineNumber: Schema.Number,
+  threads: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      resolved: Schema.Boolean,
+      /** "Resolved" or "Open", and "Outdated" when it is. */
+      states: Schema.Array(Schema.String),
+      comments: Schema.Array(Schema.Struct({ author: Schema.String, body: Schema.String })),
+      actions: Schema.Array(
+        Schema.Struct({
+          action: Schema.Literals(["resolve", "unresolve", "fix"]),
+          label: Schema.String,
+        }),
+      ),
+    }),
+  ),
+});
+export type DiffThreadAnnotation = typeof DiffThreadAnnotation.Type;
+
+/** What an annotated review diff reports: a gutter comment press, or a conversation's button. */
+export type ReviewDiffEvent =
+  | { readonly _tag: "Gutter"; readonly range: PierreLineRange }
+  | {
+      readonly _tag: "ThreadAction";
+      readonly threadId: string;
+      readonly action: DiffThreadAnnotation["threads"][number]["actions"][number]["action"];
+    };
+
+// apps/web's PullRequestReviewAnnotation card, drawn by Pierre in the line's annotation slot.
+const ANNOTATION_CARD =
+  "mx-3 my-2 rounded-xl border border-border/70 bg-background p-3 text-sm shadow-sm";
+
+function annotationElement(
+  annotation: DiffThreadAnnotation,
+  emit: (event: ReviewDiffEvent) => void,
+): HTMLElement {
+  const root = document.createElement("div");
+  for (const thread of annotation.threads) {
+    const card = document.createElement("div");
+    card.className = ANNOTATION_CARD;
+    card.dataset.reviewThread = thread.id;
+    // A press inside the card is not a gutter selection.
+    card.addEventListener("pointerdown", (event) => event.stopPropagation());
+    const header = document.createElement("div");
+    header.className = "flex flex-wrap items-center gap-2 text-xs text-muted-foreground";
+    const state = document.createElement("span");
+    state.className = thread.resolved ? "text-success-foreground" : "";
+    state.textContent = thread.states.join(" · ");
+    header.appendChild(state);
+    const actions = document.createElement("span");
+    actions.className = "ms-auto flex items-center gap-1";
+    for (const entry of thread.actions) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className =
+        "cursor-pointer rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+      button.textContent = entry.label;
+      button.addEventListener("click", () =>
+        emit({ _tag: "ThreadAction", threadId: thread.id, action: entry.action }),
+      );
+      actions.appendChild(button);
+    }
+    header.appendChild(actions);
+    card.appendChild(header);
+    if (!thread.resolved) {
+      for (const comment of thread.comments) {
+        const row = document.createElement("div");
+        row.className = "mt-2";
+        const author = document.createElement("div");
+        author.className = "text-xs font-semibold text-foreground";
+        author.textContent = comment.author;
+        const body = document.createElement("p");
+        body.className = "mt-1 whitespace-pre-wrap break-words text-sm text-foreground";
+        body.textContent = comment.body;
+        row.append(author, body);
+        card.appendChild(row);
+      }
+    }
+    root.appendChild(card);
+  }
+  return root;
+}
+
 // apps/web's DIFF_SURFACE_THEME_UNSAFE_CSS and the review view's separator rules: Pierre renders
 // in a shadow root, so the app's code surface and diff colours reach it only through unsafeCSS.
 // Every Pierre view (panel, file, the thread's inline diffs) takes it, as apps/web's do.
@@ -374,6 +461,7 @@ interface ReviewDiffArgs {
   readonly commentable: boolean;
   readonly emptyLabel?: string;
   readonly expand?: DiffContentsSource | null;
+  readonly annotations?: ReadonlyArray<DiffThreadAnnotation>;
 }
 
 type LoadContents = (
@@ -399,13 +487,13 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
   initial: A,
   changes: Stream.Stream<A>,
   loadContents: LoadContents | null,
-): Stream.Stream<PierreLineRange> {
-  return Stream.callback<PierreLineRange>((queue) =>
+): Stream.Stream<ReviewDiffEvent> {
+  return Stream.callback<ReviewDiffEvent>((queue) =>
     Effect.gen(function* () {
       if (typeof window === "undefined" || !("innerHTML" in node)) return;
       const diffs = yield* loadDiffs;
       let args = initial;
-      let instance: FileDiff<undefined> | null = null;
+      let instance: FileDiff<DiffThreadAnnotation> | null = null;
       let visible = false;
       let drawnTheme = "";
       // Pierre asks for both file sides with a Promise; reads still running end with the mount.
@@ -451,10 +539,23 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
           preferredHighlighter: PREFERRED_HIGHLIGHTER,
           unsafeCSS: DIFF_SURFACE_CSS,
           enableGutterUtility: args.commentable,
-          onGutterUtilityClick: (range) => Queue.offerUnsafe(queue, toLineRange(range)),
+          onGutterUtilityClick: (range) =>
+            Queue.offerUnsafe(queue, { _tag: "Gutter", range: toLineRange(range) }),
+          renderAnnotation: (annotation) =>
+            annotation.metadata === undefined
+              ? undefined
+              : annotationElement(annotation.metadata, (event) => Queue.offerUnsafe(queue, event)),
           ...(expandable ? { hunkSeparators: "line-info" as const, loadDiffFiles } : {}),
         });
-        instance.render({ fileDiff, containerWrapper: node });
+        instance.render({
+          fileDiff,
+          containerWrapper: node,
+          lineAnnotations: (args.annotations ?? []).map((annotation) => ({
+            side: annotation.side,
+            lineNumber: annotation.lineNumber,
+            metadata: annotation,
+          })),
+        });
       };
 
       node.style.minHeight = `${estimateHeight(args.diffStr)}px`;
@@ -501,8 +602,24 @@ function reviewDiffStream<A extends ReviewDiffArgs>(
 export const RenderReviewDiff = Mount.makeStream(
   "RenderReviewDiff",
   { args: REVIEW_DIFF_ARGS },
+  (node: HTMLDivElement, initial, changes) =>
+    reviewDiffStream(node, initial, changes, null).pipe(Stream.filterMap(gutterRange)),
+);
+
+/**
+ * `RenderReviewDiff` with review conversations drawn at their lines, as apps/web's Code tab
+ * draws them; reports their buttons as well as gutter presses.
+ */
+export const RenderAnnotatedReviewDiff = Mount.makeStream(
+  "RenderAnnotatedReviewDiff",
+  {
+    args: { ...REVIEW_DIFF_ARGS, annotations: Schema.Array(DiffThreadAnnotation) },
+  },
   (node: HTMLDivElement, initial, changes) => reviewDiffStream(node, initial, changes, null),
 );
+
+const gutterRange = (event: ReviewDiffEvent) =>
+  event._tag === "Gutter" ? Result.succeed(event.range) : Result.failVoid;
 
 /** `RenderReviewDiff` whose hunk separators expand unchanged lines from both file sides. */
 export const RenderExpandableReviewDiff = Mount.makeStream(
@@ -511,7 +628,9 @@ export const RenderExpandableReviewDiff = Mount.makeStream(
   (node: HTMLDivElement, initial, changes) =>
     Stream.unwrap(
       Effect.map(FilesApi.FilesApi, (files) =>
-        reviewDiffStream(node, initial, changes, (source) => files.getDiffFileContents(source)),
+        reviewDiffStream(node, initial, changes, (source) =>
+          files.getDiffFileContents(source),
+        ).pipe(Stream.filterMap(gutterRange)),
       ),
     ),
 );

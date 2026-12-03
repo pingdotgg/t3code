@@ -8265,6 +8265,12 @@
     ]
   ],
   "3d254f51c3c13c52": "Dieser Commit hat keine Dateiänderungen.",
+  "1968340fef77df87": "Aufgelöst",
+  "4100e38c3ee5783a": "Offen",
+  "bf783191a452b78a": "Veraltet",
+  "3f3738530c034958": "In einem Thread beheben",
+  "0a1e46afca4b6be6": "Wieder öffnen",
+  "fa70d2a49fb3a393": "Auflösen",
   "8d52ebcde45a54df": ["Kommentar zu alter Zeile ", ["line"]],
   "e311ebe5e1ef0195": ["Kommentar zu Zeile ", ["line"]],
   "ce7275df0e391eb5": "Diff-Seite",
@@ -8276,11 +8282,6 @@
   "7629a52e715e3b44": "Zum Review hinzufügen",
   "191d679d77d4fa30": "Datei",
   "85f11a02707e14fa": ["Zeile ", ["line"]],
-  "1968340fef77df87": "Aufgelöst",
-  "bf783191a452b78a": "Veraltet",
-  "3f3738530c034958": "In einem Thread beheben",
-  "0a1e46afca4b6be6": "Wieder öffnen",
-  "fa70d2a49fb3a393": "Auflösen",
   "a9432f05227b9193": "Diff ausklappen",
   "db284bdce8444503": "Diff einklappen",
   "4fbdecc960c21b3b": ["Eine Zeile von ", ["path"], " kommentieren"],
@@ -8299,6 +8300,18 @@
     ]
   ],
   "050b22cc7940fd2c": "Größe der PR-Code-Dateien ändern",
+  "dfe5565a158d0542": "Unterhaltungen, die nicht im aktuellen Diff liegen",
+  "4133604b272aa20f": "Unterhaltungen, die nicht im bisher geladenen Diff liegen",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Unterhaltung"],
+        "other": [["count"], " Unterhaltungen"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Kommentieren",
   "1549a5d96bbb3b25": "Genehmigen",
   "0521b5748d7f17ca": "Änderungen anfordern",
@@ -9981,6 +9994,7 @@
   "78807d2cfb173b59": "Automatisierungen",
   "bc3eb65b3b8e1dd9": "Abstammung",
   "f3867dc4375508d8": "Nebenchats",
+  "ae019410a77801db": "Aufgaben des Agenten",
   "053874d81eaeaa89": "Nutzungslimits",
   "f70dcd91536eb023": "Kontextfenster",
   "8adb8d5bf0dd8021": "Rechnerauslastung",
@@ -14898,6 +14912,5 @@
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " Tokens genutzt"],
   "e284d76bb8a2f715": [["used"], " von ", ["max"], " Tokens"],
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
-  "65ffeb57c792abf4": "Herkunft und Nebenchats",
-  "ae019410a77801db": "Aufgaben des Agenten"
+  "65ffeb57c792abf4": "Herkunft und Nebenchats"
 }

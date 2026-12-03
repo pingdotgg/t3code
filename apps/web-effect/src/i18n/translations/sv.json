@@ -8135,6 +8135,12 @@
     " har inga filändringar."
   ],
   "3d254f51c3c13c52": "Den här commiten har inga filändringar.",
+  "1968340fef77df87": "Löst",
+  "4100e38c3ee5783a": "Öppen",
+  "bf783191a452b78a": "Inaktuell",
+  "3f3738530c034958": "Åtgärda i en tråd",
+  "0a1e46afca4b6be6": "Markera som olöst",
+  "fa70d2a49fb3a393": "Markera som löst",
   "8d52ebcde45a54df": ["Kommenterar gammal rad ", ["line"]],
   "e311ebe5e1ef0195": ["Kommenterar rad ", ["line"]],
   "ce7275df0e391eb5": "Diffsida",
@@ -8146,11 +8152,6 @@
   "7629a52e715e3b44": "Lägg till i granskning",
   "191d679d77d4fa30": "Fil",
   "85f11a02707e14fa": ["Rad ", ["line"]],
-  "1968340fef77df87": "Löst",
-  "bf783191a452b78a": "Inaktuell",
-  "3f3738530c034958": "Åtgärda i en tråd",
-  "0a1e46afca4b6be6": "Markera som olöst",
-  "fa70d2a49fb3a393": "Markera som löst",
   "a9432f05227b9193": "Fäll ut diff",
   "db284bdce8444503": "Fäll ihop diff",
   "4fbdecc960c21b3b": ["Kommentera en rad i ", ["path"]],
@@ -8172,6 +8173,18 @@
     ["number"]
   ],
   "050b22cc7940fd2c": "Ändra storlek på PR-kodfiler",
+  "dfe5565a158d0542": "Konversationer som inte finns i den aktuella diffen",
+  "4133604b272aa20f": "Konversationer som inte finns i den diff som lästs in hittills",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " konversation"],
+        "other": [["count"], " konversationer"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Kommentar",
   "1549a5d96bbb3b25": "Godkänn",
   "0521b5748d7f17ca": "Begär ändringar",
@@ -9868,6 +9881,7 @@
   "78807d2cfb173b59": "Automatiseringar",
   "bc3eb65b3b8e1dd9": "Härkomst",
   "f3867dc4375508d8": "Sidochattar",
+  "ae019410a77801db": "Agentuppgifter",
   "053874d81eaeaa89": "Användningsgränser",
   "f70dcd91536eb023": "Kontextfönster",
   "8adb8d5bf0dd8021": "Datorns belastning",
@@ -14712,6 +14726,5 @@
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " token använda"],
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
-  "65ffeb57c792abf4": "Härkomst och sidochattar",
-  "ae019410a77801db": "Agentuppgifter"
+  "65ffeb57c792abf4": "Härkomst och sidochattar"
 }

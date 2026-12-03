@@ -31,7 +31,11 @@ import {
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { RenderReviewDiff, type PierreLineRange } from "../../lib/pierreDiff.ts";
+import {
+  type DiffThreadAnnotation,
+  RenderAnnotatedReviewDiff,
+  type ReviewDiffEvent,
+} from "../../lib/pierreDiff.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -135,6 +139,8 @@ export const PullRequestCodeTabModel = Schema.Struct({
   foldAll: Schema.NullOr(Fold),
   folds: Schema.Record(Schema.String, Fold),
   hideTestFiles: Schema.Boolean,
+  /** apps/web's "Conversations not on the current diff", closed until opened. */
+  orphansOpen: Schema.Boolean,
   fileTreeOpen: Schema.Boolean,
   fileTreeWidth: Schema.NullOr(Schema.Number),
   foldedFolders: Schema.Array(Schema.String),
@@ -170,6 +176,7 @@ export const PullRequestCodeTabMessage = UiSchema.TaggedEnum({
   ToggledWhitespace: {},
   ToggledAllFiles: {},
   ToggledHideTests: {},
+  ToggledOrphans: {},
   ToggledFileTree: {},
   ResizedFileTree: { width: Schema.Number },
   ToggledFolder: { path: Schema.String },
@@ -396,6 +403,16 @@ const isFolded = (model: View, path: string) =>
     model.foldAll ??
     (model.settings.filesCollapsed ? "folded" : "expanded")) === "folded";
 
+/** apps/web's isLineInFileDiff, read from the patch's hunk headers. */
+export function lineInPatch(patch: string, side: "left" | "right", line: number): boolean {
+  for (const match of patch.matchAll(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gmu)) {
+    const start = Number(side === "left" ? match[1] : match[3]);
+    const count = Number((side === "left" ? match[2] : match[4]) ?? "1");
+    if (line >= start && line < start + count) return true;
+  }
+  return false;
+}
+
 const shownFiles = (model: View) =>
   model.hideTestFiles ? model.files.filter((file) => !isTestChangedFile(file.path)) : model.files;
 
@@ -453,6 +470,7 @@ export const PullRequestCodeTab = Html.component({
         foldAll: null,
         folds: {},
         hideTestFiles: hideTestFilesStore.readOr(false),
+        orphansOpen: false,
         fileTreeOpen: fileTreeOpenStore.readOr(false),
         fileTreeWidth: fileTreeWidthStore.readOr(null),
         foldedFolders: [],
@@ -542,6 +560,7 @@ export const PullRequestCodeTab = Html.component({
         const allFolded = shownFiles($.model).every((file) => isFolded($.model, file.path));
         return $.evolve({ foldAll: allFolded ? "expanded" : "folded", folds: {} });
       },
+      ToggledOrphans: ($) => $.evolve({ orphansOpen: (open) => !open }),
       ToggledHideTests: ($) => {
         const hideTestFiles = !$.model.hideTestFiles;
         return $.evolve({ hideTestFiles }).run(hideTestFilesStore.save(hideTestFiles));
@@ -1099,12 +1118,65 @@ export const PullRequestCodeTab = Html.component({
         );
       }
 
-      const threadsByPath = new Map<string, Array<PullRequestReviewThread>>();
+      // As apps/web: a conversation on a line the loaded diff shows is drawn at that line; the
+      // rest are listed above the files.
+      const patchOf = new Map(files.map((file) => [file.path, file.patch]));
+      const placed = new Map<string, Array<PullRequestReviewThread>>();
+      const unplaced = new Map<string, Array<PullRequestReviewThread>>();
       for (const thread of h.props.reviewThreads) {
-        const list = threadsByPath.get(thread.path);
-        if (list === undefined) threadsByPath.set(thread.path, [thread]);
+        const patch = patchOf.get(thread.path);
+        const target =
+          patch !== undefined &&
+          thread.line !== null &&
+          lineInPatch(patch, thread.side, thread.line)
+            ? placed
+            : unplaced;
+        const list = target.get(thread.path);
+        if (list === undefined) target.set(thread.path, [thread]);
         else list.push(thread);
       }
+      const annotationsOf = (path: string): ReadonlyArray<DiffThreadAnnotation> => {
+        const bySlot = new Map<string, DiffThreadAnnotation>();
+        for (const thread of placed.get(path) ?? []) {
+          const side = thread.side === "left" ? ("deletions" as const) : ("additions" as const);
+          const lineNumber = thread.line ?? 0;
+          const slot = `${side}:${lineNumber}`;
+          const card = {
+            id: thread.id,
+            resolved: thread.isResolved,
+            states: [
+              thread.isResolved
+                ? m(msg({ context: "review thread state" })`Resolved`)
+                : m(msg({ context: "review thread state" })`Open`),
+              ...(thread.isOutdated ? [m(msg({ context: "review thread state" })`Outdated`)] : []),
+            ],
+            comments: thread.comments.map((comment) => ({
+              author: comment.author?.login ?? "ghost",
+              body: comment.body,
+            })),
+            actions: [
+              ...(thread.isResolved
+                ? []
+                : [{ action: "fix" as const, label: m(msg("Fix in a thread")) }]),
+              ...(h.props.canResolve === true && thread.canResolve !== false
+                ? [
+                    thread.isResolved
+                      ? { action: "unresolve" as const, label: m(msg("Unresolve")) }
+                      : { action: "resolve" as const, label: m(msg("Resolve")) },
+                  ]
+                : []),
+            ],
+          };
+          const current = bySlot.get(slot);
+          bySlot.set(
+            slot,
+            current === undefined
+              ? { side, lineNumber, threads: [card] }
+              : { ...current, threads: [...current.threads, card] },
+          );
+        }
+        return [...bySlot.values()];
+      };
       const commentable = h.props.canInlineComment && model.commit === null;
 
       const draftForm = (draft: LineDraft) =>
@@ -1249,7 +1321,6 @@ export const PullRequestCodeTab = Html.component({
       const fileSection = (file: PullRequestFile) => {
         const folded = isFolded(model, file.path);
         const isViewed = viewed.has(file.path);
-        const threads = threadsByPath.get(file.path) ?? [];
         const draft = model.draft?.path === file.path ? model.draft : null;
         const shownPath = file.previousPath ? `${file.previousPath} → ${file.path}` : file.path;
         return h.section.attr("aria-label", file.path).children(
@@ -1323,26 +1394,35 @@ export const PullRequestCodeTab = Html.component({
                 h.div
                   .key(`diff:${file.path}:${h.props.theme}:${layout}:${wrap}:${ignoreWhitespace}`)
                   .onMount(
-                    RenderReviewDiff({
+                    RenderAnnotatedReviewDiff({
                       fileName: file.path,
                       diffStr: ignoreWhitespace ? hideWhitespaceChanges(file.patch) : file.patch,
                       theme: h.props.theme,
                       diffStyle: layout === "split" ? "split" : "unified",
                       wrap,
                       commentable,
+                      annotations: annotationsOf(file.path),
                     }).pipe(
-                      Mount.map((range: PierreLineRange) =>
-                        PullRequestCodeTabMessage.PressedGutter({
-                          path: file.path,
-                          side: range.side === "deletions" ? "left" : "right",
-                          start: range.start,
-                          end: range.end,
-                        }),
+                      Mount.map((event: ReviewDiffEvent) =>
+                        event._tag === "Gutter"
+                          ? PullRequestCodeTabMessage.PressedGutter({
+                              path: file.path,
+                              side: event.range.side === "deletions" ? "left" : "right",
+                              start: event.range.start,
+                              end: event.range.end,
+                            })
+                          : event.action === "fix"
+                            ? PullRequestCodeTabMessage.PressedFixThread({
+                                threadId: event.threadId,
+                              })
+                            : PullRequestCodeTabMessage.PressedResolveThread({
+                                threadId: event.threadId,
+                                resolved: event.action === "resolve",
+                              }),
                       ),
                     ),
                   ),
               ),
-          !folded && threads.length > 0 ? threadCards(threads) : null,
           draft !== null ? draftForm(draft) : null,
         );
       };
@@ -1498,9 +1578,61 @@ export const PullRequestCodeTab = Html.component({
             : h.div.class("shrink-0 border-t border-border/60 p-2").children(loadMore),
         );
 
+      const orphanCount = [...unplaced.values()].reduce((total, list) => total + list.length, 0);
+      const orphans =
+        orphanCount === 0
+          ? null
+          : h.div.class("shrink-0 border-b border-border/60").children(
+              h.h2.children(
+                PlainButton(h, { onPress: PullRequestCodeTabMessage.ToggledOrphans() })
+                  .attr("aria-expanded", model.orphansOpen ? "true" : "false")
+                  .class(
+                    "flex w-full cursor-pointer items-center gap-1.5 px-4 py-2 text-left text-xs text-muted-foreground",
+                  )
+                  .children(
+                    h.span.children(
+                      model.nextCursor === null
+                        ? m(msg("Conversations not on the current diff"))
+                        : m(msg("Conversations not on the diff loaded so far")),
+                    ),
+                    h.span
+                      .class("transition-transform", model.orphansOpen ? "rotate-90" : "")
+                      .children(LucideIcon(h, ChevronRight).attr("class", "size-3.5")),
+                    h.span
+                      .attr("aria-hidden", "true")
+                      .class("tabular-nums")
+                      .children(String(orphanCount)),
+                    h.span
+                      .class("sr-only")
+                      .children(
+                        m(
+                          msg`${plural({ count: orphanCount }, { one: gtPart`${{ count: orphanCount }} conversation`, other: gtPart`${{ count: orphanCount }} conversations` })}`,
+                        ),
+                      ),
+                  ),
+              ),
+              model.orphansOpen
+                ? h.div
+                    .class("max-h-64 space-y-1 overflow-auto px-1 pb-1")
+                    .children(
+                      [...unplaced].map(([path, threads]) =>
+                        h.div
+                          .key(path)
+                          .children(
+                            h.p
+                              .class("truncate px-3 text-xs text-muted-foreground")
+                              .attr("title", path)
+                              .children(path),
+                            threadCards(threads),
+                          ),
+                      ),
+                    )
+                : null,
+            );
       return withToolbar(
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
           h.div.class("relative flex min-h-0 min-w-0 flex-1 flex-col").children(
+            orphans,
             model.error !== null
               ? Alert(h, { variant: "error", size: "sm" }).class("m-3").children(model.error)
               : null,

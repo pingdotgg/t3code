@@ -8964,6 +8964,12 @@
     " nie ma zmian w plikach."
   ],
   "3d254f51c3c13c52": "Ten commit nie ma zmian w plikach.",
+  "1968340fef77df87": "Rozwiązano",
+  "4100e38c3ee5783a": "Otwarte",
+  "bf783191a452b78a": "Nieaktualne",
+  "3f3738530c034958": "Napraw w wątku",
+  "0a1e46afca4b6be6": "Cofnij rozwiązanie",
+  "fa70d2a49fb3a393": "Rozwiąż",
   "8d52ebcde45a54df": ["Komentarz do starego wiersza ", ["line"]],
   "e311ebe5e1ef0195": ["Komentarz do wiersza ", ["line"]],
   "ce7275df0e391eb5": "Strona różnic",
@@ -8975,11 +8981,6 @@
   "7629a52e715e3b44": "Dodaj do przeglądu",
   "191d679d77d4fa30": "Plik",
   "85f11a02707e14fa": ["Wiersz ", ["line"]],
-  "1968340fef77df87": "Rozwiązano",
-  "bf783191a452b78a": "Nieaktualne",
-  "3f3738530c034958": "Napraw w wątku",
-  "0a1e46afca4b6be6": "Cofnij rozwiązanie",
-  "fa70d2a49fb3a393": "Rozwiąż",
   "a9432f05227b9193": "Rozwiń diff",
   "db284bdce8444503": "Zwiń diff",
   "4fbdecc960c21b3b": ["Skomentuj wiersz pliku ", ["path"]],
@@ -9001,6 +9002,20 @@
     ["number"]
   ],
   "050b22cc7940fd2c": "Zmień rozmiar plików PR Code",
+  "dfe5565a158d0542": "Rozmowy spoza bieżących różnic",
+  "4133604b272aa20f": "Rozmowy spoza dotychczas wczytanych różnic",
+  "bd862e2901e43c32": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " rozmowy"],
+        "many": [["count"], " rozmów"],
+        "one": [["count"], " rozmowa"],
+        "other": [["count"], " rozmów"]
+      }
+    ]
+  ],
   "0bfeccb3889fefd7": "Skomentuj",
   "1549a5d96bbb3b25": "Zatwierdź",
   "0521b5748d7f17ca": "Zażądaj zmian",
@@ -10929,6 +10944,7 @@
   "78807d2cfb173b59": "Automatyzacje",
   "bc3eb65b3b8e1dd9": "Pochodzenie",
   "f3867dc4375508d8": "Czaty boczne",
+  "ae019410a77801db": "Zadania agenta",
   "053874d81eaeaa89": "Limity użycia",
   "f70dcd91536eb023": "Okno kontekstu",
   "8adb8d5bf0dd8021": "Obciążenie maszyny",
@@ -16180,6 +16196,5 @@
   "c881c77ced4aa81e": ["Kontekst: ", ["usedTokens"], " tokenów w użyciu"],
   "e284d76bb8a2f715": [["used"], " z ", ["max"], " tokenów"],
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
-  "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
-  "ae019410a77801db": "Zadania agenta"
+  "65ffeb57c792abf4": "Pochodzenie i czaty poboczne"
 }
