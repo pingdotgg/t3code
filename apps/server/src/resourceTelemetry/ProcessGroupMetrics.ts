@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 
 import * as ServerConfig from "../config.ts";
 import { metricAttributes } from "../observability/Metrics.ts";
+import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ResourceTelemetry from "./ResourceTelemetry.ts";
 
 const SAMPLE_INTERVAL = "1 minute";
@@ -62,17 +63,30 @@ export interface ProcessGroupTotals {
 
 export function groupProcesses(
   processes: ReadonlyArray<ResourceTelemetryProcess>,
+  launcherPid?: number,
 ): ReadonlyMap<string, ProcessGroupTotals> {
   const byPid = new Map(processes.map((process) => [process.identity.pid, process]));
   const serverPid = processes.find((process) => process.category === "server")?.identity.pid;
+  const validLauncherPid =
+    launcherPid !== undefined &&
+    serverPid !== undefined &&
+    byPid.get(launcherPid)?.ppid === serverPid
+      ? launcherPid
+      : undefined;
   const groupOf = (process: ResourceTelemetryProcess): string => {
     if (process.category === "server") return "server";
     if (process.category === "resource-monitor") return "resource-monitor";
     if (process.category.startsWith("electron-")) return "electron";
+    if (validLauncherPid !== undefined && process.identity.pid === validLauncherPid) return "other";
     let current = process;
     // Bounded by the table size, in case a reused PID makes the parent chain loop.
     for (let step = 0; step < processes.length; step++) {
-      if (current.ppid === serverPid) return childGroup(current.name, current.command);
+      if (
+        current.ppid === serverPid ||
+        (validLauncherPid !== undefined && current.ppid === validLauncherPid)
+      ) {
+        return childGroup(current.name, current.command);
+      }
       const parent = byPid.get(current.ppid);
       if (parent === undefined) break;
       current = parent;
@@ -102,10 +116,12 @@ export const layer = Layer.effectDiscard(
     const config = yield* ServerConfig.ServerConfig;
     if (config.otlpMetricsUrl === undefined) return;
     const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
+    const processLauncher = yield* ProcessLauncher.ProcessLauncher;
     // A group that empties reads zero rather than holding its last value.
     const seen = new Set<string>();
     const sample = Effect.fn("ProcessGroupMetrics.sample")(function* () {
-      const totals = groupProcesses((yield* telemetry.refresh).processes);
+      const processes = (yield* telemetry.refresh).processes;
+      const totals = groupProcesses(processes, yield* processLauncher.currentPid);
       for (const group of totals.keys()) seen.add(group);
       for (const group of seen) {
         const total = totals.get(group) ?? { residentBytes: 0, cpuPercent: 0, count: 0 };

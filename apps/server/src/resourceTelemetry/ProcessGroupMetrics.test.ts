@@ -4,11 +4,13 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Metric from "effect/Metric";
 import * as References from "effect/References";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessGroupMetrics from "./ProcessGroupMetrics.ts";
 import * as ResourceTelemetry from "./ResourceTelemetry.ts";
 
@@ -65,6 +67,45 @@ describe("groupProcesses", () => {
       browser: { residentBytes: 50_000, cpuPercent: 50, count: 1 },
       // `git` whose arguments mention claude, a parentless process, and a node script.
       other: { residentBytes: 220_000, cpuPercent: 220, count: 3 },
+    });
+  });
+
+  it("attributes children of the ProcessLauncher helper to their own groups", () => {
+    const totals = groupProcesses(
+      [
+        process(100, 1, "node", "server"),
+        process(101, 100, "node", "server-child", "node -e proxy"),
+        process(102, 101, "claude", "server-child", "claude --print"),
+        process(103, 102, "git", "server-child", "git status"),
+        process(104, 101, "codex", "server-child", "codex app-server"),
+        process(105, 101, "chrome-headless", "server-child", "chrome-headless"),
+      ],
+      101,
+    );
+
+    assert.deepStrictEqual(Object.fromEntries(totals), {
+      server: { residentBytes: 100_000, cpuPercent: 100, count: 1 },
+      other: { residentBytes: 101_000, cpuPercent: 101, count: 1 },
+      claude: { residentBytes: 205_000, cpuPercent: 205, count: 2 },
+      codex: { residentBytes: 104_000, cpuPercent: 104, count: 1 },
+      browser: { residentBytes: 105_000, cpuPercent: 105, count: 1 },
+    });
+  });
+
+  it("ignores a reused launcher PID whose parent is not the server", () => {
+    const totals = groupProcesses(
+      [
+        process(100, 1, "node", "server"),
+        process(102, 100, "claude", "server-child", "claude --print"),
+        process(101, 102, "bash", "server-child", "bash"),
+        process(103, 101, "codex", "server-child", "codex --help"),
+      ],
+      101,
+    );
+
+    assert.deepStrictEqual(Object.fromEntries(totals), {
+      server: { residentBytes: 100_000, cpuPercent: 100, count: 1 },
+      claude: { residentBytes: 306_000, cpuPercent: 306, count: 3 },
     });
   });
 });
@@ -135,6 +176,55 @@ describe("ProcessGroupMetrics.layer", () => {
       );
       const logs = yield* logsAfter(refresh, TestClock.adjust("1 minute"));
       assert.deepStrictEqual(logs, []);
+    }),
+  );
+
+  it.effect("exports launcher-spawned children under their provider groups", () =>
+    Effect.gen(function* () {
+      const snapshot = {
+        processes: [
+          process(100, 1, "node", "server"),
+          process(101, 100, "node", "server-child", "node -e proxy"),
+          process(102, 101, "claude", "server-child", "claude --print"),
+          process(103, 102, "git", "server-child", "git status"),
+          process(104, 101, "codex", "server-child", "codex app-server"),
+        ],
+      } as unknown as ResourceTelemetrySnapshot;
+      const telemetry = {
+        refresh: Effect.succeed(snapshot),
+      } as unknown as ResourceTelemetry.ResourceTelemetry["Service"];
+
+      yield* Layer.build(
+        ProcessGroupMetrics.layer.pipe(
+          Layer.provide(Layer.succeed(ResourceTelemetry.ResourceTelemetry, telemetry)),
+          Layer.provide(
+            Layer.succeed(ProcessLauncher.ProcessLauncher, {
+              currentPid: Effect.succeed(101),
+            }),
+          ),
+          Layer.provide(
+            ServerConfig.layer({
+              otlpMetricsUrl: "http://localhost:4318/v1/metrics",
+            } as ServerConfig.ServerConfig["Service"]),
+          ),
+        ),
+      );
+
+      yield* TestClock.adjust("1 minute");
+
+      const snapshots = yield* Metric.snapshot;
+      const gaugeValue = (id: string, group: string) => {
+        const entry = snapshots.find(
+          (item) => item.id === id && item.attributes?.["group"] === group,
+        );
+        return entry?.type === "Gauge" ? entry.state.value : undefined;
+      };
+
+      assert.strictEqual(gaugeValue("t3_process_group_count", "claude"), 2);
+      assert.strictEqual(gaugeValue("t3_process_group_resident_bytes", "claude"), 205_000);
+      assert.strictEqual(gaugeValue("t3_process_group_cpu_percent", "claude"), 205);
+      assert.strictEqual(gaugeValue("t3_process_group_count", "codex"), 1);
+      assert.strictEqual(gaugeValue("t3_process_group_count", "other"), 1);
     }),
   );
 });
