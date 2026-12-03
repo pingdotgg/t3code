@@ -49,6 +49,8 @@ export interface FileSaveSessionDeps {
     expectedContents: string | null | undefined,
     /** False once a discard retired the draft this write saves. */
     isCurrent: () => boolean,
+    /** Contents of an earlier write whose reply was lost; tried as the base if `expectedContents` conflicts. */
+    unconfirmedBase: string | undefined,
   ) => Promise<AtomCommandResult<unknown, unknown>>;
   /** The contents a save must replace, or undefined when saves to this file are unconditional. */
   readonly readBase: (target: FileSaveTarget) => string | null | undefined;
@@ -87,6 +89,9 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const bases = new Map<string, string | null | undefined>();
   // Bumped by each discard, so a write that started earlier leaves the next draft alone.
   const generations = new Map<string, number>();
+  // A failed write may still have landed (its reply can be lost after the server wrote it), so
+  // the file may now hold its contents instead of the pinned base.
+  const unconfirmedBases = new Map<string, string>();
 
   const pinBase = (key: string, target: FileSaveTarget) => {
     if (!bases.has(key)) bases.set(key, deps.readBase(target));
@@ -114,9 +119,19 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         const base = bases.get(key);
         const generation = generations.get(key) ?? 0;
         const isCurrent = () => (generations.get(key) ?? 0) === generation;
-        const result = await deps.persist(target, contents, base, isCurrent);
-        if (result._tag === "Success" && base !== undefined && isCurrent() && bases.has(key)) {
+        const result = await deps.persist(
+          target,
+          contents,
+          base,
+          isCurrent,
+          unconfirmedBases.get(key),
+        );
+        if (base === undefined || !isCurrent() || !bases.has(key)) return result;
+        if (result._tag === "Success") {
           bases.set(key, contents);
+          unconfirmedBases.delete(key);
+        } else {
+          unconfirmedBases.set(key, contents);
         }
         return result;
       },
@@ -133,6 +148,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         // A draft cached while unwritable still needs its base when write access returns.
         if (coordinator.unconfirmedContents === null && deps.readUnsaved(target) === null) {
           bases.delete(key);
+          unconfirmedBases.delete(key);
         }
         if (!session.flushingOnRelease) return;
         session.flushingOnRelease = false;
@@ -200,6 +216,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     discard(target: FileSaveTarget): void {
       const key = fileSaveKey(target);
       bases.delete(key);
+      unconfirmedBases.delete(key);
       generations.set(key, (generations.get(key) ?? 0) + 1);
       sessions.get(key)?.coordinator.discard();
     },
@@ -231,17 +248,26 @@ const fileSaveSessions = createFileSaveSessions({
       },
     );
   },
-  persist: async (target, contents, expectedContents, isCurrent) => {
+  persist: async (target, contents, expectedContents, isCurrent, unconfirmedBase) => {
     const { environmentId, cwd, relativePath } = target;
-    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
-      environmentId,
-      input: {
-        cwd,
-        relativePath,
-        contents,
-        ...(expectedContents === undefined ? {} : { expectedContents }),
-      },
-    });
+    const write = (expected: string | null | undefined) =>
+      runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+        environmentId,
+        input: {
+          cwd,
+          relativePath,
+          contents,
+          ...(expected === undefined ? {} : { expectedContents: expected }),
+        },
+      });
+    let result = await write(expectedContents);
+    if (
+      unconfirmedBase !== undefined &&
+      result._tag === "Success" &&
+      result.value.conflict === true
+    ) {
+      result = await write(unconfirmedBase);
+    }
     if (result._tag !== "Success" || result.value.conflict !== true) return result;
     // A write that Reload already discarded must not offer a Reload that drops a newer draft,
     // even one retyped to the same text.

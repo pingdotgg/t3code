@@ -118,6 +118,32 @@ describe("file save sessions", () => {
     ]);
   });
 
+  it("saves the next draft after a write landed on disk but its reply was lost", async () => {
+    using h = setup();
+    let disk = "B0";
+    let lostReplies = 1;
+    h.persist.mockImplementation(async (_target, contents, expected, _isCurrent, unconfirmed) => {
+      if (disk !== expected && disk !== unconfirmed) {
+        return AsyncResult.failure(Cause.fail(new Error("changed on disk")));
+      }
+      disk = contents;
+      if (lostReplies-- > 0) return AsyncResult.failure(Cause.fail(new Error("disconnected")));
+      // A confirmed save is what the editor reads as saved until its refetch lands.
+      h.state.base = contents;
+      return AsyncResult.success(undefined);
+    });
+    h.state.base = "B0";
+    h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "B0 x");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "B0 xy");
+    await vi.advanceTimersByTimeAsync(500);
+    h.sessions.change(target, "B0 xyz");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(disk).toBe("B0 xyz");
+    expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
   it("keeps refusing a conflicted draft until it is discarded", async () => {
     using h = setup();
     const conditionalWrites = () =>
