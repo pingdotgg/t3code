@@ -309,7 +309,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           directory: file.directory,
           // ZIP stores wall-clock time without a zone, while JSZip reads those fields as UTC.
           // Omitting "Z" marks the timestamp as wall-clock so the viewer formats its calendar date.
-          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
+          // DOS dates start in 1980; an unset (all zero) field reads as 30 Nov 1979, so it has none.
+          modified:
+            Number.isNaN(file.date.getTime()) || file.date.getUTCFullYear() < 1980
+              ? null
+              : file.date.toISOString().slice(0, -1),
         };
       });
     } else if (
