@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   FilesystemBrowseError,
+  FilesystemBrowseInput,
   FilesystemBrowseResult,
   FilesystemGetMetadataInput,
 } from "./filesystem.ts";
@@ -19,6 +20,20 @@ describe("FilesystemGetMetadataInput", () => {
     const maxLen = `/${"a".repeat(4095)}`;
     expect(decode({ paths: [deep, maxLen] })).toEqual({ paths: [deep, maxLen] });
     expect(() => decode({ paths: [`/${"a".repeat(4096)}`] })).toThrow();
+  });
+});
+
+describe("FilesystemBrowseInput", () => {
+  it("accepts paths up to 4096 characters and rejects longer ones", () => {
+    const decode = Schema.decodeUnknownSync(FilesystemBrowseInput);
+    const maxLen = `/${"a".repeat(4095)}`;
+    const tooLong = `/${"a".repeat(4096)}`;
+    expect(decode({ partialPath: maxLen, cwd: maxLen })).toEqual({
+      partialPath: maxLen,
+      cwd: maxLen,
+    });
+    expect(() => decode({ partialPath: tooLong })).toThrow();
+    expect(() => decode({ partialPath: "./child", cwd: tooLong })).toThrow();
   });
 });
 
