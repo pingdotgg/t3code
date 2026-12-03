@@ -419,16 +419,22 @@ export function isTailscaleHttpsEndpoint(endpoint: AdvertisedEndpoint): boolean 
  * Desktop checks its Serve URL only when Settings loads, often before Tailscale has issued the
  * certificate. The server keeps checking and reports the URL once it answers as this backend.
  */
-export function isTailscaleServeAnswering(
-  endpoint: AdvertisedEndpoint,
+export function withServedTailscaleEndpoint(
+  endpoints: ReadonlyArray<AdvertisedEndpoint>,
   directEndpoints: ReadonlyArray<ServerDirectEndpoint> | undefined,
-): boolean {
+): ReadonlyArray<AdvertisedEndpoint> {
   const withoutSlash = (url: string) => url.replace(/\/+$/, "");
-  return (
-    endpoint.status === "available" ||
-    (directEndpoints ?? []).some(
-      (direct) => withoutSlash(direct.httpBaseUrl) === withoutSlash(endpoint.httpBaseUrl),
-    )
+  const served = new Set((directEndpoints ?? []).map((direct) => withoutSlash(direct.httpBaseUrl)));
+  return endpoints.map((endpoint) =>
+    isTailscaleHttpsEndpoint(endpoint) &&
+    endpoint.status !== "available" &&
+    served.has(withoutSlash(endpoint.httpBaseUrl))
+      ? {
+          ...endpoint,
+          status: "available",
+          compatibility: { ...endpoint.compatibility, hostedHttpsApp: "compatible" },
+        }
+      : endpoint,
   );
 }
 

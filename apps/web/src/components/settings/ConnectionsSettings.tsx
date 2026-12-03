@@ -137,7 +137,7 @@ import {
   selectPairingEndpoint,
   isServerNetworkAccessible,
   isTailscaleHttpsEndpoint,
-  isTailscaleServeAnswering,
+  withServedTailscaleEndpoint,
   endpointDefaultPreferenceKey,
 } from "./ConnectionsSettings.logic";
 import {
@@ -468,8 +468,10 @@ function ConnectionsSettingsContent({
   const desktopWslError = desktopWslMutationError ?? desktopWsl.error;
   const isLoadingWslState = desktopWsl.isPending && desktopWsl.data === null;
   const desktopServerExposureState = desktopNetworkAccess.data?.serverExposureState ?? null;
-  const desktopAdvertisedEndpoints =
-    desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS;
+  const desktopAdvertisedEndpoints = withServedTailscaleEndpoint(
+    desktopNetworkAccess.data?.advertisedEndpoints ?? EMPTY_ADVERTISED_ENDPOINTS,
+    accessEnvironment?.serverConfig?.directEndpoints,
+  );
   const desktopServerExposureError =
     desktopServerExposureMutationError ?? desktopNetworkAccess.error;
   const desktopAccessManagementError =
@@ -846,12 +848,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
     }
   };
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
-  const tailscaleServeAnswering =
-    tailscaleHttpsEndpoint !== null &&
-    isTailscaleServeAnswering(
-      tailscaleHttpsEndpoint,
-      accessEnvironment?.serverConfig?.directEndpoints,
-    );
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
     : [];
@@ -1154,7 +1150,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       title={searchableSetting("tailscale-https").title}
       description={
         tailscaleHttpsEndpoint
-          ? tailscaleServeAnswering
+          ? tailscaleHttpsEndpoint.status === "available"
             ? tailscaleHttpsEndpoint.httpBaseUrl
             : gt`Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.`
           : missingTailscaleEndpointDescription(desktopServerExposureState, m)
@@ -1162,7 +1158,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       control={
         tailscaleHttpsEndpoint ? (
           <Switch
-            checked={tailscaleServeAnswering}
+            checked={tailscaleHttpsEndpoint.status === "available"}
             disabled={isUpdatingTailscaleServe}
             onCheckedChange={(checked) => {
               if (checked) {
@@ -1175,7 +1171,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           />
         ) : null
       }
-      managed={tailscaleServeAnswering ? undefined : remoteClientsDenial}
+      managed={tailscaleHttpsEndpoint?.status === "available" ? undefined : remoteClientsDenial}
     />
   );
   const newestPairingLink = visibleDesktopPairingLinks.find(

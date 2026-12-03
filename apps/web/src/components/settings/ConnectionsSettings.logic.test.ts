@@ -6,13 +6,14 @@ import {
   endpointDefaultPreferenceKey,
   formatAccessTimestamp,
   isServerNetworkAccessible,
-  isTailscaleServeAnswering,
   parseManualDesktopSshTarget,
   resolveAccessEnvironmentId,
   resolveCurrentOriginPairingUrl,
   resolveTailscaleServeBaseUrl,
+  selectPairingEndpoint,
   selectQrEndpointOption,
   togglePairingScopeSelection,
+  withServedTailscaleEndpoint,
 } from "./ConnectionsSettings.logic";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
 
@@ -290,22 +291,24 @@ describe("isServerNetworkAccessible", () => {
   });
 });
 
-describe("isTailscaleServeAnswering", () => {
-  const endpoint = (status: "available" | "unavailable") =>
-    createAdvertisedEndpoint({
-      id: "tailscale-magicdns:https://host.example.ts.net/",
-      label: "Tailscale HTTPS",
-      provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
-      httpBaseUrl: "https://host.example.ts.net/",
-      reachability: "private-network",
-      source: "desktop-addon",
-      status,
-    });
+describe("withServedTailscaleEndpoint", () => {
+  const endpoint = createAdvertisedEndpoint({
+    id: "tailscale-magicdns:https://host.example.ts.net/",
+    label: "Tailscale HTTPS",
+    provider: { id: "tailscale", label: "Tailscale", kind: "private-network", isAddon: true },
+    httpBaseUrl: "https://host.example.ts.net/",
+    reachability: "private-network",
+    hostedHttpsCompatibility: "requires-configuration",
+    source: "desktop-addon",
+    status: "unavailable",
+  });
   const served = [{ kind: "tailnet", httpBaseUrl: "https://host.example.ts.net/" }] as const;
 
-  it("follows the server once Serve answers after the desktop checked it", () => {
-    expect(isTailscaleServeAnswering(endpoint("unavailable"), [])).toBe(false);
-    expect(isTailscaleServeAnswering(endpoint("unavailable"), served)).toBe(true);
-    expect(isTailscaleServeAnswering(endpoint("available"), undefined)).toBe(true);
+  it("marks Serve usable once the server reports it answering after the desktop checked", () => {
+    expect(withServedTailscaleEndpoint([endpoint], [])).toEqual([endpoint]);
+    const endpoints = withServedTailscaleEndpoint([endpoint], served);
+    expect(endpoints[0]?.status).toBe("available");
+    expect(endpoints[0]?.compatibility.hostedHttpsApp).toBe("compatible");
+    expect(selectPairingEndpoint(endpoints)).toBe(endpoints[0]);
   });
 });

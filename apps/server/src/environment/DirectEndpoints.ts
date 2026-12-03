@@ -10,7 +10,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
@@ -219,6 +221,8 @@ export const make = Effect.gen(function* () {
     return endpoints;
   });
 
+  // One check at a time, so a slow one never overwrites what a later one found.
+  const checkPermit = yield* Semaphore.make(1);
   /** Rechecks Serve; true once it answers as this server, or when Serve is off. */
   const refreshServed = Effect.gen(function* () {
     if (!config.tailscaleServeEnabled) return true;
@@ -245,19 +249,27 @@ export const make = Effect.gen(function* () {
       yield* SubscriptionRef.set(servedEndpoint, servedUrl);
     }
     return servedUrl !== null;
-  });
+  }).pipe(checkPermit.withPermit);
 
   // A first Serve takes Tailscale a while to answer while it issues the certificate, so keep
-  // checking and let `changes` reach clients that connected before it answered.
-  yield* refreshServed.pipe(
-    Effect.repeat({ schedule: SERVE_RETRY, until: (answered) => answered }),
-    Effect.forkScoped,
-  );
+  // checking and let `changes` reach clients that connected before it answered. Any check that
+  // finds Serve silent starts this again unless it is already running.
+  const scope = yield* Effect.scope;
+  const retrying = yield* Ref.make(false);
+  const retryUntilAnswered = Effect.gen(function* () {
+    if (yield* Ref.getAndSet(retrying, true)) return;
+    yield* refreshServed.pipe(
+      Effect.repeat({ schedule: SERVE_RETRY, until: (answered) => answered }),
+      Effect.ensuring(Ref.set(retrying, false)),
+      Effect.forkIn(scope),
+    );
+  });
+  yield* retryUntilAnswered;
 
   return DirectEndpoints.of({
     resolveAvailable,
     resolve: Effect.fn("DirectEndpoints.resolve")(function* () {
-      yield* refreshServed;
+      if (!(yield* refreshServed)) yield* retryUntilAnswered;
       return yield* resolveAvailable();
     }),
     changes: SubscriptionRef.changes(servedEndpoint).pipe(

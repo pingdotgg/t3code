@@ -493,6 +493,34 @@ describe("DirectEndpoints Tailscale Serve", () => {
     }),
   );
 
+  effectIt.effect("checks again in the background when a later check finds Serve silent", () =>
+    Effect.gen(function* () {
+      const status = yield* Ref.make(200);
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig(),
+            NodeFileSystem.layer,
+            layerTailscaleUp,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Ref.get(status).pipe(Effect.map((status) => serveProbeResponse(request, status))),
+              ),
+            ),
+          ),
+        ),
+      );
+      const served = [{ kind: "tailnet", httpBaseUrl: "https://bb-1.tail1234.ts.net/" }];
+      expect(yield* service.resolve()).toEqual(served);
+      yield* Ref.set(status, 502);
+      expect(yield* service.resolve()).toEqual([]);
+      yield* Ref.set(status, 200);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* service.resolveAvailable()).toEqual(served);
+    }),
+  );
+
   effectIt.effect("leaves the tailnet name out when Serve is not forwarding", () =>
     Effect.gen(function* () {
       expect(yield* resolveWithServe(502)).toEqual([]);
