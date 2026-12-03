@@ -370,6 +370,34 @@ it.each([false, true])(
   },
 );
 
+it("presents the completion of a run that a pull request watch woke while the watch stays on", async () => {
+  await using app = setup();
+  state.mode = "notifications-and-sound";
+  app.start();
+  const prWatch = [
+    {
+      taskId: "pull-request-watch:github.com/owner/repo#123",
+      kind: "monitor" as const,
+      awaited: true as const,
+    },
+  ];
+  const watched = (turnId: string, turnState: string, completedAt: string | null) => ({
+    status: "live",
+    snapshot: Option.some({
+      threads: [
+        {
+          ...toV2ThreadShell({ ...thread, latestTurn: { turnId, state: turnState, completedAt } }),
+          pendingBackgroundTasks: prWatch,
+        },
+      ],
+    }),
+  });
+  state.shells.set("one", watched("wake", "running", null));
+  state.shells.set("one", watched("wake", "completed", "2026-09-13T07:00:09.000Z"));
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
+});
+
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies for offline completion and %s once across reconnects",
   async (flag) => {
