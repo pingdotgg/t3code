@@ -39,8 +39,8 @@ const botItem = (overrides: Partial<ThreadActionMenuState>) =>
 describe("Bot menu item", () => {
   it("lists every bot and, for a thread with no bot, offers to make it one", () => {
     expect(botItem({})?.children).toEqual([
-      { id: "bot:set:needs-you", label: "Needs you", checked: false },
-      { id: "bot:set:coordinator", label: "Coordinator", checked: false },
+      { id: "bot:set:needs-you", label: "Needs you" },
+      { id: "bot:set:coordinator", label: "Coordinator" },
       { id: "bot:make", label: "Make this thread a bot…", separatorBefore: true },
     ]);
   });
@@ -51,12 +51,16 @@ describe("Bot menu item", () => {
     });
   });
 
-  it("checks the current bot and offers No bot", () => {
-    const children = botItem({ forkBots: { current: "coordinator", list } })?.children ?? [];
-    expect(children.filter((child) => child.checked).map((child) => child.id)).toEqual([
-      "bot:set:coordinator",
+  it("on a bot thread, names its bot disabled and offers only No bot, so no click rebinds it", () => {
+    expect(botItem({ forkBots: { current: "coordinator", list } })?.children).toEqual([
+      { id: "bot:set:coordinator", label: "Coordinator", checked: true, disabled: true },
+      { id: "bot:none", label: "No bot", separatorBefore: true },
     ]);
-    expect(children.at(-1)).toMatchObject({ id: "bot:none", label: "No bot" });
+    // A bot whose file is gone still shows by its id.
+    expect(botItem({ forkBots: { current: "retired", list } })?.children?.[0]).toMatchObject({
+      label: "retired",
+      disabled: true,
+    });
   });
 
   it("is disabled with a hint while loading, or without a bots directory or permission", () => {
@@ -82,9 +86,17 @@ describe("Bot menu item", () => {
 
 describe("forkBotMenuAction", () => {
   it("reads a bot, No bot, make a bot, or nothing", () => {
-    expect(forkBotMenuAction("bot:set:needs-you")).toEqual({ kind: "set", botId: "needs-you" });
-    expect(forkBotMenuAction("bot:none")).toEqual({ kind: "set", botId: null });
-    expect(forkBotMenuAction("bot:make")).toEqual({ kind: "make" });
-    expect(forkBotMenuAction("snooze:custom")).toBeUndefined();
+    expect(forkBotMenuAction("bot:set:needs-you", null)).toEqual({
+      kind: "set",
+      botId: "needs-you",
+    });
+    expect(forkBotMenuAction("bot:none", "ops-watch")).toEqual({ kind: "set", botId: null });
+    expect(forkBotMenuAction("bot:make", null)).toEqual({ kind: "make" });
+    expect(forkBotMenuAction("snooze:custom", null)).toBeUndefined();
+  });
+
+  it("never moves a bot thread onto another bot, even from a stale or stray pick", () => {
+    expect(forkBotMenuAction("bot:set:scheduler", "ops-watch")).toEqual({ kind: "ignore" });
+    expect(forkBotMenuAction("bot:set:ops-watch", "ops-watch")).toEqual({ kind: "ignore" });
   });
 });

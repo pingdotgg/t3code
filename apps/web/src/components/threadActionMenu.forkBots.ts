@@ -33,24 +33,31 @@ export function forkBotMenuItems(
       icon: "bot",
       ...(hint === undefined
         ? {
-            children: [
-              ...bots.map((bot) => ({
-                id: `bot:set:${bot.id}` as const,
-                label: bot.name,
-                checked: bot.id === state.current,
-              })),
+            children:
               state.current === null
-                ? {
-                    id: "bot:make" as const,
-                    label: resolve(msg("Make this thread a bot…")),
-                    separatorBefore: bots.length > 0,
-                  }
-                : {
-                    id: "bot:none" as const,
-                    label: resolve(msg("No bot")),
-                    separatorBefore: bots.length > 0,
-                  },
-            ],
+                ? [
+                    ...bots.map((bot) => ({ id: `bot:set:${bot.id}` as const, label: bot.name })),
+                    {
+                      id: "bot:make" as const,
+                      label: resolve(msg("Make this thread a bot…")),
+                      separatorBefore: bots.length > 0,
+                    },
+                  ]
+                : // A bot thread names its bot but offers only No bot: one stray click on a
+                  // same-named row once moved a live bot onto another bot's brief.
+                  [
+                    {
+                      id: `bot:set:${state.current}` as const,
+                      label: bots.find((bot) => bot.id === state.current)?.name ?? state.current,
+                      checked: true,
+                      disabled: true,
+                    },
+                    {
+                      id: "bot:none" as const,
+                      label: resolve(msg("No bot")),
+                      separatorBefore: true,
+                    },
+                  ],
           }
         : { disabled: true, detail: hint }),
     },
@@ -59,13 +66,18 @@ export function forkBotMenuItems(
 
 export type ForkBotMenuAction =
   | { readonly kind: "set"; readonly botId: string | null }
-  | { readonly kind: "make" };
+  | { readonly kind: "make" }
+  /** A pick that would move a bot thread to another bot; it does nothing. */
+  | { readonly kind: "ignore" };
 
-/** What a Bot submenu id does, or undefined for any other id. */
-export function forkBotMenuAction(id: string): ForkBotMenuAction | undefined {
+/** What a Bot submenu id does on a thread with `current` bot, or undefined for any other id. */
+export function forkBotMenuAction(
+  id: string,
+  current: string | null | undefined,
+): ForkBotMenuAction | undefined {
   if (id === "bot:make") return { kind: "make" };
   if (id === "bot:none") return { kind: "set", botId: null };
-  return id.startsWith("bot:set:")
-    ? { kind: "set", botId: id.slice("bot:set:".length) }
-    : undefined;
+  if (!id.startsWith("bot:set:")) return undefined;
+  // A bot thread only clears its bot; moving it to another takes No bot, then the new one.
+  return current ? { kind: "ignore" } : { kind: "set", botId: id.slice("bot:set:".length) };
 }

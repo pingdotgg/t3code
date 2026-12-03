@@ -157,11 +157,12 @@ export function useForkBotMenuHandler() {
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
   return async (
     target: ScopedThreadRef,
-    thread: Pick<EnvironmentThreadShell, "runtimeMode" | "interactionMode">,
+    thread: Pick<EnvironmentThreadShell, "runtimeMode" | "interactionMode" | "botId">,
     menuId: string,
   ) => {
-    const action = forkBotMenuAction(menuId);
+    const action = forkBotMenuAction(menuId, thread.botId);
     if (action === undefined) return false;
+    if (action.kind === "ignore") return true;
     const { environmentId, threadId } = target;
     const result =
       action.kind === "set"
