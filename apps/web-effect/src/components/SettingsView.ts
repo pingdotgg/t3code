@@ -53,7 +53,7 @@ import {
   availableSettingsSearchItems,
   type CoreSettingsSearchEntry,
   NO_ENVIRONMENT_AVAILABILITY,
-  RENAMED_SETTINGS_SECTIONS,
+  renamedSettingsSection,
   resolveSettingsSection,
   SETTINGS_BREADCRUMB_LABELS,
   SETTINGS_DETAIL_PAGE_PARENTS,
@@ -581,9 +581,10 @@ const focusSearch = [
 
 /** The page a route section shows; renamed sections show their new page, as apps/web redirects. */
 function resolveActiveSection(section: string): string {
-  const renamed = RENAMED_SETTINGS_SECTIONS[section];
+  const renamed = renamedSettingsSection(section);
   if (renamed !== undefined) return renamed;
-  return section in SETTINGS_BREADCRUMB_LABELS || section in REGISTERED_SETTINGS_SECTION_LABELS
+  return Object.hasOwn(SETTINGS_BREADCRUMB_LABELS, section) ||
+    Object.hasOwn(REGISTERED_SETTINGS_SECTION_LABELS, section)
     ? section
     : "general";
 }
@@ -705,7 +706,7 @@ const SettingsViewBase = SettingsDef.make({
       statusMessage: null,
       error: null,
     });
-    const renamed = RENAMED_SETTINGS_SECTIONS[$.props.section];
+    const renamed = renamedSettingsSection($.props.section);
     return renamed === undefined
       ? step
       : step.run(
@@ -961,7 +962,7 @@ const SettingsViewBase = SettingsDef.make({
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
       SETTINGS_DETAIL_PAGE_PARENTS[activeSection] ??
-      RENAMED_SETTINGS_SECTIONS[activeSection] ??
+      renamedSettingsSection(activeSection) ??
       activeSection;
     const summary = h.props.serverSummary;
     const activeSectionLabel = sectionLabel(activeSection, m);

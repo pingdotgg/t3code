@@ -271,12 +271,15 @@ export const SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/** Old links that apps/web redirects to the page their settings moved to. */
-export const RENAMED_SETTINGS_SECTIONS: Readonly<Record<string, string>> = {
-  beta: "labs",
-  integrations: "browser",
-  storage: "maintenance",
-};
+const RENAMED_SETTINGS_SECTIONS: ReadonlyMap<string, string> = new Map([
+  ["beta", "labs"],
+  ["integrations", "browser"],
+  ["storage", "maintenance"],
+]);
+
+/** The page an old link's section moved to, as apps/web redirects it. */
+export const renamedSettingsSection = (section: string): string | undefined =>
+  RENAMED_SETTINGS_SECTIONS.get(section);
 
 /** Detail pages without a nav entry highlight the page that links to them. */
 export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, string>> = {
@@ -285,8 +288,8 @@ export const SETTINGS_DETAIL_PAGE_PARENTS: Readonly<Record<string, string>> = {
 };
 
 export function resolveSettingsSection(section: string): string {
-  if (section in SETTINGS_BREADCRUMB_LABELS) return section;
-  return RENAMED_SETTINGS_SECTIONS[section] ?? "general";
+  if (Object.hasOwn(SETTINGS_BREADCRUMB_LABELS, section)) return section;
+  return renamedSettingsSection(section) ?? "general";
 }
 
 export function keybindingSearchAnchorId(command: string): string {

@@ -56,6 +56,15 @@ const props = (section: string): SettingsProps => ({
   projects: [],
 });
 
+it.effect("a section named like an Object property opens General", () =>
+  Effect.gen(function* () {
+    for (const section of ["toString", "constructor", "__proto__"]) {
+      const play = yield* HtmlPlay.make(SettingsHarness, props(section));
+      yield* play.expect(Locator.text("Time format")).toExist();
+    }
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("search finds a setting on another page; settings there save and reset", () =>
   Effect.gen(function* () {
     const search = yield* HtmlPlay.make(SettingsHarness, props("general"));
