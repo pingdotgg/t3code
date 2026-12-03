@@ -1,4 +1,5 @@
 import type {
+  ConfirmDialogAlternativeOptions,
   ConfirmDialogOptions,
   ContextMenuItem,
   ContextMenuSource,
@@ -14,6 +15,18 @@ import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
 
+function confirm(
+  message: string,
+  options: ConfirmDialogAlternativeOptions,
+): Promise<boolean | "alternative">;
+function confirm(message: string, options?: ConfirmDialogOptions): Promise<boolean>;
+async function confirm(
+  message: string,
+  options?: ConfirmDialogOptions & { readonly alternativeLabel?: string },
+): Promise<boolean | "alternative"> {
+  return (await requestConfirmDialog(message, options)) ?? false;
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -21,9 +34,7 @@ export function createLocalApi(): LocalApi {
         if (!window.desktopBridge) return null;
         return window.desktopBridge.pickFolder(options);
       },
-      confirm: async (message, options?: ConfirmDialogOptions) => {
-        return requestConfirmDialog(message, options) ?? false;
-      },
+      confirm,
     },
     shell: {
       openExternal: async (url) => {

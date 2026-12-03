@@ -1,25 +1,25 @@
-import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contracts";
+import type {
+  ConfirmDialogAlternativeOptions,
+  ConfirmDialogOptions,
+  ConfirmDialogVariant,
+} from "@t3tools/contracts";
 
-export type ConfirmDialogState =
-  | { readonly status: "idle" }
-  | {
-      readonly status: "confirming";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    }
-  | {
-      readonly status: "closing";
-      readonly message: string;
-      readonly variant: ConfirmDialogVariant;
-      readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-    };
+export type ConfirmDialogResponse = boolean | "alternative";
 
-type PendingConfirmation = {
+type ConfirmDialogContent = {
   readonly message: string;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
-  readonly resolve: (confirmed: boolean) => void;
+  readonly alternativeLabel?: string | undefined;
+};
+
+export type ConfirmDialogState =
+  | { readonly status: "idle" }
+  | ({ readonly status: "confirming" } & ConfirmDialogContent)
+  | ({ readonly status: "closing" } & ConfirmDialogContent);
+
+type PendingConfirmation = ConfirmDialogContent & {
+  readonly resolve: (response: ConfirmDialogResponse) => void;
 };
 
 const idleState: ConfirmDialogState = { status: "idle" };
@@ -64,15 +64,24 @@ export function subscribeConfirmDialogHost(listener: () => void): () => void {
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
+  options: ConfirmDialogAlternativeOptions,
+): Promise<ConfirmDialogResponse> | undefined;
+export function requestConfirmDialog(
+  message: string,
   options?: ConfirmDialogOptions,
-): Promise<boolean> | undefined {
+): Promise<boolean> | undefined;
+export function requestConfirmDialog(
+  message: string,
+  options?: ConfirmDialogOptions & { readonly alternativeLabel?: string },
+): Promise<ConfirmDialogResponse> | undefined {
   if (listeners.size === 0) return undefined;
 
-  const confirmation = new Promise<boolean>((resolve) => {
+  const confirmation = new Promise<ConfirmDialogResponse>((resolve) => {
     const pending = {
       message,
       variant: options?.variant ?? "default",
       initialFocus: options?.initialFocus,
+      alternativeLabel: options?.alternativeLabel,
       resolve,
     } satisfies PendingConfirmation;
     if (activeConfirmation || state.status === "closing") {
@@ -86,6 +95,7 @@ export function requestConfirmDialog(
       message,
       variant: pending.variant,
       initialFocus: pending.initialFocus,
+      alternativeLabel: pending.alternativeLabel,
     });
   });
 
@@ -96,18 +106,13 @@ export function isConfirmDialogActive(): boolean {
   return state.status !== "idle" || activeConfirmation !== null || queuedConfirmations.length > 0;
 }
 
-export function respondToConfirmDialog(confirmed: boolean): void {
+export function respondToConfirmDialog(response: ConfirmDialogResponse): void {
   if (state.status !== "confirming" || !activeConfirmation) return;
 
   const confirmation = activeConfirmation;
   activeConfirmation = null;
-  confirmation.resolve(confirmed);
-  publish({
-    status: "closing",
-    message: state.message,
-    variant: state.variant,
-    initialFocus: state.initialFocus,
-  });
+  confirmation.resolve(response);
+  publish({ ...state, status: "closing" });
 }
 
 export function completeConfirmDialogClose(): void {
@@ -125,6 +130,7 @@ export function completeConfirmDialogClose(): void {
     message: next.message,
     variant: next.variant,
     initialFocus: next.initialFocus,
+    alternativeLabel: next.alternativeLabel,
   });
 }
 

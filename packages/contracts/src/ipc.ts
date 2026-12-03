@@ -1449,10 +1449,18 @@ export interface ConfirmDialogOptions {
   readonly initialFocus?: "confirm" | "cancel";
 }
 
+/** Adds a third button between Cancel and Confirm; choosing it resolves `"alternative"`. */
+export interface ConfirmDialogAlternativeOptions extends ConfirmDialogOptions {
+  readonly alternativeLabel: string;
+}
+
 export interface LocalApi {
   dialogs: {
     pickFolder: (options?: PickFolderOptions) => Promise<string | null>;
-    confirm: (message: string, options?: ConfirmDialogOptions) => Promise<boolean>;
+    confirm: {
+      (message: string, options: ConfirmDialogAlternativeOptions): Promise<boolean | "alternative">;
+      (message: string, options?: ConfirmDialogOptions): Promise<boolean>;
+    };
   };
   shell: {
     openExternal: (url: string) => Promise<void>;

@@ -600,13 +600,17 @@ export function useThreadActions() {
             "",
             m(msg("Delete the worktree too?")),
           ].join("\n"),
-          { variant: "destructive" },
+          { variant: "destructive", alternativeLabel: m(msg("Keep worktree")) },
         ),
       );
       if (confirmationResult._tag === "Failure") {
         return confirmationResult;
       }
-      shouldDeleteWorktree = confirmationResult.value;
+      // Interrupted, so a batch delete stops and counts this thread as kept.
+      if (confirmationResult.value === false) {
+        return AsyncResult.failure(Cause.interrupt());
+      }
+      shouldDeleteWorktree = confirmationResult.value === true;
     }
 
     if (thread.runtime !== null) {

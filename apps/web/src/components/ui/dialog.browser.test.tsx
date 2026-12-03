@@ -41,6 +41,30 @@ describe("dialog initial focus", () => {
     },
   );
 
+  it.each([
+    { action: "Escape", response: false },
+    { action: "Keep worktree", response: "alternative" },
+  ] as const)("resolves $response for $action on a three-way confirmation", async (input) => {
+    resetConfirmDialogForTests();
+    await using _screen = await render(<ConfirmDialogHost />);
+    let confirmation: Promise<boolean | "alternative"> | undefined;
+    await act(() => {
+      confirmation = requestConfirmDialog("Delete the worktree too?", {
+        variant: "destructive",
+        alternativeLabel: "Keep worktree",
+      });
+    });
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    if (input.action === "Escape") {
+      await userEvent.keyboard("{Escape}");
+    } else {
+      await userEvent.keyboard("{Tab}");
+      await expect.element(page.getByRole("button", { name: input.action })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect(confirmation).resolves.toBe(input.response);
+  });
+
   it("focuses the dialog action and keeps the caller's popup ref", async () => {
     const popup = createRef<HTMLDivElement>();
     await using _screen = await render(

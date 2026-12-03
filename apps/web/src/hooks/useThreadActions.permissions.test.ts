@@ -48,7 +48,7 @@ const state = vi.hoisted(() => ({
   }[],
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
-  confirm: vi.fn<(message: string) => Promise<boolean>>(),
+  confirm: vi.fn<(message: string) => Promise<boolean | "alternative">>(),
   toasts: [] as string[],
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
@@ -468,10 +468,21 @@ describe("thread action permissions", () => {
     await useThreadActions().confirmAndDeleteThread(target);
     expect(state.confirm).toHaveBeenLastCalledWith(
       expect.stringContaining("Delete the worktree too?"),
-      { variant: "destructive" },
+      expect.objectContaining({ variant: "destructive" }),
     );
     expect(state.requests.map((request) => request.action)).not.toContain("delete");
     expect(state.localEffects).toEqual([]);
+  });
+
+  it("deletes the thread and keeps its worktree when the user chooses to", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.confirm.mockResolvedValueOnce("alternative");
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
   });
 
   it("clears the drafts of the side chats deleted with it", async () => {
