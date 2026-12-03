@@ -3,6 +3,10 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import {
+  computeProjectDropAssignment,
+  type SidebarProjectDropAssignment,
+} from "../sidebarMetaProject.logic";
+import {
   type EnvironmentId,
   MetaProjectId,
   MetaProjectRole,
@@ -51,6 +55,7 @@ import {
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
+import type { MetaProjectTreeNode } from "@t3tools/shared/metaProjectTree.core";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
   threadRuntimeCanArchive,
@@ -117,6 +122,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
 import {
+  isPickableProjectMember,
   pickableProjectGroups,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -126,6 +132,7 @@ import {
   buildSidebarProjectSnapshots,
   getProjectCheckoutSettingsSearch,
   getSidebarProjectSettingsKey,
+  type SidebarProjectGroupMember,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
@@ -189,6 +196,7 @@ import {
 import type { SidebarThreadSummary } from "../types";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { cn } from "~/lib/utils";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { metaProjectEnvironment, useMetaProject, useMetaProjectTree } from "../state/metaProjects";
 import { useAtomCommand } from "../state/use-atom-command";
 import { MetaProjectDialog } from "./metaProject/MetaProjectDialog";
@@ -269,6 +277,14 @@ import { titleRegenerationToast } from "./threadTitleRegenerationToast";
 import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { Button } from "./ui/button";
+import {
+  Dialog,
+  DialogDescription,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "./ui/dialog";
 import { isProjectPinShortcut, ProjectPinButton } from "./ProjectPinButton";
 import {
   Combobox,
@@ -301,6 +317,7 @@ import { SidebarDraftBlock, useSidebarDrafts } from "./sidebar/SidebarDraftBlock
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
+  type ProjectFolderMenuActions,
 } from "./sidebar/SidebarProjectFolderHeader";
 import {
   SidebarDragBoundary,
@@ -924,9 +941,23 @@ const threadSearchResultId = (index: number) => `sidebar-thread-search-result-${
 
 const decodeMetaProjectRole = Schema.decodeOption(MetaProjectRole);
 
+function folderMemberDropAssignment(
+  member: Pick<SidebarProjectGroupMember, "id" | "environmentId" | "archivedAt"> | undefined,
+  workspace: MetaProjectTreeNode,
+) {
+  if (!member || !isPickableProjectMember(member)) return null;
+  return computeProjectDropAssignment(
+    { kind: "physical_project", environmentId: member.environmentId, projectId: member.id },
+    workspace,
+  );
+}
+
 function SidebarHubSection(props: {
   readonly environmentId: EnvironmentId | null;
   readonly searchQuery: string;
+  /** Project folders already list every project, so the hub repeats them only for the flat list. */
+  readonly showUncategorizedRepositories: boolean;
+  readonly readDraggedFolder: () => SidebarProjectSnapshot | null;
   readonly onNavigate: () => void;
   readonly onSelectThread: (threadRef: ScopedThreadRef) => void;
 }) {
@@ -936,6 +967,12 @@ function SidebarHubSection(props: {
   // null = closed; metaProjectId null = create, otherwise edit once the record loads.
   const [dialogTarget, setDialogTarget] = useState<{
     readonly metaProjectId: MetaProjectId | null;
+  } | null>(null);
+  const [folderDrop, setFolderDrop] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly project: SidebarProjectSnapshot;
+    readonly workspace: MetaProjectTreeNode;
+    readonly members: readonly SidebarProjectGroupMember[];
   } | null>(null);
   const editingQuery = useMetaProject(props.environmentId, dialogTarget?.metaProjectId ?? null, {
     includeArchived: true,
@@ -947,6 +984,14 @@ function SidebarHubSection(props: {
   const treeQuery = useMetaProjectTree(props.environmentId);
   const gt = useGT();
   const projects = useProjects();
+  const linkedEnvironments = useLinkedEnvironments(
+    !props.showUncategorizedRepositories &&
+      projects.some((project) => project.environmentId !== props.environmentId)
+      ? props.environmentId
+      : null,
+  );
+  const canReachCheckout = (member: SidebarProjectGroupMember) =>
+    member.environmentId === props.environmentId || linkedEnvironments.has(member.environmentId);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const { canPinProjectGroup, setProjectGroupPinned } = useProjectPin();
   const { removeProjectMembers } = useProjectRemoval();
@@ -1024,18 +1069,12 @@ function SidebarHubSection(props: {
           candidate.environmentId === ref.environmentId && candidate.id === ref.projectId,
       );
       if (group === undefined || member === undefined) return;
-      void (async () => {
-        const outcome = await removeProjectMembers({
-          members: [member],
-          scopeMemberCount: 1,
-          allMembers: group.memberProjects,
-          displayName: group.displayName,
-        });
-        // The tree does not observe project removals.
-        if (outcome._tag === "Removed" && props.environmentId !== null) {
-          metaProjectEnvironment.refresh(appAtomRegistry, props.environmentId);
-        }
-      })();
+      void removeProjectMembers({
+        members: [member],
+        scopeMemberCount: 1,
+        allMembers: group.memberProjects,
+        displayName: group.displayName,
+      });
     },
   };
   const addMember = useAtomCommand(metaProjectEnvironment.addMember);
@@ -1044,11 +1083,10 @@ function SidebarHubSection(props: {
     useSensor(PointerSensor, { activationConstraint: { distance: SIDEBAR_DRAG_DISTANCE } }),
   );
 
-  const handleDragEnd = async (event: DragEndEvent) => {
-    const environmentId = props.environmentId;
-    const tree = treeQuery.data;
-    if (environmentId === null || tree === null) return;
-    const assignment = resolveMetaProjectDragEndAssignment(event, tree);
+  const applyDropAssignment = async (
+    environmentId: EnvironmentId,
+    assignment: SidebarProjectDropAssignment | null,
+  ) => {
     if (assignment === null) return;
     const role = Option.getOrNull(decodeMetaProjectRole(assignment.role));
     if (role === null) return;
@@ -1071,6 +1109,57 @@ function SidebarHubSection(props: {
     });
   };
 
+  const handleDragEnd = (event: DragEndEvent) => {
+    const environmentId = props.environmentId;
+    const tree = treeQuery.data;
+    if (environmentId === null || tree === null) return;
+    void applyDropAssignment(environmentId, resolveMetaProjectDragEndAssignment(event, tree));
+  };
+
+  const currentFolderAssignment = (
+    member: SidebarProjectGroupMember,
+    workspace: MetaProjectTreeNode,
+  ) =>
+    folderMemberDropAssignment(
+      findCheckout({ environmentId: member.environmentId, projectId: member.id }),
+      workspace,
+    );
+
+  const projectFolderDrop = {
+    canDrop: (workspace: MetaProjectTreeNode) =>
+      props
+        .readDraggedFolder()
+        ?.memberProjects.some((member) => folderMemberDropAssignment(member, workspace) !== null) ??
+      false,
+    drop: (target: MetaProjectTreeNode) => {
+      const environmentId = props.environmentId;
+      const project = props.readDraggedFolder();
+      const workspace = treeQuery.data?.metaProjects.find(
+        (candidate) => candidate.metaProjectId === target.metaProjectId,
+      );
+      if (environmentId === null || !project || !workspace) return;
+      const members = project.memberProjects.filter(
+        (member) => currentFolderAssignment(member, workspace) !== null,
+      );
+      if (members.length === 0) return;
+      if (members.length === 1 && canReachCheckout(members[0]!)) {
+        void applyDropAssignment(environmentId, currentFolderAssignment(members[0]!, workspace));
+      } else {
+        setFolderDrop({ environmentId, project, workspace, members });
+      }
+    },
+  };
+
+  const addDroppedCheckout = (member: SidebarProjectGroupMember) => {
+    setFolderDrop(null);
+    if (!folderDrop || !canReachCheckout(member)) return;
+    const workspace = treeQuery.data?.metaProjects.find(
+      (candidate) => candidate.metaProjectId === folderDrop.workspace.metaProjectId,
+    );
+    if (props.environmentId !== folderDrop.environmentId || !workspace) return;
+    void applyDropAssignment(folderDrop.environmentId, currentFolderAssignment(member, workspace));
+  };
+
   return (
     <div className="flex flex-col gap-3 pb-3">
       <Link
@@ -1087,7 +1176,7 @@ function SidebarHubSection(props: {
         <CalendarClockIcon aria-hidden className="size-4 shrink-0" />
         <T>Worklog</T>
       </Link>
-      <DndContext sensors={sensors} onDragEnd={(event) => void handleDragEnd(event)}>
+      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
         <MetaProjectSidebarSection
           environmentId={props.environmentId}
           activeMetaProjectId={activeMetaProjectId ?? null}
@@ -1102,6 +1191,8 @@ function SidebarHubSection(props: {
             props.onSelectThread(scopeThreadRef(environmentId, threadId))
           }
           repositoryActions={repositoryActions}
+          showUncategorizedRepositories={props.showUncategorizedRepositories}
+          projectFolderDrop={projectFolderDrop}
         />
       </DndContext>
       <MetaProjectDialog
@@ -1120,6 +1211,46 @@ function SidebarHubSection(props: {
           });
         }}
       />
+      <Dialog open={folderDrop !== null} onOpenChange={(open) => !open && setFolderDrop(null)}>
+        <DialogPopup>
+          {folderDrop ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>
+                  <T>Add project</T>
+                </DialogTitle>
+                <DialogDescription>
+                  {gt('Choose which checkout of "{project}" to add to "{workspace}".', {
+                    project: folderDrop.project.displayName,
+                    workspace: folderDrop.workspace.title,
+                  })}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogPanel>
+                <div className="flex flex-col gap-2">
+                  {folderDrop.members.map((member) => (
+                    <Button
+                      key={member.physicalProjectKey}
+                      variant="outline"
+                      size="multiline"
+                      disabled={!canReachCheckout(member)}
+                      onClick={() => addDroppedCheckout(member)}
+                    >
+                      <span className="flex min-w-0 flex-col text-left">
+                        <span>{member.environmentLabel ?? member.environmentId}</span>
+                        <span className="break-all text-xs text-muted-foreground">
+                          {member.workspaceRoot}
+                        </span>
+                        {!canReachCheckout(member) && <span>{gt("Not linked")}</span>}
+                      </span>
+                    </Button>
+                  ))}
+                </div>
+              </DialogPanel>
+            </>
+          ) : null}
+        </DialogPopup>
+      </Dialog>
     </div>
   );
 }
@@ -1217,12 +1348,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
     },
   });
-  const boringSidebarEnabled = useClientSettings((settings) => settings.boringSidebarEnabled);
+  const projectFoldersEnabled = useClientSettings(
+    (settings) => settings.sidebarLayout === "projects",
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
   const { handleNewThread } = newThreadContext;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const canUpdateWorkspaces = useAtomValue(
+    metaProjectEnvironment.addMember.permissionAtom(primaryEnvironmentId),
+  );
+  const draggedFolderRef = useRef<SidebarProjectSnapshot | null>(null);
+  const setDraggedFolder = useStableCallback((group: SidebarProjectSnapshot | null) => {
+    draggedFolderRef.current = group;
+  });
+  const readDraggedFolder = () => (canUpdateWorkspaces ? draggedFolderRef.current : null);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const setSelectionAnchor = useThreadSelectionStore((s) => s.setAnchor);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -1489,52 +1630,31 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (isMobile) setOpenMobile(false);
     void handleNewThread(scopeProjectRef(group.environmentId, group.id));
   });
-  const handleProjectFolderContextMenu = useStableCallback(
-    (
-      group: SidebarProjectSnapshot,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
-      const api = readLocalApi();
-      if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              { id: "new-thread", label: gt("New thread") },
-              { id: "copy-path", label: gt("Copy path") },
-              ...(canPinProject(group)
-                ? [
-                    group.pinned
-                      ? { id: "unpin", label: gt("Unpin project"), icon: "pin-off" }
-                      : { id: "pin", label: gt("Pin project"), icon: "pin" },
-                  ]
-                : []),
-              { id: "project-settings", label: gt("Project settings"), icon: "settings" },
-            ],
-            position,
-            source,
-          ),
-        );
-        if (clicked._tag === "Failure") return;
-        switch (clicked.value) {
-          case "new-thread":
-            startThreadInProjectFolder(group);
-            return;
-          case "copy-path":
-            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
-            return;
-          case "pin":
-          case "unpin":
-            setProjectGroupPinned(group, clicked.value === "pin");
-            return;
-          case "project-settings":
-            openProjectSettings(group);
-            return;
-        }
-      })();
-    },
-  );
+  const { removeProjectMembers } = useProjectRemoval();
+  const projectFolderMenu: ProjectFolderMenuActions = {
+    readThreadCount: useStableCallback((member: SidebarProjectGroupMember) =>
+      readProjectThreadCount([member], readThreadShells()),
+    ),
+    canPin: useStableCallback((group: SidebarProjectSnapshot) => canPinProject(group)),
+    setPinned: useStableCallback((group: SidebarProjectSnapshot, pinned: boolean) =>
+      setProjectGroupPinned(group, pinned),
+    ),
+    copyPath: useStableCallback((path: string) => copyPathToClipboard(path, { path })),
+    openSettings: useStableCallback((group: SidebarProjectSnapshot) => openProjectSettings(group)),
+    canRemove: useStableCallback((member: SidebarProjectGroupMember) =>
+      readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+    ),
+    remove: useStableCallback(
+      (group: SidebarProjectSnapshot, member: SidebarProjectGroupMember) => {
+        void removeProjectMembers({
+          members: [member],
+          scopeMemberCount: 1,
+          allMembers: group.memberProjects,
+          displayName: group.displayName,
+        });
+      },
+    ),
+  };
 
   const {
     workingShelfEnabled,
@@ -1581,14 +1701,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     threads: listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
-    folderGroups: boringSidebarEnabled
+    folderGroups: projectFoldersEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
-    keepEmptyFolders: (group) =>
-      scopedProjectGroups.length > 0 || (group.pinned && !group.archived),
+    // Empty projects keep a folder so a thread can start there or the project be removed.
+    keepEmptyFolders: (group) => scopedProjectGroups.length > 0 || !group.archived,
   });
 
   // Ranked across environments as the palette ranks them, so one
@@ -3226,8 +3346,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const handleNewThreadClick = (event?: ReactMouseEvent) => {
     const scopedProjectRef = resolveScopedNewThreadProjectRef({
       shiftKey: event?.shiftKey ?? false,
-      // The folder sidebar's header button always opens the picker.
-      scopedProjectGroups: boringSidebarEnabled ? [] : scopedProjectGroups,
+      scopedProjectGroups,
       viewed: newThreadContext.activeThread ?? newThreadContext.activeDraftThread,
     });
     if (scopedProjectRef) {
@@ -3514,6 +3633,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarHubSection
             environmentId={primaryEnvironmentId}
             searchQuery={threadSearchQuery}
+            showUncategorizedRepositories={!projectFoldersEnabled}
+            readDraggedFolder={readDraggedFolder}
             onNavigate={() => {
               if (isMobile) setOpenMobile(false);
             }}
@@ -3842,7 +3963,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 hiddenThreads={folder.hiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
-                                onContextMenu={handleProjectFolderContextMenu}
+                                onFolderDrag={
+                                  canUpdateWorkspaces &&
+                                  !folder.group.isScratch &&
+                                  !folder.group.archived
+                                    ? setDraggedFolder
+                                    : undefined
+                                }
+                                menu={projectFolderMenu}
                               />,
                             );
                             for (const thread of folder.threads) {

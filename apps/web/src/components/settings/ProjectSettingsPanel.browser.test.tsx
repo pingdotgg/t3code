@@ -48,7 +48,7 @@ const state = vi.hoisted(() => ({
       (request: {
         environmentId: EnvironmentId;
         input: DeleteProjectInput;
-      }) => Promise<AsyncResult.Success<void>>
+      }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   releaseUploads: vi.fn(),
@@ -139,6 +139,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
+import { metaProjectEnvironment } from "../../state/metaProjects";
 import { buildSidebarProjectSnapshots } from "../../sidebarProjectGrouping";
 import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
 import { ProjectsSettings } from "./ProjectsSettings";
@@ -475,6 +476,29 @@ describe("project settings permissions", () => {
     expect(state.delete).not.toHaveBeenCalled();
     expect(state.releaseUploads).not.toHaveBeenCalled();
     expect(state.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("refreshes workspaces for an entry already removed when a later removal fails", async () => {
+    setup();
+    state.delete
+      .mockResolvedValueOnce(AsyncResult.success(undefined))
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Disconnected"))));
+    using refresh = vi.spyOn(metaProjectEnvironment, "refresh");
+    await using screen = await mountPanel();
+    await userEvent.click(removeAll(screen));
+
+    await vi.waitFor(() => expect(state.delete).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(refresh).toHaveBeenCalledExactlyOnceWith(expect.anything(), primaryId),
+    );
+    // Only the entry that was removed lets go of its drafts.
+    expect(state.releaseUploads).toHaveBeenCalledOnce();
+    expect(state.releaseUploads.mock.lastCall?.[0]).toEqual(
+      scopeProjectRef(
+        state.delete.mock.calls[0]![0].environmentId,
+        state.delete.mock.calls[0]![0].input.projectId,
+      ),
+    );
   });
 
   it("does not save an edit whose grant was revoked mid-edit, and recovers when restored", async () => {

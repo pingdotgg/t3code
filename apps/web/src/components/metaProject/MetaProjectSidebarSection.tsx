@@ -37,6 +37,7 @@ import {
   makeSidebarProjectDragId,
   parseMetaProjectDropId,
   parseSidebarProjectDragPayload,
+  SIDEBAR_PROJECT_FOLDER_DRAG_TYPE,
   summarizeMetaProjectCounts,
   toggleMetaProjectExpanded,
   toggleUncategorizedExpanded,
@@ -74,6 +75,11 @@ export interface MetaProjectRepositoryActions {
 
 type MenuAnchor = { readonly getBoundingClientRect: () => DOMRect } | null;
 
+interface ProjectFolderDropActions {
+  readonly canDrop: (workspace: MetaProjectTreeNode) => boolean;
+  readonly drop: (workspace: MetaProjectTreeNode) => void;
+}
+
 export interface MetaProjectSidebarSectionProps {
   readonly environmentId: EnvironmentId | null;
   readonly activeMetaProjectId?: string | null | undefined;
@@ -90,6 +96,8 @@ export interface MetaProjectSidebarSectionProps {
   }) => void;
   readonly onSelectRepository?: (ref: MetaProjectRepositoryRef) => void;
   readonly repositoryActions?: MetaProjectRepositoryActions | undefined;
+  readonly showUncategorizedRepositories?: boolean | undefined;
+  readonly projectFolderDrop?: ProjectFolderDropActions | undefined;
 }
 
 export function resolveMetaProjectDragEndAssignment(
@@ -372,8 +380,10 @@ function MetaProjectNodeRow(props: {
   readonly onSelectThread?: MetaProjectSidebarSectionProps["onSelectThread"];
   readonly onSelectRepository?: MetaProjectSidebarSectionProps["onSelectRepository"];
   readonly repositoryActions?: MetaProjectRepositoryActions | undefined;
+  readonly projectFolderDrop?: ProjectFolderDropActions | undefined;
 }) {
   const gt = useGT();
+  const [folderOver, setFolderOver] = useState(false);
   const { setNodeRef, isOver } = useDroppable({
     id: makeMetaProjectDropId(props.node.metaProjectId),
     data: {
@@ -385,13 +395,35 @@ function MetaProjectNodeRow(props: {
   const metaId = props.node.metaProjectId as MetaProjectId;
 
   return (
-    <Collapsible open={props.expanded} onOpenChange={props.onToggle}>
+    <Collapsible
+      open={props.expanded}
+      onOpenChange={props.onToggle}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE)) return;
+        const allowed = props.projectFolderDrop?.canDrop(props.node) === true;
+        setFolderOver(allowed);
+        if (!allowed) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(event) => {
+        const destination = event.relatedTarget;
+        if (destination instanceof Node && event.currentTarget.contains(destination)) return;
+        setFolderOver(false);
+      }}
+      onDrop={(event) => {
+        if (!event.dataTransfer.types.includes(SIDEBAR_PROJECT_FOLDER_DRAG_TYPE)) return;
+        setFolderOver(false);
+        event.preventDefault();
+        props.projectFolderDrop?.drop(props.node);
+      }}
+    >
       <div
         ref={setNodeRef}
         className={cn(
           "group flex items-center gap-1 rounded-lg px-1.5 py-1 transition-colors",
           props.active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
-          isOver && "ring-2 ring-primary bg-primary/10",
+          (isOver || folderOver) && "ring-2 ring-primary bg-primary/10",
         )}
       >
         <Button
@@ -550,12 +582,14 @@ export function MetaProjectSidebarSection(props: MetaProjectSidebarSectionProps)
               onSelectThread={props.onSelectThread}
               onSelectRepository={props.onSelectRepository}
               repositoryActions={props.repositoryActions}
+              projectFolderDrop={props.projectFolderDrop}
             />
           ))}
         </div>
       )}
 
-      {visibleTree.uncategorizedRepositories.length > 0 ? (
+      {props.showUncategorizedRepositories !== false &&
+      visibleTree.uncategorizedRepositories.length > 0 ? (
         <Collapsible
           open={expansion.uncategorizedExpanded}
           onOpenChange={() => setExpansion((prev) => toggleUncategorizedExpanded(prev))}

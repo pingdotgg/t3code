@@ -8,7 +8,10 @@ import { m as resolveMessage } from "../i18n/messages";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { readLocalApi } from "../localApi";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readThreadShells, waitForProjectRemoval } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { metaProjectEnvironment } from "../state/metaProjects";
 import { readProjectThreadCount } from "../state/olderSettledShelf";
 import { projectEnvironment } from "../state/projects";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -31,6 +34,7 @@ export type ProjectRemovalOutcome =
 /** Confirms and removes project checkouts. Files on disk are never touched. */
 export function useProjectRemoval() {
   const gt = useGT();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -71,44 +75,56 @@ export function useProjectRemoval() {
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
-      if (checkProjectAccess([member], gt("Failed to remove project"))) return notRemoved;
-      const memberThreads = projectThreads.filter(
-        (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
-      );
-      const result = mapAtomCommandResult(
-        await deleteProject({
-          environmentId: member.environmentId,
-          input: {
-            projectId: member.id,
-            force: true,
-          },
-        }),
-        () => undefined,
-      );
-      if (result._tag === "Failure") {
-        reportProjectFailure(gt('Failed to remove "{title}"', { title: member.title }), result);
-        return notRemoved;
+    let removedAny = false;
+    const removeEach = async (): Promise<boolean> => {
+      for (const member of members) {
+        if (checkProjectAccess([member], gt("Failed to remove project"))) return false;
+        const memberThreads = projectThreads.filter(
+          (thread) =>
+            thread.environmentId === member.environmentId && thread.projectId === member.id,
+        );
+        const result = mapAtomCommandResult(
+          await deleteProject({
+            environmentId: member.environmentId,
+            input: {
+              projectId: member.id,
+              force: true,
+            },
+          }),
+          () => undefined,
+        );
+        if (result._tag === "Failure") {
+          reportProjectFailure(gt('Failed to remove "{title}"', { title: member.title }), result);
+          return false;
+        }
+        removedAny = true;
+        const projectRef = scopeProjectRef(member.environmentId, member.id);
+        await waitForProjectRemoval(projectRef);
+        releaseProjectDraftUploads(
+          projectRef,
+          memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
+        );
+        const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
+        if (projectDraftThread && remainingMember) {
+          draftStore.setDraftThreadContext(projectDraftThread.draftId, {
+            projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
+            environmentSelection: "manual",
+            loadBalancedEnvironmentId: null,
+          });
+        } else if (projectDraftThread) {
+          draftStore.clearDraftThread(projectDraftThread.draftId);
+        }
+        draftStore.clearProjectDraftThreadId(projectRef);
       }
-      const projectRef = scopeProjectRef(member.environmentId, member.id);
-      await waitForProjectRemoval(projectRef);
-      releaseProjectDraftUploads(
-        projectRef,
-        memberThreads.map((thread) => scopeThreadRef(thread.environmentId, thread.id)),
-      );
-      const projectDraftThread = draftStore.getDraftThreadByProjectRef(projectRef);
-      if (projectDraftThread && remainingMember) {
-        draftStore.setDraftThreadContext(projectDraftThread.draftId, {
-          projectRef: scopeProjectRef(remainingMember.environmentId, remainingMember.id),
-          environmentSelection: "manual",
-          loadBalancedEnvironmentId: null,
-        });
-      } else if (projectDraftThread) {
-        draftStore.clearDraftThread(projectDraftThread.draftId);
-      }
-      draftStore.clearProjectDraftThreadId(projectRef);
+      return true;
+    };
+    const completed = await removeEach();
+    // Workspaces list their member projects but do not observe project removals, so any
+    // committed delete refreshes them, even when a later one stops the run.
+    if (removedAny && primaryEnvironmentId !== null) {
+      metaProjectEnvironment.refresh(appAtomRegistry, primaryEnvironmentId);
     }
-    return { _tag: "Removed", isWholeGroup };
+    return completed ? { _tag: "Removed", isWholeGroup } : notRemoved;
   };
 
   return { removeProjectMembers };

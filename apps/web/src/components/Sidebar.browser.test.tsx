@@ -8,13 +8,16 @@ import {
   DEFAULT_CLIENT_SETTINGS,
   EnvironmentId,
   type LocalApi,
+  MetaProjectId,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Effect from "effect/Effect";
+import { Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
@@ -26,9 +29,14 @@ import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSett
 import { useThreadActions } from "../hooks/useThreadActions";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { useProjects, useServerConfigs, useQuietThreadShells } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { metaProjectEnvironment, useMetaProjectTree } from "../state/metaProjects";
+import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { useUiStateStore } from "../uiStateStore";
+import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
@@ -41,6 +49,9 @@ vi.mock(import("../state/olderSettledShelf"), async (original) => {
   return { ...actual, useOlderSettledShelf: vi.fn(actual.useOlderSettledShelf) };
 });
 vi.mock("../state/entities", { spy: true });
+vi.mock("../state/environments", { spy: true });
+vi.mock("../state/metaProjects", { spy: true });
+vi.mock("../state/peerLinks", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
 vi.mock("../hooks/useThreadActions", { spy: true });
@@ -85,53 +96,75 @@ function project(id: string): Project {
 
 describe("sidebar header new thread", () => {
   it.each([
-    { mode: "normal", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 2, shift: false, picker: true },
-    { mode: "boring", count: 2, shift: true, picker: false },
-    { mode: "boring", count: 1, shift: false, picker: false },
-  ] as const)("$mode sidebar, $count projects, shift=$shift: picker=$picker", async (scenario) => {
-    using stack = new DisposableStack();
-    const previousSettings = getClientSettings();
-    stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      boringSidebarEnabled: scenario.mode === "boring",
-    });
-    const projects = [project("active"), project("idle")].slice(0, scenario.count);
-    const currentProjectRef = {
-      environmentId: projects[0]!.environmentId,
-      projectId: projects[0]!.id,
-    };
-    const startThread = vi.fn().mockResolvedValue(null);
-    vi.mocked(useProjects).mockReturnValue(projects);
-    vi.mocked(useHandleNewThread).mockReturnValue({
-      activeDraftThread: null,
-      activeThread: null,
-      defaultProjectRef: currentProjectRef,
-      defaultProjectFallbackReady: true,
-      handleNewThread: startThread,
-      routeDraftId: null,
-      routeThreadRef: null,
-    });
-    vi.mocked(openCommandPalette).mockClear();
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
-    );
+    { mode: "list", count: 2, shift: false, scoped: false, picker: true },
+    { mode: "projects", count: 2, shift: false, scoped: false, picker: true },
+    { mode: "projects", count: 2, shift: true, scoped: false, picker: false },
+    { mode: "projects", count: 1, shift: false, scoped: false, picker: false },
+    // A filter to one of several projects starts there, whatever the layout.
+    { mode: "list", count: 2, shift: false, scoped: true, picker: false },
+    { mode: "projects", count: 2, shift: false, scoped: true, picker: false },
+  ] as const)(
+    "$mode sidebar, $count projects, shift=$shift, filtered=$scoped: picker=$picker",
+    async (scenario) => {
+      using stack = new DisposableStack();
+      const initialUiState = useUiStateStore.getState();
+      stack.defer(() => useUiStateStore.setState(initialUiState, true));
+      const previousSettings = getClientSettings();
+      stack.defer(() => __setClientSettingsForTests(previousSettings));
+      __setClientSettingsForTests({
+        ...DEFAULT_CLIENT_SETTINGS,
+        sidebarLayout: scenario.mode,
+      });
+      const projects = [project("active"), project("idle")].slice(0, scenario.count);
+      const currentProjectRef = {
+        environmentId: projects[0]!.environmentId,
+        projectId: projects[0]!.id,
+      };
+      const scopedProject = projects[1];
+      if (scenario.scoped && scopedProject) {
+        const scopeKey = buildSidebarProjectSnapshots({
+          projects,
+          settings: DEFAULT_CLIENT_SETTINGS,
+          primaryEnvironmentId: null,
+          resolveEnvironmentLabel: () => null,
+        }).find((group) => group.id === scopedProject.id)!.projectKey;
+        useUiStateStore.setState({ sidebarProjectScopeKeys: [scopeKey] });
+      }
+      const startThread = vi.fn().mockResolvedValue(null);
+      vi.mocked(useProjects).mockReturnValue(projects);
+      vi.mocked(useHandleNewThread).mockReturnValue({
+        activeDraftThread: null,
+        activeThread: null,
+        defaultProjectRef: currentProjectRef,
+        defaultProjectFallbackReady: true,
+        handleNewThread: startThread,
+        routeDraftId: null,
+        routeThreadRef: null,
+      });
+      vi.mocked(openCommandPalette).mockClear();
+      await using screen = await render(
+        <SidebarProvider>
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </SidebarProvider>,
+      );
 
-    await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
-      modifiers: scenario.shift ? ["Shift"] : [],
-    });
+      await userEvent.click(screen.getByRole("button", { name: "New thread", exact: true }), {
+        modifiers: scenario.shift ? ["Shift"] : [],
+      });
 
-    if (scenario.picker) {
-      expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
-      expect(startThread).not.toHaveBeenCalled();
-    } else {
-      expect(openCommandPalette).not.toHaveBeenCalled();
-      expect(startThread).toHaveBeenCalledExactlyOnceWith(currentProjectRef);
-    }
-  });
+      if (scenario.picker) {
+        expect(openCommandPalette).toHaveBeenCalledExactlyOnceWith({ open: "new-thread-in" });
+        expect(startThread).not.toHaveBeenCalled();
+      } else {
+        expect(openCommandPalette).not.toHaveBeenCalled();
+        expect(startThread).toHaveBeenCalledExactlyOnceWith(
+          scenario.scoped && scopedProject
+            ? { environmentId: scopedProject.environmentId, projectId: scopedProject.id }
+            : currentProjectRef,
+        );
+      }
+    },
+  );
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
@@ -441,6 +474,143 @@ describe("sidebar thread row shortcuts", () => {
     await vi.waitFor(() => expect(archiveThread).toHaveBeenCalledOnce());
     expect(archiveThread.mock.lastCall?.[0]).toEqual(threadRef);
     expect(screen.router?.state.location.pathname).toBe("/");
+  });
+});
+
+describe("sidebar project folder drops", () => {
+  it.each([
+    { name: "a lone checkout", mac: "absent" },
+    { name: "the chosen checkout of a grouped folder", mac: "linked" },
+    { name: "the only checkout left to add", mac: "in workspace" },
+    { name: "the local checkout when the other machine is not linked", mac: "unlinked" },
+    { name: "the active checkout when the other is archived", mac: "archived" },
+  ])("adds $name to a workspace", async ({ mac }) => {
+    const repositoryIdentity = {
+      canonicalKey: "github.com/example/atlas",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/atlas.git",
+      },
+    };
+    const local = { ...project("Atlas"), repositoryIdentity };
+    const remote = {
+      ...local,
+      id: ProjectId.make("Atlas-mac"),
+      environmentId: EnvironmentId.make("mac"),
+      workspaceRoot: "/Users/dev/Atlas",
+      archivedAt: mac === "archived" ? local.updatedAt : null,
+    };
+    const workspace = {
+      metaProjectId: MetaProjectId.make("release"),
+      title: "Release workspace",
+      description: null,
+      pinned: false,
+      archived: false,
+      pmThreads: [],
+      crossCuttingThreads: [],
+      repositories:
+        mac === "in workspace"
+          ? [
+              {
+                environmentId: remote.environmentId,
+                projectId: remote.id,
+                title: remote.title,
+                workspaceRoot: remote.workspaceRoot,
+                role: "other",
+                environmentBadge: {
+                  environmentId: remote.environmentId,
+                  label: "mac",
+                  isLocal: false,
+                  online: true,
+                },
+                threads: [],
+                missing: false,
+              },
+            ]
+          : [],
+    };
+    using settings = new DisposableStack();
+    const previousSettings = getClientSettings();
+    settings.defer(() => __setClientSettingsForTests(previousSettings));
+    settings.defer(() => vi.mocked(usePrimaryEnvironmentId).mockReset());
+    settings.defer(() => vi.mocked(useMetaProjectTree).mockReset());
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      sidebarLayout: "projects",
+      sidebarProjectGroupingMode: "repository",
+    });
+    vi.mocked(usePrimaryEnvironmentId).mockReturnValue(local.environmentId);
+    settings.defer(() => vi.mocked(useLinkedEnvironments).mockReset());
+    vi.mocked(useLinkedEnvironments).mockImplementation((owner) =>
+      owner === local.environmentId && mac !== "unlinked"
+        ? new Map([[remote.environmentId, "Mac"]])
+        : new Map(),
+    );
+    vi.mocked(useProjects).mockReturnValue(mac === "absent" ? [local] : [local, remote]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([]);
+    vi.mocked(useMetaProjectTree).mockReturnValue({
+      data: { metaProjects: [workspace], uncategorizedRepositories: [] },
+      dataUpdatedAt: 0,
+      error: null,
+      failure: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    });
+    using _permission = vi
+      .spyOn(metaProjectEnvironment.addMember, "permissionAtom")
+      .mockReturnValue(Atom.make(true));
+    using addMember = vi.spyOn(metaProjectEnvironment.addMember, "run").mockReturnValue(
+      Effect.succeed({
+        metaProject: {
+          id: workspace.metaProjectId,
+          title: workspace.title,
+          description: null,
+          instructionsMd: "",
+          members: [],
+          threadLinks: [],
+          pinnedAt: null,
+          archivedAt: null,
+          deletedAt: null,
+          createdAt: local.createdAt,
+          updatedAt: local.updatedAt,
+        },
+      }),
+    );
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const folder = screen.getByRole("button", { name: "Atlas", exact: true });
+    const target = screen.getByRole("button", { name: /^Release workspace/ });
+    await userEvent.dragAndDrop(folder, target);
+    const chooses = mac === "linked" || mac === "unlinked";
+    if (chooses) {
+      const dialog = page.getByRole("dialog");
+      await expect.element(dialog.getByText(remote.workspaceRoot)).toBeVisible();
+      expect(addMember).not.toHaveBeenCalled();
+      const macButton = dialog.getByRole("button", { name: /mac/i });
+      if (mac === "unlinked") {
+        await expect.element(macButton).toBeDisabled();
+        await userEvent.click(dialog.getByRole("button", { name: /local/i }));
+      } else {
+        await userEvent.click(macButton);
+      }
+    }
+    const added = mac === "linked" ? remote : local;
+    await vi.waitFor(() =>
+      expect(addMember).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId: local.environmentId,
+        input: {
+          metaProjectId: workspace.metaProjectId,
+          member: { environmentId: added.environmentId, projectId: added.id, role: "other" },
+        },
+      }),
+    );
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    await expect.element(folder).toHaveAttribute("aria-expanded", "true");
   });
 });
 
