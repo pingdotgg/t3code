@@ -116,7 +116,7 @@ export function WorkflowsPage() {
   const editing = search.definitions === true || search.file !== undefined;
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
-    environmentId ?? (search.file === undefined || turnedOff ? null : asked);
+    environmentId ?? (search.file === undefined || turnedOff || pending ? null : asked);
   const wide = useMediaQuery("md");
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
