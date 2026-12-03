@@ -1,4 +1,5 @@
 import { m } from "../i18n/messages";
+import { BotNeedsCards } from "./bots/BotNeeds";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { BotWorkerRequests } from "./bot/BotWorkerRequests";
@@ -4097,6 +4098,9 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
+                    {isBotThread && activeThreadRef ? (
+                      <BotNeedsCards botThreadRef={activeThreadRef} />
+                    ) : null}
                     <ChildThreadApprovals threadRef={activeThreadRef} hideWorkers={isBotThread} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

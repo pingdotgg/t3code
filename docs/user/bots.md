@@ -2,8 +2,9 @@
 
 A Bot is a conversation that coordinates instead of coding. It hands work to worker threads,
 follows them, and keeps notes. A Bot belongs to no project: it sends each worker to the project the
-work is in, and can reach your linked environments. Bots show at the top of the sidebar; their
-workers stay out of the thread list.
+work is in, and can reach your linked environments. Switch the top of the sidebar from **Threads**
+to **Bots** to see your Bots, what needs you, and their workers as sessions; workers stay out of the
+thread list.
 
 ## Starting a Bot
 
@@ -33,7 +34,13 @@ workers stay out of the thread list.
 - Bots and their workers run in Auto or Full Access, so they can work without stopping for
   approvals.
 - The panel beside a Bot's conversation holds its avatar, instructions and notes, which you can
-  edit. Its workers are listed there too. You can also ask the Bot to pick its own avatar.
+  edit. You can also ask the Bot to pick its own avatar.
+- In **Bots**, **Needs you** lists the questions and approvals waiting on you and the workers' pull
+  requests ready for review, across all your Bots. **Sessions** lists the workers with work open,
+  each marked with its Bot on the project icon. A worker that is done, with no open pull request
+  and nothing waiting, settles itself. Use the Bot filter beside search to show some Bots only.
+- A Bot's chat shows what its workers need from you above the composer, where you can settle,
+  snooze or review each one.
 - Workers don't notify you themselves: the Bot follows them up and tells you what matters. Only a
   worker that needs your approval notifies you.
 - To move a Bot to one of your linked machines, choose **Continue on another machine** from its

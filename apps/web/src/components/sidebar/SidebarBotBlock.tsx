@@ -262,13 +262,15 @@ function NewBotRow() {
  * Bots sit above the thread list as their own rows; their workers live on the Bot's page. Pinned
  * Bots come first, as avatars side by side.
  */
-export function SidebarBotBlock(props: {
+export interface BotBlockProps {
   botGroups: BotGroups<EnvironmentThreadShell>;
   routeThreadKey: string | null;
   rename: SidebarRename;
   onNavigate: (threadRef: ScopedThreadRef) => void;
   onContextMenu: ThreadContextMenuHandler;
-}) {
+}
+
+export function SidebarBotBlock(props: BotBlockProps) {
   const gt = useGT();
   const entry = (bot: EnvironmentThreadShell): BotEntryProps & { key: string } => {
     const key = scopedThreadKey(scopeThreadRef(bot.environmentId, bot.id));

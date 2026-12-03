@@ -131,6 +131,7 @@ import {
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { type ProjectIconBot, ProjectIconBotBadge } from "./ProjectIconBotBadge";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -696,6 +697,8 @@ type SidebarThreadRowProps = {
   project: EnvironmentProject | null;
   /** Projects whose icons the row tries, in order, when its own checkout has none. */
   projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
+  // Labs Bots space: the Bot this session belongs to, badged on the project icon.
+  projectBot?: ProjectIconBot | null | undefined;
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
@@ -1434,13 +1437,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectFavicon = props.project ? (
-    <ProjectFavicon
-      project={props.project}
-      fallbackProjects={projectIconFallbacks}
-      className="size-4 shrink-0"
-    />
-  ) : null;
+  const projectFavicon = !props.project ? null : props.projectBot ? (
+    <ProjectIconBotBadge bot={props.projectBot}>
+      <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4 shrink-0" />
+    </ProjectIconBotBadge>
+  ) : (
+    <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4 shrink-0" />
+  );
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1800,12 +1803,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
                 )}
               >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
+                {props.project && props.projectBot ? (
+                  <ProjectIconBotBadge bot={props.projectBot}>
+                    <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4" />
+                  </ProjectIconBotBadge>
+                ) : props.project ? (
+                  <ProjectFavicon project={props.project} fallbackProjects={projectIconFallbacks} className="size-4" />
                 ) : null}
               </span>
             )}
