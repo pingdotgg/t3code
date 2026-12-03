@@ -1,5 +1,5 @@
-import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlSubscription } from "effect/ui/html";
+import { Command, Component, Renderer, Subscription, UiSchema } from "effect/ui";
+import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
   type ContextMenuItem,
   DEFAULT_TERMINAL_ID,
@@ -68,6 +68,7 @@ import {
   surfaceActions,
   TerminalSquare,
   isSurfaceKind,
+  launcherShortcut,
 } from "./panel/SurfaceLauncher.ts";
 import { PreviewStart } from "./preview/PreviewStart.ts";
 import { PreviewSurface } from "./preview/PreviewSurface.ts";
@@ -266,6 +267,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedDiffReveal: { path: Schema.String, scope: Schema.String },
   HandledDiffReveal: { seq: Schema.Number },
   ActedOnRequest: { seq: Schema.Number },
+  /** The active tab had no control to focus yet; it is tried again after a paint. */
+  MissedSurfaceFocus: { id: Schema.String, attempt: Schema.Number },
+  PaintedAfterMissedFocus: { id: Schema.String, attempt: Schema.Number },
   ReceivedRelations: { relations: ThreadRelations },
   RequestedRevealFolder: { path: Schema.String },
   ChangedGitRepository: { isRepository: Schema.Boolean },
@@ -655,6 +659,7 @@ function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
   ].slice(-CLOSED_LIMIT);
   const persisted = $.evolve({ surfaces, activeId, closed }).run(
     persistPanel($.props, { surfaces, activeId, closed }),
+    ...focusChanged($.model.activeId, activeId),
   );
   // Closing a browser tab closes the server's tab, as in apps/web. The panel stays mounted
   // until that close lands, since unmounting would cancel it.
@@ -685,6 +690,7 @@ function openSurface($: Update, surface: Surface) {
   const closed = $.model.closed.filter((entry) => entry.id !== surface.id);
   return $.evolve({ surfaces, activeId: surface.id, addMenuOpen: false, closed }).run(
     persistPanel($.props, { surfaces, activeId: surface.id, closed }),
+    ...focusChanged($.model.activeId, surface.id),
   );
 }
 
@@ -695,42 +701,101 @@ const sideChatSurface = (threadId: ThreadId): Surface => ({
   revealLine: 0,
 });
 
+const SurfacePanel = Html.ref("DiffView.surface", "div");
+/** The empty panel's launcher, focused like a tab when the last one closes. */
+const LAUNCHER_ID = "launcher";
+
 /**
  * apps/web focuses a surface's default control when the user opens the panel or a surface.
- * Opening is a user gesture; a panel restored on load or by a thread switch keeps focus put.
+ * Opening is a user gesture; a panel restored on load or by a thread switch keeps focus put,
+ * so `gesture` asks for one. Answers whether there was nothing left to wait for.
  */
-const FocusOpenedSurface = Mount.makeStream(
-  "FocusOpenedSurface",
-  { args: { activeId: Schema.String } },
-  (node: HTMLElement, _args, changes) => {
-    let opening = true;
-    return changes.pipe(
-      Stream.changes,
-      Stream.filter(() => {
-        if (!opening) return true;
-        opening = false;
-        return (
-          navigator.userActivation?.isActive === true &&
-          !document.activeElement?.closest("a[href], [data-sidebar-row]")
-        );
-      }),
-      Stream.mapEffect(() =>
-        Effect.callback<void>((resume) => {
-          if (focusPanelDefault(node)) return resume(Effect.void);
-          const observer = new MutationObserver(() => {
-            if (!focusPanelDefault(node)) return;
-            observer.disconnect();
-            resume(Effect.void);
-          });
-          observer.observe(node, { childList: true, subtree: true, attributes: true });
-          return Effect.sync(() => observer.disconnect());
-        }).pipe(Effect.timeoutOption("2 seconds")),
-      ),
-      Stream.drain,
-      Stream.map(() => Component.noop),
-    );
-  },
+export const FocusSurface = Command.make(
+  "t3/panel/FocusSurface",
+  { args: { id: Schema.String, gesture: Schema.Boolean } },
+  ({ id, gesture }) =>
+    Effect.gen(function* () {
+      if (
+        gesture &&
+        (navigator.userActivation?.isActive !== true ||
+          document.activeElement?.closest("a[href], [data-sidebar-row]"))
+      ) {
+        return true;
+      }
+      const refs = yield* Renderer.Refs;
+      const panel = yield* refs.lookup(SurfacePanel.at(id));
+      // TestHost nodes are not DOM elements.
+      return Option.match(panel, {
+        onNone: () => false,
+        onSome: (node) => typeof node.querySelectorAll !== "function" || focusPanelDefault(node),
+      });
+    }),
 );
+
+// A lazy surface draws its controls after its chunk loads; about two seconds of paints.
+const FOCUS_ATTEMPTS = 60;
+
+const focusSurface = (id: string, attempt = 0, gesture = false) =>
+  FocusSurface.make({ id, gesture }).pipe(
+    Command.map((done) =>
+      done || attempt >= FOCUS_ATTEMPTS
+        ? Component.noop
+        : DiffViewMessage.MissedSurfaceFocus({ id, attempt }),
+    ),
+  );
+
+/** Focuses the tab that becomes active, or the launcher once none is, when it changes. */
+const focusChanged = (previous: string, next: string) =>
+  next === previous ? [] : [focusSurface(next === "" ? LAUNCHER_ID : next)];
+
+/** Which surfaces the panel can open now, as its launcher and "+" menu offer them. */
+const surfaceAvailability = (props: DiffViewProps, model: DiffViewModel) => {
+  const threadId = props.threadId;
+  return {
+    browser: model.serverBrowser && threadId.length > 0,
+    terminal: threadId.length > 0 && props.cwd.length > 0,
+    files: props.cwd.length > 0,
+    diff: props.cwd.length > 0 && model.gitRepository,
+    pullRequest: model.relations?.current != null,
+    pullRequests:
+      linkedPullRequests(model.relations).length > 0 || (model.relations?.issues.length ?? 0) > 0,
+    // apps/web offers devices from any thread; the device hub answers what it has.
+    device: devicePanelAvailable && threadId.length > 0,
+  };
+};
+
+const offersSideChats = (props: DiffViewProps, model: DiffViewModel) =>
+  props.sideChats !== undefined && model.sideChatsSupported && props.threadId.length > 0;
+
+/** The tabs the panel shows: browser tabs need the server browser. */
+const shownSurfaces = (props: DiffViewProps, model: DiffViewModel) => {
+  const browser = surfaceAvailability(props, model).browser;
+  return model.surfaces.filter(
+    (surface) => (surface.kind !== "preview" && surface.kind !== "browser-new") || browser,
+  );
+};
+
+const LAUNCHER_ORDER = [
+  "browser",
+  "terminal",
+  "files",
+  "diff",
+  "pullRequest",
+  "pullRequests",
+  "device",
+] as const;
+
+/** What the empty panel's launcher opens with a bare key; nothing while a tab shows. */
+const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray<SurfaceKind> => {
+  if (shownSurfaces(props, model).length > 0) return [];
+  const available = surfaceAvailability(props, model);
+  const kinds = LAUNCHER_ORDER.filter((kind) => available[kind]);
+  const sideChat =
+    offersSideChats(props, model) &&
+    !model.sideChatStarting &&
+    props.sideChats?.hasMessages === true;
+  return sideChat ? [...kinds, "sideChat"] : kinds;
+};
 
 /** The message that acts on the thread's pending ask. */
 const requestMessage = (ask: PanelAsk): DiffViewMessage =>
@@ -760,9 +825,10 @@ export const DiffViewNoDeps = Html.component({
     // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
     const stored = Option.getOrNull(storedPanel($.props).read());
     const surfaces = stored?.surfaces ?? [];
-    return {
+    const activeId = activeAfter(surfaces, stored?.activeId ?? "");
+    const step = $.set({
       surfaces,
-      activeId: activeAfter(surfaces, stored?.activeId ?? ""),
+      activeId,
       width: storedWidth.readOr(DEFAULT_WIDTH),
       explorerOpen: storedExplorerOpen.readOr(true),
       addMenuOpen: false,
@@ -788,7 +854,9 @@ export const DiffViewNoDeps = Html.component({
       selection: null,
       shiftPressedId: null,
       renaming: null,
-    };
+    });
+    // The empty panel's launcher takes focus too, so it can be driven by keys.
+    return step.run(focusSurface(activeId === "" ? LAUNCHER_ID : activeId, 0, true));
   },
   update: {
     PressedTab: ($, { id }) => {
@@ -796,6 +864,7 @@ export const DiffViewNoDeps = Html.component({
       const next = { ...$.model, activeId: id };
       return $.evolve({ activeId: id, selection: null, shiftPressedId: null }).run(
         persistPanel($.props, next),
+        ...focusChanged($.model.activeId, id),
       );
     },
     ShiftPressedTab: ($, { id }) =>
@@ -845,6 +914,7 @@ export const DiffViewNoDeps = Html.component({
       const activeId = duplicate.id;
       return $.evolve({ sessions, surfaces, activeId, selection: null }).run(
         persistPanel($.props, { ...$.model, surfaces, activeId }),
+        ...focusChanged($.model.activeId, activeId),
       );
     },
     PressedCloseTab: ($, { id }) => closeSurface($, id),
@@ -878,7 +948,10 @@ export const DiffViewNoDeps = Html.component({
         addMenuOpen: false,
         profileMenuOpen: false,
         browserSubmenuOpen: false,
-      }).run(persistPanel($.props, { ...$.model, surfaces, activeId: surface.id }));
+      }).run(
+        persistPanel($.props, { ...$.model, surfaces, activeId: surface.id }),
+        ...focusChanged($.model.activeId, surface.id),
+      );
     },
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
@@ -935,6 +1008,7 @@ export const DiffViewNoDeps = Html.component({
       const activeId = next.id;
       return $.evolve({ surfaces, activeId, addMenuOpen: false }).run(
         persistPanel($.props, { ...$.model, surfaces, activeId }),
+        ...focusChanged($.model.activeId, activeId),
       );
     },
     // apps/web's Back swaps the pull request for the list in the same tab.
@@ -946,6 +1020,7 @@ export const DiffViewNoDeps = Html.component({
       const activeId = LINKED_ITEMS_SURFACE.id;
       return $.evolve({ surfaces, activeId }).run(
         persistPanel($.props, { ...$.model, surfaces, activeId }),
+        ...focusChanged($.model.activeId, activeId),
       );
     },
     RequestedLinkPullRequest: ($) => $.evolve({ linkDialogOpen: true }),
@@ -967,6 +1042,16 @@ export const DiffViewNoDeps = Html.component({
     HandledDiffReveal: ($, { seq }) =>
       $.model.diffReveal?.seq === seq ? $.evolve({ diffReveal: null }) : $,
     ActedOnRequest: ($, { seq }) => $.emit(DiffViewEvents.HandledRequest({ seq })),
+    MissedSurfaceFocus: ($, { id, attempt }) =>
+      id === $.model.activeId
+        ? $.run(
+            HtmlCommand.waitForPaint(() =>
+              DiffViewMessage.PaintedAfterMissedFocus({ id, attempt: attempt + 1 }),
+            ),
+          )
+        : $.model,
+    PaintedAfterMissedFocus: ($, { id, attempt }) =>
+      id === $.model.activeId ? $.run(focusSurface(id, attempt)) : $.model,
     FinishedTabClose: ($, { closePanel }) =>
       closePanel && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
     RightClickedTab: ($, { id, x, y }) => {
@@ -1082,7 +1167,10 @@ export const DiffViewNoDeps = Html.component({
         ? kept
         : [...kept, { id, kind: "file" as const, path, revealLine: line }];
       const next = { ...$.model, surfaces, activeId: id };
-      return $.evolve({ surfaces, activeId: id }).run(persistPanel($.props, next));
+      return $.evolve({ surfaces, activeId: id }).run(
+        persistPanel($.props, next),
+        ...focusChanged($.model.activeId, id),
+      );
     },
     ReceivedOpenChanges: ($) => openSurface($, DIFF_SURFACE),
     RequestedToggleExplorerFilePreview: ($) =>
@@ -1097,18 +1185,20 @@ export const DiffViewNoDeps = Html.component({
     ListedPreviews: ($, { sessions }) => {
       const byTab = Object.fromEntries(sessions.map((session) => [session.tabId, session]));
       const surfaces = reconcilePreviewTabs($.model.surfaces, byTab);
-      return $.evolve({
-        sessions: byTab,
-        surfaces,
-        activeId: activeAfter(surfaces, $.model.activeId),
-      });
+      const activeId = activeAfter(surfaces, $.model.activeId);
+      return $.evolve({ sessions: byTab, surfaces, activeId }).run(
+        ...focusChanged($.model.activeId, activeId),
+      );
     },
     ReceivedPreviewEvent: ($, { event }) => {
       if (event.threadId !== $.props.threadId) return $;
       if (event.type === "closed") {
         const { [event.tabId]: _closed, ...sessions } = $.model.sessions;
         const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
-        return $.evolve({ sessions, surfaces, activeId: activeAfter(surfaces, $.model.activeId) });
+        const activeId = activeAfter(surfaces, $.model.activeId);
+        return $.evolve({ sessions, surfaces, activeId }).run(
+          ...focusChanged($.model.activeId, activeId),
+        );
       }
       if (event.type === "failed") {
         const session = $.model.sessions[event.tabId];
@@ -1133,11 +1223,12 @@ export const DiffViewNoDeps = Html.component({
       const surfaces = reconcilePreviewTabs($.model.surfaces, sessions);
       // A forced reveal (an agent asking to show the page) focuses its tab.
       const reveal = event.snapshot.revealRequest?.force === true;
-      return $.evolve({
-        sessions,
-        surfaces,
-        activeId: reveal ? previewSurfaceId(event.tabId) : activeAfter(surfaces, $.model.activeId),
-      });
+      const activeId = reveal
+        ? previewSurfaceId(event.tabId)
+        : activeAfter(surfaces, $.model.activeId);
+      return $.evolve({ sessions, surfaces, activeId }).run(
+        ...focusChanged($.model.activeId, activeId),
+      );
     },
     OpenedPreviewStart: ($, { surfaceId, snapshot }) => {
       const id = previewSurfaceId(snapshot.tabId);
@@ -1149,27 +1240,32 @@ export const DiffViewNoDeps = Html.component({
         ? replaced
         : [...replaced, previewSurface(snapshot.tabId)];
       const next = { ...$.model, surfaces, activeId: id };
-      return $.evolve({ sessions, surfaces, activeId: id }).run(persistPanel($.props, next));
+      return $.evolve({ sessions, surfaces, activeId: id }).run(
+        persistPanel($.props, next),
+        ...focusChanged($.model.activeId, id),
+      );
     },
     RequestedShowPreviewTab: ($, { tabId }) => {
       const id = previewSurfaceId(tabId);
       const surfaces = $.model.surfaces.some((surface) => surface.id === id)
         ? $.model.surfaces
         : [...$.model.surfaces, previewSurface(tabId)];
-      return $.evolve({ surfaces, activeId: id });
+      return $.evolve({ surfaces, activeId: id }).run(...focusChanged($.model.activeId, id));
     },
     RequestedFloatPreviewTab: ($, { tabId }) =>
       $.emit(DiffViewEvents.RequestedFloatPreview({ tabId })),
     RequestedCloseDevicePanel: ($, { id }) => {
       const surfaces = $.model.surfaces.filter((surface) => surface.id !== id);
-      return $.evolve({ surfaces, activeId: activeAfter(surfaces, $.model.activeId) });
+      const activeId = activeAfter(surfaces, $.model.activeId);
+      return $.evolve({ surfaces, activeId }).run(...focusChanged($.model.activeId, activeId));
     },
     FailedPreviewCommand: ($, { message }) => $.evolve({ panelError: message }),
     SucceededClosePreview: ($, { lastTab }) =>
       lastTab && $.model.surfaces.length === 0 ? $.emit(DiffViewEvents.RequestedClose()) : $,
   },
-  subscriptions: ({ props }) => {
+  subscriptions: ({ props, model }) => {
     const threadId = props.threadId;
+    const launcher = launcherKinds(props, model);
     return [
       props.cwd.length > 0 &&
         Subscription.make(
@@ -1218,6 +1314,9 @@ export const DiffViewNoDeps = Html.component({
       HtmlSubscription.onDocument(
         "keydown",
         (press) => {
+          // The empty panel's launcher opens a surface with a bare key, as apps/web's.
+          const launched = launcherShortcut(press, launcher);
+          if (launched !== null) return DiffViewMessage.PickedAddSurface({ kind: launched });
           if (press.defaultPrevented || press.composing || press.repeat) return undefined;
           const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
             context: { rightPanelOpen: true },
@@ -1301,13 +1400,10 @@ export const DiffViewNoDeps = Html.component({
     const threadId = props.threadId;
     const editor = props.editor ?? "vscode";
     const projectName = props.projectName ?? (props.cwd.split("/").at(-1) || m(msg("Project")));
-    const browserAvailable = model.serverBrowser && threadId.length > 0;
-    // apps/web offers devices from any thread; the device hub answers what it has.
-    const deviceAvailable = devicePanelAvailable && threadId.length > 0;
-    const shown = model.surfaces.filter(
-      (surface) =>
-        (surface.kind !== "preview" && surface.kind !== "browser-new") || browserAvailable,
-    );
+    const availability = surfaceAvailability(props, model);
+    const browserAvailable = availability.browser;
+    const deviceAvailable = availability.device;
+    const shown = shownSurfaces(props, model);
     const active = shown.find((surface) => surface.id === model.activeId) ?? shown[0] ?? null;
 
     const tips: Tips<DiffViewMessage> = {
@@ -1359,7 +1455,7 @@ export const DiffViewNoDeps = Html.component({
         : surfaceTitle(surface, model.sessions, m, model.relations);
 
     const sideChatOffer =
-      props.sideChats !== undefined && model.sideChatsSupported && threadId.length > 0
+      props.sideChats !== undefined && offersSideChats(props, model)
         ? {
             disabledReason: model.sideChatStarting
               ? m(msg("Side chats are not ready yet. Try again in a moment."))
@@ -1368,21 +1464,7 @@ export const DiffViewNoDeps = Html.component({
                 : m(msg("Side chats start after the first message.")),
           }
         : undefined;
-    const actions = surfaceActions(
-      m,
-      {
-        browser: browserAvailable,
-        terminal: threadId.length > 0 && props.cwd.length > 0,
-        files: props.cwd.length > 0,
-        diff: props.cwd.length > 0 && model.gitRepository,
-        pullRequest: model.relations?.current != null,
-        pullRequests:
-          linkedPullRequests(model.relations).length > 0 ||
-          (model.relations?.issues.length ?? 0) > 0,
-        device: deviceAvailable,
-      },
-      sideChatOffer,
-    );
+    const actions = surfaceActions(m, availability, sideChatOffer);
 
     const addMenu = Menu.Root(h, {
       props: {
@@ -1871,6 +1953,7 @@ export const DiffViewNoDeps = Html.component({
       const visible = surface.id === active?.id;
       return h.div
         .key(surface.id)
+        .ref(SurfacePanel.at(surface.id))
         .attr("role", "tabpanel")
         .attr("aria-label", tabTitle(surface))
         .attr("hidden", visible ? undefined : "")
@@ -1880,7 +1963,6 @@ export const DiffViewNoDeps = Html.component({
 
     return (
       h.aside
-        .onMount(FocusOpenedSurface({ activeId: model.activeId }))
         .attr("aria-label", m(msg("Workspace panel")))
         .attr("data-maximized", model.maximized ? "" : undefined)
         .class(
@@ -1941,7 +2023,7 @@ export const DiffViewNoDeps = Html.component({
                         onPick: (profileId) => DiffViewMessage.PickedBrowserProfile({ profileId }),
                       }
                     : null,
-              }),
+              }).ref(SurfacePanel.at(LAUNCHER_ID)),
           ),
         )
     );

@@ -120,6 +120,20 @@ it.effect("browses workspace files, opens a file tab and finds in it", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a bare key on the empty panel opens its surface, as the launcher lists it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
+
+    yield* play.expect(HtmlLocator.role("button", { name: /^Files/ })).toExist();
+    yield* play.press("f");
+    yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
+    // With a tab open the launcher is gone, and its letters are free again.
+    yield* play.press("d");
+    yield* play.expectIgnored();
+    yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("reviews branch and uncommitted diffs with test files hidden", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedDiffView, panelProps);

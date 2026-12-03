@@ -1,9 +1,5 @@
-import { Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
+import type { Html, HtmlSubscription } from "effect/ui/html";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import {
@@ -54,6 +50,18 @@ export interface SideChatOffer {
   readonly disabledReason: string | null;
 }
 
+/** The single key that opens each surface from the empty panel, as apps/web's launcher. */
+const SHORTCUTS: Readonly<Record<SurfaceKind, string>> = {
+  browser: "B",
+  terminal: "T",
+  files: "F",
+  diff: "D",
+  pullRequest: "P",
+  pullRequests: "L",
+  device: "M",
+  sideChat: "S",
+};
+
 export const surfaceActions = (
   m: Messages,
   available: Readonly<Record<Exclude<SurfaceKind, "sideChat">, boolean>>,
@@ -63,7 +71,7 @@ export const surfaceActions = (
     kind: "browser",
     label: m(msg("Browser")),
     icon: Globe2,
-    shortcut: "B",
+    shortcut: SHORTCUTS.browser,
     available: available.browser,
     hint: m(msg("Only available in the desktop app.")),
     reason: m(msg("Browser previews are only available in the T3 Code desktop app.")),
@@ -72,7 +80,7 @@ export const surfaceActions = (
     kind: "terminal",
     label: m(msg("Terminal")),
     icon: TerminalSquare,
-    shortcut: "T",
+    shortcut: SHORTCUTS.terminal,
     available: available.terminal,
     hint: m(msg("Available when a project is open.")),
     reason: m(msg("Terminal surfaces are only available from a project thread.")),
@@ -81,7 +89,7 @@ export const surfaceActions = (
     kind: "files",
     label: m(msg("Files")),
     icon: Files,
-    shortcut: "F",
+    shortcut: SHORTCUTS.files,
     available: available.files,
     hint: m(msg("Available when a project is open.")),
     reason: m(msg("Files are only available when a project is open.")),
@@ -90,7 +98,7 @@ export const surfaceActions = (
     kind: "diff",
     label: m(msg("Diff")),
     icon: FileDiff,
-    shortcut: "D",
+    shortcut: SHORTCUTS.diff,
     available: available.diff,
     hint: m(msg("Available for Git repositories.")),
     reason: m(msg("Diff is only available for server threads in Git repositories.")),
@@ -99,7 +107,7 @@ export const surfaceActions = (
     kind: "pullRequest",
     label: m(msg("Pull request")),
     icon: GitPullRequestArrow,
-    shortcut: "P",
+    shortcut: SHORTCUTS.pullRequest,
     available: available.pullRequest,
     hint: m(msg("No pull request on this branch yet.")),
     reason: m(msg("This thread's branch has no pull request yet.")),
@@ -108,7 +116,7 @@ export const surfaceActions = (
     kind: "pullRequests",
     label: m(msg("Linked items")),
     icon: Link2,
-    shortcut: "L",
+    shortcut: SHORTCUTS.pullRequests,
     available: available.pullRequests,
     hint: m(msg("No linked items available.")),
     reason: m(msg("This thread has no linked items.")),
@@ -117,7 +125,7 @@ export const surfaceActions = (
     kind: "device",
     label: m(msg("Device")),
     icon: Smartphone,
-    shortcut: "M",
+    shortcut: SHORTCUTS.device,
     available: available.device,
     hint: m(msg("Available from a thread.")),
     reason: m(msg("Devices are only available from a thread.")),
@@ -129,7 +137,7 @@ export const surfaceActions = (
           kind: "sideChat" as const,
           label: m(msg("Side chat")),
           icon: MessagesSquare,
-          shortcut: "S",
+          shortcut: SHORTCUTS.sideChat,
           available: sideChat.disabledReason === null,
           hint: sideChat.disabledReason ?? m(msg("Available after the first message.")),
           reason: sideChat.disabledReason ?? m(msg("Side chats start after the first message.")),
@@ -137,80 +145,31 @@ export const surfaceActions = (
       ]),
 ];
 
-// Closed popups keep their nodes through the exit transition; only open ones block shortcuts.
-const BLOCKING_LAYERS = [
-  "dialog-popup",
-  "alert-dialog-popup",
-  "command-dialog-popup",
-  "menu-popup",
-  "select-popup",
-  "popover-popup",
-  "combobox-popup",
-  "autocomplete-popup",
-]
-  .map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`)
-  .join(",");
-
 /** apps/web's surfaceShortcutKey: non-Latin layouts fall back to the physical key. */
-const shortcutKey = (event: KeyboardEvent): string | null => {
-  if (event.getModifierState("AltGraph") && !/^[a-z0-9]$/i.test(event.key)) return null;
-  const typed = event.key.toLowerCase();
+const shortcutKey = (press: Html.KeyPayload): string => {
+  const typed = press.key.toLowerCase();
   const physical =
     /^[\p{L}\p{M}]+$/u.test(typed) && !/\p{Script=Latin}/u.test(typed)
-      ? event.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
+      ? press.code.match(/^Key([A-Z])$/)?.[1]?.toLowerCase()
       : undefined;
   return physical ?? typed;
 };
 
 /**
- * While mounted, a bare key press anywhere opens the matching surface, as apps/web's launcher
- * does, unless the user is typing or a popup is open. Emits the surface kind.
+ * The surface a bare key press opens while the empty panel's launcher shows, as apps/web's
+ * launcher: never while typing, behind a modal, or for a press something else handled.
+ * `available` lists the surfaces the launcher can open.
  */
-export const LauncherShortcuts = Mount.makeStream(
-  "LauncherShortcuts",
-  { args: { keys: Schema.String } },
-  (_node: HTMLElement, initial, changes) =>
-    Stream.callback<SurfaceKind>((queue) =>
-      Effect.gen(function* () {
-        let keys = initial.keys;
-        yield* Stream.runForEach(changes, (next) =>
-          Effect.sync(() => {
-            keys = next.keys;
-          }),
-        ).pipe(Effect.forkScoped);
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const onKeyDown = (event: KeyboardEvent) => {
-              if (event.defaultPrevented || event.isComposing) return;
-              if (event.metaKey || event.ctrlKey || event.altKey) return;
-              const key = shortcutKey(event);
-              if (key === null || key.length !== 1) return;
-              const entry = keys.split(",").find((pair) => pair.startsWith(`${key}=`));
-              if (entry === undefined) return;
-              if (document.querySelector(BLOCKING_LAYERS)) return;
-              const target = event.composedPath()[0] ?? event.target;
-              if (
-                target instanceof Element &&
-                target.closest(
-                  'input, textarea, select, [contenteditable]:not([contenteditable="false"])',
-                )
-              ) {
-                return;
-              }
-              const kind = entry.slice(key.length + 1);
-              if (!isSurfaceKind(kind)) return;
-              event.preventDefault();
-              event.stopPropagation();
-              Queue.offerUnsafe(queue, kind);
-            };
-            window.addEventListener("keydown", onKeyDown, true);
-            return onKeyDown;
-          }),
-          (onKeyDown) => Effect.sync(() => window.removeEventListener("keydown", onKeyDown, true)),
-        );
-      }),
-    ),
-);
+export const launcherShortcut = (
+  press: HtmlSubscription.GlobalPayload<Html.KeyPayload>,
+  available: ReadonlyArray<SurfaceKind>,
+): SurfaceKind | null => {
+  if (press.defaultPrevented || press.composing || press.editable || press.modal) return null;
+  if (press.meta || press.ctrl || press.alt) return null;
+  const key = shortcutKey(press);
+  if (key.length !== 1) return null;
+  return available.find((kind) => SHORTCUTS[kind].toLowerCase() === key) ?? null;
+};
 
 const actionIcon = <M>(h: Html.H<M>, action: SurfaceAction) =>
   h.span
@@ -291,7 +250,6 @@ export const SurfaceLauncher = <M>(
 ) => {
   const available = options.actions.filter((action) => action.available);
   const highlight = available.length === 0 ? -1 : Math.min(options.highlight, available.length - 1);
-  const keys = available.map((action) => `${action.shortcut.toLowerCase()}=${action.kind}`);
   // Only the innermost handler gets a key, so a focused row picks itself on Enter.
   const onKey =
     (own: SurfaceKind | undefined) =>
@@ -322,7 +280,6 @@ export const SurfaceLauncher = <M>(
       "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 pb-[52px] outline-none",
     )
     .on("keydown", onKey(undefined), { preventDefault: true })
-    .onMount(LauncherShortcuts({ keys: keys.join(",") }).pipe(Mount.map(options.onPick)))
     .children(
       h.div.class("w-full max-w-xs py-6").children(
         h.h3.class("mb-3 text-center font-medium text-foreground text-sm").children(options.label),

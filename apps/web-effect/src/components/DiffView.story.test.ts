@@ -1,0 +1,51 @@
+import { ThreadId } from "@t3tools/contracts";
+import { Component } from "effect/ui";
+import { HtmlCommand } from "effect/ui/html";
+import { Story } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+
+import { PersistStoredValue } from "../lib/storage.ts";
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
+
+const props = {
+  cwd: "/repo/codething-mvp",
+  files: [],
+  theme: "dark",
+  threadId: ThreadId.make("thread-focus"),
+  environmentId: memoryEnvironmentId,
+  turnCount: 2,
+} as const;
+
+/** The pending Commands, by name, with their args. */
+const pendingOf = (s: {
+  readonly current: {
+    readonly pending: ReadonlyArray<{
+      readonly command: { readonly name: string; readonly args: unknown };
+    }>;
+  };
+}) => s.current.pending.map(({ command }) => ({ name: command.name, args: command.args }));
+
+it("opening a surface focuses its tab's default control once the tab has drawn it", () => {
+  const s = Story.start(DiffViewNoDeps, props);
+  // An empty panel focuses its launcher only after a user gesture opened it.
+  assert.deepInclude(pendingOf(s), {
+    name: "t3/panel/FocusSurface",
+    args: { id: "launcher", gesture: true },
+  });
+  s.resolve(FocusSurface, true).send(DiffViewMessage.PickedAddSurface({ kind: "files" }));
+  assert.deepInclude(pendingOf(s), {
+    name: "t3/panel/FocusSurface",
+    args: { id: "files", gesture: false },
+  });
+  s.resolve(PersistStoredValue, Component.noop)
+    // The tab's lazy body has not drawn yet: the focus waits for a paint and tries again.
+    .resolve(FocusSurface, false)
+    .expectExact(HtmlCommand.WaitForPaint)
+    .resolve(HtmlCommand.WaitForPaint, undefined);
+  assert.deepInclude(pendingOf(s), {
+    name: "t3/panel/FocusSurface",
+    args: { id: "files", gesture: false },
+  });
+  s.resolve(FocusSurface, true).expectNone();
+});
