@@ -2,7 +2,8 @@
 # loaded by invz-@ZONE@-egress.service before the server starts (fork/ultra/invz.service won't start without it).
 # - No private, Tailscale, link-local or container network: the zone reaches the internet, its own port, and DNS.
 # - Loopback: its own port, its own ephemeral listeners (32768-60999: previews, managed agents' servers, test servers), DNS
-#   at 127.0.0.53, and nothing else: no other zone's server, not the old fork's live server (7480), no host daemon.
+#   at 127.0.0.53, and nothing else: no other zone's server, not the old fork's live server (7480), no host daemon. A
+#   connection to an ephemeral port is marked @MARK@, and invz-loopback.nft lets it land only on the zone's own unit.
 # Matched by the user it confines, never by whom it doesn't: a packet of the kernel's own has no user.
 table inet invz_@ZONE@
 delete table inet invz_@ZONE@
@@ -17,8 +18,8 @@ table inet invz_@ZONE@ {
     oifname "lo" ip daddr 127.0.0.1 tcp dport @PORT@ accept
     # Host services known to listen inside the ephemeral range (setup.sh lists any others it finds).
     oifname "lo" tcp dport { 36969, 41887 } reject
-    oifname "lo" ip daddr 127.0.0.1 tcp dport 32768-60999 accept
-    oifname "lo" ip6 daddr ::1 tcp dport 32768-60999 accept
+    oifname "lo" ip daddr 127.0.0.1 tcp dport 32768-60999 ct mark set @MARK@ accept
+    oifname "lo" ip6 daddr ::1 tcp dport 32768-60999 ct mark set @MARK@ accept
     oifname "lo" reject
     ip daddr { 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject with icmp port-unreachable
     ip6 daddr { ::1, fc00::/7, fe80::/10 } reject with icmpv6 port-unreachable

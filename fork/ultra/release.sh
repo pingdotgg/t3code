@@ -7,6 +7,9 @@
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "as root" >&2; exit 1; }
 [ -n "${ZONE_BASE:-}" ] || { echo "fork/ultra/zone.sh first" >&2; exit 1; }
+# The zone's unit loads its loopback rule through the guard: a zone set up before either would not start.
+[ -x /usr/local/sbin/invz-nft-load ] && [ -f "$ZONE_ETC/loopback.nft" ] ||
+  { echo "zone $INVAPP_ZONE was set up before its loopback rule: run fork/ultra/setup.sh for it first" >&2; exit 1; }
 NAME=${1:?build name} SHA=${2:?commit} BASE=$ZONE_BASE
 case "$NAME" in *[!a-z0-9-]*) echo "bad name" >&2; exit 1;; esac
 case "$SHA" in *[!0-9a-f]*) echo "bad sha" >&2; exit 1;; esac

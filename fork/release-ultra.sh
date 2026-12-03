@@ -23,6 +23,11 @@ printf '%s\n' "$VERDICT"
 printf '%s\n' "$VERDICT" | tail -1 | grep -Eqx "gate passed: $SHA \([0-9]+ suites\)" ||
   { echo "no release of $SHA: it has no whole gate on $HOST (fork/sync-ultra.sh --gate)" >&2; exit 1; }
 
+# The unit this release writes loads the zone's loopback rule through the guard (fork/ultra/invz.service): a zone set up
+# before either has neither, and its server wouldn't start. Asked before anything is built or written.
+ssh "$HOST" "test -x /usr/local/sbin/invz-nft-load && test -f $ZONE_ETC/loopback.nft" ||
+  { echo "no release into zone $INVAPP_ZONE: it was set up before its loopback rule; run fork/ultra/setup.sh for it first" >&2; exit 1; }
+
 INVAPP_BUILD_USER=invrelease fork/sync-ultra.sh "$NAME"
 ZONE="INVAPP_ZONE=$INVAPP_ZONE INVAPP_PORT=$INVAPP_PORT"
 [ "${1:-}" = --candidate ] && { cat fork/ultra/zone.sh fork/ultra/release.sh | ssh "$HOST" "$ZONE bash -s -- $NAME $SHA --candidate"; exit; }
