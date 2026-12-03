@@ -29,13 +29,10 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const isContinuation = input.cursor?.startsWith(CONTINUATION_PREFIX) === true;
+    // Only membership marks a continuation: agent cursors are opaque and may look like ours.
     const stored =
       input.cursor === undefined ? undefined : (yield* Ref.get(continuations)).get(input.cursor);
-    if (
-      isContinuation &&
-      (stored === undefined || stored.cwd !== input.cwd || stored.expiresAt <= now)
-    ) {
+    if (stored !== undefined && (stored.cwd !== input.cwd || stored.expiresAt <= now)) {
       return yield* new AcpRegistryOperationError({
         reason: "probe_failed",
         message: "The ACP session list expired. List sessions again.",

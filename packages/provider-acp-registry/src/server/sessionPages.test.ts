@@ -58,15 +58,19 @@ const listAll = Effect.fn(function* (
 const longCursor = "c".repeat(2_048);
 const longOlder = "o".repeat(4_096);
 
-it.effect("passes agent pages of up to 256 sessions and their cursors through exactly", () =>
+it.effect("passes agent pages and their cursors through exactly, even ones shaped like ours", () =>
   Effect.gen(function* () {
     const pages = yield* makeAcpRegistrySessionPages;
     const agent = makeAgent({
-      "": agentPage(range(1, 256), "t3-offset:256:older"),
-      "t3-offset:256:older": agentPage([], null),
+      "": agentPage(range(1, 257), "t3-sessions-native-page-2"),
+      "t3-sessions-native-page-2": agentPage(["native-258"], null),
     });
-    assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [range(1, 256), []]);
-    assert.deepStrictEqual(agent.requested, [undefined, "t3-offset:256:older"]);
+    assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [
+      range(1, 256),
+      ["native-257"],
+      ["native-258"],
+    ]);
+    assert.deepStrictEqual(agent.requested, [undefined, "t3-sessions-native-page-2"]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 
@@ -142,9 +146,6 @@ it.effect("asks to list again when the rest of a large page expired or names ano
     yield* TestClock.adjust("11 minutes");
     const expired = yield* pages.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
     assert.strictEqual(expired.message, "The ACP session list expired. List sessions again.");
-    const evicted = yield* makeAcpRegistrySessionPages;
-    const forgotten = yield* evicted.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
-    assert.strictEqual(forgotten.message, "The ACP session list expired. List sessions again.");
     assert.deepStrictEqual(agent.requested, [undefined]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
