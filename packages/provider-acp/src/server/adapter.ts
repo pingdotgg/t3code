@@ -9801,7 +9801,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             );
           }
           // An option such as a provider switch can change which models the agent offers.
-          if (modelPending) yield* applyCatalogModel();
+          if (modelPending && !(yield* applyCatalogModel())) {
+            yield* validateModelSelection(modelSelection);
+          }
           for (const selection of flavor.sessionConfigForPolicy?.(runtimePolicy) ?? []) {
             const option = (yield* runtime.getConfigOptions).find(
               (candidate) => candidate.id === selection.id,

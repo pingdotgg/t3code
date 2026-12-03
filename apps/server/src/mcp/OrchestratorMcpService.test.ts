@@ -5425,6 +5425,7 @@ describe("OrchestratorMcpService provider resolution", () => {
   it.effect("lets a picked option reveal a model the published catalog lacks", () =>
     Effect.gen(function* () {
       const agentId = ProviderInstanceId.make("acp-agent");
+      const claudeId = ProviderInstanceId.make("claude-agent");
       const freeModel = "cline-free/nemotron-3.5-super-vl";
       const passModel = "cline-pass/deepseek-v4.1-flash-1017";
       const withApprovals = (projection: OrchestrationV2ThreadProjection) => ({
@@ -5508,8 +5509,34 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             ],
           },
+          {
+            ...providerSnapshot({
+              instanceId: claudeId,
+              driver: ProviderDriverKind.make("claudeAgent"),
+            }),
+            models: [
+              {
+                slug: "claude-opus-5-5",
+                name: "Claude Opus 5.5",
+                isCustom: false,
+                capabilities: {
+                  optionDescriptors: [
+                    {
+                      id: "effort",
+                      label: "Effort",
+                      type: "select",
+                      options: [
+                        { id: "low", label: "Low" },
+                        { id: "high", label: "High" },
+                      ],
+                    },
+                  ],
+                },
+              },
+            ],
+          },
         ]),
-        adapterRegistryLayer([agentId]),
+        adapterRegistryLayer([agentId, claudeId]),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -5517,6 +5544,20 @@ describe("OrchestratorMcpService provider resolution", () => {
       );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        // Only the ACP session re-checks the model; other drivers hand an unknown slug to their CLI.
+        const typo = yield* Effect.gen(function* () {
+          return yield* service.delegateTask(scope, {
+            task: "Plan the change.",
+            target: yield* decodeTarget({
+              providerInstanceId: claudeId,
+              model: "claude-opus-typo",
+              options: [{ id: "effort", value: "high" }],
+            }),
+            mode: "async",
+            clientRequestId: "option-catalog-claude-typo",
+          });
+        }).pipe(Effect.flip);
+        assert.include(JSON.stringify(typo), "model_unavailable");
         const delegate = (
           name: string,
           options: ReadonlyArray<{ readonly id: string; readonly value: unknown }>,
