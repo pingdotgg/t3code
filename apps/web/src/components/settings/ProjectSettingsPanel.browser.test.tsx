@@ -453,6 +453,37 @@ describe("project settings permissions", () => {
     );
   });
 
+  it("moves every populated draft of the removed checkout, not only the newest", async () => {
+    setup();
+    const olderDraftId = DraftId.make("draft-older");
+    const newerDraftId = DraftId.make("draft-newer");
+    const [primaryProject, remoteProject] = state.projects;
+    const drafts = useComposerDraftStore.getState();
+    for (const [draftId, prompt] of [
+      [olderDraftId, "older text"],
+      [newerDraftId, "newer text"],
+    ] as const) {
+      // Opening a new thread while this one has text leaves the first unmapped but listed.
+      drafts.setLogicalProjectDraftThreadId(
+        "github.com/example/shared-repo",
+        scopeProjectRef(primaryId, primaryProject!.id),
+        draftId,
+      );
+      drafts.setPrompt(draftId, prompt);
+    }
+    await using screen = await mountPanel();
+
+    await userEvent.click(removeCheckout(screen, "/work/primary"));
+    await vi.waitFor(() => expect(state.releaseUploads).toHaveBeenCalledOnce());
+
+    for (const draftId of [olderDraftId, newerDraftId]) {
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)).toMatchObject({
+        environmentId: remoteId,
+        projectId: remoteProject!.id,
+      });
+    }
+  });
+
   it("rechecks every removal target after confirmation before deleting or clearing drafts", async () => {
     setup();
     const confirmed = deferred<boolean>();
