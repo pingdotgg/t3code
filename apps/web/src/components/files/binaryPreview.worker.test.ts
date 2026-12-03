@@ -309,6 +309,121 @@ it("keeps TAR member names that differ only by a leading U+FEFF distinct", async
   }
 });
 
+const E_ACUTE = "caf\xE9.txt";
+const E_GRAVE = "caf\xE8.txt";
+const E_ACUTE_UTF8 = "caf\xC3\xA9.txt";
+
+// Names, link names and contents are written one byte per character, so "\xE9" is a Latin-1 byte.
+it.each<{
+  name: string;
+  members: { type?: string; path: string; link?: string; contents?: string }[];
+  listed: Record<string, string>;
+}>([
+  {
+    name: "Latin-1 names",
+    members: [
+      { path: E_ACUTE, contents: "ONE" },
+      { path: E_GRAVE, contents: "TWO" },
+    ],
+    listed: { "café.txt": "ONE", "cafè.txt": "TWO" },
+  },
+  {
+    name: "Latin-1 names next to the same letters in UTF-8",
+    members: [
+      { path: E_ACUTE_UTF8, contents: "ONE" },
+      { path: E_ACUTE, contents: "TWO" },
+      { path: E_GRAVE, contents: "THREE" },
+      { path: "caf\xC3\xA8.txt", contents: "FOUR" },
+    ],
+    listed: {
+      "café.txt": "ONE",
+      "caf\uFFFD.txt": "TWO",
+      "caf\uFFFD.txt\uFFFD": "THREE",
+      "cafè.txt": "FOUR",
+    },
+  },
+  {
+    name: "a Latin-1 hard link, long name and long link target",
+    members: [
+      { path: E_ACUTE, contents: "ONE" },
+      { type: "1", path: E_GRAVE, link: E_ACUTE },
+      { type: "L", path: "././@LongLink", contents: `long/${E_ACUTE}\0` },
+      { path: "long", contents: "TWO" },
+      { type: "K", path: "././@LongLink", contents: `long/${E_ACUTE}\0` },
+      { type: "1", path: "link.txt" },
+    ],
+    listed: { "café.txt": "ONE", "cafè.txt": "ONE", "long/café.txt": "TWO", "link.txt": "TWO" },
+  },
+  {
+    name: "UTF-8 and Latin-1 PAX paths next to a Latin-1 name",
+    members: [
+      { type: "x", path: "PaxHeader", contents: `19 path=na\xC3\xAFve.txt\n` },
+      { path: "ignored", contents: "ONE" },
+      { path: E_ACUTE, contents: "TWO" },
+      { type: "x", path: "PaxHeader", contents: `17 path=${E_GRAVE}\n` },
+      { path: "ignored", contents: "THREE" },
+    ],
+    listed: { "naïve.txt": "ONE", "café.txt": "TWO", "cafè.txt": "THREE" },
+  },
+  {
+    name: "a UTF-8 name whose Latin-1 reading is another member's PAX path",
+    members: [
+      { path: E_ACUTE_UTF8, contents: "ONE" },
+      { type: "x", path: "PaxHeader", contents: `20 path=caf\xC3\x83\xC2\xA9.txt\n` },
+      { path: "ignored", contents: "TWO" },
+      { path: "x\xE8", contents: "THREE" },
+    ],
+    listed: { "café.txt": "ONE", "cafÃ©.txt": "TWO", xè: "THREE" },
+  },
+  {
+    name: "UTF-8 names when only unlisted names are Latin-1",
+    members: [
+      { path: `${E_ACUTE_UTF8}\0\xFF`, contents: "ONE" },
+      { type: "K", path: "././@LongLink", contents: `${"a".repeat(110)}\xE9\0` },
+      { type: "2", path: "link" },
+      { path: E_GRAVE, contents: "TWO" },
+      { type: "2", path: E_GRAVE, link: E_ACUTE },
+      { type: "1", path: "missing.txt", link: E_ACUTE },
+    ],
+    listed: { "café.txt": "ONE" },
+  },
+])("reads TAR member names: $name", async ({ members, listed }) => {
+  const encode = (value: string) => Uint8Array.from(value, (char) => char.charCodeAt(0));
+  const blocks = members.map(({ contents = "" }) => 1 + Math.ceil(contents.length / 512));
+  const bytes = new Uint8Array((blocks.reduce((sum, count) => sum + count, 0) + 2) * 512);
+  let offset = 0;
+  members.forEach(({ type = "0", path, link = "", contents = "" }, index) => {
+    bytes.set(encode(path), offset);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode(type + link), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(encode(contents), offset + 512);
+    offset += blocks[index]! * 512;
+  });
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "names.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    const opened: Record<string, string> = {};
+    for (const { path } of result.entries) {
+      const entry = await request({ type: "entry", path });
+      opened[path] = entry.type === "entry" ? new TextDecoder().decode(entry.bytes) : entry.type;
+    }
+    expect(opened).toEqual(listed);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("opens a plain TAR whose first member name starts with 0x1F", async () => {
   const encode = (value: string) => new TextEncoder().encode(value);
   const path = "\x1fhello.txt";
