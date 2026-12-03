@@ -3,6 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 
 describe("commandProgramName", () => {
+  it("strips a continuation after a quoted expansion", () => {
+    expect(commandProgramName('x="$(echo \'"\')" \\\ngit status')).toBe("git");
+  });
+
   it.each([
     ["/bin/bash --rcfile /tmp/config -c 'git status'", "git"],
     ['bash -lc -- "printf ok"', "printf"],
@@ -367,6 +371,26 @@ describe("commandDisplayText with ANSI-C and locale quoting", () => {
 });
 
 describe("commandDisplayText with line continuations", () => {
+  it("preserves a literal continuation inside a quoted expansion", () => {
+    expect(commandDisplayText("bash -c \"echo $(printf 'a\\\nb')\"")).toBe(
+      "echo $(printf 'a\\\nb')",
+    );
+  });
+
+  it("strips a continuation after a joined heredoc delimiter in a quoted expansion", () => {
+    expect(commandDisplayText('bash -c "echo $(cat <<EOF\na\nEO\\\nF\n); echo A\\\nB"')).toBe(
+      "echo $(cat <<EOF\na\nEOF\n); echo AB",
+    );
+  });
+
+  it.each([
+    ['bash -c "echo $(cat <<EO\\\nF\nhel\\\nlo\nEOF\n)"', "echo $(cat <<EOF\nhello\nEOF\n)"],
+    ['bash -c "echo $(cat <<\\\n EOF\nhello\nEOF\n)"', "echo $(cat << EOF\nhello\nEOF\n)"],
+    ['bash -c "echo $(cat <<"EO\\\nF"\nhello\nEOF\n)"', 'echo $(cat <<"EOF"\nhello\nEOF\n)'],
+  ])("unwraps a heredoc with a continued delimiter word: %j", (input, expected) => {
+    expect(commandDisplayText(input)).toBe(expected);
+  });
+
   it.each([
     ['bash \\\n-lc "git status"', "git status"],
     ['bash -lc "git status \\\n--short"', "git status --short"],
