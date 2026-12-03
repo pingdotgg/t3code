@@ -7,13 +7,11 @@ mod streams;
 #[cfg(test)]
 mod tests;
 
+use behaviour::{Behaviour, BehaviourEvent};
 use futures::StreamExt;
 use libp2p::{
-    Multiaddr, PeerId, Swarm, SwarmBuilder, dcutr, identify, mdns,
-    multiaddr::Protocol,
-    noise, relay,
-    swarm::{NetworkBehaviour, SwarmEvent},
-    yamux,
+    Multiaddr, PeerId, Swarm, SwarmBuilder, dcutr, identify, mdns, multiaddr::Protocol, noise,
+    relay, swarm::SwarmEvent, yamux,
 };
 use serde::Deserialize;
 use std::{io, net::Ipv4Addr, time::Duration};
@@ -54,13 +52,20 @@ fn target_address(address: &str, target: PeerId, circuit: bool) -> Result<Multia
     }
 }
 
-#[derive(NetworkBehaviour)]
-struct Behaviour {
-    mdns: libp2p::swarm::behaviour::toggle::Toggle<mdns::tokio::Behaviour>,
-    relay: relay::client::Behaviour,
-    identify: identify::Behaviour,
-    dcutr: dcutr::Behaviour,
-    streams: streams::Streams,
+// The derive generates event forwarding for mDNS's dummy handler, whose events are Infallible.
+#[allow(unreachable_code)]
+mod behaviour {
+    use super::{dcutr, identify, mdns, relay, streams};
+    use libp2p::swarm::{NetworkBehaviour, behaviour::toggle::Toggle};
+
+    #[derive(NetworkBehaviour)]
+    pub(super) struct Behaviour {
+        pub(super) mdns: Toggle<mdns::tokio::Behaviour>,
+        pub(super) relay: relay::client::Behaviour,
+        pub(super) identify: identify::Behaviour,
+        pub(super) dcutr: dcutr::Behaviour,
+        pub(super) streams: streams::Streams,
+    }
 }
 
 async fn dial(
