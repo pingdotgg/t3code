@@ -1104,8 +1104,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
-  // A search-result drag keeps the results it started from, even if the query changes mid-drag.
-  const contextDragResultKeysRef = useRef<ReadonlySet<string> | null>(null);
+  // Search results are not selectable rows, so a drag from one carries only its own thread.
+  const contextDragFromSearchRef = useRef(false);
   const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);
   const [actionSweep, setActionSweep] = useState<{
     action: SidebarSweepAction;
@@ -1840,7 +1840,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
-    contextDragResultKeysRef.current = null;
+    contextDragFromSearchRef.current = false;
     dragScrollRef.current = null;
     endThreadContextDrag();
     if (started) {
@@ -1858,10 +1858,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const key = contextDragKeyRef.current;
     if (key === null) return [];
     const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-    const results = contextDragResultKeysRef.current;
-    const keys = selected.has(key)
-      ? [...selected].filter((candidate) => results === null || results.has(candidate))
-      : [key];
+    const keys = selected.has(key) && !contextDragFromSearchRef.current ? [...selected] : [key];
     return keys.flatMap((candidate) => {
       const ref = parseScopedThreadKey(candidate);
       return ref ? [ref] : [];
@@ -3468,7 +3465,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 autoScroll={false}
                 onDragStart={(event) => {
                   contextDragKeyRef.current = String(event.active.id);
-                  contextDragResultKeysRef.current = new Set(threadSearchResultKeys);
+                  contextDragFromSearchRef.current = true;
                 }}
               >
                 <ul

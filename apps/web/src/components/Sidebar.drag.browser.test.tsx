@@ -148,7 +148,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
   await expect.element(search).toHaveFocus();
 });
 
-it("drops only the selected threads its search shows", async () => {
+it("drops only the dragged search result, not the selection", async () => {
   await page.viewport(1400, 900);
   const style = document.createElement("style");
   style.textContent = appCss;
@@ -213,7 +213,5 @@ it("drops only the selected threads its search shows", async () => {
   await act(() => document.dispatchEvent(pointer("pointermove", endX, endY)));
   await vi.waitFor(() => expect(composer.hasAttribute("data-thread-context-over")).toBe(true));
   await act(() => document.dispatchEvent(pointer("pointerup", endX, endY)));
-  expect(dropped.map((refs) => refs.map((ref) => ref.threadId))).toEqual([
-    [target.id, alsoShown.id],
-  ]);
+  expect(dropped.map((refs) => refs.map((ref) => ref.threadId))).toEqual([[target.id]]);
 });

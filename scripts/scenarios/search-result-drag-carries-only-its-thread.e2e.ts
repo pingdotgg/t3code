@@ -4,7 +4,7 @@ import { expect } from "e2e";
 import { test, WEB } from "./t3.ts";
 
 test(
-  "Dragging a search result to the composer leaves selected threads the search hides",
+  "Dragging a search result to the composer carries only that thread, not the selection",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo");
@@ -31,7 +31,7 @@ test(
       await browser.locator(`[data-testid="sidebar-row-card"]:has-text("${title}")`).click();
     }
     await browser.keyboard.up("Control");
-    await screen.getByRole("combobox", "Search threads").fill("alpha");
+    await screen.getByRole("combobox", "Search threads").fill("Notes");
     await browser.locator('[role="option"]:has-text("Alpha Target Notes")').waitFor();
     const { from, to } = await browser.evaluate(() => {
       const option = [...document.querySelectorAll('[role="option"]')].find((el) =>
