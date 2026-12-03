@@ -95,6 +95,8 @@ export const PullRequestDetailPanelModel = Schema.Struct({
   questionOpen: Schema.Boolean,
   questionDraft: Schema.String,
   editingTitle: Schema.NullOr(Schema.String),
+  /** A saved title the host hasn't confirmed yet, which the header shows as apps/web does. */
+  savingTitle: Schema.NullOr(Schema.String),
   editingBody: Schema.NullOr(Schema.String),
   editingCommentId: Schema.NullOr(Schema.String),
   editingCommentBody: Schema.String,

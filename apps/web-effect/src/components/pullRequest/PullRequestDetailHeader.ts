@@ -1,9 +1,9 @@
-import type {
-  PullRequestAction,
-  PullRequestDetail,
+import {
+  type PullRequestAction,
+  type PullRequestDetail,
   PullRequestMergeMethod,
-  PullRequestStack,
-  ResolvedKeybindingsConfig,
+  type PullRequestStack,
+  type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { Html } from "effect/ui/html";
 import { msg, select, plural, part } from "gt-i18n";
@@ -42,6 +42,7 @@ import {
   X,
 } from "lucide";
 import { shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import { storedString } from "../../lib/storage.ts";
 
 import * as Dialog from "../../ui/Dialog.ts";
 import {
@@ -82,6 +83,7 @@ import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 /** Closing the title editor gives focus back to its Edit title button, as apps/web's. */
 export const EditTitleButton = Html.ref("PullRequestEditTitle", "button");
+export const EditTitleInput = Html.ref("PullRequestEditTitleInput", "input");
 
 export const MERGE_METHOD_LABEL: Record<PullRequestMergeMethod, string> = {
   merge: msg("Merge"),
@@ -162,6 +164,23 @@ export function allowedMergeMethods(
       ? detail.mergeCapabilities["fast-forward"] === true
       : detail.mergeCapabilities[method],
   );
+}
+
+/** The merge method picked last, on any pull request (apps/web's uiState pullRequestMergeMethod). */
+export const lastMergeMethodStore = storedString(
+  "t3code.pullRequestMergeMethod",
+  PullRequestMergeMethod,
+);
+
+/** apps/web's resolvePullRequestMergeMethod: this panel's pick, the last one picked, else the first allowed. */
+export function mergeMethodOf(
+  picked: PullRequestMergeMethod | null,
+  allowed: ReadonlyArray<PullRequestMergeMethod>,
+): PullRequestMergeMethod | null {
+  for (const method of [picked, lastMergeMethodStore.readOr("merge")]) {
+    if (method !== null && allowed.includes(method)) return method;
+  }
+  return allowed[0] ?? null;
 }
 
 /** The layers a stack merge through this pull request lands, and the heads it pins. */
@@ -442,7 +461,7 @@ export function StackConfirmDialog(
       : stack.layers.slice(0, position).filter((layer) => layer.state !== "merged");
   const count = layers.length;
   const methods = allowedMergeMethods(detail);
-  const method = model.mergeMethod ?? methods[0] ?? "merge";
+  const method = mergeMethodOf(model.mergeMethod, methods) ?? "merge";
   const host = providerPresentation(detail.provider).name;
   const title =
     action === "merge"
@@ -527,9 +546,41 @@ function headerActions(
   detail: PullRequestDetail,
   m: M,
   keybindings: ResolvedKeybindingsConfig,
+  primary: PrimaryControl,
+  canMergeSingle: boolean,
 ): ReadonlyArray<HeaderAction> {
   const actions = allowedActions(detail);
   const isOpen = detail.state === "open";
+  // apps/web's menu leaves out what the primary button already does.
+  const conflicting = detail.mergeability === "conflicting";
+  const hasMethod = allowedMergeMethods(detail).length > 0;
+  const autoMergeArmed = detail.autoMergeEnabled === true;
+  const showsDraftToggle =
+    isOpen &&
+    actions.has(detail.isDraft ? "ready" : "draft") &&
+    !(detail.isDraft && primary === "ready");
+  const showsEnableAutoMerge =
+    canMergeSingle &&
+    isOpen &&
+    !autoMergeArmed &&
+    primary !== "enable-auto-merge" &&
+    !detail.isDraft &&
+    !conflicting &&
+    actions.has("enable-auto-merge") &&
+    hasMethod;
+  const showsMergeNow =
+    canMergeSingle &&
+    isOpen &&
+    (primary === "enable-auto-merge" || primary === "auto-merge-armed") &&
+    actions.has("merge") &&
+    !detail.isDraft &&
+    !conflicting &&
+    hasMethod;
+  const showsDeleteBranch =
+    !isOpen &&
+    detail.capabilities.deleteBranch === true &&
+    detail.capabilities.actions.includes("delete-branch") &&
+    detail.viewerPermissions.actions.includes("delete-branch");
   const pending = model.pending !== null;
   const armed = (key: string, label: string) =>
     model.armed === key ? (CONFIRM_LABEL[key] ? m(CONFIRM_LABEL[key]) : label) : label;
@@ -561,7 +612,7 @@ function headerActions(
     ...(model.loaded?.guidesEnabled === true
       ? [{ value: "guide", label: m(msg("Write guide")), icon: ScrollText }]
       : []),
-    isOpen && actions.has(detail.isDraft ? "ready" : "draft")
+    showsDraftToggle
       ? {
           value: detail.isDraft ? "ready" : "draft",
           label: detail.isDraft ? m(msg("Ready for review")) : m(msg("Convert to draft")),
@@ -570,7 +621,7 @@ function headerActions(
           disabled: pending,
         }
       : null,
-    isOpen && !detail.isDraft && actions.has("merge")
+    showsMergeNow
       ? {
           value: "merge",
           label: armed("merge", m(msg("Merge now"))),
@@ -578,7 +629,7 @@ function headerActions(
           disabled: pending,
         }
       : null,
-    isOpen && actions.has("enable-auto-merge") && detail.autoMergeEnabled !== true
+    showsEnableAutoMerge
       ? {
           value: "enable-auto-merge",
           label: armed("enable-auto-merge", m(msg("Enable auto-merge"))),
@@ -586,7 +637,7 @@ function headerActions(
           disabled: pending,
         }
       : null,
-    isOpen && actions.has("disable-auto-merge") && detail.autoMergeEnabled === true
+    canMergeSingle && isOpen && autoMergeArmed && actions.has("disable-auto-merge")
       ? {
           value: "disable-auto-merge",
           label: m(msg("Disable auto-merge")),
@@ -670,7 +721,7 @@ function headerActions(
           disabled: pending,
         }
       : null,
-    !isOpen && actions.has("delete-branch")
+    showsDeleteBranch
       ? {
           value: "delete-branch",
           label: armed("delete-branch", m(msg("Delete branch"))),
@@ -912,7 +963,7 @@ export function PullRequestDetailHeader(
   const { detail, stack } = loaded;
   const actions = allowedActions(detail);
   const methods = allowedMergeMethods(detail);
-  const mergeMethod = model.mergeMethod ?? methods[0] ?? null;
+  const mergeMethod = mergeMethodOf(model.mergeMethod, methods);
   const isOpen = detail.state === "open";
   const pending = model.pending;
   const canEditPr =
@@ -920,7 +971,7 @@ export function PullRequestDetailHeader(
     detail.viewerPermissions.editChangeRequest !== false;
   const stateKey = pullRequestStateKey(detail.state, detail.isDraft);
   const checkoutCommand = pullRequestCheckoutCommand(detail);
-  const menuActions = headerActions(model, detail, m, keybindings);
+
   const nowMs = Date.now();
 
   const stackGate = stackControls(detail, loaded);
@@ -934,6 +985,14 @@ export function PullRequestDetailHeader(
         )
       : actions,
     methods.length > 0,
+  );
+  const menuActions = headerActions(
+    model,
+    detail,
+    m,
+    keybindings,
+    primaryKind,
+    stackBlocked === null,
   );
   const autoMergeLabel = detail.autoMergeMethod
     ? m(AUTO_MERGE_LABEL[detail.autoMergeMethod])
@@ -1247,10 +1306,11 @@ export function PullRequestDetailHeader(
                       msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
                     ),
                   )
+                  .ref(EditTitleInput)
                   .on(
                     "keydown",
                     ({ key, composing }) =>
-                      key === "Enter"
+                      key === "Enter" && !composing
                         ? Msg.PressedSaveTitle()
                         : key === "Escape" && !composing
                           ? Msg.PressedCancelTitle()
@@ -1274,8 +1334,8 @@ export function PullRequestDetailHeader(
                 .class(
                   "min-w-0 flex-1 truncate text-base font-semibold leading-snug text-foreground",
                 )
-                .attr("title", detail.title)
-                .children(detail.title),
+                .attr("title", model.savingTitle ?? detail.title)
+                .children(model.savingTitle ?? detail.title),
               canEditPr
                 ? Button(h, {
                     variant: "ghost-muted",

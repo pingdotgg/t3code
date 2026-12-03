@@ -22,7 +22,10 @@ import {
   CONFIRMED_ACTIONS,
   PullRequestDetailBanners,
   CheckoutMenu,
+  lastMergeMethodStore,
+  mergeMethodOf,
   EditTitleButton,
+  EditTitleInput,
   PullRequestDetailHeader,
   stackMergePlan,
   StackConfirmDialog,
@@ -201,6 +204,7 @@ export const PullRequestDetailPanel = Html.component({
         questionOpen: false,
         questionDraft: "",
         editingTitle: null,
+        savingTitle: null,
         editingBody: null,
         editingCommentId: null,
         editingCommentBody: "",
@@ -295,7 +299,11 @@ export const PullRequestDetailPanel = Html.component({
           notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           reactionPickerFor: null,
-          ...(write._tag === "Comment" || write._tag === "Review" ? { commentDraft: "" } : {}),
+          ...(write._tag === "Comment" ||
+          write._tag === "CommentThenAction" ||
+          write._tag === "Review"
+            ? { commentDraft: "" }
+            : {}),
           ...(write._tag === "Review"
             ? {
                 reviewVerdict: "comment" as const,
@@ -303,7 +311,9 @@ export const PullRequestDetailPanel = Html.component({
                 composerMode: "comment" as const,
               }
             : {}),
-          ...(write._tag === "Update" ? { editingTitle: null, editingBody: null } : {}),
+          ...(write._tag === "Update"
+            ? { editingTitle: null, editingBody: null, savingTitle: null }
+            : {}),
           ...(write._tag === "UpdateComment" ? { editingCommentId: null } : {}),
           ...(write._tag === "Reply" ? { replyThreadId: null, replyDraft: "" } : {}),
           ...(write._tag === "Action" && write.stack !== null ? { stackOpen: false } : {}),
@@ -325,6 +335,10 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({
           pending: null,
           armed: null,
+          // A title the host refused comes back into the editor, as apps/web keeps the draft.
+          ...(write._tag === "Update" && write.title !== null
+            ? { editingTitle: write.title, savingTitle: null }
+            : {}),
           writeError: writeFailure(write, message, messagesFor($.reads.i18n.locale)),
           notice: null,
         }),
@@ -435,7 +449,8 @@ export const PullRequestDetailPanel = Html.component({
       PressedLoadNewCommits: ($) =>
         $.evolve({ unseenHeadSha: null, replies: {} }).run(reload($.props.reference, true)),
       DismissedNotice: ($) => $.evolve({ notice: null, writeError: null }),
-      SelectedMergeMethod: ($, { method }) => $.evolve({ mergeMethod: method, armed: null }),
+      SelectedMergeMethod: ($, { method }) =>
+        $.evolve({ mergeMethod: method, armed: null }).run(lastMergeMethodStore.save(method)),
       PressedAction: ($, { action, primary }) => {
         const detail = readOf($.queries)?.detail;
         if (!detail || $.model.pending !== null) return $;
@@ -445,7 +460,7 @@ export const PullRequestDetailPanel = Html.component({
         const methods = allowedMergeMethods(detail);
         const mergeMethod =
           action === "merge" || action === "enable-auto-merge"
-            ? ($.model.mergeMethod ?? methods[0] ?? null)
+            ? mergeMethodOf($.model.mergeMethod, methods)
             : null;
         return $.evolve({ pending: action, armed: null, notice: null, writeError: null }).run(
           WritePullRequest.make({
@@ -502,7 +517,7 @@ export const PullRequestDetailPanel = Html.component({
             reference: $.props.reference,
             write: PullRequestWrite.Action({
               action,
-              mergeMethod: merging ? ($.model.mergeMethod ?? methods[0] ?? null) : null,
+              mergeMethod: merging ? mergeMethodOf($.model.mergeMethod, methods) : null,
               updateMethod: merging ? null : "rebase",
               expectedHeadSha: action === "merge" ? (loaded.detail.headSha ?? null) : null,
               stack: {
@@ -716,22 +731,13 @@ export const PullRequestDetailPanel = Html.component({
       },
       PressedCommentAndAction: ($, { action }) => {
         if ($.model.pending !== null) return $;
-        if (action === "close" && $.model.armed !== "close") return $.evolve({ armed: "close" });
         const body = $.model.commentDraft;
-        const step = $.evolve({ pending: action, armed: null, notice: null, writeError: null });
-        const withComment =
-          body.trim().length > 0
-            ? step.run(
-                WritePullRequest.make({
-                  reference: $.props.reference,
-                  write: PullRequestWrite.Comment({ body }),
-                }),
-              )
-            : step;
-        return withComment.run(
+        if (body.trim().length === 0) return $;
+        if (action === "close" && $.model.armed !== "close") return $.evolve({ armed: "close" });
+        return $.evolve({ pending: action, armed: null, notice: null, writeError: null }).run(
           WritePullRequest.make({
             reference: $.props.reference,
-            write: PullRequestWrite.Action({ ...noAction, action }),
+            write: PullRequestWrite.CommentThenAction({ body, action }),
           }),
         );
       },
@@ -755,7 +761,10 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      PressedEditTitle: ($) => $.evolve({ editingTitle: readOf($.queries)?.detail.title ?? "" }),
+      PressedEditTitle: ($) =>
+        $.evolve({ editingTitle: readOf($.queries)?.detail.title ?? "" }).run(
+          HtmlCommand.focus(EditTitleInput, () => Component.noop),
+        ),
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
@@ -764,11 +773,13 @@ export const PullRequestDetailPanel = Html.component({
         if (title.length === 0 || title === readOf($.queries)?.detail.title) {
           return $.evolve({ editingTitle: null }).run(focusEditTitle);
         }
-        return $.evolve({ pending: "title" }).run(
+        // As apps/web, the editor closes at once and the new title shows while the host takes it.
+        return $.evolve({ pending: "title", editingTitle: null, savingTitle: title }).run(
           WritePullRequest.make({
             reference: $.props.reference,
             write: PullRequestWrite.Update({ title, body: null }),
           }),
+          focusEditTitle,
         );
       },
       PressedCancelTitle: ($) => $.evolve({ editingTitle: null }).run(focusEditTitle),

@@ -52,6 +52,8 @@ export const PullRequestWrite = UiSchema.TaggedEnum({
     ),
   },
   Comment: { body: Schema.String },
+  /** apps/web's "Close with comment" and "Reopen with comment": the comment, then the action. */
+  CommentThenAction: { body: Schema.String, action: Schema.Literals(["close", "reopen"]) },
   Review: {
     verdict: PullRequestReviewVerdict,
     body: Schema.String,
@@ -363,6 +365,8 @@ export function writeNotice(write: PullRequestWrite, m: M): string {
       return write.reacted ? m(msg("Reaction added")) : m(msg("Reaction removed"));
     case "Comment":
       return m(msg("Comment posted"));
+    case "CommentThenAction":
+      return m(ACTION_SUCCESS[write.action]);
     case "Review":
       return write.verdict === "approve"
         ? m(
@@ -403,6 +407,8 @@ export function writeFailure(write: PullRequestWrite, detail: string, m: M): str
         return m(msg("The reaction could not be saved"));
       case "Comment":
         return m(msg("Could not post the comment"));
+      case "CommentThenAction":
+        return m(ACTION_FAILURE[write.action]);
       case "Review":
         return m(msg("The review could not be submitted"));
       case "Update":
@@ -462,6 +468,11 @@ export class WritePullRequest extends Command.Service<WritePullRequest>()(
               });
             case "Comment":
               return api.commentOnPullRequest({ ...ref, body: write.body });
+            case "CommentThenAction":
+              // A comment that fails stops the action, as apps/web's comment form does.
+              return api
+                .commentOnPullRequest({ ...ref, body: write.body })
+                .pipe(Effect.andThen(api.runPullRequestAction({ ...ref, action: write.action })));
             case "Review":
               return api.submitPullRequestReview({
                 ...ref,

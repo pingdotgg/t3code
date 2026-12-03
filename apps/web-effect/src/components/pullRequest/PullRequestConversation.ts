@@ -1,5 +1,6 @@
 import type { View } from "effect/ui";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import {
   pullRequestConversationThreads,
@@ -958,7 +959,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
   const verdicts = detail.capabilities.review.verdicts.filter((verdict) =>
     detail.viewerPermissions.verdicts.includes(verdict),
   );
-  const canReview = isOpen && verdicts.length > 0;
+  const canReview = verdicts.length > 0;
   const canComment = detail.capabilities.comment && detail.viewerPermissions.comment;
   if (!canComment && !canReview) return null;
   const mode =
@@ -967,9 +968,15 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
       : "comment";
   const draftEmpty = model.commentDraft.trim().length === 0;
   const pending = model.pending;
+  // apps/web's canSubmit: a host such as Forgejo needs a summary to request changes; otherwise an
+  // approval, a summary or a line comment is enough.
+  const summaryRequired = sourceControlClients
+    .get(detail.provider)
+    .reviewSummaryRequired("request-changes");
   const reviewNeedsBody =
-    model.reviewVerdict === "request-changes" ||
-    (model.reviewVerdict === "comment" && model.pendingComments.length === 0);
+    model.reviewVerdict === "request-changes"
+      ? summaryRequired
+      : model.reviewVerdict !== "approve" && model.pendingComments.length === 0;
 
   const term: { readonly term: string } = { term: "pr" };
   const form = h.div.class("flex flex-col").children(
@@ -1090,7 +1097,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
               ? Button(h, {
                   variant: "destructive-outline",
                   size: "compact",
-                  disabled: pending !== null,
+                  disabled: pending !== null || draftEmpty,
                   onPress: Msg.PressedCommentAndAction({ action: "close" }),
                 })
                   .key("close")
@@ -1099,25 +1106,19 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
                       ? m(msg("Closing..."))
                       : model.armed === "close"
                         ? m(msg("Confirm close?"))
-                        : draftEmpty
-                          ? m(msg("Close"))
-                          : m(msg("Close with comment")),
+                        : m(msg("Close with comment")),
                   )
               : null,
             detail.state === "closed" && actions.has("reopen")
               ? Button(h, {
                   variant: "outline",
                   size: "compact",
-                  disabled: pending !== null,
+                  disabled: pending !== null || draftEmpty,
                   onPress: Msg.PressedCommentAndAction({ action: "reopen" }),
                 })
                   .key("reopen")
                   .children(
-                    pending === "reopen"
-                      ? m(msg("Reopening..."))
-                      : draftEmpty
-                        ? m(msg("Reopen"))
-                        : m(msg("Reopen with comment")),
+                    pending === "reopen" ? m(msg("Reopening...")) : m(msg("Reopen with comment")),
                   )
               : null,
             Button(h, {
