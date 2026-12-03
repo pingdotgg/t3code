@@ -582,6 +582,10 @@ export function startThreadNotifications(
         });
         // The main process replaces the banner before its display result reaches this renderer.
         windowsTracker.clearBanner();
+        if (activeWindowsWebNotification !== null) {
+          activeWindowsWebNotification.notification.close();
+          activeWindowsWebNotification = null;
+        }
         void showDesktopNotification(payload)
           .then((result) => {
             if (result === "replaced") return;

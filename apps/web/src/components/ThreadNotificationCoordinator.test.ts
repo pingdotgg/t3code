@@ -795,6 +795,33 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
   );
   expect(state.toast).toHaveBeenCalledTimes(1);
   expect(showThreadNotification).toHaveBeenCalledTimes(callsBeforeToast);
+
+  // A fallback banner left open by an unsupported result is retired by the next native
+  // success, so the two never stack; the retired thread's unread count survives.
+  focused = false;
+  showThreadNotification.mockResolvedValueOnce("unsupported");
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "req-8" },
+      { id: "thread-b", title: "Beta" },
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(TestNotification.sent).toHaveLength(2);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+
+  state.shells.set(
+    "one",
+    shell(
+      { id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "req-8" },
+      { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-7" },
+    ),
+  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(TestNotification.sent).toHaveLength(2);
+  expect(TestNotification.sent[1]!.close).toHaveBeenCalledTimes(1);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
 });
 
 it("ignores replaced and stale suppressed results from an earlier Windows Electron notification request", async () => {
