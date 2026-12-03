@@ -34,10 +34,12 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
       const runtime = yield* makeAcpRegistryManagementRuntime({ ...input, cwd });
       const output = yield* Ref.make("");
       yield* runtime.handleSessionUpdate(({ update }) => {
-        if (update.sessionUpdate === "agent_message" && update.content != null) {
+        if (update.sessionUpdate === "agent_message" && update.content !== undefined) {
           return Ref.set(
             output,
-            update.content.map((block) => (block.type === "text" ? block.text : "")).join(""),
+            (update.content ?? [])
+              .map((block) => (block.type === "text" ? block.text : ""))
+              .join(""),
           );
         }
         if (update.sessionUpdate !== "agent_message_chunk" || update.content.type !== "text") {
