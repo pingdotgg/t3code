@@ -1074,6 +1074,18 @@ describe("scoreMessageMatch", () => {
       quality: 0.3,
       offset: 6,
     });
+    // A word ends past its separate accents, and a quoted word lights up with them.
+    expect(scoreMessageMatch("Cafe\u0301Resume\u0301s", '"resume"')).toBeNull();
+    expect(findSearchTokenRanges("Cafe\u0301Resume\u0301s", '"resume"')).toEqual([]);
+    expect(findSearchTokenRanges("Cafe\u0301Resume\u0301 now", '"resume"')).toEqual([
+      { start: 5, end: 12 },
+    ]);
+    // The letter before an accent may sit outside the Basic Multilingual Plane.
+    expect(scoreMessageMatch("\u{1d465}\u0301tools plan", '"tools plan"')).toBeNull();
+    expect(scoreMessageMatch("\u{1d465}\u0301Tools plan", '"tools plan"')).toEqual({
+      quality: 1.25,
+      offset: 3,
+    });
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
