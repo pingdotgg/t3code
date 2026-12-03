@@ -372,7 +372,7 @@ it.effect(
       yield* stampEvent(orgId, `ask-source:${result.askId}`, stamp);
       yield* stampEvent(orgId, `ask-private:${result.askId}`, zoya.personId);
       const first = yield* chat.act([zoya], answer);
-      assert.propertyVal(JSON.parse(first.body), "text", "Keep the west bay free.");
+      assert.propertyVal(JSON.parse(first.body), "answer", "Keep the west bay free.");
       // Zoya's card says who hears of it and keeps her words; the group's line says only that.
       const settled = decode((yield* chat.readAsk([zoya], result.askId)).widget.state);
       assert.strictEqual(settled.toldTo, "Team chat");
@@ -548,7 +548,8 @@ it.effect(
       // Zoya answers while the asking turn still runs: Finance can't take another turn yet.
       const tapped = yield* chat.act([zoya], tap(widget));
       // The tap carries the chosen label, so the chat list's preview reads her answer.
-      assert.match(JSON.parse(tapped.body).text, /^Chose "Juniper" on "/);
+      assert.propertyVal(JSON.parse(tapped.body), "answer", "Juniper");
+      assert.notProperty(JSON.parse(tapped.body), "text");
       const outcome = sql<{ state: string; wakeupId: string | null }>`SELECT state,
           wakeup_id AS "wakeupId" FROM kin_events
         WHERE org_id = ${orgId} AND dedupe_key = ${`ask:${result.askId}:answered`}`;
@@ -1116,7 +1117,7 @@ it.effect("submit stores only fields the card actually solicits", () =>
       ...submit,
       value: { button: "submit", values: { date: "Monday" } },
     });
-    assert.propertyVal(JSON.parse(filled.body), "text", "Monday");
+    assert.propertyVal(JSON.parse(filled.body), "answer", "Monday");
     assert.match(
       (yield* askTurnText({
         orgId,

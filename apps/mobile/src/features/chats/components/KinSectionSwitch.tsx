@@ -93,7 +93,7 @@ function KinSectionRow(props: {
         <ListToggleRow
           label={props.titled === "name" ? kinSectionName(props.shell, props.id) : words.title}
           description={detail}
-          // KinHeldShell off by another section: the line says which; nothing to send from here.
+          // Held off by another section: the line says which; nothing to send from here.
           disabled={busy || heldOff !== null}
           labelWholeWords
           value={kinSectionOn(props.shell, props.id)}

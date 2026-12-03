@@ -118,7 +118,7 @@ function KinSectionRow(props: {
             aria-busy={busy}
             aria-description={heldOff ?? undefined}
             checked={on}
-            // KinHeldShell off by another section: the line says which; nothing to send from here.
+            // Held off by another section: the line says which; nothing to send from here.
             disabled={busy || heldOff !== null}
             onCheckedChange={(next) => void send({ id: props.id, on: next })}
           />

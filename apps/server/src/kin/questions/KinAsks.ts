@@ -54,7 +54,7 @@ import {
   sealPlans,
   CardPlan,
 } from "../widgets/cardPlans.ts";
-import { choiceCardState, choiceResumeText, type AskInput } from "../widgets/choiceCard.ts";
+import { choiceCardState, type AskInput } from "../widgets/choiceCard.ts";
 import { personClock, personOfChat } from "./openQuestions.ts";
 
 type Recipient = KinPersonId | { readonly level: "owner" };
@@ -1264,7 +1264,7 @@ const make = Effect.gen(function* () {
     const typed = input.words?.trim() || Object.values(values ?? {}).join(", ");
     return {
       replayed: false as const,
-      said: typed === "" ? choiceResumeText(option.label, row.question) : typed,
+      said: typed === "" ? option.label : typed,
     };
   }, transaction);
 
