@@ -2567,7 +2567,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ]);
   });
 
-  const isStaleQuestionWake = Effect.fn("Orchestrator.isStaleQuestionWake")(function* (
+  const isStaleTaskNoticeWake = Effect.fn("Orchestrator.isStaleTaskNoticeWake")(function* (
     projection: Pick<OrchestrationV2ThreadProjection, "thread" | "subagents">,
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
@@ -2619,45 +2619,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
-    projection: OrchestrationV2ThreadProjection,
-  ) {
-    const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
-    for (const run of projection.runs) {
-      if (run.status !== "queued") continue;
-      const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-      if (
-        message === undefined ||
-        !(yield* isStaleQuestionWake(projection, message.id, message.notification).pipe(
-          // A child thread read must not fail the parent's unrelated next queued run.
-          Effect.catchTags({
-            OrchestratorProjectionError: (cause) =>
-              Effect.logWarning("Failed to check a queued task question wake", {
-                runId: run.id,
-                cause,
-              }).pipe(Effect.as(false)),
-          }),
-        ))
-      )
-        continue;
-      yield* emitQueuedRunCancellation({
-        command: {
-          type: "queued-run.cancel",
-          commandId: CommandId.make(`command:system:stale-question:${run.id}`),
-          threadId: projection.thread.id,
-          runId: run.id,
-        },
-        events,
-        projection,
-        run,
-        now: yield* DateTime.now,
-      });
-    }
-    const cancellations = yield* Ref.get(events);
-    if (cancellations.length === 0) return false;
-    yield* writeSystemEvents(cancellations);
-    return true;
-  });
+  const cancelStaleTaskNoticeWakes = Effect.fn("Orchestrator.cancelStaleTaskNoticeWakes")(
+    function* (projection: OrchestrationV2ThreadProjection) {
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      for (const run of projection.runs) {
+        if (run.status !== "queued") continue;
+        const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+        if (
+          message === undefined ||
+          !(yield* isStaleTaskNoticeWake(projection, message.id, message.notification).pipe(
+            // A child thread read must not fail the parent's unrelated next queued run.
+            Effect.catchTags({
+              OrchestratorProjectionError: (cause) =>
+                Effect.logWarning("Failed to check a queued task question wake", {
+                  runId: run.id,
+                  cause,
+                }).pipe(Effect.as(false)),
+            }),
+          ))
+        )
+          continue;
+        yield* emitQueuedRunCancellation({
+          command: {
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`command:system:stale-question:${run.id}`),
+            threadId: projection.thread.id,
+            runId: run.id,
+          },
+          events,
+          projection,
+          run,
+          now: yield* DateTime.now,
+        });
+      }
+      const cancellations = yield* Ref.get(events);
+      if (cancellations.length === 0) return false;
+      yield* writeSystemEvents(cancellations);
+      return true;
+    },
+  );
 
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
@@ -2688,7 +2688,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
-      if (yield* cancelStaleQuestionWakes(projection)) {
+      if (yield* cancelStaleTaskNoticeWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
       let storedQueuedRun =
@@ -7721,7 +7721,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
     }
-    if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
+    if (yield* isStaleTaskNoticeWake(projection, command.messageId, command.notification)) {
       yield* emit(
         events,
         command,
