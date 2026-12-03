@@ -7,7 +7,9 @@ import {
   useLocation,
   useRouter,
 } from "@tanstack/react-router";
-import { isSettingsSectionAllowed, usePrimaryPlanaCapabilities } from "../plana/capabilities";
+import { useAtomValue } from "@effect/atom-react";
+import { globalUiPolicyAtom } from "../state/server";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
@@ -155,14 +157,14 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
-  const { allowedSettingsSections } = usePrimaryPlanaCapabilities();
-  const firstAllowedSection = allowedSettingsSections?.[0];
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  const firstVisibleSection = useAtomValue(globalUiPolicyAtom)?.settingsSections?.[0];
   if (
-    firstAllowedSection &&
+    firstVisibleSection !== undefined &&
     navPathname.startsWith("/settings") &&
-    !isSettingsSectionAllowed(allowedSettingsSections, navPathname)
+    !settingsSectionVisible(navPathname)
   ) {
-    return <Navigate replace to={firstAllowedSection} />;
+    return <Navigate replace to={firstVisibleSection} />;
   }
 
   return (

@@ -42,7 +42,8 @@ import {
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 import ThreadSidebar from "./Sidebar";
-import { PlanaSidebar, USE_PLANA_SIDEBAR } from "../plana/PlanaSidebar";
+import { PlanaSidebar } from "../plana/PlanaSidebar";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
@@ -425,6 +426,7 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
+  const planaShell = usePrimaryUiSurfaces().shell === "plana";
   const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
@@ -495,11 +497,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              {USE_PLANA_SIDEBAR ? (
-                <PlanaSidebar />
-              ) : (
-                <ThreadSidebar routeReveal={sidebarRouteReveal} />
-              )}
+              {planaShell ? <PlanaSidebar /> : <ThreadSidebar routeReveal={sidebarRouteReveal} />}
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

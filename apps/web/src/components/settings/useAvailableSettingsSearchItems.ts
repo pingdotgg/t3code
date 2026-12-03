@@ -13,7 +13,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "./ProviderSettingsPanel.logic";
-import { isSettingsSectionAllowed, usePrimaryPlanaCapabilities } from "~/plana/capabilities";
+import { usePrimaryUiSurfaces } from "~/uiSurfaces";
 import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
@@ -79,8 +79,8 @@ export function useAvailableSettingsSearchItems() {
   const wslSettingsRowVisible =
     isWslSettingsRowVisible({ state: desktopWsl.data, error: desktopWsl.error }) === true;
 
-  const { allowedSettingsSections } = usePrimaryPlanaCapabilities();
-  const items = filterAvailableSettingsSearchItems({
+  const { settingsSectionVisible } = usePrimaryUiSurfaces();
+  return filterAvailableSettingsSearchItems({
     localEnvironmentDisabled,
     hasCloudPublicConfig: cloudPublicConfig,
     hasEnvironment,
@@ -95,8 +95,5 @@ export function useAvailableSettingsSearchItems() {
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
     hasSecretProvidersEnvironment,
-  });
-  return allowedSettingsSections === null
-    ? items
-    : items.filter((item) => isSettingsSectionAllowed(allowedSettingsSections, item.to));
+  }).filter((item) => settingsSectionVisible(item.to));
 }

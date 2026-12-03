@@ -92,6 +92,21 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
     }),
   );
 
+  it.effect("passes UI preferences to clients apart from enforced limits", () =>
+    Effect.gen(function* () {
+      const ui = {
+        shell: "plana",
+        hidden: ["git", "dev"],
+        settingsSections: ["/settings/appearance"],
+      };
+      const policy = yield* loadFrom(
+        JSON.stringify({ schemaVersion: 1, organization: "Example Corp", ui }),
+      );
+      assert.deepEqual<unknown>(policy.summary?.ui, ui);
+      assert.isUndefined(policy.summary?.limits);
+    }),
+  );
+
   it.effect("refuses files it cannot fully enforce", () =>
     Effect.gen(function* () {
       const base = { schemaVersion: 1, organization: "Example Corp" };

@@ -6,9 +6,12 @@ import { MessageSquareIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Badge } from "../components/ui/badge";
+import { DiscoveryList, DiscoveryListRow } from "../components/ui/discovery-list";
 import { useVisibleThreadShells } from "../state/entities";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { usePlanaProperties } from "./useActiveProperty";
+
+const DATE_FORMATTER = new Intl.DateTimeFormat("sv-SE", { dateStyle: "medium" });
 
 /* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain copy */
 export function PlanaPropertyCards({
@@ -64,15 +67,23 @@ export function PlanaPropertyCards({
           <h2 className="text-xs font-medium tracking-wide text-muted-foreground">
             Senaste samtal
           </h2>
-          <div className="flex flex-col divide-y divide-border rounded-lg border border-border bg-card">
-            {propertyThreads.length === 0 ? (
-              <p className="p-4 text-sm text-muted-foreground">
-                Inga samtal för den här fastigheten ännu. Skriv i chatten ovan för att börja.
-              </p>
-            ) : (
-              propertyThreads.slice(0, 5).map((thread) => (
-                <button
-                  className="flex items-center justify-between gap-3 px-4 py-2.5 text-left text-sm hover:bg-accent/50"
+          {propertyThreads.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Inga samtal för den här fastigheten ännu. Skriv i chatten ovan för att börja.
+            </p>
+          ) : (
+            <DiscoveryList>
+              {propertyThreads.slice(0, 5).map((thread) => (
+                <DiscoveryListRow
+                  action={
+                    isThreadWorking(thread) ? (
+                      <Badge size="sm" variant="info">
+                        Pågår
+                      </Badge>
+                    ) : null
+                  }
+                  description={DATE_FORMATTER.format(new Date(thread.updatedAt))}
+                  icon={<MessageSquareIcon className="size-4 shrink-0 text-muted-foreground" />}
                   key={`${thread.environmentId}:${thread.id}`}
                   onClick={() =>
                     void navigate({
@@ -82,23 +93,11 @@ export function PlanaPropertyCards({
                       ),
                     })
                   }
-                  type="button"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <MessageSquareIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate font-medium text-foreground">
-                      {thread.title || "Nytt samtal"}
-                    </span>
-                  </span>
-                  {isThreadWorking(thread) ? (
-                    <Badge size="sm" variant="info">
-                      Pågår
-                    </Badge>
-                  ) : null}
-                </button>
-              ))
-            )}
-          </div>
+                  title={thread.title || "Nytt samtal"}
+                />
+              ))}
+            </DiscoveryList>
+          )}
         </section>
       </div>
     </div>

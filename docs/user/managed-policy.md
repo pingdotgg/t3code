@@ -126,6 +126,23 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 - `feedUrl`: Custom update mirror matching GitHub Release layout (`latest*.yml` and installers at root; `t3-*` archives and `SHA256SUMS` under `v<version>/`).
 - `allowNightly: false`: Disables the nightly channel.
 
+## Simplify the interface
+
+A top-level `ui` block hides parts of the web and desktop interface that your users do not need. It is not a restriction: agents, MCP tools, and scheduled tasks keep every capability, and a user can still ask an agent to do a hidden task. Use `limits` for anything that must be enforced.
+
+```json
+{
+  "ui": {
+    "hidden": ["git", "dev"],
+    "settingsSections": ["/settings/general", "/settings/appearance"]
+  }
+}
+```
+
+- `hidden`: Any of `git` (branch, worktree, and pull request controls), `dev` (terminal, side panels, developer commands), `modelPicker`, `accessControls` (the permission mode picker), and `workspaceDetails` (the thread details card). Hidden surfaces also lose their keyboard shortcuts and command palette entries.
+- `settingsSections`: Only these Settings pages are shown; any other Settings link opens the first one.
+- `shell`: `"plana"` (the default) shows Plana's property navigation; `"default"` shows the T3 Code thread sidebar.
+
 ## What a policy does not cover
 
 - **Provider CLIs**: Restrict underlying CLIs with their own managed settings (e.g., Claude Code managed settings).

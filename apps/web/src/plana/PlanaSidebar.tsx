@@ -21,6 +21,8 @@ import type { ReactNode } from "react";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
+import { Separator } from "../components/ui/separator";
 import {
   SidebarContent,
   SidebarFooter,
@@ -38,6 +40,7 @@ import { usePrimaryEnvironmentId } from "../state/environments";
 import { buildThreadRouteParams, isThreadRoutePathname } from "../threadRoutes";
 import { PlanaLogo } from "./PlanaLogo";
 import { useActiveProperty } from "./useActiveProperty";
+import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
 
 function SectionHeader({
   title,
@@ -60,8 +63,6 @@ function SectionHeader({
   );
 }
 
-export const USE_PLANA_SIDEBAR: boolean = true;
-
 /* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
 export function PlanaSidebar(): ReactNode {
   const gt = useGT();
@@ -72,6 +73,7 @@ export function PlanaSidebar(): ReactNode {
     useActiveProperty();
   const threads = useVisibleThreadShells();
   const handleNewThread = useNewThreadHandler();
+  const openOverview = useOpenPropertyOverview();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const { scratchEnvironmentId, startScratchThread } = useScratchProject();
   const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
@@ -87,7 +89,7 @@ export function PlanaSidebar(): ReactNode {
 
   const openPropertyOverview = (project: EnvironmentProject) => {
     closeMobileSidebar();
-    void handleNewThread(scopeProjectRef(project.environmentId, project.id));
+    openOverview(project);
   };
 
   const startNewPropertyThread = () => {
@@ -163,46 +165,51 @@ export function PlanaSidebar(): ReactNode {
               </SidebarMenuItem>
             </SidebarMenu>
 
-            <label className="relative grid min-w-0 rounded-lg px-2.5 py-2 hover:bg-accent focus-within:ring-2 focus-within:ring-ring focus-within:ring-inset">
-              <span className="truncate pr-5 text-sm font-medium text-foreground">
-                {activeProperty.title}
-              </span>
-              <span className="truncate pr-5 text-xs text-muted-foreground">
-                {activeProperty.workspaceRoot}
-              </span>
-              <ChevronsUpDownIcon
-                aria-hidden="true"
-                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-              />
-              <select
+            <Select
+              onValueChange={(value) => {
+                const next = properties.find(
+                  (project) =>
+                    scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) === value,
+                );
+                if (next) openPropertyOverview(next);
+              }}
+              value={scopedProjectKey(
+                scopeProjectRef(activeProperty.environmentId, activeProperty.id),
+              )}
+            >
+              <SelectTrigger
                 aria-label="Byt fastighet"
-                className="absolute inset-0 cursor-pointer opacity-0"
-                onChange={(event) => {
-                  const next = properties.find(
-                    (project) =>
-                      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) ===
-                      event.target.value,
-                  );
-                  if (next) openPropertyOverview(next);
-                }}
-                value={scopedProjectKey(
-                  scopeProjectRef(activeProperty.environmentId, activeProperty.id),
-                )}
+                className="w-full"
+                icon={<ChevronsUpDownIcon className="size-4" />}
+                variant="ghost"
               >
+                <span className="grid min-w-0 flex-1">
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {activeProperty.title}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {activeProperty.workspaceRoot}
+                  </span>
+                </span>
+              </SelectTrigger>
+              <SelectPopup>
                 {properties.map((project) => {
                   const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
                   return (
-                    <option key={key} value={key}>
+                    <SelectItem key={key} value={key}>
                       {project.title}
-                    </option>
+                    </SelectItem>
                   );
                 })}
-              </select>
-            </label>
+              </SelectPopup>
+            </Select>
 
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={isPropertyOverview} onClick={startNewPropertyThread}>
+                <SidebarMenuButton
+                  isActive={isPropertyOverview}
+                  onClick={() => openPropertyOverview(activeProperty)}
+                >
                   <LayoutDashboardIcon className="size-4" />
                   <span className="flex-1 truncate">Översikt</span>
                 </SidebarMenuButton>
@@ -210,7 +217,9 @@ export function PlanaSidebar(): ReactNode {
             </SidebarMenu>
           </div>
 
-          <hr className="mx-2 border-border" />
+          <div className="px-2">
+            <Separator />
+          </div>
 
           <SidebarContent>
             <SidebarGroup>
@@ -275,7 +284,9 @@ export function PlanaSidebar(): ReactNode {
             </SidebarMenu>
           </div>
 
-          <hr className="mx-2 border-border" />
+          <div className="px-2">
+            <Separator />
+          </div>
 
           <SidebarContent>
             {properties.length > 0 ? (

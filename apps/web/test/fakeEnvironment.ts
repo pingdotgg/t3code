@@ -35,6 +35,7 @@ import {
   type OrchestrationV2TurnItem,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
+  type UiShell,
 } from "@t3tools/contracts";
 import type {
   ConnectionAttemptError,
@@ -624,6 +625,8 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    /** Tests of the T3 Code thread sidebar pin it; this fork otherwise renders Plana's. */
+    readonly shell?: UiShell;
   },
 ): Disposable {
   threads = fixtures;
@@ -633,6 +636,15 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.shell === undefined
+      ? {}
+      : {
+          managedPolicy: {
+            organization: "Example Corp",
+            lockedSettings: [],
+            ui: { shell: options.shell },
+          },
+        }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

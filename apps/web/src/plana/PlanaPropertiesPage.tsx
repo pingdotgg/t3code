@@ -7,17 +7,18 @@ import { useState, type ReactNode } from "react";
 import { openCommandPalette } from "../commandPaletteBus";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { DiscoveryList, DiscoveryListRow } from "../components/ui/discovery-list";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../components/ui/empty";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../components/ui/input-group";
 import { SidebarInset } from "../components/ui/sidebar";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { isElectron } from "../env";
-import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAllEnvironmentShellsBootstrapped, useVisibleThreadShells } from "../state/entities";
-import { usePrimaryPlanaCapabilities } from "./capabilities";
+import { usePrimaryUiSurfaces } from "../uiSurfaces";
 import { usePlanaProperties } from "./useActiveProperty";
+import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
 
 type PropertySort = "recent" | "name";
 
@@ -41,8 +42,8 @@ export function PlanaPropertiesPage(): ReactNode {
   const { properties } = usePlanaProperties();
   const threads = useVisibleThreadShells();
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
-  const handleNewThread = useNewThreadHandler();
-  const capabilities = usePrimaryPlanaCapabilities();
+  const openProperty = useOpenPropertyOverview();
+  const devVisible = usePrimaryUiSurfaces().visible("dev");
 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<PropertySort>("recent");
@@ -104,10 +105,6 @@ export function PlanaPropertiesPage(): ReactNode {
       return a.project.title.localeCompare(b.project.title, "sv-SE");
     });
 
-  const openProperty = (project: EnvironmentProject) => {
-    void handleNewThread(scopeProjectRef(project.environmentId, project.id));
-  };
-
   const contentArea = workspaceAreaProps("home", 1, "Fastigheter");
 
   return (
@@ -136,7 +133,7 @@ export function PlanaPropertiesPage(): ReactNode {
                   Välj en fastighet för att arbeta med samtal och underlag.
                 </p>
               </div>
-              {capabilities.devCommands ? (
+              {devVisible ? (
                 <Button
                   onClick={() => openCommandPalette({ open: "add-project" })}
                   size="sm"
@@ -156,7 +153,7 @@ export function PlanaPropertiesPage(): ReactNode {
                     Lägg till en fastighetsmapp för att komma igång med utredningar, handlingar och
                     samtal.
                   </EmptyDescription>
-                  {capabilities.devCommands ? (
+                  {devVisible ? (
                     <div className="mt-5 flex justify-center">
                       <Button
                         onClick={() => openCommandPalette({ open: "add-project" })}
@@ -221,72 +218,59 @@ export function PlanaPropertiesPage(): ReactNode {
                 </div>
 
                 {rows.length === 0 ? (
-                  <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-card px-6 py-12 text-center">
-                    <p className="text-sm text-muted-foreground">
-                      Inga fastigheter matchar ”{query.trim()}”.
-                    </p>
-                    <Button onClick={() => setQuery("")} size="xs" type="button" variant="outline">
-                      Rensa sökning
-                    </Button>
-                  </div>
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyDescription>
+                        Inga fastigheter matchar ”{query.trim()}”.
+                      </EmptyDescription>
+                      <div className="mt-3 flex justify-center">
+                        <Button
+                          onClick={() => setQuery("")}
+                          size="xs"
+                          type="button"
+                          variant="outline"
+                        >
+                          Rensa sökning
+                        </Button>
+                      </div>
+                    </EmptyHeader>
+                  </Empty>
                 ) : (
-                  <div className="overflow-hidden rounded-xl border border-border bg-card">
-                    <div className="hidden grid-cols-[minmax(0,1fr)_9rem_8rem_1.5rem] items-center gap-4 border-b border-border px-4 py-2.5 text-xs font-medium text-muted-foreground sm:grid">
-                      <span>Fastighet</span>
-                      <span>Samtal</span>
-                      <span>Senast aktiv</span>
-                      <span className="sr-only">Öppna</span>
-                    </div>
-                    <ul className="divide-y divide-border">
-                      {rows.map((row) => (
-                        <li key={row.key}>
-                          <button
-                            className="group grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-3.5 text-left transition-colors hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset sm:grid-cols-[minmax(0,1fr)_9rem_8rem_1.5rem] sm:gap-4"
-                            onClick={() => openProperty(row.project)}
-                            type="button"
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
-                                <Building2Icon className="size-4" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="truncate text-sm font-medium text-foreground">
-                                  {row.project.title}
-                                </p>
-                                <p className="truncate text-xs text-muted-foreground">
-                                  {row.project.workspaceRoot}
-                                </p>
-                              </div>
-                            </div>
-
-                            <div className="hidden items-center gap-2 text-xs text-muted-foreground sm:flex">
-                              <span className="tabular-nums">
-                                {row.threadCount === 0
-                                  ? "Inga samtal"
-                                  : row.threadCount === 1
-                                    ? "1 samtal"
-                                    : `${row.threadCount} samtal`}
-                              </span>
-                              {row.workingCount > 0 ? (
-                                <Badge size="sm" variant="info">
-                                  Pågår
-                                </Badge>
-                              ) : null}
-                            </div>
-
-                            <span className="hidden text-xs text-muted-foreground tabular-nums sm:block">
+                  <DiscoveryList>
+                    {rows.map((row) => (
+                      <DiscoveryListRow
+                        action={
+                          <span className="flex shrink-0 items-center gap-3 text-xs text-muted-foreground">
+                            {row.workingCount > 0 ? (
+                              <Badge size="sm" variant="info">
+                                Pågår
+                              </Badge>
+                            ) : null}
+                            <span className="hidden tabular-nums sm:inline">
+                              {row.threadCount === 0
+                                ? "Inga samtal"
+                                : row.threadCount === 1
+                                  ? "1 samtal"
+                                  : `${row.threadCount} samtal`}
+                            </span>
+                            <span className="hidden w-24 text-right tabular-nums sm:inline">
                               {formatLastActivity(row.lastActivityMs)}
                             </span>
-
-                            <ChevronRightIcon
-                              aria-hidden="true"
-                              className="size-4 justify-self-end text-muted-foreground/70 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
-                            />
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                            <ChevronRightIcon aria-hidden="true" className="size-4" />
+                          </span>
+                        }
+                        description={row.project.workspaceRoot}
+                        icon={
+                          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground">
+                            <Building2Icon className="size-4" />
+                          </span>
+                        }
+                        key={row.key}
+                        onClick={() => openProperty(row.project)}
+                        title={row.project.title}
+                      />
+                    ))}
+                  </DiscoveryList>
                 )}
               </>
             )}

@@ -321,8 +321,8 @@ import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { PlanaPropertyCards } from "../plana/PlanaPropertyCards";
-import { USE_PLANA_SIDEBAR } from "../plana/PlanaSidebar";
-import { usePlanaCapabilities } from "../plana/capabilities";
+import { usePrimaryUiSurfaces, useUiSurfaces } from "../uiSurfaces";
+import { withoutHiddenKeybindings } from "../uiSurfaces.logic";
 import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
 import {
   BranchRestoreConfirmHost,
@@ -1213,7 +1213,16 @@ export default function ChatView(props: ChatViewProps) {
   );
   const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
-  const rightPanelOpen = rightPanelState.isOpen;
+  // A panel saved open or maximized must not take the chat's space once `dev` is hidden.
+  const ui = useUiSurfaces(environmentId);
+  const gitVisible = ui.visible("git");
+  const devVisible = ui.visible("dev");
+  const accessControlsVisible = ui.visible("accessControls");
+  const workspaceDetailsVisible = ui.visible("workspaceDetails");
+  // The shell is app-wide; the sidebar and index read the same global policy.
+  const planaShell = usePrimaryUiSurfaces().shell === "plana";
+  // A panel saved open or maximized must not take the chat's space once `dev` is hidden.
+  const rightPanelOpen = devVisible && rightPanelState.isOpen;
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const rightPanelPresenceValue = {
@@ -1878,9 +1887,11 @@ export default function ChatView(props: ChatViewProps) {
   };
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const backgroundThread = use(BackgroundThreadContext);
-  const scriptKeybindings =
-    useAtomValue(serverEnvironment.configValueAtom(environmentId))?.keybindings ??
-    DEFAULT_RESOLVED_KEYBINDINGS;
+  const scriptServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const scriptKeybindings = withoutHiddenKeybindings(
+    scriptServerConfig?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    scriptServerConfig?.managedPolicy?.ui,
+  );
   const openInEnvironmentId = activeThread?.environmentId ?? environmentId;
   const availableEditors =
     useAtomValue(serverEnvironment.configValueAtom(openInEnvironmentId))?.availableEditors ?? [];
@@ -1994,16 +2005,15 @@ export default function ChatView(props: ChatViewProps) {
           providerSubagentModels,
           reportedModelSelection,
         );
-  const capabilities = usePlanaCapabilities(environmentId);
   const showComposerContextStrip =
     !embedded &&
-    (capabilities.gitControls || capabilities.accessControls) &&
+    (gitVisible || accessControlsVisible) &&
     shouldShowComposerContextStrip({
       isDraftHeroState,
       persistInActiveThreads: settings.persistComposerContextStrip,
       hasActiveProject: activeProject !== null && !showProviderSubagentBar,
-      isGitRepo: capabilities.gitControls && isGitRepo,
-      showEnvironmentIndicator: capabilities.gitControls && showComposerEnvironmentIndicator,
+      isGitRepo: gitVisible && isGitRepo,
+      showEnvironmentIndicator: gitVisible && showComposerEnvironmentIndicator,
     });
   const terminalShortcutLabelOptions = {
     context: {
@@ -2177,6 +2187,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
+    devVisible &&
     (activePreviewMiniPlayer.source.kind === "device" || canOperatePreview)
       ? activePreviewMiniPlayer
       : null;
@@ -2929,7 +2940,12 @@ export default function ChatView(props: ChatViewProps) {
           ),
         ]
       : [];
-    if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
+    if (
+      !gitVisible ||
+      !localCheckoutBranchMismatch ||
+      !showBranchMismatchBanner ||
+      !activeBranchMismatchKey
+    ) {
       return [
         ...feedbackBannerItems,
         ...fallbackItems,
@@ -3623,7 +3639,7 @@ export default function ChatView(props: ChatViewProps) {
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={!inlineRightPanelOwnsTitleBar && workspaceDetailsVisible}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -3650,14 +3666,14 @@ export default function ChatView(props: ChatViewProps) {
       ref={setWorkspaceLayoutElement}
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
     >
-      {embedded || !capabilities.devPanels ? null : (
+      {embedded || !devVisible ? null : (
         <DeviceSetupDialogHost
           threadKey={activeThreadKey}
           threadRef={activeThreadRef}
           state={deviceState}
         />
       )}
-      {rightPanelControlsAtRoot && !embedded && capabilities.devPanels ? panelLayoutControls : null}
+      {rightPanelControlsAtRoot && !embedded && devVisible ? panelLayoutControls : null}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -3696,10 +3712,10 @@ export default function ChatView(props: ChatViewProps) {
                 className="pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] h-[var(--workspace-topbar-height)] w-28 [-webkit-app-region:no-drag]"
               />
             ) : null}
-            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel && capabilities.devPanels
+            {!rightPanelControlsAtRoot && !rightPanelControlsInPanel && devVisible
               ? panelLayoutControls
               : null}
-            {inlineRightPanelOwnsTitleBar && capabilities.devPanels
+            {inlineRightPanelOwnsTitleBar && workspaceDetailsVisible
               ? threadPanelHeaderControl
               : null}
             <ChatHeader
@@ -3905,7 +3921,7 @@ export default function ChatView(props: ChatViewProps) {
               data-chat-composer-overlay="true"
               className={cn(
                 "scrollbar-gutter-both z-20",
-                isDraftHeroState && USE_PLANA_SIDEBAR
+                isDraftHeroState && planaShell
                   ? "pointer-events-auto absolute inset-0 flex flex-col overflow-y-auto pt-24 pb-8 *:shrink-0"
                   : isDraftHeroState
                     ? "pointer-events-none absolute inset-0 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
@@ -4165,10 +4181,8 @@ export default function ChatView(props: ChatViewProps) {
                                   projectId={activeThread.projectId}
                                   worktreePath={activeThread.worktreePath}
                                   isServerThread={isServerThread}
-                                  showGitControls={
-                                    capabilities.gitControls && workspaceModesOffered
-                                  }
-                                  showBranchControls={capabilities.gitControls && isGitRepo}
+                                  showGitControls={gitVisible && workspaceModesOffered}
+                                  showBranchControls={gitVisible && isGitRepo}
                                   {...(routeKind === "draft" && draftId ? { draftId } : {})}
                                   onEnvModeChange={onEnvModeChangeStable}
                                   startFromOrigin={startFromOrigin}
@@ -4199,7 +4213,7 @@ export default function ChatView(props: ChatViewProps) {
                                       : undefined
                                   }
                                   availableEnvironments={logicalProjectEnvironments}
-                                  {...(isServerThread || !capabilities.accessControls
+                                  {...(isServerThread || !accessControlsVisible
                                     ? {}
                                     : {
                                         trailing: (
@@ -4242,7 +4256,7 @@ export default function ChatView(props: ChatViewProps) {
                 </div>
               </div>
               {isDraftHeroState &&
-              USE_PLANA_SIDEBAR &&
+              planaShell &&
               activeProject !== null &&
               !activeProjectIsScratch ? (
                 <PlanaPropertyCards activeProject={activeProject} />
@@ -4262,7 +4276,7 @@ export default function ChatView(props: ChatViewProps) {
 
             {embedded ? null : (
               <>
-                {capabilities.gitControls ? (
+                {gitVisible ? (
                   <BranchRestoreConfirmHost
                     threadKey={activeThreadKey}
                     threadBranch={localCheckoutBranchMismatch?.threadBranch ?? ""}
@@ -4271,7 +4285,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : null}
 
-                {capabilities.workspaceDetails ? (
+                {workspaceDetailsVisible ? (
                   <ThreadDetailsPanel
                     anchor={threadPanelPopoverAnchorRef}
                     handle={threadPanelPopoverHandle}
@@ -4303,7 +4317,8 @@ export default function ChatView(props: ChatViewProps) {
                     gitCwd={gitCwd}
                     workspaceMutationId={workspaceRevision.revision}
                     isGitRepo={isGitRepo}
-                    offersWorkspaceModes={workspaceModesOffered}
+                    showGit={gitVisible}
+                    offersWorkspaceModes={gitVisible && workspaceModesOffered}
                     envLocked={envLocked}
                     availableEnvironments={logicalProjectEnvironments}
                     autoEnvironmentLabel={autoEnvironmentLabel}
@@ -4348,7 +4363,7 @@ export default function ChatView(props: ChatViewProps) {
                   />
                 ) : null}
 
-                {capabilities.gitControls ? (
+                {gitVisible ? (
                   <PullRequestThreadDialogHost
                     threadKey={activeThreadKey}
                     environmentId={activeThread.environmentId}
@@ -4362,7 +4377,7 @@ export default function ChatView(props: ChatViewProps) {
           </ThreadFindCanvas>
         </div>
 
-        {embedded || !capabilities.devPanels ? null : (
+        {embedded || !devVisible ? null : (
           <ChatTerminalDrawers
             activeThreadKey={activeThreadKey}
             activeTerminalOpen={Boolean(terminalUiState.terminalOpen)}
@@ -4378,7 +4393,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
       </div>
 
-      {rightPanelPresent && activeThreadRef && !embedded ? (
+      {rightPanelPresent && activeThreadRef && !embedded && devVisible ? (
         <ChatRightPanel
           ref={rightPanelTabsRef}
           sheet={shouldUsePlanSidebarSheet}

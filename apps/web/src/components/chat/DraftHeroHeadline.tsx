@@ -47,6 +47,7 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { usePrimaryUiSurfaces } from "../../uiSurfaces";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -67,6 +68,7 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
+  const addProjectVisible = usePrimaryUiSurfaces().visible("dev");
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
@@ -139,7 +141,7 @@ export function DraftHeroHeadline({
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
       ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
-      { value: ADD_PROJECT_VALUE, label: gt`Add project` },
+      ...(addProjectVisible ? [{ value: ADD_PROJECT_VALUE, label: gt`Add project` }] : []),
     ],
     (item) => item.value,
     pickerOpen,
