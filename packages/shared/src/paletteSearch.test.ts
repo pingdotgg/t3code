@@ -1059,11 +1059,16 @@ describe("scoreMessageMatch", () => {
       ["Cafe\u0301teria", "cafe", { quality: 0.8, offset: 0 }],
       ["Cafe\u0301 today", '"cafe"', { quality: 1, offset: 0 }],
       ["Cafe\u0301Tools", '"cafe"', { quality: 1, offset: 0 }],
+      ["Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"', { quality: 1, offset: 0 }],
+      [`${"\u1ab0".repeat(10_000)}a`, '"\u1ab0\u1ab0\u1ab0"', { quality: 1, offset: 0 }],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
     expect(findSearchTokenRanges("Cafe\u0301teria, cafe\u0301", '"cafe"')).toEqual([
       { start: 12, end: 16 },
+    ]);
+    expect(findSearchTokenRanges("Cafe\u1ab0\u1ab1Tools", '"cafe\u1ab0"')).toEqual([
+      { start: 0, end: 5 },
     ]);
     // A word after a mark continues the word before it, so no phrase starts there.
     expect(scoreMessageMatch("x\u0301cafe install, then cafe is open", "cafe install")).toEqual({
