@@ -513,8 +513,7 @@ jobs:
   # apps/server sets `fileParallelism: false`, so its test files run strictly
   # one at a time. Sharding spreads them over separate runners instead of
   # separate workers, so no two server test files ever share a machine and the
-  # isolation that flag buys is preserved exactly. One file at a time keeps
-  # about 1.5 cores busy, so 4 vCPU runners lose nothing against 8. The shards
+  # isolation that flag buys is preserved exactly. The shards
   # split files by recorded duration (apps/server/src/testUtils/weightedShardSequencer.ts).
   # The shards are the longest jobs, so they gate themselves instead of waiting
   # ~15s for `changes`: a shard the change cannot affect stops after checkout.
@@ -524,9 +523,8 @@ jobs:
       contents: read
       id-token: write
     name: Test Server ${{ matrix.shard }}
-    runs-on: ubuntu-24.04
-    # Shards take 2-5 minutes. When the shared task cache throttles reads, each
-    # failed fetch stalls vp for 15-90s, which pushed shards past 10 minutes.
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # Leave room for cold caches and the longest server integration tests.
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -583,6 +581,30 @@ jobs:
           if ldd "$browser" | grep '=> not found'; then
             node apps/server/node_modules/playwright-core/cli.js install-deps chromium
           fi
+
+      - name: Diagnose statement reader startup
+        if: steps.changes.outputs.test_server != 'false' && matrix.shard == 8
+        run: |
+          entry="$PWD/apps/server/src/bin.ts"
+          fixture="$PWD/apps/server/src/kin/work/statements/fixtures/statement-layout-a-locked.pdf"
+          node_path="$(node -p 'process.execPath')"
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          { printf '\0\0\0\0'; cat "$fixture"; } > "$temp/input"
+          run_reader() (
+            cd "$temp"
+            ulimit -c 0
+            ulimit -St 60
+            ulimit -Ht 61
+            if [[ "$1" == capped ]]; then ulimit -v 8388608; fi
+            env -i PATH="$PATH" TMPDIR="$temp" TEMP="$temp" TMP="$temp" \
+              ELECTRON_RUN_AS_NODE=1 NODE_OPTIONS=--max-old-space-size=512 \
+              "$node_path" "$entry" __kin-statement --home=INR < input
+          )
+          for mode in capped uncapped; do
+            echo "Synthetic locked PDF ($mode):"
+            if run_reader "$mode"; then echo; else echo "reader exit code: $?"; fi
+          done
 
       # Each server test file runs in its own Vitest process, and a fresh install starts
       # Vitest's content-keyed module cache empty, so every file re-transformed its imports.
