@@ -269,6 +269,30 @@ it.each(["/compact", " /LOGOUT "])("queues a steer sent while %s runs", (text) =
   );
 });
 
+it.each(["steer", "auto"] as const)(
+  "a Build-mode message with %s delivery does not join a turn that started in Plan",
+  (deliveryIntent) => {
+    const base = dispatchProjection(ClaudeProviderCapabilitiesV2);
+    const projection = {
+      ...base,
+      thread: { interactionMode: "default", runtimeMode: "full-access" },
+      attempts: [
+        {
+          id: activeAttemptId,
+          startedModes: { runtimeMode: "full-access", interactionMode: "plan" },
+        },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const mode = CommandPolicy.resolveMessageDispatchIntent(
+      projection,
+      { type: "start_immediately" },
+      deliveryIntent,
+    );
+    // Joining the Plan turn would run the Build request under Plan's permission mode.
+    assert.notStrictEqual(mode.type, "steer_active");
+  },
+);
+
 const layer = it.layer(CommandPolicy.layer);
 
 layer("CommandPolicyV2", (it) => {
