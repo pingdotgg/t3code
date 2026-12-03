@@ -20950,7 +20950,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Uppdatering redo att laddas ned",
   "bf9b64067962d8fa": "Vad har ändrats",
   "bfb881c6040ecffa": [
     "Ändringar i ",
@@ -21633,6 +21632,7 @@
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -22100,5 +22100,19 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
+  "c8bac68c57d8335f": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
