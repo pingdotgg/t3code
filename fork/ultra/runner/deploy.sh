@@ -78,6 +78,10 @@ as invrelease bash "/home/invrelease/src/$NAME/fork/ultra/build.sh" "/home/invre
 export INVAPP_ZONE=$ZONE INVAPP_PORT=$PORT
 # shellcheck source=fork/ultra/zone.sh
 . "$LIB/zone.sh"
+# The unit below loads the zone's loopback rule through the guard: a zone set up before either has neither, and its server
+# wouldn't start. Refused before the unit is written.
+[ -x /usr/local/sbin/invz-nft-load ] && [ -f "$ZONE_ETC/loopback.nft" ] ||
+  { echo "no release into zone $ZONE: it was set up before its loopback rule; run fork/ultra/setup.sh for it first" >&2; exit 1; }
 sed -e "s#@ZONE@#$INVAPP_ZONE#g" -e "s#@PORT@#$INVAPP_PORT#g" "$LIB/invz.service" > "/etc/systemd/system/.$ZONE_UNIT.new"
 mv "/etc/systemd/system/.$ZONE_UNIT.new" "/etc/systemd/system/$ZONE_UNIT"
 cat "$LIB/zone.sh" "$LIB/release.sh" | bash -s -- "$NAME" "$SHA"
