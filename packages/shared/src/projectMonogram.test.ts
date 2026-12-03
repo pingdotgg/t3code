@@ -58,6 +58,11 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u1B05\u1B44")).toBe("\u1B05\u1B44\u1B05\u1B44");
     expect(projectMonogram("\uA98F\uA9C0\uA9B1 Alpha")).toBe("\uA98F\uA9C0\uA9B1A");
     expect(projectMonogram("\uA98F\uA9C0\uA9B1")).toBe("\uA98F\uA9C0\uA9B1");
+    expect(projectMonogram("\u1A20\u1A60\u1A20 Alpha")).toBe("\u1A20\u1A60\u1A20A");
+    expect(projectMonogram("\u1A20\u1A60\u1A20")).toBe("\u1A20\u1A60\u1A20");
+    expect(projectMonogram("\u1A20\u1A65\u1A75\u1A60\u200D\u1A36 Alpha")).toBe(
+      "\u1A20\u1A65\u1A60\u1A75\u200D\u1A36A",
+    );
   });
 
   it("keeps Khmer subscript consonants in the first cluster", () => {

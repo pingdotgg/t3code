@@ -9,10 +9,11 @@ import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
+import { ToastProvider } from "~/components/ui/toast";
 import {
   createWorkspaceFocusController,
   startWorkspaceFocus,
@@ -2318,6 +2319,34 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.click(screen.getByText("Quarterly analysis notes."));
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
+});
+
+it("reports a denied clipboard write for a CSV past the 1 MB preview", async () => {
+  using _settings = setup();
+  const csv = "Event,Status\nEvent 1,done\nEvent 2,done\n";
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(url) };
+  state.file = {
+    relativePath: "events.csv",
+    contents: "Event,Status\n",
+    byteLength: 1_200_000,
+    truncated: true,
+  };
+  // The fragment keeps the panel's appended revision query out of the blob URL.
+  state.assetUrl = { _tag: "Success", url: `${url}#`, expiresAt: Number.MAX_SAFE_INTEGER };
+  await using screen = await render(
+    <ToastProvider timeout={0}>{sized(filePreview("events.csv"))}</ToastProvider>,
+  );
+  using write = vi
+    .spyOn(navigator.clipboard, "writeText")
+    .mockRejectedValue(new DOMException("Write permission denied.", "NotAllowedError"));
+  // A cold large-text worker can take longer than the default wait to index on CI.
+  await expect.element(screen.getByText(/2 rows · 2 columns ·/), { timeout: 10_000 }).toBeVisible();
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(page.getByText("Could not copy file")).toBeVisible();
+  expect(write).toHaveBeenCalledWith(csv);
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
 });
 
 it.each([
