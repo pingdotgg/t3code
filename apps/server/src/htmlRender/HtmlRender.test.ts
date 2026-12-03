@@ -45,6 +45,7 @@ const layerHtmlRender = (
             executable === undefined
               ? Effect.die("This test has no preview browser.")
               : Effect.succeed(executable),
+          executableWithin: () => Effect.die("HTML render does not use a shared install wait."),
           installed,
           chromeForTesting: Effect.die("HTML render does not use Chrome for Testing."),
         }),

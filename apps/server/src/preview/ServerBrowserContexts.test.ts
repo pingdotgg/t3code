@@ -218,7 +218,7 @@ describe("ServerBrowserContexts", () => {
       engine: "installed-chrome" as const,
     };
 
-    it("records installed Chrome in the profile before it launches", async () => {
+    it("records installed Chrome in the profile once it has launched, before any page can write", async () => {
       launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
       const pool = new ServerBrowserContexts({
         ...options(),
@@ -229,9 +229,45 @@ describe("ServerBrowserContexts", () => {
         "/test/profiles/work/.t3-browser-engine",
         "installed-chrome\n",
       );
-      expect(launches.writeFile.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(launches.writeFile.mock.invocationCallOrder[0]).toBeGreaterThan(
         launches.persistent.mock.invocationCallOrder[0]!,
       );
+      await pool.close();
+    });
+
+    it("leaves no marker when the launch fails", async () => {
+      launches.persistent.mockRejectedValue(new Error("Chrome would not start"));
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => chrome),
+      });
+      await expect(pool.contextFor("work")).rejects.toThrow("Chrome would not start");
+      expect(launches.writeFile).not.toHaveBeenCalled();
+    });
+
+    it("closes the context and fails when the marker cannot be written", async () => {
+      const context = makeContext();
+      launches.persistent.mockResolvedValue(context as unknown as BrowserContext);
+      launches.writeFile.mockRejectedValueOnce(new Error("disk full"));
+      const pool = new ServerBrowserContexts({
+        ...options(),
+        executable: vi.fn(async () => chrome),
+      });
+      await expect(pool.contextFor("work")).rejects.toThrow("disk full");
+      expect(context.isClosed()).toBe(true);
+    });
+
+    it("tells the browser choice whether it will hold a profile", async () => {
+      launches.persistent.mockResolvedValue(makeContext() as unknown as BrowserContext);
+      launches.launch.mockResolvedValue(makeBrowser() as unknown as Browser);
+      const configuration = options();
+      const pool = new ServerBrowserContexts(configuration);
+      await pool.contextFor("work");
+      await pool.contextFor("default", "agent");
+      expect(configuration.executable.mock.calls).toEqual([
+        [{ persistent: true }],
+        [{ persistent: false }],
+      ]);
       await pool.close();
     });
 

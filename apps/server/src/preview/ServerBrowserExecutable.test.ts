@@ -1,7 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
+import { TestClock } from "effect/testing";
 import * as Stream from "effect/Stream";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -48,8 +51,10 @@ const select = (
   platform: NodeJS.Platform,
   chrome: string | null,
   chromeForTesting: PreviewBrowser.PreviewBrowser["Service"]["chromeForTesting"],
+  { persistent = false }: { readonly persistent?: boolean } = {},
 ) => {
   const asked: Array<string> = [];
+  const shellWaits: Array<number> = [];
   const track =
     (name: string) =>
     <A, E>(effect: Effect.Effect<A, E>) =>
@@ -57,18 +62,25 @@ const select = (
         asked.push(name);
         return effect;
       });
-  return ServerBrowserExecutable.select(platform, HOME).pipe(
+  return ServerBrowserExecutable.select(platform, { persistent }, HOME).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, installedChrome(chrome)),
     Effect.provideService(
       PreviewBrowser.PreviewBrowser,
       PreviewBrowser.PreviewBrowser.of({
         executable: track("shell")(Effect.succeed(SHELL)),
+        executableWithin: (wait) =>
+          track("shell")(
+            Effect.sync(() => {
+              shellWaits.push(Duration.toMillis(Duration.fromInputUnsafe(wait)));
+              return SHELL;
+            }),
+          ),
         installed: Effect.succeedSome(SHELL),
         chromeForTesting: track("chrome-for-testing")(chromeForTesting),
       }),
     ),
     Effect.result,
-    Effect.map((result) => ({ result, asked })),
+    Effect.map((result) => ({ result, asked, shellWaits })),
   );
 };
 
@@ -118,16 +130,51 @@ describe("ServerBrowserExecutable.select", () => {
     }),
   );
 
-  it.effect("falls back to the shell when Chrome for Testing failed to install", () =>
-    Effect.gen(function* () {
-      const { result, asked } = yield* select(
-        "darwin",
-        null,
-        Effect.fail(new PreviewBrowser.PreviewBrowserInstallError({ detail: "offline" })),
-      );
-      expect(result).toMatchObject({ _tag: "Success", success: { path: SHELL, engine: "shell" } });
-      expect(asked).toEqual(["chrome-for-testing", "shell"]);
-    }),
+  it.effect(
+    "falls back to the shell for a shared context when Chrome for Testing failed to install",
+    () =>
+      Effect.gen(function* () {
+        const { result, asked } = yield* select(
+          "darwin",
+          null,
+          Effect.fail(new PreviewBrowser.PreviewBrowserInstallError({ detail: "offline" })),
+        );
+        expect(result).toMatchObject({
+          _tag: "Success",
+          success: { path: SHELL, engine: "shell" },
+        });
+        expect(asked).toEqual(["chrome-for-testing", "shell"]);
+      }),
+  );
+
+  it.effect(
+    "surfaces a failed Chrome for Testing install to a persistent profile instead of opening the shell",
+    () =>
+      Effect.gen(function* () {
+        const failed = new PreviewBrowser.PreviewBrowserInstallError({ detail: "offline" });
+        const { result, asked } = yield* select("darwin", null, Effect.fail(failed), {
+          persistent: true,
+        });
+        expect(result).toMatchObject({ _tag: "Failure", failure: failed });
+        expect(asked).toEqual(["chrome-for-testing"]);
+      }),
+  );
+
+  it.effect(
+    "gives the shell only what is left of one wait after Chrome for Testing failed late",
+    () =>
+      Effect.gen(function* () {
+        const failedLate = Effect.sleep("40 seconds").pipe(
+          Effect.andThen(
+            Effect.fail(new PreviewBrowser.PreviewBrowserInstallError({ detail: "offline" })),
+          ),
+        );
+        const fiber = yield* select("darwin", null, failedLate).pipe(Effect.forkChild);
+        yield* TestClock.adjust("40 seconds");
+        const { result, shellWaits } = yield* Fiber.join(fiber);
+        expect(result).toMatchObject({ _tag: "Success", success: { engine: "shell" } });
+        expect(shellWaits).toEqual([5_000]);
+      }),
   );
 
   it.effect("keeps Linux without Google Chrome on the shell", () =>

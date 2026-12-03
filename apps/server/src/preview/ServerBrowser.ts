@@ -769,9 +769,9 @@ const make = Effect.gen(function* () {
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
     // Read at each launch, since the OS can update an installed Chrome while the server runs.
-    executable: () =>
+    executable: ({ persistent }) =>
       Effect.runPromiseWith(launchServices)(
-        ServerBrowserExecutable.select(host.platform).pipe(
+        ServerBrowserExecutable.select(host.platform, { persistent }).pipe(
           Effect.provideService(PreviewBrowser.PreviewBrowser, previewBrowser),
         ),
       ),

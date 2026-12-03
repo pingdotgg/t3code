@@ -12,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as NodeZlib from "node:zlib";
 
@@ -274,6 +275,29 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("PreviewBrowser",
 
       expect(error._tag).toBe("PreviewBrowserInstallError");
       expect(yield* fs.readDirectory(forTestingRoot)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a Chrome for Testing failure for an hour without downloading again", () =>
+    Effect.gen(function* () {
+      const { browser, requests } = yield* makeHarness({
+        forTesting: appArchive([{ name: `${FRAMEWORK}Versions/Current`, target: "../../escape" }]),
+      });
+
+      const first = yield* browser.chromeForTesting.pipe(Effect.flip);
+      expect(first._tag).toBe("PreviewBrowserInstallError");
+      expect(requests).toHaveLength(1);
+
+      yield* TestClock.adjust("59 minutes");
+      expect(yield* browser.chromeForTesting.pipe(Effect.flip)).toBe(first);
+      expect(yield* browser.chromeForTesting.pipe(Effect.flip)).toBe(first);
+      expect(requests).toHaveLength(1);
+
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* browser.chromeForTesting.pipe(Effect.flip))._tag).toBe(
+        "PreviewBrowserInstallError",
+      );
+      expect(requests).toHaveLength(2);
     }),
   );
 

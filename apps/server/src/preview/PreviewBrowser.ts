@@ -158,6 +158,13 @@ export class PreviewBrowser extends Context.Service<
       string,
       PreviewBrowserInstallError | PreviewBrowserInstallingError | PreviewBrowserUnsupportedError
     >;
+    /** Like `executable`, but a caller that has spent part of its budget waits only `wait` on an install. */
+    readonly executableWithin: (
+      wait: Duration.Input,
+    ) => Effect.Effect<
+      string,
+      PreviewBrowserInstallError | PreviewBrowserInstallingError | PreviewBrowserUnsupportedError
+    >;
     readonly installed: Effect.Effect<Option.Option<string>>;
     /**
      * Full Chrome for Testing at the shell's version, installed the same way on first call. Only
@@ -174,11 +181,15 @@ export interface PreviewBrowserOptions {
   readonly baseDir: string;
   readonly release?: PreviewBrowserRelease | null;
   readonly chromeForTestingRelease?: PreviewBrowserRelease | null;
-  /** How long a caller waits on an install in progress. Provider tool calls time out near 60s. */
+  /** How long a caller waits on an install in progress; defaults to INSTALL_WAIT. */
   readonly wait?: Duration.Input;
 }
 
+/** How long a caller waits on an install in progress. Provider tool calls time out near 60s. */
+export const INSTALL_WAIT: Duration.Input = "45 seconds";
 const DOWNLOAD_TIMEOUT = "15 minutes";
+// A persistent failure would otherwise re-download about 200 MB on every other launch.
+const CHROME_FOR_TESTING_FAILURE_COOLDOWN_MS = 60 * 60_000;
 const STAGING_STALE_AFTER_MS = 60 * 60_000;
 
 const wrapFailure = (detail: string) => (cause: unknown) =>
@@ -191,7 +202,12 @@ type InstallState =
       readonly done: Deferred.Deferred<string, PreviewBrowserInstallError>;
     }
   | { readonly _tag: "installed"; readonly executable: string }
-  | { readonly _tag: "failed"; readonly error: PreviewBrowserInstallError };
+  | {
+      readonly _tag: "failed";
+      readonly error: PreviewBrowserInstallError;
+      readonly version: string;
+      readonly at: number;
+    };
 
 interface BrowserBuild {
   /** The archive's top folder, before `-<platform>`. */
@@ -202,6 +218,11 @@ interface BrowserBuild {
   readonly executable: string;
   /** macOS app bundles carry framework symlinks; the shell carries none. */
   readonly symlinks: boolean;
+  /**
+   * How long a failed install of a version keeps failing at once, with no new download. Zero
+   * retries on the next call.
+   */
+  readonly failureCooldownMs: number;
 }
 
 const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
@@ -216,7 +237,7 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
-  const wait = options.wait ?? "45 seconds";
+  const defaultWait = options.wait ?? INSTALL_WAIT;
   const installRoot = path.join(
     options.baseDir,
     "tools",
@@ -422,8 +443,13 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
         if (state._tag === "installing") return state;
         if (state._tag === "failed") {
           const failed = state;
+          const now = yield* Clock.currentTimeMillis;
+          const cooling =
+            failed.version === release.version && now - failed.at < build.failureCooldownMs;
+          if (cooling) return failed;
           state = { _tag: "idle" };
-          return failed;
+          // A build with no cooldown reports the failure once and retries on the next call.
+          if (build.failureCooldownMs === 0) return failed;
         }
         const installed = yield* installedExecutable(release);
         if (Option.isSome(installed)) {
@@ -439,7 +465,8 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
           Effect.onExit((exit) =>
             gate
               .withPermit(
-                Effect.sync(() => {
+                Effect.gen(function* () {
+                  const at = yield* Clock.currentTimeMillis;
                   state = Exit.isSuccess(exit)
                     ? { _tag: "installed", executable: exit.value }
                     : {
@@ -448,6 +475,8 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
                           Cause.findErrorOption(exit.cause),
                           () => new PreviewBrowserInstallError({ detail: "The install stopped." }),
                         ),
+                        version: release.version,
+                        at,
                       };
                 }),
               )
@@ -462,13 +491,15 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
     );
 
   const clearFailure = (error: PreviewBrowserInstallError) =>
-    gate.withPermit(
-      Effect.sync(() => {
-        if (state._tag === "failed" && state.error === error) state = { _tag: "idle" };
-      }),
-    );
+    build.failureCooldownMs > 0
+      ? Effect.void
+      : gate.withPermit(
+          Effect.sync(() => {
+            if (state._tag === "failed" && state.error === error) state = { _tag: "idle" };
+          }),
+        );
 
-  const executable = Effect.gen(function* () {
+  const executableWithin = Effect.fn("PreviewBrowser.executable")(function* (wait: Duration.Input) {
     if (release === null) {
       return yield* new PreviewBrowserUnsupportedError({ platform, arch });
     }
@@ -494,11 +525,12 @@ const makeInstaller = Effect.fn("PreviewBrowser.makeInstaller")(function* (
           }),
         );
     }
-  }).pipe(Effect.withSpan("PreviewBrowser.executable"));
+  });
+  const executable = Effect.suspend(() => executableWithin(defaultWait));
 
   const installed = release === null ? Effect.succeedNone : installedExecutable(release);
 
-  return { executable, installed };
+  return { executable, executableWithin, installed };
 });
 
 export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
@@ -513,6 +545,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       directory: "chrome-headless-shell",
       executable: platform === "win32" ? "chrome-headless-shell.exe" : "chrome-headless-shell",
       symlinks: false,
+      failureCooldownMs: 0,
     },
     options.release === undefined ? previewBrowserRelease(platform, arch) : options.release,
   );
@@ -523,6 +556,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
       directory: "chrome-for-testing",
       executable: "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
       symlinks: true,
+      failureCooldownMs: CHROME_FOR_TESTING_FAILURE_COOLDOWN_MS,
     },
     options.chromeForTestingRelease === undefined
       ? chromeForTestingRelease(platform, arch)
@@ -531,6 +565,7 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
 
   return PreviewBrowser.of({
     executable: shell.executable,
+    executableWithin: shell.executableWithin,
     installed: shell.installed,
     chromeForTesting: chromeForTesting.executable,
   });

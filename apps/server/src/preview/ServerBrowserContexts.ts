@@ -58,9 +58,10 @@ interface Options {
   readonly profilesDir: string;
   /**
    * The browser to launch, its version (which names Chrome in the user agent) and its engine. A
-   * persistent profile that a full Chrome has opened is never opened by the shell.
+   * persistent profile that a full Chrome has opened is never opened by the shell, so the caller
+   * says whether the browser will hold one.
    */
-  readonly executable: () => Promise<{
+  readonly executable: (request: { readonly persistent: boolean }) => Promise<{
     readonly path: string;
     readonly version: string;
     readonly engine: BrowserEngine;
@@ -162,8 +163,8 @@ export class ServerBrowserContexts {
     this.options = options;
   }
 
-  private async launchOptions() {
-    const { path: executable, version, engine } = await this.options.executable();
+  private async launchOptions(persistent: boolean) {
+    const { path: executable, version, engine } = await this.options.executable({ persistent });
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
     const userAgent = chromeUserAgent({ version, platform: this.options.platform });
@@ -206,7 +207,7 @@ export class ServerBrowserContexts {
 
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(
+      const launched = this.launchOptions(false).then(
         async ({ executable, engine: _engine, ...options }) => {
           const { chromium } = loadPlaywright();
           const browser = await this.launch(executable, (executablePath) =>
@@ -292,8 +293,8 @@ export class ServerBrowserContexts {
     }
     const directory = this.profileDirectory(profileId);
     await NodeFSP.mkdir(directory, { recursive: true });
-    const { executable, engine, ...options } = await this.launchOptions();
-    await this.claimProfileEngine(directory, profileId, engine);
+    const { executable, engine, ...options } = await this.launchOptions(true);
+    const recorded = await this.checkProfileEngine(directory, profileId, engine);
     const { chromium } = loadPlaywright();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -302,17 +303,26 @@ export class ServerBrowserContexts {
         executablePath,
       }),
     );
+    // A failed launch leaves no claim. No page exists yet, so Chrome has written no cookie that
+    // the shell could later discard.
+    if (engine !== "shell" && recorded !== engine) {
+      await NodeFSP.writeFile(NodePath.join(directory, PROFILE_ENGINE_MARKER), `${engine}\n`).catch(
+        async (cause: unknown) => {
+          await context.close().catch(constVoid);
+          throw cause;
+        },
+      );
+    }
     stubWorkerBadges(context);
     return context;
   }
 
   /**
-   * Chromium on Linux does not refuse a profile a newer build wrote and may discard stores it cannot
-   * read, so a profile a full Chrome has opened is never handed to the shell. On macOS the shell and
-   * full Chrome cannot read each other's cookies either, and the reader drops them. Installed Chrome
-   * and Chrome for Testing share the mock cookie key, so a profile moves between them intact.
+   * A profile a full Chrome has opened is never handed to the shell: the reader drops cookies it
+   * cannot decrypt. Installed Chrome and Chrome for Testing share the mock key, so profiles move
+   * between them. Returns the marker's engine so the caller can update it after the launch.
    */
-  private async claimProfileEngine(directory: string, profileId: string, engine: BrowserEngine) {
+  private async checkProfileEngine(directory: string, profileId: string, engine: BrowserEngine) {
     const marker = NodePath.join(directory, PROFILE_ENGINE_MARKER);
     const recorded = await NodeFSP.readFile(marker, "utf8").then(
       (text) => text.trim(),
@@ -321,17 +331,17 @@ export class ServerBrowserContexts {
         throw cause;
       },
     );
-    if (engine !== "shell") {
-      if (recorded !== engine) await NodeFSP.writeFile(marker, `${engine}\n`);
-      return;
-    }
-    if (recorded === "installed-chrome" || recorded === "chrome-for-testing") {
+    if (
+      engine === "shell" &&
+      (recorded === "installed-chrome" || recorded === "chrome-for-testing")
+    ) {
       const used =
         recorded === "installed-chrome" ? "installed Google Chrome" : "T3's Chrome for Testing";
       throw new Error(
         `Browser profile "${profileId}" was used with ${used}, which is not usable now, so chrome-headless-shell will not open it: the shell would discard data Chrome wrote, such as sign-in cookies. Restore Google Chrome (at least the pinned version) or let T3 finish installing Chrome for Testing and retry, or clear the profile.`,
       );
     }
+    return recorded;
   }
 
   private profileDirectory(profileId: string) {
