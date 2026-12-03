@@ -253,30 +253,63 @@ function dropUnreferencedAssetsPlugin(): Plugin {
     apply: "build",
     enforce: "post",
     generateBundle(_options, bundle) {
-      const text = (file: (typeof bundle)[string]) =>
-        file.type === "chunk"
-          ? file.code
-          : typeof file.source === "string"
-            ? file.source
-            : /\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
-              ? new TextDecoder().decode(file.source)
-              : "";
-      let removed = true;
-      while (removed) {
-        removed = false;
-        const candidates = Object.values(bundle).filter(
+      const files = Object.values(bundle);
+      const candidates = files
+        .filter(
           (file) =>
             file.type === "asset" &&
             /\.(?:wasm|m?js)$/.test(file.fileName) &&
             !file.names.some((name) => file.fileName.endsWith(`/${name}`)),
-        );
-        const texts = Object.values(bundle).map((file) => [file.fileName, text(file)] as const);
+        )
+        .map(({ fileName }) => ({
+          fileName,
+          name: fileName.slice(fileName.lastIndexOf("/") + 1),
+          referencedBy: new Set<string>(),
+        }));
+      if (candidates.length === 0) return;
+
+      // A suffix lookup lets us check each extension occurrence without rescanning the bundle per asset.
+      const suffixLength = candidates.reduce(
+        (length, { name }) => Math.min(length, name.length),
+        12,
+      );
+      const candidatesBySuffix = new Map<string, typeof candidates>();
+      for (const candidate of candidates) {
+        const suffix = candidate.name.slice(-suffixLength);
+        const matches = candidatesBySuffix.get(suffix);
+        if (matches) matches.push(candidate);
+        else candidatesBySuffix.set(suffix, [candidate]);
+      }
+
+      const decoder = new TextDecoder();
+      for (const file of files) {
+        const content = file.type === "chunk" ? file.code : file.source;
+        if (
+          typeof content !== "string" &&
+          !/\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
+        )
+          continue;
+
+        const source = typeof content === "string" ? content : decoder.decode(content);
+        for (const match of source.matchAll(/\.(?:wasm|m?js)/g)) {
+          const end = match.index + match[0].length;
+          const matches = candidatesBySuffix.get(source.substring(end - suffixLength, end));
+          for (const candidate of matches ?? []) {
+            if (candidate.fileName !== file.fileName && source.endsWith(candidate.name, end)) {
+              candidate.referencedBy.add(file.fileName);
+            }
+          }
+        }
+      }
+
+      let removed = true;
+      while (removed) {
+        removed = false;
         for (const candidate of candidates) {
-          const name = candidate.fileName.slice(candidate.fileName.lastIndexOf("/") + 1);
-          const referenced = texts.some(
-            ([fileName, source]) => fileName !== candidate.fileName && source.includes(name),
+          const referenced = Array.from(candidate.referencedBy).some(
+            (fileName) => fileName in bundle,
           );
-          if (referenced) continue;
+          if (referenced || !(candidate.fileName in bundle)) continue;
           delete bundle[candidate.fileName];
           delete bundle[`${candidate.fileName}.map`];
           removed = true;
