@@ -23,7 +23,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
-  Record<string, { readonly label: string | Msg; readonly description: string }>
+  Record<string, { readonly label: string | Msg; readonly description: string | Msg }>
 > = {
   totalPercentUsed: {
     label: msg({ context: "usage limit covering the whole plan" })`Overall`,
@@ -39,9 +39,7 @@ const CURSOR_USAGE_WINDOW_COPY: Readonly<
   },
   spendLimit: {
     label: msg("Spend"),
-    description: msg("Spending this billing cycle against your {provider} spend limit.", {
-      provider: "Cursor",
-    }),
+    description: msg`Spending this billing cycle against your ${{ provider: "Cursor" }} spend limit.`,
   },
 };
 
