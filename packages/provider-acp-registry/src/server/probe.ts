@@ -67,6 +67,9 @@ const boundedText = (value: string, maximumLength: number): string =>
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
 
+const boundedNonBlankPath = (value: string, maximumLength: number): string | undefined =>
+  value.length <= maximumLength && value.trim().length > 0 ? value : undefined;
+
 /**
  * The session's reasoning option with the levels a model advertises in `_meta`, in the
  * shape Grok uses. Null when the model has none, undefined when it says nothing.
@@ -880,7 +883,7 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     }
     const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
-      const cwd = boundedOpaqueValue(session.cwd, 4_096);
+      const cwd = boundedNonBlankPath(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
       return [
         {
@@ -888,8 +891,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
           cwd,
           additionalDirectories: (session.additionalDirectories ?? [])
             .flatMap((directory) => {
-              const normalized = boundedOpaqueValue(directory, 4_096);
-              return normalized === undefined ? [] : [normalized];
+              const path = boundedNonBlankPath(directory, 4_096);
+              return path === undefined ? [] : [path];
             })
             .slice(0, 32),
           title:
