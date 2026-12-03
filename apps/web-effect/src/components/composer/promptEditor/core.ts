@@ -422,6 +422,20 @@ function chipSelectionDecorations({ doc, selection }: EditorState): DecorationSe
 }
 
 /** Highlights chips inside a text selection; their node views draw no native highlight. */
+/**
+ * apps/web's Mod+B exception: the composer takes the chord only to bold selected text. With
+ * nothing selected it lets the key through, so an app binding on it (the sidebar toggle by
+ * default) runs from the composer too.
+ */
+const ComposerSelectionBoldExtension = ComposerBoldExtension.extend({
+  addKeyboardShortcuts() {
+    return {
+      "Mod-b": () => !this.editor.state.selection.empty && this.editor.commands.toggleBold(),
+      "Mod-B": () => !this.editor.state.selection.empty && this.editor.commands.toggleBold(),
+    };
+  },
+});
+
 const ComposerChipSelectionExtension = Extension.create({
   name: "composer-chip-range-selection",
   addProseMirrorPlugins() {
@@ -529,7 +543,7 @@ function createExtensions(richText: boolean, context: ChipContext) {
       ? [
           ComposerMarkdownSourceExtension,
           ComposerItalicExtension,
-          ComposerBoldExtension,
+          ComposerSelectionBoldExtension,
           ComposerStrikeExtension,
           ComposerCodeExtension,
           ComposerCodeBlockExtension.extend({
