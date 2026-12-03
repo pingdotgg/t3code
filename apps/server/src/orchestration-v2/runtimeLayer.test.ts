@@ -7706,7 +7706,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "page failure",
     "repeated cursor",
     "missing comments",
-    "thread list truncated",
     "hidden reply",
   ])("wakes a watched thread once: %s", (mode) =>
     Effect.gen(function* () {
@@ -7801,7 +7800,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                       : [...firstTen, { ...remark, kind: "issue-comment" }],
                   commentCount: mode === "single page" ? 1 : 13,
                   commentsTruncated: mode !== "single page",
-                  reviewThreadsTruncated: mode === "thread list truncated" && !recovering,
+                  reviewThreadsTruncated: false,
                   reviewThreads:
                     mode === "single page"
                       ? []
@@ -7943,6 +7942,89 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect(
+    "reports top-level remarks while review threads are unreadable, on a calm cadence",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const { threadId } = yield* createWatchedThread("threads-unreadable");
+        const projectId = ProjectId.make(`${threadId}-project`);
+        const remark = (id: string, kind: PullRequestComment["kind"], second: number) =>
+          ({
+            id,
+            kind,
+            author: { login: "reviewer", name: null, avatarUrl: null },
+            body: `Remark ${id}.`,
+            createdAt: `2999-01-01T00:00:0${second}.000Z`,
+            url: null,
+            path: kind === "review-comment" ? "src/index.ts" : null,
+            reviewState: null,
+          }) satisfies PullRequestComment;
+        const topLevel = remark("top-level", "issue-comment", 2);
+        const inline = remark("inline", "review-comment", 1);
+        let threadsReadable = false;
+        let activityReads = 0;
+        const reactor = yield* PullRequestWatchReactor.make.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              NodeServices.layer,
+              NodeCrypto.layer,
+              Layer.mock(PullRequestService.PullRequestService)({
+                detail: () =>
+                  Effect.succeed(
+                    watchedPullRequestDetail({
+                      projectId,
+                      number: 7,
+                      at: "2026-10-02T12:00:00.000Z",
+                    }),
+                  ),
+                // Watches of the other cases here share the store, so theirs are read too.
+                activity: (input) =>
+                  Effect.sync(() => {
+                    if (input.projectId === projectId) activityReads += 1;
+                    return {
+                      comments: threadsReadable ? [inline, topLevel] : [topLevel],
+                      commentCount: threadsReadable ? 2 : 1,
+                      commentsTruncated: !threadsReadable,
+                      reviewThreadsTruncated: !threadsReadable,
+                      reviewThreads: [],
+                      commits: [],
+                    };
+                  }),
+                // Nothing changes on the host, as when its thread query keeps failing.
+                watchFingerprint: () => Effect.succeed({ status: "steady", remarks: "steady" }),
+                invalidate: () => Effect.void,
+              }),
+            ),
+          ),
+        );
+        const wakes = Effect.map(orchestrator.getThreadRecords(threadId, ["messages"]), (records) =>
+          records.messages.map((message) => message.text),
+        );
+
+        yield* reactor.sweep;
+        const first = yield* wakes;
+        assert.lengthOf(first, 1);
+        assert.include(first[0]!, topLevel.body);
+
+        yield* TestClock.adjust("2 minutes");
+        yield* reactor.sweep;
+        assert.equal(activityReads, 1);
+
+        threadsReadable = true;
+        yield* TestClock.adjust("8 minutes");
+        yield* reactor.sweep;
+        assert.equal(activityReads, 2);
+        const all = yield* wakes;
+        assert.lengthOf(all, 2);
+        assert.include(all[1]!, inline.body);
+        assert.notInclude(all[1]!, topLevel.body);
+        const watch = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+        assert.equal(watch?.remarksThrough, topLevel.createdAt);
+        assert.isUndefined(watch?.topLevelRemarkCursor);
+      }),
+  );
 
   it.effect.each([
     "unwatch",

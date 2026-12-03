@@ -563,23 +563,30 @@ export const make = Effect.gen(function* () {
           (error) =>
             error._tag !== "GitHubApiRateLimitError" &&
             error._tag !== "SourceControlRateLimitPausedError",
-          () =>
-            Effect.succeed({
-              comments: [],
-              dismissalsByReviewId: new Map<string, string>(),
-              reactions: [],
-              reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
-              editedAtById: new Map<string, string>(),
-              reviewThreads: [],
-              commentCount: 0,
-              truncated: true,
-              reviewThreadsTruncated: true,
-              reviewers: [],
-              avatarsByLogin: new Map<string, string>(),
-              botLogins: new Set<string>(),
-              commits: [],
-              viewer: { canUpdate: true, didAuthor: false },
-            }),
+          (error) =>
+            Effect.logWarning("GitHub pull request review threads could not be read", {
+              host: input.host,
+              repository: input.repository,
+              number: input.number,
+              error,
+            }).pipe(
+              Effect.as({
+                comments: [],
+                dismissalsByReviewId: new Map<string, string>(),
+                reactions: [],
+                reactionsById: new Map<string, ReadonlyArray<PullRequestReaction>>(),
+                editedAtById: new Map<string, string>(),
+                reviewThreads: [],
+                commentCount: 0,
+                truncated: true,
+                reviewThreadsTruncated: true,
+                reviewers: [],
+                avatarsByLogin: new Map<string, string>(),
+                botLogins: new Set<string>(),
+                commits: [],
+                viewer: { canUpdate: true, didAuthor: false },
+              }),
+            ),
         ),
       );
       return Effect.all([cli.getPullRequestActivity(input), threadRead], {

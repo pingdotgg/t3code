@@ -14,8 +14,11 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  watch: ThreadPullRequestWatch,
+  detail: Parameters<typeof evaluate>[1],
+  remarks: Parameters<typeof evaluate>[2],
+  scope?: Parameters<typeof evaluate>[4],
+) => evaluate(watch, detail, remarks, 0, scope);
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -320,6 +323,38 @@ describe("evaluatePullRequestWatch", () => {
     assert.isTrue(baseline.next.conflicting);
     assert.equal(baseline.next.wakes, 1);
     assert.deepEqual(evaluatePullRequestWatch(baseline.next, green, comments).changes, []);
+  });
+
+  it("reports top-level remarks while inline ones are unreadable, then the inline ones it held back", () => {
+    const green = detail({ checks: [check("test", "success")] });
+    const topLevel = (createdAt: string): PullRequestComment => ({
+      ...remark("reviewer", createdAt),
+      kind: "issue-comment",
+      path: null,
+    });
+    const first = topLevel("2026-10-02T12:01:00Z");
+    const inline = remark("reviewer", "2026-10-02T12:02:00Z");
+    const second = topLevel("2026-10-02T12:03:00Z");
+    const told = (report: ReturnType<typeof evaluatePullRequestWatch>) =>
+      report.changes.flatMap((change) => (change.kind === "remarks" ? change.remarks : []));
+
+    const blind = evaluatePullRequestWatch(watch(), green, [first, inline], "top-level");
+    assert.deepEqual(told(blind), [first]);
+    assert.equal(blind.next.remarksThrough, STARTED);
+    assert.deepEqual(
+      told(evaluatePullRequestWatch(blind.next, green, [first, second], "top-level")),
+      [second],
+    );
+
+    const full = evaluatePullRequestWatch(blind.next, green, [first, inline, second]);
+    assert.deepEqual(told(full), [inline, second]);
+    assert.equal(full.next.remarksThrough, second.createdAt);
+    assert.isUndefined(full.next.topLevelRemarkCursor);
+    assert.deepEqual(told(evaluatePullRequestWatch(full.next, green, [first, inline, second])), []);
+    assert.deepEqual(
+      told(evaluatePullRequestWatch(full.next, green, [first, second], "top-level")),
+      [],
+    );
   });
 
   it("reports a failure once the head SHA appears after a baseline without one", () => {
