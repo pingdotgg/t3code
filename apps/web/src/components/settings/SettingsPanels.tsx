@@ -481,7 +481,7 @@ function AboutVersionSection() {
       {hasDesktopBridge && window.desktopBridge?.setUpdateAutomation ? (
         <SettingsRow
           {...setting("update-automation")}
-          description={gt`Controls whether updates download automatically and relaunch quietly once windows are hidden and connected machines are idle.`}
+          description={gt`Controls whether updates download automatically and relaunch quietly once windows are hidden and T3 Code is idle.`}
           managed={updatesDenial}
           control={
             <Select
