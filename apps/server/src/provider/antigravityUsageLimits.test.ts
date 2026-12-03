@@ -164,6 +164,27 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("tells the user to verify an account Google found ineligible", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const verifyUrl = "https://accounts.google.com/v3/signin/continue?plt=example";
+        // Recorded from `agy usage --json` 1.5.23; URL token replaced.
+        const limits = yield* probeWith({
+          script: [
+            `echo 'Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.' >&2`,
+            `echo '' >&2`,
+            `echo 'Alternatively, try signing in with another personal Google account.' >&2`,
+            `echo '' >&2`,
+            `echo 'Please verify your account in your browser to continue:' >&2`,
+            `echo ${shellQuote(verifyUrl)} >&2`,
+            "exit 1",
+          ].join("\n"),
+        });
+        expect(limits.windows).toEqual([]);
+        expect(limits.unavailable?.message).toMatch(/verify/i);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("asks for sign-in without running agy when the instance has no token", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
