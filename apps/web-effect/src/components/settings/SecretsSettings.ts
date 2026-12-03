@@ -1,8 +1,9 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema, Validation } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import { SecretProviderId } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
@@ -22,12 +23,30 @@ import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
 import { AgentsSettingsPatch, AgentsEnvironmentTag } from "../../domain/settings/AgentsModel.ts";
 import * as Effect from "effect/Effect";
 
+const isBlank = (value: string) => value.trim().length === 0;
+
+/** The provider form; its errors show once a save is tried, as apps/web's do. */
+const SecretProviderValidation = Validation.make(
+  {
+    name: { required: msg("Enter a name."), isEmpty: isBlank },
+    account: {
+      required: msg("Enter the 1Password account."),
+      isEmpty: isBlank,
+      rules: [
+        [
+          (account) => !/\s/.test(account.trim()),
+          msg("1Password account must be a shorthand, sign-in address, or ID with no spaces."),
+        ],
+      ],
+    },
+  },
+  { mode: "onSubmit" },
+);
+
 const Draft = Schema.Struct({
   /** Null while adding; the provider id while editing. */
   editingId: Schema.NullOr(SecretProviderId),
-  name: Schema.String,
-  account: Schema.String,
-  attempted: Schema.Boolean,
+  form: SecretProviderValidation.State,
 });
 type Draft = typeof Draft.Type;
 
@@ -85,41 +104,24 @@ function fallbackSecretProviderId(existing: ReadonlyArray<AgentsSecretProvider>)
   }
 }
 
-interface DraftIssues {
-  readonly name?: string;
-  readonly account?: string;
-}
-
-function validateDraft(
-  draft: Draft,
-  existing: ReadonlyArray<AgentsSecretProvider>,
-  m: M,
-): { readonly id: SecretProviderId | null; readonly issues: DraftIssues } {
-  const name = draft.name.trim();
-  const account = draft.account.trim();
-  const id =
+/** The id a draft saves under: the edited provider's, or one minted from its name. */
+function draftId(draft: Draft, existing: ReadonlyArray<AgentsSecretProvider>) {
+  const name = draft.form.values.name.trim();
+  return (
     draft.editingId ??
     secretProviderIdFromName(name) ??
-    (name.length === 0 ? null : fallbackSecretProviderId(existing));
-  const nameIssue =
-    name.length === 0
-      ? m(msg("Enter a name."))
-      : draft.editingId === null && existing.some((provider) => provider.id === id)
-        ? m(msg("A secret provider with this name exists."))
-        : undefined;
-  const accountIssue =
-    account.length === 0
-      ? m(msg("Enter the 1Password account."))
-      : /\s/.test(account)
-        ? m(msg("1Password account must be a shorthand, sign-in address, or ID with no spaces."))
-        : undefined;
-  return {
-    id,
-    issues: {
-      ...(nameIssue === undefined ? {} : { name: nameIssue }),
-      ...(accountIssue === undefined ? {} : { account: accountIssue }),
-    },
-  };
+    (name.length === 0 ? null : fallbackSecretProviderId(existing))
+  );
+}
+
+/** The form's fields; a new provider's name must not take an existing provider's id. */
+function validateDraft(draft: Draft, existing: ReadonlyArray<AgentsSecretProvider>) {
+  const id = draftId(draft, existing);
+  const taken =
+    draft.editingId === null && existing.some((provider) => provider.id === id)
+      ? [msg("A secret provider with this name exists.")]
+      : [];
+  return SecretProviderValidation.validate(draft.form, { name: AsyncResult.success(taken) });
 }
 
 const save = (patch: Parameters<typeof SaveAgentsSettings.make>[0]["patch"]) =>
@@ -128,22 +130,24 @@ const save = (patch: Parameters<typeof SaveAgentsSettings.make>[0]["patch"]) =>
   );
 
 const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironment, m: M) => {
-  const { id, issues } = validateDraft(draft, environment.secretProviders, m);
-  const invalid = id === null || Object.keys(issues).length > 0;
+  const validated = validateDraft(draft, environment.secretProviders);
   const field = (options: {
     readonly id: string;
     readonly label: string;
-    readonly value: string;
     readonly placeholder: string;
     readonly maxLength: number;
-    readonly issue: string | undefined;
+    readonly field: Validation.Field<string>;
     readonly hint?: string | undefined;
     readonly onUpdate: (value: string) => Msg;
   }) => {
-    const issue = draft.attempted ? options.issue : undefined;
+    const issue = options.field._tag === "Invalid" ? m(options.field.errors[0]) : undefined;
     return h.div.class("grid gap-1.5").children(
       Label(h).attr("for", options.id).children(options.label),
-      Input(h, { value: options.value, invalid: issue !== undefined, onUpdate: options.onUpdate })
+      Input(h, {
+        value: options.field.value,
+        invalid: issue !== undefined,
+        onUpdate: options.onUpdate,
+      })
         .attr("id", options.id)
         .attr("type", "text")
         .attr("spellcheck", "false")
@@ -179,7 +183,7 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
                     msg`Edit ${{
                       label:
                         environment.secretProviders.find((entry) => entry.id === draft.editingId)
-                          ?.label ?? draft.name,
+                          ?.label ?? draft.form.values.name,
                     }}`,
                   ),
             ),
@@ -198,19 +202,17 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
                 field({
                   id: "secret-provider-name",
                   label: m(msg("Name")),
-                  value: draft.name,
                   placeholder: m(msg("Personal")),
                   maxLength: 64,
-                  issue: issues.name,
+                  field: validated.fields.name,
                   onUpdate: (value) => SecretsSettingsMessage.ChangedName({ value }),
                 }),
                 field({
                   id: "secret-provider-account",
                   label: m(msg("Account")),
-                  value: draft.account,
                   placeholder: "my.1password.com",
                   maxLength: 253,
-                  issue: issues.account,
+                  field: validated.fields.account,
                   hint: m(
                     msg(
                       "The account shorthand, sign-in address without https://, or ID that op account list shows.",
@@ -227,7 +229,7 @@ const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironmen
             }).children(m(msg("Cancel"))),
             Button(h, {
               type: "submit",
-              disabled: draft.attempted && invalid,
+              disabled: draft.form.submitted && validated.invalid,
             })
               .attr("form", "secret-provider-form")
               .children(draft.editingId === null ? m(msg("Add provider")) : m(msg("Save changes"))),
@@ -327,7 +329,12 @@ export const SecretsSettings = Html.component({
     init: () => ({ draft: null, removing: null, error: null, revealed: [] }),
     update: {
       PressedAdd: ($) =>
-        $.evolve({ draft: { editingId: null, name: "", account: "", attempted: false } }),
+        $.evolve({
+          draft: {
+            editingId: null,
+            form: SecretProviderValidation.init({ name: "", account: "" }),
+          },
+        }),
       PressedEdit: ($, { id }) => {
         const environment = AsyncResult.isSuccess($.queries.environment)
           ? $.queries.environment.value
@@ -337,36 +344,46 @@ export const SecretsSettings = Html.component({
           ? $.evolve({
               draft: {
                 editingId: id,
-                name: provider.label,
-                account: provider.account ?? "",
-                attempted: false,
+                form: SecretProviderValidation.init({
+                  name: provider.label,
+                  account: provider.account ?? "",
+                }),
               },
             })
           : $.model;
       },
       ChangedName: ($, { value }) =>
-        $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, name: value }) }),
+        $.evolve({
+          draft: (draft) =>
+            draft === null
+              ? null
+              : { ...draft, form: SecretProviderValidation.change(draft.form, "name", value) },
+        }),
       ChangedAccount: ($, { value }) =>
-        $.evolve({ draft: (draft) => (draft === null ? null : { ...draft, account: value }) }),
+        $.evolve({
+          draft: (draft) =>
+            draft === null
+              ? null
+              : { ...draft, form: SecretProviderValidation.change(draft.form, "account", value) },
+        }),
       PressedCancelDraft: ($) => $.evolve({ draft: null }),
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
         if (draft === null || !AsyncResult.isSuccess($.queries.environment)) return $.model;
-        const { id, issues } = validateDraft(
-          draft,
-          $.queries.environment.value.secretProviders,
-          messagesFor($.reads.i18n.locale),
-        );
-        if (id === null || Object.keys(issues).length > 0) {
-          return $.evolve({ draft: { ...draft, attempted: true } });
-        }
-        return $.evolve({ draft: null }).run(
-          save({
-            secretProviders: {
-              [id]: { label: draft.name.trim(), account: draft.account.trim() },
-            },
-          }),
-        );
+        const existing = $.queries.environment.value.secretProviders;
+        const submitted = { ...draft, form: SecretProviderValidation.submit(draft.form) };
+        const id = draftId(submitted, existing);
+        return Option.match(validateDraft(submitted, existing).value, {
+          onNone: () => $.evolve({ draft: submitted }),
+          onSome: ({ name, account }) =>
+            id === null
+              ? $.evolve({ draft: submitted })
+              : $.evolve({ draft: null }).run(
+                  save({
+                    secretProviders: { [id]: { label: name.trim(), account: account.trim() } },
+                  }),
+                ),
+        });
       },
       PressedRemove: ($, { id }) => $.evolve({ removing: id }),
       PressedCancelRemove: ($) => $.evolve({ removing: null }),
