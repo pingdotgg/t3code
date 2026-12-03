@@ -1332,16 +1332,17 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
       const name = child.properties.dataDirective;
       if (typeof name === "string" && child.position) {
         const { start, end } = child.position;
+        const attributes = directiveAttributes(child);
         const hasLabel = textOf(child).trim().length > 0;
         found.push({
           name,
-          attributes: directiveAttributes(child),
+          attributes,
           start: start.offset!,
           end: end.offset!,
           label: hasLabel ? directiveLabel(markdown, child) : "",
           inLink,
         });
-        if (name === "codex-followup" && !hasLabel) continue;
+        if (name === "codex-followup" && (!hasLabel || !attributes.prompt?.trim())) continue;
       }
       visit(child, inLink || child.tagName === "a");
     }
