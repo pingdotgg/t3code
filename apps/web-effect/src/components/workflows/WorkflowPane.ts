@@ -1,4 +1,4 @@
-import { Component, Subscription, UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   workflowReferenceIssue,
@@ -12,14 +12,16 @@ import {
   WorkflowRunDetail,
   type WorkflowRunReference,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import { Bot, ExternalLink, Maximize2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { GetWorkflowRun } from "../../queries/GetWorkflowRun.ts";
+import { LiveWorkflowRuns } from "../../queries/LiveWorkflowRuns.ts";
 import { AppRoute } from "../../routes.ts";
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Button, LinkButton, LucideIcon, PlainButton } from "../../ui/index.ts";
@@ -53,8 +55,6 @@ export const WorkflowPaneProps = Schema.Struct({
   environmentId: EnvironmentId,
   environmentLabel: Schema.String,
   runId: Schema.NullOr(Schema.String),
-  /** Changes whenever the run does, so its references are read again. */
-  refresh: Schema.String,
   pane: Schema.Array(WorkflowPaneTabSchema),
   tab: Schema.optional(Schema.Number),
   theme: Schema.Literals(["dark", "light"]),
@@ -62,15 +62,11 @@ export const WorkflowPaneProps = Schema.Struct({
 export type WorkflowPaneProps = typeof WorkflowPaneProps.Type;
 
 const WorkflowPaneModel = Schema.Struct({
-  detail: Schema.NullOr(WorkflowRunDetail),
-  detailError: Schema.NullOr(Schema.String),
   /** A transcript's thread title, by tab key, once its pane has read it. */
   titles: Schema.Record(Schema.String, Schema.String),
 });
 
 const WorkflowPaneMessage = UiSchema.TaggedEnum({
-  SucceededGetRun: { detail: WorkflowRunDetail },
-  FailedGetRun: { message: Schema.String },
   PressedTab: { index: Schema.Number },
   PressedCloseTab: { index: Schema.Number },
   PressedClosePane: {},
@@ -115,6 +111,15 @@ const referenceOf = (
   detail?.references.find(
     (reference) => reference.kind === tab.kind && reference.key === tab.key,
   ) ?? null;
+
+/** The run's detail, never another run's that the pane kept while this one loads. */
+const detailOf = (
+  result: AsyncResult.AsyncResult<WorkflowRunDetail, WorkflowsApi.WorkflowsRequestError>,
+  runId: string | null,
+): WorkflowRunDetail | null =>
+  Option.getOrNull(
+    Option.filter(AsyncResult.value(result), (detail) => detail.run.runId === runId),
+  );
 
 /** apps/web's useOpenReferencePage: the reference's own page, or null for a kind with none. */
 const referencePage = (
@@ -162,11 +167,31 @@ export const WorkflowPane = Html.component({
   message: WorkflowPaneMessage,
   events: WorkflowPaneEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    runs: {
+      query: LiveWorkflowRuns,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    // The run's revision is its `updatedAt`, so its references are read again when it changes.
+    detail: {
+      query: GetWorkflowRun,
+      args: ({ props, queries }) => {
+        const runId = props.runId;
+        if (runId === null) return undefined;
+        return Option.match(AsyncResult.value(queries.runs), {
+          onNone: () => undefined,
+          onSome: (snapshot) => ({
+            environmentId: props.environmentId,
+            runId,
+            revision: snapshot.runs.find((run) => run.runId === runId)?.updatedAt ?? "",
+          }),
+        });
+      },
+    },
+  },
 }).make({
-  init: () => ({ detail: null, detailError: null, titles: {} }),
+  init: () => ({ titles: {} }),
   update: {
-    SucceededGetRun: ($, { detail }) => $.evolve({ detail, detailError: null }),
-    FailedGetRun: ($, { message }) => $.evolve({ detailError: message }),
     PressedTab: ($, { index }) => {
       const state = stateOf($.props);
       const tab = state.pane?.[index];
@@ -190,7 +215,7 @@ export const WorkflowPane = Html.component({
           }),
         );
       }
-      const reference = referenceOf($.model.detail, active);
+      const reference = referenceOf(detailOf($.queries.detail, $.props.runId), active);
       const route = reference === null ? null : referencePage($.props.environmentId, reference);
       return route === null ? $ : $.emit(WorkflowPaneEvents.RequestedOpenRoute({ route }));
     },
@@ -199,32 +224,13 @@ export const WorkflowPane = Html.component({
     RequestedOpenThreadFromPanel: ($, { thread }) =>
       $.emit(WorkflowPaneEvents.RequestedOpenThread({ thread, via: null })),
   },
-  subscriptions: ({ props }) =>
-    props.runId === null
-      ? []
-      : [
-          Subscription.make("run-detail", [props.runId, props.refresh], () =>
-            Stream.unwrap(
-              Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-                Stream.fromEffect(
-                  api.getRun(props.runId ?? "").pipe(
-                    Effect.match({
-                      onSuccess: (detail) => WorkflowPaneMessage.SucceededGetRun({ detail }),
-                      onFailure: (error) =>
-                        WorkflowPaneMessage.FailedGetRun({
-                          message: WorkflowsApi.workflowsErrorText(error),
-                        }),
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n?.locale);
     const props = h.props;
-    const detail = model.detail?.run.runId === props.runId ? model.detail : null;
+    const detail = detailOf(h.queries.detail, props.runId);
+    const detailError = Option.getOrNull(
+      Option.map(AsyncResult.error(h.queries.detail), WorkflowsApi.workflowsErrorText),
+    );
     const tabs = props.pane;
     const activeIndex = activeWorkflowPaneIndex(stateOf(props));
     const active = tabs[activeIndex];
@@ -364,7 +370,7 @@ export const WorkflowPane = Html.component({
       }
       if (activeReference === null) {
         return status(
-          model.detailError ??
+          detailError ??
             (detail === null ? m(msg("Loading…")) : m(msg("This run no longer lists it."))),
         );
       }

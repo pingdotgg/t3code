@@ -26,6 +26,9 @@ import {
   type WorkflowRunSubject,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { FileCode2 } from "lucide";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -37,6 +40,8 @@ import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { resolveHandledCommand } from "../lib/keybindings.ts";
 import { storedJson } from "../lib/storage.ts";
+import { GetWorkflowRun } from "../queries/GetWorkflowRun.ts";
+import { LiveWorkflowRuns } from "../queries/LiveWorkflowRuns.ts";
 import { AppRoute } from "../routes.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
@@ -129,8 +134,6 @@ export const WorkflowsProps = Schema.Struct({
 export type WorkflowsProps = typeof WorkflowsProps.Type;
 
 export const WorkflowsModel = Schema.Struct({
-  snapshot: Schema.NullOr(WorkflowRunsSnapshot),
-  error: Schema.NullOr(Schema.String),
   pickedTab: Schema.NullOr(ListTab),
   workflow: Schema.String,
   kind: Schema.String,
@@ -153,9 +156,7 @@ export const WorkflowsModel = Schema.Struct({
 export type WorkflowsModel = typeof WorkflowsModel.Type;
 
 export const WorkflowsMessage = UiSchema.TaggedEnum({
-  ReceivedRuns: { snapshot: WorkflowRunsSnapshot },
   ChangedWorkflowsEnabled: { enabled: Schema.Boolean },
-  FailedStream: { message: Schema.String },
   SelectedTab: { tab: ListTab },
   SelectedWorkflow: { workflow: Schema.String },
   SelectedKind: { kind: Schema.String },
@@ -254,15 +255,25 @@ const paneStep = (current: WorkflowsModel, runId: string, tab: WorkflowPaneTab) 
   };
 };
 
+type Runs = AsyncResult.AsyncResult<WorkflowRunsSnapshot, WorkflowsApi.WorkflowsRequestError>;
+
+/** The last runs the server pushed, kept through a failure that follows them. */
+const snapshotOf = (runs: Runs): WorkflowRunsSnapshot | null =>
+  Option.getOrNull(AsyncResult.value(runs));
+
 /** The run the feed shows, which a control in it opens things beside. */
-const shownRunId = (model: WorkflowsModel): string | null =>
-  model.snapshot === null ? null : (listState(model, model.snapshot).shown?.run.runId ?? null);
+const shownRunId = (model: WorkflowsModel, snapshot: WorkflowRunsSnapshot | null): string | null =>
+  snapshot === null ? null : (listState(model, snapshot).shown?.run.runId ?? null);
 
 const runPanelShows = (model: WorkflowsModel) => model.selectedRunId !== null || model.runPanelOpen;
 
 /** Opening the run's panel names the run it shows, so the address keeps it; closing closes the run. */
-const runPanelStep = (current: WorkflowsModel, open: boolean) => {
-  const selectedRunId = open ? shownRunId(current) : null;
+const runPanelStep = (
+  current: WorkflowsModel,
+  snapshot: WorkflowRunsSnapshot | null,
+  open: boolean,
+) => {
+  const selectedRunId = open ? shownRunId(current, snapshot) : null;
   const next = { ...current, selectedRunId, ...NO_PANE };
   return {
     patch: { runPanelOpen: open, selectedRunId, ...NO_PANE },
@@ -271,10 +282,10 @@ const runPanelStep = (current: WorkflowsModel, open: boolean) => {
 };
 
 /** The step `rightPanel.toggle` and the header's toggle take, or null where the run has no panel. */
-const runPanelToggle = (current: WorkflowsModel) => {
+const runPanelToggle = (current: WorkflowsModel, snapshot: WorkflowRunsSnapshot | null) => {
   if (current.editing) return null;
-  if (runPanelShows(current)) return runPanelStep(current, false);
-  return shownRunId(current) === null ? null : runPanelStep(current, true);
+  if (runPanelShows(current)) return runPanelStep(current, snapshot, false);
+  return shownRunId(current, snapshot) === null ? null : runPanelStep(current, snapshot, true);
 };
 
 interface ListState {
@@ -374,10 +385,15 @@ const WorkflowsViewBase = Html.component({
   message: WorkflowsMessage,
   events: WorkflowsEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    runs: {
+      query: LiveWorkflowRuns,
+      args: ({ props, model }) =>
+        model.enabled === true ? { environmentId: props.environmentId } : undefined,
+    },
+  },
 }).make({
   init: () => ({
-    snapshot: null,
-    error: null,
     pickedTab: null,
     workflow: EVERY_WORKFLOW,
     kind: EVERY_KIND,
@@ -393,16 +409,14 @@ const WorkflowsViewBase = Html.component({
     enabled: null,
   }),
   update: {
-    ReceivedRuns: ($, { snapshot }) => $.evolve({ snapshot, error: null }),
     ChangedWorkflowsEnabled: ($, { enabled }) => $.evolve({ enabled }),
-    FailedStream: ($, { message }) => $.evolve({ error: message }),
     SelectedTab: ($, { tab }) => $.evolve({ pickedTab: tab }),
     SelectedWorkflow: ($, { workflow }) => $.evolve({ workflow }),
     SelectedKind: ($, { kind }) => {
       // Held here, so answering the kind's last question does not move the list on.
       const step = $.evolve({ kind, pickedTab: "needs-you" });
       const current = opened($.model, $.props);
-      const snapshot = current.snapshot;
+      const snapshot = snapshotOf($.queries.runs);
       if (snapshot === null || kind === EVERY_KIND) return step;
       const state = listState({ ...current, kind, pickedTab: "needs-you" }, snapshot);
       if (state.selected === null) return step;
@@ -427,7 +441,7 @@ const WorkflowsViewBase = Html.component({
     ToggledSkipped: ($) => $.evolve({ showSkipped: (shown) => !shown }),
     SelectedRun: ($, { runId }) => {
       const current = opened($.model, $.props);
-      const snapshot = current.snapshot;
+      const snapshot = snapshotOf($.queries.runs);
       const state = snapshot === null || runId === null ? null : listState(current, snapshot);
       // A run listed for a question a run it invoked asks opens on that run.
       const row = state?.listed.find((node) => node.run.runId === runId);
@@ -471,7 +485,7 @@ const WorkflowsViewBase = Html.component({
     SelectedEnvironment: ($, { environmentId }) =>
       $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
     RequestedOpenThreadFeed: ($, { threadId, environmentId }) => {
-      const runId = shownRunId(opened($.model, $.props));
+      const runId = shownRunId(opened($.model, $.props), snapshotOf($.queries.runs));
       if (runId === null) return $;
       const step = paneStep(opened($.model, $.props), runId, {
         thread: threadId,
@@ -480,14 +494,14 @@ const WorkflowsViewBase = Html.component({
       return $.evolve(step.patch).emit(step.event);
     },
     RequestedOpenReferenceFeed: ($, { kind, key }) => {
-      const runId = shownRunId(opened($.model, $.props));
+      const runId = shownRunId(opened($.model, $.props), snapshotOf($.queries.runs));
       if (runId === null) return $;
       const step = paneStep(opened($.model, $.props), runId, { kind, key });
       return $.evolve(step.patch).emit(step.event);
     },
     PressedSubject: ($, { runId, kind, key }) => {
       const current = opened($.model, $.props);
-      const subject = current.snapshot?.runs.find((run) => run.runId === runId)?.subject;
+      const subject = snapshotOf($.queries.runs)?.runs.find((run) => run.runId === runId)?.subject;
       // A thread opens as an agent's does, as its transcript.
       const threadId = subject === undefined ? null : workflowReferenceThreadId(subject);
       const step = paneStep(
@@ -510,21 +524,22 @@ const WorkflowsViewBase = Html.component({
       $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via })),
     RequestedOpenRoutePane: ($, { route }) => $.emit(WorkflowsEvents.RequestedOpenRoute({ route })),
     ClosedRunPanel: ($) => {
-      const step = runPanelStep(opened($.model, $.props), false);
+      const step = runPanelStep(opened($.model, $.props), snapshotOf($.queries.runs), false);
       return $.evolve(step.patch).emit(step.event);
     },
     ToggledRunPanel: ($) => {
-      const step = runPanelToggle(opened($.model, $.props));
+      const step = runPanelToggle(opened($.model, $.props), snapshotOf($.queries.runs));
       return step === null ? $ : $.evolve(step.patch).emit(step.event);
     },
     PressedShortcut: ($, { command }) => {
       const current = opened($.model, $.props);
+      const snapshot = snapshotOf($.queries.runs);
       const step =
         command !== "rightPanel.close"
-          ? runPanelToggle(current)
+          ? runPanelToggle(current, snapshot)
           : current.editing || !runPanelShows(current)
             ? null
-            : runPanelStep(current, false);
+            : runPanelStep(current, snapshot, false);
       return step === null ? $ : $.evolve(step.patch).emit(step.event);
     },
     ResizedRunPanel: ($, { width }) =>
@@ -565,24 +580,6 @@ const WorkflowsViewBase = Html.component({
           ),
         ),
       ),
-      model.enabled === true &&
-        Subscription.make(
-          "workflow-runs",
-          Stream.unwrap(
-            Effect.map(WorkflowsApi.WorkflowsApi, (api) =>
-              api.runs.pipe(
-                Stream.map((snapshot) => WorkflowsMessage.ReceivedRuns({ snapshot })),
-                Stream.catch((error) =>
-                  Stream.make(
-                    WorkflowsMessage.FailedStream({
-                      message: WorkflowsApi.workflowsErrorText(error),
-                    }),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
     ];
   },
   view: (h, stored) => {
@@ -719,14 +716,17 @@ const WorkflowsViewBase = Html.component({
       );
     }
 
-    const snapshot = model.snapshot;
+    const snapshot = snapshotOf(h.queries.runs);
+    const error = Option.getOrNull(
+      Option.map(AsyncResult.error(h.queries.runs), WorkflowsApi.workflowsErrorText),
+    );
     if (snapshot === null) {
       return frame(
-        model.error !== null
+        error !== null
           ? Empty(h, {
               icon: Icons.workflow(h, 16),
               title: m(msg("Could not load workflow runs")),
-              description: model.error,
+              description: error,
             })
           : h.p
               .attr("role", "status")
@@ -1007,7 +1007,12 @@ const WorkflowsViewBase = Html.component({
                 ? notHere
                 : WorkflowRunFeed(h, {
                     key: state.shown.run.runId,
-                    props: { runId: state.shown.run.runId, snapshot, theme, shownTab },
+                    props: {
+                      environmentId: h.props.environmentId,
+                      runId: state.shown.run.runId,
+                      theme,
+                      shownTab,
+                    },
                     onEmit: (event) => {
                       switch (event._tag) {
                         case "RequestedSelectRun":
@@ -1034,16 +1039,15 @@ const WorkflowsViewBase = Html.component({
         .class("flex min-h-0 min-w-0 flex-1 flex-col")
         .children(
           problemAlert,
-          model.error === null
+          error === null
             ? null
-            : Alert(h, { variant: "error", size: "sm" }).class("mx-3 mt-3").children(model.error),
+            : Alert(h, { variant: "error", size: "sm" }).class("mx-3 mt-3").children(error),
           h.div.class("flex min-h-0 min-w-0 flex-1").children(list, runPanel),
         ),
       paneOpen,
       { available: panelRunId !== null, open: runPanelOpen },
     );
     if (!paneOpen) return runs;
-    const shownRun = snapshot.runs.find((run) => run.runId === model.selectedRunId);
     // Below md there is room for one thing, and an open pane is that thing.
     return h.div.class("flex min-h-0 min-w-0 flex-1").children(
       runs,
@@ -1063,7 +1067,6 @@ const WorkflowsViewBase = Html.component({
                   (environment) => environment.environmentId === h.props.environmentId,
                 )?.label ?? m(msg("this environment")),
               runId: model.selectedRunId,
-              refresh: shownRun?.updatedAt ?? "",
               pane: pane.pane ?? [],
               ...(pane.tab === undefined ? {} : { tab: pane.tab }),
               theme,
@@ -1133,8 +1136,12 @@ function SidePanel<M, C extends View.Children<M>>(
     );
 }
 
-/** The runs, feeds and definitions below all read the chosen environment, as apps/web's page. */
+/**
+ * The runs, feeds and definitions below all read the chosen environment, as apps/web's page. The
+ * queries name their environment in their args, so their Layers sit above the keyed provide and
+ * use the root's services.
+ */
 export const WorkflowsView = Component.provide(WorkflowsViewBase, {
   key: (props) => props.environmentId,
   layer: EnvironmentServices.environmentLayer,
-});
+}).pipe(Component.provide(Layer.mergeAll(LiveWorkflowRuns.layer, GetWorkflowRun.layer)));

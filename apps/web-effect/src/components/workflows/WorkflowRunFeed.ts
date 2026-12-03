@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, UiSchema, type View } from "effect/ui";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import { Html } from "effect/ui/html";
 import {
@@ -22,7 +22,7 @@ import {
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import {
-  WorkflowRunDetail,
+  EnvironmentId,
   WorkflowRunsSnapshot,
   type WorkflowQuestion,
   type WorkflowRun,
@@ -30,8 +30,9 @@ import {
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { ArrowLeft, ArrowUpRight, Square } from "lucide";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -39,6 +40,8 @@ import type { M } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { GetWorkflowRun } from "../../queries/GetWorkflowRun.ts";
+import { LiveWorkflowRuns } from "../../queries/LiveWorkflowRuns.ts";
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Alert, Button, Input, LinkButton, LucideIcon, PlainButton } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -63,8 +66,9 @@ const queuedText = (ahead: number | undefined, resolve: M) =>
       );
 
 export const WorkflowRunFeedProps = Schema.Struct({
+  /** The environment running the workflow; the feed reads its runs from `LiveWorkflowRuns`. */
+  environmentId: EnvironmentId,
   runId: Schema.String,
-  snapshot: WorkflowRunsSnapshot,
   theme: Schema.Literals(["dark", "light"]),
   /** What shows beside the run now, so the control that opened it reads as pressed. */
   shownTab: Schema.optional(Schema.NullOr(WorkflowPaneTabSchema)),
@@ -72,8 +76,6 @@ export const WorkflowRunFeedProps = Schema.Struct({
 export type WorkflowRunFeedProps = typeof WorkflowRunFeedProps.Type;
 
 export const WorkflowRunFeedModel = Schema.Struct({
-  detail: Schema.NullOr(WorkflowRunDetail),
-  detailError: Schema.NullOr(Schema.String),
   picked: Schema.NullOr(Schema.String),
   confirmingCancel: Schema.Boolean,
   actionError: Schema.NullOr(Schema.String),
@@ -84,8 +86,6 @@ export const WorkflowRunFeedModel = Schema.Struct({
 export type WorkflowRunFeedModel = typeof WorkflowRunFeedModel.Type;
 
 export const WorkflowRunFeedMessage = UiSchema.TaggedEnum({
-  SucceededGetRun: { detail: WorkflowRunDetail },
-  FailedGetRun: { message: Schema.String },
   PickedRow: { key: Schema.String },
   PressedStop: {},
   PressedConfirmStop: {},
@@ -183,15 +183,16 @@ const findNode = (snapshot: WorkflowRunsSnapshot, runId: string) => {
 };
 
 /**
- * apps/web's workflowRunRefreshKey: a live run's detail is read again whenever the live snapshot
- * changes, since its steps don't move `updatedAt`; an ended run's only when it is updated.
+ * apps/web's workflowRunRefreshKey, as the `GetWorkflowRun` revision: a live run's detail is read
+ * again whenever the live snapshot changes, since its steps don't move `updatedAt`; an ended
+ * run's only when it is updated.
  */
-const refreshKey = (props: WorkflowRunFeedProps) => {
-  const run = props.snapshot.runs.find((candidate) => candidate.runId === props.runId);
-  if (run !== undefined && run.endedAt !== null) return `${props.runId}@${run.updatedAt}`;
+const revisionOf = (snapshot: WorkflowRunsSnapshot, runId: string) => {
+  const run = snapshot.runs.find((candidate) => candidate.runId === runId);
+  if (run !== undefined && run.endedAt !== null) return `${runId}@${run.updatedAt}`;
   return [
-    ...props.snapshot.runs.map((candidate) => `${candidate.runId}@${candidate.updatedAt}`),
-    ...props.snapshot.questions.map((question) => `${question.runId}:${question.name}`),
+    ...snapshot.runs.map((candidate) => `${candidate.runId}@${candidate.updatedAt}`),
+    ...snapshot.questions.map((question) => `${question.runId}:${question.name}`),
   ].join("|");
 };
 
@@ -225,11 +226,27 @@ export const WorkflowRunFeed = Html.component({
   message: WorkflowRunFeedMessage,
   events: WorkflowRunFeedEvents,
   reads: { i18n: { owner: I18n, optional: true } },
+  queries: {
+    runs: {
+      query: LiveWorkflowRuns,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    detail: {
+      query: GetWorkflowRun,
+      args: ({ props, queries }) =>
+        Option.match(AsyncResult.value(queries.runs), {
+          onNone: () => undefined,
+          onSome: (snapshot) => ({
+            environmentId: props.environmentId,
+            runId: props.runId,
+            revision: revisionOf(snapshot, props.runId),
+          }),
+        }),
+    },
+  },
 })
   .make({
     init: () => ({
-      detail: null,
-      detailError: null,
       picked: null,
       confirmingCancel: false,
       actionError: null,
@@ -238,8 +255,6 @@ export const WorkflowRunFeed = Html.component({
       expanded: {},
     }),
     update: {
-      SucceededGetRun: ($, { detail }) => $.evolve({ detail, detailError: null }),
-      FailedGetRun: ($, { message }) => $.evolve({ detailError: message }),
       PickedRow: ($, { key }) => $.evolve({ picked: key }),
       PressedStop: ($) => $.evolve({ confirmingCancel: true, actionError: null }),
       PressedKeepRunning: ($) => $.evolve({ confirmingCancel: false }),
@@ -279,28 +294,10 @@ export const WorkflowRunFeed = Html.component({
       SucceededAction: ($) => $.evolve({ actionError: null }),
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     },
-    subscriptions: ({ props }) => {
-      return [
-        Subscription.make("run-detail", [refreshKey(props)], () =>
-          Stream.unwrap(
-            Effect.map(WorkflowsApi.WorkflowsApi, (api) => {
-              const read = api.getRun(props.runId).pipe(
-                Effect.match({
-                  onSuccess: (detail) => WorkflowRunFeedMessage.SucceededGetRun({ detail }),
-                  onFailure: (error) =>
-                    WorkflowRunFeedMessage.FailedGetRun({
-                      message: WorkflowsApi.workflowsErrorText(error),
-                    }),
-                }),
-              );
-              return Stream.fromEffect(read);
-            }),
-          ),
-        ),
-      ];
-    },
     view: (h, model) => {
-      const { all, node } = findNode(h.props.snapshot, h.props.runId);
+      const snapshot = Option.getOrNull(AsyncResult.value(h.queries.runs));
+      if (snapshot === null) return h.div;
+      const { all, node } = findNode(snapshot, h.props.runId);
       if (node === null) return h.div;
       const { run } = node;
       const m = messagesFor(h.reads.i18n?.locale);
@@ -308,7 +305,10 @@ export const WorkflowRunFeed = Html.component({
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
       const parent = all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ?? null;
-      const detail = model.detail?.run.runId === run.runId ? model.detail : null;
+      const detail = Option.getOrNull(AsyncResult.value(h.queries.detail));
+      const detailError = Option.getOrNull(
+        Option.map(AsyncResult.error(h.queries.detail), WorkflowsApi.workflowsErrorText),
+      );
       const steps = detail?.steps;
       const references = detail?.references ?? [];
       const shownTab = h.props.shownTab ?? null;
@@ -1189,8 +1189,8 @@ export const WorkflowRunFeed = Html.component({
               ? Alert(h, { variant: "error", size: "sm" }).class("mt-1").children(model.actionError)
               : null,
           ),
-          model.detailError !== null && detail === null
-            ? h.p.class("mt-4 text-xs text-destructive").children(model.detailError)
+          detailError !== null && detail === null
+            ? h.p.class("mt-4 text-xs text-destructive").children(detailError)
             : feed === null || (feed.length === 0 && run.status === "paused" && loose.length === 0)
               ? h.div.children(
                   feed === null
