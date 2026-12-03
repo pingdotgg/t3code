@@ -6,7 +6,7 @@ import { msg } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { channelSwitchLabel } from "./sidebar/updateEverything.logic";
 
-declare const __T3CODE_DESKTOP_UPDATE_RELEASES_URL__: string;
+declare const __T3CODE_DESKTOP_UPDATE_RELEASES_URL__: string | null;
 
 export type DesktopUpdateButtonAction = "download" | "install" | "none";
 
@@ -17,11 +17,12 @@ export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): st
 
 export function getDesktopUpdateReleaseUrl(version: string | null): string | null {
   const normalizedVersion = version?.trim();
-  if (!normalizedVersion) return null;
-  return `${getDesktopUpdateReleaseHistoryUrl()}/tag/v${encodeURIComponent(normalizedVersion)}`;
+  const historyUrl = getDesktopUpdateReleaseHistoryUrl();
+  if (!normalizedVersion || !historyUrl) return null;
+  return `${historyUrl}/tag/v${encodeURIComponent(normalizedVersion)}`;
 }
 
-export function getDesktopUpdateReleaseHistoryUrl(): string {
+export function getDesktopUpdateReleaseHistoryUrl(): string | null {
   return __T3CODE_DESKTOP_UPDATE_RELEASES_URL__;
 }
 

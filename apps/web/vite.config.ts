@@ -1,10 +1,5 @@
-import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { PRODUCT_NAME } from "@t3tools/shared/productIdentity";
-import {
-  resolveDesktopUpdateRepository,
-  resolveProductConfig,
-  toPublicProductConfig,
-} from "@t3tools/shared/productConfig";
+import { resolveProductConfig, toPublicProductConfig } from "@t3tools/shared/productConfig";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -26,6 +21,7 @@ import {
 } from "@t3tools/shared/devProxy";
 
 import { resolveWebIconOverrides } from "../../scripts/lib/brand-assets";
+import { desktopUpdateBuildConfig } from "../../scripts/lib/desktop-update-build";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
@@ -56,8 +52,7 @@ const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() |
 const productConfig = resolveProductConfig(repoEnv);
 const configuredReleaseChannel =
   process.env.T3CODE_BUILT_DEV === "1" ? "dev" : process.env.VITE_RELEASE_CHANNEL?.trim() || "";
-const configuredDesktopUpdateRepository =
-  resolveDesktopUpdateRepository(repoEnv) ?? CLI_RELEASE_REPOSITORY;
+const desktopUpdate = desktopUpdateBuildConfig(repoEnv);
 const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
@@ -326,6 +321,7 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      desktopUpdate.plugin,
       bootstrapBrandingPlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),
@@ -380,9 +376,7 @@ export default defineConfig(({ command }) => {
       "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(productConfig.links.generate ?? ""),
       __T3CODE_BUILD_PRODUCT_CONFIG__: JSON.stringify(toPublicProductConfig(productConfig)),
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
-      __T3CODE_DESKTOP_UPDATE_RELEASES_URL__: JSON.stringify(
-        `https://github.com/${configuredDesktopUpdateRepository}/releases`,
-      ),
+      ...desktopUpdate.define,
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
     },

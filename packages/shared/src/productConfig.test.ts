@@ -28,11 +28,12 @@ describe("resolveDesktopUpdateRepository", () => {
         GITHUB_REPOSITORY: "pingdotgg/t3code",
         T3CODE_DESKTOP_UPDATE_REPOSITORY: " fork/releases ",
       }),
-    ).toBe("fork/releases");
-    expect(resolveDesktopUpdateRepository({ GITHUB_REPOSITORY: "fork/ci-repo" })).toBe(
-      "fork/ci-repo",
-    );
-    expect(resolveDesktopUpdateRepository({})).toBeUndefined();
+    ).toEqual({ owner: "fork", name: "releases" });
+    expect(resolveDesktopUpdateRepository({ GITHUB_REPOSITORY: "fork/ci-repo" })).toEqual({
+      owner: "fork",
+      name: "ci-repo",
+    });
+    expect(resolveDesktopUpdateRepository({})).toBeNull();
   });
 
   it.each([

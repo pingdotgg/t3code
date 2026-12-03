@@ -329,7 +329,6 @@ jobs:
       version: ${{ needs.preflight.outputs.version }}
       ref: ${{ needs.preflight.outputs.ref }}
       release_channel: ${{ needs.preflight.outputs.release_channel }}
-      update_repository: YmSaki/t3codeJP
       linux_executable_name: t3codejp
       require_signing: ${{ needs.preflight.outputs.require_signing == 'true' }}
       skip_windows_signing_tools: ${{ needs.preflight.outputs.require_signing != 'true' }}

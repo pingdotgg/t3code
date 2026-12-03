@@ -58,27 +58,39 @@ type Environment = Readonly<Record<string, string | undefined>>;
 
 const GITHUB_REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]+$/u;
 
-export function resolveDesktopUpdateRepository(env: Environment): string | undefined {
-  const name =
+export interface DesktopUpdateRepository {
+  readonly owner: string;
+  readonly name: string;
+}
+
+export function resolveDesktopUpdateRepository(env: Environment): DesktopUpdateRepository | null {
+  const setting =
     env.T3CODE_DESKTOP_UPDATE_REPOSITORY === undefined
       ? "GITHUB_REPOSITORY"
       : "T3CODE_DESKTOP_UPDATE_REPOSITORY";
-  const repository = env[name]?.trim();
-  if (repository === undefined) return undefined;
+  const repository = env[setting]?.trim();
+  return repository === undefined ? null : parseDesktopUpdateRepository(repository, setting);
+}
 
-  const segments = repository.split("/");
+export function parseDesktopUpdateRepository(
+  repository: string,
+  setting: string,
+): DesktopUpdateRepository {
+  const [owner, name, ...extra] = repository.split("/");
   if (
-    segments.length !== 2 ||
-    segments.some(
+    !owner ||
+    !name ||
+    extra.length > 0 ||
+    [owner, name].some(
       (segment) => segment === "." || segment === ".." || !GITHUB_REPOSITORY_SEGMENT.test(segment),
     )
   ) {
-    throw new Error(`${name} must be a GitHub repository in owner/repo format.`);
+    throw new Error(`${setting} must be a GitHub repository in owner/repo format.`);
   }
   if (repository.toLowerCase() === "pingdotgg/t3code") {
-    throw new Error(`${name} must be a fork-owned GitHub repository.`);
+    throw new Error(`${setting} must be a fork-owned GitHub repository.`);
   }
-  return repository;
+  return { owner, name };
 }
 
 /** Links pasted from upstream clients still open here. They are accepted, never generated. */
