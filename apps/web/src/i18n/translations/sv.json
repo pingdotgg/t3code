@@ -6326,7 +6326,6 @@
     ]
   ],
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
   "4a57287a5c4bd4c6": "Förbereder dator",
   "0d6d366bbbfd7ebe": "Spolar tillbaka konversationen",
   "5fe8a6634a3529f6": "Skickar feedback",
@@ -6411,9 +6410,6 @@
   "e4bcec8832791e02": "Det gick inte att öppna projektet",
   "2ec3448d40aa5a90": "Kan inte lägga till projekt",
   "5082405bb2a3d920": "Den här anslutningen kan inte lägga till projekt.",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "a4c53bf5d0a7ed47": "Projektmappen uppdaterades",
-  "89b07083f1587c13": "Trådens arbetsyta uppdaterades",
   "e6aeb62f76f62ea7": "Reponamnet är ofullständigt",
   "981cff7e9d5799b3": "Uppslagningen av repot misslyckades",
   "24f2dbfdf9fed41a": "Kloning är inte tillgänglig",
@@ -6426,8 +6422,6 @@
   "ad9786acbc987855": "Skapa privat repo",
   "6e384a750c45e36f": ["Skapa privat repo på ", ["host"]],
   "8fba2e6a4e322633": ["Ditt ", ["host"], "-konto"],
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
   "afeb64b247fd2852": "Skapa och klona",
   "5af4328e261126f1": "Klona",
   "81afb4e119ef782b": "Skapa och lägg till",
@@ -6438,7 +6432,6 @@
   "e830dd7964291ac8": "Uppdatera servern för att aktivera den.",
   "e42d269c5e4530d6": "Det gick inte att köra kommandot",
   "e0e454ea066773e1": "Ett oväntat fel uppstod.",
-  "58dcadb35e8e5fce": "Välj en mapp på trådens dator.",
   "cf90179b9f9ca510": "Kunde inte lägga till WSL-projekt",
   "8d2f1c8737f1706f": "Starta den matchande WSL-backenden och välj sedan mappen igen.",
   "8d74df14454ea6d5": "Välj en mapp i miljön som repot klonas till.",
@@ -6446,7 +6439,6 @@
   "50438f6f8c6a1bfd": "Skapa",
   "034129c5fe38c1ab": ["Skapa (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
-  "3d7f0127e2fee356": "Sparar…",
   "3de978c3bdd21ee5": "Klonar",
   "a43f59dc4c63b58f": "Växla",
   "31b2ff2fd55d999b": "Välj",
@@ -8291,7 +8283,6 @@
   "3c857a9759c68dc6": "Genererar om…",
   "a63790d180d14271": "Generera om titel",
   "9d28d58651b90271": "Markera som oläst",
-  "37217296b2d03faf": "Flytta till projekt…",
   "73b1134b02efda15": "Fortsätt på en annan dator…",
   "c3f232dde5df8094": "Visa alla projekt",
   "67e4f470a455ad23": ["Filtrera efter ", ["project"]],
@@ -9079,6 +9070,8 @@
   "9c1fd8d1616cfe23": "Bifoga de avbrutna filerna igen eller ta bort dem",
   "2221248c726b52db": "Välj minst en modell.",
   "971b21465081ce11": "Skickar när det är klart",
+  "80391d61ed9e0839": "Återuppta tråd",
+  "201d23b39a70d0df": "Resume",
   "c15fea239e040477": "Öppna inmatningsfältet för att komprimera och skicka",
   "6ed1f6ebea9e3f63": "Skicka meddelande",
   "ec537f9a128255ed": "Ögonblicksbilden är inte längre tillgänglig.",
@@ -10551,20 +10544,6 @@
   ],
   "92347683e33e9f02": "Vidarebefordra till den här datorn, för alla appar här",
   "3c7763243445b28d": "Stoppa server",
-  "98221e86b713e652": "Kontrollerar…",
-  "82bae19370780d87": "Kontrollera igen",
-  "16a8dea865f34121": "Målprojekt",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "32cfc1bf9dd250a7": "Byt projektmapp",
-  "23e7449cfd05fb45": "Välj mapp",
-  "9f7c800f44d9f94c": "Fortsätt utan projekt",
-  "8c9cb890056dbc1b": "Flytta tråden till ett projekt",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp",
-  "cf13d3cec58613fb": "Inget projekt",
-  "7ac4455553fe632a": "Fortsätt",
-  "dbdefddd97dbdbac": "Flytta tråd",
   "2eb5dc55455e0d27": "(tomt svar)",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
@@ -10730,10 +10709,6 @@
     ["scriptName"],
     ". Visa förloppet."
   ],
-  "d7d74ac6a9f96f6a": "Stoppa",
-  "42b633fa314d2bfd": "Continue thread",
-  "80391d61ed9e0839": "Återuppta tråd",
-  "201d23b39a70d0df": "Resume",
   "ff6edf13509031be": "Konfigurerar worktree…",
   "eb06160a98c4dd18": [
     "Har arbetat i ",
@@ -11509,6 +11484,7 @@
   "0ed43d49be8a8631": "Reläets status är inte tillgänglig",
   "2972f2817ea47c52": "Ansluter…",
   "8ac7383058617d75": "Tillgänglig",
+  "98221e86b713e652": "Kontrollerar…",
   "4e2581faaf504db5": "Kontrollerar reläets status",
   "26f1c8878ff5e122": "Lägger till…",
   "b7839c9072cf0aa7": "Lägg till rutt",
@@ -11619,6 +11595,7 @@
     ". T3 Code skickar ditt svar till den lokala SSH-processen och behåller det i minnet för att återanvända det för den här värden. T3 Code skriver det inte till disk."
   ],
   "1c26f62937f27d39": "SSH-nycklar kan ersätta ett lösenord, men servern kan fortfarande kräva en verifieringskod.",
+  "7ac4455553fe632a": "Fortsätt",
   "542ef10ed251b050": "Vikkommandot fick timeout.",
   "f3e4e502366e1243": "Kunde inte ändra vikläge.",
   "0529864c1b04faee": "Vikkontroller för Android",
@@ -11741,11 +11718,13 @@
   "fe07417ad744e88c": "Agentåtkomst",
   "aef0117743a4cfda": "Aktivera enhetshubben",
   "3e49cb6102c735e1": "Låt agenter styra enheter",
+  "3d7f0127e2fee356": "Sparar…",
   "bb13948928f4ce11": "Installerar…",
   "f2a8281b4b9a0ea7": "Installerar enhetshubben…",
   "6167b12a3a0fa3de": "Startar enhetshubben…",
   "ddca2d2d63ab2f5e": "Uppdaterar enhetshubben…",
   "c56f3a08b145b57d": "Enhetshubben är redo.",
+  "82bae19370780d87": "Kontrollera igen",
   "991c8c9cf2049469": "Installerar agentverktyg…",
   "d29cec697cb73237": "Startar agentverktyg…",
   "ac676312546f0910": "Uppdaterar agentåtkomst…",
@@ -15086,7 +15065,16 @@
   "739c6af9b23c2762": "Kunde inte inaktivera automatisk merge",
   "4567f447ab644255": "Värden nekade. Kontrollera att du har skrivåtkomst och att basgrenen inte har divergerat på ett sätt som värden inte kan merga.",
   "5aeab156de5a401f": "Värden nekade. Kontrollera att automatisk merge är aktiverat för det här repot och att du har skrivåtkomst.",
-  "359ab84295216d99": ["Stängde ", ["closed"], " av ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Stängde ", ["closed"], " av ", ["total"], " pull request"],
+        "other": ["Stängde ", ["closed"], " av ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -20964,7 +20952,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Uppdatering redo att laddas ned",
   "bf9b64067962d8fa": "Vad har ändrats",
   "bfb881c6040ecffa": [
     "Ändringar i ",
@@ -21647,6 +21634,7 @@
   "e9fa2a9e07bc739a": "Öppna på en egen sida",
   "8d190462c2dd9550": "Stäng panelen",
   "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
   "115c69de3202f664": "Öppna",
   "a7cada74ffde72c4": [
     [
@@ -21684,6 +21672,8 @@
   "381cb077d77f652c": "Avbruten",
   "44d2da5f43eb82da": "Tillbaka till listan över körningar",
   "653d4c0672c71cf7": "Avbryt körningen",
+  "d7d74ac6a9f96f6a": "Stoppa",
+  "42b633fa314d2bfd": "Continue thread",
   "3ef72248aecef948": ["tog ", ["duration"]],
   "4de86ef104523c56": [["duration"], " hittills"],
   "21e5f768537773a1": "Vad körningen rörde",
@@ -22094,5 +22084,38 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "a4c53bf5d0a7ed47": "Projektmappen uppdaterades",
+  "89b07083f1587c13": "Trådens arbetsyta uppdaterades",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
+  "58dcadb35e8e5fce": "Välj en mapp på trådens dator.",
+  "37217296b2d03faf": "Flytta till projekt…",
+  "16a8dea865f34121": "Målprojekt",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "32cfc1bf9dd250a7": "Byt projektmapp",
+  "23e7449cfd05fb45": "Välj mapp",
+  "9f7c800f44d9f94c": "Fortsätt utan projekt",
+  "8c9cb890056dbc1b": "Flytta tråden till ett projekt",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
+  "cf13d3cec58613fb": "Inget projekt",
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "1d45e88138b4a837": "Uppdatering redo att laddas ned",
+  "f44a122983fb1952": "Uppdatering redo att installeras",
+  "c8bac68c57d8335f": [
+    "Servrar till",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
