@@ -114,10 +114,17 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (bytes.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new PreviewError({ code: "archive-too-many-entries" });
+    // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
+    // field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
     let checksum = 0;
-    for (let index = 0; index < 512; index++)
-      checksum += index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-    if (checksum !== number(offset + 148, 8))
+    let signedChecksum = 0;
+    for (let index = 0; index < 512; index++) {
+      const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
+      checksum += byte;
+      signedChecksum += byte < 128 ? byte : byte - 256;
+    }
+    const storedChecksum = number(offset + 148, 8);
+    if (storedChecksum !== checksum && (storedChecksum === 0 || storedChecksum !== signedChecksum))
       throw new PreviewError({ code: "tar-header-damaged" });
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
@@ -302,7 +309,11 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
           directory: file.directory,
           // ZIP stores wall-clock time without a zone, while JSZip reads those fields as UTC.
           // Omitting "Z" marks the timestamp as wall-clock so the viewer formats its calendar date.
-          modified: Number.isNaN(file.date.getTime()) ? null : file.date.toISOString().slice(0, -1),
+          // DOS dates start in 1980; an unset (all zero) field reads as 30 Nov 1979, so it has none.
+          modified:
+            Number.isNaN(file.date.getTime()) || file.date.getUTCFullYear() < 1980
+              ? null
+              : file.date.toISOString().slice(0, -1),
         };
       });
     } else if (
