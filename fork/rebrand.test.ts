@@ -314,7 +314,10 @@ const HOLDS: ReadonlyArray<readonly [string, string]> = [
   ["apps/server/src/telemetry/AnalyticsService.ts", "FORK_USAGE_DATA_BY_DEFAULT: boolean = false;"],
   ["apps/web/src/components/chat/useComposerSend.ts", "FORK_STAR_PROMPT: boolean = false;"],
   ["apps/web/src/components/settings/SettingsPanels.tsx", "FORK_STORE_LINKS: boolean = false;"],
-  ["apps/web/src/components/settings/SettingsPanels.tsx", "title={ATTRIBUTION_TITLE} description={ATTRIBUTION}"],
+  [
+    "apps/web/src/components/settings/SettingsPanels.tsx",
+    "title={ATTRIBUTION_TITLE} description={ATTRIBUTION}",
+  ],
 ];
 for (const [file, text] of HOLDS)
   NodeTest.test(`${file} says ${text}`, () =>
