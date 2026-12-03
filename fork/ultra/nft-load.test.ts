@@ -167,7 +167,7 @@ NodeTest.test(
     NodeAssert.equal(run.status, 0, run.stderr);
     NodeAssert.match(
       render("invz-loopback.nft"),
-      /ct mark 0x7a0003f2 .*socket cgroupv2 level 2 != "system\.slice\/invz-inv2a\.service"/,
+      /ct mark 0x7a0003f2 ct direction original socket cgroupv2 level 2 "system\.slice\/invz-inv2a\.service" accept\n\s*iifname "lo" ct mark 0x7a0003f2 ct direction original reject/,
     );
     const marks =
       render("invz-egress.nft").match(/tcp dport 32768-60999 ct mark set 0x7a0003f2 accept/g) ?? [];
