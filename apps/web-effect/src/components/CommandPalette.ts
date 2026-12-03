@@ -1,4 +1,4 @@
-import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
@@ -15,15 +15,16 @@ import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { ThemeMode, ThemePaletteId } from "../lib/theme.ts";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   EnvironmentId,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
-  type ServerConfig,
   ThreadId,
 } from "@t3tools/contracts";
 import { OlderSettledCut, sameProjectRef, sameThreadRef } from "../model.ts";
+import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -73,16 +74,26 @@ import {
   PlainButton,
   Toast,
 } from "../ui/index.ts";
+import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
+import { GetStoredDraft, promptLinksOf } from "./palette/palettePromptLinks.ts";
 import {
   type CoreThemeState,
   themeDefinitions,
   themeModes,
 } from "../domain/settings/CoreThemes.ts";
+import type { StoredDraft } from "../domain/composer/composerSchemas.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveTheme } from "../queries/LiveTheme.ts";
-import { keybindingsOf } from "../lib/keybindings.ts";
+import {
+  type KeybindingCommand,
+  keybindingsOf,
+  type KeyPressLike,
+  resolveShortcutCommand,
+  threadJumpIndexFromCommand,
+} from "../lib/keybindings.ts";
 import { SearchThreadMessages } from "../queries/SearchThreadMessages.ts";
+import { makeInEnvironment } from "./palette/paletteEnvironment.ts";
 import {
   EnvironmentFeatures,
   environmentFeatures,
@@ -98,6 +109,9 @@ import {
 import {
   addProjectOperation,
   cloneStep,
+  copyReferenceItem,
+  NO_CAPABILITIES,
+  type PaletteCapabilities,
   type PaletteInputMode,
   buildPaletteGroups,
   flattenPalette,
@@ -108,6 +122,8 @@ import {
   submenuTitle,
 } from "./sidebar/paletteLogic.ts";
 import { SidebarProject, SidebarThread, sidebarThreadOf } from "./sidebar/sidebarLogic.ts";
+import { projectGroupMembers } from "../lib/projectGroups.ts";
+import { scopeProjectKey } from "./settings/CoreScopeSentence.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import {
   makeOperationRunner,
@@ -150,6 +166,7 @@ export const CommandPaletteProps = Schema.Struct({
       "new-thread",
       "add-project",
       "workspace-folder",
+      "change-theme",
     ]),
   ),
   /** The thread and kind of folder `mode: "workspace-folder"` picks. */
@@ -162,6 +179,12 @@ export const CommandPaletteProps = Schema.Struct({
   olderSettled: Schema.optional(Schema.NullOr(OlderSettledCut)),
 });
 export type CommandPaletteProps = typeof CommandPaletteProps.Type;
+
+const PaletteEnvironmentSchema = Schema.Struct({
+  id: EnvironmentId,
+  label: Schema.String,
+  primary: Schema.Boolean,
+});
 
 const InputMode = Schema.Literals([
   "add-project-path",
@@ -206,7 +229,7 @@ export const CommandPaletteModel = Schema.Struct({
     }),
   ),
   /** Connected environments with display labels, for the add-project machine step. */
-  environments: Schema.Array(Schema.Struct({ id: EnvironmentId, label: Schema.String })),
+  environments: Schema.Array(PaletteEnvironmentSchema),
   /** The time rows are ranked and labelled at, from the clock while the palette is open. */
   now: Schema.String,
   /** File or content search results for `searchQuery`. */
@@ -219,6 +242,8 @@ export const CommandPaletteModel = Schema.Struct({
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
   linkPullRequestThread: Schema.NullOr(ScopedThreadRef),
+  /** The thread whose Share with guest dialog is open; it outlives the palette too. */
+  guestShareThread: Schema.NullOr(ScopedThreadRef),
   /** The folder pick's thread while `inputMode` is "workspace-folder", and its move in flight. */
   workspaceFolder: Schema.NullOr(WorkspaceFolderTarget),
   workspaceFolderPending: Schema.Boolean,
@@ -246,6 +271,8 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
   OpenedWithQuery: { query: Schema.String },
   OpenedNewThreadPicker: {},
+  /** `theme.select`: opened on the Change theme submenu, as apps/web's OpenChangeTheme. */
+  OpenedChangeTheme: {},
   /** Opened on the add-project flow: its machine step, or its sources with one machine. */
   OpenedAddProject: {},
   /** The desktop app's "Open in Finder" on the add-project path step. */
@@ -259,9 +286,11 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   },
   FailedProjectSearch: { query: Schema.String, message: Schema.String },
   ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
-  ReceivedEnvironments: {
-    environments: Schema.Array(Schema.Struct({ id: EnvironmentId, label: Schema.String })),
-  },
+  ReceivedEnvironments: { environments: Schema.Array(PaletteEnvironmentSchema) },
+  /** A keybinding pressed in the search field, which picks the row it labels. */
+  PressedShortcut: { command: Schema.String },
+  RestartedAgentSession: {},
+  ClosedGuestShare: {},
   StartedTriage: { thread: ScopedThreadRef },
   FailedTriage: { description: Schema.String },
   ClosedLinkPullRequest: {},
@@ -308,6 +337,8 @@ export const CommandPaletteEvents = UiSchema.TaggedEnum({
   RequestedMoveThreadWorkspace: { thread: ScopedThreadRef },
   /** A file picked in file or content search; `line` is 1-based, or 0 for the top. */
   RequestedOpenFile: { cwd: Schema.String, path: Schema.String, line: Schema.Number },
+  /** F6's "Focus Next/Previous Workspace Area", once the palette has closed. */
+  RequestedFocusWorkspaceArea: { backward: Schema.Boolean },
 });
 export type CommandPaletteEvents = typeof CommandPaletteEvents.Type;
 
@@ -424,27 +455,37 @@ export class PickProjectFolder extends Command.Service<PickProjectFolder>()(
   );
 }
 
+/** apps/web's restart: on the thread's own environment, which keeps the conversation. */
 export class RestartAgentSession extends Command.Service<RestartAgentSession>()(
   "commandPalette/RestartAgentSession",
   {
-    args: { threadId: ThreadId, instanceId: ProviderInstanceId, cwd: Schema.String },
-    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+    args: {
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      instanceId: ProviderInstanceId,
+      cwd: Schema.String,
+    },
+    success: CommandPaletteMessage,
   },
 ) {
   static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ComposerApi.ComposerApi;
-      return (input) =>
-        api.restartAgentSession(input).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              CommandPaletteMessage.FailedPaletteOperation({
-                message: ComposerApi.composerErrorText(error),
-              }),
-          }),
-        );
-    }),
+    Effect.map(
+      makeInEnvironment,
+      (inEnvironment) =>
+        ({ environmentId, ...input }) =>
+          inEnvironment(
+            environmentId,
+            Effect.flatMap(ComposerApi.ComposerApi, (api) => api.restartAgentSession(input)),
+          ).pipe(
+            Effect.match({
+              onSuccess: () => CommandPaletteMessage.RestartedAgentSession(),
+              onFailure: (error) =>
+                CommandPaletteMessage.FailedPaletteOperation({
+                  message: ComposerApi.composerErrorText(error),
+                }),
+            }),
+          ),
+    ),
   );
 }
 
@@ -620,35 +661,122 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
 
 /** What the palette's queries hold that its rows read. */
 interface PaletteResults {
-  readonly messages: AsyncResult.AsyncResult<
-    SidebarApi.ThreadSearchResults,
-    SidebarApi.SidebarError
-  >;
+  readonly messages: Component.KeyedResults<typeof SearchThreadMessages>;
   readonly theme: AsyncResult.AsyncResult<CoreThemeState, never>;
-  readonly config: AsyncResult.AsyncResult<ServerConfig, never>;
+  readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
+  readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
 }
 
-const NO_MATCHES = { matches: [], threads: [] } as const;
+const NO_MATCHES = { matches: [], threads: [], pending: false, error: null } as const;
 const searchedThreads = new WeakMap<
-  SidebarApi.ThreadSearchResults,
+  PaletteResults["messages"],
   {
     readonly matches: ReadonlyArray<ThreadMessageMatch>;
     readonly threads: ReadonlyArray<SidebarThread>;
+    readonly pending: boolean;
+    readonly error: SidebarApi.SidebarError | null;
   }
 >();
 
-/** The message search's results for the typed query; a kept result for older args shows none. */
-function messageSearchOf(result: PaletteResults["messages"]) {
-  if (!AsyncResult.isSuccess(result) || result.waiting) return NO_MATCHES;
-  const cached = searchedThreads.get(result.value);
+/** Every environment's message search for the typed query; an unsettled one adds nothing yet. */
+function messageSearchOf(results: PaletteResults["messages"]) {
+  if (results.length === 0) return NO_MATCHES;
+  const cached = searchedThreads.get(results);
   if (cached !== undefined) return cached;
+  const settled = results.flatMap((entry) =>
+    AsyncResult.isSuccess(entry.result) && !entry.result.waiting ? [entry.result.value] : [],
+  );
   const search = {
-    matches: result.value.matches,
-    threads: result.value.threads.map(sidebarThreadOf),
+    matches: settled.flatMap((value) => value.matches),
+    threads: settled.flatMap((value) => value.threads.map(sidebarThreadOf)),
+    pending: results.some((entry) => entry.result.waiting),
+    error: results.reduce<SidebarApi.SidebarError | null>(
+      (found, entry) => found ?? Option.getOrNull(AsyncResult.error(entry.result)),
+      null,
+    ),
   };
-  searchedThreads.set(result.value, search);
+  searchedThreads.set(results, search);
   return search;
 }
+
+const configIn = (configs: PaletteResults["configs"], environmentId: EnvironmentId | null) => {
+  const entry = configs.find((candidate) => candidate.args.environmentId === environmentId);
+  return entry !== undefined && AsyncResult.isSuccess(entry.result) ? entry.result.value : null;
+};
+
+/** What the environments' configs allow, as apps/web reads each from its server config. */
+function capabilitiesOf(
+  props: CommandPaletteProps,
+  configs: PaletteResults["configs"],
+): PaletteCapabilities {
+  const loaded = configs.flatMap((entry) =>
+    AsyncResult.isSuccess(entry.result)
+      ? [{ environmentId: entry.args.environmentId, config: entry.result.value }]
+      : [],
+  );
+  if (loaded.length === 0) return NO_CAPABILITIES;
+  const scratchRoots = loaded.flatMap(({ environmentId, config }) =>
+    config.scratchWorkspaceRoot == null
+      ? []
+      : [{ environmentId, root: config.scratchWorkspaceRoot }],
+  );
+  const offersScratch = (environmentId: EnvironmentId | null | undefined) =>
+    environmentId != null && scratchRoots.some((root) => root.environmentId === environmentId);
+  const screen = screenEnvironmentId(props);
+  // apps/web's scratchEnvironmentId: the primary, else the screen's, else the only one offering.
+  const scratchEnvironmentId = offersScratch(props.primaryEnvironmentId)
+    ? (props.primaryEnvironmentId ?? null)
+    : offersScratch(screen)
+      ? screen
+      : scratchRoots.length === 1
+        ? (scratchRoots[0]?.environmentId ?? null)
+        : null;
+  const thread =
+    props.activeThread == null ? null : configIn(configs, props.activeThread.environmentId);
+  return {
+    pullRequests: true,
+    issues: loaded.some(({ config }) => config.environment.capabilities.issues === true),
+    workflows: loaded.some(({ config }) => config.settings.workflowsEnabled),
+    projectOrganization: loaded.flatMap(({ environmentId, config }) =>
+      config.environment.capabilities.projectOrganization === true ? [environmentId] : [],
+    ),
+    newProjects: loaded.flatMap(({ environmentId, config }) =>
+      config.newProjectsRoot === undefined ? [] : [environmentId],
+    ),
+    scratchEnvironmentId,
+    scratchRoots,
+    guestSharing:
+      thread !== null &&
+      thread.settings.guestSharingEnabled &&
+      managedCapabilityDenial(thread.managedPolicy, "connect") === undefined,
+    threadFind: thread?.threadFind === true,
+  };
+}
+
+/** apps/web's prompt links for the open thread's saved draft, with its repository and model. */
+function promptLinksFor(props: CommandPaletteProps, results: PaletteResults) {
+  const draft = Option.getOrNull(AsyncResult.value(results.draft));
+  const thread = threadIn(props, props.activeThread ?? null);
+  if (draft === null || thread === undefined) return null;
+  const driver =
+    configIn(results.configs, thread.environmentId)?.providers.find(
+      (provider) => provider.instanceId === thread.provider,
+    )?.driver ?? null;
+  return promptLinksOf({
+    draft: draft.text,
+    repositoryIdentity: projectIn(props, thread.groupProject)?.repositoryIdentity,
+    provider: driver,
+    model: thread.model,
+  });
+}
+
+/** The primary server's keymap, which the rows' shortcut labels and in-palette keys follow. */
+const keybindingsIn = (props: CommandPaletteProps, configs: PaletteResults["configs"]) => {
+  const entry = configs.find(
+    (candidate) => candidate.args.environmentId === props.primaryEnvironmentId,
+  );
+  return keybindingsOf(entry?.result ?? AsyncResult.initial());
+};
 
 // One update and the render after it ask for the same groups; build them once per Model.
 const builtGroups = new WeakMap<
@@ -674,7 +802,8 @@ function groupsFor(
     built.m === m &&
     built.results.messages === results.messages &&
     built.results.theme === results.theme &&
-    built.results.config === results.config
+    built.results.configs === results.configs &&
+    built.results.draft === results.draft
   ) {
     return built.groups;
   }
@@ -699,6 +828,7 @@ function buildGroups(
     model.query === props.initialQuery
       ? props.linkedThreads
       : null;
+  const search = messageSearchOf(results.messages);
   const groups = buildPaletteGroups(
     {
       activeThread: props.activeThread ?? null,
@@ -709,9 +839,11 @@ function buildGroups(
       theme: props.theme,
       query: model.query,
       submenu: model.submenu,
-      messageMatches: messageSearchOf(results.messages).matches,
-      olderThreads: messageSearchOf(results.messages).threads,
+      messageMatches: search.matches,
+      olderThreads: search.threads,
       environments: model.environments,
+      capabilities: capabilitiesOf(props, results.configs),
+      promptLinks: promptLinksFor(props, results),
       now: model.now,
       ...featuresOnScreen(props, model),
       workspaceMovesAvailable:
@@ -725,7 +857,7 @@ function buildGroups(
             currentThemeId: currentThemeIdOf(results.theme.value, props.theme),
           }
         : {}),
-      keybindings: keybindingsOf(results.config),
+      keybindings: keybindingsIn(props, results.configs),
     },
     m,
   );
@@ -745,6 +877,7 @@ type Resolution =
     }
   | {
       readonly kind: "restart";
+      readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
@@ -752,6 +885,9 @@ type Resolution =
   | { readonly kind: "triage" }
   | { readonly kind: "without-project" }
   | { readonly kind: "link-pull-request"; readonly thread: ScopedThreadRef }
+  | { readonly kind: "guest-share"; readonly thread: ScopedThreadRef }
+  | { readonly kind: "project-settings"; readonly projectKey: string }
+  | { readonly kind: "focus-area"; readonly backward: boolean }
   | { readonly kind: "theme"; readonly themeId: string; readonly half: "light" | "dark" | null }
   | { readonly kind: "none" };
 
@@ -871,6 +1007,7 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
     case "RestartAgentSession":
       return {
         kind: "restart",
+        environmentId: action.environmentId,
         threadId: action.threadId,
         instanceId: action.instanceId,
         cwd: action.cwd,
@@ -883,6 +1020,18 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       return { kind: "theme", themeId: action.themeId, half: action.half };
     case "FindInThread":
       return events(CommandPaletteEvents.RequestedFindInThread());
+    case "FocusWorkspaceArea":
+      return { kind: "focus-area", backward: action.backward };
+    case "OpenProjectSettings": {
+      const project = projectIn(props, action.project);
+      return project === undefined
+        ? { kind: "none" }
+        : { kind: "project-settings", projectKey: scopeProjectKey(project) };
+    }
+    case "ShareWithGuest":
+      return { kind: "guest-share", thread: action.thread };
+    case "CopyPromptLink":
+      return { kind: "operations", operations: [SidebarOperation.CopyText({ text: action.link })] };
     case "StartTriage":
       return { kind: "triage" };
     case "StartWithoutProject":
@@ -1099,34 +1248,46 @@ const CommandPaletteDef = Html.component({
   events: CommandPaletteEvents,
   reads: { i18n: I18n },
   queries: {
-    // The primary's threads, as the shell lists them; typed text waits for a pause.
+    // Every connected environment's threads, as apps/web; typed text waits for a pause.
     messages: {
-      query: SearchThreadMessages,
+      queryMany: SearchThreadMessages,
       debounce: "200 millis",
       args: ({ props, model }) => {
         const query = model.query.trim();
         return !props.open ||
-          props.primaryEnvironmentId == null ||
           model.inputMode !== null ||
           model.submenu !== null ||
           model.query.startsWith(">") ||
           query.length < MESSAGE_SEARCH_MIN_LENGTH
-          ? undefined
-          : {
-              environmentId: props.primaryEnvironmentId,
+          ? []
+          : model.environments.map(({ id }) => ({
+              environmentId: id,
               query,
-              ...(props.olderSettled ? { olderSettledBefore: props.olderSettled.before } : {}),
-            };
+              // The older-settled cut is the primary shell's.
+              ...(props.olderSettled && id === props.primaryEnvironmentId
+                ? { olderSettledBefore: props.olderSettled.before }
+                : {}),
+            }));
       },
     },
     theme: { query: LiveTheme, args: () => ({}) },
-    // The primary server's keymap, which the rows' shortcut labels follow.
-    config: {
-      query: LiveServerConfig,
+    // Each connected server's config: the primary's keymap, and what each allows.
+    configs: {
+      queryMany: LiveServerConfig,
+      args: ({ props, model }) => {
+        const ids = new Set(model.environments.map(({ id }) => id));
+        if (props.primaryEnvironmentId != null) ids.add(props.primaryEnvironmentId);
+        return [...ids].map((environmentId) => ({ environmentId }));
+      },
+      restore: false,
+    },
+    // The open thread's saved draft, which its prompt links carry.
+    draft: {
+      query: GetStoredDraft,
       args: ({ props }) =>
-        props.primaryEnvironmentId == null
-          ? undefined
-          : { environmentId: props.primaryEnvironmentId },
+        props.open && props.activeThread != null
+          ? { key: threadKey(props.activeThread) }
+          : undefined,
       restore: false,
     },
   },
@@ -1215,6 +1376,25 @@ const choose = (item: PaletteItem | undefined) =>
         return $.evolve({ ...reset, linkPullRequestThread: resolution.thread }).emit(
           CommandPaletteEvents.RequestedClose(),
         );
+      case "guest-share":
+        return $.evolve({ ...reset, guestShareThread: resolution.thread }).emit(
+          CommandPaletteEvents.RequestedClose(),
+        );
+      case "project-settings":
+        return $.evolve(reset)
+          .run(
+            Router.push(
+              AppRoute,
+              AppRoute.ProjectLanding({ params: { projectKey: resolution.projectKey } }),
+            ).pipe(Command.asNoop),
+          )
+          .emit(CommandPaletteEvents.RequestedClose());
+      case "focus-area":
+        // Closing first hands focus back to the page, so the move starts from there.
+        return $.evolve(reset).emit(
+          CommandPaletteEvents.RequestedClose(),
+          CommandPaletteEvents.RequestedFocusWorkspaceArea({ backward: resolution.backward }),
+        );
       case "theme":
         return $.evolve(reset)
           .run(SelectInstalledTheme.make({ themeId: resolution.themeId, half: resolution.half }))
@@ -1223,6 +1403,7 @@ const choose = (item: PaletteItem | undefined) =>
         return $.evolve(reset)
           .run(
             RestartAgentSession.make({
+              environmentId: resolution.environmentId,
               threadId: resolution.threadId,
               instanceId: resolution.instanceId,
               cwd: resolution.cwd,
@@ -1230,6 +1411,97 @@ const choose = (item: PaletteItem | undefined) =>
           )
           .emit(CommandPaletteEvents.RequestedClose());
     }
+  });
+
+const PALETTE_SHORTCUTS: ReadonlySet<string> = new Set([
+  "thread.pin",
+  "thread.copyReference",
+  "chat.find",
+  "chat.new",
+  "chat.newLocal",
+  "chat.newWithoutProject",
+]);
+
+/** The palette's own keys, as apps/web's handleKeyDown; the page ignores them while it shows. */
+function paletteShortcut(
+  press: KeyPressLike,
+  keybindings: CommandPaletteKeybindings,
+  items: ReadonlyArray<PaletteItem>,
+): KeybindingCommand | null {
+  if (!press.meta && !press.ctrl && !press.alt) return null;
+  const command = resolveShortcutCommand(press, {
+    keybindings,
+    context: { editableFocus: true, modelPickerOpen: false },
+  });
+  if (command === null) return null;
+  if (threadJumpIndexFromCommand(command) !== null) return command;
+  if (!PALETTE_SHORTCUTS.has(command)) return null;
+  // A new-thread key with no row to pick keeps its usual meaning.
+  return command.startsWith("chat.new") && !items.some((item) => item.command === command)
+    ? null
+    : command;
+}
+
+type CommandPaletteKeybindings = ReturnType<typeof keybindingsOf>;
+
+const pressedShortcut = (command: string) =>
+  CommandPaletteDef.update(($) => {
+    const items = itemsOf($);
+    if (command === "thread.pin") {
+      // Pins the highlighted project row, as its trailing pin button does in apps/web.
+      const action = items[$.model.activeIndex]?.action;
+      if (action?._tag !== "CreateThread") return $.model;
+      const project = projectIn($.props, action.project);
+      const organizing = capabilitiesOf($.props, $.queries.configs).projectOrganization;
+      if (
+        project === undefined ||
+        !projectGroupMembers(project).every((member) => organizing.includes(member.environmentId))
+      ) {
+        return $.model;
+      }
+      return $.run(
+        RunPaletteOperations.make({
+          operations: [
+            SidebarOperation.PinProject({
+              project: project.ref,
+              members: projectGroupMembers(project),
+              pinned: project.pinned !== true,
+            }),
+          ],
+        }),
+      );
+    }
+    if (command === "thread.copyReference") {
+      const thread = threadIn($.props, $.props.activeThread ?? null);
+      if (thread === undefined) return $.model;
+      const m = messagesFor($.reads.i18n.locale);
+      return $.combine(
+        choose(
+          copyReferenceItem(thread, { m, keyed: (key) => ({ command: key, shortcut: undefined }) }),
+        ),
+      );
+    }
+    if (command === "chat.find") {
+      if ($.props.activeThread == null) return $.model;
+      if (capabilitiesOf($.props, $.queries.configs).threadFind) {
+        return $.evolve(reset).emit(
+          CommandPaletteEvents.RequestedFindInThread(),
+          CommandPaletteEvents.RequestedClose(),
+        );
+      }
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve(reset)
+        .send(
+          Toast.Owner,
+          Toast.add({
+            id: "thread-find-unavailable",
+            title: m(msg("Thread search is unavailable on this server.")),
+            description: m(msg("Update the server to enable it.")),
+          }),
+        )
+        .emit(CommandPaletteEvents.RequestedClose());
+    }
+    return $.combine(choose(items.find((item) => item.command === command)));
   });
 
 /** apps/web submitBrowseFolder's change-workspace-folder branch: move, then close on success. */
@@ -1264,6 +1536,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     ...reset,
     features: null,
     linkPullRequestThread: null,
+    guestShareThread: null,
     environments: [],
     now: "",
     workspaceMoves: null,
@@ -1341,7 +1614,34 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.workspaceFolderPending
         ? $.model
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
-    FailedPaletteOperation: ($, { message }) => $.evolve({ error: message }),
+    // A closed palette shows nothing, so a failure that lands after it closed is a toast.
+    FailedPaletteOperation: ($, { message }) => {
+      if ($.props.open) return $.evolve({ error: message });
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-command",
+          variant: "error",
+          title: m(msg("Unable to run command")),
+          description: m(message),
+        }),
+      );
+    },
+    RestartedAgentSession: ($) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-restart-agent-session",
+          variant: "success",
+          title: m(msg("Agent session will restart")),
+          description: m(msg("Your next message restarts the agent. This conversation is kept.")),
+        }),
+      );
+    },
+    PressedShortcut: ($, { command }) => $.combine(pressedShortcut(command)),
+    ClosedGuestShare: ($) => $.evolve({ guestShareThread: null }),
     AddedProject: ($, { project }) =>
       $.emit(CommandPaletteEvents.RequestedCreateThread({ project })).emit(
         CommandPaletteEvents.RequestedClose(),
@@ -1374,6 +1674,10 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     },
     OpenedNewThreadPicker: ($) =>
       $.evolve({ ...reset, submenu: "new-thread-in", activeIndex: -1 }).run(
+        HtmlCommand.focus(PaletteInput, () => Component.noop),
+      ),
+    OpenedChangeTheme: ($) =>
+      $.evolve({ ...reset, submenu: "theme", activeIndex: -1 }).run(
         HtmlCommand.focus(PaletteInput, () => Component.noop),
       ),
     OpenedWithQuery: ($, { query }) =>
@@ -1456,6 +1760,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   .map((entry) => ({
                     id: entry.environmentId,
                     label: Environments.environmentDisplayLabel(entry, entries),
+                    primary: entry.primary,
                   })),
               }),
             ),
@@ -1505,9 +1810,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 ? [CommandPaletteMessage.OpenedNewThreadPicker()]
                 : mode === "add-project"
                   ? [CommandPaletteMessage.OpenedAddProject()]
-                  : mode === "workspace-folder" && workspaceFolder !== null
-                    ? [CommandPaletteMessage.OpenedWorkspaceFolder({ target: workspaceFolder })]
-                    : [],
+                  : mode === "change-theme"
+                    ? [CommandPaletteMessage.OpenedChangeTheme()]
+                    : mode === "workspace-folder" && workspaceFolder !== null
+                      ? [CommandPaletteMessage.OpenedWorkspaceFolder({ target: workspaceFolder })]
+                      : [],
         );
       },
     ),
@@ -1535,10 +1842,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
             children: [],
           });
         const groups = groupsFor(h.props, model, m, h.queries);
-        const messageSearchError = Option.match(AsyncResult.error(h.queries.messages), {
-          onNone: () => null,
-          onSome: (error) => m(SidebarApi.sidebarErrorText(error)),
-        });
+        const messageSearch = messageSearchOf(h.queries.messages);
+        const keybindings = keybindingsIn(h.props, h.queries.configs);
         const items = flattenPalette(groups);
         const activeIndex = Math.min(model.activeIndex, Math.max(0, items.length - 1));
         const activeId = items[activeIndex]?.id;
@@ -1614,9 +1919,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
                   .on(
                     "keydown",
-                    ({ key, composing }) => {
-                      if (composing) return undefined;
-                      switch (key) {
+                    (press) => {
+                      if (press.composing) return undefined;
+                      const command = paletteShortcut(press, keybindings, items);
+                      if (command !== null)
+                        return CommandPaletteMessage.PressedShortcut({ command });
+                      switch (press.key) {
                         case "ArrowDown":
                           return CommandPaletteMessage.MovedSelection({ delta: 1 });
                         case "ArrowUp":
@@ -1645,12 +1953,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                   ),
               ),
             ),
-            (model.error ?? messageSearchError) !== null &&
+            model.error !== null &&
               !searchMode &&
               h.div
                 .attr("role", "alert")
                 .class("border-y border-error/30 bg-error-surface px-4 py-2 text-xs text-error")
-                .children(model.error ?? messageSearchError),
+                .children(model.error),
             h.div
               .attr("id", "command-palette-results")
               .attr("role", "listbox")
@@ -1682,7 +1990,13 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                           .children(
                             searchMode
                               ? searchEmptyState(h.props, model, m)
-                              : m(msg("No matching commands, projects, or threads.")),
+                              : messageSearch.pending
+                                ? m(msg("Searching thread messages…"))
+                                : messageSearch.error !== null
+                                  ? m(msg("Couldn't search thread messages."))
+                                  : model.query.startsWith(">")
+                                    ? m(msg("No matching actions."))
+                                    : m(msg("No matching commands, projects, or threads.")),
                           )
                       : groups.map((group, groupIndex) =>
                           h.div
@@ -1734,7 +2048,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                         "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                       )
                       .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
-                  : null,
+                  : // In the footer, so the list keeps its height while message results arrive.
+                    messageSearch.pending &&
+                      items.length > 0 &&
+                      h.span
+                        .class("text-xs text-muted-foreground")
+                        .children(m(msg("Searching messages…"))),
               ),
           ],
         });
@@ -1751,6 +2070,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           },
           onEmit: () => CommandPaletteMessage.ClosedLinkPullRequest(),
         }),
+      model.guestShareThread !== null &&
+        GuestShareDialog(h, {
+          key: `guest-share:${threadKey(model.guestShareThread)}`,
+          props: { thread: model.guestShareThread },
+          onEmit: () => CommandPaletteMessage.ClosedGuestShare(),
+        }),
     );
   },
 });
@@ -1766,5 +2091,6 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(SearchProjectFiles.layer),
   Component.provide(StartTriage.layer),
   Component.provide(SelectInstalledTheme.layer),
+  Component.provide(GetStoredDraft.layer),
   Component.provide(MoveThreadWorkspace.layer),
 );

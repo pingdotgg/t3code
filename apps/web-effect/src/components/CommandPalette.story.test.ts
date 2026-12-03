@@ -4,7 +4,12 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { CommandPaletteMessage, CommandPaletteNoDeps } from "./CommandPalette.ts";
+import { Toast } from "../ui/index.ts";
+import {
+  CommandPaletteEvents,
+  CommandPaletteMessage,
+  CommandPaletteNoDeps,
+} from "./CommandPalette.ts";
 
 const props = {
   open: true,
@@ -24,7 +29,7 @@ describe("CommandPalette", () => {
   it.effect("arrow keys scroll the row they move to into view", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("config");
+      s.keepPending("theme").keepPending("configs");
       s.send(CommandPaletteMessage.Ticked({ now: NOW }))
         .send(CommandPaletteMessage.MovedSelection({ delta: 1 }))
         .expectExact(HtmlCommand.ScrollIntoView);
@@ -37,21 +42,65 @@ describe("CommandPalette", () => {
     }),
   );
 
-  it.effect("searches messages only for a typed query of two letters or more", () =>
+  it.effect("searches every connected environment's messages for two letters or more", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(CommandPaletteNoDeps, props);
-      s.keepPending("theme").keepPending("config");
-      s.send(CommandPaletteMessage.Ticked({ now: NOW })).send(
-        CommandPaletteMessage.UpdatedQuery({ value: "a" }),
-      );
-      assert.isUndefined(messageSearchArgs(s));
+      s.keepPending("theme").keepPending("configs");
+      s.send(
+        CommandPaletteMessage.ReceivedEnvironments({
+          environments: [{ id: memoryEnvironmentId, label: "Local", primary: true }],
+        }),
+      )
+        .send(CommandPaletteMessage.Ticked({ now: NOW }))
+        .send(CommandPaletteMessage.UpdatedQuery({ value: "a" }));
+      assert.deepStrictEqual(messageSearchArgs(s), []);
       s.send(CommandPaletteMessage.UpdatedQuery({ value: " ab " })).keepPending("messages");
-      assert.deepStrictEqual(messageSearchArgs(s), {
-        environmentId: memoryEnvironmentId,
-        query: "ab",
-      });
+      assert.deepStrictEqual(messageSearchArgs(s), [
+        { environmentId: memoryEnvironmentId, query: "ab" },
+      ]);
       s.send(CommandPaletteMessage.UpdatedQuery({ value: ">ab" }));
-      assert.isUndefined(messageSearchArgs(s));
+      assert.deepStrictEqual(messageSearchArgs(s), []);
+    }),
+  );
+
+  it.effect("a failure after the palette closed is a toast, not a hidden error", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, { ...props, open: false });
+      s.keepPending("theme").keepPending("configs");
+      s.send(CommandPaletteMessage.FailedPaletteOperation({ message: "Copy failed" }));
+      assert.isNull(s.model.error);
+      s.sent(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-command",
+          variant: "error",
+          title: "Unable to run command",
+          description: "Copy failed",
+        }),
+      );
+      s.send(CommandPaletteMessage.RestartedAgentSession()).sent(
+        Toast.Owner,
+        Toast.add({
+          id: "palette-restart-agent-session",
+          variant: "success",
+          title: "Agent session will restart",
+          description: "Your next message restarts the agent. This conversation is kept.",
+        }),
+      );
+    }),
+  );
+
+  it.effect("focus next workspace area closes the palette before moving focus", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(CommandPaletteNoDeps, props);
+      s.keepPending("theme").keepPending("configs");
+      s.send(CommandPaletteMessage.Ticked({ now: NOW })).send(
+        CommandPaletteMessage.PressedItem({ paletteItemId: "action:workspace-focus:1" }),
+      );
+      s.emitted(
+        CommandPaletteEvents.RequestedClose(),
+        CommandPaletteEvents.RequestedFocusWorkspaceArea({ backward: false }),
+      );
     }),
   );
 });

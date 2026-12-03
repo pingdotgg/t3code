@@ -9,10 +9,15 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { THEME_PALETTE_OPTIONS, type ThemeMode, type ThemePaletteId } from "../../lib/theme.ts";
-import { type KeybindingCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
+import {
+  type KeybindingCommand,
+  shortcutLabelForCommand,
+  threadJumpCommandForIndex,
+} from "../../lib/keybindings.ts";
 import { projectGroupMembers } from "../../lib/projectGroups.ts";
 import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model.ts";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 import {
   addProjectRemoteSourceLabel,
@@ -32,6 +37,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { SettingsSectionId } from "../../routes.ts";
+import type { PromptLinks } from "../palette/palettePromptLinks.ts";
 import {
   availableSettingsSearchItems,
   NO_ENVIRONMENT_AVAILABILITY,
@@ -82,6 +88,7 @@ export type PaletteAction =
     }
   | {
       readonly _tag: "RestartAgentSession";
+      readonly environmentId: EnvironmentId;
       readonly threadId: ThreadId;
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
@@ -95,6 +102,10 @@ export type PaletteAction =
       readonly half: "light" | "dark" | null;
     }
   | { readonly _tag: "FindInThread" }
+  | { readonly _tag: "FocusWorkspaceArea"; readonly backward: boolean }
+  | { readonly _tag: "OpenProjectSettings"; readonly project: ScopedProjectRef }
+  | { readonly _tag: "ShareWithGuest"; readonly thread: ScopedThreadRef }
+  | { readonly _tag: "CopyPromptLink"; readonly link: string }
   | { readonly _tag: "StartTriage" }
   | { readonly _tag: "StartWithoutProject" }
   | { readonly _tag: "ShowLinkedItems"; readonly thread: ScopedThreadRef }
@@ -136,7 +147,42 @@ export interface PaletteTheme {
 export interface PaletteEnvironment {
   readonly id: EnvironmentId;
   readonly label: string;
+  readonly primary: boolean;
 }
+
+/** What the environments' server configs allow, for the rows that depend on them. */
+export interface PaletteCapabilities {
+  /** Some environment's config loaded, so the pull request list has a source. */
+  readonly pullRequests: boolean;
+  readonly issues: boolean;
+  readonly workflows: boolean;
+  /** The environments whose servers can pin and archive projects. */
+  readonly projectOrganization: ReadonlyArray<EnvironmentId>;
+  /** The environments with a folder for new projects. */
+  readonly newProjects: ReadonlyArray<EnvironmentId>;
+  /** The environment "New thread without a project" starts in, as apps/web's scratchEnvironmentId. */
+  readonly scratchEnvironmentId: EnvironmentId | null;
+  /** Each environment's scratch folder, whose project the picker shows as "No project". */
+  readonly scratchRoots: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly root: string;
+  }>;
+  /** The open thread's environment: guest links are on, and it searches its threads. */
+  readonly guestSharing: boolean;
+  readonly threadFind: boolean;
+}
+
+export const NO_CAPABILITIES: PaletteCapabilities = {
+  pullRequests: false,
+  issues: false,
+  workflows: false,
+  projectOrganization: [],
+  newProjects: [],
+  scratchEnvironmentId: null,
+  scratchRoots: [],
+  guestSharing: false,
+  threadFind: false,
+};
 
 export interface PaletteItem {
   /** The row's DOM id and React-style key; thread rows embed the thread's `threadKey`. */
@@ -148,7 +194,11 @@ export interface PaletteItem {
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
+  /** The keybinding `shortcut` labels; pressed in the palette, it picks this row. */
+  readonly command?: KeybindingCommand | undefined;
   readonly keywords: ReadonlyArray<string>;
+  /** Ranked last in its group, as apps/web's secondary settings rows. */
+  readonly secondary?: boolean | undefined;
   readonly action: PaletteAction;
   readonly disabled?: boolean;
   readonly thread?: SidebarThread;
@@ -187,6 +237,9 @@ export interface PaletteInput {
   readonly olderThreads?: ReadonlyArray<SidebarThread> | undefined;
   /** Connected environments; with two or more, adding a project asks which one first. */
   readonly environments?: ReadonlyArray<PaletteEnvironment> | undefined;
+  readonly capabilities?: PaletteCapabilities | undefined;
+  /** Links to the open thread's saved draft, when it has one that fits in a link. */
+  readonly promptLinks?: PromptLinks | null | undefined;
   readonly now: string;
   /** The machine on screen can run in-app triage. */
   readonly triageAvailable?: boolean | undefined;
@@ -208,7 +261,12 @@ export interface PaletteInput {
 /** The input plus the resolvers every label goes through, so search matches the shown text. */
 interface PaletteContext extends PaletteInput {
   readonly m: M;
-  readonly shortcut: (command: string) => string | undefined;
+  readonly caps: PaletteCapabilities;
+  /** A row's `command` and the label of its shortcut. */
+  readonly keyed: (command: KeybindingCommand) => {
+    readonly command: KeybindingCommand;
+    readonly shortcut: string | undefined;
+  };
 }
 
 const SETTINGS_LABELS: Readonly<Record<string, string>> = {
@@ -269,6 +327,7 @@ function settingSearchItems(m: M): ReadonlyArray<PaletteItem> {
       id: `setting:${item.id}`,
       label: m(item.title),
       description: m(msg`Settings · ${{ section }}`),
+      ...(item.secondary ? { secondary: true } : {}),
       // The English and the displayed language both match, as in the settings search.
       keywords: [item.title, sectionLabel, ...(item.searchTerms ?? [])].flatMap((term) => [
         m(term),
@@ -294,17 +353,28 @@ const findProject = (input: Pick<PaletteInput, "projects">, ref: ScopedProjectRe
     ? undefined
     : input.projects.find((candidate) => sameProjectRef(candidate.ref, ref));
 
+/** The open thread's project, which its pin and settings rows act on. */
+function currentProject(input: PaletteContext): SidebarProject | undefined {
+  return findProject(input, findThread(input, input.activeThread)?.groupProject);
+}
+
 function activeProject(input: PaletteContext): SidebarProject | undefined {
-  const thread = findThread(input, input.activeThread);
   return (
-    findProject(input, thread?.groupProject) ??
+    currentProject(input) ??
     sortProjects(input.projects).find((project) => project.archived !== true)
   );
 }
 
+/** The environment's own "No project" home, which the picker offers as its own row. */
+const isScratch = (input: PaletteContext, project: SidebarProject) =>
+  input.caps.scratchRoots.some(
+    (scratch) =>
+      scratch.environmentId === project.environmentId && isScratchProject(project, scratch.root),
+  );
+
 function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyArray<PaletteItem> {
   return sortProjects(input.projects)
-    .filter((project) => project.archived !== true)
+    .filter((project) => project.archived !== true && !isScratch(input, project))
     .map((project) => ({
       id: `${idPrefix}:${projectKey(project.ref)}`,
       label: project.title,
@@ -313,6 +383,8 @@ function projectThreadItems(input: PaletteContext, idPrefix: string): ReadonlyAr
       action: { _tag: "CreateThread", project: project.ref },
     }));
 }
+
+export const NEW_THREAD_NO_PROJECT_ID = "new-in:no-project";
 
 /** apps/web's "New thread in..." rows: the current project first, each with its machine. */
 function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
@@ -337,7 +409,37 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   });
   const isCurrent = (row: PaletteItem) =>
     row.action._tag === "CreateThread" && isCurrentProject(row.action.project);
-  return [...rows.filter(isCurrent), ...rows.filter((row) => !isCurrent(row))];
+  const ordered = [...rows.filter(isCurrent), ...rows.filter((row) => !isCurrent(row))];
+  if (input.caps.scratchEnvironmentId === null) return ordered;
+  // apps/web's newThreadNoProjectIndex: after the pinned projects and the first other one.
+  const pinned = ordered.filter(
+    (row) =>
+      row.action._tag === "CreateThread" && findProject(input, row.action.project)?.pinned === true,
+  ).length;
+  const at = Math.min(pinned + 1, ordered.length);
+  return [
+    ...ordered.slice(0, at),
+    {
+      id: NEW_THREAD_NO_PROJECT_ID,
+      label: m(msg("No project")),
+      ...input.keyed("chat.newWithoutProject"),
+      keywords: ["no project", "without project", "none"],
+      action: { _tag: "StartWithoutProject" },
+    },
+    ...ordered.slice(at),
+  ];
+}
+
+/** apps/web's enumerateCommandPaletteItems: the shown project rows take the jump keys in order. */
+function withJumpKeys(input: PaletteContext, items: ReadonlyArray<PaletteItem>) {
+  let index = 0;
+  return items.map((item) => {
+    if (item.action._tag !== "CreateThread") return item;
+    const command = threadJumpCommandForIndex(index++);
+    if (command !== null) return { ...item, ...input.keyed(command) };
+    const { command: _command, shortcut: _shortcut, ...rest } = item;
+    return rest;
+  });
 }
 
 const currentLabel = (m: M) => m(msg({ context: "the theme or mode in use now" })`Current`);
@@ -389,6 +491,14 @@ function appearanceItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   }));
 }
 
+const THREAD_ACTION_SHORTCUTS: Readonly<Record<string, KeybindingCommand>> = {
+  settle: "thread.settle",
+  unsettle: "thread.settle",
+  pin: "thread.pin",
+  unpin: "thread.pin",
+  "regenerate-title": "thread.regenerateTitle",
+};
+
 function menuItemToPalette(
   input: PaletteContext,
   thread: ScopedThreadRef,
@@ -396,16 +506,13 @@ function menuItemToPalette(
   parentDisabled: boolean,
 ): PaletteItem {
   const disabled = parentDisabled || item.disabled === true;
+  const command = THREAD_ACTION_SHORTCUTS[item.id];
   return {
     id: `thread-action:${item.id}`,
     label: item.label,
     ...(item.icon ? { menuIcon: item.icon } : {}),
     ...(item.detail ? { description: item.detail } : {}),
-    ...(item.id === "settle" || item.id === "unsettle"
-      ? { shortcut: input.shortcut("thread.settle") }
-      : item.id === "pin" || item.id === "unpin"
-        ? { shortcut: input.shortcut("thread.pin") }
-        : {}),
+    ...(command === undefined ? {} : input.keyed(command)),
     keywords: ["current thread"],
     disabled,
     action: item.children
@@ -443,8 +550,11 @@ function currentThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   return currentThreadMenu(input).map((item) => menuItemToPalette(input, thread, item, false));
 }
 
-/** apps/web's copy-reference row: the thread's PR link when it has one, else the thread. */
-function copyReferenceItem(thread: SidebarThread, input: PaletteContext): PaletteItem {
+/** The open thread's copy-reference row: its PR link when it has one, else the thread. */
+export function copyReferenceItem(
+  thread: SidebarThread,
+  input: Pick<PaletteContext, "m" | "keyed">,
+): PaletteItem {
   const { m } = input;
   const url = currentPullRequestUrl(thread);
   return url
@@ -452,7 +562,7 @@ function copyReferenceItem(thread: SidebarThread, input: PaletteContext): Palett
         id: "action:copy-thread-reference",
         label: m(msg("Copy PR link")),
         description: url,
-        shortcut: input.shortcut("thread.copyReference"),
+        ...input.keyed("thread.copyReference"),
         keywords: ["copy", "pull request", "link", "reference"],
         action: { _tag: "Operation", operation: SidebarOperation.CopyText({ text: url }) },
       }
@@ -460,7 +570,7 @@ function copyReferenceItem(thread: SidebarThread, input: PaletteContext): Palett
         id: "action:copy-thread-reference",
         label: m(msg("Copy thread")),
         description: thread.title,
-        shortcut: input.shortcut("thread.copyReference"),
+        ...input.keyed("thread.copyReference"),
         keywords: ["copy", "thread", "thread id", "reference"],
         action: {
           _tag: "Operation",
@@ -474,9 +584,20 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
   const thread = findThread(input, input.activeThread);
   if (!thread) return [];
   const project = findProject(input, thread.groupProject);
-  // Restarting reaches the primary's server; another machine's threads leave it out.
-  const primary = thread.environmentId === input.primaryEnvironmentId;
+  const links = input.promptLinks ?? null;
   return [
+    links !== null && {
+      id: "action:copy-prompt-link",
+      label: input.m(msg("Copy prompt link")),
+      keywords: ["copy", "share", "prompt", "link"],
+      action: { _tag: "CopyPromptLink", link: links.plain },
+    },
+    links?.withContext != null && {
+      id: "action:copy-prompt-link-with-context",
+      label: input.m(msg("Copy prompt link with repo and model")),
+      keywords: ["copy", "share", "prompt", "link", "repository", "model"],
+      action: { _tag: "CopyPromptLink", link: links.withContext },
+    },
     copyReferenceItem(thread, input),
     input.linkPullRequestAvailable === true && {
       id: "action:link-pull-request",
@@ -491,12 +612,19 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
       disabled: (thread.pullRequests?.length ?? 0) === 0 && (thread.issues?.length ?? 0) === 0,
       action: { _tag: "ShowLinkedItems", thread: thread.ref },
     },
-    primary && {
+    input.caps.guestSharing && {
+      id: "action:share-thread-with-guest",
+      label: input.m(msg("Share with guest")),
+      keywords: ["share", "guest", "invite", "link", "teammate"],
+      action: { _tag: "ShareWithGuest", thread: thread.ref },
+    },
+    {
       id: "action:restart-agent-session",
       label: input.m(msg("Restart agent session")),
       keywords: ["restart", "reset", "reload", "agent", "session", "skills", "plugins", "mcp"],
       action: {
         _tag: "RestartAgentSession",
+        environmentId: thread.environmentId,
         threadId: thread.id,
         instanceId: thread.provider,
         cwd: thread.worktreePath ?? project?.workspaceRoot ?? "",
@@ -505,117 +633,137 @@ function currentThreadLeadItems(input: PaletteContext): ReadonlyArray<PaletteIte
   ].filter((item): item is PaletteItem => item !== false);
 }
 
+/** apps/web's Actions rows, in its order, with the open thread's rows after find. */
 function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
-  const { m } = input;
+  const { m, caps } = input;
   const project = activeProject(input);
-  return [
-    ...(project
-      ? [
-          {
-            id: "action:new-thread",
-            label: m(msg`New thread in ${{ project: project.title }}`),
-            strong: project.title,
-            shortcut: input.shortcut("chat.newLocal"),
-            keywords: ["new thread", "chat", "create", "draft"],
-            action: { _tag: "CreateThread", project: project.ref } as const,
-          },
-        ]
-      : []),
-    {
+  const current = currentProject(input);
+  const hasProjects = input.projects.length > 0;
+  const pinnable =
+    current !== undefined &&
+    projectGroupMembers(current).every((member) =>
+      caps.projectOrganization.includes(member.environmentId),
+    );
+  const newProjectEnvironments = newProjectEnvironmentsOf(input);
+  const rows: ReadonlyArray<PaletteItem | false> = [
+    hasProjects &&
+      project !== undefined && {
+        id: "action:new-thread",
+        label: m(msg`New thread in ${{ project: project.title }}`),
+        strong: project.title,
+        ...input.keyed("chat.newLocal"),
+        keywords: ["new thread", "chat", "create", "draft"],
+        action: { _tag: "CreateThread", project: project.ref },
+      },
+    hasProjects && {
       id: "action:new-thread-in",
       label: m(msg("New thread in...")),
       keywords: ["new thread", "project", "pick", "choose", "select"],
       action: { _tag: "Submenu", submenu: "new-thread-in" },
     },
-    {
+    caps.scratchEnvironmentId !== null && {
       id: "action:new-thread-without-project",
       label: m(msg("New thread without a project")),
-      shortcut: input.shortcut("chat.newWithoutProject"),
+      ...input.keyed("chat.newWithoutProject"),
       keywords: ["new thread", "no project", "without project", "none", "chat"],
-      action: { _tag: "StartWithoutProject" } as const,
+      action: { _tag: "StartWithoutProject" },
     },
-    ...(input.triageAvailable === true
-      ? [
-          {
-            id: "action:triage",
-            label: m(msg("Triage an issue")),
-            description: m(msg("An agent investigates a T3 Code problem and helps file an issue")),
-            keywords: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-            action: { _tag: "StartTriage" } as const,
-          },
-        ]
-      : []),
-    ...(input.activeThread !== null
-      ? [
-          {
-            id: "action:find-current-thread",
-            label: m(msg("Find in current thread")),
-            shortcut: input.shortcut("chat.find"),
-            keywords: ["find", "search", "messages", "plans"],
-            action: { _tag: "FindInThread" } as const,
-          },
-        ]
-      : []),
+    input.triageAvailable === true && {
+      id: "action:triage",
+      label: m(msg("Triage an issue")),
+      description: m(msg("An agent investigates a T3 Code problem and helps file an issue")),
+      keywords: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+      action: { _tag: "StartTriage" },
+    },
+    input.activeThread !== null &&
+      caps.threadFind && {
+        id: "action:find-current-thread",
+        label: m(msg("Find in current thread")),
+        ...input.keyed("chat.find"),
+        keywords: ["find", "search", "messages", "plans"],
+        action: { _tag: "FindInThread" },
+      },
+    ...currentThreadLeadItems(input),
+    ...currentThreadItems(input),
     {
       id: "action:open-file-picker",
       label: m(msg("Go to file")),
-      shortcut: input.shortcut("filePicker.toggle"),
-      keywords: ["open", "file", "picker"],
+      ...input.keyed("filePicker.toggle"),
+      keywords: ["go to file", "open file", "file picker", "find file", "quick open"],
       action: { _tag: "Submenu", submenu: "files" },
     },
     {
       id: "action:search-project-contents",
       label: m(msg("Search project contents")),
-      shortcut: input.shortcut("projectSearch.toggle"),
-      keywords: ["grep", "find", "text"],
+      ...input.keyed("projectSearch.toggle"),
+      keywords: ["search project", "find in files", "grep", "content search", "text search"],
       action: { _tag: "Submenu", submenu: "contents" },
     },
-    {
+    newProjectEnvironments.length > 0 && {
       id: "action:new-project",
       label: m(msg("New project")),
       keywords: ["new project", "create project", "empty", "repository", "repo", "git init"],
       action:
-        (input.environments?.length ?? 0) > 1
-          ? ({ _tag: "Submenu", submenu: "new-project" } as const)
-          : ({ _tag: "EnterInput", mode: "new-project" } as const),
+        newProjectEnvironments.length > 1
+          ? { _tag: "Submenu", submenu: "new-project" }
+          : {
+              _tag: "EnterInput",
+              mode: "new-project",
+              ...(newProjectEnvironments[0]?.primary === false
+                ? { environmentId: newProjectEnvironments[0].id }
+                : {}),
+            },
     },
     {
       id: "action:add-project",
       label: m(msg("Add project")),
-      keywords: ["folder", "open", "clone", "repository"],
+      keywords: [
+        "add project",
+        "folder",
+        "directory",
+        "browse",
+        "clone",
+        "remote",
+        "repository",
+        "repo",
+        "git",
+        "github",
+        "url",
+        "environment",
+      ],
       action: { _tag: "Submenu", submenu: "add-project" },
     },
     {
       id: "action:theme",
       label: m(msg("Change theme")),
-      shortcut: input.shortcut("theme.select"),
+      ...input.keyed("theme.select"),
       keywords: ["change theme", "appearance", "colors", "palette"],
       action: { _tag: "Submenu", submenu: "theme" },
     },
     {
       id: "action:appearance",
       label: m(msg("Change appearance")),
-      shortcut: input.shortcut("appearance.cycle"),
+      ...input.keyed("appearance.cycle"),
       keywords: ["change appearance", "light", "dark", "system", "mode", "toggle"],
       action: { _tag: "Submenu", submenu: "appearance" },
     },
     {
       id: "action:theme-editor",
       label: m(msg("Toggle theme editor")),
-      shortcut: input.shortcut("themeEditor.toggle"),
+      ...input.keyed("themeEditor.toggle"),
       keywords: ["theme", "appearance", "colors", "palette", "customize"],
       action: { _tag: "OpenSettingsSection", section: "appearance", targetId: "theme-editor" },
     },
-    {
+    caps.pullRequests && {
       id: "action:pull-requests",
       label: m(msg("Open pull requests")),
-      keywords: ["pr", "review"],
+      keywords: ["pull requests", "prs", "pr", "github", "review", "merge", "branch"],
       action: { _tag: "Navigate", target: "pull-requests" },
     },
-    {
+    caps.issues && {
       id: "action:issues",
       label: m(msg("Open issues")),
-      keywords: ["bug", "tracker"],
+      keywords: ["issues", "issue", "bugs", "tracker", "github", "triage"],
       action: { _tag: "Navigate", target: "issues" },
     },
     {
@@ -636,51 +784,73 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       ],
       action: { _tag: "OpenSettingsSection", section: "integrations" },
     },
-    {
+    caps.workflows && {
       id: "action:workflows",
       label: m(msg("Open workflows")),
-      keywords: ["runs", "automation"],
+      keywords: ["workflows", "workflow", "runs", "automation", "definitions", "schedule"],
       action: { _tag: "Navigate", target: "workflows" },
     },
     {
       id: "action:usage",
       label: m(msg("Open usage")),
-      shortcut: input.shortcut("usage.open"),
-      keywords: ["spend", "tokens", "cost"],
+      ...input.keyed("usage.open"),
+      keywords: ["usage", "use", "tokens", "cost", "spend", "limits", "stats", "analytics"],
       action: { _tag: "Navigate", target: "usage" },
     },
+    ...([false, true] as const).map((backward): PaletteItem => {
+      const label = backward
+        ? m(msg("Focus Previous Workspace Area"))
+        : m(msg("Focus Next Workspace Area"));
+      return {
+        id: `action:workspace-focus:${backward ? -1 : 1}`,
+        label,
+        ...input.keyed(backward ? "workspace.focusPrevious" : "workspace.focusNext"),
+        keywords: [label, "accessibility", "navigation", "focus", "F6"],
+        action: { _tag: "FocusWorkspaceArea", backward },
+      };
+    }),
     {
       id: "action:settings",
       label: m(msg("Open settings")),
-      keywords: ["settings", "preferences"],
+      keywords: ["settings", "preferences", "configuration", "keybindings"],
       action: { _tag: "OpenSettings" },
     },
-    ...(project
-      ? [
-          {
-            id: "action:project-pin",
-            label: project.pinned === true ? m(msg("Unpin project")) : m(msg("Pin project")),
-            description: project.title,
-            keywords: [project.title],
-            action: {
-              _tag: "Operation",
-              operation: SidebarOperation.PinProject({
-                project: project.ref,
-                members: projectGroupMembers(project),
-                pinned: project.pinned !== true,
-              }),
-            } as const,
-          },
-          {
-            id: "action:project-settings",
-            label: m(msg("Project settings")),
-            description: project.title,
-            keywords: [project.title],
-            action: { _tag: "OpenSettingsSection", section: "projects" } as const,
-          },
-        ]
-      : []),
+    current !== undefined &&
+      pinnable && {
+        id: "action:project-pin",
+        label: current.pinned === true ? m(msg("Unpin project")) : m(msg("Pin project")),
+        description: current.title,
+        keywords: ["pin", "unpin", "project", "favorite"],
+        action: {
+          _tag: "Operation",
+          operation: SidebarOperation.PinProject({
+            project: current.ref,
+            members: projectGroupMembers(current),
+            pinned: current.pinned !== true,
+          }),
+        },
+      },
+    project !== undefined && {
+      id: "action:project-settings",
+      label: m(msg("Project settings")),
+      description: project.title,
+      keywords: [
+        "project",
+        "settings",
+        "name",
+        "icon",
+        "scripts",
+        "model",
+        "workspace",
+        "grouping",
+        "checkout",
+        "remove",
+        "t3.json",
+      ],
+      action: { _tag: "OpenProjectSettings", project: project.ref },
+    },
   ];
+  return rows.filter((row): row is PaletteItem => row !== false);
 }
 
 function threadItem(input: PaletteContext, thread: SidebarThread, group: string): PaletteItem {
@@ -802,38 +972,104 @@ function addProjectSourceGroups(
 
 const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === "contents";
 
+/** The connected environments, this device first, as apps/web orders its environment picker. */
+function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnvironment> {
+  return (input.environments ?? []).toSorted((left, right) =>
+    left.primary !== right.primary
+      ? left.primary
+        ? -1
+        : 1
+      : left.label.localeCompare(right.label),
+  );
+}
+
+const newProjectEnvironmentsOf = (input: PaletteContext) =>
+  sortedEnvironments(input).filter((environment) =>
+    input.caps.newProjects.includes(environment.id),
+  );
+
+/** apps/web's environment row: this device, or the environment's id under its name. */
+function environmentItem(
+  input: PaletteContext,
+  environment: PaletteEnvironment,
+  id: string,
+  action: PaletteAction,
+): PaletteItem {
+  return {
+    id,
+    label: environment.label,
+    description: environment.primary ? input.m(msg("This device")) : environment.id,
+    keywords: [environment.id, environment.primary ? "this device" : ""],
+    action,
+  };
+}
+
+/** apps/web's resolveAddProjectEntry: connect one, pick one, or go straight to the sources. */
+function addProjectGroups(input: PaletteContext): ReadonlyArray<PaletteGroup> {
+  const { m } = input;
+  const environments = sortedEnvironments(input);
+  const only = environments[0];
+  if (only === undefined) {
+    return [
+      {
+        id: "add-project-entry",
+        label: "",
+        items: [
+          {
+            id: "action:add-project:connect-environment",
+            label: m(msg("Connect an environment")),
+            description: m(msg("No connected environment can add a project")),
+            keywords: ["connect", "environment", "connection", "settings"],
+            action: { _tag: "OpenSettingsSection", section: "connections" },
+          },
+        ],
+      },
+    ];
+  }
+  if (environments.length === 1) {
+    return addProjectSourceGroups(input, only.primary ? undefined : only.id);
+  }
+  return [
+    {
+      id: "environments",
+      label: m(msg("Environments")),
+      items: environments.map((environment) =>
+        environmentItem(input, environment, `add-project:${environment.id}`, {
+          _tag: "Submenu",
+          submenu: `add-project:${environment.id}`,
+        }),
+      ),
+    },
+  ];
+}
+
 function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<PaletteGroup> {
   const { m } = input;
   switch (submenu) {
     case "new-thread-in":
-      return [{ id: "projects", label: m(msg("Projects")), items: newThreadInItems(input) }];
+      return [
+        {
+          id: "projects",
+          label: m(msg("Projects")),
+          items: withJumpKeys(input, newThreadInItems(input)),
+        },
+      ];
     case "add-project":
-    case "new-project": {
-      const environments = input.environments ?? [];
-      if (environments.length <= 1) {
-        return submenu === "add-project" ? addProjectSourceGroups(input, undefined) : [];
-      }
-      // apps/web asks for the machine first, then the source.
+      return addProjectGroups(input);
+    case "new-project":
       return [
         {
           id: "environments",
-          label: m(msg("Environment")),
-          items: environments.map((environment) => ({
-            id: `${submenu}:${environment.id}`,
-            label: environment.label,
-            keywords: [],
-            action:
-              submenu === "add-project"
-                ? ({ _tag: "Submenu", submenu: `add-project:${environment.id}` } as const)
-                : ({
-                    _tag: "EnterInput",
-                    mode: "new-project",
-                    environmentId: environment.id,
-                  } as const),
-          })),
+          label: m(msg("Environments")),
+          items: newProjectEnvironmentsOf(input).map((environment) =>
+            environmentItem(input, environment, `new-project:${environment.id}`, {
+              _tag: "EnterInput",
+              mode: "new-project",
+              environmentId: environment.id,
+            }),
+          ),
         },
       ];
-    }
     case "theme":
       return [{ id: "themes", label: m(msg("Change theme")), items: themeItems(input) }];
     case "appearance":
@@ -904,21 +1140,31 @@ function scoreItem(
       options,
     );
   }
-  return scoreSearchTerms(
+  const match = scoreSearchTerms(
     query,
     [item.label, ...(item.description ? [item.description] : []), ...item.keywords],
     options,
   );
+  // A row listed last in its group does not decide where the group sits.
+  return match && item.secondary ? { ...match, groupQuality: 0 } : match;
 }
 
-function withThreadActions(
-  actions: ReadonlyArray<PaletteItem>,
-  threadActions: ReadonlyArray<PaletteItem>,
-): ReadonlyArray<PaletteItem> {
-  const find = actions.findIndex((item) => item.id === "action:find-current-thread");
-  const at =
-    (find === -1 ? actions.findIndex((item) => item.id === "action:new-thread-in") : find) + 1;
-  return [...actions.slice(0, at), ...threadActions, ...actions.slice(at)];
+function contextOf(palette: PaletteInput, resolve: M): PaletteContext {
+  const shortcuts = new Map<KeybindingCommand, string | undefined>();
+  return {
+    ...palette,
+    m: resolve,
+    caps: palette.capabilities ?? NO_CAPABILITIES,
+    keyed: (command) => {
+      if (!shortcuts.has(command)) {
+        shortcuts.set(
+          command,
+          shortcutLabelForCommand(command, { keybindings: palette.keybindings }) ?? undefined,
+        );
+      }
+      return { command, shortcut: shortcuts.get(command) };
+    },
+  };
 }
 
 /** The palette's groups for the current query: ranked fuzzy matches, or the browse lists. */
@@ -926,44 +1172,42 @@ export function buildPaletteGroups(
   palette: PaletteInput,
   resolve: M = mFallback,
 ): ReadonlyArray<PaletteGroup> {
-  const input: PaletteContext = {
-    ...palette,
-    m: resolve,
-    shortcut: (command) =>
-      shortcutLabelForCommand(command as KeybindingCommand, {
-        keybindings: palette.keybindings,
-      }) ?? undefined,
-  };
+  const input = contextOf(palette, resolve);
   const { m } = input;
   const actionsOnly = input.query.startsWith(">");
   const query = foldSearchQuery((actionsOnly ? input.query.slice(1) : input.query).trim());
-  const root: ReadonlyArray<PaletteGroup> =
-    input.submenu !== null
-      ? submenuGroups(input, input.submenu)
+  const rootGroups = (): ReadonlyArray<PaletteGroup> => [
+    { id: "actions", label: m(msg("Actions")), items: actionItems(input) },
+    ...(actionsOnly
+      ? []
       : [
-          // apps/web lists the open thread's actions inside Actions, after the new-thread rows.
           {
-            id: "actions",
-            label: m(msg("Actions")),
-            items: withThreadActions(actionItems(input), [
-              ...currentThreadLeadItems(input),
-              ...currentThreadItems(input),
-            ]),
+            id: "recent-threads",
+            label: m(msg("Recent Threads")),
+            items: recentThreadItems(input),
           },
-          ...(actionsOnly
-            ? []
-            : [
-                {
-                  id: "recent-threads",
-                  label: m(msg("Recent Threads")),
-                  items: recentThreadItems(input),
-                },
-              ]),
-        ];
+        ]),
+  ];
+  if (input.submenu !== null) {
+    const scoped = searchGroups(input, submenuGroups(input, input.submenu), query, false);
+    // apps/web: a submenu query that matches none of its options searches everything instead.
+    if (scoped.length > 0 || query.length === 0) return scoped;
+    return searchGroups(input, rootGroups(), query, true);
+  }
+  return searchGroups(input, rootGroups(), query, !actionsOnly);
+}
+
+function searchGroups(
+  input: PaletteContext,
+  root: ReadonlyArray<PaletteGroup>,
+  query: string,
+  searchesEverything: boolean,
+): ReadonlyArray<PaletteGroup> {
+  const { m } = input;
   if (query.length === 0) return root.filter((group) => group.items.length > 0);
 
   const searchable: PaletteGroup[] = root.filter((group) => group.id !== "recent-threads");
-  if (input.submenu === null && !actionsOnly) {
+  if (searchesEverything) {
     const suggestions = nestedSearchItems(
       input,
       searchable.flatMap((group) => group.items),
@@ -1000,15 +1244,18 @@ export function buildPaletteGroups(
     (item, options) => scoreItem(item, query, nowMs, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.id === "threads");
-  const groups = ranked.map(({ group, ranked: items }) => ({
-    id: group.id,
-    label: group.label,
-    items: items
+  const groups = ranked.map(({ group, ranked: items }) => {
+    const shown = items
+      // Secondary rows stay below the rest; the sort is stable, so score order holds.
+      .toSorted(
+        (left, right) =>
+          Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
+      )
       .slice(
         0,
         group.id === "threads"
           ? THREAD_LIMIT
-          : group.id === "suggestions" || (threadsMatch && group.id !== "actions")
+          : group.id === "suggestions" || (searchesEverything && threadsMatch)
             ? SECONDARY_LIMIT
             : items.length,
       )
@@ -1016,9 +1263,18 @@ export function buildPaletteGroups(
         const explain = "explain" in match ? match.explain : undefined;
         const hint = item.thread && typeof explain === "function" ? explain() : undefined;
         return hint ? { ...item, hint } : item;
-      }),
-  }));
-  if (input.submenu !== null || actionsOnly) return groups;
+      });
+    // Jump keys number the project rows as shown, so a match cannot move a number to another row.
+    return {
+      id: group.id,
+      label: group.label,
+      items:
+        input.submenu === "new-thread-in" && group.id === "projects"
+          ? withJumpKeys(input, shown)
+          : shown,
+    };
+  });
+  if (!searchesEverything) return groups;
   const listed = new Set(
     groups.flatMap((group) => group.items.flatMap((item) => (item.thread ? [item.thread] : []))),
   );
