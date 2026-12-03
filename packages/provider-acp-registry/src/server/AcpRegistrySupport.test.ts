@@ -13,6 +13,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Fiber from "effect/Fiber";
@@ -999,6 +1000,66 @@ describe("AcpRegistrySupport", () => {
       ),
     );
   });
+
+  it.effect(
+    "removes the install lock when an update is interrupted right after creating it",
+    () => {
+      let agent = makeAgent({
+        binary: { "linux-x86_64": { archive: archiveUrl, cmd: "./example-agent" } },
+      });
+      return Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-registry-lock-" });
+        const lockCreated = yield* Deferred.make<void>();
+        const finishWrite = yield* Deferred.make<void>();
+        const updateLock = path.join("1.2.4", "linux-x86_64.lock");
+        const resolver = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+          cacheDir,
+          toolsDir: `${cacheDir}/tools`,
+          registryUrl,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            writeFileString: (file, data, options) => {
+              const write = fs.writeFileString(file, data, options);
+              return options?.flag === "wx" && file.endsWith(updateLock)
+                ? write.pipe(
+                    Effect.andThen(Deferred.succeed(lockCreated, undefined)),
+                    Effect.andThen(Deferred.await(finishWrite)),
+                  )
+                : write;
+            },
+          }),
+        );
+        yield* resolver.prepare({ agentId: agent.id });
+        agent = { ...agent, version: "1.2.4" };
+        yield* resolver.refreshIndex();
+
+        const first = yield* resolver.resolve(settings(), cacheDir).pipe(Effect.forkChild);
+        yield* Deferred.await(lockCreated);
+        const interruptor = yield* Effect.fiberId;
+        first.interruptUnsafe(interruptor);
+        yield* Deferred.succeed(finishWrite, undefined);
+        expect(Exit.hasInterrupts(yield* Fiber.await(first))).toBe(true);
+        expect(yield* fs.exists(path.join(cacheDir, "tools", "example-agent", updateLock))).toBe(
+          false,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerResolver((request) =>
+            Effect.succeed(
+              HttpClientResponse.fromWeb(
+                request,
+                new Response(request.url === registryUrl ? makeRegistry(agent) : "#!/bin/sh\n"),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect("gives Antigravity a T3-owned temp directory that is removed with the process", () => {
     const agent = {
