@@ -66,13 +66,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     const draft = useComposerDraftStore.getState().getDraftSession(target.draftId);
     return draft ? scopeThreadRef(draft.environmentId, draft.threadId) : null;
   };
-  const readRouteEnvironmentId = () => {
-    const target = readRouteTarget();
-    if (!target) return null;
-    return target.kind === "server"
-      ? target.threadRef.environmentId
-      : (useComposerDraftStore.getState().getDraftSession(target.draftId)?.environmentId ?? null);
-  };
+  const readRouteEnvironmentId = () => readPreviewThreadRef()?.environmentId ?? null;
   const readPreviewOpen = (threadRef = readPreviewThreadRef()) => {
     // Store-only on purpose: the URL-aware arbitration lives in ChatView's
     // preview toggle, which the action bus reaches.
