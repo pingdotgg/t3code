@@ -130,6 +130,20 @@ export function DiffCommentAnnotation({
       className="relative rounded-card bg-linear-to-b from-(--popover-top) to-(--popover-bottom) px-3 py-2 font-sans text-foreground shadow-(--popover-shadow) [--surface-tint-rim:var(--diff-comment-rim,var(--popover-rim))] before:pointer-events-none before:absolute before:inset-0 before:rounded-[inherit] before:surface-tint-rim caret-foreground selection:bg-primary selection:text-primary-foreground"
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (speech && speech.state.phase !== "idle") speech.cancel();
+        else onCancel();
+      }}
     >
       <PullRequestMarkdownTextarea
         ref={textareaRef}
@@ -151,12 +165,6 @@ export function DiffCommentAnnotation({
           if (event.nativeEvent.isComposing || event.keyCode === 229) {
             event.stopPropagation();
             return;
-          }
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            if (speech && speech.state.phase !== "idle") speech.cancel();
-            else onCancel();
           }
           if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {
             event.preventDefault();

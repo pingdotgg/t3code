@@ -575,6 +575,59 @@ it.effect("record reads restrict provider histories to delivery identities", () 
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("looks up the first scheduled run for a prompt without reading run history", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("scheduled-outcome");
+    const scheduledMessageId = MessageId.make("scheduled-task-message:task:test:1:manual");
+    const runCount = 10;
+    yield* sql`
+      WITH RECURSIVE history(position) AS (
+        SELECT 2 UNION ALL SELECT position + 1 FROM history WHERE position < ${runCount}
+      )
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
+        status, requested_at, completed_at, payload_json
+      )
+      SELECT 'run:scheduled-outcome:' || position, thread_id, position, provider,
+        provider_instance_id, provider_thread_id, status, requested_at, completed_at,
+        json_set(payload_json, '$.id', 'run:scheduled-outcome:' || position, '$.ordinal', position,
+          '$.userMessageId', CASE WHEN position >= ${runCount - 1} THEN ${scheduledMessageId}
+            ELSE 'message:scheduled-outcome:' || position END)
+      FROM history CROSS JOIN orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} AND ordinal = 1
+    `;
+    const history = (yield* store.getThreadRecords(threadId, ["runs"])).runs;
+    const original = history.find((run) => run.userMessageId === scheduledMessageId);
+    assert.lengthOf(history, runCount);
+    assert.equal(original?.ordinal, runCount - 1);
+
+    const { statements, tracer } = traceSqlStatements();
+    const { runs } = yield* store
+      .getThreadRecords(threadId, ["runs"], { scheduledRunMessageId: scheduledMessageId })
+      .pipe(Effect.withTracer(tracer));
+    assert.lengthOf(runs, 1);
+    assert.deepEqual(runs[0], original);
+    const statement = statements.find((query) =>
+      query.includes("orchestration_v2_projection_runs"),
+    );
+    assert.isDefined(statement);
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement}`, [
+      threadId,
+      scheduledMessageId,
+    ]);
+    assert.match(
+      plan[0]?.detail ?? "",
+      /USING INDEX orchestration_v2_projection_runs_scheduled_prompt_idx \(thread_id=\? AND <expr>=\?\)/,
+    );
+    const missing = yield* store.getThreadRecords(threadId, ["runs"], {
+      scheduledRunMessageId: MessageId.make("scheduled-task-message:task:missing:1:manual"),
+    });
+    assert.deepEqual(missing.runs, []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("idle compaction filters keep the latest run, live work and the newest usage", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

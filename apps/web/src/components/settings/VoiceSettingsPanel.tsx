@@ -939,12 +939,12 @@ function SpeechModelBrowser(props: {
   const defaultLanguage = preferred.find((code) => supportedLanguages.includes(code));
   const selectedLanguages = selection ?? (defaultLanguage ? [defaultLanguage] : []);
   const languages = orderSpeechLanguages(supportedLanguages, preferred, locale);
-  const needle = languageSearch.trim().toLocaleLowerCase();
+  const needle = languageSearch.trim().normalize("NFC").toLocaleLowerCase();
   const visibleLanguages = languages.filter(
     (code) =>
       !needle ||
       code.includes(needle) ||
-      languageLabel(code, locale).toLocaleLowerCase().includes(needle),
+      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
   );
   const accuracyLanguage = selectedLanguages[0] ?? "en";
   const sortLabels: Record<SpeechModelSort, string> = {

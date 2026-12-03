@@ -12820,5 +12820,9 @@
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
   "6837963e9a802a65": "Carpeta actual",
-  "730db67b8fa5c1ac": [["label"], " · no disponible"]
+  "730db67b8fa5c1ac": [["label"], " · no disponible"],
+  "adf5b34fa8c2558e": "No se pudo guardar el vídeo",
+  "803b8be95bc84f86": ["Guardado en ", ["folder"]],
+  "bfea4e1c08096661": "Guardando vídeo…",
+  "aaa8d2ef5b9ce1ab": "Guardar vídeo"
 }
