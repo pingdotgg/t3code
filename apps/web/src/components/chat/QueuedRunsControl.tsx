@@ -54,6 +54,7 @@ import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
+import { markdownProseDirection } from "~/textDirection";
 import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { AttachmentImage } from "../media/AttachmentImage";
@@ -608,7 +609,12 @@ function QueuedMessageText({
     cursor = end;
   }
   parts.push(text.slice(cursor));
-  return <p className={className}>{parts}</p>;
+  const prose = parts.filter((part) => typeof part === "string").join(" ");
+  return (
+    <p className={className} dir={markdownProseDirection(prose)}>
+      {parts}
+    </p>
+  );
 }
 
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
