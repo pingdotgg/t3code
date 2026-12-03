@@ -255,7 +255,7 @@ function ProjectOverviewContent(props: {
         void (async () => {
           setIsRemoving(true);
           if (!checkRemovalAccess(members)) return;
-          const remainingMember = props.members.find(
+          const remainingMember = allMembers.find(
             (candidate) =>
               !members.some(
                 (member) =>
