@@ -682,12 +682,21 @@ function startsWordAt(text: string, index: number): boolean {
   const character = text[index]!;
   // A token that opens with punctuation (such as ".ts") brings its own boundary.
   if (!ALPHANUMERIC.test(character) && !SYMBOL.test(character)) return true;
+  const previous = letterBefore(text, index);
   return isWordStart(
-    text[index - 2] ?? "",
-    text[index - 1] ?? "",
+    text[letterBefore(text, previous)] ?? "",
+    text[previous] ?? "",
     character,
     text[index + 1] ?? "",
   );
+}
+
+// Where the character before `index` sits, a decomposed accent read as its letter as
+// `foldSearchField` reads it: "Cafe\u0301Tools" splits as "CaféTools" does.
+function letterBefore(text: string, index: number): number {
+  let at = index - 1;
+  while (at > 0 && COMBINING_ACCENT.test(text[at]!)) at--;
+  return at;
 }
 
 // Whether a word ends right before `end` in `text`.
