@@ -6573,12 +6573,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           yield* runGit(repoDir, ["add", file]);
           yield* runGit(repoDir, ["commit", "-m", file]);
         });
-      const createPr = (manager: GitManager.GitManager["Service"]) =>
+      const createPr = (manager: GitManager.GitManager["Service"], baseBranch?: string) =>
         manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
           title: "Feature",
           body: "Body",
+          ...(baseBranch ? { baseBranch } : {}),
         });
 
       // Commits on the base branch are never pushed to it.
@@ -6589,13 +6590,29 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect(error.message).toContain("main is the base branch");
       expect(yield* readOrigin("main")).toBe(originMain);
       expect(created(onBase.providerCalls)).toEqual([]);
-      yield* runGit(repoDir, ["reset", "--hard", "origin/main"]);
+
+      // An explicit base other than the current branch makes it an ordinary head.
+      const toProduction = yield* makeManager();
+      expect((yield* createPr(toProduction.manager, "production")).status).toBe("created");
+      expect(yield* readOrigin("main")).not.toBe(originMain);
+      expect(created(toProduction.providerCalls)).toEqual([
+        { baseRefName: "production", headSelector: "main" },
+      ]);
 
       // A push to a separate push remote leaves the upstream behind, and still opens the PR.
       yield* runGit(repoDir, ["checkout", "-b", "topic"]);
       yield* commit("topic.txt");
       yield* runGit(repoDir, ["push", "-u", "origin", "topic"]);
       yield* commit("late.txt");
+
+      // An explicit base equal to the current branch is refused before the push.
+      const originTopic = yield* readOrigin("topic");
+      const toTopic = yield* makeManager({ providerScenario: { prListSequence: [[]] } });
+      const sameBase = yield* Effect.flip(createPr(toTopic.manager, "topic"));
+      expect(sameBase.message).toContain("topic is the base branch");
+      expect(yield* readOrigin("topic")).toBe(originTopic);
+      expect(created(toTopic.providerCalls)).toEqual([]);
+
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
         "origin",
@@ -6619,58 +6636,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { baseRefName: "main", headSelector: "octocat:topic" },
       ]);
     }),
-  );
-
-  it.effect.each([
-    { headBranch: "main", baseBranch: "production" },
-    { headBranch: "release", baseBranch: "release" },
-  ])(
-    "createPullRequest honors the explicit base before pushing $headBranch to $baseBranch",
-    ({ headBranch, baseBranch }) =>
-      Effect.gen(function* () {
-        const repoDir = yield* makeTempDir("t3code-git-manager-");
-        yield* initRepo(repoDir);
-        const originDir = yield* createBareRemote();
-        yield* runGit(originDir, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/main"]);
-        yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
-        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
-        yield* runGit(repoDir, ["branch", baseBranch]);
-        if (headBranch !== "main") yield* runGit(repoDir, ["checkout", headBranch]);
-        yield* runGit(repoDir, ["push", "-u", "origin", baseBranch]);
-        const readRemoteHead = () =>
-          runGit(originDir, ["--git-dir=.", "rev-parse", `refs/heads/${headBranch}`]);
-        const before = (yield* readRemoteHead()).stdout;
-        NodeFS.writeFileSync(NodePath.join(repoDir, "release.txt"), "Release\n");
-        yield* runGit(repoDir, ["add", "release.txt"]);
-        yield* runGit(repoDir, ["commit", "-m", "Release commit"]);
-        const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout;
-        const { manager, providerCalls } = yield* makeManager();
-        const result = yield* manager
-          .createPullRequest({
-            cwd: repoDir,
-            projectId: ProjectId.make("project-1"),
-            title: `Release to ${baseBranch}`,
-            body: "Body",
-            baseBranch,
-          })
-          .pipe(Effect.result);
-
-        if (headBranch === baseBranch) {
-          expect((yield* readRemoteHead()).stdout).toBe(before);
-          expect(created(providerCalls)).toEqual([]);
-          expect(Result.isFailure(result) && result.failure.message).toContain(
-            `${baseBranch} is the base branch`,
-          );
-        } else {
-          expect(Result.isSuccess(result) ? result.success.status : result.failure.message).toBe(
-            "created",
-          );
-          expect((yield* readRemoteHead()).stdout).toBe(localHead);
-          expect(created(providerCalls)).toEqual([
-            { baseRefName: baseBranch, headSelector: headBranch },
-          ]);
-        }
-      }),
   );
 
   it.effect("generates PR content from the created worktree's selected remote base", () =>
