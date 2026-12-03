@@ -3105,6 +3105,26 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
     );
 
+    // Left alone, the submodules' refs are copied with the root's; an edit in one stops the copy.
+    const copyIfUnchanged = driver.checkpoints.copyCheckpointRefIfUnchanged({
+      cwd: root,
+      fromCheckpointRef: checkpointRef,
+      toCheckpointRef: copyRef,
+    });
+    assert.isTrue(yield* copyIfUnchanged);
+    for (const cwd of [root, path.join(root, "library"), path.join(root, "library", "nested")]) {
+      assert.strictEqual(
+        (yield* git(cwd, ["rev-parse", copyRef])).stdout,
+        (yield* git(cwd, ["rev-parse", checkpointRef])).stdout,
+      );
+    }
+    yield* driver.checkpoints.deleteCheckpointRefs({ cwd: root, checkpointRefs: [copyRef] });
+    yield* fileSystem.writeFileString(files[2]!, "edited\n");
+    assert.isFalse(yield* copyIfUnchanged);
+    assert.isFalse(
+      yield* driver.checkpoints.hasCheckpointRef({ cwd: root, checkpointRef: copyRef }),
+    );
+
     for (const file of files) {
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
@@ -3188,6 +3208,129 @@ it.effect("copies a checkpoint under another name without making a commit", () =
     assert.isFalse(yield* copy(1, 6));
     assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(6) }));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+// A turn leaves most of a project's repositories alone, uncommitted work included.
+it.effect("copies a checkpoint only while a capture would record the same files", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unchanged-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const file = (name: string) => path.join(cwd, name);
+    const write = (name: string, content: string) =>
+      fileSystem.writeFileString(file(name), content);
+    const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+    const commitOf = (ordinal: number) =>
+      git(["rev-parse", ref(ordinal)]).pipe(Effect.map((result) => result.stdout));
+    const excludePaths = ["nested"];
+    const copy = (from: number, options: { readonly excludePaths?: ReadonlyArray<string> }) =>
+      driver.checkpoints.copyCheckpointRefIfUnchanged({
+        cwd,
+        fromCheckpointRef: ref(from),
+        toCheckpointRef: ref(from + 1),
+        ...options,
+      });
+    // A file Git ignores but tracks, one it does not track, and a folder with its own checkpoints.
+    yield* write(".git/info/exclude", "*.log\n");
+    yield* write("tracked.log", "tracked\n");
+    yield* git(["add", "--force", "tracked.log"]);
+    yield* git(["commit", "-m", "track a log"]);
+    yield* write("untracked.txt", "new\n");
+    yield* fileSystem.makeDirectory(file("nested"));
+    yield* write("nested/file.txt", "nested\n");
+
+    let ordinal = 1;
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
+    // After `change` the copy is refused; captured and left alone, it is made, and a capture agrees.
+    const refusesAfter = Effect.fnUntraced(function* <E>(
+      label: string,
+      change: Effect.Effect<unknown, E>,
+    ) {
+      assert.isTrue(yield* copy(ordinal, { excludePaths }), `before ${label}`);
+      assert.strictEqual(yield* commitOf(ordinal + 1), yield* commitOf(ordinal));
+      yield* change;
+      assert.isFalse(yield* copy(ordinal + 1, { excludePaths }), label);
+      assert.isFalse(
+        yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref(ordinal + 2) }),
+      );
+      const range = yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: ref(ordinal + 2),
+        previousCheckpointRef: ref(ordinal + 1),
+        excludePaths,
+      });
+      assert.isFalse(range?.unchanged, label);
+      ordinal += 2;
+    });
+
+    // The same size within the same second: only the content tells.
+    yield* refusesAfter("an edit", write("file.txt", "unstageD\n"));
+    yield* refusesAfter("a new file", write("added.txt", "added\n"));
+    yield* refusesAfter("a deleted file", fileSystem.remove(file("tracked.log")));
+    // Status lists neither: Git ignores the one, and the other is in the index it reads.
+    yield* refusesAfter("an ignored file HEAD tracks coming back", write("tracked.log", "back\n"));
+    yield* refusesAfter(
+      "a captured file becoming ignored",
+      write(".git/info/exclude", "*.log\nuntracked.txt\n"),
+    );
+    // Git hashes a file whose stat is unchanged by the rules it was first hashed under.
+    yield* git(["config", "core.autocrlf", "input"]);
+    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
+
+    // The folder with its own checkpoints is another capture's to watch.
+    yield* write("nested/file.txt", "edited\n");
+    assert.isTrue(yield* copy(ordinal, { excludePaths }));
+    assert.isFalse(yield* copy(ordinal, {}));
+    // A commit of the same files still moves HEAD, which a checkpoint records.
+    yield* git(["add", "--all", "--", ".", ":(exclude)nested"]);
+    yield* git(["commit", "-m", "commit the work"]);
+    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+    // Nothing to compare with: a checkpoint that is absent, and one whose index is gone.
+    assert.isFalse(yield* copy(ordinal + 10, { excludePaths }));
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(ordinal), excludePaths });
+    yield* fileSystem.remove(file(".git/t3-checkpoint-indexes"), { recursive: true });
+    assert.isFalse(yield* copy(ordinal, { excludePaths }));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+// Only Linux file systems take a name that is not UTF-8.
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "does not copy a checkpoint over a deleted file whose name is not UTF-8",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-bytes-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const gitWith = (stdin: string, args: ReadonlyArray<string>) =>
+        driver.execute({ operation: "checkpoint-test", cwd, args, stdin });
+      const ref = (ordinal: number) => CheckpointRef.make(`${checkpointRef}/${ordinal}`);
+      // Git takes the name's bytes C-quoted. HEAD tracks the file, which is ignored and absent.
+      const quoted = String.raw`"\377.log"`;
+      yield* fileSystem.writeFileString(path.join(cwd, ".git/info/exclude"), "*.log\n");
+      const blob = (yield* gitWith("tracked\n", ["hash-object", "-w", "--stdin"])).stdout.trim();
+      yield* gitWith(`100644 ${blob}\t${quoted}\n`, ["update-index", "--add", "--index-info"]);
+      yield* git(["commit", "-m", "track a log"]);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref(1) });
+      // Back again: status does not list an ignored file, and the decoded name finds none.
+      yield* gitWith(`${quoted}\n`, ["checkout-index", "--stdin"]);
+      assert.lengthOf(
+        (yield* fileSystem.readDirectory(cwd)).filter((entry) => entry.endsWith(".log")),
+        1,
+      );
+
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref(1),
+          toCheckpointRef: ref(2),
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 // The real VCS process, spawning `command` wherever the driver runs git.

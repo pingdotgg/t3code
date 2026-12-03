@@ -101,6 +101,7 @@ import {
 import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
+import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -1345,7 +1346,7 @@ function queuedRunCancellationEvents(
 
 function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | undefined {
   return runs
-    .filter((run) => run.status !== "queued")
+    .filter((run) => run.status !== "queued" && !cancelledBeforeStart(run))
     .reduce<OrchestrationV2Run | undefined>(
       (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
       undefined,
@@ -2659,6 +2660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
+        omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
           (runId) => (runId === undefined ? [] : [runId]),
         ),
@@ -7660,26 +7662,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
-    // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
-    // live, latest and named runs. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run.
+    const keepRunIds = [
+      command.manualContinuationOfRunId,
+      command.restartContinuationOfRunId,
+      command.usageLimitContinuationOfRunId,
+      command.steerFollowUpOfRunId,
+      command.delegatedCompletion?.parentRunId,
+      ...(command.dispatchMode.type === "steer_active" ||
+      command.dispatchMode.type === "restart_active"
+        ? [command.dispatchMode.targetRunId]
+        : []),
+    ].flatMap((runId) => (runId === undefined ? [] : [runId]));
+    // Idle compaction's busy check looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
       command.idleCompaction === undefined
         ? {
-            keepRunIds: [
-              command.manualContinuationOfRunId,
-              command.restartContinuationOfRunId,
-              command.usageLimitContinuationOfRunId,
-              command.steerFollowUpOfRunId,
-              command.delegatedCompletion?.parentRunId,
-              ...(command.dispatchMode.type === "steer_active" ||
-              command.dispatchMode.type === "restart_active"
-                ? [command.dispatchMode.targetRunId]
-                : []),
-            ].flatMap((runId) => (runId === undefined ? [] : [runId])),
+            keepRunIds,
             keepMessageId: command.messageId,
+            ...(command.createdBy === "user" &&
+            command.dispatchMode.type === "start_immediately" &&
+            (command.deliveryIntent === undefined || command.deliveryIntent === "auto") &&
+            command.notification === undefined &&
+            keepRunIds.length === 0
+              ? { omitOlderCompletedRuns: true }
+              : {}),
           }
         : undefined,
     );
@@ -17483,7 +17491,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId: commandThreadId(command),
               commandType: command.type,
               rejectedAt,
-              error: cause instanceof Error ? cause.message : String(cause),
+              error:
+                userFacingDispatchErrorMessage(cause) ??
+                (cause instanceof Error ? cause.message : String(cause)),
             })
             .pipe(
               Effect.mapError(
