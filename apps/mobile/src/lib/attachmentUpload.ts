@@ -206,19 +206,6 @@ async function composerImageAttachmentDataUrl(
   }
 }
 
-function isLocalFileUploadError(cause: unknown, fileExists: boolean): boolean {
-  if (!fileExists) return true;
-  const code =
-    typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "";
-  const message = cause instanceof Error ? cause.message : String(cause);
-  return (
-    code === "ENOENT" ||
-    code === "EACCES" ||
-    code === "EPERM" ||
-    /no such file|does not exist|not found|permission denied|unreadable/i.test(message)
-  );
-}
-
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
@@ -266,7 +253,7 @@ async function uploadFileBytes(
           : {}),
       });
     } catch (cause) {
-      if (!signal.aborted && !isLocalFileUploadError(cause, file.exists)) {
+      if (!signal.aborted && file.exists) {
         onTransportFailure?.();
       }
       throw cause;
@@ -361,7 +348,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),
     );
   }
-  if (transportFailed && attachmentEnvironment.checkHttpOrigin) {
+  if (transportFailed) {
     void runAtomCommand(appAtomRegistry, attachmentEnvironment.checkHttpOrigin, environmentId, {
       reportFailure: false,
       reportDefect: false,

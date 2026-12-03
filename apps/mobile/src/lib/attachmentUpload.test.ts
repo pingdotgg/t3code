@@ -827,20 +827,6 @@ describe("prepareTurnAttachments", () => {
         environmentId,
         { reportFailure: false, reportDefect: false },
       );
-
-      mocks.runAtomCommand.mockClear();
-      mocks.upload.mockRejectedValue(
-        Object.assign(new Error("No such file or directory"), { code: "ENOENT" }),
-      );
-      expect(
-        (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message,
-      ).toContain("No such file or directory");
-      expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
-        expect.anything(),
-        mocks.checkHttpOrigin,
-        expect.anything(),
-        expect.anything(),
-      );
     }),
   );
 
