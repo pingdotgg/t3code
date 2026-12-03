@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts";
 import { InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,6 +13,7 @@ import {
   NoticeText,
   type ComposerBannerStackItem,
 } from "./ComposerBannerStack";
+import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
 
 function notice(title: string, group?: ComposerBannerStackItem["group"]): ComposerBannerStackItem {
   return { id: title, variant: "default", icon: <InfoIcon />, title, ...(group ? { group } : {}) };
@@ -148,4 +150,47 @@ it("opens the details of a long notice right above its button", async () => {
     expect(gap).toBeGreaterThanOrEqual(0);
     expect(gap).toBeLessThan(8);
   });
+});
+
+function narrowUsageLimitNotice() {
+  const resetAt = "2099-01-01T12:00:00.000Z";
+  const runId = RunId.make("run-1");
+  const item = usageLimitRecoveryBannerItem({
+    runId,
+    errorCode: null,
+    resetAt,
+    stoppedAt: "2099-01-01T11:00:00.000Z",
+    settled: false,
+    requestPending: false,
+    snoozedUntil: null,
+    recovery: { runId, resetAt, autoResume: true },
+    timestampFormat: "24-hour",
+    onChange: async () => {},
+  });
+  return (
+    <div style={{ width: "120px" }}>
+      <ComposerBannerStack items={[item]} />
+    </div>
+  );
+}
+
+it("keeps a usage-limit notice's actions inside a narrow banner", async () => {
+  await using screen = await render(narrowUsageLimitNotice());
+  await expect.element(screen.getByText("Cancel auto-resume")).toBeVisible();
+
+  const banner = screen.container.querySelector("[data-slot=composer-banner]")!;
+  const bannerRect = banner.getBoundingClientRect();
+  for (const label of ["Cancel auto-resume", "Snooze until reset"]) {
+    const rect = screen.getByText(label).element().getBoundingClientRect();
+    expect(rect.left).toBeGreaterThanOrEqual(bannerRect.left);
+    expect(rect.right).toBeLessThanOrEqual(bannerRect.right);
+  }
+});
+
+it("shows one details button for a narrow notice's title and description", async () => {
+  await using screen = await render(narrowUsageLimitNotice());
+  await expect.element(screen.getByText("Cancel auto-resume")).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: /^Show / }).first()).toBeInTheDocument();
+
+  expect(screen.getByRole("button", { name: /^Show / }).elements()).toHaveLength(1);
 });
