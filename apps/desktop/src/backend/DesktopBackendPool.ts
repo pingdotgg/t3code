@@ -39,6 +39,7 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import { m } from "../i18n/messages.ts";
+import { stateDirOwnedMessage } from "./roccHomeOwnerMessage.ts";
 
 const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
@@ -290,7 +291,8 @@ export const layer = Layer.effect(
           Effect.flatMap((owner) =>
             electronDialog.showErrorBox(
               m(msg("This T3 home is unavailable")),
-              DesktopHomeOwner.homeOwnedMessage(owner),
+              // rocc fork: upstream's text recommends `t3` commands this fork refuses.
+              stateDirOwnedMessage(owner),
             ),
           ),
           Effect.provideContext(homeOwnerContext),
