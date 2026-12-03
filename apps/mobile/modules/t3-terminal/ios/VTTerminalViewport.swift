@@ -33,6 +33,8 @@ final class VTTerminalViewport: UIView {
   private var colorCache: [UInt32: CGColor] = [:]
   private var runGlyphs: [CGGlyph] = []
   private var runPositions: [CGPoint] = []
+  private var glyphRuns: [GlyphRun] = []
+  private var decorations: [Decoration] = []
   private var defaultPalette = [GhosttyColorRgb](repeating: GhosttyColorRgb(), count: 256)
   private var graphemeBuffer = [UInt8](repeating: 0, count: 32)
   var onReply: ((String) -> Void)?
@@ -325,21 +327,10 @@ final class VTTerminalViewport: UIView {
     let cursorColor = colors.cursor_has_value ? colors.cursor : colors.foreground
     let top = CGFloat(row) * cellSize.height
     let baseline = top + font.ascender
-    var runFont = -1
-    var runColor: UInt32 = 0
     var fillStart = 0
     var fillColor = Self.key(colors.background, faint: false)
     var column = 0
 
-    func flushRun() {
-      guard !runGlyphs.isEmpty else { return }
-      // NSString drawing for fallback cells leaves its own text matrix behind.
-      context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-      context.setFillColor(cachedColor(runColor))
-      CTFontDrawGlyphs(styledFonts[runFont] as CTFont, runGlyphs, runPositions, runGlyphs.count, context)
-      runGlyphs.removeAll(keepingCapacity: true)
-      runPositions.removeAll(keepingCapacity: true)
-    }
     func flushFill(to end: Int) {
       if fillColor != Self.key(colors.background, faint: false), end > fillStart {
         context.setFillColor(cachedColor(fillColor))
@@ -372,18 +363,21 @@ final class VTTerminalViewport: UIView {
         continue
       }
       let colorKey = Self.key(style.foreground, faint: flags.contains(.faint))
-      if fontIndex != runFont || colorKey != runColor {
-        flushRun()
-        runFont = fontIndex
-        runColor = colorKey
+      if let last = glyphRuns.last, last.font == fontIndex, last.color == colorKey {
+        glyphRuns[glyphRuns.count - 1].count += 1
+      } else {
+        glyphRuns.append(GlyphRun(font: fontIndex, color: colorKey, start: runGlyphs.count, count: 1))
       }
       runGlyphs.append(glyph)
       // Positions are in text space, which the flipped text matrix also flips.
       runPositions.append(CGPoint(x: x, y: -baseline))
-      drawDecorations(flags, font: fontIndex, color: colorKey, at: CGPoint(x: x, y: baseline), in: context)
+      if !flags.isDisjoint(with: .underline) || flags.contains(.strikethrough) {
+        decorations.append(Decoration(flags: flags, font: fontIndex, color: colorKey, origin: CGPoint(x: x, y: baseline)))
+      }
     }
+    // Every background lands before any text, so a fill never covers a glyph drawn earlier in the row.
     flushFill(to: column)
-    flushRun()
+    drawGlyphRuns(in: context)
     for glyph in fallbackGlyphs where !glyph.text.isEmpty {
       context.saveGState()
       context.clip(to: glyph.rect)
@@ -391,6 +385,43 @@ final class VTTerminalViewport: UIView {
       context.restoreGState()
     }
     drawCursor(cursor.visual_style, rect: cursorRect, color: cursorColor, in: context)
+  }
+
+  private struct GlyphRun {
+    var font: Int
+    var color: UInt32
+    var start: Int
+    var count: Int
+  }
+
+  private struct Decoration {
+    var flags: StyleFlags
+    var font: Int
+    var color: UInt32
+    var origin: CGPoint
+  }
+
+  private func drawGlyphRuns(in context: CGContext) {
+    // NSString drawing for fallback cells leaves its own text matrix behind.
+    context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+    runGlyphs.withUnsafeBufferPointer { glyphs in
+      runPositions.withUnsafeBufferPointer { positions in
+        guard let glyphs = glyphs.baseAddress, let positions = positions.baseAddress else { return }
+        for run in glyphRuns {
+          context.setFillColor(cachedColor(run.color))
+          CTFontDrawGlyphs(
+            styledFonts[run.font] as CTFont, glyphs + run.start, positions + run.start, run.count, context)
+        }
+      }
+    }
+    for decoration in decorations {
+      drawDecorations(
+        decoration.flags, font: decoration.font, color: decoration.color, at: decoration.origin, in: context)
+    }
+    runGlyphs.removeAll(keepingCapacity: true)
+    runPositions.removeAll(keepingCapacity: true)
+    glyphRuns.removeAll(keepingCapacity: true)
+    decorations.removeAll(keepingCapacity: true)
   }
 
   private struct CellStyle {
