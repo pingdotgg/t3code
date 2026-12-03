@@ -1,12 +1,16 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { KinChatId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import { PersistenceDecodeError } from "../../persistence/Errors.ts";
+import * as Sqlite from "../../persistence/Sqlite.ts";
 import { DAY_MS, HOUR_MS, MINUTE_MS } from "../durations.ts";
 import * as Budget from "../lead/KinBudget.ts";
 import * as LeadDelivery from "../lead/LeadDelivery.ts";
@@ -36,11 +40,14 @@ const task = item("sch-prs", {
   chat: KinChatId.make("chat-a"),
 });
 
-const dependencies = TriggerService.layer.pipe(
-  Layer.provideMerge(LeadDelivery.layer),
-  Layer.provideMerge(Budget.layer.pipe(Layer.provide(MemoryCache.layer))),
-  Layer.provideMerge(fixture([reminder, task])),
-);
+const dependenciesOn = (sqlite = Sqlite.layerMemory) =>
+  TriggerService.layer.pipe(
+    Layer.provideMerge(LeadDelivery.layer),
+    Layer.provideMerge(Budget.layer.pipe(Layer.provide(MemoryCache.layer))),
+    Layer.provideMerge(fixture([reminder, task], { sqlite })),
+  );
+
+const dependencies = dependenciesOn();
 
 const setup = Effect.fn("test.handlerSetup")(function* () {
   yield* seed();
@@ -386,4 +393,83 @@ it.effect("a failed outcome write does not stall the next fire in the same tick"
     );
     assert.deepStrictEqual(yield* tapMarker, [{ run_now_at: start }]);
   }).pipe(Effect.provide(dependencies)),
+);
+
+const stageReminder = Effect.gen(function* () {
+  yield* setup();
+  yield* (yield* TriggerService.KinTriggerService).syncItem(reminder);
+  yield* TestClock.setTime(remindAt);
+  yield* wakeClock;
+});
+
+const reminderFailureLines = Effect.flatMap(
+  SqlClient.SqlClient,
+  (sql) =>
+    sql`SELECT chat_id AS chat, body FROM kin_messages WHERE body LIKE 'Reminder "%" did not run.'`,
+);
+
+it.effect("a reminder that succeeds on retry never tells the owner it failed", () =>
+  Effect.gen(function* () {
+    yield* stageReminder;
+    yield* failDelivery();
+    yield* drain;
+    assert.deepStrictEqual(yield* reminderFailureLines, []);
+    assert.deepStrictEqual(yield* settled, [
+      { attempts: 1, retryAt: remindAt + MINUTE_MS, outcome: null },
+    ]);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TRIGGER fail_task`;
+    yield* TestClock.adjust("1 minute");
+    yield* drain;
+    assert.deepStrictEqual(yield* reminderFailureLines, []);
+    assert.lengthOf(yield* queued, 1);
+    assert.deepStrictEqual(yield* settled, [
+      { attempts: 1, retryAt: null, outcome: '{"outcome":"queued"}' },
+    ]);
+  }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("a final reminder failure and the owner's one notice survive a restart together", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "reminder-failure-" });
+    const database = Sqlite.layerFromPath(path.join(dir, "state.sqlite")).pipe(
+      Layer.provide(NodeServices.layer),
+      Layer.orDie,
+    );
+    const runtime = dependenciesOn(database);
+    yield* Effect.gen(function* () {
+      yield* stageReminder;
+      yield* failDelivery();
+      yield* drain;
+      assert.deepStrictEqual(yield* reminderFailureLines, []);
+      yield* TestClock.setTime(remindAt + DAY_MS + 1);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TEMP TRIGGER abort_outcome BEFORE UPDATE OF outcome_json ON kin_trigger_inbox
+        BEGIN SELECT RAISE(ABORT, 'cut before final failure and notice commit'); END`;
+      yield* drain;
+      assert.deepStrictEqual(yield* reminderFailureLines, []);
+      assert.deepStrictEqual(yield* settled, [
+        { attempts: 1, retryAt: remindAt + MINUTE_MS, outcome: null },
+      ]);
+    }).pipe(Effect.provide(runtime));
+
+    const failed = [
+      { attempts: 2, retryAt: null, outcome: '{"outcome":"failed","reason":"time passed"}' },
+    ];
+    const lines = [{ chat: "chat-a", body: 'Reminder "Check the samples" did not run.' }];
+    yield* Effect.gen(function* () {
+      yield* failDelivery();
+      yield* drain;
+      assert.deepStrictEqual(yield* settled, failed);
+      assert.deepStrictEqual(yield* reminderFailureLines, lines);
+    }).pipe(Effect.provide(runtime));
+    yield* Effect.gen(function* () {
+      yield* drain;
+      assert.deepStrictEqual(yield* settled, failed);
+      assert.deepStrictEqual(yield* reminderFailureLines, lines);
+      assert.lengthOf(yield* queued, 0);
+    }).pipe(Effect.provide(runtime));
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
