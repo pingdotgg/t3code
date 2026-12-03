@@ -62,7 +62,7 @@ const detailsCardObstacle = (
 
 /**
  * Places the player (the overlay's first child) inside the overlay, which covers the conversation
- * area, and drags it by its header or resizes it from its edges, as apps/web's MiniPlayerShell.
+ * area, and drags it by its corner handle or resizes it from its edges, as apps/web's MiniPlayerShell.
  * The frame is written to the player's style, so a gesture never re-renders the component.
  */
 export const FloatPreviewMiniPlayer = Mount.makeStream(
@@ -70,7 +70,7 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
   {
     args: {
       threadId: Schema.String,
-      /** The size the player keeps the shape of, header included. */
+      /** The page size the player keeps the shape of. */
       sourceWidth: Schema.Number,
       sourceHeight: Schema.Number,
     },
@@ -144,27 +144,48 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
 
         yield* Effect.acquireRelease(
           Effect.sync(() => {
-            const end = () => {
+            // The element a gesture captured the pointer on: the drag handle or a resize edge.
+            let captured: Element | null = null;
+            const handle = () =>
+              overlay.querySelector<HTMLElement>(`[${MINI_PLAYER_DRAG_ATTRIBUTE}]`);
+            const end = (tapped = false) => {
               const current = gesture;
               if (current === null) return;
               gesture = null;
-              const element = player();
-              if (element?.hasPointerCapture(current.pointerId)) {
-                element.releasePointerCapture(current.pointerId);
+              if (captured?.hasPointerCapture(current.pointerId)) {
+                captured.releasePointerCapture(current.pointerId);
+              }
+              captured = null;
+              // apps/web: a touch tap on the handle toggles its pill, which hover opens elsewhere.
+              const pill = handle();
+              if (
+                tapped &&
+                pill &&
+                current.direction === null &&
+                current.pointerType === "touch" &&
+                !current.moved
+              ) {
+                pill.toggleAttribute("data-pill-open");
               }
               layout();
+            };
+            const closePill = (event: PointerEvent) => {
+              const pill = handle();
+              if (pill?.hasAttribute("data-pill-open") && !pill.contains(event.target as Node)) {
+                pill.removeAttribute("data-pill-open");
+              }
             };
             const onDown = (event: PointerEvent) => {
               const element = player();
               const target = event.target as Element;
               if (event.button !== 0 || frame === null || !element) return;
-              const handle = target.closest(`[${MINI_PLAYER_RESIZE_ATTRIBUTE}]`);
-              const direction = (handle?.getAttribute(MINI_PLAYER_RESIZE_ATTRIBUTE) ??
+              const edge = target.closest(`[${MINI_PLAYER_RESIZE_ATTRIBUTE}]`);
+              const direction = (edge?.getAttribute(MINI_PLAYER_RESIZE_ATTRIBUTE) ??
                 null) as PreviewMiniPlayerResizeDirection | null;
-              if (direction === null) {
-                if (!target.closest(`[${MINI_PLAYER_DRAG_ATTRIBUTE}]`)) return;
-                if (target.closest("button")) return;
-              }
+              const grip =
+                direction === null ? target.closest(`[${MINI_PLAYER_DRAG_ATTRIBUTE}]`) : edge;
+              if (grip === null) return;
+              if (direction === null && target.closest("button")) return;
               end();
               gesture = {
                 pointerId: event.pointerId,
@@ -176,7 +197,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
                 source: source(),
                 moved: false,
               };
-              element.setPointerCapture(event.pointerId);
+              captured = grip;
+              grip.setPointerCapture(event.pointerId);
               event.preventDefault();
             };
             const onMove = (event: PointerEvent) => {
@@ -203,7 +225,7 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               layout();
             };
             const onEnd = (event: PointerEvent) => {
-              if (gesture?.pointerId === event.pointerId) end();
+              if (gesture?.pointerId === event.pointerId) end(event.type === "pointerup");
             };
 
             const resizes = new ResizeObserver(layout);
@@ -246,7 +268,9 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
             overlay.addEventListener("pointerup", onEnd);
             overlay.addEventListener("pointercancel", onEnd);
             overlay.addEventListener("lostpointercapture", onEnd);
-            window.addEventListener("blur", end);
+            const onBlur = () => end();
+            window.addEventListener("blur", onBlur);
+            document.addEventListener("pointerdown", closePill, true);
             const lane = canvas();
             if (lane)
               mutations.observe(lane, {
@@ -262,7 +286,8 @@ export const FloatPreviewMiniPlayer = Mount.makeStream(
               overlay.removeEventListener("pointerup", onEnd);
               overlay.removeEventListener("pointercancel", onEnd);
               overlay.removeEventListener("lostpointercapture", onEnd);
-              window.removeEventListener("blur", end);
+              window.removeEventListener("blur", onBlur);
+              document.removeEventListener("pointerdown", closePill, true);
             };
           }),
           (release) => Effect.sync(release),
