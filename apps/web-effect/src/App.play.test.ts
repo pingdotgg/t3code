@@ -125,6 +125,25 @@ it.effect("apps/web's older /threads/:env/:thread opens the thread", () =>
   }).pipe(Effect.provide(makeTestLayer(undefined, "/threads/local/thread-1"))),
 );
 
+it.effect("a thread's ?prompt link fills its composer and leaves the URL, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    const router = yield* Router.Router;
+    assert.strictEqual(router.location().url, "/local/thread-1");
+
+    // A prompt of only hidden characters is refused, and says why.
+    yield* router.push(
+      AppRoute.EnvironmentThread({
+        params: { environmentId: EnvironmentId.make("local"), threadId: ThreadId.make("thread-1") },
+        search: { prompt: "\u200b\u200b" },
+      }),
+    );
+    yield* play.expect(Locator.text("Could not open the linked prompt")).toExist();
+    assert.strictEqual(router.location().url, "/local/thread-1");
+  }).pipe(Effect.provide(makeTestLayer(undefined, "/local/thread-1?prompt=Review%20the%20diff"))),
+);
+
 it.effect("/settings opens General at its own URL, and an unknown section is not found", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

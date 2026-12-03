@@ -128,6 +128,14 @@ export const AppRoute = Route.union({
   /** A thread in a given environment, as apps/web's `/$environmentId/$threadId`. */
   EnvironmentThread: Route.make("/:environmentId/:threadId", {
     params: { environmentId: EnvironmentId, threadId: ThreadId },
+    // A prompt link for this thread (`?prompt=`); App places it in the composer and drops these.
+    search: {
+      prompt: Schema.optional(Schema.String),
+      repo: Schema.optional(Schema.String),
+      pr: Schema.optional(Schema.String),
+      provider: Schema.optional(Schema.String),
+      model: Schema.optional(Schema.String),
+    },
   }),
   NotFound: Route.make("/*", { params: {} }),
 });

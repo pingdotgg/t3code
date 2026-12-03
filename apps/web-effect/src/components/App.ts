@@ -11,6 +11,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { getThreadSortTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
+import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
 
 import { I18n } from "../i18n/I18n.ts";
 import * as Layers from "../services/layers.ts";
@@ -60,6 +61,7 @@ import {
   UpdateTheme,
 } from "./app/appCommands.ts";
 import { AppMessage, AppModel, AppProps, type AppRequest, PageAsk } from "./app/appSchema.ts";
+import { promptLinkSearch } from "./promptLinks/promptLinkSearch.ts";
 import { ThreadAsk } from "./thread/messages.ts";
 import { parseLinkedPromptReadyToastId } from "./composer/composerState.ts";
 import { PanelAsk } from "./panel/panelRequest.ts";
@@ -247,7 +249,7 @@ function mostRecentProject(shell: {
 }
 
 /** The fields that hand the page or a thread's view `pageAsk`; the target answers `HandledRequest`. */
-const ask = (model: AppModel, pageAsk: PageAsk) => {
+const ask = (model: Pick<AppModel, "requestSeq">, pageAsk: PageAsk) => {
   const seq = model.requestSeq + 1;
   return { requestSeq: seq, request: { seq, ask: pageAsk } };
 };
@@ -260,6 +262,37 @@ const findAsk = (model: AppModel): PageAsk | null => {
   }
   const threadKey = rightPanelKey(model);
   return threadKey === null ? null : PageAsk.Thread({ threadKey, ask: ThreadAsk.Find() });
+};
+
+/**
+ * apps/web's ThreadLinkPrompt: a thread route's `?prompt=` link asks that thread's view to place
+ * the prompt (or say why it would not), and the route without the link's fields replaces it.
+ */
+const threadLinkPromptOf = (
+  model: Pick<AppModel, "requestSeq" | "locale">,
+  route: AppRoute,
+): { readonly clean: AppRoute; readonly request: Partial<AppModel> } | null => {
+  if (route._tag !== "EnvironmentThread" || route.search.prompt === undefined) return null;
+  const clean = AppRoute.EnvironmentThread({ params: route.params, search: {} });
+  const parsed = parseThreadLinkPrompt(
+    promptLinkSearch({ prompt: route.search.prompt }),
+    messagesFor(model.locale),
+  );
+  const threadAsk = !parsed.ok
+    ? ThreadAsk.LinkedPromptFailed({ message: parsed.error })
+    : parsed.value === null
+      ? null
+      : ThreadAsk.PlacePrompt({
+          text: parsed.value.text,
+          hiddenCharacters: parsed.value.hiddenCharacters,
+        });
+  return {
+    clean,
+    request:
+      threadAsk === null
+        ? {}
+        : ask(model, PageAsk.Thread({ threadKey: scopedThreadKey(route.params), ask: threadAsk })),
+  };
 };
 
 /** Whether `route` leaves the page an unhandled page ask was for. */
@@ -334,6 +367,7 @@ export const AppNoDeps = Html.component({
   .make({
     init: ($) => {
       const stored = SettingsCoreApi.readResolvedTheme();
+      const linked = threadLinkPromptOf({ requestSeq: 0, locale: currentLocale() }, $.props.route);
       const step = $.set({
         route: $.props.route,
         // main.ts loads the saved language before mounting, so the first paint is already in it.
@@ -363,9 +397,10 @@ export const AppNoDeps = Html.component({
         error: null,
         focus: NO_FOCUS_CONTEXT,
         paintedRoute: "",
+        ...linked?.request,
       }).run(CheckAuth.make({}));
       // A route that only forwards does so on load too, not only on navigation.
-      const redirect = redirectOf($.props.route);
+      const redirect = linked?.clean ?? redirectOf($.props.route);
       return redirect === null
         ? step
         : step.run(Router.replace(AppRoute, redirect).pipe(Command.asNoop));
@@ -400,6 +435,12 @@ export const AppNoDeps = Html.component({
             },
           });
           return $.run(Router.replace(AppRoute, resolved).pipe(Command.asNoop));
+        }
+        const linked = threadLinkPromptOf($.model, route);
+        if (linked !== null) {
+          return $.evolve(linked.request).run(
+            Router.replace(AppRoute, linked.clean).pipe(Command.asNoop),
+          );
         }
         const direct = linkedRedirect($.model, route);
         if (direct !== null) {
