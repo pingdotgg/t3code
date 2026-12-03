@@ -95,21 +95,16 @@ const withheld = (permission: string) =>
 
 export class KinGitHubAppConfig extends Context.Service<
   KinGitHubAppConfig,
-  { readonly appId: Option.Option<string>; readonly botLogin: Option.Option<string> }
+  { readonly appId: Option.Option<string> }
 >()("t3/kin/github/KinGitHubApp/KinGitHubAppConfig") {
   static readonly layer = Layer.effect(
     KinGitHubAppConfig,
     Effect.gen(function* () {
       const appId = yield* Config.option(Config.String("KIN_GITHUB_APP_ID"));
-      const botLogin = yield* Config.option(Config.String("KIN_GITHUB_BOT_LOGIN"));
       return {
         appId: appId.pipe(
           Option.map((value) => value.trim()),
           Option.filter((value) => /^[1-9][0-9]{0,11}$/.test(value)),
-        ),
-        botLogin: botLogin.pipe(
-          Option.map((value) => value.trim()),
-          Option.filter((value) => value !== ""),
         ),
       };
     }),
@@ -451,10 +446,7 @@ export const make = Effect.gen(function* () {
   });
 
   /** What GitHub says of the App now, or where it fell short. */
-  const describe = Effect.fn("KinGitHubApp.describe")(function* (
-    appId: string,
-    namedBot: string | undefined,
-  ) {
+  const describe = Effect.fn("KinGitHubApp.describe")(function* (appId: string) {
     const appToken = yield* jwt(appId).pipe(Effect.orElseSucceed(() => undefined));
     if (appToken === undefined)
       return {
@@ -470,7 +462,8 @@ export const make = Effect.gen(function* () {
     const app = yield* request(appToken, { path: "app" });
     const about = app.status === 200 ? decodeApp(app.body) : Option.none();
     if (Option.isNone(about)) return short("about the App", app.status);
-    const botLogin = namedBot ?? `${about.value.slug}[bot]`;
+    // Not a stored name: renaming the App on GitHub renames its bot, and the old login is gone.
+    const botLogin = `${about.value.slug}[bot]`;
     const installations: Array<Installation> = [];
     let coverageUnverified = false;
     for (let page = 1; page <= MAX_PAGES; page++) {
@@ -676,10 +669,7 @@ export const make = Effect.gen(function* () {
       else {
         const last = yield* Ref.get(describedAt);
         if (last === null || now - last >= DESCRIBE_EVERY_MS || before._tag !== "ok") {
-          const described = yield* describe(
-            appId.value,
-            app.stored === null ? Option.getOrUndefined(config.botLogin) : app.stored.botLogin,
-          );
+          const described = yield* describe(appId.value);
           if (described._tag === "short") {
             const problem = shortfallProblem(described);
             if (problem !== loggedProblem)

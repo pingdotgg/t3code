@@ -62,7 +62,6 @@ const setup = (options: { readonly hostAppId?: string } = {}) =>
       Layer.succeed(AppKey.KinGitHubAppKey, appKey),
       Layer.succeed(KinGitHubAppConfig, {
         appId: Option.fromNullishOr(options.hostAppId),
-        botLogin: Option.none(),
       }),
       fakeHttp(github),
       Layer.mock(KinIdentity)({
