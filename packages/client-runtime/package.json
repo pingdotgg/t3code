@@ -8,6 +8,10 @@
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
     },
+    "./turn-fold-replies": {
+      "types": "./src/turnFoldReplies.ts",
+      "default": "./src/turnFoldReplies.ts"
+    },
     "./highlighting-extensions": {
       "types": "./src/highlightingExtensions.ts",
       "default": "./src/highlightingExtensions.ts"
@@ -63,6 +67,10 @@
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
+    },
+    "./upload-progress": {
+      "types": "./src/uploadProgress.ts",
+      "default": "./src/uploadProgress.ts"
     },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
@@ -135,6 +143,10 @@
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
+    },
+    "./unconfirmed-side-chat-fork": {
+      "types": "./src/unconfirmedSideChatFork.ts",
+      "default": "./src/unconfirmedSideChatFork.ts"
     },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",

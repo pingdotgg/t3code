@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -176,6 +177,7 @@ export default function EpubViewer(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [location, setLocation] = useState<EpubLocation>({ index: props.book.first });
   const [zoom, setZoom] = useState(1);
   const { index, anchor } = location;
@@ -256,7 +258,7 @@ export default function EpubViewer(props: {
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
         <span className="min-w-0 flex-1 tabular-nums" role="status">
           {gt`Chapter ${{ page: String(index + 1) }} of ${{ count: String(props.book.chapters.length) }}`}
-          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages)}` : ""}
+          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages, locale)}` : ""}
         </span>
         <FileSurfaceAction
           label={gt`Decrease reading size`}

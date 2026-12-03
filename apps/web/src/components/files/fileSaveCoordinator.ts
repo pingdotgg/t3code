@@ -7,6 +7,8 @@ export interface FileSaveCoordinatorOptions<A, E> {
   readonly onPendingChange: (pending: boolean) => void;
   /** Return false when another editor has newer unsaved contents. */
   readonly onConfirmed: (contents: string) => boolean | void;
+  /** Called for every write that does not succeed; the draft stays pending. */
+  readonly onFailed?: (result: AtomCommandResult<A, E>) => void;
   /** Called when a write pass ends with nothing further scheduled. */
   readonly onSettled?: () => void;
 }
@@ -20,7 +22,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private saving = false;
   private disposed = false;
   private flushing = false;
-  /** Set when the editor flushes or closes during a write, so a failed write is retried once. */
+  /** Set when the editor flushes or closes during a write, so a failed write of the newest draft is retried once. */
   private retryFailedWrite = false;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
@@ -84,12 +86,16 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     if (succeeded) {
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
+    } else {
+      this.options.onFailed?.(result);
     }
 
     this.saving = false;
-    const retry = this.retryFailedWrite && !succeeded;
-    this.retryFailedWrite = false;
-    if (revision === this.latestRevision && !retry) {
+    const wroteLatest = revision === this.latestRevision;
+    const retry = this.retryFailedWrite && !succeeded && wroteLatest;
+    // Keep the retry for the newest draft when an older write finished first.
+    if (wroteLatest) this.retryFailedWrite = false;
+    if (wroteLatest && !retry) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
       return;
@@ -108,6 +114,7 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   private settle(): void {
     this.flushing = false;
+    this.retryFailedWrite = false;
     this.options.onSettled?.();
   }
 }

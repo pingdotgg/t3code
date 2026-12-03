@@ -71,13 +71,32 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
   debounce ??= setTimeout(flush, 200);
 };
 
-const watchSrc = (src: string) => {
+// oxlint-disable-next-line t3code/no-global-process-runtime -- The standalone launcher has no Effect runtime.
+const linux = NodeOS.platform() === "linux";
+// Linux recursive watches stay on a replaced directory's old inode, so watch each directory
+// itself and reattach a child whenever its name is renamed.
+const watchSrc = (src: string, nested = false): { close(): void } | undefined => {
+  const children = new Map<string, { close(): void }>();
+  let watcher: NodeFS.FSWatcher | undefined;
+  const close = () => [watcher, ...children.values()].forEach((handle) => handle?.close());
+  const attach = (name: string) => {
+    children.get(name)?.close();
+    children.delete(name);
+    const child = watchSrc(NodePath.join(src, name), true);
+    if (child) children.set(name, child);
+  };
   try {
-    return NodeFS.watch(src, { recursive: true }, (event, name) =>
-      onChange(name ? NodePath.join(src, name) : src, event),
-    );
+    if (nested && !NodeFS.lstatSync(src, { throwIfNoEntry: false })?.isDirectory()) return;
+    watcher = NodeFS.watch(src, { recursive: !linux }, (event, name) => {
+      if (linux && name && event === "rename") attach(name);
+      onChange(name ? NodePath.join(src, name) : src, event);
+    });
+    for (const name of linux ? NodeFS.readdirSync(src) : []) attach(name);
+    return { close };
   } catch (error) {
+    close();
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    if (linux && error instanceof Error && "code" in error && error.code === "ENOTDIR") return;
     throw error;
   }
 };

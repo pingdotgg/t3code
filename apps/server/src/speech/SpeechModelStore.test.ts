@@ -231,12 +231,24 @@ it.effect("keeps retrying while each dropped connection still delivers bytes", (
   }).pipe(Effect.provide(dependencies)),
 );
 
+it.effect("links through stray whitespace pasted around an existing folder", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const path = yield* Path.Path;
+    const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-pasted-" });
+    yield* h.fs.writeFile(path.join(elsewhere, "model.gguf"), bytes);
+
+    expect(yield* h.store.link([h.model], ` ${elsewhere} \n`)).toEqual([h.model]);
+  }).pipe(Effect.provide(dependencies)),
+);
+
 it.effect("links a verified model file from another folder and never deletes it", () =>
   Effect.gen(function* () {
     const h = yield* harness;
     const path = yield* Path.Path;
     const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-other-app-" });
-    const nested = path.join(elsewhere, "hub", "snapshots");
+    const spaced = path.join(elsewhere, "models ");
+    const nested = path.join(spaced, "hub", "snapshots");
     yield* h.fs.makeDirectory(nested, { recursive: true });
     const impostor = path.join(elsewhere, "same-size.gguf");
     const existing = path.join(nested, "renamed-by-the-other-app.gguf");
@@ -257,7 +269,7 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(new Set(yield* h.store.link([h.model, voice], elsewhere))).toEqual(
+    expect(new Set(yield* h.store.link([h.model, voice], spaced))).toEqual(
       new Set([h.model, voice]),
     );
     expect(yield* h.store.installedPath(voice)).toBeDefined();

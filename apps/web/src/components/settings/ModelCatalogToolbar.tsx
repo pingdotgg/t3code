@@ -44,12 +44,12 @@ export function ModelCatalogToolbar<Sort extends string>(props: {
   const locale = useLocale();
   const [languageSearch, setLanguageSearch] = useState("");
   const { search, onSearch, selectedLanguages, sort, sortLabels } = props;
-  const needle = languageSearch.trim().toLocaleLowerCase();
+  const needle = languageSearch.trim().normalize("NFC").toLocaleLowerCase();
   const visibleLanguages = props.languages.filter(
     (code) =>
       !needle ||
       code.includes(needle) ||
-      languageLabel(code, locale).toLocaleLowerCase().includes(needle),
+      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
   );
   const languagesLabel =
     selectedLanguages.length === 0
