@@ -1,3 +1,5 @@
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 
 import { frameReader } from "./tanStackSourceEvents.ts";
@@ -19,5 +21,24 @@ describe("frameReader", () => {
     ];
     expect(lines.map(read)).toEqual([false, false, false, false, false, false, false, true]);
     expect(cursor.lastEventId).toBe("136");
+  });
+
+  it.each([
+    ["an incomplete change", "\nevent: item\r\ndata: {}\r\n", 0, "135"],
+    ["a complete change", "\nevent: item\r\ndata: {}\r\n\r\n", 1, "136"],
+    ["a complete id-only frame", "\n\r\n", 0, "136"],
+  ])("uses the last complete frame for reconnect after %s", async (_, tail, count, lastEventId) => {
+    const cursor = { lastEventId: "135" };
+    const encoder = new TextEncoder();
+    const changes = await Stream.make(encoder.encode("id: 136\r"), encoder.encode(tail)).pipe(
+      Stream.decodeText,
+      Stream.splitLines,
+      Stream.filter(frameReader(cursor)),
+      Stream.runCollect,
+      Effect.runPromise,
+    );
+
+    expect(changes).toHaveLength(count);
+    expect(cursor.lastEventId).toBe(lastEventId);
   });
 });
