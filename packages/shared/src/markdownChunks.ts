@@ -211,6 +211,7 @@ const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
+const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)*/;
 // Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
@@ -894,6 +895,8 @@ function splitMarkdownBlocks(
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
   let activeFootnoteLines: string[] | null = null;
+  // The `>` depth around the active definition; its paragraph ends where the quote's does.
+  let activeFootnoteQuoteDepth = 0;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1001,7 +1004,22 @@ function splitMarkdownBlocks(
         return openedStandaloneBlock;
       };
     } else if (lineIndex > definitionEnd) {
-      if (inFootnoteDef) {
+      if (inFootnoteDef && activeFootnoteQuoteDepth > 0) {
+        const markers = QUOTE_MARKERS.exec(line)![0];
+        const depth = markers.split(">").length - 1;
+        const rest = line.slice(markers.length);
+        if (
+          (depth === activeFootnoteQuoteDepth || depth === 0) &&
+          !BLANK_LINE.test(rest) &&
+          !interruptsFootnoteDefinition(rest)
+        ) {
+          if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
+          handledAsFootnote = true;
+        } else {
+          finishFootnoteDef();
+          interruptedFootnote = !blank;
+        }
+      } else if (inFootnoteDef) {
         if (BLANK_LINE.test(line)) {
           pendingFootnoteBlanks.push(line);
           handledAsFootnote = true;
@@ -1058,12 +1076,17 @@ function splitMarkdownBlocks(
           }
         }
 
+        const quoteMarkers =
+          mayHaveFootnotes && line.includes("[^") ? QUOTE_MARKERS.exec(line)![0] : "";
         const fnMatch =
-          mayHaveFootnotes && line.includes("[^") ? FOOTNOTE_DEFINITION_START.exec(line) : null;
+          mayHaveFootnotes && line.includes("[^")
+            ? FOOTNOTE_DEFINITION_START.exec(line.slice(quoteMarkers.length))
+            : null;
         if (fnMatch) {
           const label = fnMatch[1]!;
           const key = footnoteLabelKey(label);
           inFootnoteDef = true;
+          activeFootnoteQuoteDepth = quoteMarkers.split(">").length - 1;
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
