@@ -131,7 +131,7 @@ const dayOf = (ms: number, zone: string | null) => {
 const dayAt = (at: string, zone: string | null) => dayOf(Date.parse(at), zone);
 /** Whole days from `from` to `to`, both calendar days. */
 const daysBetween = (from: string, to: string) =>
-  kinCivilDaysBetween(new Date(`${from}T00:00:00Z`), new Date(`${to}T00:00:00Z`));
+  kinCivilDaysBetween(Date.parse(`${from}T00:00:00Z`), Date.parse(`${to}T00:00:00Z`));
 
 /** "3 days left" or "Last day today" on a waiting quote valid until `dueAt`; null once it has expired. */
 export function kinQuoteLeft(dueAt: string, now: Date, zone: string | null): string | null {

@@ -1,3 +1,4 @@
+// @effect-diagnostics globalDate:off - Pure calendar helpers for view text, outside an Effect runtime.
 import { kinWhenParts } from "@t3tools/contracts";
 
 import { kinCount } from "./kinCount.ts";
@@ -20,13 +21,13 @@ export function kinCivilDay(date: Date, zone: string | null = null): Date {
   }
 }
 
-/** Whole days from one calendar day to another (`kinCivilDate`, or an ISO day read as a Date). */
-export const kinCivilDaysBetween = (from: Date, to: Date) =>
-  Math.round((to.getTime() - from.getTime()) / KIN_DAY_MS);
+/** Whole days from one calendar day to another, each as the ms of its UTC midnight. */
+export const kinCivilDaysBetween = (from: number, to: number) =>
+  Math.round((to - from) / KIN_DAY_MS);
 
 /** Calendar days from `from` to `to` in `zone`, else on this device: 11 pm to 8 am is one day. */
 export const kinDaysBetween = (from: Date, to: Date, zone: string | null = null) =>
-  kinCivilDaysBetween(kinCivilDay(from, zone), kinCivilDay(to, zone));
+  kinCivilDaysBetween(kinCivilDay(from, zone).getTime(), kinCivilDay(to, zone).getTime());
 
 /** "today", "yesterday", "3 days ago". */
 export const kinDaysAgo = (days: number) =>

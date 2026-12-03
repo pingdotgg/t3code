@@ -62,7 +62,7 @@ export function kinSinceWhen(
   const zone = names.readerZone ?? names.zone ?? null;
   const markDay = kinCivilDay(date, zone);
   const today = kinCivilDay(now, zone);
-  const daysAgo = kinCivilDaysBetween(markDay, today);
+  const daysAgo = kinCivilDaysBetween(markDay.getTime(), today.getTime());
   if (daysAgo <= 0) return "since earlier today";
   if (daysAgo === 1) return "since yesterday";
   if (daysAgo <= 6) return `since ${weekdayFormat.format(markDay)}`;

@@ -716,7 +716,7 @@ const civilDayOf = (day: Date) => day.toISOString().slice(0, 10);
 
 /** "today", "tomorrow", "yesterday", "Fri 14 Nov", or "14 Nov 2027" for another year. */
 function kinWorkDay(day: Date, today: Date): string {
-  const days = kinCivilDaysBetween(today, day);
+  const days = kinCivilDaysBetween(today.getTime(), day.getTime());
   if (days === 0) return "today";
   if (days === 1) return "tomorrow";
   if (days === -1) return "yesterday";
