@@ -5,16 +5,20 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { isManagedClientSettingPath, type ScopedThreadRef } from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
+  AppWindowIcon,
   ArrowLeftIcon,
   Building2Icon,
   ChevronsUpDownIcon,
   LayoutDashboardIcon,
   PlusIcon,
+  RefreshCwIcon,
   SettingsIcon,
+  SlidersHorizontalIcon,
   SquarePenIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -22,6 +26,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../components/ui/popover";
 import { Select, SelectItem, SelectPopup, SelectTrigger } from "../components/ui/select";
 import { Separator } from "../components/ui/separator";
 import {
@@ -34,12 +39,14 @@ import {
   SidebarTrigger,
   useSidebarMobile,
 } from "../components/ui/sidebar";
+import { Switch } from "../components/ui/switch";
 import { useComposerDraftStore, type DraftId } from "../composerDraftStore";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
-import { useClientSettings } from "../hooks/useSettings";
+import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useVisibleThreadShells } from "../state/entities";
 import { usePrimaryEnvironmentId } from "../state/environments";
+import { globalManagedPolicyAtom } from "../state/server";
 import {
   buildDraftThreadRouteParams,
   buildThreadRouteParams,
@@ -51,6 +58,14 @@ import { PlanaThreadRow } from "./PlanaThreadRow";
 import { populatedDraftIds } from "./planaDrafts";
 import { useActiveProperty } from "./useActiveProperty";
 import { useOpenPropertyOverview } from "./useOpenPropertyOverview";
+import {
+  clearActiveWorkspaceMcpItem,
+  fetchWorkspaceMcpApps,
+  setActiveWorkspaceMcpItem,
+  useWorkspaceMcpAppsState,
+  type WorkspaceMcpAppPage,
+  type WorkspaceMcpAppSidebarItem,
+} from "./workspaceMcpApps";
 
 function SectionHeader({
   title,
@@ -248,6 +263,31 @@ export function PlanaSidebar(): ReactNode {
   };
 
   const isPortfolioHome = pathname === "/";
+  const activeMcpSlugMatch = /^\/pages\/([^/]+)/.exec(pathname);
+  const activeMcpSlug = activeMcpSlugMatch?.[1] ? decodeURIComponent(activeMcpSlugMatch[1]) : null;
+  const mcpApps = useWorkspaceMcpAppsState();
+  const hiddenApps = useClientSettings((settings) => settings.planaHiddenApps);
+  const hiddenAppsLocked = isManagedClientSettingPath(
+    useAtomValue(globalManagedPolicyAtom),
+    "planaHiddenApps",
+  );
+  const visibleMcpApps = mcpApps.pages.filter((page) => !hiddenApps.includes(page.slug));
+  const setMcpAppVisible = (slug: string, visible: boolean) => {
+    const others = hiddenApps.filter((hidden) => hidden !== slug);
+    void updateClientSettings({ planaHiddenApps: visible ? others : [...others, slug] });
+  };
+
+  const openMcpApp = (page: WorkspaceMcpAppPage) => {
+    closeMobileSidebar();
+    clearActiveWorkspaceMcpItem();
+    void navigate({ to: "/pages/$slug", params: { slug: page.slug } });
+  };
+
+  const openMcpAppItem = (page: WorkspaceMcpAppPage, item: WorkspaceMcpAppSidebarItem) => {
+    closeMobileSidebar();
+    setActiveWorkspaceMcpItem(page.slug, item);
+    void navigate({ to: "/pages/$slug", params: { slug: page.slug } });
+  };
   const listedDraftActive = draftIds.some((draftId) => pathname === `/draft/${draftId}`);
   const activePropertyKey = activeProperty
     ? scopedProjectKey(scopeProjectRef(activeProperty.environmentId, activeProperty.id))
@@ -392,6 +432,135 @@ export function PlanaSidebar(): ReactNode {
           </div>
 
           <SidebarContent>
+            {mcpApps.pages.length > 0 ? (
+              <SidebarGroup>
+                <div className="flex items-center justify-between px-2 py-1">
+                  <h2 className="text-xs font-medium text-muted-foreground">Appar</h2>
+                  <Popover>
+                    <PopoverTrigger render={<Button size="xs" type="button" variant="ghost" />}>
+                      <SlidersHorizontalIcon className="size-3" />
+                      Hantera
+                    </PopoverTrigger>
+                    <PopoverPopup align="start" side="right" width="md" padding="compact">
+                      <div className="flex flex-col gap-2">
+                        <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                          <div>
+                            <div className="text-xs font-semibold text-foreground">
+                              Hantera appar (MCP-Apps)
+                            </div>
+                            <div className="text-2xs text-muted-foreground">
+                              Upptäckta via MCP <code>resources/list</code> (SEP-1865)
+                            </div>
+                          </div>
+                          <Button
+                            aria-label="Uppdatera appar"
+                            onClick={() => void fetchWorkspaceMcpApps(true)}
+                            size="icon-xs"
+                            type="button"
+                            variant="ghost"
+                          >
+                            <RefreshCwIcon
+                              className={`size-3.5 ${mcpApps.loading ? "animate-spin" : ""}`}
+                            />
+                          </Button>
+                        </div>
+                        <div className="flex flex-col gap-1.5">
+                          {mcpApps.pages.map((page) => {
+                            const visible = !hiddenApps.includes(page.slug);
+                            return (
+                              <label
+                                key={page.slug}
+                                className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-2 py-1.5 hover:bg-muted/60"
+                              >
+                                <span className="flex min-w-0 items-center gap-2">
+                                  {page.icon === "building-2" ? (
+                                    <Building2Icon className="size-4 shrink-0 text-muted-foreground" />
+                                  ) : (
+                                    <AppWindowIcon className="size-4 shrink-0 text-muted-foreground" />
+                                  )}
+                                  <span className="min-w-0">
+                                    <span className="block truncate text-xs font-medium text-foreground">
+                                      {page.label}
+                                    </span>
+                                    <span className="block truncate font-mono text-3xs text-muted-foreground">
+                                      {page.uri}
+                                    </span>
+                                  </span>
+                                </span>
+                                <Switch
+                                  size="sm"
+                                  checked={visible}
+                                  disabled={hiddenAppsLocked}
+                                  onCheckedChange={(checked) =>
+                                    setMcpAppVisible(page.slug, checked)
+                                  }
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </PopoverPopup>
+                  </Popover>
+                </div>
+                <SidebarMenu>
+                  {visibleMcpApps.map((page) => {
+                    const items = page.hasSidebarItems
+                      ? (mcpApps.sidebarItemsBySlug[page.slug] ?? [])
+                      : [];
+                    return (
+                      <div key={page.slug}>
+                        <SidebarMenuItem>
+                          <SidebarMenuButton
+                            isActive={activeMcpSlug === page.slug && mcpApps.activeItem === null}
+                            onClick={() => openMcpApp(page)}
+                          >
+                            {page.icon === "building-2" ? (
+                              <Building2Icon className="size-4" />
+                            ) : (
+                              <AppWindowIcon className="size-4" />
+                            )}
+                            <span className="flex-1 truncate">{page.label}</span>
+                            {page.badge ? (
+                              <Badge size="sm" variant="secondary">
+                                {page.badge}
+                              </Badge>
+                            ) : null}
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                        {items.length > 0 ? (
+                          <div className="ml-3 mt-0.5 space-y-0.5 border-l border-border pl-2">
+                            {items.map((item) => {
+                              const isSelected =
+                                activeMcpSlug === page.slug &&
+                                mcpApps.activeItem?.appSlug === page.slug &&
+                                mcpApps.activeItem?.id === item.id;
+                              return (
+                                <SidebarMenuItem key={item.id}>
+                                  <SidebarMenuButton
+                                    isActive={isSelected}
+                                    onClick={() => openMcpAppItem(page, item)}
+                                    size="sm"
+                                  >
+                                    <span className="flex-1 truncate">{item.label}</span>
+                                    {item.badge ? (
+                                      <span className="shrink-0 text-3xs tabular-nums text-muted-foreground">
+                                        {item.badge}
+                                      </span>
+                                    ) : null}
+                                  </SidebarMenuButton>
+                                </SidebarMenuItem>
+                              );
+                            })}
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroup>
+            ) : null}
+
             {properties.length > 0 ? (
               <SidebarGroup>
                 <SectionHeader title="Fastigheter" />

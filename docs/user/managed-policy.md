@@ -65,6 +65,7 @@ Key constraints:
 - `observability` (OTLP endpoints) cannot be managed by policy.
 - Manage `idleCompaction` (not legacy `compactIdleThreads`).
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
+- `workspaceMcp.token` takes a secret reference, never the token itself. To pass a token without a secret provider, leave it out and set `T3CODE_WORKSPACE_MCP_TOKEN` in the server's environment.
 
 ## Limits
 

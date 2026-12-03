@@ -16,7 +16,13 @@ export type McpAppDisplayMode = "inline" | "fullscreen" | "pip";
 
 export interface McpAppHostContext {
   readonly theme: "light" | "dark";
-  readonly styles: { readonly variables: Readonly<Record<string, string>> };
+  readonly styles: {
+    readonly variables: Readonly<Record<string, string>>;
+    readonly css?: {
+      readonly fonts?: string;
+      readonly controls?: string;
+    };
+  };
   readonly displayMode: McpAppDisplayMode;
   readonly availableDisplayModes: ReadonlyArray<McpAppDisplayMode>;
   /**
@@ -287,8 +293,8 @@ export function makeMcpAppHost(options: McpAppHostOptions): McpAppHost {
       }
       case "ui/open-link": {
         const url = params.url;
-        if (typeof url !== "string" || !/^https?:\/\//i.test(url)) {
-          fail(id, -32602, "Only http(s) links can be opened.");
+        if (typeof url !== "string" || !/^(?:https?|ui):\/\//i.test(url)) {
+          fail(id, -32602, "Only http(s) or ui:// links can be opened.");
           return;
         }
         answer(id, () => options.openLink(url).then(() => ({})));
@@ -547,6 +553,7 @@ export function mcpAppStyleVariables(
   theme: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const pick = (name: string) => theme[name];
+  const radius = pick("--radius") ?? "0.625rem";
   const pairs: ReadonlyArray<readonly [string, string | undefined]> = [
     ["--color-background-primary", pick("--background")],
     ["--color-background-secondary", pick("--card")],
@@ -573,7 +580,16 @@ export function mcpAppStyleVariables(
     ["--color-ring-primary", pick("--ring")],
     ["--font-sans", pick("--font-sans")],
     ["--font-mono", pick("--font-mono")],
-    ["--border-radius-md", pick("--radius")],
+    ["--font-text-sm-size", "0.8125rem"],
+    ["--font-text-xs-size", "0.75rem"],
+    ["--border-radius-xs", `calc(${radius} - 6px)`],
+    ["--border-radius-sm", `calc(${radius} - 4px)`],
+    ["--border-radius-md", `calc(${radius} - 2px)`],
+    ["--border-radius-lg", radius],
+    ["--border-radius-full", "9999px"],
+    ["--shadow-hairline", "0 1px 2px 0 rgb(0 0 0 / 0.04)"],
+    ["--shadow-sm", "0 1px 2px 0 rgb(0 0 0 / 0.06), 0 1px 1px 0 rgb(0 0 0 / 0.03)"],
+    ["--shadow-md", "0 4px 12px -2px rgb(0 0 0 / 0.12)"],
   ];
   const variables: Record<string, string> = {};
   for (const [name, value] of pairs) {
@@ -581,3 +597,150 @@ export function mcpAppStyleVariables(
   }
   return variables;
 }
+
+/**
+ * Host-owned control stylesheet sent over SEP-1865 `hostContext.styles.css.controls`.
+ * Apps stay host-agnostic (semantic HTML + `data-variant` / `data-slot`), while T3 aligns
+ * buttons, inputs, tabs, cards, and badges to the active theme variables.
+ */
+export const MCP_APP_HOST_CONTROLS_CSS = `
+html, body {
+  -webkit-font-smoothing: antialiased;
+  font-size: var(--font-text-sm-size, 13px);
+  line-height: 1.45;
+}
+button[data-variant],
+input[data-slot="input"],
+select[data-slot="select"] {
+  font-family: inherit;
+  font-size: var(--font-text-sm-size, 13px);
+  line-height: 1.25;
+  border-radius: var(--border-radius-md, 8px);
+  transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease, transform 100ms ease, opacity 120ms ease;
+}
+button[data-variant] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+  border: 1px solid transparent;
+}
+button[data-variant]:active:not(:disabled) {
+  transform: scale(0.97);
+}
+button[data-variant]:disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+button[data-variant]:focus-visible,
+input[data-slot="input"]:focus-visible,
+select[data-slot="select"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-ring-primary);
+}
+button[data-variant="primary"] {
+  background: var(--color-background-inverse);
+  color: var(--color-text-inverse);
+  border-color: var(--color-background-inverse);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), var(--shadow-sm);
+}
+button[data-variant="primary"]:hover:not(:disabled) {
+  opacity: 0.9;
+}
+button[data-variant="outline"] {
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  border-color: var(--color-border-secondary);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 2px rgb(0 0 0 / 0.05);
+}
+button[data-variant="outline"]:hover:not(:disabled) {
+  background: var(--color-background-secondary);
+}
+button[data-variant="ghost"] {
+  background: transparent;
+  color: var(--color-text-secondary);
+  border-color: transparent;
+}
+button[data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--color-background-tertiary);
+  color: var(--color-text-primary);
+}
+button[data-size="sm"] {
+  height: 28px;
+  padding: 0 9px;
+  font-size: var(--font-text-xs-size, 12px);
+}
+input[data-slot="input"],
+select[data-slot="select"] {
+  height: 32px;
+  padding: 0 10px;
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-border-secondary);
+  box-shadow: var(--shadow-hairline);
+  outline: none;
+}
+input[data-slot="input"]::placeholder {
+  color: var(--color-text-secondary);
+}
+[data-slot="card"] {
+  background: var(--color-background-secondary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--border-radius-lg, 10px);
+  box-shadow: var(--shadow-hairline);
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+[data-slot="card"][data-selected="true"] {
+  border-color: var(--color-ring-primary);
+  box-shadow: 0 0 0 1px var(--color-ring-primary), var(--shadow-sm);
+}
+[data-slot="tabs"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--color-background-tertiary);
+  border-radius: var(--border-radius-md, 8px);
+}
+[data-slot="tab"] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--font-text-xs-size, 12px);
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--border-radius-sm, 6px);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+[data-slot="tab"]:hover {
+  color: var(--color-text-primary);
+}
+[data-slot="tab"][data-active="true"] {
+  background: var(--color-background-primary);
+  color: var(--color-text-primary);
+  box-shadow: var(--shadow-sm);
+}
+[data-slot="badge"] {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: var(--color-background-tertiary);
+  border: 1px solid var(--color-border-primary);
+  border-radius: var(--border-radius-full, 9999px);
+}
+`.trim();
