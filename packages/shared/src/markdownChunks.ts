@@ -25,7 +25,7 @@ const BLOCK_QUOTE = /^ {0,3}>/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
-  [/^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i, /<\/(?:script|pre|style|textarea)>/i],
+  [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
   // "<!-->" and "<!--->" close themselves, so the closer is searched from just after "<!".
   [/^ {0,3}<!(?=--)/, /-->/],
   [/^ {0,3}<\?/, /\?>/],
@@ -37,11 +37,13 @@ const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
 // CommonMark type-6 block tags start an HTML block even with trailing text or across lines.
 const HTML_BLOCK_TAG =
   /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?=[ \t>]|\/>|\r?$)/i;
+const INLINE_HTML_TAG =
+  /(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t\r\n]*=[ \t\r\n]*(?:[^ \t\r\n"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t\r\n]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t\r\n]*>)/y;
 // CommonMark type-7 HTML blocks require a complete standalone open or closing tag on the line.
-const HTML_STANDALONE_TAG =
-  /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t\r"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*\r?$/;
+const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r?$`);
 const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
+const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
@@ -208,7 +210,9 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
-const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}|\t)/;
+const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
+// Narrower than continuations: inside a list, spaces then a tab stay list content.
+const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
 const FOOTNOTE_BLOCK_INTERRUPT = /^ {0,3}(?:>|[-*+](?:[ \t]|\r?$)|\d{1,9}[.)](?:[ \t]|\r?$))/;
 const definitionParser = unified().use(remarkParse);
@@ -359,7 +363,7 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML comments, and link destinations. */
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
 function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
@@ -439,13 +443,20 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
         mathUnclosedUntil = j;
       }
     }
-    if (ch === "<" && !commentUnclosed && text.startsWith("<!--", i)) {
-      const close = text.indexOf("-->", i + 4);
-      if (close !== -1) {
-        i = close + 2;
+    if (ch === "<") {
+      INLINE_HTML_TAG.lastIndex = i;
+      if (INLINE_HTML_TAG.test(text)) {
+        i = INLINE_HTML_TAG.lastIndex - 1;
         continue;
       }
-      commentUnclosed = true;
+      if (!commentUnclosed && text.startsWith("<!--", i)) {
+        const close = text.indexOf("-->", i + 4);
+        if (close !== -1) {
+          i = close + 2;
+          continue;
+        }
+        commentUnclosed = true;
+      }
     }
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
     if (ch === "]" && openBrackets > 0) {
@@ -525,7 +536,7 @@ function splitMarkdownBlocks(
   let first = true;
   let closes: ((line: string) => boolean) | null = null;
   let ambiguousHtml = false;
-  let listCodeIndent = 0;
+  let blockIndent = 0;
   let afterBlankLine = false;
   let definitionEnd = -1;
   let pendingDefinitions: ReturnType<typeof readLinkDefinitions> | undefined;
@@ -622,9 +633,9 @@ function splitMarkdownBlocks(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
-    if (closes && listCodeIndent && !blank && indent < listCodeIndent) {
+    if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
-      listCodeIndent = 0;
+      blockIndent = 0;
       afterHeading = true;
       resetFlow(lineIndex);
     }
@@ -638,9 +649,18 @@ function splitMarkdownBlocks(
     if (closes !== null) {
       if (closes(continued)) {
         closes = null;
-        listCodeIndent = 0;
+        blockIndent = 0;
         closedBlock = true;
         resetFlow(lineIndex + 1);
+      } else if (
+        knownLines &&
+        !ambiguousHtml &&
+        openWrappers === 0 &&
+        closes === neverCloses &&
+        dedented &&
+        !blank
+      ) {
+        knownLines.set(lineIndex + 1, "indented-code");
       }
     } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
       closes = (next) => {
@@ -697,7 +717,7 @@ function splitMarkdownBlocks(
         else if (cutPoint) heldCut = lineIndex;
 
         if (isBodyLine !== null && !BLANK_LINE.test(line)) {
-          if (!FOOTNOTE_CONTINUATION_INDENT.test(line)) {
+          if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
           } else if (!inList && (first || afterBlankLine || afterHeading)) {
@@ -834,13 +854,22 @@ function splitMarkdownBlocks(
               ? continued.slice(fenceIndent)
               : "";
           const listCloser =
-            fenceIndent && FENCE_OPEN.test(fenceContent) ? blockCloser(fenceContent) : null;
-          const indentedListCode: boolean =
-            contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
+            fenceIndent &&
+            (FENCE_OPEN.test(fenceContent) ||
+              SPANNING_BLOCKS.some(
+                ([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent),
+              ))
+              ? blockCloser(fenceContent)
+              : null;
+          const indentedCode: boolean =
+            !canStartBlock &&
+            !paragraphOpen &&
+            !blank &&
+            (contentColumn > 0 || first || afterBlankLine || afterHeading || afterClosedBlock);
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
-          listCodeIndent = indentedListCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
-          const closer: ReturnType<typeof blockCloser> = indentedListCode
-            ? () => false
+          blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          const closer: ReturnType<typeof blockCloser> = indentedCode
+            ? neverCloses
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : blockCloser(line);
@@ -952,6 +981,8 @@ function splitMarkdownBlocks(
                 !opensNonParagraph(itemContent)
               : !opensNonParagraph(line));
           inTable = continuesTable && paragraphOpen;
+          // Later `>` lines continue the quote's paragraph; only the first one interrupts.
+          const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
           afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
           if (
             isBodyLine !== null &&
@@ -961,7 +992,12 @@ function splitMarkdownBlocks(
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
-            isBodyLine[lineIndex] = 1;
+            isBodyLine[lineIndex] =
+              ATX_HEADING.test(line) || thematicBreak || setextHeading
+                ? 2
+                : (item && opensItem) || opensQuote
+                  ? 3
+                  : 1;
           }
         }
       }
@@ -1016,8 +1052,11 @@ function splitMarkdownBlocks(
         block = [];
       };
       for (let i = start; i < end; i++) {
-        if (isBodyLine[i] === 1) block.push(sourceLines[i]!);
-        else flushBlock();
+        // Headings and breaks stand alone; a list item or quote ends the paragraph before it
+        // but its own text can run on, so code spans cannot pair across these boundaries.
+        if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
+        if (isBodyLine[i]) block.push(sourceLines[i]!);
+        if (isBodyLine[i] === 0 || isBodyLine[i] === 2) flushBlock();
       }
       flushBlock();
       if (refs.length > 0) anyRef = true;

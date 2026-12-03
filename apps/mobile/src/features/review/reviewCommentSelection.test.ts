@@ -1,4 +1,4 @@
-import { decodeOptions, mFallback } from "gt-react-native";
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -21,6 +21,7 @@ import {
   parseReviewInlineComments,
   type ReviewCommentTarget,
 } from "./reviewCommentSelection";
+import { buildReviewParsedDiff, type ReviewRenderableLineRow } from "./reviewModel";
 import { setReviewSelectedSectionId } from "./reviewState";
 
 function makeTarget(): ReviewCommentTarget {
@@ -37,6 +38,8 @@ function makeTarget(): ReviewCommentTarget {
         change: "delete",
         oldLineNumber: 7,
         newLineNumber: null,
+        oldPosition: 7,
+        newPosition: 7,
         content: "const retryLimit = 2;",
         additionTokenIndex: null,
         deletionTokenIndex: 0,
@@ -48,6 +51,8 @@ function makeTarget(): ReviewCommentTarget {
         change: "add",
         oldLineNumber: null,
         newLineNumber: 7,
+        oldPosition: 8,
+        newPosition: 7,
         content: "const retryLimit = 4;",
         additionTokenIndex: 0,
         deletionTokenIndex: null,
@@ -202,14 +207,16 @@ describe("review comment serialization", () => {
   });
 
   it("shows a review comment's line range in the app language", () => {
-    // Like the real catalogue lookup: only an encoded message keeps the context its key needs.
-    const french = ((message: string, options?: Record<string, unknown>) => {
-      const vars = decodeOptions(message);
-      return vars?.$_source === "{start} to {end}" &&
-        vars.$context === "a range of lines in a file or diff"
-        ? `${String(vars.start)} à ${String(vars.end)}`
-        : mFallback(message, options);
-    }) as NonNullable<Parameters<typeof parseReviewCommentMessageSegments>[1]>;
+    // Like the real catalogue lookup: only a message object keeps the context its key needs.
+    const range = JSON.stringify([["start"], " to ", ["end"]]);
+    const french = ((message: string | Msg, values?: Record<string, unknown>) =>
+      typeof message !== "string" &&
+      message.context === "a range of lines in a file or diff" &&
+      JSON.stringify(message.tree) === range
+        ? `${String(message.values.start)} à ${String(message.values.end)}`
+        : mFallback(message, values)) as NonNullable<
+      Parameters<typeof parseReviewCommentMessageSegments>[1]
+    >;
     const [segment] = parseReviewCommentMessageSegments(
       [
         '<review_comment sectionId="section-1" sectionTitle="Working tree" filePath="src/app.ts" startIndex="0" endIndex="1" rangeLabel="+12 to +13">',
@@ -274,6 +281,49 @@ describe("review comment serialization", () => {
   });
 });
 
+describe("review comment excerpt", () => {
+  it("starts a new hunk header where a selection skips unloaded lines", () => {
+    const parsed = buildReviewParsedDiff(
+      [
+        "diff --git a/notes.txt b/notes.txt",
+        "--- a/notes.txt",
+        "+++ b/notes.txt",
+        "@@ -1,3 +1,3 @@",
+        " Line 1",
+        "-Line 2",
+        "+First change",
+        " Line 3",
+        "@@ -21,3 +21,3 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+        " Line 23",
+      ].join("\n"),
+      "review-comment-across-hunks",
+    );
+    if (parsed.kind !== "files") throw new Error("Expected a parsed diff");
+    const lines = parsed.files[0]!.rows.filter(
+      (row): row is ReviewRenderableLineRow => row.kind === "line",
+    );
+    const formatted = formatReviewCommentContext(
+      { ...makeTarget(), lines, startIndex: 2, endIndex: 6 },
+      "Review both.",
+    );
+
+    expect(parseReviewInlineComments(formatted)[0]?.diff).toBe(
+      [
+        "@@ -3,1 +2,2 @@",
+        "+First change",
+        " Line 3",
+        "@@ -21,2 +21,2 @@",
+        " Line 21",
+        "-Line 22",
+        "+Second change",
+      ].join("\n"),
+    );
+  });
+});
+
 describe("review selected range label", () => {
   it("falls back to line count when unified endpoints decrease across old and new numbers", () => {
     expect(
@@ -286,6 +336,8 @@ describe("review selected range label", () => {
             change: "context",
             oldLineNumber: 10,
             newLineNumber: 13,
+            oldPosition: 10,
+            newPosition: 13,
             content: "line 10 of the original file",
             additionTokenIndex: null,
             deletionTokenIndex: null,
@@ -297,6 +349,8 @@ describe("review selected range label", () => {
             change: "delete",
             oldLineNumber: 11,
             newLineNumber: null,
+            oldPosition: 11,
+            newPosition: 14,
             content: "line 11 of the original file",
             additionTokenIndex: null,
             deletionTokenIndex: 0,

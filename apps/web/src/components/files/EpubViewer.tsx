@@ -1,4 +1,5 @@
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -97,7 +98,7 @@ function ReadingFrame(props: {
             >
               {item.title ||
                 item.getAttribute("aria-label") ||
-                (item.localName === "video" ? gt("Video preview") : gt("Audio preview"))}
+                (item.localName === "video" ? gt`Video preview` : gt`Audio preview`)}
             </Button>
           ))}
         </div>
@@ -176,6 +177,7 @@ export default function EpubViewer(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [location, setLocation] = useState<EpubLocation>({ index: props.book.first });
   const [zoom, setZoom] = useState(1);
   const { index, anchor } = location;
@@ -187,7 +189,7 @@ export default function EpubViewer(props: {
   const chapterLabel = (i: number) =>
     props.book.chapters[i]?.title ??
     (i === index ? page?.title : undefined) ??
-    gt("Chapter {number}", { number: String(i + 1) });
+    gt`Chapter ${{ number: String(i + 1) }}`;
   const named = new Set(props.book.contents.map((item) => item.index));
   const options: (EpubLocation & { title: string })[] = [
     ...props.book.contents,
@@ -208,7 +210,7 @@ export default function EpubViewer(props: {
           dir={props.book.rtl ? "rtl" : "ltr"}
         >
           <FileSurfaceAction
-            label={gt("Previous chapter")}
+            label={gt`Previous chapter`}
             disabled={previous < 0}
             onPress={() => setLocation({ index: previous })}
           >
@@ -226,7 +228,7 @@ export default function EpubViewer(props: {
               }}
             >
               <SelectTrigger
-                aria-label={gt("Chapter", { $context: "noun, book chapter picker" })}
+                aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
                 size="xs"
               >
                 <SelectValue>{options[selected]?.title ?? chapterLabel(index)}</SelectValue>
@@ -241,7 +243,7 @@ export default function EpubViewer(props: {
             </Select>
           </div>
           <FileSurfaceAction
-            label={gt("Next chapter")}
+            label={gt`Next chapter`}
             disabled={next < 0}
             onPress={() => setLocation({ index: next })}
           >
@@ -255,14 +257,11 @@ export default function EpubViewer(props: {
       ) : null}
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
         <span className="min-w-0 flex-1 tabular-nums" role="status">
-          {gt("Chapter {page} of {count}", {
-            page: String(index + 1),
-            count: String(props.book.chapters.length),
-          })}
-          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages)}` : ""}
+          {gt`Chapter ${{ page: String(index + 1) }} of ${{ count: String(props.book.chapters.length) }}`}
+          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages, locale)}` : ""}
         </span>
         <FileSurfaceAction
-          label={gt("Decrease reading size")}
+          label={gt`Decrease reading size`}
           disabled={zoom <= 0.5}
           onPress={() => setZoom(zoom - 0.25)}
         >
@@ -270,14 +269,14 @@ export default function EpubViewer(props: {
         </FileSurfaceAction>
         <span className="min-w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
         <FileSurfaceAction
-          label={gt("Increase reading size")}
+          label={gt`Increase reading size`}
           disabled={zoom >= 2}
           onPress={() => setZoom(zoom + 0.25)}
         >
           <PlusIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
-          label={gt("Reset reading size")}
+          label={gt`Reset reading size`}
           disabled={zoom === 1}
           onPress={() => setZoom(1)}
         >
