@@ -1,11 +1,16 @@
-import { getTranslationsSnapshot, GTProvider } from "gt-react";
+import type { ClientSettings } from "@t3tools/contracts";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
-import { initializeI18n } from "../../i18n/initializeI18n";
-import { setActiveLocale } from "../../i18n/messages";
+import {
+  __resetClientSettingsPersistenceForTests,
+  updateClientSettings,
+} from "../../hooks/useSettings";
+import { I18nProvider } from "../../i18n/I18nProvider";
+import { startI18n, whenLocaleReady } from "../../i18n/runtime";
+import { ensureLocalApi } from "../../localApi";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
   getCustomThemes,
@@ -16,10 +21,16 @@ import {
   THEME_FILE_VERSION,
 } from "../../themePalette";
 import { importOpenVsxThemeExtension, type OpenVsxThemeExtension } from "../../openVsxThemes";
+import { AppRouteModal } from "../AppRouteModal";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ThemeImportDialog } from "./ThemeImportDialog";
+import { ThemeLibrary } from "./ThemeSettings";
+import { useThemeEditorStore } from "./themeEditorStore";
 
 const searchOpenVsxThemes = vi.hoisted(() => vi.fn());
 
+vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
+vi.mock("../../hooks/useEnvironmentTheme", () => ({ useEnvironmentThemeDefinitions: () => [] }));
 vi.mock("../../openVsxThemes", () => ({
   searchOpenVsxThemes,
   importOpenVsxThemeExtension: vi.fn(),
@@ -67,38 +78,67 @@ describe("ThemeImportDialog", () => {
     );
   });
 
-  // The count uses the host locale, not the UI language.
-  const compact = (count: number) =>
-    new Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(
-      count,
-    );
-  it.each([
-    ["en", 1, "acme · 1 download"],
-    ["ru", 475_001, `acme · Скачиваний: ${compact(475_001)}`],
-  ])("counts %s theme downloads (%d)", async (locale, downloadCount, line) => {
+  it("shows the singular label for one download", async () => {
     searchOpenVsxThemes.mockReset();
-    searchOpenVsxThemes.mockResolvedValue([{ ...extension, downloadCount }]);
-    const translations = await getTranslationsSnapshot(locale);
-    using _locale = {
-      [Symbol.dispose]() {
-        // GTProvider leaves its locale in a cookie; this sets it back to English.
-        initializeI18n(() => {});
-      },
-    };
+    searchOpenVsxThemes.mockResolvedValue([{ ...extension, downloadCount: 1 }]);
     await using _screen = await render(
-      <GTProvider locale={locale} translations={translations}>
-        <ThemeImportDialog
-          open
-          onOpenChange={() => {}}
-          onImported={() => true}
-          onImportedMany={() => {}}
-        />
-      </GTProvider>,
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
     );
 
     await userEvent.fill(page.getByRole("searchbox"), "night");
 
-    await expect.element(page.getByText(line, { exact: true })).toBeVisible();
+    await expect.element(page.getByText("acme · 1 download", { exact: true })).toBeVisible();
+  });
+
+  it("reformats the shown download count when the app language changes", async () => {
+    searchOpenVsxThemes.mockReset();
+    searchOpenVsxThemes.mockResolvedValue([{ ...extension, downloadCount: 1_200_000 }]);
+    const { persistence } = ensureLocalApi();
+    let savedSettings: ClientSettings | null = null;
+    using _readSettings = vi
+      .spyOn(persistence, "getClientSettings")
+      .mockImplementation(async () => savedSettings);
+    using _writeSettings = vi
+      .spyOn(persistence, "setClientSettings")
+      .mockImplementation(async (settings) => {
+        savedSettings = settings;
+      });
+    __resetClientSettingsPersistenceForTests();
+    const setLanguage = async (language: string) => {
+      await act(async () => {
+        await updateClientSettings({ language });
+        await whenLocaleReady();
+      });
+    };
+
+    try {
+      startI18n();
+      await setLanguage("en");
+      await using _screen = await render(
+        <I18nProvider>
+          <ThemeImportDialog
+            open
+            onOpenChange={() => {}}
+            onImported={() => true}
+            onImportedMany={() => {}}
+          />
+        </I18nProvider>,
+        { locale: false },
+      );
+      await userEvent.fill(page.getByRole("searchbox"), "night");
+      await expect.element(page.getByText("acme · 1.2M downloads", { exact: true })).toBeVisible();
+
+      await setLanguage("ru");
+      await expect.element(page.getByText(/^acme · Скачиваний: 1,2\s+млн$/)).toBeVisible();
+    } finally {
+      await setLanguage("en");
+      __resetClientSettingsPersistenceForTests();
+    }
   });
 
   it("clears the search on Escape before closing the dialog", async () => {
@@ -130,6 +170,24 @@ describe("ThemeImportDialog", () => {
 
     await userEvent.keyboard("{Escape}");
     expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("clears a stale import error when Theme JSON is edited", async () => {
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const editor = page.getByRole("textbox", { name: "Theme JSON" });
+    await userEvent.fill(editor, "{");
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+    await expect.element(page.getByRole("alert")).toBeVisible();
+
+    await userEvent.fill(editor, "{}");
+    await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
   });
 });
 
@@ -188,6 +246,27 @@ it.each(["Update existing", "Keep both"])(
     expect(onOpenChange).not.toHaveBeenCalledWith(false);
   },
 );
+
+it("does not name a kept batch copy after an earlier single file", async () => {
+  using _themes = isolateThemes();
+  installCustomTheme(parseThemeFile(theme("Dusk")));
+  await using _screen = await render(
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+  );
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await userEvent.upload(input, themeFile("Unrelated"));
+  await expect.element(page.getByText("Unrelated.json")).toBeVisible();
+  await userEvent.upload(input, [themeFile("Dawn"), themeFile("Dusk", "#f97316")]);
+  await expect.element(page.getByText("Already installed")).toBeVisible();
+  await page.getByRole("button", { name: "Keep both" }).click();
+
+  expect(getCustomThemes().map((theme) => theme.label)).toEqual(["Dusk", "Dawn", "Dusk (1)"]);
+});
 
 function isolateThemes() {
   const previous = localStorage.getItem(CUSTOM_THEMES_STORAGE_KEY);
@@ -252,8 +331,23 @@ it.each([
     `${"a".repeat(46)} 🌙.json`,
     `${"a".repeat(44)} (1)`,
   ],
+  [
+    "a flag emoji crossing the limit",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `${"b".repeat(46)}🇺🇸.json`,
+    "b".repeat(46),
+  ],
+  [
+    "an oversized first grapheme cluster",
+    theme("Dusk"),
+    theme("Dusk", "#f97316"),
+    `e${"\u0301".repeat(50)}.json`,
+    "Dusk (1)",
+  ],
+  ["a reserved theme ID", theme("Dusk"), theme("Dusk", "#336699"), "dark.json", "Dusk (1)"],
 ])(
-  "does not split a surrogate pair when naming a kept copy after its file (%s)",
+  "names a kept copy after its file (%s)",
   async (_caseName, installed, imported, fileName, expectedLabel) => {
     using _themes = isolateThemes();
     const original = installCustomTheme(parseThemeFile(installed));
@@ -302,25 +396,14 @@ it("sizes an oversized theme file just under 1 MB as 1.00 MB", async () => {
 
 it("names an oversized file in a batch import in the UI language", async () => {
   using _themes = isolateThemes();
-  const translations = await getTranslationsSnapshot("de");
-  // Mirrors the runtime: `m()` reads the active locale once its catalog is loaded.
-  setActiveLocale("de");
-  using _locale = {
-    [Symbol.dispose]() {
-      setActiveLocale("en");
-      // GTProvider leaves its locale in a cookie; this sets it back to English.
-      initializeI18n(() => {});
-    },
-  };
   await using _screen = await render(
-    <GTProvider locale="de" translations={translations}>
-      <ThemeImportDialog
-        open
-        onOpenChange={() => {}}
-        onImported={() => true}
-        onImportedMany={() => {}}
-      />
-    </GTProvider>,
+    <ThemeImportDialog
+      open
+      onOpenChange={() => {}}
+      onImported={() => true}
+      onImportedMany={() => {}}
+    />,
+    { locale: "de" },
   );
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   await userEvent.upload(input, [
@@ -333,6 +416,36 @@ it("names an oversized file in a batch import in the UI language", async () => {
     .toHaveTextContent(
       "huge.json: Diese Datei ist 1.00 MB groß. Design-Dateien haben nur wenige KB, daher wurde sie nicht gelesen (Limit 256 KB).",
     );
+});
+
+it("names a duplicated theme in the UI language", async () => {
+  using _locale = {
+    [Symbol.dispose]() {
+      useThemeEditorStore.getState().closeThemeEditor();
+    },
+  };
+  await using _screen = await render(
+    <SharedTooltipProvider>
+      <ThemeLibrary
+        appearanceMode="dark"
+        customThemes={[]}
+        initialAppearance="dark"
+        isImportOpen={false}
+        onImportOpenChange={() => {}}
+        refreshTheme={() => {}}
+        setAppearanceMode={() => true}
+        setTheme={() => true}
+        setThemeHalf={() => true}
+        theme="dark"
+        themeHalves={null}
+      />
+    </SharedTooltipProvider>,
+    { locale: "de" },
+  );
+
+  await page.getByRole("button", { name: "T3 Code duplizieren" }).click();
+
+  expect(useThemeEditorStore.getState().session?.seedName).toBe("T3 Code Kopie");
 });
 
 it.each(["failed read", "batch install"])(
@@ -423,6 +536,34 @@ describe("ThemeImportDialog JSONC imports", () => {
     expect(themeColorToHex(getCustomThemes()[0]!.colors.canvas)).toBe("#002b36");
   });
 
+  it("refuses pasted multibyte JSON over the byte limit", async () => {
+    using _themes = isolateThemes();
+    await using _screen = await render(
+      <ThemeImportDialog
+        open
+        onOpenChange={() => {}}
+        onImported={() => true}
+        onImportedMany={() => {}}
+      />,
+    );
+    const json = JSON.stringify({
+      version: 1,
+      name: "Dusk",
+      appearance: "dark",
+      colors: { accent: "#336699" },
+      notes: "語".repeat(90_000),
+    });
+    await page.getByRole("textbox", { name: "Theme JSON" }).fill(json);
+    await page.getByRole("button", { name: "Add theme", exact: true }).click();
+
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "That file is 264 KB. Theme files are only a few KB, so this one was not read (limit 256 KB).",
+      );
+    expect(getCustomThemes()).toEqual([]);
+  });
+
   it("imports each VS Code JSONC theme in a file batch", async () => {
     using _themes = isolateThemes();
     await using _screen = await render(
@@ -484,4 +625,76 @@ it("does not install a pending community theme after leaving Appearance", async 
     getCustomThemes(),
     "expect leaving Appearance to cancel its pending theme installation",
   ).toEqual([]);
+});
+
+it("closes an open theme variant radial picker on Escape before closing Settings", async () => {
+  const collection = { id: "acme.cat", label: "Catppuccin" };
+  const customThemes = [
+    {
+      ...parseThemeFile({
+        version: THEME_FILE_VERSION,
+        name: "Catppuccin Latte",
+        appearance: "light",
+        colors: { accent: "#3b82f6" },
+      }),
+      collection,
+    },
+    { ...parseThemeFile(theme("Catppuccin Mocha")), collection },
+    { ...parseThemeFile(theme("Catppuccin Frappe", "#f97316")), collection },
+  ];
+  const renderSettings = (key: string) => (
+    <SharedTooltipProvider>
+      <AppRouteModal key={key} label="Settings">
+        <ThemeLibrary
+          appearanceMode="dark"
+          customThemes={customThemes}
+          initialAppearance="dark"
+          isImportOpen={false}
+          onImportOpenChange={() => {}}
+          refreshTheme={() => {}}
+          setAppearanceMode={() => true}
+          setTheme={() => true}
+          setThemeHalf={() => true}
+          theme="dark"
+          themeHalves={null}
+        />
+      </AppRouteModal>
+    </SharedTooltipProvider>
+  );
+
+  await using screen = await render(renderSettings("multi"), { router: "/settings/appearance" });
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect.element(settings).toHaveFocus();
+
+  const darkPicker = page.getByRole("button", {
+    name: "Choose dark variant, 2 options, currently Mocha",
+  });
+  const mochaOption = page.getByRole("button", { name: "Use Mocha for dark mode" });
+  (darkPicker.element() as HTMLElement).focus();
+  await expect.element(mochaOption).toHaveStyle({ opacity: "1", pointerEvents: "auto" });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(mochaOption).toHaveStyle({ opacity: "0", pointerEvents: "none" });
+  await expect.element(darkPicker).toHaveFocus();
+  await expect.element(settings).toHaveAttribute("data-open");
+
+  await userEvent.tab();
+  await expect.element(mochaOption).toHaveFocus();
+  await expect.element(mochaOption).toHaveStyle({ opacity: "1", pointerEvents: "auto" });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(mochaOption).toHaveStyle({ opacity: "0", pointerEvents: "none" });
+  await expect.element(darkPicker).toHaveFocus();
+  await expect.element(settings).toHaveAttribute("data-open");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
+
+  await screen.rerender(renderSettings("single"));
+  await expect.element(settings).toHaveFocus();
+
+  const lightVariant = page.getByRole("button", { name: "Use light variant, currently Latte" });
+  (lightVariant.element() as HTMLElement).focus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(settings).not.toBeInTheDocument();
 });
