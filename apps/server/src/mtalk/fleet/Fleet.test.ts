@@ -297,6 +297,20 @@ describe("mTalk FleetIndexDb & Mirror Sync", () => {
     expect(parsed.repos[2]?.dir).toBe("web-app");
     expect(parsed.repos[3]?.skip).toBe(true);
 
+    // Also supports object-map `repos` format (`{ "owner/repo": { path?, dir?, skip? } }`)
+    const parsedMap = parseReposJsonText(
+      JSON.stringify({
+        roots: { mini: "~/Dev" },
+        repos: {
+          "Acme/Core-Api": {},
+          "Acme/Dotfiles": { path: "~/.dotfiles" },
+        },
+      }),
+    );
+    expect(parsedMap.repos).toHaveLength(2);
+    expect(parsedMap.repos[0]?.repository).toBe("acme/core-api");
+    expect(parsedMap.repos[1]?.path).toBe("~/.dotfiles");
+
     const destDefault = resolveCloneDestination({
       repository: "acme/core-api",
       config: {

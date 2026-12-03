@@ -111,23 +111,10 @@ export function parseReposJsonText(jsonText: string): ParsedReposJson {
       }
     }
   }
-  if (!Array.isArray(obj.repos)) {
-    throw new FleetError({ message: "repos.json must contain a `repos` array." });
-  }
-
   const repos: ParsedReposJson["repos"][number][] = [];
-  for (const item of obj.repos) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
-    const rec = item as Record<string, unknown>;
-    const rawRepo =
-      typeof rec.repo === "string"
-        ? rec.repo
-        : typeof rec.repository === "string"
-          ? rec.repository
-          : null;
-    if (!rawRepo) continue;
+  const pushRepoRecord = (rawRepo: string, rec: Record<string, unknown>) => {
     const normalized = normalizeRepoIdentifier(rawRepo);
-    if (!normalized) continue;
+    if (!normalized) return;
     repos.push({
       repository: normalized,
       remoteUrl:
@@ -137,6 +124,32 @@ export function parseReposJsonText(jsonText: string): ParsedReposJson {
       dir: typeof rec.dir === "string" && rec.dir.trim().length > 0 ? rec.dir.trim() : null,
       path: typeof rec.path === "string" && rec.path.trim().length > 0 ? rec.path.trim() : null,
       skip: rec.skip === true,
+    });
+  };
+
+  if (Array.isArray(obj.repos)) {
+    for (const item of obj.repos) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const rawRepo =
+        typeof rec.repo === "string"
+          ? rec.repo
+          : typeof rec.repository === "string"
+            ? rec.repository
+            : null;
+      if (rawRepo) pushRepoRecord(rawRepo, rec);
+    }
+  } else if (obj.repos && typeof obj.repos === "object") {
+    for (const [repoKey, value] of Object.entries(obj.repos as Record<string, unknown>)) {
+      const rec =
+        value && typeof value === "object" && !Array.isArray(value)
+          ? (value as Record<string, unknown>)
+          : {};
+      pushRepoRecord(repoKey, rec);
+    }
+  } else {
+    throw new FleetError({
+      message: "repos.json must contain a `repos` object map or array.",
     });
   }
 
