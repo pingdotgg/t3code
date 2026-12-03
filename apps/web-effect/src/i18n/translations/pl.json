@@ -7352,6 +7352,8 @@
   "b43641ed4dc3539a": "Przepływy pracy",
   "6dee991a67aeabcf": "Środowisko",
   "aef880ea5764d8c4": "Najpierw wybierz uruchomienie",
+  "eb70fb86f07d8766": [["name"], " nie jest połączony"],
+  "afa988b92bfd930b": "Jego workflowy pokażą się ponownie po ponownym połączeniu. Wybierz inne środowisko, aby zobaczyć jego uruchomienia.",
   "97c2f81dfd3f97c7": "Workflowy są wyłączone",
   "63639905a2da6f6f": ["Włącz je dla tego serwera w ", ["link"], "."],
   "1c90711ec5320e61": "Ustawienia → Laboratorium",

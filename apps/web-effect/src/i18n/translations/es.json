@@ -6659,6 +6659,8 @@
   "b43641ed4dc3539a": "Flujos de trabajo",
   "6dee991a67aeabcf": "Entorno",
   "aef880ea5764d8c4": "Selecciona primero una ejecución",
+  "eb70fb86f07d8766": [["name"], " no está conectado"],
+  "afa988b92bfd930b": "Sus flujos de trabajo vuelven a mostrarse cuando se reconecta. Elige otro entorno para ver sus ejecuciones.",
   "97c2f81dfd3f97c7": "Los flujos de trabajo están desactivados",
   "63639905a2da6f6f": ["Actívalos para este servidor en ", ["link"], "."],
   "1c90711ec5320e61": "Ajustes → Labs",

@@ -997,6 +997,14 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           }),
     Workflows: (route) => {
       const environmentId = page.workflowsEnvironmentOf(route.search.env);
+      // apps/web keeps an environment the address names while it is away.
+      const awayEnvironment = (asked: EnvironmentId | undefined) => {
+        if (asked === undefined || asked === environmentId) return null;
+        const known = model.environments.find((env) => env.environmentId === asked);
+        return known?.phase === "connected"
+          ? null
+          : { environmentId: asked, label: known?.label ?? asked };
+      };
       return environmentId === null
         ? null
         : WorkflowsView(h, {
@@ -1007,6 +1015,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
               search: route.search,
               environmentId,
               environments: page.connectedEnvironments,
+              away: awayEnvironment(route.search.env),
             },
             onEmit: (event) => {
               switch (event._tag) {

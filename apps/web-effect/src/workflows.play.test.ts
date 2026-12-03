@@ -2,7 +2,12 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
-import { ProviderInstanceId, ServerProvider, type ProviderUsageAccess } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  ServerProvider,
+  type ProviderUsageAccess,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -93,6 +98,16 @@ it.effect("closes the run's right panel, reopens it, and shows a run its link na
     // Another page's link to the run, as a thread's "Open run" makes.
     yield* router.push(AppRoute.Workflows({ search: { run: "wf-1" } }));
     yield* play.expect(HtmlLocator.role("complementary", { name: "Nightly PR triage" })).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
+it.effect("an address naming an environment that is away says so, not another's runs", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(AppRoute.Workflows({ search: { env: EnvironmentId.make("build-box") } }));
+    yield* play.expect(Locator.text("build-box is not connected")).toExist();
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toBeAbsent();
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 

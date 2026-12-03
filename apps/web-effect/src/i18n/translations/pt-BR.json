@@ -6663,6 +6663,8 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Ambiente",
   "aef880ea5764d8c4": "Selecione uma execução primeiro",
+  "eb70fb86f07d8766": [["name"], " não está conectado"],
+  "afa988b92bfd930b": "Os fluxos de trabalho dele voltam a aparecer quando ele se reconectar. Escolha outro ambiente para ver as execuções dele.",
   "97c2f81dfd3f97c7": "Os workflows estão desativados",
   "63639905a2da6f6f": ["Ative-os para este servidor em ", ["link"], "."],
   "1c90711ec5320e61": "Configurações → Labs",

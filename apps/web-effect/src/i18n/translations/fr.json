@@ -6704,6 +6704,8 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Environnement",
   "aef880ea5764d8c4": "Sélectionnez d’abord une exécution",
+  "eb70fb86f07d8766": [["name"], " n’est pas connecté"],
+  "afa988b92bfd930b": "Ses workflows réapparaissent quand il se reconnecte. Choisis un autre environnement pour voir ses exécutions.",
   "97c2f81dfd3f97c7": "Les workflows sont désactivés",
   "63639905a2da6f6f": ["Activez-les pour ce serveur dans ", ["link"], "."],
   "1c90711ec5320e61": "Paramètres → Labs",

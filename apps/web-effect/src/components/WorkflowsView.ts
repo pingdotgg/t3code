@@ -131,6 +131,10 @@ export const WorkflowsProps = Schema.Struct({
   environments: Schema.optional(
     Schema.Array(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
   ),
+  /** The environment the address names while it is not connected; its runs mean nothing elsewhere. */
+  away: Schema.optional(
+    Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
+  ),
 });
 export type WorkflowsProps = typeof WorkflowsProps.Type;
 
@@ -597,6 +601,7 @@ const WorkflowsViewBase = Html.component({
   view: (h, stored) => {
     const model = opened(stored, h.props);
     const m = messagesFor(h.reads.i18n.locale);
+    const away = h.props.away ?? null;
     const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
     const nowMs = Date.now();
@@ -650,16 +655,19 @@ const WorkflowsViewBase = Html.component({
                     ),
             ],
           }).class("flex-1"),
-          (h.props.environments ?? []).length > 1
+          (h.props.environments ?? []).length > 1 ||
+            (away !== null && (h.props.environments ?? []).length > 0)
             ? NativeSelect(h, {
                 label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
                 size: "sm",
                 width: "w-auto max-w-72",
-                value: h.props.environmentId,
-                options: (h.props.environments ?? []).map((environment) => ({
-                  value: environment.environmentId,
-                  label: environment.label,
-                })),
+                value: away?.environmentId ?? h.props.environmentId,
+                options: [...(away === null ? [] : [away]), ...(h.props.environments ?? [])].map(
+                  (environment) => ({
+                    value: environment.environmentId,
+                    label: environment.label,
+                  }),
+                ),
                 onChange: (value) => {
                   const picked = (h.props.environments ?? []).find(
                     (environment) => environment.environmentId === value,
@@ -705,6 +713,18 @@ const WorkflowsViewBase = Html.component({
         WorkflowDefinitions(h, {
           props: { file: model.file },
           onEmit: (event) => WorkflowsMessage.RequestedOpenFileDefinitions({ name: event.name }),
+        }),
+      );
+    }
+
+    if (away !== null) {
+      return frame(
+        Empty(h, {
+          icon: Icons.workflow(h, 16),
+          title: m(msg`${{ name: away.label }} is not connected`),
+          description: m(
+            msg`Its workflows show again when it reconnects. Pick another environment to see its runs.`,
+          ),
         }),
       );
     }

@@ -6501,6 +6501,8 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Environment",
   "aef880ea5764d8c4": "Select a run first",
+  "eb70fb86f07d8766": [["name"], " is not connected"],
+  "afa988b92bfd930b": "Its workflows show again when it reconnects. Pick another environment to see its runs.",
   "97c2f81dfd3f97c7": "Workflows are off",
   "63639905a2da6f6f": ["Turn them on for this server in ", ["link"], "."],
   "1c90711ec5320e61": "Settings → Labs",

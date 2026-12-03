@@ -6720,6 +6720,8 @@
   "b43641ed4dc3539a": "Workflows",
   "6dee991a67aeabcf": "Umgebung",
   "aef880ea5764d8c4": "Wähle zuerst einen Lauf aus",
+  "eb70fb86f07d8766": [["name"], " ist nicht verbunden"],
+  "afa988b92bfd930b": "Ihre Workflows erscheinen wieder, sobald sie sich neu verbindet. Wähle eine andere Umgebung, um deren Läufe zu sehen.",
   "97c2f81dfd3f97c7": "Workflows sind aus",
   "63639905a2da6f6f": ["Aktiviere sie für diesen Server unter ", ["link"], "."],
   "1c90711ec5320e61": "Einstellungen → Labs",
