@@ -78,7 +78,7 @@ export const DataProjectWorktreeLayout = Html.component({
   props: Schema.Struct({ project: ScopedProjectRef }),
   model: DataProjectWorktreeLayoutModel,
   message: DataProjectWorktreeLayoutMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -89,7 +89,7 @@ export const DataProjectWorktreeLayout = Html.component({
       SucceededLoadLayoutCommands: ($, { commands }) =>
         $.evolve({ commands, saving: false, error: null }),
       FailedLoadLayoutCommands: ($, { message }) =>
-        $.evolve({ saving: false, error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ saving: false, error: messagesFor($.reads.i18n.locale)(message) }),
       PressedRetry: ($) =>
         $.evolve({ error: null }).run(
           LoadLayoutCommands.make({ project: $.props.project, approval: null }),
@@ -107,7 +107,7 @@ export const DataProjectWorktreeLayout = Html.component({
       },
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const commands = model.commands;
       if (commands === null && model.error !== null) {
         return Settings.Section(h, {

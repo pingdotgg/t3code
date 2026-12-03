@@ -21,7 +21,7 @@ export const RepositoryRow = Html.component({
   props: Schema.Struct({ name: Schema.String, cwd: Schema.String, environmentId: EnvironmentId }),
   model: Schema.Null,
   message: Schema.Never,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     status: {
       query: LiveVcsStatus,
@@ -33,7 +33,7 @@ export const RepositoryRow = Html.component({
   init: () => null,
   update: ($) => $.model,
   view: (h) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     // A failed status keeps the last one it read; with none, the row shows only its name.
     const summary = repositorySectionSummary(Option.getOrNull(AsyncResult.value(h.queries.status)));
     return h.div

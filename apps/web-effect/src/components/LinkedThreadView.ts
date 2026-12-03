@@ -114,7 +114,7 @@ const LinkedThreadViewBase = Html.component({
     expanded: Schema.Array(Schema.String),
   }),
   message: LinkedThreadViewMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     thread: { query: LiveLinkedThread, args: ({ props }) => threadArgs(props), restore: false },
     names: {
@@ -147,7 +147,7 @@ const LinkedThreadViewBase = Html.component({
       ),
   },
   view: (h, state) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const thread = Option.getOrNull(AsyncResult.value(h.queries.thread));
     // A retry reopens the read: until it answers, the failure clears and the reading shows.
     const retrying = h.queries.thread.waiting || h.isRunning(RetryLinkedThread);
@@ -275,7 +275,7 @@ const LinkedThreadViewBase = Html.component({
                         MountWordsMarkdown({
                           markdown: item.text,
                           theme: h.props.theme,
-                          locale: h.reads.i18n?.locale,
+                          locale: h.reads.i18n.locale,
                         }),
                       )
                       .children(item.text),

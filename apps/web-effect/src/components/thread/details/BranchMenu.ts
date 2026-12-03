@@ -75,7 +75,7 @@ export const BranchMenu = Html.component({
   model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
   message: BranchMenuMessage,
   events: BranchMenuEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     refs: {
       query: ListRefs,
@@ -103,7 +103,7 @@ export const BranchMenu = Html.component({
       },
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
       const result = h.queries.refs;
       const page = AsyncResult.isSuccess(result) ? result.value : null;

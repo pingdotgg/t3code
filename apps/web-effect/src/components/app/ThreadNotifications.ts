@@ -230,7 +230,7 @@ export const ThreadNotificationsNoDeps = Html.component({
   }),
   message: ThreadNotificationsMessage,
   events: ThreadNotificationsEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // Back starts the comparison over rather than replay what was seen.
   restore: (model) => ({ ...model, seen: {} }),
   queries: {
@@ -275,7 +275,7 @@ export const ThreadNotificationsNoDeps = Html.component({
       return step;
     },
     CheckedPageInView: ($, { notification, inView }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       const title = notificationTitle(m, notification.kind);
       if ($.props.inAppNotifications && inView) {
         return $.send(

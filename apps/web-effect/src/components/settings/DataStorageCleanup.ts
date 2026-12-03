@@ -221,7 +221,7 @@ export const DataStorageCleanup = Html.component({
   props: DataStorageCleanupProps,
   model: DataStorageCleanupModel,
   message: DataStorageCleanupMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   events: DataStorageCleanupEvents,
 })
   .make({
@@ -242,7 +242,7 @@ export const DataStorageCleanup = Html.component({
       ReceivedReport: ($, { report }) =>
         $.evolve({ report, reportLoaded: true, reportError: null }),
       FailedReport: ($, { message }) =>
-        $.evolve({ reportLoaded: true, reportError: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ reportLoaded: true, reportError: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedDatabase: ($, { database }) => $.evolve({ database }),
       ToggledRetention: ($, { key, enabled }) => {
         const { [key]: _dropped, ...drafts } = $.model.drafts;
@@ -288,14 +288,14 @@ export const DataStorageCleanup = Html.component({
           report,
           reportLoaded: true,
           error: failure
-            ? messagesFor($.reads.i18n?.locale)(
+            ? messagesFor($.reads.i18n.locale)(
                 msg`Cleanup failed on ${{ label: $.props.environmentLabel }}`,
               )
             : null,
         });
       },
       FailedRunStorageCleanup: ($, { message }) =>
-        $.evolve({ running: false, error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ running: false, error: messagesFor($.reads.i18n.locale)(message) }),
       ToggledLastRun: ($) => $.evolve({ lastRunOpen: (open) => !open }),
       PressedReclaim: ($) =>
         $.model.reclaiming
@@ -304,13 +304,13 @@ export const DataStorageCleanup = Html.component({
       SucceededReclaimDatabaseSpace: ($) => {
         const minutes = $.model.database ? databaseReclaimMinutes($.model.database) : 1;
         return $.evolve({
-          notice: messagesFor($.reads.i18n?.locale)(
+          notice: messagesFor($.reads.i18n.locale)(
             msg`T3 Code there restarts and is back in about ${{ minutes }} min.`,
           ),
         });
       },
       FailedReclaimDatabaseSpace: ($, { message }) =>
-        $.evolve({ reclaiming: false, error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ reclaiming: false, error: messagesFor($.reads.i18n.locale)(message) }),
       PressedDismissDatabase: ($) => $.evolve({ databaseDismissed: true }),
     },
     subscriptions: () => [
@@ -344,7 +344,7 @@ export const DataStorageCleanup = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const cleanup = h.props.settings.storageCleanup;
       const hasRules = hasCleanupRules(h.props.settings);
       const report = model.report;

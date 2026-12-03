@@ -272,7 +272,7 @@ export const ApproveAgentView = Html.component({
   name: "ApproveAgentView",
   model: ApproveAgentModel,
   message: ApproveAgentMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({
@@ -370,7 +370,7 @@ export const ApproveAgentView = Html.component({
         }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const context = m(msg("Agent sign-in"));
       const signInButton = (label: string) =>
         h.div

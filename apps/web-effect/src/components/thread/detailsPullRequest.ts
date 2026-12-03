@@ -288,7 +288,7 @@ export const DetailsPullRequest = Html.component({
   }),
   message: DetailsPullRequestMessage,
   events: DetailsPullRequestEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) => {
@@ -359,7 +359,7 @@ export const DetailsPullRequest = Html.component({
         $.evolve({ busy: false }).emit(DetailsPullRequestEvents.FailedAction({ message })),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
       const detail = model.detail;
       const term = (() => {

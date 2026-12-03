@@ -51,7 +51,7 @@ export const QuestionCard = Html.component({
   model: QuestionCardModel,
   message: QuestionCardMessage,
   events: QuestionCardEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: () => ({ answers: {} }),
   update: {
@@ -85,7 +85,7 @@ export const QuestionCard = Html.component({
     PressedDismiss: ($) => $.emit(QuestionCardEvents.Dismissed({ requestId: $.props.requestId })),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const isPending = h.props.status === "pending";
     const hasAnyAnswer = h.props.questions.every(
       (q) => (model.answers[q.id]?.trim().length ?? 0) > 0,

@@ -367,7 +367,7 @@ export const UsageSection = Html.component({
     accessDeclined: Schema.Array(Schema.String),
   }),
   message: UsageSectionMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     config: {
       query: LiveServerConfig,
@@ -422,7 +422,7 @@ export const UsageSection = Html.component({
               Toast.add({
                 id: "usage-access",
                 variant: "error",
-                title: messagesFor($.reads.i18n?.locale)(msg("Could not save usage access")),
+                title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
                 description: error,
               }),
             ),
@@ -455,7 +455,7 @@ export const UsageSection = Html.component({
           (): TimestampFormat => "locale",
         ),
       };
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
       const now = model.nowMs;
       const resolved = props.showUsage
@@ -509,7 +509,7 @@ export const UsageSection = Html.component({
       ];
       const context =
         props.showContext && props.context !== null
-          ? contextRow(m, h.reads.i18n?.locale, props.context)
+          ? contextRow(m, h.reads.i18n.locale, props.context)
           : null;
       const section = (
         id: string,

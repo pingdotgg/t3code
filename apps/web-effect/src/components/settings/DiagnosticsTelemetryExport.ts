@@ -211,7 +211,7 @@ export const DiagnosticsTelemetryExport = Html.component({
   props: TelemetryExportProps,
   model: TelemetryExportModel,
   message: TelemetryExportMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({
@@ -229,7 +229,7 @@ export const DiagnosticsTelemetryExport = Html.component({
       ReceivedConfig: ($, { saved, running, canCheck }) => {
         const step = $.evolve({ saved, running, canCheck });
         if ($.model.checkedInitial || !canCheck) return step;
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const pending = SIGNALS.flatMap((descriptor) => {
           const url = runningOverride(running, descriptor, m)?.url ?? saved[descriptor.key];
           return isHttpUrl(url) ? [{ key: descriptor.key, signal: descriptor.signal, url }] : [];
@@ -253,7 +253,7 @@ export const DiagnosticsTelemetryExport = Html.component({
         });
       },
       PressedTest: ($, { key }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const descriptor = signalOf(key);
         const url =
           runningOverride($.model.running, descriptor, m)?.url ?? values($.model).value(key).trim();
@@ -284,7 +284,7 @@ export const DiagnosticsTelemetryExport = Html.component({
       PressedDiscard: ($) => {
         const step = $.evolve({ drafts: {}, savedNotice: false, error: null });
         if (!$.model.canCheck) return step;
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const { saved } = values($.model);
         const recheck = SIGNALS.filter(
           (descriptor) =>
@@ -334,7 +334,7 @@ export const DiagnosticsTelemetryExport = Html.component({
             ),
           ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const title = m(msg("OpenTelemetry export"));
       if (h.props.environmentId === null) {
         return Settings.Section(h, {

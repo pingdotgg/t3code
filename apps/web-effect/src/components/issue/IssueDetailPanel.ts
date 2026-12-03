@@ -643,7 +643,7 @@ export const IssueDetailPanel = Html.component({
   model: IssueDetailPanelModel,
   message: IssueDetailPanelMessage,
   events: IssueDetailPanelEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     issue: {
       query: GetIssue,
@@ -707,7 +707,7 @@ export const IssueDetailPanel = Html.component({
                 writeError: null,
               }
             : {
-                writeError: messagesFor($.reads.i18n?.locale)(msg("Clipboard API unavailable.")),
+                writeError: messagesFor($.reads.i18n.locale)(msg("Clipboard API unavailable.")),
                 notice: null,
               },
         ),
@@ -733,7 +733,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({
           loadingOlder: false,
           writeError: (() => {
-            const m = messagesFor($.reads.i18n?.locale);
+            const m = messagesFor($.reads.i18n.locale);
             return failure(m(msg("Older comments could not be read")), message, m);
           })(),
         }),
@@ -741,7 +741,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({
           reactionPickerFor: null,
           pending: null,
-          notice: writeNotice(write, messagesFor($.reads.i18n?.locale)),
+          notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           ...(write._tag === "Comment" ? { commentDraft: "" } : {}),
           ...(write._tag === "Update" && write.title !== null ? { editingTitle: null } : {}),
@@ -750,7 +750,7 @@ export const IssueDetailPanel = Html.component({
       FailedWriteIssue: ($, { write, message }) =>
         $.evolve({
           pending: null,
-          writeError: writeFailure(write, message, messagesFor($.reads.i18n?.locale)),
+          writeError: writeFailure(write, message, messagesFor($.reads.i18n.locale)),
           notice: null,
         }),
       SucceededLoadCandidates: ($, { candidates }) => $.evolve({ candidates, pickerError: null }),
@@ -829,7 +829,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({
           threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
           writeError: (() => {
-            const m = messagesFor($.reads.i18n?.locale);
+            const m = messagesFor($.reads.i18n.locale);
             return failure(m(msg("Could not link the issue")), message, m);
           })(),
         }),
@@ -928,7 +928,7 @@ export const IssueDetailPanel = Html.component({
       },
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const result = h.queries.issue;
       const detail = issueOf(result);
       const error = failureOf(result);

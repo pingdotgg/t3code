@@ -509,7 +509,7 @@ export const ThreadDetailsCard = Html.component({
   model: ThreadDetailsCardModel,
   message: ThreadDetailsCardMessage,
   events: ThreadDetailsCardEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     vcs: {
       query: LiveVcsStatus,
@@ -786,7 +786,7 @@ export const ThreadDetailsCard = Html.component({
       ),
     ],
     view: (h, card) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
       const model = shownOf(card, h.queries);
       const status = model.status;

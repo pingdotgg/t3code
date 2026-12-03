@@ -479,7 +479,7 @@ const UsageViewBase = Html.component({
   model: UsageModel,
   message: UsageMessage,
   events: UsageEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     environment: {
       query: GetUsageEnvironment,
@@ -596,7 +596,7 @@ const UsageViewBase = Html.component({
           const { dialog, loads } = openPriceDialog(
             $.props,
             Option.getOrNull(AsyncResult.value($.queries.environment)),
-            $.reads.i18n?.locale,
+            $.reads.i18n.locale,
           );
           return $.evolve({ environmentMenuOpen: false, priceDialog: dialog }).run(...loads);
         }
@@ -672,7 +672,7 @@ const UsageViewBase = Html.component({
         const { dialog, loads } = openPriceDialog(
           $.props,
           Option.getOrNull(AsyncResult.value($.queries.environment)),
-          $.reads.i18n?.locale,
+          $.reads.i18n.locale,
           model,
         );
         return $.evolve({ selectedModel: null, priceDialog: dialog }).run(...loads);
@@ -782,7 +782,7 @@ const UsageViewBase = Html.component({
       SubmittedPrices: ($) => {
         const dialog = $.model.priceDialog;
         if (dialog === null) return $.model;
-        const resolve = messagesFor($.reads.i18n?.locale);
+        const resolve = messagesFor($.reads.i18n.locale);
         const failed = dialog.results.filter((result) => result.status === "failed");
         const destinations =
           failed.length > 0
@@ -855,7 +855,7 @@ const UsageViewBase = Html.component({
                 LoadPriceTarget.make({
                   environmentId,
                   label: target.label,
-                  locale: $.reads.i18n?.locale,
+                  locale: $.reads.i18n.locale,
                 }),
               ]),
           ...($.model.refreshed
@@ -893,13 +893,13 @@ const UsageViewBase = Html.component({
               confirmingCredit: null,
               creditStatus: {
                 account: confirming.account,
-                text: messagesFor($.reads.i18n?.locale)(msg("Using reset credit…")),
+                text: messagesFor($.reads.i18n.locale)(msg("Using reset credit…")),
               },
             }).run(
               RedeemResetCredit.make({
                 account: confirming.account,
                 input: confirming.choice.input,
-                locale: $.reads.i18n?.locale,
+                locale: $.reads.i18n.locale,
               }),
             );
       },
@@ -917,7 +917,7 @@ const UsageViewBase = Html.component({
               : [...declined.filter((entry) => entry !== key), key],
         }),
       PressedAnswerAccess: ($, { allow }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const data = usageData($.queries, $.model.days);
         const prompts = accessPromptsOf(
           $.model,
@@ -957,7 +957,7 @@ const UsageViewBase = Html.component({
           Toast.add({
             id: "usage-access",
             variant: "error",
-            title: messagesFor($.reads.i18n?.locale)(msg("Could not save usage access")),
+            title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
             description: message ?? undefined,
           }),
         ),
@@ -997,7 +997,7 @@ const UsageViewBase = Html.component({
       ];
     },
     view: (h, model) => {
-      const locale = h.reads.i18n?.locale;
+      const locale = h.reads.i18n.locale;
       const m = messagesFor(locale);
       const data = usageData(h.queries, model.days);
       const hour12 = resolveHour12(data.timestampFormat);

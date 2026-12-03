@@ -203,7 +203,7 @@ export const WorktreesSettings = Html.component({
   props: SettingsSectionProps,
   model: WorktreesSettingsModel,
   message: WorktreesSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({
@@ -219,18 +219,18 @@ export const WorktreesSettings = Html.component({
       ReceivedProjectCleanupSupport: ($, { supported }) =>
         $.evolve({ projectCleanupSupported: supported }),
       FailedSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ChangedSetting: ($, { patch }) =>
         scopedWrite(
           $.model.settings,
           patch,
           projectScopeMembers($.props),
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         ),
       SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ToggledAdvanced: ($, { fold }) =>
         $.evolve({
           openFolds: (open) =>
@@ -251,7 +251,7 @@ export const WorktreesSettings = Html.component({
           projectScopeMembers($.props),
           (scoped) =>
             $.set({ ...withPatch($.model, scoped), retentionDrafts }).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       UpdatedRetention: ($, { key, value }) =>
@@ -274,7 +274,7 @@ export const WorktreesSettings = Html.component({
           projectScopeMembers($.props),
           (scoped) =>
             $.set({ ...withPatch($.model, scoped), retentionDrafts }).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       CommittedDraft: ($, { key, value }) => {
@@ -286,7 +286,7 @@ export const WorktreesSettings = Html.component({
           patch,
           projectScopeMembers($.props),
           (scoped) => $.set({ ...withPatch($.model, scoped), drafts }).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
     },
@@ -314,7 +314,7 @@ export const WorktreesSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const environmentWide = projectScopeMembers(h.props).length > 0;
       const settings =
         model.settings && scopedDataSettings(model.settings, projectScopeMembers(h.props));

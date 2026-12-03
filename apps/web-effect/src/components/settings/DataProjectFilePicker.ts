@@ -129,7 +129,7 @@ export const DataProjectFilePicker = Html.component({
     pickingExternal: Schema.Boolean,
   }),
   message: DataProjectFilePickerMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   events: DataProjectFilePickerEvents,
 })
   .make({
@@ -150,7 +150,7 @@ export const DataProjectFilePicker = Html.component({
         query === $.model.query ? $.evolve({ files, error: null, highlighted: 0 }) : $.model,
       FailedSearchImages: ($, { query, message }) =>
         query === $.model.query
-          ? $.evolve({ files: [], error: messagesFor($.reads.i18n?.locale)(message) })
+          ? $.evolve({ files: [], error: messagesFor($.reads.i18n.locale)(message) })
           : $.model,
       PressedKey: ($, { key }) => {
         const files = $.model.files ?? [];
@@ -180,7 +180,7 @@ export const DataProjectFilePicker = Html.component({
         return path === null ? step : step.emit(DataProjectFilePickerEvents.Picked({ path }));
       },
       FailedPickExternalFile: ($, { message }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         return $.evolve({ pickingExternal: false }).send(
           Toast.Owner,
           Toast.add({
@@ -193,7 +193,7 @@ export const DataProjectFilePicker = Html.component({
       },
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const files = model.files ?? [];
       return Dialog.Root(h, {
         key: "project-file-picker",

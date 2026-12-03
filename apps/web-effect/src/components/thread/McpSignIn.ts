@@ -102,7 +102,7 @@ export const McpSignIn = Html.component({
     callbackUrl: Schema.String,
   }),
   message: McpSignInMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ phase: "idle" as const, url: null, message: "", callbackUrl: "" }),
@@ -136,7 +136,7 @@ export const McpSignIn = Html.component({
       Closed: ($) => $.evolve({ phase: () => "idle" as const }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const { server } = h.props;
       if (model.phase === "signedIn") {
         return h.span

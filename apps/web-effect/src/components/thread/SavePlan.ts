@@ -75,7 +75,7 @@ export const SavePlanToWorkspace = Html.component({
     saved: Schema.NullOr(Schema.String),
   }),
   message: SavePlanMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ open: false, path: "", lastPath: "", saving: false, error: "", saved: null }),
@@ -111,7 +111,7 @@ export const SavePlanToWorkspace = Html.component({
       ElapsedSavedNotice: ($) => $.evolve({ saved: () => null }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const { cwd, markdown } = h.props;
       const label = m(msg("Save to workspace"));
       return h.span.class("contents").children(

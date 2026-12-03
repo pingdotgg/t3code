@@ -74,7 +74,11 @@ const HostedComposer = Html.component({
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+    }),
 });
 
 // TestHost runs no mounts, so the prompt editor's reports are sent as its mount would send them.

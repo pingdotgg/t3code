@@ -322,7 +322,7 @@ export const ProjectsSettings = Html.component({
   props: SettingsSectionProps,
   model: ProjectsSettingsModel,
   message: ProjectsSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // A removal confirm open when the page left history doesn't come back with it.
   restore: (model) =>
     model.confirming?.open === true
@@ -350,14 +350,14 @@ export const ProjectsSettings = Html.component({
         return $.set(next).run(FetchFavicons.make({ targets: faviconTargets(next) }));
       },
       FailedFetchProjects: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
       FailedFetchProviderModels: ($) => $.model,
       CompletedFetchFavicons: ($, { favicons }) => $.evolve({ favicons }),
       ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
       SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedGrouping: ($, { grouping }) => $.evolve({ grouping }),
       PressedProjectGroup: ($, { scopeKey }) =>
         $.evolve({ nameDraft: null, dialog: "none", error: null, followMembers: [] }).run(
@@ -384,7 +384,7 @@ export const ProjectsSettings = Html.component({
         if (!title)
           return $.evolve({
             nameDraft: null,
-            error: messagesFor($.reads.i18n?.locale)(msg("Project title cannot be empty")),
+            error: messagesFor($.reads.i18n.locale)(msg("Project title cannot be empty")),
           });
         const updates = group.members
           .filter((member) => member.title !== title)
@@ -425,7 +425,7 @@ export const ProjectsSettings = Html.component({
         const group = selectedGroup($.model, $.props);
         if (group === null || $.model.busy) return $.model;
         const members = group.members.filter((member) => memberIds.includes(member.id));
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const { confirmationMessage, isWholeGroup } = planProjectRemoval(
           {
             members,
@@ -480,7 +480,7 @@ export const ProjectsSettings = Html.component({
       FollowedRegroupedProject: ($, { scopeKey }) =>
         $.evolve({ followMembers: [] }).run(navigateToProject(scopeKey, "replace")),
       FailedProjectChange: ($, { message }) =>
-        $.evolve({ busy: false, error: messagesFor($.reads.i18n?.locale)(message) }).run(
+        $.evolve({ busy: false, error: messagesFor($.reads.i18n.locale)(message) }).run(
           FetchProjects.make(archiveSnapshotArgs($.props, true)),
         ),
     },
@@ -518,7 +518,7 @@ export const ProjectsSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const group = selectedGroup(model, h.props);
       const errorAlert = model.error ? Alert(h, { variant: "error" }).children(model.error) : null;
       if (group !== null) {

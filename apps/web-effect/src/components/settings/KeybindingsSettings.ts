@@ -1063,7 +1063,7 @@ export const KeybindingsSettings = Html.component({
   model: KeybindingsSettingsModel,
   message: KeybindingsSettingsMessage,
   // Optional so a page renders English when mounted without App, as in its tests.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => initialModel,
@@ -1238,7 +1238,7 @@ export const KeybindingsSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const rows = allRows(model.server, m);
       const filtered = filterKeybindingRows(rows, model.query, m);
       const groups = groupKeybindingRows(filtered);

@@ -161,7 +161,7 @@ export const DetailsScriptEditor = Html.component({
   }),
   message: DetailsScriptEditorMessage,
   events: DetailsScriptEditorEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -194,7 +194,7 @@ export const DetailsScriptEditor = Html.component({
       PressedSave: ($) => {
         const { draft, settings } = $.model;
         if (settings === null || $.model.saving) return $;
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         if (!draft.name.trim()) return $.evolve({ error: m(msg("Name is required.")) });
         if (!draft.command.trim()) return $.evolve({ error: m(msg("Command is required.")) });
         const saved = saveScriptDraft(scriptsOf(settings, $.props), draft);
@@ -250,7 +250,7 @@ export const DetailsScriptEditor = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const draft = model.draft;
       return Dialog.Root(h, {
         key: "script-editor",

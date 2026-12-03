@@ -44,7 +44,7 @@ export const WelcomePhone = Html.component({
   name: "WelcomePhone",
   model: WelcomePhoneModel,
   message: WelcomePhoneMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     access: {
       query: GetConnectAccess,
@@ -88,7 +88,7 @@ export const WelcomePhone = Html.component({
         ),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const access = h.queries.access;
       const auth = model.auth;
       // Nothing to offer renders an empty node; a view always returns one.

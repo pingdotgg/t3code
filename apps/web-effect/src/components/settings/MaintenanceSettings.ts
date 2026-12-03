@@ -223,7 +223,7 @@ export const MaintenanceSettings = Html.component({
   props: SettingsSectionProps,
   model: MaintenanceSettingsModel,
   message: MaintenanceSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -236,7 +236,7 @@ export const MaintenanceSettings = Html.component({
     update: {
       ReceivedSettings: ($, { settings }) => $.evolve({ settings }),
       FailedSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ChangedSetting: ($, { patch }) =>
         Object.keys(patch).length === 0
           ? $.model
@@ -245,7 +245,7 @@ export const MaintenanceSettings = Html.component({
               patch,
               projectScopeMembers($.props),
               (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
-              () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+              () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
             ),
       RequestedSettingsChangeStorageCleanup: ($, { patch }) =>
         scopedWrite(
@@ -253,11 +253,11 @@ export const MaintenanceSettings = Html.component({
           patch,
           projectScopeMembers($.props),
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         ),
       SucceededUpdateDataSettings: ($, { settings }) => $.evolve({ settings }),
       FailedUpdateDataSettings: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ToggledAdvancedBackground: ($) => $.evolve({ advancedOpen: (open) => !open }),
       OpenedAdvancedBackground: ($) => $.evolve({ advancedOpen: true }),
       ClosedAdvancedBackground: ($) => $.evolve({ advancedOpen: false }),
@@ -270,7 +270,7 @@ export const MaintenanceSettings = Html.component({
           patch,
           projectScopeMembers($.props),
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       CommittedInterval: ($, { key, value }) => {
@@ -295,7 +295,7 @@ export const MaintenanceSettings = Html.component({
           projectScopeMembers($.props),
           (scoped) =>
             $.set({ ...withPatch($.model, scoped), intervalDrafts }).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       ToggledPauseRule: ($, { key }) => {
@@ -308,7 +308,7 @@ export const MaintenanceSettings = Html.component({
           patch,
           projectScopeMembers($.props),
           (scoped) => $.set(withPatch($.model, scoped)).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       PressedResetAdvancedBackground: ($) => {
@@ -321,7 +321,7 @@ export const MaintenanceSettings = Html.component({
           projectScopeMembers($.props),
           (scoped) =>
             $.set({ ...withPatch($.model, scoped), intervalDrafts: {} }).run(saveSettings(scoped)),
-          () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+          () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
         );
       },
       PressedViewDiagnostics: ($) =>
@@ -339,7 +339,7 @@ export const MaintenanceSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const environmentWide = projectScopeMembers(h.props).length > 0;
       const envRow = (options: Parameters<typeof EnvironmentRow<MaintenanceSettingsMessage>>[3]) =>
         EnvironmentRow(h, m, environmentWide, options);

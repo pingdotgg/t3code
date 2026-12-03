@@ -136,7 +136,11 @@ const HostedComposer = Html.component({
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => Toast.Provider(h, { children: [Composer(h, { props: h.props })] }),
+    }),
 });
 
 it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () =>

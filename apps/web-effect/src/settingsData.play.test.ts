@@ -34,6 +34,7 @@ import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts"
 import * as FilesApiFixtures from "./services/FilesApi.test-fixtures.ts";
 import * as SettingsDataApiFixtures from "./services/SettingsDataApi.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 const props: SettingsSectionProps = {
   serverSummary: {
@@ -123,7 +124,7 @@ const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
 
 it.effect("threads settings toggle, reset and commit server settings", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ThreadsSettings, props);
+    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), props);
 
     yield* play.expect(Locator.text("Auto-settle merged threads")).toExist();
     yield* play.click(HtmlLocator.role("switch", { name: "Resume after usage limits" }));
@@ -152,7 +153,7 @@ it.effect("threads settings toggle, reset and commit server settings", () =>
 
 it.effect("text generation settings skip a provider the project turned off (#46632)", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ThreadsSettings, projectProps);
+    const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), projectProps);
     const picker = HtmlLocator.role("button", { name: "Text generation model" });
 
     yield* play.expect(picker).toHaveText("Claude Haiku");
@@ -184,7 +185,7 @@ it.effect("text generation settings skip a provider the project turned off (#466
 
 it.effect("archived threads unarchive and confirm before deleting", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedArchivedSettings, props);
+    const play = yield* HtmlPlay.make(underI18n(HostedArchivedSettings), props);
 
     yield* play.expect(Locator.text("Old spike")).toExist();
 
@@ -226,7 +227,7 @@ it.effect("archived threads unarchive and confirm before deleting", () =>
 
 it.effect("scheduled tasks create, pause and run", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ScheduledTasksSettings, props);
+    const play = yield* HtmlPlay.make(underI18n(ScheduledTasksSettings), props);
 
     yield* play.expect(Locator.text("No scheduled tasks")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "New task" }));
@@ -248,7 +249,7 @@ it.effect("scheduled tasks create, pause and run", () =>
 
 it.effect("projects rename, pin and add an action", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedProjectsSettings, projectProps);
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
 
     yield* play.change(HtmlLocator.label("Project name"), "Codething");
     yield* play.click(HtmlLocator.role("switch", { name: "Pin project" }));
@@ -274,7 +275,7 @@ it.effect("projects rename, pin and add an action", () =>
 
 it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnostics", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(MaintenanceSettings, props);
+    const play = yield* HtmlPlay.make(underI18n(MaintenanceSettings), props);
 
     yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
     yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
@@ -308,7 +309,7 @@ it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnosti
 
 it.effect("diagnostics shows the resource monitor and folds the live process tree", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(DiagnosticsSettings, props);
+    const play = yield* HtmlPlay.make(underI18n(DiagnosticsSettings), props);
 
     yield* play.expect(Locator.text("Native healthy")).toExist();
     yield* play.expect(Locator.text("Desktop only")).toExist();
@@ -323,7 +324,7 @@ it.effect(
   "webhook tasks save filters and a redacted signing secret, and show delivery detail",
   () =>
     Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(ScheduledTasksSettings, props);
+      const play = yield* HtmlPlay.make(underI18n(ScheduledTasksSettings), props);
 
       yield* play.click(HtmlLocator.role("button", { name: "New task" }));
       yield* play.type(HtmlLocator.label("Name"), "Triage PRs");
@@ -379,7 +380,7 @@ it.effect(
 
 it.effect("project icon, t3.json import, action shortcut and worktree layout approval", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedProjectsSettings, projectProps);
+    const play = yield* HtmlPlay.make(underI18n(HostedProjectsSettings), projectProps);
 
     yield* play.click(HtmlLocator.role("button", { name: "Choose a project icon" }));
     yield* play.type(HtmlLocator.label("Search Lucide icons"), "data");
@@ -429,7 +430,7 @@ it.effect("project icon, t3.json import, action shortcut and worktree layout app
 
 it.effect("a project's own worktree cleanup rules leave the environment's alone", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(WorktreesSettings, projectProps);
+    const play = yield* HtmlPlay.make(underI18n(WorktreesSettings), projectProps);
 
     yield* play.click(HtmlLocator.role("combobox", { name: "Automatic worktree cleanup" }));
     yield* play.click(HtmlLocator.role("option", { name: "Custom" }));

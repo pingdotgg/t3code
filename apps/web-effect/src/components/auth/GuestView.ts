@@ -235,7 +235,7 @@ export const GuestView = Html.component({
   model: GuestModel,
   message: GuestMessage,
   restore: false,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -297,7 +297,7 @@ export const GuestView = Html.component({
       ChoseFiles: ($, { files }) => {
         if (files.length === 0) return $.model;
         const next = [...$.model.files, ...files];
-        const problem = guestFilesProblem(next, messagesFor($.reads.i18n?.locale));
+        const problem = guestFilesProblem(next, messagesFor($.reads.i18n.locale));
         return problem === null
           ? $.evolve({ files: next, sendError: null })
           : $.evolve({ sendError: problem });
@@ -348,7 +348,7 @@ export const GuestView = Html.component({
         ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const theme = h.props.theme ?? "dark";
       const Notice = (title: string, detail: string | null = null) =>
         h.div

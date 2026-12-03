@@ -855,7 +855,7 @@ const ThreadViewBase = Html.component({
   model: ThreadViewModel,
   message: ThreadViewMessage,
   events: ThreadViewEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     // The snapshot is the whole timeline; Back reads it again from the open stream instead of
     // encoding megabytes into history on every switch.
@@ -927,7 +927,7 @@ const ThreadViewBase = Html.component({
           $,
           snapshot,
           $.props.threadId,
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
         );
         // The server's match lands with its loaded turns; reveal it then.
         const pending = step.model.findRevealEntryId;
@@ -979,7 +979,7 @@ const ThreadViewBase = Html.component({
           StartNativeFileDrag.make({
             environmentId: $.props.environmentId,
             path,
-            locale: $.reads.i18n?.locale ?? "en",
+            locale: $.reads.i18n.locale ?? "en",
           }).pipe(
             Command.map((message) =>
               message === null ? Component.noop : ThreadViewMessage.FailedFileDrag({ message }),
@@ -988,7 +988,7 @@ const ThreadViewBase = Html.component({
         ),
       FailedFileDrag: ($, { message }) =>
         $.evolve({
-          actionError: `${messagesFor($.reads.i18n?.locale)(msg("Unable to drag file"))}: ${message}`,
+          actionError: `${messagesFor($.reads.i18n.locale)(msg("Unable to drag file"))}: ${message}`,
         }),
       PressedRunScript: ($, { command }) =>
         $.evolve({ actionError: null })
@@ -1003,7 +1003,7 @@ const ThreadViewBase = Html.component({
         const items = threadMenuEntries(
           $.props.fallbackThread ?? placeholderThread(title),
           new Date($.model.nowMs ?? Date.now()),
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
           canMoveWorkspace($.model, snapshot, $.props),
         );
         return $.run(
@@ -1065,7 +1065,7 @@ const ThreadViewBase = Html.component({
             );
           case "delete": {
             const title = snapshot?.detail.title ?? thread?.title ?? "";
-            const m = messagesFor($.reads.i18n?.locale);
+            const m = messagesFor($.reads.i18n.locale);
             return closed.evolve({
               confirmingDelete: ConfirmDialog.opened(
                 {
@@ -1316,7 +1316,7 @@ const ThreadViewBase = Html.component({
           }),
           snapshotOf($.queries.thread),
           $.props.threadId,
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
         );
       },
       RequestedComposerInsert: ($, { text }) => askComposer($, ComposerAsk.Insert({ text })),
@@ -1534,7 +1534,7 @@ const ThreadViewBase = Html.component({
       ];
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const snapshot = snapshotOf(h.queries.thread);
       const streamError = Option.getOrNull(AsyncResult.error(h.queries.thread));
       const timestampFormat = Option.getOrElse(

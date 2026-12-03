@@ -350,7 +350,7 @@ export const ThreadTimeline = Html.component({
   }),
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   /** What follows the rows inside the list, so following the end keeps it in view. */
   slots: ["footer"],
 }).make({
@@ -390,7 +390,7 @@ export const ThreadTimeline = Html.component({
   },
   view: (h, model) => {
     const props = h.props;
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const { items, keys, itemKeyOfRow } = timelineLayout(props.rows);
     const hits = findInRows(props.rows, props.findQuery).rowIds;
     const request = props.scrollRequest;

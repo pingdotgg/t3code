@@ -301,7 +301,7 @@ const ThreadsSettingsDef = Html.component({
   props: SettingsSectionProps,
   model: ThreadsSettingsModel,
   message: ThreadsSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 });
 
 const changeSettings = (
@@ -339,14 +339,14 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
     ToggledAdvanced: ($) => $.evolve({ advancedOpen: (open) => !open }),
     SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
     FailedFetchProviderModels: ($, { message }) =>
-      $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+      $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
     ReceivedSettings: ($, { settings }) =>
       $.evolve({
         settings,
         snooze: (rows) => reconcileSnoozeRows(rows, settings.snoozePresets, new Date()),
       }),
     FailedSettings: ($, { message }) =>
-      $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+      $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
     ChangedSetting: ($, { patch }) =>
       Object.keys(patch).length === 0
         ? $.model
@@ -355,7 +355,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
             patch,
             projectScopeMembers($.props),
             (scoped) => $.set(changeSettings($, scoped)).run(saveSettings(scoped)),
-            () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+            () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
           ),
     SucceededUpdateDataSettings: ($, { settings }) =>
       $.evolve({
@@ -364,7 +364,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
       }),
     FailedUpdateDataSettings: ($, { message }) =>
       $.evolve({
-        error: messagesFor($.reads.i18n?.locale)(message),
+        error: messagesFor($.reads.i18n.locale)(message),
         snooze: (rows) =>
           $.model.settings
             ? adoptSnoozeRows(rows, $.model.settings.snoozePresets, new Date())
@@ -380,7 +380,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         patch,
         projectScopeMembers($.props),
         (scoped) => $.set({ ...changeSettings($, scoped), drafts }).run(saveSettings(scoped)),
-        () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+        () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
       );
     },
     PickedModel: ($, { slot, instanceId, model }) => {
@@ -396,7 +396,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         patch,
         projectScopeMembers($.props),
         (scoped) => $.set(changeSettings($, scoped)).run(saveSettings(scoped)),
-        () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+        () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
       );
     },
     ChangedModelOptions: ($, { slot, options }) => {
@@ -413,7 +413,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
         patch,
         projectScopeMembers($.props),
         (scoped) => $.set(changeSettings($, scoped)).run(saveSettings(scoped)),
-        () => $.evolve({ error: messagesFor($.reads.i18n?.locale)(ENVIRONMENT_WIDE_NOTE) }),
+        () => $.evolve({ error: messagesFor($.reads.i18n.locale)(ENVIRONMENT_WIDE_NOTE) }),
       );
     },
     SelectedSnoozeWhen: ($, { key, when }) => {
@@ -501,7 +501,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
     ),
   ],
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const projectScoped = projectScopeMembers(h.props).length > 0;
     const environmentWide = projectScopeMembers(h.props).length > 0;
     const envRow = (options: Parameters<typeof EnvironmentRow<ThreadsSettingsMessage>>[3]) =>
@@ -756,7 +756,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                 children: [
                   SnoozePresetList(h, {
                     m,
-                    locale: h.reads.i18n?.locale,
+                    locale: h.reads.i18n.locale,
                     rows: snoozeRows,
                     handlers: {
                       onWhen: (key, when) =>

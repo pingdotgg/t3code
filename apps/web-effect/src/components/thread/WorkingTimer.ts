@@ -19,7 +19,7 @@ export const WorkingTimer = Html.component({
   props: Schema.Struct({ startedAt: Schema.String }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: WorkingTimerMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: () => ({ now: null }),
   update: {
@@ -36,7 +36,7 @@ export const WorkingTimer = Html.component({
       ),
   ],
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const started = Date.parse(h.props.startedAt);
     if (model.now === null || Number.isNaN(started)) {
       return h.span.class("tabular-nums").children(m(msg("Working...")));

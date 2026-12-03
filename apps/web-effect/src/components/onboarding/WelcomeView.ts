@@ -372,7 +372,7 @@ export const WelcomeView = Html.component({
   model: WelcomeModel,
   message: WelcomeMessage,
   events: WelcomeEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -468,7 +468,7 @@ export const WelcomeView = Html.component({
           Toast.add({
             id: "welcome-usage-access",
             variant: "error",
-            title: messagesFor($.reads.i18n?.locale)(msg("Could not save usage access")),
+            title: messagesFor($.reads.i18n.locale)(msg("Could not save usage access")),
           }),
         ),
       ToggledProject: ($, { path, checked }) =>
@@ -526,7 +526,7 @@ export const WelcomeView = Html.component({
         ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const label = model.label ?? m(msg("this computer"));
       const usageLabel = m(
         msg(
@@ -719,7 +719,7 @@ export const WelcomeView = Html.component({
           model.providers?.some((provider) => provider.enabled && provider.driver === source),
         )
         .map((source) => IMPORT_SOURCE_NAMES[source]);
-      const importSources = new Intl.ListFormat(h.reads.i18n?.locale ?? "en", {
+      const importSources = new Intl.ListFormat(h.reads.i18n.locale ?? "en", {
         type: "conjunction",
       }).format(sourceNames);
       const findProjects = h.div.children(

@@ -533,6 +533,7 @@ export const DataModelPicker = Html.component({
   }),
   message: Message,
   events: DataModelPickerEvents,
+  // Optional: it is a settings row's control, a slot typed without requirements, and a required owner read is one.
   reads: { i18n: { owner: I18n, optional: true } },
   restore: (model) => ({ ...model, open: null, query: "", highlight: -1 }),
 })

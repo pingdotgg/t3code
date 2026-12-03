@@ -92,7 +92,7 @@ export const PullRequestGuideTab = Html.component({
   model: PullRequestGuideTabModel,
   message: PullRequestGuideTabMessage,
   events: PullRequestGuideTabEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -125,7 +125,7 @@ export const PullRequestGuideTab = Html.component({
         ),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       if (model.loading && model.result === null) {
         return h.div
           .class(`flex items-center justify-center gap-2 py-16 text-xs ${MUTED}`)

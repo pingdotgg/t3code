@@ -144,7 +144,7 @@ export const PairingScreen = Html.component({
   model: PairingScreenModel,
   message: PairingScreenMessage,
   events: PairingScreenEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -166,7 +166,7 @@ export const PairingScreen = Html.component({
       SucceededFetchAuthInfo: ($, { bootstrapMethods }) => $.evolve({ bootstrapMethods }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const pairing = h.isRunning(PairServer);
       return StandalonePage(h, [
         StandalonePageHeader(h, {
@@ -231,12 +231,12 @@ export const PairingPendingScreen = Html.component({
   name: "PairingPendingScreen",
   model: Schema.Struct({}),
   message: Schema.Never,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: () => ({}),
   update: {},
   view: (h) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     return StandalonePage(h, [
       StandalonePageHeader(h, {
         title: m(msg("Pairing with this environment")),

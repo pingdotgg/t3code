@@ -225,7 +225,7 @@ export const WorkflowRunFeed = Html.component({
   model: WorkflowRunFeedModel,
   message: WorkflowRunFeedMessage,
   events: WorkflowRunFeedEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -300,7 +300,7 @@ export const WorkflowRunFeed = Html.component({
       const { all, node } = findNode(snapshot, h.props.runId);
       if (node === null) return h.div;
       const { run } = node;
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const clockMs = Date.now();
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;

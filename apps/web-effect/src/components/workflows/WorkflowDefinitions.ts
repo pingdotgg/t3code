@@ -157,7 +157,7 @@ export const WorkflowDefinitions = Html.component({
   model: WorkflowDefinitionsModel,
   message: WorkflowDefinitionsMessage,
   events: WorkflowDefinitionsEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -219,7 +219,7 @@ export const WorkflowDefinitions = Html.component({
             problems.length === 0
               ? null
               : {
-                  title: messagesFor($.reads.i18n?.locale)(
+                  title: messagesFor($.reads.i18n.locale)(
                     changed
                       ? msg("Saved, but it does not run yet.")
                       : msg("Not saved. Nothing changed on the server."),
@@ -234,7 +234,7 @@ export const WorkflowDefinitions = Html.component({
             problems.length === 0
               ? null
               : {
-                  title: messagesFor($.reads.i18n?.locale)(
+                  title: messagesFor($.reads.i18n.locale)(
                     changed
                       ? msg("Deleted, but what runs has not caught up yet.")
                       : msg("Not deleted. Nothing changed on the server."),
@@ -249,7 +249,7 @@ export const WorkflowDefinitions = Html.component({
       FailedChange: ($, { kind, message }) =>
         $.evolve({
           refusal: {
-            title: messagesFor($.reads.i18n?.locale)(
+            title: messagesFor($.reads.i18n.locale)(
               kind === "save"
                 ? msg("Could not save")
                 : msg("Not deleted. Nothing changed on the server."),
@@ -259,7 +259,7 @@ export const WorkflowDefinitions = Html.component({
         }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const ProblemList = (title: string, problems: ReadonlyArray<WorkflowDefinitionProblem>) =>
         Alert(h, { variant: "error", size: "sm" })
           .class("mx-3 mt-3 shrink-0")

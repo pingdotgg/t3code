@@ -221,7 +221,7 @@ const CloudVoiceDialog = Html.component({
   }),
   message: CloudVoiceDialogMessage,
   events: CloudVoiceDialogEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) => {
@@ -296,7 +296,7 @@ const CloudVoiceDialog = Html.component({
       FailedSaveCloud: ($) => $.evolve({ busy: false, failed: true }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const { provider, environmentLabel: environment, active } = h.props;
       const name = CLOUD_SPEECH_LABELS[provider];
       const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
@@ -641,6 +641,7 @@ const CleanupModelControl = Html.component({
   model: Schema.Struct({ models: Schema.NullOr(Schema.Array(SettingsDataApi.DataModelOption)) }),
   message: CleanupModelMessage,
   events: CleanupModelEvents,
+  // Optional: it is a settings row's control, a slot typed without requirements.
   reads: { i18n: { owner: I18n, optional: true } },
 })
   .make({

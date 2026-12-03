@@ -305,7 +305,7 @@ export const DataProjectActions = Html.component({
   props: DataProjectActionsProps,
   model: DataProjectActionsModel,
   message: DataProjectActionsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) => {
@@ -397,7 +397,7 @@ export const DataProjectActions = Html.component({
         const draft = $.model.draft;
         const settings = $.model.settings;
         if (draft === null || settings === null || $.model.saving) return $.model;
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         if (!draft.name.trim()) return $.evolve({ error: m(msg("Name is required.")) });
         if (!draft.command.trim()) return $.evolve({ error: m(msg("Command is required.")) });
         const saved = saveScriptDraft(currentScripts(settings, $.props.members).scripts, draft);
@@ -456,10 +456,10 @@ export const DataProjectActions = Html.component({
       },
       SucceededSaveScripts: ($, { settings }) => $.evolve({ settings, saving: false }),
       FailedSaveScripts: ($, { message }) =>
-        $.evolve({ saving: false, error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ saving: false, error: messagesFor($.reads.i18n.locale)(message) }),
       SucceededSetScriptShortcut: ($) => $.model,
       FailedSetScriptShortcut: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
     },
     subscriptions: () => [
       Subscription.make(
@@ -492,7 +492,7 @@ export const DataProjectActions = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const { scripts, mixed } = currentScripts(model.settings, h.props.members);
       const draft = model.draft;
       const disabled = model.saving || model.settings === null;

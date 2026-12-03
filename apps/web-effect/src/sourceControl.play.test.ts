@@ -23,6 +23,7 @@ import * as SourceControlApiFixtures from "./services/SourceControlApi.test-fixt
 import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 // Without a route the views keep their search locally, so the Router is never asked.
 // App provides the list queries app-wide, so a slow read outlives the page.
@@ -59,7 +60,7 @@ const testLayer = Layer.mergeAll(
 
 it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
 
     yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
     yield* play.expect(HtmlLocator.role("heading", { name: "Review requested" })).toExist();
@@ -112,7 +113,7 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
 
 it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stacks", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
     yield* play.expect(Locator.text("Looks super clean!")).toExist();
 
@@ -164,7 +165,7 @@ it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stac
 
 it.effect("pull requests: the typed query filters the rows before the hosts answer", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
     yield* play.type(HtmlLocator.label("Search pull requests"), "handshakes");
     yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
@@ -174,7 +175,7 @@ it.effect("pull requests: the typed query filters the rows before the hosts answ
 
 it.effect("issues: detail activity, state changes, labels and comments", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
     yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
 
     yield* play.expect(Locator.text("Wired up with `pierre-dark` and `pierre-light`!")).toExist();
@@ -272,7 +273,7 @@ it.effect(
 
 it.effect("pull requests: the author and label filters offer the loaded rows' values", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
 
     yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
@@ -292,7 +293,7 @@ it.effect("pull requests: the author and label filters offer the loaded rows' va
 
 it.effect("pull requests: a picked label applies alongside a typed one", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     yield* play.type(HtmlLocator.label("Search pull requests"), "label:enhancement");
     yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
 
@@ -306,7 +307,7 @@ it.effect("pull requests: a picked label applies alongside a typed one", () =>
 it.effect("pull requests: closing the title editor returns focus to Edit title", () =>
   Effect.gen(function* () {
     focused.length = 0;
-    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
     // apps/web's autoFocus: the list opens with its search focused.
     assert.deepStrictEqual(focused, ["Search pull requests"]);
     focused.length = 0;
@@ -335,7 +336,7 @@ it.effect("pull requests: closing the title editor returns focus to Edit title",
 it.effect("issues: cancelling an edit returns focus to its Edit button", () =>
   Effect.gen(function* () {
     focused.length = 0;
-    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
     yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
 
     yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
@@ -371,7 +372,7 @@ const failingRefresh = Layer.effect(
 
 it.effect("issues: a failed refresh keeps the issue and says why", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
     yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
     yield* play.expect(Locator.text("Closes this issue")).toExist();
 

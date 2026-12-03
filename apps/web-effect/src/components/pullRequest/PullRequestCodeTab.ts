@@ -428,7 +428,7 @@ export const PullRequestCodeTab = Html.component({
   model: PullRequestCodeTabModel,
   message: PullRequestCodeTabMessage,
   events: PullRequestCodeTabEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) => {
@@ -616,7 +616,7 @@ export const PullRequestCodeTab = Html.component({
           file,
           draft,
           $.props.canRangeComment,
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
         );
         if (typeof made === "string") return $.evolve({ commentError: made });
         return $.evolve({ draft: null, commentError: null }).emit(
@@ -637,7 +637,7 @@ export const PullRequestCodeTab = Html.component({
           file,
           draft,
           $.props.canRangeComment,
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
         );
         if (typeof made === "string") return $.evolve({ commentError: made });
         return $.evolve({ posting: true, commentError: null }).run(
@@ -681,7 +681,7 @@ export const PullRequestCodeTab = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const wrap = model.wrapOverride ?? model.settings.wordWrap;
       const ignoreWhitespace = model.ignoreWhitespace ?? model.settings.ignoreWhitespace;
       const layout = model.settings.layout;

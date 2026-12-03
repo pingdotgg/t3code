@@ -1,0 +1,26 @@
+import type { Component } from "effect/ui";
+import { Html } from "effect/ui/html";
+import * as Schema from "effect/Schema";
+
+import { I18n } from "./I18n.ts";
+
+/** Mounts `component` under the language owner App gives every page, for a Play; events pass up. */
+export const underI18n = <Props, Events, R>(
+  component: Component.Mountable.Members<Props, Events, R> &
+    Component.Mountable.Call<Props, Events, R>,
+) =>
+  Html.component({
+    name: "UnderI18n",
+    props: component.props,
+    model: Schema.Null,
+    message: component.events,
+    events: component.events,
+  }).make({
+    init: () => null,
+    update: ($, event) => $.emit(event),
+    view: (h) =>
+      I18n(h, {
+        props: {},
+        view: () => component(h, { props: h.props, onEmit: (event: Events) => event }),
+      }),
+  });

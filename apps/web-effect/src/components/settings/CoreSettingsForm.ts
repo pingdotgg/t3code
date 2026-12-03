@@ -565,7 +565,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
     message: CoreFormMessage,
     events: CoreFormEvents,
     // Optional so a page renders English when mounted without App, as in its tests.
-    reads: { i18n: { owner: I18n, optional: true } },
+    reads: { i18n: I18n },
     queries: {
       client: { query: LiveClientSettings, args: () => ({}) },
       device: { query: LiveDevicePreferences, args: () => ({}) },
@@ -690,7 +690,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         SucceededCopyText: ($, { label }) =>
           $.evolve({
             status: asText(
-              msg`Copied ${{ label: resolveCopy(messagesFor($.reads.i18n?.locale), label) }}.`,
+              msg`Copied ${{ label: resolveCopy(messagesFor($.reads.i18n.locale), label) }}.`,
             ),
           }),
         FailedCopyText: ($, { message }) => $.evolve({ error: message }),
@@ -759,7 +759,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
                 : dialog,
           }).run(ReadThemeFile.make({ file })),
         PressedChooseThemeFiles: ($) =>
-          $.run(PickThemeFiles.make({ locale: $.reads.i18n?.locale ?? "" })),
+          $.run(PickThemeFiles.make({ locale: $.reads.i18n.locale ?? "" })),
         CancelledThemeFilePicker: ($) => $.model,
         PickedThemeFile: ($, { name, text }) =>
           $.evolve({
@@ -835,7 +835,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             themeDialog: {
               _tag: "Editor",
               editingId: null,
-              name: messagesFor($.reads.i18n?.locale)(
+              name: messagesFor($.reads.i18n.locale)(
                 seed ? msg`${{ label: seed.label }} copy` : msg("My theme"),
               ),
               appearance,
@@ -1001,7 +1001,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           ),
       ],
       view: (h, model) => {
-        const m = messagesFor(h.reads.i18n?.locale);
+        const m = messagesFor(h.reads.i18n.locale);
         const client = loaded(h.queries.client);
         const device = loaded(h.queries.device);
         if (client === null || device === null) {

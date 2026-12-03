@@ -93,7 +93,7 @@ export const AutomationsSection = Html.component({
   }),
   message: AutomationsMessage,
   events: AutomationsSectionEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({
@@ -170,8 +170,8 @@ export const AutomationsSection = Html.component({
     ],
     view: (h, model) => {
       if (model.error === null && model.tasks.length === 0) return h.div.class("hidden");
-      const m = messagesFor(h.reads.i18n?.locale);
-      const locale = h.reads.i18n?.locale;
+      const m = messagesFor(h.reads.i18n.locale);
+      const locale = h.reads.i18n.locale;
       const line = (task: SettingsDataApi.DataScheduledTask) => {
         const schedule = scheduleLabel(
           task.schedule,

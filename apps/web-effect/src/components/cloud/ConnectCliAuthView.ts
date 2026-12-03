@@ -65,7 +65,7 @@ export const ConnectCliAuthView = Html.component({
   name: "ConnectCliAuthView",
   model: ConnectCliAuthModel,
   message: ConnectCliAuthMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({
@@ -104,7 +104,7 @@ export const ConnectCliAuthView = Html.component({
           : $.run(OpenCliSignIn.make({ request: $.model.request })),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       if (model.request === null) {
         return StandalonePage(h, [
           StandalonePageHeader(h, {

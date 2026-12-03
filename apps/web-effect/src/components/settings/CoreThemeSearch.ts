@@ -165,7 +165,7 @@ const ThemeSearchBase = Html.component({
   model: Model,
   message: ThemeSearchMessage,
   events: ThemeSearchEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   restore: (model) => ({ ...model, searchingKey: null, installingId: null, sortOpen: false }),
 }).make({
   init: ($) =>
@@ -183,7 +183,7 @@ const ThemeSearchBase = Html.component({
     const search = (
       $: {
         readonly model: Model;
-        readonly reads: { readonly i18n?: { readonly locale: string } | undefined };
+        readonly reads: { readonly i18n: { readonly locale: string } };
       },
       query: string,
       sortBy: ThemeSort,
@@ -193,7 +193,7 @@ const ThemeSearchBase = Html.component({
         query: query.trim(),
         sortBy,
         key,
-        locale: $.reads.i18n?.locale ?? "",
+        locale: $.reads.i18n.locale,
       });
     };
     return {
@@ -249,7 +249,7 @@ const ThemeSearchBase = Html.component({
         const extension = $.model.results?.find((candidate) => candidate.id === id);
         if (!extension || $.model.installingId !== null) return $;
         return $.evolve({ installingId: id, error: null }).run(
-          InstallTheme.make({ extension, locale: $.reads.i18n?.locale ?? "" }),
+          InstallTheme.make({ extension, locale: $.reads.i18n.locale ?? "" }),
         );
       },
       SucceededInstallTheme: ($, { collectionId, themes }) =>
@@ -260,7 +260,7 @@ const ThemeSearchBase = Html.component({
     };
   })(),
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const searching = model.searchingKey !== null;
     const busy = model.installingId !== null;
     const results = model.results;

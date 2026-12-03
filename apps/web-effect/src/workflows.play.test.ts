@@ -18,6 +18,7 @@ import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.t
 import * as WorkflowsApiFixtures from "./services/WorkflowsApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 const makeTestLayer = (url: string) =>
   Layer.mergeAll(
@@ -236,7 +237,7 @@ const onboardingLayer = Layer.mergeAll(
 
 it.effect("pairs with a token after a rejected one", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(PairingScreen, { reason: "Not authenticated" });
+    const play = yield* HtmlPlay.make(underI18n(PairingScreen), { reason: "Not authenticated" });
 
     yield* play.type(HtmlLocator.label("Pairing token"), "wrong");
     yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
@@ -252,15 +253,16 @@ it.effect("pairs with a token after a rejected one", () =>
 
 it.effect("arms agent sign-in approval and follows the picked access level", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ConnectAgentView, {});
+    const play = yield* HtmlPlay.make(underI18n(ConnectAgentView), {});
 
     yield* play.expect(Locator.text("Connect Claude Code")).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "Approve Read only" })).toExist();
-    assert.notStrictEqual(play.root.model()?.armed, true);
+    // Approve stays off for a moment after the page shows.
+    yield* play.expect(HtmlLocator.role("button", { name: "Approve Read only" })).toBeDisabled();
     yield* TestClock.adjust("1 second");
     yield* play.click(HtmlLocator.role("radio", { name: /Full access/ }));
-    yield* play.expect(HtmlLocator.role("button", { name: "Approve Full access" })).toExist();
-    assert.strictEqual(play.root.model()?.armed, true);
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Approve Full access" }))
+      .toBeDisabled(false);
   }).pipe(Effect.provide(onboardingLayer)),
 );
 

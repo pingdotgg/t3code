@@ -43,7 +43,7 @@ export const AttachmentImage = Html.component({
   props: Schema.Struct({ ...ImageRef.fields, guestShareId: Schema.NullOr(GuestShareId) }),
   model: Schema.Struct({ url: Schema.NullOr(Schema.String), failed: Schema.Boolean }),
   message: AttachmentImageMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -74,7 +74,7 @@ export const AttachmentImage = Html.component({
             .attr("rel", "noopener noreferrer")
             .attr(
               "aria-label",
-              messagesFor(h.reads.i18n?.locale)(msg`Preview ${{ label: h.props.name }}`),
+              messagesFor(h.reads.i18n.locale)(msg`Preview ${{ label: h.props.name }}`),
             )
             .class("block overflow-hidden rounded-lg border border-border")
             .children(

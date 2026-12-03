@@ -264,7 +264,7 @@ export const DataProjectRepositories = Html.component({
   model: Model,
   message: DataProjectRepositoriesMessage,
   events: DataProjectRepositoriesEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     folders: {
       queryMany: ListFolders,
@@ -357,7 +357,7 @@ export const DataProjectRepositories = Html.component({
         $.evolve({ saving: false }).emit(DataProjectRepositoriesEvents.FailedChange({ message })),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const members = h.props.members;
       const editableMembers = members.filter((member) => member.editable);
       const resultFor = (memberId: ProjectId) => {

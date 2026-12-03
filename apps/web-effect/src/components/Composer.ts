@@ -1664,7 +1664,7 @@ const ComposerDef = Html.component({
   message: ComposerMessage,
   events: ComposerEvents,
   reads: {
-    i18n: { owner: I18n, optional: true },
+    i18n: I18n,
     dismissedProviderStatus: DismissedProviderStatuses,
   },
   queries: {
@@ -2445,9 +2445,9 @@ export const ComposerNoDeps = ComposerDef.make({
           );
     },
     PressedSendKey: ($, { alternate, variant }) =>
-      sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale), variant),
+      sendOrWarn($, alternate, messagesFor($.reads.i18n.locale), variant),
     PressedShortcut: ($, { command }) => runShortcut($, command),
-    PressedSend: ($, { alternate }) => sendOrWarn($, alternate, messagesFor($.reads.i18n?.locale)),
+    PressedSend: ($, { alternate }) => sendOrWarn($, alternate, messagesFor($.reads.i18n.locale)),
     PressedStop: ($) => $.emit(ComposerEvents.RequestedStop()),
     PressedAttach: ($) => $.run(pickFiles()),
     MovedMenuHighlight: ($, { delta }) => $.evolve({ menuIndex: (i) => i + delta }),
@@ -2482,7 +2482,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ResolveComposerDrop.make({
           files,
           environmentId: $.props.environmentId,
-          locale: $.reads.i18n?.locale ?? "en",
+          locale: $.reads.i18n.locale ?? "en",
         }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
       ),
     ResolvedDrop: ($, { files, mentions, errors }) =>
@@ -2549,7 +2549,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ? endSnapShotLanding($, id)
         : $.model,
     FailedSnapShot: ($, { message, id }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return $.evolve({
         // Without an id the desktop dropped every capture still in flight.
         snapShotLandings: (list) =>
@@ -2727,7 +2727,7 @@ export const ComposerNoDeps = ComposerDef.make({
         voiceSetup: { ...NEW_VOICE_SETUP, modelId, benchmarkTier },
       }).run(LoadVoiceSetup.make({ modelId, benchmarkTier })),
     UnavailableVoice: ($, { reason }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return $.evolve(VOICE_IDLE).send(
         Toast.Owner,
         Toast.add({
@@ -2750,7 +2750,7 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "cleaning" ? insertTranscript($, text) : $.model,
     FailedCleanUpVoice: ($) => {
       if ($.model.voice !== "cleaning") return $.model;
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return insertTranscript($, $.model.voiceTranscript ?? "").send(
         Toast.Owner,
         Toast.add({
@@ -2905,7 +2905,7 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       return send
         ? $.combine(saveCitationComment, ($) =>
-            sendOrWarn($, false, messagesFor($.reads.i18n?.locale)),
+            sendOrWarn($, false, messagesFor($.reads.i18n.locale)),
           )
         : saveCitationComment($);
     },
@@ -2988,7 +2988,7 @@ export const ComposerNoDeps = ComposerDef.make({
       if (notice === null || notice.resetAt === null || threadId === undefined) return $.model;
       const view = limitRecoveryView(notice, $.model.passedRecoveryDeadlines);
       if (action === "snooze" && !view.snoozed && view.resetPassed) {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         return $.send(
           Toast.Owner,
           Toast.add({
@@ -3013,7 +3013,7 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     CompletedRecoveryAction: ($) => $.evolve({ recoveryPending: false }),
     FailedRecoveryAction: ($, { action, message }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return $.evolve({ recoveryPending: false }).send(
         Toast.Owner,
         Toast.add({
@@ -3052,7 +3052,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : $.run(RunProjectCloneAction.make({ projectId: $.props.projectId, action })),
     FailedProjectCloneAction: ($, { action, message }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return $.send(
         Toast.Owner,
         Toast.add({
@@ -3067,7 +3067,7 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     FailedDisconnectServer: ($, { message }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       return $.send(
         Toast.Owner,
         Toast.add({
@@ -3347,7 +3347,7 @@ export const ComposerNoDeps = ComposerDef.make({
   view: (h, stored) => {
     const model = withData(stored, h.queries);
     const props = h.props;
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const menu = menuStateOf(model, props, h.queries.pullRequests, m);
     const menuOpen = menu.trigger !== null && model.panel === "none";
     const catalogProvider = providerForCwd(
@@ -3571,7 +3571,7 @@ export const ComposerNoDeps = ComposerDef.make({
                     )
                     .onMount(
                       MountPromptEditor(
-                        promptEditorArgs(model, props, catalogProvider, h.reads.i18n?.locale, {
+                        promptEditorArgs(model, props, catalogProvider, h.reads.i18n.locale, {
                           "aria-label": m(PROMPT_LABEL),
                           "data-composer-key": composerFocusKey(props),
                           "aria-expanded": menuOpen ? "true" : "false",
@@ -3613,7 +3613,7 @@ export const ComposerNoDeps = ComposerDef.make({
             VoiceSetupDialog(h, {
               setup: model.voiceSetup,
               m,
-              locale: h.reads.i18n?.locale ?? "en",
+              locale: h.reads.i18n.locale ?? "en",
               microphones: model.settings.microphones,
             }),
           menuOpen &&

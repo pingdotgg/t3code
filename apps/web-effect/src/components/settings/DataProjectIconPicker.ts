@@ -70,7 +70,7 @@ export const DataProjectIconPicker = Html.component({
   }),
   model: Schema.Struct({ draft: IconDraft }),
   message: DataProjectIconPickerMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   events: DataProjectIconPickerEvents,
 }).make({
   // The dialog mounts per open, so the draft starts from `current` each time.
@@ -97,7 +97,7 @@ export const DataProjectIconPicker = Html.component({
     PressedCancel: ($) => $.emit(DataProjectIconPickerEvents.Cancelled()),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const draft = model.draft;
     const monogram = draftMonogram(draft);
     const validMonogram = isValidProjectMonogram(monogram);

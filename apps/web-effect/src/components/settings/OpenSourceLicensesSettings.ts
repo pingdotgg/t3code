@@ -81,7 +81,7 @@ export const OpenSourceLicensesSettings = Html.component({
   model: OpenSourceLicensesModel,
   message: OpenSourceLicensesMessage,
   // Optional so a page renders English when mounted without App, as in its tests.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -100,7 +100,7 @@ export const OpenSourceLicensesSettings = Html.component({
         $.evolve({ openKey: (openKey) => (openKey === key ? null : key) }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const entries = model.entries ?? [];
       const filtered = filterEntries(entries, model.query);
       const count =

@@ -532,11 +532,11 @@ const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: M) => {
 };
 
 /** apps/web's GateMessage. */
-const GateMessage = (
+const GateMessage = <R = never>(
   h: H,
   title: string,
   lines: ReadonlyArray<string> = [],
-  action: View.Content<Msg> | null = null,
+  action: View.Content<Msg, R> | null = null,
 ) =>
   h.section
     .class("space-y-3")

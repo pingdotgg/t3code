@@ -228,7 +228,7 @@ export const SecretRequestCard = Html.component({
     error: Schema.NullOr(Schema.String),
   }),
   message: SecretCardMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ values: {}, reveal: false, error: null }),
@@ -262,7 +262,7 @@ export const SecretRequestCard = Html.component({
       FailedAnswer: ($, { message }) => $.evolve({ error: message }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
       if (!row.pending) return answered(h, m, row.label, row.statusLabel || msg("Answered"));
       const busy = h.isRunning(AnswerSecret);
@@ -349,7 +349,7 @@ export const FeedbackRequestCard = Html.component({
     error: Schema.NullOr(Schema.String),
   }),
   message: FeedbackCardMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ includeConversation: false, error: null }),
@@ -368,7 +368,7 @@ export const FeedbackRequestCard = Html.component({
       FailedAnswer: ($, { message }) => $.evolve({ error: message }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
       if (!row.pending) return answered(h, m, m(msg("Feedback for the T3 team")), row.statusLabel);
       const busy = h.isRunning(AnswerFeedback);
@@ -460,7 +460,7 @@ export const LinkRequestCard = Html.component({
     error: Schema.NullOr(Schema.String),
   }),
   message: LinkCardMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ address: null, pairingCode: "", access: null, error: null }),
@@ -494,7 +494,7 @@ export const LinkRequestCard = Html.component({
       FailedAnswer: ($, { message }) => $.evolve({ error: message }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const row = h.props;
       const targetName = linkRequestTargetName(row.url === "" ? {} : { url: row.url }, m);
       const display = linkRequestDisplay(

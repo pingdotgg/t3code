@@ -179,13 +179,13 @@ export const ConnectDeviceNotices = Html.component({
   name: "ConnectDeviceNotices",
   model: ConnectDeviceNoticesModel,
   message: ConnectDeviceNoticesMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: () => ({ shown: [], rendered: {} }),
   subscriptions: () => [Subscription.make("connect-device-access", accessChanges)],
   update: {
     ReceivedAccess: ($, { access, now, seenThrough }) => {
-      const m = messagesFor($.reads.i18n?.locale);
+      const m = messagesFor($.reads.i18n.locale);
       const toasts: Array<ReturnType<typeof Toast.add> | ReturnType<typeof Toast.close>> = [];
       const shown: Array<string> = [];
       // The server publishes no event when a request expires, so each toast ends itself then.

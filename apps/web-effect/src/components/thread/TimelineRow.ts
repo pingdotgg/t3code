@@ -1551,7 +1551,7 @@ export const TimelineRow = Html.component({
   model: TimelineRowModel,
   message: TimelineRowMessage,
   events: TimelineRowEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     // apps/web useFetchedTurnItem: an opened entry's full item, read once per revision.
     details: {
@@ -1628,10 +1628,10 @@ export const TimelineRow = Html.component({
     view: (h, model) =>
       renderRow(
         h,
-        messagesFor(h.reads.i18n?.locale),
+        messagesFor(h.reads.i18n.locale),
         h.props,
         { ...model, details: entryDetails(h.props, model.expanded, h.queries.details) },
-        h.reads.i18n?.locale,
+        h.reads.i18n.locale,
       ) ?? h.div,
   })
   .pipe(Component.provide(GetEntryDetail.layer));

@@ -48,6 +48,7 @@ import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 // ThreadView's panels read the UI locale from the I18n owner App puts above them.
 const HostedThreadView = Html.component({
@@ -74,7 +75,11 @@ const HostedTimeline = Html.component({
 }).make({
   init: () => null,
   update: ($) => $.model,
-  view: (h) => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
+    }),
 });
 
 const testLayer = Layer.mergeAll(
@@ -704,7 +709,7 @@ it.effect("jumps find straight to an old match and loads turns a jump skipped", 
 
 it.effect("shows a guest the read-only timeline with their waiting message", () =>
   Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(GuestView, {
+    const play = yield* HtmlPlay.make(underI18n(GuestView), {
       entry: { shareId: GuestShareId.make("share-1"), credential: "share-1.signature" },
     }).pipe(
       Effect.provide(

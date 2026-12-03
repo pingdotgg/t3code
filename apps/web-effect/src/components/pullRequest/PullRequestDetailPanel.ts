@@ -149,7 +149,7 @@ export const PullRequestDetailPanel = Html.component({
   model: PullRequestDetailPanelModel,
   message: PullRequestDetailPanelMessage,
   events: PullRequestDetailPanelEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     detail: {
       query: GetPullRequest,
@@ -262,7 +262,7 @@ export const PullRequestDetailPanel = Html.component({
         const step = $.evolve({
           pending: null,
           armed: null,
-          notice: writeNotice(write, messagesFor($.reads.i18n?.locale)),
+          notice: writeNotice(write, messagesFor($.reads.i18n.locale)),
           writeError: null,
           reactionPickerFor: null,
           ...(write._tag === "Comment" || write._tag === "Review" ? { commentDraft: "" } : {}),
@@ -295,7 +295,7 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({
           pending: null,
           armed: null,
-          writeError: writeFailure(write, message, messagesFor($.reads.i18n?.locale)),
+          writeError: writeFailure(write, message, messagesFor($.reads.i18n.locale)),
           notice: null,
         }),
       SucceededLoadLabelCandidates: ($, { candidates }) =>
@@ -324,7 +324,7 @@ export const PullRequestDetailPanel = Html.component({
               nextCursor: replies[threadId]?.nextCursor ?? null,
               loading: false,
               error: (() => {
-                const m = messagesFor($.reads.i18n?.locale);
+                const m = messagesFor($.reads.i18n.locale);
                 return m(
                   msg`${{ title: m(msg("More comments could not be loaded")) }}. ${{ detail: message }}`,
                 );
@@ -333,7 +333,7 @@ export const PullRequestDetailPanel = Html.component({
           }),
         }),
       SucceededCheckout: ($, { branch, worktreePath, onHead }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const detail = readOf($.queries)?.detail;
         const step = $.evolve({
           pending: null,
@@ -359,7 +359,7 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({
           pending: null,
           writeError: (() => {
-            const m = messagesFor($.reads.i18n?.locale);
+            const m = messagesFor($.reads.i18n.locale);
             const title = m(
               msg`Could not prepare the ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} checkout`,
             );
@@ -375,7 +375,7 @@ export const PullRequestDetailPanel = Html.component({
                 writeError: null,
               }
             : {
-                writeError: messagesFor($.reads.i18n?.locale)(msg("Clipboard API unavailable.")),
+                writeError: messagesFor($.reads.i18n.locale)(msg("Clipboard API unavailable.")),
                 notice: null,
               },
         ),
@@ -472,7 +472,7 @@ export const PullRequestDetailPanel = Html.component({
         $.run(
           CopyToClipboard.make({
             text: `#${$.props.reference.number}`,
-            label: messagesFor($.reads.i18n?.locale)(msg("Copied")),
+            label: messagesFor($.reads.i18n.locale)(msg("Copied")),
           }).pipe(Command.map((result) => Msg.SucceededCopy(result))),
         ),
       PressedLinkToThread: ($) =>
@@ -499,7 +499,7 @@ export const PullRequestDetailPanel = Html.component({
       SucceededLinkThread: ($) =>
         $.evolve({
           threadPicker: null,
-          notice: messagesFor($.reads.i18n?.locale)(msg("Linked to the thread")),
+          notice: messagesFor($.reads.i18n.locale)(msg("Linked to the thread")),
         }),
       FailedLinkThread: ($, { message }) =>
         $.evolve({
@@ -815,7 +815,7 @@ export const PullRequestDetailPanel = Html.component({
         ),
       PostedCodeLineComment: ($) =>
         $.evolve({
-          notice: messagesFor($.reads.i18n?.locale)(msg("Line comment posted")),
+          notice: messagesFor($.reads.i18n.locale)(msg("Line comment posted")),
           unseenHeadSha: null,
           replies: {},
         }).run(reload($.props.reference, false)),
@@ -823,7 +823,7 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({
           pendingComments: (list) => [...list, comment],
           composerMode: "review",
-          notice: messagesFor($.reads.i18n?.locale)(
+          notice: messagesFor($.reads.i18n.locale)(
             msg`Added to your review (${{ count: $.model.pendingComments.length + 1 }} pending)`,
           ),
         }),
@@ -832,7 +832,7 @@ export const PullRequestDetailPanel = Html.component({
       PressedDiscardPending: ($) => $.evolve({ pendingComments: [] }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const loaded = loadedOf(h.queries);
       const error = loadError(h.queries);
       if (loaded === null) {

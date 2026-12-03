@@ -18,6 +18,7 @@ import { restoreProvidersSettings } from "./components/settings/ProvidersSetting
 import { SecretRequestCard } from "./components/thread/RequestCards.ts";
 import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 // Fake values only: the assertions look for them in what the Router writes to history.state.
 const FAKE_TOKEN = "fake-pairing-token-0000";
@@ -76,7 +77,7 @@ it.effect(
   () => {
     const history = Router.memoryHistory("/");
     return Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(SecretForms, Router.props(TestRoute));
+      const play = yield* HtmlPlay.make(underI18n(SecretForms), Router.props(TestRoute));
       const pairingToken = HtmlLocator.label("Pairing token");
       const requestedSecret = HtmlLocator.label("API token");
       yield* play.type(pairingToken, FAKE_TOKEN);

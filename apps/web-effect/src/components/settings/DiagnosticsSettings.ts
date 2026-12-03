@@ -616,7 +616,7 @@ export const DiagnosticsSettings = Html.component({
   props: SettingsSectionProps,
   model: DiagnosticsSettingsModel,
   message: DiagnosticsSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // A SIGKILL confirm open when the page left history doesn't come back with it.
   restore: (model) =>
     model.confirming?.open === true
@@ -657,12 +657,12 @@ export const DiagnosticsSettings = Html.component({
     update: {
       ReceivedTelemetry: ($, { snapshot }) => $.evolve({ snapshot, telemetryError: null }),
       FailedTelemetry: ($, { message }) =>
-        $.evolve({ telemetryError: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ telemetryError: messagesFor($.reads.i18n.locale)(message) }),
       PressedRefreshTelemetry: ($) =>
         $.evolve({ telemetryEpoch: (epoch) => epoch + 1, snapshot: null, telemetryError: null }),
       PressedRetryMonitor: ($) => $.evolve({ retrying: true }).run(RetryMonitor.make({})),
       CompletedRetryMonitor: ($, { error }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         return error === null
           ? $.evolve({ retrying: false, telemetryEpoch: (epoch) => epoch + 1 }).run(
               fetchTimeline($.model.timelineWindowMs),
@@ -687,7 +687,7 @@ export const DiagnosticsSettings = Html.component({
       FailedFetchTimeline: ($, { message }) =>
         $.evolve({
           loadingTimeline: false,
-          timelineError: messagesFor($.reads.i18n?.locale)(message),
+          timelineError: messagesFor($.reads.i18n.locale)(message),
         }),
       ToggledTelemetryProcess: ($, { key }) =>
         $.evolve({
@@ -701,7 +701,7 @@ export const DiagnosticsSettings = Html.component({
         }),
       PressedSignal: ($, target) => {
         if ($.model.signalingKey !== null) return $.model;
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const { source, pid, startTimeMs, signal } = target;
         const signaling = $.evolve({
           signalingKey: `${source}:${pid}:${startTimeMs}`,
@@ -730,7 +730,7 @@ export const DiagnosticsSettings = Html.component({
           ? $.evolve({ confirming: ConfirmDialog.closed, signalingKey: null })
           : $.model,
       CompletedSignal: ($, { source, signal, pid, signaled, message, error }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const settled = $.evolve({ signalingKey: null });
         const refresh =
           source === "processes"
@@ -775,7 +775,7 @@ export const DiagnosticsSettings = Html.component({
       SucceededFetchTraceDiagnostics: ($, { trace }) =>
         $.evolve({ trace, traceError: null, loadingTrace: false }),
       FailedFetchDiagnostics: ($, { kind, message }) => {
-        const error = messagesFor($.reads.i18n?.locale)(message);
+        const error = messagesFor($.reads.i18n.locale)(message);
         return kind === "processes"
           ? $.evolve({ processError: error, loadingProcesses: false })
           : $.evolve({ traceError: error, loadingTrace: false });
@@ -804,7 +804,7 @@ export const DiagnosticsSettings = Html.component({
       FailedOpenLogsFolder: ($, { message }) =>
         $.evolve({
           openingLogsFolder: false,
-          logsFolderError: messagesFor($.reads.i18n?.locale)(message),
+          logsFolderError: messagesFor($.reads.i18n.locale)(message),
         }),
       ToggledExpandedText: ($, { key }) =>
         $.evolve({
@@ -816,7 +816,7 @@ export const DiagnosticsSettings = Html.component({
       FailedFetchResourceHistory: ($, { message }) =>
         $.evolve({
           loadingHistory: false,
-          historyError: messagesFor($.reads.i18n?.locale)(message),
+          historyError: messagesFor($.reads.i18n.locale)(message),
         }),
     },
     subscriptions: ({ model }) => [
@@ -859,7 +859,7 @@ export const DiagnosticsSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const processes = model.processes;
       const history = model.history;
       const trace = model.trace;

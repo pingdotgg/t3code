@@ -362,7 +362,7 @@ const SettingsDef = Html.component({
   message: SettingsMessage,
   events: SettingsContentEvents,
   // Optional so a page renders English when mounted without App, as in its tests.
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     client: { query: LiveClientSettings, args: () => ({}) },
     theme: { query: LiveTheme, args: () => ({}) },
@@ -476,7 +476,7 @@ const SettingsViewBase = SettingsDef.make({
       const results = searchSettings(
         $.model.search,
         availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
-        messagesFor($.reads.i18n?.locale),
+        messagesFor($.reads.i18n.locale),
       );
       if (key === "Escape") return $.evolve({ search: "", searchResultIndex: 0 });
       if (results.length === 0) return $;
@@ -504,7 +504,7 @@ const SettingsViewBase = SettingsDef.make({
       const result = searchSettings(
         $.model.search,
         availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
-        messagesFor($.reads.i18n?.locale),
+        messagesFor($.reads.i18n.locale),
       )[index];
       const step = $.evolve({ searchResultIndex: index });
       return result ? step.run(prefetchSection($.props, result.to)) : step;
@@ -514,7 +514,7 @@ const SettingsViewBase = SettingsDef.make({
       const picked = searchSettings(
         $.model.search,
         availableSettingsSearchItems(availabilityOf($.model, $.queries.tunnel)),
-        messagesFor($.reads.i18n?.locale),
+        messagesFor($.reads.i18n.locale),
       ).find((item) => item.id === id);
       return picked ? $.combine(jumpToSearchResult(picked)) : $;
     },
@@ -635,7 +635,7 @@ const SettingsViewBase = SettingsDef.make({
     ),
   ],
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const availability = availabilityOf(model, h.queries.tunnel);
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
@@ -1038,7 +1038,7 @@ const SettingsViewDialog = Html.component({
   }),
   message: SettingsDialogMessage,
   events: SettingsEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: () => ({ closing: false }),
   update: {
@@ -1047,7 +1047,7 @@ const SettingsViewDialog = Html.component({
     ReportedContentEvent: ($, { event }) => $.emit(event),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     return Dialog.Root(h, {
       key: "settings",
       props: { open: !model.closing },

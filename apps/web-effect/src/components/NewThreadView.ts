@@ -521,7 +521,7 @@ export const NewThreadViewNoDeps = Html.component({
   model: NewThreadModel,
   message: NewThreadMessage,
   events: NewThreadEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: ($) => {
     const draftId = $.props.draftId ?? null;
@@ -901,7 +901,7 @@ export const NewThreadViewNoDeps = Html.component({
       ),
   ],
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const project = projectOf(model, h.props);
     const modelOptions = modelOptionsOf(model, h.props);
     const projects = projectsIn(h.props, model.selectedEnvironmentId);

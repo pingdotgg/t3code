@@ -435,7 +435,7 @@ export const CiteSelectionToolbar = Html.component({
   }),
   message: CiteSelectionMessage,
   events: CiteSelectionEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // A selection belongs to the page it was made on.
   restore: false,
 }).make({
@@ -460,7 +460,7 @@ export const CiteSelectionToolbar = Html.component({
     PressedEscape: ($) => $.set({ shown: null }),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const shown = model.shown;
     const tooLong =
       shown !== null && shown.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;

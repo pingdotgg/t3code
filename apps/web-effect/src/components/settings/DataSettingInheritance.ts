@@ -263,6 +263,8 @@ export const SettingInheritance = Html.component({
   props: SettingInheritanceProps,
   model: Schema.Struct({ open: Schema.Boolean }),
   message: SettingInheritanceMessage,
+  // Optional: settings rows take this badge in a slot typed without requirements, and a required
+  // owner read is one. Rendered only under SettingsView, whose tree has the owner.
   reads: { i18n: { owner: I18n, optional: true } },
   restore: () => ({ open: false }),
 }).make({

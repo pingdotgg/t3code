@@ -166,7 +166,7 @@ export const WorkflowPane = Html.component({
   model: WorkflowPaneModel,
   message: WorkflowPaneMessage,
   events: WorkflowPaneEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -225,7 +225,7 @@ export const WorkflowPane = Html.component({
       $.emit(WorkflowPaneEvents.RequestedOpenThread({ thread, via: null })),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const props = h.props;
     const detail = detailOf(h.queries.detail, props.runId);
     const detailError = Option.getOrNull(

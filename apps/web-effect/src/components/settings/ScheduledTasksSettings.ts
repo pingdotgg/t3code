@@ -466,7 +466,7 @@ export const ScheduledTasksSettings = Html.component({
   props: SettingsSectionProps,
   model: ScheduledTasksSettingsModel,
   message: ScheduledTasksSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // A delete confirm open when the page left history doesn't come back with it.
   restore: (model) => ({ ...model, confirming: null }),
 })
@@ -507,7 +507,7 @@ export const ScheduledTasksSettings = Html.component({
           : $.evolve({ tasks });
       },
       FailedTasks: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
       PressedNewTask: ($) => $.set(editorFor($.model, newTaskDraft($.props.projects[0]))),
       PressedEditTask: ($, { id }) => {
@@ -667,7 +667,7 @@ export const ScheduledTasksSettings = Html.component({
       SucceededSearchThreads: ($, { query, hits }) =>
         query === $.model.threadQuery ? $.evolve({ threadHits: hits }) : $.model,
       FailedSearchThreads: ($, { message }) =>
-        $.evolve({ draftError: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ draftError: messagesFor($.reads.i18n.locale)(message) }),
       PickedDestinationThread: ($, { id, title }) =>
         $.set({
           ...updateDraft($.model, (draft) => ({
@@ -694,7 +694,7 @@ export const ScheduledTasksSettings = Html.component({
         const result = draftToUpsert(
           withShownModel(draft, $.model.models),
           $.model.secret !== null,
-          messagesFor($.reads.i18n?.locale),
+          messagesFor($.reads.i18n.locale),
         );
         if ("error" in result) return $.evolve({ draftError: result.error });
         const project = $.props.projects.find(
@@ -717,7 +717,7 @@ export const ScheduledTasksSettings = Html.component({
           secret: null,
         }),
       FailedSaveScheduledTask: ($, { message }) =>
-        $.evolve({ saving: false, draftError: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ saving: false, draftError: messagesFor($.reads.i18n.locale)(message) }),
       PressedTaskAction: ($, { id, action }) => {
         const task = taskRefOf($.model, id);
         return task === null || $.model.pending.includes(id)
@@ -752,7 +752,7 @@ export const ScheduledTasksSettings = Html.component({
                   .evolve({ pending: (pending) => [...pending, id], error: null })
                   .run(RunTaskAction.make({ task: ref, action: "run" }));
           case "delete": {
-            const m = messagesFor($.reads.i18n?.locale);
+            const m = messagesFor($.reads.i18n.locale);
             const question = {
               title: m(msg`Delete "${{ title: task.title }}"?`),
               description: m(msg("This cannot be undone.")),
@@ -785,7 +785,7 @@ export const ScheduledTasksSettings = Html.component({
       FailedRunTaskAction: ($, { id, message }) =>
         $.evolve({
           pending: (pending) => pending.filter((candidate) => candidate !== id),
-          error: messagesFor($.reads.i18n?.locale)(message),
+          error: messagesFor($.reads.i18n.locale)(message),
         }),
       // A task's thread lives in the task's environment.
       PressedOpenThread: ($, { threadId }) => {
@@ -815,7 +815,7 @@ export const ScheduledTasksSettings = Html.component({
           ? $.evolve({ deliveries: { ...$.model.deliveries, rows } })
           : $.model,
       FailedFetchDeliveries: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       PressedShowDelivery: ($, { deliveryId }) => {
         const deliveries = $.model.deliveries;
         const task = deliveries === null ? null : taskRefOf($.model, deliveries.taskId);
@@ -868,12 +868,12 @@ export const ScheduledTasksSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const projects = h.props.projects;
       const providers = h.props.serverSummary?.providers ?? [];
       const tasks = model.tasks;
       const timeZone = tasks?.timeZone ?? null;
-      const locale = h.reads.i18n?.locale;
+      const locale = h.reads.i18n.locale;
       const nowMs = Date.now();
 
       const taskRow = (task: ScheduledTask) => {

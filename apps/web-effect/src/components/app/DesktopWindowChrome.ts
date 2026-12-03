@@ -297,7 +297,7 @@ export const DesktopWindowChrome = Html.component({
   }),
   message: Message,
   events: DesktopWindowChromeEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 }).make({
   init: ($) => $.set({ quitHint: null, swipe: null }),
   update: {
@@ -317,7 +317,7 @@ export const DesktopWindowChrome = Html.component({
     ];
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const shortcut = isMacPlatform(navigator.platform) ? "⌘Q" : "Ctrl+Q";
     return h.div.class("contents").children(
       model.quitHint !== null &&

@@ -238,7 +238,7 @@ export const ConnectAgentView = Html.component({
   name: "ConnectAgentView",
   model: ConnectAgentModel,
   message: ConnectAgentMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: ($) =>
@@ -284,7 +284,7 @@ export const ConnectAgentView = Html.component({
       FailedDecision: ($, { message }) => $.evolve({ pending: null, error: message }),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const context = m(msg("Agent sign-in"));
       const heading = (title: string, description: string) =>
         StandalonePageHeader(h, { context, title, description });

@@ -16,7 +16,7 @@ export const WebhookDeliveryMode = Html.component({
   props: Schema.Struct({ environmentId: EnvironmentId }),
   model: Schema.Null,
   message: Schema.Never,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     linkState: {
       query: GetCloudLinkState,
@@ -28,7 +28,7 @@ export const WebhookDeliveryMode = Html.component({
     init: () => null,
     update: ($) => $.model,
     view: (h) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const state = Option.getOrNull(AsyncResult.value(h.queries.linkState));
       if (state === null) return h.span.class("hidden");
       return h.p.class("text-xs text-muted-foreground").children(

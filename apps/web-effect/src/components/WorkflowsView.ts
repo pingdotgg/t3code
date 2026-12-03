@@ -384,7 +384,7 @@ const WorkflowsViewBase = Html.component({
   model: WorkflowsModel,
   message: WorkflowsMessage,
   events: WorkflowsEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     runs: {
       query: LiveWorkflowRuns,
@@ -584,7 +584,7 @@ const WorkflowsViewBase = Html.component({
   },
   view: (h, stored) => {
     const model = opened(stored, h.props);
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
     const nowMs = Date.now();

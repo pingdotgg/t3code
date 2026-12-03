@@ -179,7 +179,7 @@ export const ServersSection = Html.component({
   }),
   message: ServersSectionMessage,
   events: ServersSectionEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     servers: {
       query: LivePreviewServers,
@@ -222,7 +222,7 @@ export const ServersSection = Html.component({
             ),
       SettledForward: ($) => $.evolve({ forwarding: null }),
       FailedForward: ($, { port, reason, detail }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const why =
           reason === "same-machine"
             ? m(
@@ -287,7 +287,7 @@ export const ServersSection = Html.component({
         canStop: config?.environment.capabilities.localServerStop === true,
         forwardable: forwardableOf(state, h.queries.config),
       };
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const external = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
       const hidden = Math.max(0, model.servers.length - model.visibleCount);
       return h.section

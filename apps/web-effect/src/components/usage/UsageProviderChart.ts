@@ -299,7 +299,7 @@ export const UsageProviderChart = Html.component({
   props: UsageProviderChartProps,
   model: Schema.Struct({ hover: Schema.NullOr(Schema.Number) }),
   message: UsageProviderChartMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   restore: false,
 }).make({
   init: () => ({ hover: null }),
@@ -307,8 +307,8 @@ export const UsageProviderChart = Html.component({
     MovedPointer: ($, { index }) => $.evolve({ hover: index }),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
-    const locale = h.reads.i18n?.locale;
+    const m = messagesFor(h.reads.i18n.locale);
+    const locale = h.reads.i18n.locale;
     const props = h.props;
     const providers = props.providers.filter(isUsageProviderKind);
     const loading = new Set(props.loadingProviders);

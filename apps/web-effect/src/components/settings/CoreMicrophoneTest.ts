@@ -277,7 +277,7 @@ export const MicrophoneTest = Html.component({
   model: Model,
   message: MicrophoneTestMessage,
   events: MicrophoneTestEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   restore: (model) => ({
     ...model,
     phase: "idle" as const,
@@ -337,7 +337,7 @@ export const MicrophoneTest = Html.component({
     FailedPlayback: ($) => $.evolve({ playing: false, wantsPlaying: false, playbackFailed: true }),
   },
   view: (h, model) => {
-    const m = messagesFor(h.reads.i18n?.locale);
+    const m = messagesFor(h.reads.i18n.locale);
     const capturing = model.phase === "starting" || model.phase === "recording";
     const control = capturing
       ? Button(h, {

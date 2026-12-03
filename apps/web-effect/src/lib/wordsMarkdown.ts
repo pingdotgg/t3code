@@ -1605,7 +1605,7 @@ export const ChatMarkdown = Html.component({
   }),
   message: ChatMarkdownMessage,
   events: ChatMarkdownEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
 })
   .make({
     init: () => ({ menu: null, copied: null, fileMenu: null, images: {} }),
@@ -1629,7 +1629,7 @@ export const ChatMarkdown = Html.component({
             actions: $.props.actions === true,
             canPreview: $.props.threadId !== undefined,
             revealKind: $.props.revealKind ?? defaultRevealKind(),
-            resolve: messagesFor($.reads.i18n?.locale),
+            resolve: messagesFor($.reads.i18n.locale),
           });
           return $.evolve({ fileMenu: () => target }).run(
             ...nativeMenu(
@@ -1673,7 +1673,7 @@ export const ChatMarkdown = Html.component({
                     threadId,
                     path: target.path,
                     kind: target.media,
-                    locale: $.reads.i18n?.locale ?? null,
+                    locale: $.reads.i18n.locale ?? null,
                   }),
                 );
           }
@@ -1702,7 +1702,7 @@ export const ChatMarkdown = Html.component({
     },
     view: (h, model) => {
       const props = h.props;
-      const locale = h.reads.i18n?.locale;
+      const locale = h.reads.i18n.locale;
       const m = messagesFor(locale);
       const actions = props.actions === true;
       const menu = model.menu;

@@ -227,7 +227,7 @@ export const ArchivedSettings = Html.component({
   props: SettingsSectionProps,
   model: ArchivedSettingsModel,
   message: ArchivedSettingsMessage,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   // A confirm that was open when the page left history doesn't come back with it.
   restore: (model) => {
     const asked = model.confirming?.open === true ? threadKey(model.confirming.subject) : null;
@@ -265,10 +265,10 @@ export const ArchivedSettings = Html.component({
       CompletedFetchFavicons: ($, { favicons }) =>
         $.evolve({ favicons: (current) => ({ ...current, ...favicons }) }),
       FailedFetchArchive: ($, { message }) =>
-        $.evolve({ error: messagesFor($.reads.i18n?.locale)(message) }),
+        $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedConfirmThreadDelete: ($, { confirm }) => $.evolve({ confirmDelete: confirm }),
       PressedThreadAction: ($, { thread, action }) => {
-        const started = startAction($.model, $.reads.i18n?.locale, thread, action);
+        const started = startAction($.model, $.reads.i18n.locale, thread, action);
         if (started === null) return $.model;
         const step = $.set(started.model);
         return started.command === null ? step : step.run(started.command);
@@ -280,7 +280,7 @@ export const ArchivedSettings = Html.component({
               ...nativeMenu(
                 ARCHIVE_ACTIONS.map(({ action, label }) => ({
                   id: action,
-                  label: messagesFor($.reads.i18n?.locale)(label),
+                  label: messagesFor($.reads.i18n.locale)(label),
                   destructive: action === "delete",
                 })),
                 rowMenu,
@@ -297,7 +297,7 @@ export const ArchivedSettings = Html.component({
         const started =
           menu === null || !isThreadAction(value)
             ? null
-            : startAction(closed, $.reads.i18n?.locale, menu.thread, value);
+            : startAction(closed, $.reads.i18n.locale, menu.thread, value);
         if (started === null) return $.set(closed);
         const step = $.set(started.model);
         return started.command === null ? step : step.run(started.command);
@@ -318,7 +318,7 @@ export const ArchivedSettings = Html.component({
       FailedRunArchivedThreadAction: ($, { thread, message }) =>
         $.evolve({
           pending: (pending) => pending.filter((key) => key !== threadKey(thread)),
-          error: messagesFor($.reads.i18n?.locale)(message),
+          error: messagesFor($.reads.i18n.locale)(message),
         }),
       PressedConfirmDelete: ($) => {
         const confirming = $.model.confirming;
@@ -353,7 +353,7 @@ export const ArchivedSettings = Html.component({
       ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const now = Date.now();
       const archive = model.archive;
       const groups = archive ? groupArchive(archive) : [];

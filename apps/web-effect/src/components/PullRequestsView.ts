@@ -459,7 +459,7 @@ export const PullRequestsView = Html.component({
   model: PullRequestsModel,
   message: PullRequestsMessage,
   events: PullRequestsEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     list: {
       query: ListPullRequests,
@@ -629,7 +629,7 @@ export const PullRequestsView = Html.component({
         return $.evolve({ localRoute, scrollRequest: (count) => count + 1 }).run(...commands);
       },
       OpenedRowMenu: ($, { key, x, y }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         return $.evolve({ rowMenu: { key, x, y } }).run(
           ...nativeRowMenu<PullRequestsMessage>(
             ROW_MENU_ITEMS.map((item) => ({ ...item, label: m(item.label) })),
@@ -641,7 +641,7 @@ export const PullRequestsView = Html.component({
       },
       DismissedRowMenu: ($) => $.evolve({ rowMenu: null }),
       PickedRowMenuItem: ($, { value }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         const items = Option.match(AsyncResult.value($.queries.list), {
           onNone: () => [],
           onSome: ({ items }) => items,
@@ -670,7 +670,7 @@ export const PullRequestsView = Html.component({
         }
       },
       SucceededCopy: ($, { label, copied }) => {
-        const m = messagesFor($.reads.i18n?.locale);
+        const m = messagesFor($.reads.i18n.locale);
         return $.evolve({
           notice: copied ? label : m(msg("Clipboard API unavailable.")),
         });
@@ -734,7 +734,7 @@ export const PullRequestsView = Html.component({
         ),
     ],
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const nowMs = Date.now();
       const listResult = h.queries.list;
       const route = routeOf({ props: h.props, model });

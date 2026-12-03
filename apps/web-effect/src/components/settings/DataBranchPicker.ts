@@ -66,7 +66,7 @@ export const DataBranchPicker = Html.component({
   model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
   message: DataBranchPickerMessage,
   events: DataBranchPickerEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: { i18n: I18n },
   queries: {
     branches: {
       query: ListBranches,
@@ -91,7 +91,7 @@ export const DataBranchPicker = Html.component({
         $.emit(DataBranchPickerEvents.Toggled({ startFromOrigin: !$.props.startFromOrigin })),
     },
     view: (h, model) => {
-      const m = messagesFor(h.reads.i18n?.locale);
+      const m = messagesFor(h.reads.i18n.locale);
       const result = h.queries.branches;
       const page = AsyncResult.isSuccess(result) ? result.value : null;
       const branches = page?.refs ?? [];
