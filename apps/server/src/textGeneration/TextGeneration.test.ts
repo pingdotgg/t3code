@@ -6,9 +6,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
+import * as ServerConfig from "../config.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 
-it.effect("writes side-chat text from an empty temp directory that is removed afterwards", () =>
+it.effect("writes side-chat text from one empty folder outside the project", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const observed = yield* Deferred.make<{ cwd: string; entries: ReadonlyArray<string> }>();
@@ -28,9 +29,15 @@ it.effect("writes side-chat text from an empty temp directory that is removed af
     }).pipe(Effect.provide(layerTextGeneration));
 
     const { cwd, entries } = yield* Deferred.await(observed);
+    const { providerStatusCacheDir } = yield* ServerConfig.ServerConfig;
     assert.deepStrictEqual(result, { text: "ok" });
-    assert.include(cwd, "t3code-side-chat-");
+    assert.strictEqual(cwd, `${providerStatusCacheDir}/side-chat-text`);
     assert.deepStrictEqual(entries, []);
-    assert.isFalse(yield* fs.exists(cwd));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3code-side-chat-text-test-" }).pipe(
+        Layer.provideMerge(NodeServices.layer),
+      ),
+    ),
+  ),
 );

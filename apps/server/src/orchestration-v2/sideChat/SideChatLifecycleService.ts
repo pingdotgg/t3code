@@ -14,11 +14,13 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import type * as ServerConfig from "../../config.ts";
 import type * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
 import type * as TextGeneration from "../../textGeneration/TextGeneration.ts";
@@ -445,4 +447,6 @@ export const layer: Layer.Layer<
   | ProviderRegistry.ProviderRegistry
   | TextGeneration.TextGeneration
   | FileSystem.FileSystem
+  | Path.Path
+  | ServerConfig.ServerConfig
 > = Layer.effect(SideChatLifecycleService, make);

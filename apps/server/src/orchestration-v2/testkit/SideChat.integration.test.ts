@@ -422,6 +422,7 @@ describe("side chat opening context", () => {
       readonly providers?:
         | ReadonlyArray<ServerProvider>
         | ((cwd: string) => ReadonlyArray<ServerProvider>);
+      readonly scannedProviders?: (cwd: string) => ReadonlyArray<ServerProvider>;
       readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
       readonly localLesson?: boolean;
       readonly claudeMetadata?: "enabled" | "disabled" | "missing";
@@ -534,6 +535,9 @@ describe("side chat opening context", () => {
                   ? options.providers(cwd)
                   : options.providers,
             }),
+        ...(options.scannedProviders === undefined
+          ? {}
+          : { scannedProviders: options.scannedProviders(cwd) }),
         ...(options.settings === undefined ? {} : { settings: options.settings }),
       },
     );
@@ -594,10 +598,33 @@ describe("side chat opening context", () => {
   it.effect("attaches configured skills to Claude's inline opening once", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const lessonProvider = providerWithSkill(
+          LESSON_SELECTION.instanceId,
+          ProviderDriverKind.make("codex"),
+        );
+        // Claude lists skills only per workspace, and no client has scanned this one.
+        const claudeProvider = {
+          ...providerWithSkill(CLAUDE_SELECTION.instanceId, ProviderDriverKind.make("claudeAgent")),
+          skills: [],
+        };
         const { cwd, layer, switchPrompts } = yield* deliveryHarness("side-chat-skills-claude", {
-          providers: [
-            providerWithSkill(LESSON_SELECTION.instanceId, ProviderDriverKind.make("codex")),
-            providerWithSkill(CLAUDE_SELECTION.instanceId, ProviderDriverKind.make("claudeAgent")),
+          providers: [lessonProvider, claudeProvider],
+          scannedProviders: (workspaceCwd) => [
+            lessonProvider,
+            {
+              ...claudeProvider,
+              workspaceSnapshots: [
+                {
+                  cwd: workspaceCwd,
+                  checkedAt: "2026-01-01T00:00:00.000Z",
+                  slashCommands: [],
+                  skills: providerWithSkill(
+                    CLAUDE_SELECTION.instanceId,
+                    ProviderDriverKind.make("claudeAgent"),
+                  ).skills,
+                },
+              ],
+            },
           ],
           settings: { sideChatSkills: ["review"] },
         });

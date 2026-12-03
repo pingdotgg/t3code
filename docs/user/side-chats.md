@@ -22,7 +22,7 @@ To keep ordinary chats in a learning project with your lessons, open **Settings 
 
 ## Settings
 
-Open **Settings → Threads → Side chats** to choose the model for new side chats, change how they explain things, and attach skills. Skills are added when a side chat starts where its provider supports them; a few providers can only see the skill name.
+Open **Settings → Threads → Side chats** to choose the model for new side chats, change how they explain things, and attach skills. Skills are added when a side chat starts where its provider supports them; a few providers can only see the skill name. Claude lists skills per project, so its skills show in the list once you've opened a chat in their project; you can also type a skill's name.
 
 ## What you know
 

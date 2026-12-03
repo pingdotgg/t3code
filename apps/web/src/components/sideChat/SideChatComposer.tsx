@@ -15,6 +15,7 @@ import {
   type AssistantCitation,
   AuthOrchestrationOperateScope,
   type OrchestrationV2SideChatOpening,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   type ScopedThreadRef,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
@@ -41,8 +42,10 @@ import { useComposerAttachmentIntake } from "../chat/useComposerAttachmentIntake
 import { ComposerAttachmentMediaRow } from "../chat/ComposerAttachmentStrip";
 import {
   classifyComposerAttachmentFile,
+  readComposerImageBytes,
   shouldHandleComposerAttachmentPaste,
 } from "../chat/composerAttachmentFiles";
+import { prepareImageForAttachment } from "../../lib/imageCompression";
 import { prepareTurnAttachments, restoreComposerDraft } from "../chat/chatViewSend";
 import { optimisticMessageAttachments, snapshotComposerSend } from "../ChatView.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -202,6 +205,26 @@ export function SideChatComposer(props: {
     const ids = useComposerDraftStore.getState().addImages(sideChatRef, images);
     startUploads(images.filter((image) => ids.includes(image.id)));
     return ids;
+  };
+  const saveImageEdit = async (imageId: string, file: File) => {
+    const prepared = await prepareImageForAttachment(
+      file,
+      PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+    ).catch(() => null);
+    if (!prepared?.ok) return null;
+    await readComposerImageBytes(prepared.file);
+    // The edited bytes replace the old ones under the same id, so its finished upload is stale.
+    releaseAttachmentUpload(imageId);
+    if (!useComposerDraftStore.getState().replaceImageFile(sideChatRef, imageId, prepared.file)) {
+      return null;
+    }
+    const stored = useComposerDraftStore
+      .getState()
+      .getComposerDraft(sideChatRef)
+      ?.images.find((image) => image.id === imageId);
+    if (!stored) return null;
+    startUploads([stored]);
+    return { src: stored.previewUrl, file: stored.file };
   };
   const removeComposerImageFromDraft = (imageId: string) => {
     releaseAttachmentUpload(imageId);
@@ -574,6 +597,7 @@ export function SideChatComposer(props: {
             attachmentDraftTarget={sideChatRef}
             canOperateThread={canOperate}
             onExpandImage={props.onExpandImage}
+            onSaveImageEdit={saveImageEdit}
             onFileOpen={() => {}}
             onRemoveImage={intake.removeComposerImage}
             onRemoveFile={() => {}}

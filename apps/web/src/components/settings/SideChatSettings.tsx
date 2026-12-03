@@ -104,10 +104,14 @@ export function SideChatSettings() {
     );
   };
   const skills = draft;
+  // Claude and Grok Build list skills only per workspace, so offer those of scanned workspaces too.
   const allSkills = pickerEntries.flatMap((entry) =>
-    dedupeProviderSkillsByName(entry.snapshot.skills.filter(isProviderSkillUserInvocable)).map(
-      (skill) => ({ ...skill, provider: entry.displayName, instanceId: entry.instanceId }),
-    ),
+    dedupeProviderSkillsByName(
+      [
+        ...entry.snapshot.skills,
+        ...(entry.snapshot.workspaceSnapshots ?? []).flatMap((snapshot) => snapshot.skills),
+      ].filter(isProviderSkillUserInvocable),
+    ).map((skill) => ({ ...skill, provider: entry.displayName, instanceId: entry.instanceId })),
   );
   const uniqueSkills = allSkills.filter((skill, index, list) => {
     const normalized = normalizeSkillName(skill.name).toLowerCase();

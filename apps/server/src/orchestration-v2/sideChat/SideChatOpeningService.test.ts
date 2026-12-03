@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ServerConfig from "../../config.ts";
 import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
@@ -73,6 +74,9 @@ function makeHarness(options: { readonly generateSideChatText?: GenerateSideChat
         layerServerSettings,
         Layer.mock(TextGeneration.TextGeneration)({ generateSideChatText }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3code-side-chat-opening-test-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
         NodeServices.layer,
       ),
     ),
@@ -200,7 +204,7 @@ describe("SideChatOpeningService", () => {
       assert.equal(request?.kind, "opening_summary");
       assert.include(request?.prompt, `ASSISTANT:\n${LESSON_ANCHOR_TEXT}`);
       assert.include(request?.prompt, LESSON_TOPIC);
-      assert.include(request?.cwd, "t3code-side-chat-");
+      assert.isTrue(request?.cwd.endsWith("/caches/side-chat-text"));
       assert.deepEqual(request?.modelSelection, settings.textGenerationModelSelection);
       assert.deepEqual((yield* readSideChatThread()).sideChat?.opening, {
         status: "ready",
