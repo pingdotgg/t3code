@@ -7234,6 +7234,96 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #47611 every turn and steer rescanned all skills when the prompt named none
+  it.effect("reads no skills for a turn or steer that names none", () =>
+    Effect.gen(function* () {
+      const realFs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homePath = yield* realFs.makeTempDirectoryScoped({ prefix: "t3-claude-skill-gate-" });
+      const skillsDir = path.join(homePath, "skills");
+      yield* realFs.makeDirectory(path.join(skillsDir, "review"), { recursive: true });
+      yield* realFs.writeFileString(
+        path.join(skillsDir, "review", "SKILL.md"),
+        "---\nname: review\n---\nFollow the review instructions.\n",
+      );
+      const touched: Array<string> = [];
+      const recordingFs = new Proxy(realFs, {
+        get(target, key, receiver) {
+          const value = Reflect.get(target, key, receiver);
+          if (typeof value !== "function") return value;
+          return (...args: Array<unknown>) => {
+            if (typeof args[0] === "string") touched.push(args[0]);
+            return Reflect.apply(value, target, args);
+          };
+        },
+      });
+      const touchedSkills = () => touched.filter((file) => file.startsWith(skillsDir));
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath },
+      }).pipe(Effect.provideService(FileSystem.FileSystem, recordingFs));
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("skill-gate"),
+        text: "Refactor the session store for $5",
+        attachments: [],
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd: homePath },
+      });
+      yield* harness.runtime.startTurn(input);
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: input.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        }),
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("skill-gate-steer"),
+          text: "Also add tests",
+          attachments: [],
+        },
+      });
+      assert.equal(harness.offeredMessages.length, 2);
+      assert.deepEqual(touchedSkills(), []);
+
+      yield* harness.runtime.steerTurn({
+        threadId: harness.threadId,
+        runId: input.runId,
+        providerThread: harness.providerThread,
+        providerTurnId: idAllocator.derive.providerTurn({
+          driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+          nativeTurnId: `turn:${input.attemptId}`,
+        }),
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make("skill-gate-mention"),
+          text: "then $review it",
+          attachments: [],
+        },
+      });
+      assert.isNotEmpty(touchedSkills());
+      assert.deepEqual(harness.offeredMessages[2]?.message.content, [
+        { type: "text", text: "Ultrathink:\nthen /review it" },
+        { type: "text", text: "/review it" },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #34393 a provider switch replayed a $skill from the handoff history
   it.effect("dispatches only skills from the user's text, not from inline handoff history", () =>
     Effect.gen(function* () {

@@ -19,6 +19,14 @@ export interface ClaudeSkillDispatch {
   readonly commandText: string;
 }
 
+/** Cheap check so callers can skip skill discovery when no mention could dispatch. */
+export function hasClaudeSkillMention(prompt: string, mentionsFrom = 0): boolean {
+  for (const match of prompt.matchAll(SKILL_MENTION_PATTERN)) {
+    if ((match.index ?? 0) + (match[1]?.length ?? 0) >= mentionsFrom) return true;
+  }
+  return false;
+}
+
 export function planClaudeSkillDispatch(
   prompt: string,
   skills: ReadonlyMap<string, ClaudeSkillTarget>,
