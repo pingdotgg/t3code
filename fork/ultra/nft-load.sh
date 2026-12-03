@@ -16,50 +16,60 @@ refuse() { echo "nft-load: refused $file: $*" >&2; exit 1; }
 # on one line are two (braces stay as words: a set's "{" is seen). Then, per statement: "include", "<skuid|skgid> <op> <value>", "cgroup <op> <level> <path>",
 # "ctmark <op> <value>" (a match, not "ct mark set"), "ctmark complex" for a masked one.
 matches=$(awk '
+function isop(x) { return x == "==" || x == "!=" || x == "<" || x == ">" || x == "<=" || x == ">=" }
+function isbin(x) { return x == "&" || x == "|" || x == "^" || x == "<<" || x == ">>" || x == "and" || x == "or" || x == "xor" || x == "lshift" || x == "rshift" }
 function emit() { if (stmt ~ /[^ \t]/) analyze(stmt); stmt = "" }
-function analyze(s,   raw, t, m, n, i, j, op) {
+# <kind> <op> <value>: the operator ("==" if none), the value, and "complex" when a binary operator follows the value (a
+# masked or shifted comparison can fold to 0).
+function match_at(kind, j, n, t,   op) {
+  op = "=="; if (isop(t[j])) { op = t[j]; j++ }
+  if (isbin(t[j]) || (j + 1 <= n && isbin(t[j + 1]))) op = "complex"
+  return kind " " op " " (j <= n ? t[j] : "")
+}
+function analyze(s,   raw, t, m, n, i) {
   m = split(s, raw, /[ \t]+/); n = 0
   for (i = 1; i <= m; i++) if (raw[i] != "") t[++n] = raw[i]
   for (i = 1; i <= n; i++) {
     if (t[i] == "include") print "include"
-    if (t[i] == "skuid" || t[i] == "skgid") {
-      j = i + 1; op = "=="; if (t[j] == "!=" || t[j] == "==") { op = t[j]; j++ }
-      print t[i] " " op " " (j <= n ? t[j] : "")
-    }
-    if (t[i] == "cgroupv2") {
-      j = i + 3; op = "=="; if (t[j] == "!=" || t[j] == "==") { op = t[j]; j++ }
-      print "cgroup " op " " (t[i + 1] == "level" ? t[i + 2] : "-") " " (j <= n ? t[j] : "")
-    }
-    if (t[i] == "ct" && t[i + 1] == "mark" && t[i + 2] != "set") {
-      j = i + 2; op = "=="
-      if (t[j] == "and" || t[j] == "&" || t[j] == "or" || t[j] == "|" || t[j] == "xor" || t[j] == "^") { print "ctmark complex"; continue }
-      if (t[j] == "!=" || t[j] == "==") { op = t[j]; j++ }
-      print "ctmark " op " " (j <= n ? t[j] : "")
-    }
+    if (t[i] == "skuid" || t[i] == "skgid") print match_at(t[i], i + 1, n, t)
+    if (t[i] == "cgroupv2") print "cgroup " (t[i + 1] == "level" ? t[i + 2] : "-") " " match_at("x", i + 3, n, t)
+    if (t[i] == "ct" && t[i + 1] == "mark" && t[i + 2] != "set") print match_at("ctmark", i + 2, n, t)
   }
 }
 { text = text $0 "\n" }
 END {
+  # Comments end at the end of a line, never inside quotes; a backslash at the end of a line continues it; operators are
+  # words of their own however they are spaced (skuid==0 is skuid == 0); a statement ends at ";" or the end of a line.
   stmt = ""; inq = 0; incomment = 0
   for (k = 1; k <= length(text); k++) {
-    ch = substr(text, k, 1)
+    ch = substr(text, k, 1); nx = substr(text, k + 1, 1)
     if (incomment) { if (ch == "\n") { incomment = 0; emit() } continue }
     if (ch == "\"") { inq = !inq; stmt = stmt ch; continue }
-    if (!inq && ch == "#") { incomment = 1; continue }
-    if (!inq && (ch == ";" || ch == "\n")) { emit(); continue }
+    if (inq) { stmt = stmt ch; continue }
+    if (ch == "#") { incomment = 1; continue }
+    if (ch == "\\" && nx == "\n") { stmt = stmt " "; k++; continue }
+    if (ch == ";" || ch == "\n") { emit(); continue }
+    if (index("=!<>&|^", ch)) {
+      if ((ch == "=" || ch == "!" || ch == "<" || ch == ">") && nx == "=") { stmt = stmt " " ch "= "; k++; continue }
+      if ((ch == "<" || ch == ">") && nx == ch) { stmt = stmt " " ch ch " "; k++; continue }
+      stmt = stmt " " ch " "; continue
+    }
     stmt = stmt ch
   }
   emit()
 }' "$file")
 n=0
-while read -r kind op a b; do
+while read -r kind op a b c; do
+  # A cgroup line is "cgroup <level> x <op> <path>": put it as the others are, "cgroup <op> <level> <path>".
+  if [ "$kind" = cgroup ]; then level=$op; op=$b; b=$c; a=$level; fi
   [ -n "$kind" ] || continue
   n=$((n + 1))
   case $kind in
     include) refuse "it includes a file: every rule must be in the file checked" ;;
     skuid | skgid)
-      # A negated user holds everyone else, root among them.
-      [ "$op" = "==" ] || refuse "$kind != ${a:-}: a negated user or group match holds everyone else, root among them"
+      # A negated, ranged or masked user holds others than the one named, root among them.
+      [ "$op" != complex ] || refuse "$kind ${a:-} with an operator after it: compare the user alone"
+      [ "$op" = "==" ] || refuse "$kind $op ${a:-}: a negated user or group match holds everyone else, root among them"
       # A uid, or a name in quotes: a bare word there is nft's next keyword, the user left out.
       case ${a:-} in "{"* | "@"*) refuse "$kind $a: name each user in a rule of its own" ;; esac
       [[ ${a:-} =~ ^[0-9]+$ || ${a:-} =~ ^\"[a-zA-Z0-9_.-]+\"$ ]] || refuse "$kind '${a:-}': give the user as a uid or a quoted name"
@@ -72,7 +82,7 @@ while read -r kind op a b; do
     cgroup)
       # A negated cgroup match holds every socket with no cgroup at its level (init.scope, the root) and root's own: match
       # the cgroup and accept, then reject the rest.
-      [ "$op" = "==" ] || refuse "cgroupv2 != ${b:-}: a negated cgroup match lets through every socket with no cgroup at its level"
+      [ "$op" = "==" ] || refuse "cgroupv2 $op ${b:-}: a negated cgroup match lets through every socket with no cgroup at its level"
       path=${b//\"/}
       [[ $a =~ ^[0-9]+$ ]] || refuse "cgroupv2 with no level"
       [ "$a" -ge 2 ] || refuse "cgroupv2 level $a: a whole slice or the root"
@@ -83,7 +93,7 @@ while read -r kind op a b; do
       # A mark match selects the traffic a confined user's egress rule marked: positive, and never 0, which unmarked traffic,
       # root's among it, carries.
       [ "$op" != complex ] || refuse "a masked ct mark match: compare the whole mark"
-      [ "$op" = "==" ] || refuse "ct mark != ${a:-}: it holds every other connection, root's among them"
+      [ "$op" = "==" ] || refuse "ct mark $op ${a:-}: it holds every other connection, root's among them"
       [[ ${a:-} =~ ^(0x[0-9a-fA-F]+|[0-9]+)$ ]] || refuse "ct mark '${a:-}': a number"
       [ "$((a))" -ne 0 ] || refuse "ct mark 0: every unmarked connection carries it, root's among them"
       ;;
