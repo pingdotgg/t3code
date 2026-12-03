@@ -17,8 +17,9 @@
 #   reason. Any other hit fails the run. Strings that are code (import paths, keys) are scanned too.
 # remove: files the copy doesn't have at all, each with its reason. An entry that matches nothing
 #   fails the run.
-# scopes: named file sets `--scope <name>` brands alone (rules, assets, removes and guards for
-#   those files only); `--in-place` applies one to a clean checkout instead of a copy.
+# scopes: repeat --scope <name> to brand the union of those files. Rules marked fullBrandOnly
+#   apply only to the full brand, never to a scoped build. Each scope can allow specific retained
+#   identities (allowLeaks); --in-place requires scopes and a clean checkout.
 # apps/mobile/app.config.ts also gets a structural edit; see scripts/lib/kinBrandMobileConfig.ts.
 # Structural guards and display version edits: see scripts/lib/kinBrandGuards.ts and
 # scripts/lib/kinBrandVersion.ts. version.json is for Avalon Flow's display and marketing version.
@@ -434,19 +435,23 @@ text:
     from: "t3code://pair"
     to: "kin://pair"
   - files: [packages/shared/src/providerAuthReturnUrl.ts, packages/shared/src/codexAuthHandoff.ts]
+    fullBrandOnly: true
     from: "t3code:"
     to: "kin:"
     exact: true
   - files: [packages/shared/src/providerAuthReturnUrl.ts, packages/shared/src/codexAuthHandoff.ts]
+    fullBrandOnly: true
     from: "t3code-dev:"
     to: "kin-dev:"
     exact: true
   # One Avalon Flow hosted app for both release lines.
-  - files: [packages/shared/src/connectAuth.ts, packages/shared/src/providerAuthReturnUrl.ts]
+  - files: [packages/shared/src/connectAuth.ts]
+    fullBrandOnly: true
     from: "https://app.t3.codes"
     to: "https://app.avalonflow.app"
     exact: true
   - files: [apps/server/src/cloud/publicConfig.ts]
+    fullBrandOnly: true
     from: "https://nightly.app.t3.codes"
     to: "https://app.avalonflow.app"
     exact: true
@@ -503,14 +508,17 @@ text:
     from: "~/.t3"
     to: "~/.kin"
   - files: [apps/server/src/cloud/bootService.ts]
+    fullBrandOnly: true
     from: com.t3tools.t3code.service
     to: com.gldroger.kin.service
     exact: true
   - files: [apps/server/src/cloud/bootService.ts]
+    fullBrandOnly: true
     from: t3code
     to: kin
     exact: true
   - files: [apps/server/src/cloud/bootService.ts, apps/server/src/cli/update.ts]
+    fullBrandOnly: true
     from: t3code.service
     to: kin.service
   # The service launcher reads the Windows task file where bootService writes Kin's (above), and
@@ -538,6 +546,7 @@ text:
   # state, runtime folder and install lock, and always with --base-dir ~/.kin. So it never finds
   # T3 Code's server-runtime.json, adopts its server, or kills it over a runner version change.
   - files: [packages/ssh/src/tunnel.ts]
+    fullBrandOnly: true
     from: "$HOME/.t3"
     to: "$HOME/.kin"
   # The remote `t3` is T3's published release, whose telemetry defaults on and reports to T3's
@@ -565,6 +574,7 @@ text:
         apps/server/src/vcs/GitVcsDriver.ts,
         apps/server/src/peer/handoff/HandoffGit.ts,
       ]
+    fullBrandOnly: true
     from: T3 Code
     to: Avalon Flow
     exact: true
@@ -597,6 +607,7 @@ text:
     exact: true
   # The device hub it installs on SSH device hosts.
   - files: [apps/server/src/device/SshDeviceHost.ts]
+    fullBrandOnly: true
     from: "$HOME/.t3/device"
     to: "$HOME/.kin/device"
   - files: [apps/server/src/device/sshDeviceScript.ts]
@@ -704,7 +715,6 @@ text:
       - apps/server/src/cli/connect.ts
       - apps/server/src/cli/runningServer.ts
       - apps/server/src/cloud/RelayClientLedger.ts
-      - apps/server/src/cloud/bootService.ts
       - apps/server/src/device/DeviceToolchain.ts
       - apps/server/src/device/SshDeviceHost.ts
       - apps/server/src/feedback/FeedbackReport.ts
@@ -721,6 +731,11 @@ text:
       - apps/server/src/preview/ServerBrowserPage.ts
       - apps/server/src/serviceLauncher.ts
       - apps/server/src/startupAccess.ts
+    from: T3 Code
+    to: Avalon Flow
+
+  - files: [apps/server/src/cloud/bootService.ts]
+    fullBrandOnly: true
     from: T3 Code
     to: Avalon Flow
 
@@ -1055,10 +1070,6 @@ text:
     from: Start T3 Code there first.
     to: Start Avalon Flow there first.
   - files: [apps/web/src/components/HostedEmptyState.tsx]
-    from: "t3 pair"
-    to: "node apps/server/src/bin.ts pair"
-    exact: true
-  - files: [apps/web/src/components/HostedEmptyState.tsx]
     from: Or download the desktop app
     to: Open Avalon Flow's source
     exact: true
@@ -1258,8 +1269,7 @@ scopes:
     reason: >-
       The Kin server's own web app (ops/kin/host/update.sh brands its build worktree in place):
       its name, title, install manifest, icons and marks, and its switch that keeps out T3 Code's
-      coding screens. Only these, because the server itself stays unbranded: it runs on ~/.t3 and
-      keeps T3's identities.
+      coding screens. Apply the host scope alongside this one on source-built hosts.
     files:
       - apps/web/index.html
       - apps/web/vite.config.ts
@@ -1289,6 +1299,33 @@ scopes:
       # The server build copies these over the client's icons (applyDevelopmentIconOverrides).
       - assets/dev/blueprint-web-*
 
+  host:
+    reason: >-
+      Source-built host startup grace and recovery guidance in the journal, web app and
+      exports. Keep the upstream hosted sign-in and approval URLs and runtime identities.
+    files:
+      - apps/server/src/cloud/CliTokenManager.ts
+      - apps/server/src/cloud/CloudLink.ts
+      - apps/server/src/cloud/ConnectReachability.ts
+      - apps/server/src/cloud/relayResponse.ts
+      - apps/server/src/cloud/selfUpdate.ts
+      - apps/server/src/cloud/servicePreflight.ts
+      - apps/server/src/kin/work/exportBundle.ts
+      - apps/server/src/persistence/DatabaseMaintenance.ts
+      - apps/server/src/serverOwnership.ts
+      - apps/server/src/startupAccess.ts
+      - apps/web/src/browser/ServerBrowserSurface.tsx
+      - apps/web/src/components/HostedEmptyState.tsx
+      - apps/web/src/components/InstallT3Commands.tsx
+      - apps/web/src/components/ServerUpdateAction.tsx
+      - apps/web/src/components/auth/ConnectAgentSurface.tsx
+      - apps/web/src/components/cloud/ConnectCliAuthSurface.tsx
+      - apps/web/src/components/settings/AddEnvironmentDialog.tsx
+      - apps/web/src/components/settings/SavedEnvironmentRows.tsx
+      - apps/web/src/components/sidebar/updateEverything.logic.ts
+      - packages/client-runtime/src/connection/diagnosis.ts
+      - packages/client-runtime/src/state/server.ts
+
 # New files in branding/assets that upstream has no path for.
 addAssets:
   - apps/mobile/src/lib/kinMobileReleaseVersion.ts
@@ -1305,6 +1342,10 @@ sourceAssets:
 
 leaks:
   allow:
+    - files: [packages/shared/src/providerAuthReturnUrl.ts]
+      leak: t3-domain
+      text: '^https://app\.t3\.codes$'
+      reason: The exact upstream hosted client remains a valid provider sign-in return origin.
     - reason: >-
         Where SSH remote launch downloads upstream's published `t3` release to run on the remote
         host (Kin publishes none). It runs on Kin's own ~/.kin home there; see the tunnel.ts rule.

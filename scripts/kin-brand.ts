@@ -424,8 +424,8 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
   readonly updateDriftBaseline: boolean;
   /** Brand in memory and report problems only: no copy, no writes, no drift, no install. */
   readonly scan?: boolean;
-  /** Brand only the files of this `scopes` entry in the rules. */
-  readonly scope?: Option.Option<string>;
+  /** Brand only the union of these named scopes. */
+  readonly scope?: ReadonlyArray<string>;
   /** Write into the checkout itself, which must be clean so git can undo it; needs `scope`. */
   readonly inPlace?: boolean;
   /** Tests point this at a temp repo and skip the install and typecheck. */
@@ -445,17 +445,22 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
   const allRules = yield* parseBrandRules(yield* fs.readFileString(rulesPath));
   const scan = options.scan === true;
   const inPlace = options.inPlace === true;
-  const scopeName = Option.getOrUndefined(options.scope ?? Option.none());
-  const scope = scopeName === undefined ? undefined : allRules.scopes?.[scopeName];
-  if (scopeName !== undefined && scope === undefined) {
-    return yield* fail(`rules.yaml has no scope "${scopeName}"`);
+  const scopeNames = options.scope ?? [];
+  const scopes: Array<NonNullable<BrandRules["scopes"]>[string]> = [];
+  for (const name of scopeNames) {
+    const scope = allRules.scopes?.[name];
+    if (scope === undefined || !Object.hasOwn(allRules.scopes ?? {}, name)) {
+      return yield* fail(`rules.yaml has no scope "${name}"`);
+    }
+    scopes.push(scope);
   }
-  if (scope && (options.check || options.updateDriftBaseline)) {
+  const scoped = scopes.length > 0;
+  if (scoped && (options.check || options.updateDriftBaseline)) {
     return yield* fail("--check and --update-drift-baseline cover the whole copy; drop --scope");
   }
-  if (inPlace && (scan || !scope)) {
+  if (inPlace && (scan || !scoped)) {
     // Every rule at once would move a checkout's data home and app identity under it.
-    return yield* fail("--in-place brands one --scope and can't be combined with --scan");
+    return yield* fail("--in-place needs at least one --scope and can't be combined with --scan");
   }
   if (inPlace) {
     const dirty = yield* run(
@@ -477,7 +482,8 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
           path.join(path.dirname(repoRoot), `${path.basename(repoRoot)}-kin`),
         ),
       );
-  const inScope = (file: string) => scope === undefined || matchesAny(file, scope.files);
+  const inScope = (file: string) =>
+    !scoped || scopes.some((scope) => matchesAny(file, scope.files));
 
   const guards = (
     options.guards ?? [
@@ -493,7 +499,7 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
   const assetsDir = path.join(brandingDir, "assets");
   // A scan reads the checkout in place, and an asset's own file where one replaces a path.
   const root = scan ? repoRoot : target;
-  if (inPlace) yield* Console.log(`kin-brand: branding ${scopeName} in ${repoRoot}`);
+  if (inPlace) yield* Console.log(`kin-brand: branding ${scopeNames.join(", ")} in ${repoRoot}`);
   else if (!scan) yield* Console.log(`kin-brand: copying ${repoRoot} to ${target}`);
   const checkoutFiles =
     scan || inPlace
@@ -502,10 +508,13 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
   const copiedFiles = checkoutFiles.filter(inScope);
   const hitsScope = (globs: ReadonlyArray<string>) =>
     copiedFiles.some((file) => matchesAny(file, globs));
-  const rules: BrandRules = scope
+  const rules: BrandRules = scoped
     ? {
         ...allRules,
-        text: allRules.text.filter((rule) => hitsScope(rule.files)),
+        text: allRules.text.filter((rule) => !rule.fullBrandOnly && hitsScope(rule.files)),
+        leaks: {
+          allow: [...allRules.leaks.allow, ...scopes.flatMap((scope) => scope.allowLeaks ?? [])],
+        },
         remove: allRules.remove?.filter((entry) => hitsScope(entry.files)),
       }
     : allRules;
@@ -754,8 +763,8 @@ export const kinBrandCommand = Command.make(
       Flag.withDefault(false),
     ),
     scope: Flag.String("scope").pipe(
-      Flag.withDescription("Brand only the files of this scope in the rules (see scopes:)."),
-      Flag.optional,
+      Flag.withDescription("Brand only the files of these scopes (can be repeated)."),
+      Flag.atLeast(0),
     ),
     inPlace: Flag.Boolean("in-place").pipe(
       Flag.withDescription(
