@@ -110,8 +110,9 @@ const WaitToClose = Command.make("WaitToClose", { args: {}, mode: "switch" }, ()
 
 /**
  * A tooltip owning its open state. The popup is drawn from the first open on, for its fade-out.
- * The kit's trigger part takes only a `<button>`; a wrapper `<span>` gets `anchor` instead: hover
- * timing here, and the kit places the popup by its id (no focus or group reopen on that path).
+ * A `<button>` or `<a>` gets the kit's trigger, so the kit's `delay`/`closeDelay` time it. The
+ * kit's trigger refuses any other tag, so a wrapper `<span>`/`<div>` (around a disabled button)
+ * gets `anchor` instead: hover timing here, and the kit places the popup by its id.
  */
 export const Self = Html.component({
   name: "Tooltip",
@@ -144,7 +145,7 @@ export const Self = Html.component({
     const anchorId = p.id("anchor");
     const anchor = p.part(["button", "span", "div", "a"], (b) => {
       const placed = b.attr("id", anchorId);
-      return b.tag === "button"
+      return b.tag === "button" || b.tag === "a"
         ? placed
         : placed
             .on("pointerenter", SelfMessage.EnteredWrapper())
@@ -176,9 +177,10 @@ export const Self = Html.component({
   },
 });
 
-const isButton = (
-  builder: View.PartTarget<"button" | "span" | "a" | "div">,
-): builder is View.PartTarget<"button"> => "tag" in builder && builder.tag === "button";
+const isKitTrigger = <B extends View.PartTarget<"button" | "span" | "a" | "div">>(
+  builder: B,
+): builder is B & View.PartTarget<"button" | "a"> =>
+  "tag" in builder && (builder.tag === "button" || builder.tag === "a");
 
 /** A control builder a trigger can go on, for helpers that take the control ready-made. */
 export type TriggerTarget<M> = View.PartTarget<"button" | "span" | "a" | "div"> & View.Content<M>;
@@ -221,10 +223,8 @@ export const Trigger = <M>(
     },
     view: (tooltip) => {
       // Each part returns the builder it is given, so the result keeps the caller's type.
-      const trigger = ((builder: View.PartTarget<"button" | "span" | "a" | "div">) =>
-        isButton(builder)
-          ? tooltip.anchor(tooltip.trigger(builder))
-          : tooltip.anchor(builder)) as TriggerPart;
+      const trigger: TriggerPart = (builder) =>
+        isKitTrigger(builder) ? tooltip.anchor(tooltip.trigger(builder)) : tooltip.anchor(builder);
       return h.span
         .attr("data-slot", "tooltip-trigger-group")
         .class("contents")

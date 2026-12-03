@@ -580,6 +580,11 @@ const Tips = Html.component({ name: "Tips", model: Schema.Null, message: TipMsg 
                 Button(h, { disabled: true }).children("Locked"),
               ),
           }),
+          Tooltip.Trigger(h, {
+            key: "docs",
+            label: "Docs tip",
+            render: (trigger) => trigger(h.a.attr("href", "#docs")).children("Docs"),
+          }),
           PlainButton(h, { onPress: TipMsg.PressedRow() }).children(
             Tooltip.Trigger(h, {
               key: "inner",
@@ -605,5 +610,9 @@ it.effect("tooltips open on buttons and on wrappers, keyed beside each other", (
     yield* play.expect(Locator.text("Locked tip")).toBeAbsent();
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Locked tip")).toExist();
+
+    yield* play.fire(HtmlLocator.role("link", { name: "Docs" }), "pointerenter");
+    yield* TestClock.adjust("600 millis");
+    yield* play.expect(Locator.text("Docs tip")).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
