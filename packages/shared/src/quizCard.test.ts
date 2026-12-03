@@ -3,6 +3,9 @@ import * as DateTime from "effect/DateTime";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
   answeredCardAnswers,
+  cardAnswerDisplayText,
+  cardAnswerGraded,
+  withCardGradeNote,
   lessonCardAnswers,
   openLessonCardItemId,
   statesAnswer,
@@ -204,6 +207,100 @@ describe("quiz cards", () => {
     expect(replies.has("new")).toBe(false);
   });
 
+  it("statesAnswer reads through Markdown emphasis", () => {
+    expect(statesAnswer("friction pulls it back *down* the slope", "Down the slope")).toBe(true);
+    expect(statesAnswer("friction pulls it back down the slope", "**Down** the _slope_")).toBe(
+      true,
+    );
+    expect(statesAnswer("the start speed v_0 = 5", "v_0")).toBe(true);
+    expect(statesAnswer("so 2*15 = 30", "215")).toBe(false);
+  });
+
+  it("refuses a number card when the text above restates an earlier formula", () => {
+    const shownText = String.raw`Correct, and your working is the full method: find $F_N = W\cos\theta$ first, then $f=\mu F_N$.
+
+The full recipe for a block sliding down a ramp:
+1. Split the weight into $W\sin\theta$ and $W\cos\theta$.
+2. Perpendicular to the slope the forces balance, so $F_N = W\cos\theta$, and then $f=\mu F_N$.
+3. Along the slope, $F_{net} = W\sin\theta - f$, and then $a = F_{net}/m$.`;
+    const input = {
+      reply:
+        "A crate weighing 50 N slides down a 37° ramp with coefficient of friction 0.5. Use g = 10 m/s², sin 37° = 0.6 and cos 37° = 0.8.",
+      shownBefore: shownText.length,
+      shownText,
+      numberCard: true,
+      answers: ["2"],
+    };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        earlierText: String.raw`Sliding friction is $f = \mu F_N$. With no motion into the ramp, $F_N = W\cos\theta$.`,
+      }),
+    ).toMatch(/formula restated right above/u);
+    const earlierText = String.raw`Sliding friction is $f = \mu F_N$.`;
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText: "",
+        earlierText,
+        verdict: String.raw`Right: $f = \mu F_N$.`,
+      }),
+    ).toMatch(/formula restated right above/u);
+    // The answered quiz card's own explanation is checked for copies, not as a restatement.
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText: "",
+        earlierText,
+        answeredFeedback: String.raw`$f = \mu F_N$`,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("a Source line that states the answer refuses the card", () => {
+    const input = { reply: "Try a new case.", shownBefore: 250, answers: ["Down the slope"] };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({ ...input, source: "Diagram: friction points down the slope" }),
+    ).toMatch(/answer is stated/u);
+  });
+
+  it("refuses a two-case pair quiz whose outcomes the text above states", () => {
+    const input = {
+      reply:
+        "Same task, two runs: A saves a readable board with no tracks; B saves a file cut off mid-write.",
+      shownBefore: 250,
+      answers: ["A is 0.01 or more; B is exactly 0"],
+      quiz: {
+        question: "Which pair of rewards do runs A and B record?",
+        wrongOptions: [
+          "Both are exactly 0",
+          "Both are 0.01 or more",
+          "A is exactly 0; B is 0.01 or more",
+        ],
+      },
+    };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText:
+          "The gate asks whether KiCad can read the board file. If yes, even if every check fails, the dead band's formula still gives at least 0.01. If no, nothing is graded and the reward is exactly 0.",
+      }),
+    ).toMatch(/which case gets which outcome/u);
+    expect(
+      cardReplyProblem({ ...input, shownText: "There are 0 tracks and 0.01 mm gaps." }),
+    ).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        previousText: "The floor is 0.01.",
+        shownText: "An unreadable board's reward equals 0.",
+      }),
+    ).toMatch(/which case gets which outcome/u);
+  });
+
   it("requires teaching in the visible reply unless a purpose permits framing", () => {
     expect(MIN_CARD_REPLY_CHARS).toBe(250);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
@@ -299,6 +396,82 @@ describe("quiz cards", () => {
       }),
     ).toBeUndefined();
   });
+  it.each([
+    ['Quiz answer: "High", right.', 'Quiz answer: "High".'],
+    ['Quiz answer: "Low", wrong.', 'Quiz answer: "Low".'],
+    [
+      'Quiz answer: "High", right. Confidence: 70%. Options as shown: 1. "Low"; 2. "High". My thinking: it rises',
+      'Quiz answer: "High". Confidence: 70%. My thinking: it rises',
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "Low". My thinking: unsure',
+      "Quiz answer: I don't know. My thinking: unsure",
+    ],
+    [
+      'Number answer: "9.8 m/s²", right. My thinking: gravity',
+      'Number answer: "9.8 m/s²". My thinking: gravity',
+    ],
+    [
+      'Blanks answer: 1. "m", right; 2. "x", wrong. My thinking: units',
+      'Blanks answer: 1. "m"; 2. "x". My thinking: units',
+    ],
+    [
+      'Blanks answer: 1. "m", right. My thinking: 1. "x", wrong.',
+      'Blanks answer: 1. "m". My thinking: 1. "x", wrong.',
+    ],
+    [
+      "A normal message, right. My thinking: unchanged",
+      "A normal message, right. My thinking: unchanged",
+    ],
+  ])("shows a card answer without its grade: %s", (text, expected) => {
+    expect(cardAnswerDisplayText(cardAnswerMessage(text, "c-1"))).toBe(expected);
+  });
+
+  it("leaves a typed look-alike of a card answer as written", () => {
+    expect(cardAnswerDisplayText('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
+    expect(withCardGradeNote('Number answer: "5", wrong. Why?')).toBe(
+      'Number answer: "5", wrong. Why?',
+    );
+  });
+
+  it.each([
+    [
+      'Number answer: "6 V", wrong. My thinking: bigger share',
+      `Number answer: "6 V", wrong. The card already shows the learner this grade; don't restate it. My thinking: bigger share`,
+    ],
+    [
+      'Quiz answer: "Turn right.", right. Confidence: 80%.',
+      `Quiz answer: "Turn right.", right. The card already shows the learner this grade; don't restate it. Confidence: 80%.`,
+    ],
+    [
+      'Blanks answer: 1. "Ohm", right; 2. "volt", wrong.',
+      `Blanks answer: 1. "Ohm", right; 2. "volt", wrong. The card already shows the learner this grade; don't restate it.`,
+    ],
+    [
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+      'Quiz answer: I don\'t know. Options as shown: 1. "A".',
+    ],
+    ["Why is it right?", "Why is it right?"],
+  ])("notes a card-graded answer for the tutor: %s", (text, expected) => {
+    expect(withCardGradeNote(cardAnswerMessage(text, "c-1"))).toBe(
+      cardAnswerMessage(expected, "c-1"),
+    );
+  });
+
+  it.each([
+    ['Quiz answer: "A", wrong.', true],
+    ['Number answer: "2 V", right.', true],
+    ['Blanks answer: 1. "m", right; 2. "x", wrong.', true],
+    ['Quiz answer: I don\'t know. Options as shown: 1. "A".', false],
+    ["I don't know.", false],
+    ["Skipped.", false],
+    ["Why is it right?", false],
+  ])("knows when the card shows the grade: %s", (text, graded) => {
+    expect(cardAnswerGraded(text)).toBe(graded);
+  });
+
   it("requires a visible verdict after an answered card", () => {
     expect(
       cardReplyProblem({
@@ -324,6 +497,24 @@ describe("quiz cards", () => {
         reply: "Short.",
         shownBefore: 0,
         answeredCard: true,
+        visibleSinceAnswer: true,
+      }),
+    ).toMatch(/already gave your verdict on their answer, don't repeat it/u);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        purpose: "opening-check",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
+      }),
+    ).toMatch(/already shows right or wrong.*explain why.*without repeating/iu);
+    expect(
+      cardReplyProblem({
+        reply: "Short.",
+        shownBefore: 0,
+        answeredCard: true,
+        cardGraded: true,
         visibleSinceAnswer: true,
       }),
     ).toMatch(/already gave your verdict on their answer, don't repeat it/u);

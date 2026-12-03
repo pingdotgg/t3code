@@ -4109,6 +4109,39 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   }),
 );
 
+it.effect("tells the provider that a card-graded answer's grade is already on the card", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn, send } = yield* goalHarness("card-grade-note");
+    const answer = (volts: string) =>
+      `Number answer: "${volts} V", wrong. My thinking: a guess\n\n(card card-1)`;
+    const noted = (volts: string) =>
+      `Number answer: "${volts} V", wrong. The card already shows the learner this grade; don't restate it. My thinking: a guess\n\n(card card-1)`;
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      yield* send("steer", answer("6"), "auto");
+      yield* worker.drain();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("restart"),
+        threadId,
+        messageId: MessageId.make("message:restart"),
+        text: answer("3"),
+        attachments: [],
+        modelSelection: runSelection,
+        dispatchMode: { type: "restart_active", targetRunId: started[0]!.runId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+
+      assert.deepEqual(steered, [noted("6")]);
+      assert.equal(started.at(-1)?.message.text, noted("3"));
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>
   Effect.gen(function* () {
     const { started, layer, startFirstTurn, send, read } =

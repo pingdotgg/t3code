@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
+  cardAnswerGraded,
   type CardPurpose,
   cardAnswerVerdictLength,
   cardAnswerId,
@@ -35,12 +36,12 @@ import { loadCaller, readThread } from "../../threadAccess.ts";
 import { QuizToolkit } from "./tools.ts";
 
 const QUIZ_CARD_SHOWN = `Shown to the learner as a card. Don't repeat the question or options. Draw nothing now. When they answer, your verdict comes first and must be visible: as text, or in the next card's \`verdict\`. If this turn's teaching owes a picture, give the verdict as text, then draw it (tag it with that answered card's id using forCard) before any new teaching; then end your turn. Their pick, confidence and thinking arrive as their next message. Then:
-- Say whether it was right, and why, in one or two lines. For a wrong pick, name the wrong idea that option stands for, so the lure is not learned.
+- The card shows whether it was right; say why in one or two lines. For a wrong pick, name the wrong idea that option stands for, so the lure is not learned.
 - Read confidence with the verdict. Right and sure: step up a level. Right but unsure: one more item at this level. Wrong and sure: a real misconception; re-teach it, then retest the same wrong idea in a new setting. Wrong and unsure, or "don't know": a gap; a short fix is enough.
 - Two right in a row with high confidence means the items are too easy: go up.`;
 
 const QUESTION_CARD_SHOWN =
-  "Shown to the learner as a card. Don't repeat the question. Draw nothing now. When they answer, your verdict comes first and must be visible: as text, or in the next card's `verdict`. If this turn's teaching owes a picture, give the verdict as text, then draw it (tag it with that answered card's id using forCard) before any new teaching; then end your turn. Their answer arrives as their next message. For blanks and numbers, the app already marked each answer right or wrong; confirm and explain. Grade open text strictly against the answer you wrote before asking: say plainly what holds and what is missing or wrong, never soften a wrong idea.";
+  "Shown to the learner as a card. Don't repeat the question. Draw nothing now. When they answer, your verdict comes first and must be visible: as text, or in the next card's `verdict`. If this turn's teaching owes a picture, give the verdict as text, then draw it (tag it with that answered card's id using forCard) before any new teaching; then end your turn. Their answer arrives as their next message. For blanks and numbers, the card already shows right or wrong; explain why without restating it. Grade open text strictly against the answer you wrote before asking: say plainly what holds and what is missing or wrong, never soften a wrong idea.";
 
 // "Checking one thing in the code: …" says what the tutor is doing, not what the learner got right (APP-130).
 const STATUS_LINE =
@@ -141,6 +142,7 @@ const readShownTutor = readThread(undefined, ["messages"]).pipe(
 
 const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: {
   readonly reply: string;
+  readonly source: string;
   readonly purpose: CardPurpose | undefined;
   readonly answers: ReadonlyArray<string>;
   readonly blankAnswers?: ReadonlyArray<string>;
@@ -153,11 +155,11 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
     if (shown === undefined) return { shown, problem: undefined };
     let unknownNumber: { answer: number; tolerance: number } | undefined;
     let checksExplainBack = false;
-    const skipped =
-      shown.answeredCardText !== undefined &&
-      parseCardAnswer(shown.answeredCardText)?.kind === "skipped";
+    let feedback = "";
+    const answer = parseCardAnswer(shown.answeredCardText ?? "");
+    const skipped = answer?.kind === "skipped";
     const unkeyed = input.purpose === undefined && input.answers.length === 0;
-    if (shown.answeredCardId !== undefined && (skipped || unkeyed)) {
+    if (shown.answeredCardId !== undefined) {
       const { caller, threads } = yield* loadCaller();
       if (caller !== undefined) {
         const result = yield* threads.getTurnItem({
@@ -166,10 +168,14 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
         });
         const item = result.item?.type === "dynamic_tool" ? result.item : undefined;
         const card = item === undefined ? undefined : lessonCardFromToolItem(item);
+        if (card !== undefined && "explanation" in card)
+          feedback = [card.explanation, ...card.wrongOptions.map((wrong) => wrong.wrongIdea)].join(
+            "\n",
+          );
         if (skipped && card !== undefined && "number" in card && card.number !== undefined)
           unknownNumber = { answer: card.number.answer, tolerance: card.number.tolerance };
         const purpose = (item?.input as { readonly purpose?: unknown } | null)?.purpose;
-        if (!skipped && purpose === "explain-back" && caller.activeRunId) {
+        if (unkeyed && !skipped && purpose === "explain-back" && caller.activeRunId) {
           const records = yield* threads.getProjectThreadRecords(
             { projectId: caller.projectId, threadId: caller.id },
             ["turnItems"],
@@ -189,9 +195,11 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
       ...input,
       shownBefore: shown.count,
       shownText: shown.text,
+      answeredFeedback: feedback,
       earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
+      cardGraded: shown.answeredCard && cardAnswerGraded(shown.answeredCardText ?? ""),
       visibleSinceAnswer: shown.visibleSinceAnswer,
       checksExplainBack,
       ...(unknownNumber === undefined ? {} : { unknownNumber }),
@@ -315,17 +323,23 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
   const pictures = records.turnItems.flatMap((item) => {
     if (item.type !== "dynamic_tool") return [];
     const tool = resolveT3McpToolId(item.toolName);
-    if (tool === "animation_render") return [undefined];
-    if (tool !== "html_render") return [];
-    if (item.status !== "completed") return [undefined];
+    if (tool !== "html_render" && tool !== "animation_render") return [];
     const reference = htmlRenderFromToolItem(item);
-    return reference?.forCard === undefined ? [reference] : [];
+    const tagged =
+      reference?.forCard !== undefined ||
+      (item.input as { readonly forCard?: unknown } | null)?.forCard !== undefined;
+    return [
+      {
+        reference: tool === "html_render" && item.status === "completed" ? reference : undefined,
+        tagged,
+      },
+    ];
   });
   if (pictures.length === 0) return true;
   let checked = true;
-  for (const picture of pictures) {
+  for (const { reference: picture, tagged } of pictures) {
     if (picture === undefined) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     const html = yield* htmlRender
@@ -337,7 +351,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
       html === undefined ||
       UNREADABLE_PICTURE_CONTENT.test(html.replace(THEME_BOOTSTRAP_SCRIPT, ""))
     ) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     const text = stripHtmlText(html);
@@ -352,7 +366,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
       answer === undefined &&
       lessonCardAnswers(card).some((candidate) => statesShortAnswer(text, candidate))
     ) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     if (answer !== undefined) {
@@ -383,6 +397,7 @@ const handlers = {
       }
       const shown = yield* refuseCardProblem({
         reply: input.reply,
+        source: input.source,
         purpose: input.purpose,
         verdict: input.verdict,
         answers: lessonCardAnswers(card),
@@ -415,6 +430,7 @@ const handlers = {
       }
       const shown = yield* refuseCardProblem({
         reply: input.reply,
+        source: input.source,
         purpose: input.purpose,
         verdict: input.verdict,
         answers: lessonCardAnswers(card),
