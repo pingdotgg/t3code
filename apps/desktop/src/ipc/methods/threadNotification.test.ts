@@ -858,6 +858,53 @@ describe("installThreadNotification", () => {
   );
 
   it.effect(
+    "removes superseded timed-out toasts from Action Center on replacement or supersession",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* installThreadNotification();
+
+            // Leg 1: toast 1 times out and is retained in Action Center, still clickable;
+            // a newer toast replaces it and the superseded record is removed.
+            const firstPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-1") }),
+            );
+            const first = native.notifications[0]!;
+            first.emit("show");
+            expect(yield* Effect.promise(() => firstPromise)).toBe("shown");
+            first.emit("close", { reason: "timedOut" });
+            expect(first.close).not.toHaveBeenCalled();
+            expect(harness.spawnedCommands).toHaveLength(0);
+
+            const secondPromise = harness.invokeShow(
+              sampleAlert({ threadId: ThreadId.make("thread-2") }),
+            );
+            const second = native.notifications[1]!;
+            second.emit("show");
+            expect(yield* Effect.promise(() => secondPromise)).toBe("shown");
+            expect(first.close).toHaveBeenCalledTimes(1);
+            const replaceSpawn = yield* Queue.take(harness.spawns);
+            expect(replaceSpawn.env?.T3_TOAST_TAG).toBe("t3a-1");
+            expect(second.close).not.toHaveBeenCalled();
+
+            // Leg 2: toast 2 times out, then focus-dismiss retains it in lastFocusDismissed;
+            // a later explicit dismiss supersedes it and removes its record too.
+            second.emit("close", { reason: "timedOut" });
+            native.appListeners.get("browser-window-focus")!();
+            expect(second.close).toHaveBeenCalledTimes(1);
+            expect(harness.spawnedCommands).toHaveLength(1);
+
+            yield* Effect.promise(() => harness.invokeDismiss({ reason: "dismiss" }));
+            const dismissSpawn = yield* Queue.take(harness.spawns);
+            expect(dismissSpawn.env?.T3_TOAST_TAG).toBe("t3a-2");
+          }),
+        ).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect(
     "handles userCanceled without close/PowerShell and retains timedOut for native Action Center removal",
     () =>
       Effect.gen(function* () {
@@ -909,6 +956,10 @@ describe("installThreadNotification", () => {
             third.emit("show");
             expect(yield* Effect.promise(() => thirdPromise)).toBe("shown");
 
+            const supersededSpawn = yield* Queue.take(harness.spawns);
+            expect(supersededSpawn.env?.T3_TOAST_TAG).toBe("t3a-2");
+            expect(harness.spawnedCommands).toHaveLength(1);
+
             third.emit("close", { reason: "timedOut" });
             native.getActivationHandler()?.({
               type: "action",
@@ -917,7 +968,7 @@ describe("installThreadNotification", () => {
             const reveal = yield* Queue.take(harness.reveals);
             expect(reveal.options).toEqual({ forceWindowsForeground: true });
             expect(third.close).toHaveBeenCalledTimes(1);
-            expect(harness.spawnedCommands).toHaveLength(0);
+            expect(harness.spawnedCommands).toHaveLength(1);
             expect(harness.sendMock).toHaveBeenCalledWith(THREAD_NOTIFICATION_ACTIVATE_CHANNEL, {
               environmentId: EnvironmentId.make("env-1"),
               threadId: ThreadId.make("thread-3"),

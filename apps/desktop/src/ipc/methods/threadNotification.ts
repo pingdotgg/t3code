@@ -326,7 +326,14 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
       pendingCloseEntries.delete(entry);
       entry.closed = true;
       closeNotificationSafely(entry);
-      if (!entry.timedOut && !disposed) {
+      if ((!entry.timedOut || entry.superseded) && !disposed) {
+        runFork(removeFromActionCenter(entry.id));
+      }
+    };
+
+    const supersedeEntry = (entry: ActiveThreadNotification): void => {
+      entry.superseded = true;
+      if (entry.timedOut && !disposed) {
         runFork(removeFromActionCenter(entry.id));
       }
     };
@@ -340,7 +347,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
           return;
         }
         if (lastFocusDismissed) {
-          lastFocusDismissed.superseded = true;
+          supersedeEntry(lastFocusDismissed);
         }
         const previous = active;
         active = null;
@@ -351,7 +358,7 @@ export const installThreadNotification = Effect.fn("desktop.ipc.installThreadNot
       }
 
       if (lastFocusDismissed) {
-        lastFocusDismissed.superseded = true;
+        supersedeEntry(lastFocusDismissed);
         lastFocusDismissed = null;
       }
       if (!active) {
