@@ -6424,7 +6424,12 @@ export const make = Effect.gen(function* () {
         const publishing = ["push", "create_pr", "commit_push", "commit_push_pr"].includes(
           input.action,
         );
-        let localStack = yield* branchStacks.inspect(input.cwd, publishing);
+        const creatingStackLayer =
+          input.action === "create_branch" &&
+          initialStatus.hasWorkingTreeChanges &&
+          !initialStatus.isDefaultBranch &&
+          initialStatus.branch !== null;
+        let localStack = yield* branchStacks.inspect(input.cwd, publishing || creatingStackLayer);
         if (localStack.operation)
           return yield* new GitManagerError({
             operation: "runStackedAction",
@@ -6623,6 +6628,24 @@ export const make = Effect.gen(function* () {
             input.branchName,
           );
           branchStep = result.branchStep;
+          if (
+            creatingStackLayer &&
+            layerIndex === localStack.layers.length - 1 &&
+            layerIndex >= 0
+          ) {
+            localStack = yield* branchStacks.manage({
+              cwd: input.cwd,
+              action: "adopt",
+              expectedBranch: result.branchStep.name,
+              base: localStack.base,
+              branches: [...localStack.layers.map((layer) => layer.branch), result.branchStep.name],
+            });
+            yield* gitCore.writeConfigValue({
+              cwd: input.cwd,
+              key: `branch.${result.branchStep.name}.t3-merge-base`,
+              value: initialStatus.branch!,
+            });
+          }
           commitMessageForStep = initialStatus.hasWorkingTreeChanges
             ? result.resolvedCommitMessage
             : input.commitMessage;

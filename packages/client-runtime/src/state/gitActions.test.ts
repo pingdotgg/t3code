@@ -133,6 +133,18 @@ describe("git action copy", () => {
         aheadCount: 1,
       });
       const items = buildMenuItems(gitStatus, false, true, stack);
+      expect(items.some((item) => item.id === "branch")).toBe(dirty && current === 2);
+      if (dirty && current === 2) {
+        expect(
+          buildMenuItems(gitStatus, true, true, stack).find((item) => item.id === "branch")
+            ?.disabled,
+        ).toBe(true);
+        expect(
+          buildMenuItems(gitStatus, false, true, { ...stack, managed: false }).some(
+            (item) => item.id === "branch",
+          ),
+        ).toBe(true);
+      }
       expect(items.find((item) => item.id === "push")?.label).toBe(
         restack
           ? dirty

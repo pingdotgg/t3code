@@ -1,4 +1,5 @@
 import {
+  canCreateStackLayer,
   getStackRestackRequired,
   getStackPushLabel,
   getStackHasMissingReviews,
@@ -237,19 +238,20 @@ export function buildMenuItems(
     (needsFeatureBranch || !isBehind) &&
     (gitStatus.hasUpstream || canPushWithoutUpstream);
 
-  const branchItems: GitActionMenuItem[] = needsFeatureBranch
-    ? [
-        {
-          id: "branch",
-          label: "Create feature branch",
-          disabled: isBusy || !hasFeatureChanges,
-          icon: "branch",
-          kind: "run_action",
-          action: "create_branch",
-          featureBranch: true,
-        },
-      ]
-    : [];
+  const branchItems: GitActionMenuItem[] =
+    needsFeatureBranch || canCreateStackLayer(gitStatus, stack)
+      ? [
+          {
+            id: "branch",
+            label: "Create feature branch",
+            disabled: isBusy || !hasFeatureChanges,
+            icon: "branch",
+            kind: "run_action",
+            action: "create_branch",
+            featureBranch: true,
+          },
+        ]
+      : [];
   const commitItems: GitActionMenuItem[] = [
     {
       id: "commit",

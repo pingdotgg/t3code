@@ -2004,6 +2004,65 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect.each(["create_branch", "prepare", "explicit", "untracked", "lower"] as const)(
+    "extends the dirty stack tip only for the create branch action: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const cwd = yield* createStackedBranches();
+        const branches = ["stack/first", "stack/second", "stack/feature"];
+        const { manager } = yield* makeManager({
+          textGeneration: {
+            generateCommitMessage: () =>
+              Effect.succeed({ subject: "New change", body: "", branch: "new-change" }),
+          },
+        });
+        if (mode !== "untracked") {
+          yield* manager.manageStack({ cwd, action: "adopt", base: "main", branches });
+        }
+        const parent = mode === "lower" ? branches[1]! : branches[2]!;
+        yield* runGit(cwd, ["checkout", parent]);
+        const parentHead = (yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim();
+        const savedPath = NodePath.join(cwd, ".git/t3-branch-stacks.json");
+        const savedBefore = mode !== "untracked" ? NodeFS.readFileSync(savedPath, "utf8") : null;
+        NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "Staged change\n");
+        yield* runGit(cwd, ["add", "README.md"]);
+        NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "Staged and unstaged change\n");
+        NodeFS.writeFileSync(NodePath.join(cwd, "new.txt"), "Untracked change\n");
+        const statusBefore = (yield* runGit(cwd, ["status", "--porcelain"])).stdout;
+        const indexBefore = (yield* runGit(cwd, ["diff", "--cached"])).stdout;
+        const name =
+          mode === "prepare"
+            ? yield* manager.createFeatureBranch({
+                cwd,
+                expectedBranch: parent,
+                settings: {
+                  projectId: null,
+                  modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+                  style: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,
+                },
+              })
+            : (yield* runStackedAction(manager, {
+                cwd,
+                action: "create_branch",
+                expectedBranch: parent,
+                ...(mode === "explicit" ? { branchName: "feature/explicit" } : {}),
+              })).branch.name!;
+        expect((yield* runGit(cwd, ["branch", "--show-current"])).stdout.trim()).toBe(name);
+        expect((yield* runGit(cwd, ["rev-parse", "HEAD"])).stdout.trim()).toBe(parentHead);
+        expect((yield* runGit(cwd, ["rev-parse", parent])).stdout.trim()).toBe(parentHead);
+        expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout).toBe(statusBefore);
+        expect((yield* runGit(cwd, ["diff", "--cached"])).stdout).toBe(indexBefore);
+        if (mode === "lower" || mode === "prepare") {
+          expect(NodeFS.readFileSync(savedPath, "utf8")).toBe(savedBefore);
+        } else {
+          const stack = yield* manager.stackStatus({ cwd });
+          expect(stack.managed).toBe(true);
+          expect(stack.layers.map((layer) => layer.branch)).toEqual([...branches, name]);
+          expect(stack.layers.at(-1)).toMatchObject({ parent, current: true, needsRestack: false });
+        }
+      }),
+  );
+
   it.effect.each([
     "create_branch",
     "prepare",

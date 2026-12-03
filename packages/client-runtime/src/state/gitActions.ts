@@ -33,6 +33,20 @@ export function getStackBranchSwitchDisabledReason({
   return null;
 }
 
+export function canCreateStackLayer(
+  gitStatus: VcsStatusResult | null,
+  stack: GitStackStatusResult | null | undefined,
+): boolean {
+  return !!(
+    gitStatus?.refName &&
+    !gitStatus.isDefaultRef &&
+    gitStatus.hasWorkingTreeChanges &&
+    stack &&
+    !stack.operation &&
+    stack.layers.at(-1)?.branch === gitStatus.refName
+  );
+}
+
 export function getStackRestackRequired(
   gitStatus: VcsStatusResult | null,
   stack: GitStackStatusResult | null | undefined,
@@ -174,20 +188,21 @@ export function buildMenuItems(
     (gitStatus.hasUpstream || canPushWithoutUpstream);
   const canOpenPr = !isBusy && hasOpenPr;
 
-  const branchItems: GitActionMenuItem[] = needsFeatureBranch
-    ? [
-        {
-          id: "branch",
-          label: "Create feature branch",
-          disabled: isBusy || !hasFeatureChanges,
-          icon: "branch",
-          kind: "open_dialog",
-          dialogAction: "create_branch",
-          action: "create_branch",
-          featureBranch: true,
-        },
-      ]
-    : [];
+  const branchItems: GitActionMenuItem[] =
+    needsFeatureBranch || canCreateStackLayer(gitStatus, stack)
+      ? [
+          {
+            id: "branch",
+            label: "Create feature branch",
+            disabled: isBusy || !hasFeatureChanges,
+            icon: "branch",
+            kind: "open_dialog",
+            dialogAction: "create_branch",
+            action: "create_branch",
+            featureBranch: true,
+          },
+        ]
+      : [];
   return [
     ...branchItems,
     {
