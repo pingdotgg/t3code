@@ -116,7 +116,6 @@ import {
   type PullRequestRef,
   ANYTASK_WS_METHODS,
   IDLE_WAKE_WS_METHODS,
-  MESSAGE_READ_CHECK_WS_METHODS,
   HOST_MONITOR_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
@@ -226,7 +225,6 @@ import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as AnytaskBoard from "./fork/anytask/AnytaskBoard.ts";
 import { IdleWake } from "./fork/idleWake/IdleWake.ts";
-import { MessageReadCheck } from "./fork/messageReadCheck/MessageReadCheck.ts";
 import * as HostMonitor from "./fork/hostMonitor/HostMonitorService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -1577,7 +1575,6 @@ export const layerWsRpc = (
       const deviceService = yield* DeviceService.DeviceService;
       const anytaskBoard = yield* AnytaskBoard.orUnavailable;
       const idleWake = yield* IdleWake;
-      const messageReadCheck = yield* MessageReadCheck;
       const hostMonitor = yield* HostMonitor.orUnavailable;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
@@ -3701,7 +3698,6 @@ export const layerWsRpc = (
         [ANYTASK_WS_METHODS.getBoard]: () => anytaskBoard.getBoard,
         [ANYTASK_WS_METHODS.readTask]: (input) => anytaskBoard.readTask(input.id),
         [IDLE_WAKE_WS_METHODS.schedule]: (input) => idleWake.schedule(input),
-        [MESSAGE_READ_CHECK_WS_METHODS.check]: (input) => messageReadCheck.check(input),
         [HOST_MONITOR_WS_METHODS.getSnapshot]: (input) => hostMonitor.getSnapshot(input),
         [WS_METHODS.previewStopLocalServer]: (input) => portDiscovery.stopServer(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>

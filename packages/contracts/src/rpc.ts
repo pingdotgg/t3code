@@ -100,7 +100,6 @@ import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
 import { WsIdleWakeScheduleRpc } from "./fork/idleWake.ts";
 import { WsHostMonitorGetSnapshotRpc } from "./fork/hostMonitor.ts";
-import { WsMessageReadCheckRpc } from "./fork/messageReadCheck.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -2854,7 +2853,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsAnytaskReadTaskRpc,
   WsIdleWakeScheduleRpc,
   WsHostMonitorGetSnapshotRpc,
-  WsMessageReadCheckRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
