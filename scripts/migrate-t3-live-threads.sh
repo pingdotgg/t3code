@@ -275,6 +275,44 @@ with dst:
     if n_transfers:
         totals["orchestration_v2_projection_context_transfers"] = n_transfers
 
+    # Neutralize any in-flight/running state copied from a live T3 Code session so mTalk
+    # never auto-resumes agents or collides with T3 Code's active provider writers on boot.
+    dst.execute(
+        f"DELETE FROM orchestration_v2_effect_outbox WHERE thread_id IN ({placeholders}) AND status IN ('pending', 'running')",
+        thread_list,
+    )
+    for tbl, id_col, active_statuses, target_status in (
+        ("orchestration_v2_projection_runs", "run_id", ("running", "queued", "starting", "preparing", "waiting"), "interrupted"),
+        ("orchestration_v2_projection_run_attempts", "run_attempt_id", ("running", "queued", "starting", "preparing", "waiting"), "interrupted"),
+        ("orchestration_v2_projection_nodes", "node_id", ("running", "pending", "waiting"), "interrupted"),
+        ("orchestration_v2_projection_subagents", "subagent_id", ("running", "pending", "waiting"), "interrupted"),
+        ("orchestration_v2_projection_provider_turns", "provider_turn_id", ("running", "starting", "pending"), "interrupted"),
+        ("orchestration_v2_projection_provider_threads", "provider_thread_id", ("running", "starting"), "idle"),
+        ("orchestration_v2_projection_provider_sessions", "provider_session_id", ("running", "starting", "ready", "idle", "warming"), "stopped"),
+        ("orchestration_v2_projection_runtime_requests", "request_id", ("pending",), "cancelled"),
+    ):
+        st_marks = ",".join("?" for _ in active_statuses)
+        dst.execute(
+            f'UPDATE "{tbl}" SET status = ? WHERE thread_id IN ({placeholders}) AND status IN ({st_marks})',
+            [target_status, *thread_list, *active_statuses],
+        )
+        cols = {r[1] for r in dst.execute(f'PRAGMA table_info("{tbl}")')}
+        if "payload_json" in cols:
+            for (row_id, pj) in dst.execute(
+                f'SELECT "{id_col}", payload_json FROM "{tbl}" WHERE thread_id IN ({placeholders}) AND status = ?',
+                [*thread_list, target_status],
+            ).fetchall():
+                try:
+                    payload = json.loads(pj)
+                except Exception:
+                    continue
+                if isinstance(payload, dict) and payload.get("status") in active_statuses:
+                    payload["status"] = target_status
+                    dst.execute(
+                        f'UPDATE "{tbl}" SET payload_json = ? WHERE "{id_col}" = ?',
+                        (json.dumps(payload), row_id),
+                    )
+
 dst.close()
 src.close()
 
