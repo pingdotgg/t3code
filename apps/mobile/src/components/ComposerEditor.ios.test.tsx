@@ -125,7 +125,14 @@ vi.mock("../state/preferences", async () => {
   return { mobilePreferencesAtom: Atom.make({ _tag: "Initial" }) };
 });
 vi.mock("../lib/composerContextClipboard", () => ({ importComposerContextClipboard: vi.fn() }));
-vi.mock("../lib/useUniwindTheme", () => ({ useUniwindTheme: () => ({}) }));
+vi.mock("../lib/useUniwindTheme", () => ({
+  useUniwindTheme: () => ({
+    "--color-screen": "#ffffff",
+    "--color-user-bubble": "#ffffff",
+    "--color-thread-canvas": "#ffffff",
+    "--color-composer-surface": "#ffffff",
+  }),
+}));
 vi.mock("../lib/nativeComposerTheme", () => ({ createNativeComposerTheme: () => ({}) }));
 vi.mock("../lib/contextChipIconSource", () => ({ contextChipIconUri: () => "" }));
 vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => ({
@@ -173,6 +180,31 @@ function ThreadComposer({
     />
   );
 }
+
+it("keeps literal backslashes in absolute POSIX file mention labels", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const draft = String.raw`Inspect @"/tmp/fixture/review\\notes.md" `;
+  const draftKey = "file-mention-posix-backslash";
+  const root = createRoot(document.createElement("div"));
+  await using _root = { [Symbol.asyncDispose]: async () => act(() => root.unmount()) };
+  await act(async () =>
+    root.render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ThreadComposer draftKey={draftKey} />
+      </RegistryContext.Provider>,
+    ),
+  );
+  await act(async () => emit(draft));
+
+  const documentPayload = JSON.parse(native.props!.controlledDocumentJson) as {
+    value: string;
+    tokensJson: string;
+  };
+  expect(documentPayload.value).toBe(draft);
+  expect(JSON.parse(documentPayload.tokensJson)).toMatchObject([
+    { type: "mention", label: String.raw`review\notes.md` },
+  ]);
+});
 
 it("keeps a sent draft cleared when an autocorrection lands in the same batch as the send", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
