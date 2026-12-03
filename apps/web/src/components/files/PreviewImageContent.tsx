@@ -48,7 +48,9 @@ export default function PreviewImageContent(props: {
       )
     : 1;
   const scale = zoom ?? fit;
-  const changeZoom = (factor: number) => setZoom(Math.max(0.05, Math.min(8, scale * factor)));
+  // An SVG can fit above 8x; zooming out from there still steps by the factor.
+  const changeZoom = (factor: number) =>
+    setZoom(Math.max(0.05, Math.min(Math.max(8, scale), scale * factor)));
   if (failed) return <FileSurfaceFailure message={gt`Unable to load image.`} />;
   return (
     <>
