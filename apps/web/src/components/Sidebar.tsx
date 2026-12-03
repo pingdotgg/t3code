@@ -1104,6 +1104,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   } | null>(null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
+  // A search-result drag keeps the results it started from, even if the query changes mid-drag.
+  const contextDragResultKeysRef = useRef<ReadonlySet<string> | null>(null);
   const dragScrollRef = useRef<{ readonly viewport: Element; readonly top: number } | null>(null);
   const [actionSweep, setActionSweep] = useState<{
     action: SidebarSweepAction;
@@ -1492,7 +1494,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
-  const threadSearchResultKeysRef = useRef(threadSearchResultKeys);
   // Read changing maps/sets through refs so streamed events preserve row callbacks.
   const threadByKeyRef = useRef(threadByKey);
   const settledThreadKeysRef = useRef(settledThreadKeys);
@@ -1822,6 +1823,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
+    contextDragResultKeysRef.current = null;
     dragScrollRef.current = null;
     endThreadContextDrag();
     if (started) {
@@ -1839,10 +1841,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const key = contextDragKeyRef.current;
     if (key === null) return [];
     const selected = useThreadSelectionStore.getState().selectedThreadKeys;
-    // Search results replace the list, so selected threads the search hides stay behind.
-    const visible = searchResultsListRef.current ? threadSearchResultKeysRef.current : null;
+    const results = contextDragResultKeysRef.current;
     const keys = selected.has(key)
-      ? [...selected].filter((candidate) => visible === null || visible.includes(candidate))
+      ? [...selected].filter((candidate) => results === null || results.has(candidate))
       : [key];
     return keys.flatMap((candidate) => {
       const ref = parseScopedThreadKey(candidate);
@@ -1898,7 +1899,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useLayoutEffect(() => {
     projectGroupsRef.current = projectGroups;
     orderedThreadKeysRef.current = orderedThreadKeys;
-    threadSearchResultKeysRef.current = threadSearchResultKeys;
     threadByKeyRef.current = threadByKey;
     settledThreadKeysRef.current = settledThreadKeys;
     snoozedThreadKeysRef.current = snoozedThreadKeys;
@@ -3451,6 +3451,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 autoScroll={false}
                 onDragStart={(event) => {
                   contextDragKeyRef.current = String(event.active.id);
+                  contextDragResultKeysRef.current = new Set(threadSearchResultKeys);
                 }}
               >
                 <ul
