@@ -224,20 +224,23 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       const result = yield* readFxUsageLimits(effectiveConfig, processEnv).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
-      yield* Ref.update(cachedUsageRef, (previous) => {
+      const stale = yield* Ref.modify(cachedUsageRef, (previous) => {
         // Ignore stale probes that started before a sign-out, team switch, or backend change.
-        if (previous.generation !== startGeneration) return previous;
+        if (previous.generation !== startGeneration) return [true, previous] as const;
         const retained =
           result.usageLimits?.unavailable?.reason === "probeFailed" &&
           previous.usageLimits !== undefined &&
           previous.usageLimits.unavailable === undefined;
-        return {
-          ...previous,
-          usageLimits: retained ? previous.usageLimits : result.usageLimits,
-          needsBackgroundRefresh: result.hadPartialFailure === true,
-        };
+        return [
+          false,
+          {
+            ...previous,
+            usageLimits: retained ? previous.usageLimits : result.usageLimits,
+            needsBackgroundRefresh: result.hadPartialFailure === true,
+          },
+        ] as const;
       });
-      return result;
+      return stale ? { usageLimits: undefined } : result;
     });
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
