@@ -5862,6 +5862,8 @@
   "663b7ebb68c09c16": ["Retry upload for ", ["name"]],
   "509a461bc24d0107": "Attachments",
   "ca2186d929e928bc": ["Remove ", ["name"]],
+  "1c822177b7aa6771": "Draft attachment could not be saved locally and may be lost on navigation.",
+  "2b42c1091a72572f": "Draft attachment may not persist",
   "263138c26d6668eb": "Queued message attachments",
   "b25366e1da67a99e": "Draft",
   "3cb31c997484d8aa": "Message",

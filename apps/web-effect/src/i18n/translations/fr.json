@@ -6060,6 +6060,8 @@
   "663b7ebb68c09c16": ["Relancer l’envoi de ", ["name"]],
   "509a461bc24d0107": "Pièces jointes",
   "ca2186d929e928bc": ["Retirer ", ["name"]],
+  "1c822177b7aa6771": "La pièce jointe du brouillon n’a pas pu être enregistrée localement et risque d’être perdue en changeant de page.",
+  "2b42c1091a72572f": "La pièce jointe du brouillon risque de ne pas être conservée",
   "263138c26d6668eb": "Pièces jointes du message en file d’attente",
   "b25366e1da67a99e": "Brouillon",
   "3cb31c997484d8aa": "Message",

@@ -158,6 +158,59 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
   }),
 );
 
+it.effect(
+  "a draft saved while an image was uploading reloads with that image uploading again",
+  () =>
+    Effect.gen(function* () {
+      const s = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.keepPending("settings").keepPending("catalog").keepPending("notices");
+      // With text in the prompt the image gets its own chip, as in apps/web.
+      s.send(ComposerMessage.UpdatedDraft({ value: "Look " }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.send(
+        ComposerMessage.ChoseFiles({
+          files: [new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" })],
+        }),
+      );
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      const staged = s.current.model.pending[0]!;
+      const dataUrl = "data:image/png;base64,iVBORw==";
+      s.send(ComposerMessage.ReadDraftImage({ id: staged.id, dataUrl }));
+      const saved = s.current.pending.findLast(
+        (pending) => pending.command.name === "t3/ComposerPersistDraft",
+      )?.command.args as { readonly draft: StoredDraft } | undefined;
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      assert.deepInclude(saved?.draft.files?.[0], { name: "shot.png", dataUrl });
+
+      // The page reloads before the upload lands: the image comes back from its saved bytes.
+      const next = Story.start(ComposerNoDeps, props).shared(DraftReviewComments, []);
+      for (const pending of next.current.pending) next.keepPending(pending.command);
+      next.keepPending("settings").keepPending("catalog").keepPending("notices");
+      next.send(
+        ComposerMessage.CompletedLoadComposerState({
+          draft: saved!.draft,
+          stash: [],
+          voiceAvailable: false,
+        }),
+      );
+      assert.strictEqual(next.current.model.reattach.length, 0);
+      assert.deepInclude(next.current.model.pending[0], {
+        status: "uploading",
+        dataUrl,
+        previewUrl: dataUrl,
+      });
+      assert.strictEqual(next.current.model.pending[0]?.file.name, "shot.png");
+      const contextId = saved!.draft.files![0]!.replaces[0];
+      assert.deepInclude(
+        promptEditorRecords(next.current.model, undefined).find(
+          (record) => record.contextId === contextId,
+        ),
+        { upload: "uploading" },
+      );
+    }),
+);
+
 describe("Composer send", () => {
   // Story.explore can't seed shared state, which the draft's review comments are, so the send's
   // two outcomes are walked as explicit stories.

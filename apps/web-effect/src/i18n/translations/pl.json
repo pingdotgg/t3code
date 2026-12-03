@@ -6688,6 +6688,8 @@
   "663b7ebb68c09c16": ["Ponów przesyłanie ", ["name"]],
   "509a461bc24d0107": "Załączniki",
   "ca2186d929e928bc": ["Usuń ", ["name"]],
+  "1c822177b7aa6771": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
+  "2b42c1091a72572f": "Załącznik szkicu może nie zostać zachowany",
   "263138c26d6668eb": "Załączniki wiadomości w kolejce",
   "b25366e1da67a99e": "Szkic",
   "3cb31c997484d8aa": "Wiadomość",

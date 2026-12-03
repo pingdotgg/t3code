@@ -51,6 +51,7 @@ import * as Effect from "effect/Effect";
 import { AsyncResult } from "effect/reactivity";
 import {
   Check,
+  CircleAlert,
   CornerUpRight,
   File as FileIcon,
   Folder as FolderIcon,
@@ -113,6 +114,7 @@ import {
 } from "./pullRequest/pullRequestListQueries.ts";
 import {
   Alert,
+  Button,
   Dialog,
   fileTypeIconStyle,
   Kbd,
@@ -423,14 +425,34 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
 
 class PersistDraft extends Command.Service<PersistDraft>()("t3/ComposerPersistDraft", {
   args: { key: Schema.String, draft: StoredDraft },
-  success: Component.Noop,
+  success: ComposerMessage,
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ key, draft }) => api.saveDraft(key, draft).pipe(Effect.as(Component.noop));
+      return ({ key, draft }) =>
+        api
+          .persistDraft(key, draft)
+          .pipe(Effect.map((unsaved) => ComposerMessage.SavedDraft({ unsaved: [...unsaved] })));
     }),
+  );
+}
+
+/** apps/web keeps a staged image's prepared bytes in the draft, so a reload sends it again. */
+class ReadDraftImage extends Command.Service<ReadDraftImage>()("t3/ComposerReadDraftImage", {
+  args: { id: Schema.String, file: Schema.instanceOf(File) },
+  success: Schema.Union([ComposerMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ id, file }) =>
+      fitImageForUpload(file).pipe(
+        Effect.flatMap((fitted) => HtmlFiles.readAsDataUrl(fitted)),
+        Effect.map((dataUrl) => ComposerMessage.ReadDraftImage({ id, dataUrl })),
+        // An unreadable image is refused by its upload; the draft just keeps no bytes for it.
+        Effect.orElseSucceed(() => Component.noop),
+      ),
+    ),
   );
 }
 
@@ -1259,13 +1281,25 @@ export const promptEditorRecords = (
     })),
   ),
   ...liveReattach(model).flatMap((file) =>
-    file.replaces.map((contextId) => ({
-      contextId,
-      title: file.name,
-      previewUrl: null,
-      size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
-      reattach: true,
-    })),
+    file.replaces.map((contextId) =>
+      // A saved image's bytes upload again once the draft loads: it is uploading, not lost.
+      file.dataUrl === undefined
+        ? {
+            contextId,
+            title: file.name,
+            previewUrl: null,
+            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
+            reattach: true,
+          }
+        : {
+            contextId,
+            title: file.name,
+            previewUrl: file.dataUrl,
+            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
+            upload: "uploading" as const,
+            uploadError: null,
+          },
+    ),
   ),
   ...model.annotations.map((record) => ({
     contextId: record.contextId,
@@ -1841,6 +1875,11 @@ function AttachmentRow(
       .class(TILE_BUTTON)
       .on("click", message)
       .children(LucideIcon(h, X, { size: 12 }));
+  // apps/web's remove on an image tile: always shown, dark over the image.
+  const removeMedia = (label: string, message: ComposerMessage) =>
+    Button(h, { variant: "media-close", size: "icon-xs", onPress: message })
+      .attr("aria-label", label)
+      .children(LucideIcon(h, X, { size: 14 }));
   const fileRow = (
     key: string,
     name: string,
@@ -1901,12 +1940,7 @@ function AttachmentRow(
                 .on("click", open)
                 .children(h.img.attr("src", src).attr("alt", name).class("size-full object-cover")),
         ...overlay,
-        // apps/web keeps the X visible on touch screens, which have no hover.
-        h.span
-          .class(
-            "absolute right-1 top-1 rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100",
-          )
-          .children(removeButton),
+        h.span.class("absolute right-1 top-1 flex").children(removeButton),
       );
   // apps/web's video tile: the first frame under a play button, which opens the player.
   const videoTile = (
@@ -2005,16 +2039,22 @@ function AttachmentRow(
     const retry = WithTooltip(h, {
       id: `retry-${entry.id}`,
       label: entry.error ?? m(msg("Upload failed")),
-      element: h.button
-        .attr("type", "button")
-        .attr("aria-label", m(msg`Retry upload for ${{ name: entry.file.name }}`))
-        .class(
-          image
-            ? "absolute bottom-1 left-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-background/90 text-destructive-foreground hover:bg-background"
-            : `${TILE_BUTTON} text-destructive-foreground`,
-        )
-        .on("click", ComposerMessage.PressedRetryAttachment({ id: entry.id }))
-        .children(LucideIcon(h, RefreshCw, { size: 12 })),
+      element: image
+        ? // apps/web's retry over a failed image: the dark overlay button.
+          Button(h, {
+            variant: "overlay",
+            size: "icon-xs",
+            onPress: ComposerMessage.PressedRetryAttachment({ id: entry.id }),
+          })
+            .attr("aria-label", m(msg`Retry upload for ${{ name: entry.file.name }}`))
+            .class("absolute bottom-1 left-1")
+            .children(LucideIcon(h, RefreshCw, { size: 14 }))
+        : h.button
+            .attr("type", "button")
+            .attr("aria-label", m(msg`Retry upload for ${{ name: entry.file.name }}`))
+            .class(`${TILE_BUTTON} text-destructive-foreground`)
+            .on("click", ComposerMessage.PressedRetryAttachment({ id: entry.id }))
+            .children(LucideIcon(h, RefreshCw, { size: 12 })),
     });
     return [retry];
   };
@@ -2045,7 +2085,10 @@ function AttachmentRow(
                     ? null
                     : ComposerMessage.PressedAttachmentImage({ id: att.id }),
                   [],
-                  removeButton,
+                  removeMedia(
+                    m(msg`Remove ${{ name: att.name }}`),
+                    ComposerMessage.RemovedAttachment({ id: att.id }),
+                  ),
                 )
               : isVideo(att.name, att.mimeType)
                 ? videoTile(att.id, att.name, preview ?? null, [], removeButton)
@@ -2056,9 +2099,41 @@ function AttachmentRow(
               m(msg`Remove ${{ name: entry.file.name }}`),
               ComposerMessage.RemovedPendingAttachment({ id: entry.id }),
             );
-            const status = pendingStatus(entry, entry.type === "image");
+            const status = [
+              ...pendingStatus(entry, entry.type === "image"),
+              // apps/web's warning when the draft can't keep an image's bytes.
+              ...(entry.type === "image" && entry.notSaved
+                ? [
+                    WithTooltip(h, {
+                      id: `not-saved-${entry.id}`,
+                      label: m(
+                        msg(
+                          "Draft attachment could not be saved locally and may be lost on navigation.",
+                        ),
+                      ),
+                      element: h.button
+                        .attr("type", "button")
+                        .attr("aria-label", m(msg("Draft attachment may not persist")))
+                        .class(
+                          "absolute left-1 top-1 inline-flex items-center justify-center rounded bg-background/85 p-0.5 text-warning-foreground",
+                        )
+                        .children(LucideIcon(h, CircleAlert, { size: 12 })),
+                    }),
+                  ]
+                : []),
+            ];
             return entry.type === "image"
-              ? imageTile(entry.id, entry.file.name, entry.previewUrl, null, status, removeButton)
+              ? imageTile(
+                  entry.id,
+                  entry.file.name,
+                  entry.previewUrl,
+                  null,
+                  status,
+                  removeMedia(
+                    m(msg`Remove ${{ name: entry.file.name }}`),
+                    ComposerMessage.RemovedPendingAttachment({ id: entry.id }),
+                  ),
+                )
               : isVideo(entry.file.name, entry.file.type)
                 ? videoTile(entry.id, entry.file.name, entry.previewUrl, status, removeButton)
                 : fileRow(entry.id, entry.file.name, entry.file.size, status, removeButton);
@@ -2685,7 +2760,7 @@ const draftFiles = (
   return [
     ...model.reattach,
     ...model.pending.flatMap((entry) =>
-      entry.type === "file" && entry.annotation === null
+      entry.annotation === null
         ? [
             {
               id: entry.id,
@@ -2693,6 +2768,7 @@ const draftFiles = (
               mimeType: entry.file.type,
               sizeBytes: entry.file.size,
               replaces: [...entry.replaces],
+              ...(entry.dataUrl === null ? {} : { dataUrl: entry.dataUrl }),
             },
           ]
         : [],
@@ -2703,6 +2779,56 @@ const draftFiles = (
 /** The files a reloaded draft names but lost, while their chips are still in it. */
 const liveReattach = (model: Pick<ComposerModel, "reattach" | "draft">) =>
   draftFiles({ reattach: model.reattach, pending: [] }, model.draft);
+
+/** Of those, the ones to attach again: a saved image's bytes upload again on their own. */
+const lostFiles = (model: Pick<ComposerModel, "reattach" | "draft">) =>
+  liveReattach(model).filter((file) => file.dataUrl === undefined);
+
+const fileFromDataUrl = (file: StoredDraftFile): File | null => {
+  const comma = file.dataUrl?.indexOf(",") ?? -1;
+  if (file.dataUrl === undefined || comma === -1) return null;
+  try {
+    const binary = atob(file.dataUrl.slice(comma + 1));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new File([bytes], file.name, { type: file.mimeType });
+  } catch {
+    return null;
+  }
+};
+
+// A draft loads before the locale may be shared; intake only resolves copy for its errors.
+const lazyMessages =
+  (locale: () => string | undefined): Messages =>
+  (message, values) =>
+    messagesFor(locale())(message, values);
+
+/** apps/web's hydrateImagesFromPersisted: a saved draft's unfinished images upload again. */
+const restageSavedImages = ($: ComposerStep, m: Messages) => {
+  const restored = liveReattach($.model).flatMap((marker) => {
+    const file = fileFromDataUrl(marker);
+    return file === null ? [] : [{ marker, file }];
+  });
+  if (restored.length === 0) return $.model;
+  const ids = new Set(restored.map((entry) => entry.marker.id));
+  const { fields, uploads } = intake(
+    $,
+    m,
+    restored.map((entry) => entry.file),
+    {
+      draft: $.model.draft,
+      replaces: restored.map((entry) => entry.marker.replaces),
+      dataUrls: restored.map((entry) => entry.marker.dataUrl ?? null),
+    },
+  );
+  const previews = new Map(restored.map((entry) => [entry.file, entry.marker.dataUrl ?? null]));
+  return $.evolve({
+    ...fields,
+    pending: fields.pending.map((entry) =>
+      previews.has(entry.file) ? { ...entry, previewUrl: previews.get(entry.file) ?? null } : entry,
+    ),
+    reattach: $.model.reattach.filter((marker) => !ids.has(marker.id)),
+  }).run(...uploads);
+};
 
 /** A staged file's own chip: a fresh pick shows one from the start, as apps/web's. */
 const pendingChipId = (entry: Pick<PendingAttachment, "type" | "id">) =>
@@ -2777,6 +2903,8 @@ interface IntakeOptions {
   readonly cursor?: number;
   /** For each file, the references already in the draft it takes over when it lands. */
   readonly replaces?: ReadonlyArray<ReadonlyArray<string>>;
+  /** For each file, the bytes a saved draft kept, so they need not be read again. */
+  readonly dataUrls?: ReadonlyArray<string | null>;
 }
 
 /**
@@ -2871,6 +2999,8 @@ const intake = (
       pastedText: options.pastedText === true,
       annotation: options.annotation ?? null,
       replaces: ownChip ? [pendingChipId({ type, id })] : [...replaces],
+      dataUrl: type === "image" ? (options.dataUrls?.[index] ?? null) : null,
+      notSaved: false,
     });
     if (marker === undefined) reserved += 1;
     else claimed.add(marker.id);
@@ -2918,6 +3048,11 @@ const intake = (
             }),
           ]),
       ...accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })),
+      ...accepted.flatMap((entry) =>
+        entry.type === "image" && entry.annotation === null && entry.dataUrl === null
+          ? [ReadDraftImage.make({ id: entry.id, file: entry.file })]
+          : [],
+      ),
       // apps/web's video tiles show a first frame from the start.
       ...accepted.flatMap((entry) =>
         videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) === null
@@ -3436,7 +3571,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
   if (
     $.model.uploading > 0 ||
-    sendBlockReason($.model, $.props, liveReattach($.model).length) !== null
+    sendBlockReason($.model, $.props, lostFiles($.model).length) !== null
   )
     return $.model;
   // apps/web: sending retries failed uploads first, once.
@@ -3971,19 +4106,27 @@ export const ComposerNoDeps = ComposerDef.make({
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
     CompletedLoadComposerState: ($, { draft, stash, voiceAvailable }) =>
-      $.evolve({
-        stash,
-        voice: voiceAvailable ? "idle" : "unavailable",
-        ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
-          ? {
-              draft: draft.text,
-              attachments: draft.attachments,
-              previews: draft.previews ?? {},
-              reattach: draft.files ?? [],
-              cursor: draft.text.length,
-            }
-          : {}),
-      }),
+      $.combine(
+        ($) =>
+          $.evolve({
+            stash,
+            voice: voiceAvailable ? "idle" : "unavailable",
+            ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
+              ? {
+                  draft: draft.text,
+                  attachments: draft.attachments,
+                  previews: draft.previews ?? {},
+                  reattach: draft.files ?? [],
+                  cursor: draft.text.length,
+                }
+              : {}),
+          }),
+        ($) =>
+          restageSavedImages(
+            $,
+            lazyMessages(() => $.reads.i18n.locale),
+          ),
+      ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {
       if (!textChanged) return moveCaret($, cursor);
@@ -4185,6 +4328,34 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       ),
+    ReadDraftImage: ($, { id, dataUrl }) => {
+      if (!$.model.pending.some((entry) => entry.id === id)) return $.model;
+      const pending = $.model.pending.map((entry) =>
+        entry.id === id ? { ...entry, dataUrl } : entry,
+      );
+      const key = persistKeyOf($);
+      const step = $.evolve({ pending });
+      return key === null
+        ? step
+        : step.run(
+            PersistDraft.make({
+              key,
+              draft: storedDraft(
+                $.model.draft,
+                $.model.attachments,
+                $.model.previews,
+                draftFiles({ reattach: $.model.reattach, pending }, $.model.draft),
+              ),
+            }),
+          );
+    },
+    SavedDraft: ($, { unsaved }) =>
+      $.model.pending.some((entry) => entry.notSaved !== unsaved.includes(entry.id))
+        ? $.evolve({
+            pending: (list) =>
+              list.map((entry) => ({ ...entry, notSaved: unsaved.includes(entry.id) })),
+          })
+        : $.model,
     PressedRetryAttachment: ($, { id }) => {
       const entry = $.model.pending.find((candidate) => candidate.id === id);
       if (entry === undefined || entry.status !== "failed") return $.model;
@@ -4563,20 +4734,28 @@ export const ComposerNoDeps = ComposerDef.make({
       }
       const previews = entry.previews ?? {};
       const files = entry.files ?? [];
-      return writeDraft($, entry.text, entry.text.length, {
-        placeCaret: true,
-        stored: { attachments: entry.attachments, previews, files },
-      })
-        .evolve({
-          attachments: entry.attachments,
-          previews,
-          reattach: files,
-          screenshots: {},
-          imageKeys: {},
-          panel: "none",
-          holdingRestoreKey: true,
-        })
-        .run(...commands, RemoveStash.make({ id }));
+      return $.combine(
+        ($) =>
+          writeDraft($, entry.text, entry.text.length, {
+            placeCaret: true,
+            stored: { attachments: entry.attachments, previews, files },
+          })
+            .evolve({
+              attachments: entry.attachments,
+              previews,
+              reattach: files,
+              screenshots: {},
+              imageKeys: {},
+              panel: "none",
+              holdingRestoreKey: true,
+            })
+            .run(...commands, RemoveStash.make({ id })),
+        ($) =>
+          restageSavedImages(
+            $,
+            lazyMessages(() => $.reads.i18n.locale),
+          ),
+      );
     },
     RepeatedRestoreKey: ($) => $.model,
     ReleasedRestoreKey: ($) => $.evolve({ holdingRestoreKey: false }),
@@ -5561,7 +5740,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   props,
                   m,
                   hasContent,
-                  liveReattach(model).length,
+                  lostFiles(model).length,
                   ...footerInputs(model),
                 ),
               ),
@@ -5600,6 +5779,7 @@ export const Composer = ComposerNoDeps.pipe(
       SearchThreads.layer,
       ListMentionablePullRequests.layer,
       UploadFile.layer,
+      ReadDraftImage.layer,
       LoadComposerState.layer,
       PersistDraft.layer,
       SaveStash.layer,

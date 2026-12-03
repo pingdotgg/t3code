@@ -20,6 +20,8 @@ export const BUTTON_VARIANTS = [
   "glass",
   "media-navigation",
   "media-ghost",
+  "media-close",
+  "overlay",
   "picker-row",
   "warning-outline",
 ] as const;
@@ -81,6 +83,11 @@ const VARIANTS: Record<ButtonVariant, string> = {
   /** `ghost` on artwork: white text, a light hover, the default focus ring. */
   "media-ghost":
     "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-white/90 data-pressed:bg-accent [:hover,[data-pressed]]:bg-white/10 [:hover,[data-pressed]]:text-white",
+  /** apps/web's close button on media, such as an attachment tile's remove. */
+  "media-close":
+    "[--control-icon-color:currentColor] border-transparent bg-black/65 text-white shadow-sm ring-1 ring-white/20 [:hover,[data-pressed]]:bg-black/80 focus-visible:ring-white",
+  /** apps/web's dark control over an image, such as a failed upload's retry. */
+  overlay: "border-transparent bg-black/70 text-white/65 [:hover,[data-pressed]]:bg-black/90",
   /** A row of a picker list (issue labels, assignees): `ghost` laid out as a left-aligned list row. */
   "picker-row":
     "[--control-icon-color:var(--contrast-muted-foreground)] border-transparent text-foreground data-pressed:bg-accent [:hover,[data-pressed]]:bg-accent flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1 text-left text-xs outline-none hover:bg-accent focus-visible:bg-accent justify-start",

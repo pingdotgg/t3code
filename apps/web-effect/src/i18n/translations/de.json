@@ -6077,6 +6077,8 @@
   "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
   "509a461bc24d0107": "Anhänge",
   "ca2186d929e928bc": [["name"], " entfernen"],
+  "1c822177b7aa6771": "Der Entwurfsanhang konnte nicht lokal gespeichert werden und geht beim Navigieren möglicherweise verloren.",
+  "2b42c1091a72572f": "Entwurfsanhang wird möglicherweise nicht gespeichert",
   "263138c26d6668eb": "Anhänge der Nachricht in der Warteschlange",
   "b25366e1da67a99e": "Entwurf",
   "3cb31c997484d8aa": "Nachricht",

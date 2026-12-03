@@ -23,6 +23,8 @@ export interface StoredValue<A> {
   /** The same read as an Effect, for services and Commands. */
   readonly get: Effect.Effect<Option.Option<A>>;
   readonly set: (value: A) => Effect.Effect<void>;
+  /** `set`, answering whether storage kept it: false when it is full or refuses the write. */
+  readonly trySet: (value: A) => Effect.Effect<boolean>;
   readonly remove: Effect.Effect<void>;
   /** A silent Command that writes `value`, for `update` to return. */
   readonly save: (value: A) => PersistCommand;
@@ -49,13 +51,15 @@ const readRaw = (key: string, area: Area = "local"): string | null => {
   }
 };
 
-const writeRaw = (key: string, value: string | null, area: Area = "local"): void => {
+const writeRaw = (key: string, value: string | null, area: Area = "local"): boolean => {
   try {
     const storage = browserStorage(area);
     if (value === null) storage?.removeItem(key);
     else storage?.setItem(key, value);
+    return true;
   } catch {
     // Quota or private-mode errors leave the value in memory only.
+    return false;
   }
 };
 
@@ -106,6 +110,11 @@ const make = <S extends Pure>(
     write,
     get: Effect.sync(read),
     set: (value) => Effect.sync(() => write(value)),
+    trySet: (value) =>
+      Effect.sync(() => {
+        const raw = encoded(value);
+        return raw !== null && writeRaw(key, raw, area);
+      }),
     remove: Effect.sync(() => writeRaw(key, null, area)),
     save: (value) => persist(encoded(value)),
     clear: () => persist(null),

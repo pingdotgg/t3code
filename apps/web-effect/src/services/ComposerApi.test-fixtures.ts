@@ -121,6 +121,13 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             else next.set(key, draft);
             return next;
           }),
+        persistDraft: (key, draft) =>
+          Ref.update(drafts, (map) => {
+            const next = new Map(map);
+            if (draft.text.length === 0 && draft.attachments.length === 0) next.delete(key);
+            else next.set(key, draft);
+            return next;
+          }).pipe(Effect.as([])),
         listStash: Ref.get(stash),
         saveStash: (input) =>
           makeStashEntry(input).pipe(

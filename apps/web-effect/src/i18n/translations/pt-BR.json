@@ -6015,6 +6015,8 @@
   "663b7ebb68c09c16": ["Tentar enviar ", ["name"], " novamente"],
   "509a461bc24d0107": "Anexos",
   "ca2186d929e928bc": ["Remover ", ["name"]],
+  "1c822177b7aa6771": "Não foi possível salvar o anexo do rascunho localmente, e ele pode se perder ao navegar.",
+  "2b42c1091a72572f": "O anexo do rascunho pode não ser mantido",
   "263138c26d6668eb": "Anexos da mensagem na fila",
   "b25366e1da67a99e": "Rascunho",
   "3cb31c997484d8aa": "Mensagem",

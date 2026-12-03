@@ -201,6 +201,14 @@ export class ComposerApi extends Context.Service<
     readonly catalog: Stream.Stream<ComposerCatalog>;
     readonly loadDraft: (key: string) => Effect.Effect<Option.Option<StoredDraft>>;
     readonly saveDraft: (key: string, draft: StoredDraft) => Effect.Effect<void>;
+    /**
+     * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
+     * When storage can't hold them, the draft is kept without them; answers those images' ids.
+     */
+    readonly persistDraft: (
+      key: string,
+      draft: StoredDraft,
+    ) => Effect.Effect<ReadonlyArray<string>>;
     readonly listStash: Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly saveStash: (input: {
       readonly text: string;
@@ -715,6 +723,23 @@ const make = Effect.gen(function* () {
     draft.text.length === 0 && draft.attachments.length === 0
       ? draftStore(key).remove
       : draftStore(key).set(draft);
+
+  const persistDraft = Effect.fn("ComposerApi.persistDraft")(function* (
+    key: string,
+    draft: StoredDraft,
+  ) {
+    const withBytes = (draft.files ?? []).filter((file) => file.dataUrl !== undefined);
+    if (withBytes.length === 0 || (draft.text.length === 0 && draft.attachments.length === 0)) {
+      yield* saveDraft(key, draft);
+      return [];
+    }
+    if (yield* draftStore(key).trySet(draft)) return [];
+    yield* saveDraft(key, {
+      ...draft,
+      files: (draft.files ?? []).map(({ dataUrl: _, ...file }) => file),
+    });
+    return withBytes.map((file) => file.id);
+  });
 
   const notices = (environmentId: EnvironmentId) => {
     const entry = environments.entries.pipe(
@@ -1399,6 +1424,7 @@ const make = Effect.gen(function* () {
     voice,
     loadDraft: (key) => draftStore(key).get,
     saveDraft,
+    persistDraft,
     listStash: readStash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {
       const entry = yield* makeStashEntry(input);

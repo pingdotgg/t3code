@@ -5966,6 +5966,8 @@
   "663b7ebb68c09c16": ["Försök ladda upp ", ["name"], " igen"],
   "509a461bc24d0107": "Bilagor",
   "ca2186d929e928bc": ["Ta bort ", ["name"]],
+  "1c822177b7aa6771": "Utkastets bilaga kunde inte sparas lokalt och kan gå förlorad vid navigering.",
+  "2b42c1091a72572f": "Utkastets bilaga kanske inte sparas",
   "263138c26d6668eb": "Bilagor i köat meddelande",
   "b25366e1da67a99e": "Utkast",
   "3cb31c997484d8aa": "Meddelande",

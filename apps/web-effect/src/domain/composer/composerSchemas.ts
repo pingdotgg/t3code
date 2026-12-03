@@ -158,6 +158,8 @@ export const StoredDraftFile = Schema.Struct({
   sizeBytes: Schema.Number,
   /** The chips in the draft's text that stand for it. */
   replaces: Schema.Array(Schema.String),
+  /** An unfinished image's prepared bytes, as apps/web keeps them, so a reload sends it again. */
+  dataUrl: Schema.optional(Schema.String),
 });
 export type StoredDraftFile = typeof StoredDraftFile.Type;
 

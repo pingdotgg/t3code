@@ -217,6 +217,10 @@ export const PendingAttachment = Schema.Struct({
   annotation: Schema.NullOr(Schema.String),
   /** References already in the draft that this file takes over when it lands, as a rewind's. */
   replaces: Schema.Array(Schema.String),
+  /** An image's prepared bytes, which the draft keeps until it lands, as apps/web's. */
+  dataUrl: Schema.NullOr(Schema.String),
+  /** Whether storage refused those bytes, so a reload would lose the image. */
+  notSaved: Schema.Boolean,
 });
 export type PendingAttachment = typeof PendingAttachment.Type;
 
@@ -488,6 +492,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     refused: Schema.optional(Schema.Boolean),
   },
   PressedRetryAttachment: { id: Schema.String },
+  ReadDraftImage: { id: Schema.String, dataUrl: Schema.String },
+  SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
   /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
   PressedAttachmentImage: { id: Schema.String },
