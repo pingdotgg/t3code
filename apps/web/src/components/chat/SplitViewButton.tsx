@@ -5,6 +5,7 @@ import { CheckIcon, Columns2Icon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { MAX_SPLIT_PANES, useSplitViewStore } from "../../splitViewStore";
 import { useProjects, useVisibleThreadShells } from "../../state/entities";
 import { Button } from "../ui/button";
@@ -19,6 +20,7 @@ interface SplitViewButtonProps {
 
 export function SplitViewButton({ primaryThreadRef }: SplitViewButtonProps) {
   const gt = useGT();
+  const isMobile = useMediaQuery("(max-width: 767px)");
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const panes = useSplitViewStore((state) => state.panes);
@@ -26,8 +28,10 @@ export function SplitViewButton({ primaryThreadRef }: SplitViewButtonProps) {
   const closeAllSplitPanes = useSplitViewStore((state) => state.closeAllSplitPanes);
   const resetRatios = useSplitViewStore((state) => state.resetRatios);
 
-  const visibleShells = useVisibleThreadShells(open);
+  const visibleShells = useVisibleThreadShells(open && !isMobile);
   const projects = useProjects();
+
+  if (isMobile) return null;
 
   const primaryKey = primaryThreadRef ? scopedThreadKey(primaryThreadRef) : null;
   const openKeys = new Set(panes.map((ref) => scopedThreadKey(ref)));

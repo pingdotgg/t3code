@@ -3710,10 +3710,11 @@ export default function ChatView(props: ChatViewProps) {
     keybindings,
     "rightPanel.toggleMaximized",
   );
+  const isSplitView = splitPane !== undefined;
   const panelToggleControls = (
     <PanelLayoutControls
       {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      showThreadPanelControl={isSplitView || !inlineRightPanelOwnsTitleBar}
     />
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
@@ -3772,7 +3773,6 @@ export default function ChatView(props: ChatViewProps) {
         ) : null}
       </div>
     ) : null;
-  const isSplitView = splitPane !== undefined;
   const content = (
     <div
       ref={setWorkspaceLayoutElement}

@@ -138,6 +138,10 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId);
+    const isMobileViewport =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 767px)").matches;
     const splitPanes = useSplitViewStore.getState().panes;
     const isInSplitView = splitPanes.some(
       (pane) => scopedThreadKey(pane) === scopedThreadKey(threadRef),
@@ -146,7 +150,7 @@ export function useThreadActionMenu(input: {
       canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
       canTriage: threadTriagePermitted(threadRef.environmentId),
       canFind: onFind !== undefined,
-      splitView: isInSplitView ? "is-open" : null,
+      splitView: isMobileViewport ? null : isInSplitView ? "is-open" : null,
       canRename: onStartRename !== undefined,
       branch: thread.branch ?? null,
       projectFilter: null,

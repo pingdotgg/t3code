@@ -1681,7 +1681,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       rangeSelectTo(threadKey, orderedThreadKeysRef.current, openThreadKey);
       return;
     }
-    if (event.altKey) {
+    if (event.altKey && !isMobile) {
       event.preventDefault();
       useSplitViewStore.getState().toggleSplitPane(threadRef, routeThreadRef);
       return;
@@ -2825,7 +2825,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 AuthOrchestrationOperateScope,
               ),
               canTriage: threadTriagePermitted(threadRef.environmentId),
-              splitView: isInSplitView ? "is-open" : isPrimaryRouteThread ? null : "can-open",
+              splitView: isMobile
+                ? null
+                : isInSplitView
+                  ? "is-open"
+                  : isPrimaryRouteThread
+                    ? null
+                    : "can-open",
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
               projectFilter:

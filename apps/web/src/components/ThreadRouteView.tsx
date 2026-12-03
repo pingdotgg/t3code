@@ -181,6 +181,15 @@ export function ThreadRouteView({
   }, [background, bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
 
   const primaryServerKey = serverThreadRef ? scopedThreadKey(serverThreadRef) : null;
+  const hasDuplicatePrimaryInSplit =
+    primaryServerKey !== null &&
+    splitPanes.some((ref) => scopedThreadKey(ref) === primaryServerKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps stored split panes and ratios aligned when navigation lands on a thread already open in a split pane
+  useEffect(() => {
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
+  }, [closeSplitPane, hasDuplicatePrimaryInSplit, serverThreadRef]);
   const visibleSplitPanes = isMobile
     ? []
     : splitPanes.filter(
@@ -210,11 +219,17 @@ export function ThreadRouteView({
   const handleResizeDelta = (leftIndex: number, deltaPx: number) => {
     const containerWidth = splitContainerRef.current?.getBoundingClientRect().width ?? 0;
     if (containerWidth <= 0) return;
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
     const current = normalizePaneRatios(useSplitViewStore.getState().ratios, totalPanes);
     setRatios(resizeAdjacentPaneRatios(current, leftIndex, deltaPx / containerWidth));
   };
 
   const handleResizeStep = (leftIndex: number, deltaRatio: number) => {
+    if (hasDuplicatePrimaryInSplit && serverThreadRef !== null) {
+      closeSplitPane(serverThreadRef);
+    }
     const current = normalizePaneRatios(useSplitViewStore.getState().ratios, totalPanes);
     setRatios(resizeAdjacentPaneRatios(current, leftIndex, deltaRatio));
   };
@@ -297,20 +312,6 @@ export function ThreadRouteView({
     );
   }
 
-  if (!splitActive) {
-    return (
-      <SidebarInset
-        className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
-        inert={background}
-      >
-        <BackgroundThreadContext value={background}>
-          <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
-        </BackgroundThreadContext>
-        {background ? null : redirect}
-      </SidebarInset>
-    );
-  }
-
   return (
     <SidebarInset
       className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
@@ -318,27 +319,39 @@ export function ThreadRouteView({
     >
       <div
         ref={splitContainerRef}
-        data-split-view-container
-        className="flex h-full min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+        data-split-view-container={splitActive ? "true" : undefined}
+        className={
+          splitActive
+            ? "flex h-full min-h-0 min-w-0 flex-1 overflow-x-auto overflow-y-hidden"
+            : "flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+        }
       >
         <div
-          data-split-pane={primaryServerKey ?? "primary"}
-          data-split-pane-role="primary"
-          data-split-pane-focused={isPrimaryFocused ? "true" : "false"}
-          className="relative flex min-h-0 min-w-[340px] flex-col overflow-hidden"
-          style={{ flexGrow: paneRatios[0] ?? 1, flexShrink: 1, flexBasis: 0 }}
-          onPointerDownCapture={() => focusPane(null)}
-          onFocusCapture={() => focusPane(null)}
+          data-split-pane={splitActive ? (primaryServerKey ?? "primary") : undefined}
+          data-split-pane-role={splitActive ? "primary" : undefined}
+          data-split-pane-focused={splitActive ? (isPrimaryFocused ? "true" : "false") : undefined}
+          className={
+            splitActive
+              ? "relative flex min-h-0 min-w-[340px] flex-col overflow-hidden"
+              : "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          }
+          style={
+            splitActive ? { flexGrow: paneRatios[0] ?? 1, flexShrink: 1, flexBasis: 0 } : undefined
+          }
+          onPointerDownCapture={splitActive ? () => focusPane(null) : undefined}
+          onFocusCapture={splitActive ? () => focusPane(null) : undefined}
         >
-          <div
-            aria-hidden
-            className={
-              isPrimaryFocused
-                ? "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-primary"
-                : "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-transparent"
-            }
-          />
-          <BackgroundThreadContext value={background || !isPrimaryFocused}>
+          {splitActive ? (
+            <div
+              aria-hidden
+              className={
+                isPrimaryFocused
+                  ? "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-primary"
+                  : "pointer-events-none absolute inset-x-0 top-0 z-30 h-0.5 bg-transparent"
+              }
+            />
+          ) : null}
+          <BackgroundThreadContext value={background || (splitActive && !isPrimaryFocused)}>
             <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
           </BackgroundThreadContext>
         </div>

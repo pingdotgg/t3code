@@ -1,6 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  parseThreadKey,
+  threadKey as entityThreadKey,
+} from "@t3tools/client-runtime/state/entities";
+import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { T, useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 
@@ -10,10 +16,10 @@ import { useOpenThreadFamily } from "./ThreadRouteView";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { ComposerHandleContext } from "../composerHandleContext";
-import { useQuietThreadShell } from "../state/entities";
+import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { useEnvironmentThread } from "../state/threads";
+import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "../threadRoutes";
 
 export function SplitThreadPane({
@@ -45,6 +51,27 @@ export function SplitThreadPane({
     unlistedThreadRef?.threadId ?? null,
   );
   useOpenThreadFamily(threadRef, bootstrapComplete && unlistedThreadRef !== null);
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
+  const unlistedParentKey =
+    unlistedThreadRef === null || unlistedThread === null
+      ? null
+      : visibilityParentKey(unlistedThreadRef.environmentId, unlistedThread);
+  const unlistedParentShell = useQuietThreadShell(
+    unlistedParentKey === null ? null : parseThreadKey(unlistedParentKey),
+  );
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const hiddenByTagFilter = hiddenKeys.has(entityThreadKey(threadRef));
+  // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
+  // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
+  const offShellBlocked =
+    hidingAnywhere &&
+    unlistedThreadRef !== null &&
+    !(
+      unlistedParentKey !== null &&
+      unlistedParentShell !== null &&
+      !hiddenKeys.has(unlistedParentKey)
+    );
 
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
@@ -65,8 +92,11 @@ export function SplitThreadPane({
     onMakePrimary,
   };
 
+  const blockedByVisibility =
+    hiddenByTagFilter || (offShellBlocked && bootstrapComplete && unlistedThread !== null);
+
   let body: React.ReactNode = null;
-  if (renderState === "unreachable" || renderState === "missing") {
+  if (renderState === "unreachable" || renderState === "missing" || blockedByVisibility) {
     body = (
       <div className="flex min-h-0 flex-1 flex-col bg-background">
         <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-end border-b border-border px-3">
@@ -104,7 +134,10 @@ export function SplitThreadPane({
         </Empty>
       </div>
     );
-  } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+  } else if (
+    !offShellBlocked &&
+    (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null))
+  ) {
     body = (
       <BackgroundThreadContext value={background || !focused}>
         <HiddenThreadContext value={background}>
