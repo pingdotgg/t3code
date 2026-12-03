@@ -83,6 +83,12 @@ function parseProviderHeaders(
   return { ok: true, headers: parsed as Record<string, string> };
 }
 
+interface ProviderDraft {
+  readonly apiType: string;
+  readonly baseUrl: string;
+  readonly headers: string;
+}
+
 interface AcpSessionManagementProps {
   readonly environmentId: EnvironmentId;
   readonly instanceId: ProviderInstanceId;
@@ -121,7 +127,7 @@ function InstanceSessionManagement(
   const { projectId } = props;
   const projectGeneration = useRef(0);
   const deletionsDuringList = useRef<Set<string> | null>(null);
-  const providerEditsDuringList = useRef<Set<string> | null>(null);
+  const providerEditsDuringList = useRef<Map<string, Partial<ProviderDraft>> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Late continuations must not act on a replaced project scope.
   useLayoutEffect(() => {
     return () => {
@@ -141,7 +147,7 @@ function InstanceSessionManagement(
   const [loadingProviders, setLoadingProviders] = useState(false);
   const [savingProviderId, setSavingProviderId] = useState<string | null>(null);
   const [providerDrafts, setProviderDrafts] = useState<
-    Readonly<Record<string, { apiType: string; baseUrl: string; headers: string }>>
+    Readonly<Record<string, ProviderDraft>>
   >({});
   const [previousProjectId, setPreviousProjectId] = useState(projectId);
   if (previousProjectId !== projectId) {
@@ -295,8 +301,8 @@ function InstanceSessionManagement(
   const loadProviders = async (resetProviderId?: string) => {
     const generation = projectGeneration.current;
     if (projectId === null || loadingProviders) return;
-    const editedProviderIds = new Set<string>();
-    providerEditsDuringList.current = editedProviderIds;
+    const editsDuringList = new Map<string, Partial<ProviderDraft>>();
+    providerEditsDuringList.current = editsDuringList;
     setLoadingProviders(true);
     const result = await listProviders({
       environmentId: props.environmentId,
@@ -311,14 +317,14 @@ function InstanceSessionManagement(
         Object.fromEntries(
           result.value.providers.map((provider) => [
             provider.providerId,
-            // Edits typed while the list was pending are newer than its snapshot.
-            (editedProviderIds.has(provider.providerId) ||
-            (resetProviderId !== undefined && provider.providerId !== resetProviderId)
+            (resetProviderId !== undefined && provider.providerId !== resetProviderId
               ? current[provider.providerId]
               : undefined) ?? {
               apiType: provider.current?.apiType ?? provider.supported[0] ?? "",
               baseUrl: provider.current?.baseUrl ?? "",
               headers: "",
+              // Fields typed while the list was pending are newer than its snapshot.
+              ...editsDuringList.get(provider.providerId),
             },
           ]),
         ),
@@ -618,7 +624,11 @@ function InstanceSessionManagement(
                   headers: "",
                 };
                 const updateDraft = (update: Partial<typeof draft>) => {
-                  providerEditsDuringList.current?.add(provider.providerId);
+                  const edits = providerEditsDuringList.current;
+                  edits?.set(provider.providerId, {
+                    ...edits.get(provider.providerId),
+                    ...update,
+                  });
                   setProviderDrafts((current) => ({
                     ...current,
                     [provider.providerId]: { ...draft, ...update },
