@@ -104,6 +104,8 @@ export const ComposerCatalog = Schema.Struct({
   serverVersion: Schema.NullOr(Schema.String),
   /** The server's resolved keymap, with the user's overrides. */
   keybindings: Schema.optional(ResolvedKeybindingsConfig),
+  /** The largest file the server takes as an attachment; null when it takes no uploads. */
+  fileAttachmentMaxBytes: Schema.NullOr(Schema.Number),
 });
 export type ComposerCatalog = typeof ComposerCatalog.Type;
 
@@ -133,9 +135,13 @@ export const DEFAULT_COMPOSER_SETTINGS: ComposerSettings = {
   richText: true,
 };
 
+/** Small image thumbnails by attachment id, kept so a restored draft shows its pictures. */
+const AttachmentPreviews = Schema.optional(Schema.Record(Schema.String, Schema.String));
+
 export const StoredDraft = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
+  previews: AttachmentPreviews,
 });
 export type StoredDraft = typeof StoredDraft.Type;
 
@@ -144,6 +150,7 @@ export const StashEntry = Schema.Struct({
   createdAt: Schema.String,
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
+  previews: AttachmentPreviews,
 });
 export type StashEntry = typeof StashEntry.Type;
 

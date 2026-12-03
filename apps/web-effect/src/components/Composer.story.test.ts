@@ -106,6 +106,7 @@ describe("Composer send", () => {
               message: "offline",
               text: input.text,
               attachments: [...input.attachments],
+              previews: {},
             }),
           ],
         },

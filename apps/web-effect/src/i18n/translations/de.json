@@ -6026,16 +6026,6 @@
   "491887c4084c9d9a": "Server konnte nicht getrennt werden",
   "509a461bc24d0107": "Anhänge",
   "ca2186d929e928bc": [["name"], " entfernen"],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Datei wird hochgeladen..."],
-        "other": [["count"], " Dateien werden hochgeladen..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Pull Request wird gesucht...",
   "162c2231ff3c1679": "Dateien im Arbeitsbereich werden durchsucht...",
@@ -14145,5 +14135,40 @@
   "0114626b2f60c7b9": ["Wird bei etwa ", ["tokens"], " Tokens automatisch komprimiert."],
   "65ffeb57c792abf4": "Herkunft und Nebenchats",
   "ae019410a77801db": "Aufgaben des Agenten",
-  "8adb8d5bf0dd8021": "Rechnerauslastung"
+  "8adb8d5bf0dd8021": "Rechnerauslastung",
+  "490be4c634be6a14": "Upload fehlgeschlagen",
+  "663b7ebb68c09c16": ["Upload von ", ["name"], " wiederholen"],
+  "422734bb99eac85f": ["Du kannst bis zu ", ["max"], " Dateien pro Nachricht anhängen."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' ist kein unterstützter Bildtyp. Hänge GIF-, HEIC-, HEIF-, JPEG-, PNG- oder WebP-Bilder an."
+  ],
+  "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
+  "d4e09351930b6f94": ["'", ["name"], "' ist leer oder konnte nicht gelesen werden."],
+  "7761fa9716fb211b": "Der eingefügte Text ist zu groß für diese Nachricht",
+  "9b670a4e1fb62e4a": "Entferne etwas Text oder einen Anhang und füge dann erneut ein.",
+  "76818662686601b1": "Der eingefügte Text ist zu groß zum Anhängen",
+  "8c71758430c45dfe": "Verkleinere den Inhalt der Zwischenablage oder speichere einen kleineren Auszug als Datei.",
+  "c6ccb0295c76cfbb": ["Großer eingefügter Text als ", ["name"], " angehängt"],
+  "e21de5544877528d": [
+    ["size"],
+    " · Mit ",
+    ["shortcut"],
+    " bleibt großer eingefügter Text im Text."
+  ],
+  "4cee620a7d568061": "Dateien zum Anhängen ablegen",
+  "5c2603b05a2d3421": [["label"], " herunterladen"],
+  "3bc2316a45168232": ["Vorschau-Anmerkung, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Details anzeigen"],
+  "cf1423f8ff93a25e": "Screenshot nicht verfügbar",
+  "114274f13a0c0d40": "Dieser Kontext ist nicht mehr verfügbar.",
+  "c8cd74c7315ff2e9": ["Nicht verfügbarer Kontext, ", ["label"]],
+  "d8b012879dd4aea8": ["Bildanhang, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Videoanhang, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Dateianhang, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": [["name"], " konnte nicht heruntergeladen werden"],
+  "42c2b330d1501e1d": "Der Anhang ist nicht verfügbar.",
+  "d7dd8bda8962c48f": "Eingefügter Text",
+  "799ec087e40f686e": "Datei"
 }

@@ -33,6 +33,11 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part } from "gt-i18n";
 import {
+  isAttachmentOnlyBootstrapPrompt,
+  replaceComposerContextReferences,
+} from "@t3tools/shared/composerContextReferences";
+import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
+import {
   ArrowUp,
   ArrowUpLeft,
   CalendarClock,
@@ -68,6 +73,7 @@ import * as ThreadApi from "../services/ThreadApi.ts";
 import * as SidebarApi from "../services/SidebarApi.ts";
 import { Composer } from "./Composer.ts";
 import { ComposerAsk, ComposerRequest } from "./composer/composerState.ts";
+import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
@@ -250,6 +256,8 @@ export const ThreadViewModel = Schema.Struct({
   editingQueuedRunId: Schema.NullOr(RunId),
   /** The queue lists every message instead of the first few. */
   showAllQueued: Schema.Boolean,
+  /** Files are dragged over the chat, which shows apps/web's "Drop files to attach". */
+  fileDragActive: Schema.Boolean,
   atBottom: Schema.Boolean,
   scrollRequest: ScrollRequest,
   /**
@@ -958,6 +966,7 @@ const ThreadViewBase = Html.component({
     composerRequest: null,
     panelRequest: null,
     confirmingDelete: null,
+    fileDragActive: false,
   }),
 })
   .make({
@@ -989,6 +998,7 @@ const ThreadViewBase = Html.component({
         requestSeq: 0,
         editingQueuedRunId: null,
         showAllQueued: false,
+        fileDragActive: false,
         atBottom: true,
         scrollRequest: { rowId: null, nonce: 0 },
         settledNonce: -1,
@@ -1417,6 +1427,12 @@ const ThreadViewBase = Html.component({
         );
       },
       RequestedComposerInsert: ($, { text }) => askComposer($, ComposerAsk.Insert({ text })),
+      EnteredFileDrop: ($) => ($.model.fileDragActive ? $ : $.evolve({ fileDragActive: true })),
+      LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $),
+      DroppedFiles: ($, { files }) =>
+        askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
+      PastedOutsideComposer: ($, { text }) =>
+        askComposer($, ComposerAsk.PasteAtEnd({ text, asText: false })),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
@@ -1921,7 +1937,25 @@ const ThreadViewBase = Html.component({
               .attr("role", "region")
               .attr("aria-label", m(msg("Conversation")))
               .class("relative flex min-h-0 flex-1 flex-col")
+              // apps/web: the whole chat takes file drops, not just the composer.
+              .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+              .on("drop", ({ files }) =>
+                meta?.providerSubagent != null
+                  ? ThreadViewMessage.LeftFileDrop()
+                  : ThreadViewMessage.DroppedFiles({ files: [...files] }),
+              )
+              .on("dragenter", ThreadViewMessage.EnteredFileDrop())
+              .on("dragleave", ThreadViewMessage.LeftFileDrop())
+              .on(
+                "paste",
+                ({ text }) =>
+                  meta?.providerSubagent == null && text.length > 0 && pasteGoesToComposer()
+                    ? ThreadViewMessage.PastedOutsideComposer({ text })
+                    : undefined,
+                { preventDefault: true },
+              )
               .children(
+                model.fileDragActive && meta?.providerSubagent == null && FileDropOverlay(h, m),
                 model.floatingPreviewTabId !== null &&
                   !hidden &&
                   PreviewMiniPlayer(h, {
@@ -2471,6 +2505,30 @@ function startRename<R, L>(step: ThreadViewStep<R, L>, title: string) {
     .run(HtmlCommand.focus(TitleInput, () => Component.noop));
 }
 
+/**
+ * apps/web's paste-to-focus: a paste that lands on the conversation itself (a click there blurs
+ * the prompt) has no field to go into, so the composer takes it.
+ */
+const pasteGoesToComposer = () => {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  return (
+    active === null ||
+    (active.closest(PASTE_TARGETS) === null &&
+      active.closest('[data-v2-item-type="secret_request"]') === null &&
+      openFloatingLayer() === null)
+  );
+};
+
+const PASTE_TARGETS = [
+  "input",
+  "textarea",
+  "select",
+  '[contenteditable="true"]',
+  '[contenteditable="plaintext-only"]',
+  '[role="textbox"]',
+  "[data-terminal-owner]",
+].join(",");
+
 /** Hands the composer an ask. */
 function askComposer<R, L>(step: ThreadViewStep<R, L>, ask: ComposerAsk) {
   const seq = step.model.requestSeq + 1;
@@ -2710,6 +2768,14 @@ function renderGuestPendingMessages(h: H, m: M, share: NonNullable<ThreadMeta["g
 
 const QUEUE_VISIBLE_ROWS = 3;
 
+/** apps/web QueuedRunsControl: references read as their labels, and file links as plain paths. */
+const queuedPreviewText = (text: string) =>
+  isAttachmentOnlyBootstrapPrompt(text)
+    ? ""
+    : composerFileLinksToPlainText(
+        replaceComposerContextReferences(text, (reference) => reference.label),
+      ).trim();
+
 /** apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now. */
 function queuedSendLabel(m: M, send: ThreadMeta["queued"][number]["send"]) {
   switch (send) {
@@ -2821,13 +2887,26 @@ function renderQueuedMessages(
                           LucideIcon(h, fold.icon, { size: 14 }),
                           h.span.class("min-w-0 truncate").children(fold.label),
                         ),
+                    // apps/web QueuedRunsControl: small thumbnails that open the lightbox.
                     queued.images.length > 0 &&
                       h.span.class("flex flex-wrap items-center gap-1").children(
                         queued.images.map((image) =>
-                          AttachmentImage(h, {
-                            key: image.attachmentId,
-                            props: { ...image, guestShareId: null },
-                          }),
+                          h.span
+                            .key(image.attachmentId)
+                            .class(
+                              "size-8 overflow-hidden rounded-md border border-border/70 bg-background",
+                            )
+                            .children(
+                              AttachmentImage(h, {
+                                key: image.attachmentId,
+                                props: {
+                                  ...image,
+                                  guestShareId: null,
+                                  fit: "cover",
+                                  gallery: queued.images,
+                                },
+                              }),
+                            ),
                         ),
                       ),
                     queued.files.length > 0 &&
@@ -2838,8 +2917,10 @@ function renderQueuedMessages(
                             h.span.key(`${fileIndex}:${name}`).class("truncate").children(name),
                           ),
                         ),
-                    queued.text &&
-                      h.p.class("whitespace-pre-wrap break-words").children(queued.text),
+                    queuedPreviewText(queued.text) &&
+                      h.p
+                        .class("whitespace-pre-wrap break-words")
+                        .children(queuedPreviewText(queued.text)),
                   ),
                 h.div
                   .class("flex items-center gap-0.5 pe-1 text-xs text-muted-foreground")

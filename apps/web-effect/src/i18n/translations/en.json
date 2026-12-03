@@ -5842,16 +5842,6 @@
   "491887c4084c9d9a": "Could not disconnect server",
   "509a461bc24d0107": "Attachments",
   "ca2186d929e928bc": ["Remove ", ["name"]],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uploading ", ["count"], " file..."],
-        "other": ["Uploading ", ["count"], " files..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Finding pull request...",
   "162c2231ff3c1679": "Searching workspace files...",
@@ -13846,5 +13836,35 @@
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lineage and side chats",
   "ae019410a77801db": "Agent tasks",
-  "8adb8d5bf0dd8021": "Machine load"
+  "8adb8d5bf0dd8021": "Machine load",
+  "490be4c634be6a14": "Upload failed",
+  "663b7ebb68c09c16": ["Retry upload for ", ["name"]],
+  "422734bb99eac85f": ["You can attach up to ", ["max"], " files per message."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images."
+  ],
+  "e2255e49d1938b75": "This server does not support file attachments.",
+  "d4e09351930b6f94": ["'", ["name"], "' is empty or could not be read."],
+  "7761fa9716fb211b": "Pasted text is too large for this message",
+  "9b670a4e1fb62e4a": "Remove some text or an attachment, then paste again.",
+  "76818662686601b1": "Pasted text is too large to attach",
+  "8c71758430c45dfe": "Reduce the clipboard contents or save a smaller excerpt as a file.",
+  "c6ccb0295c76cfbb": ["Large paste attached as ", ["name"]],
+  "e21de5544877528d": [["size"], " · Use ", ["shortcut"], " to keep a large paste inline."],
+  "4cee620a7d568061": "Drop files to attach",
+  "5c2603b05a2d3421": ["Download ", ["label"]],
+  "3bc2316a45168232": ["Preview annotation, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Show details"],
+  "cf1423f8ff93a25e": "Screenshot unavailable",
+  "114274f13a0c0d40": "This context is no longer available.",
+  "c8cd74c7315ff2e9": ["Unavailable context, ", ["label"]],
+  "d8b012879dd4aea8": ["Image attachment, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Video attachment, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["File attachment, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": ["Could not download ", ["name"]],
+  "42c2b330d1501e1d": "The attachment is unavailable.",
+  "d7dd8bda8962c48f": "Pasted text",
+  "799ec087e40f686e": "File"
 }

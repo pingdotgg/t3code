@@ -81,11 +81,17 @@ import {
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
-import { isPasteAsTextShortcut, pastedTextDisposition } from "@t3tools/client-runtime/text-paste";
+import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../../lib/pasteAsText.ts";
+import {
+  clipboardHtmlImageContent,
+  imagesToAttachBesidePastedText,
+  pasteDecision,
+  shouldHandleComposerAttachmentPaste,
+} from "../attachmentFiles.ts";
 import { citationCommentAnchorId } from "./citationAnchor.ts";
 import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
 import { markdownMathRanges } from "../../../lib/wordsMarkdown.ts";
@@ -118,6 +124,8 @@ export interface PromptEditorState {
   readonly locale: string | undefined;
   /** Attributes for the editable element, such as its label and `data-composer-key`. */
   readonly attributes: Readonly<Record<string, string>>;
+  /** The largest pasted text the draft can attach as a file; null when it can attach none. */
+  readonly pasteAttachLimit: number | null;
 }
 
 export type PromptEditorEvent =
@@ -128,7 +136,13 @@ export type PromptEditorEvent =
       readonly textChanged: boolean;
     }
   | { readonly _tag: "PastedFiles"; readonly files: ReadonlyArray<File> }
-  | { readonly _tag: "PastedLongText"; readonly text: string }
+  /** Long text to attach as a file in place of `selection` (offsets into the value). */
+  | {
+      readonly _tag: "PastedLongText";
+      readonly text: string;
+      readonly selection: { readonly start: number; readonly end: number };
+    }
+  | { readonly _tag: "PastedTooLarge"; readonly reason: "message" | "attachment" }
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
@@ -842,22 +856,64 @@ export function createPromptEditor(
       handlePaste: (view, event) => {
         const data = event.clipboardData;
         if (!data) return false;
+        // Folders come as files too; the composer turns them into `@path` mentions.
         const files: File[] = [];
         for (const item of data.items) {
           const file = item.kind === "file" ? item.getAsFile() : null;
           if (file) files.push(file);
         }
-        if (files.length > 0) {
+        const asText = Date.now() <= pasteAsTextUntil;
+        pasteAsTextUntil = 0;
+        // apps/web's onComposerPaste: Word adds a picture of its text, Copy Image adds the image's
+        // URL, and a chat message adds its pictures beside its text.
+        const plainText = data.getData("text/plain");
+        const htmlImageContent =
+          files.length > 0 && plainText.length > 0
+            ? clipboardHtmlImageContent(data.getData("text/html"))
+            : "none";
+        if (
+          files.length > 0 &&
+          shouldHandleComposerAttachmentPaste({
+            files,
+            plainText,
+            bypassAutoAttachment: asText,
+            htmlIsOnlyImage: htmlImageContent === "only-image",
+          })
+        ) {
           event.preventDefault();
           emit({ _tag: "PastedFiles", files });
           return true;
         }
-        const asText = Date.now() <= pasteAsTextUntil;
-        pasteAsTextUntil = 0;
+        const besideText = imagesToAttachBesidePastedText({
+          files,
+          plainText,
+          bypassAutoAttachment: asText,
+          htmlHasImageAndText: htmlImageContent === "image-and-text",
+        });
+        if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
         const text = pastedText(data, asText || isInCode(view));
-        if (!asText && pastedTextDisposition({ text, canAttach: true }) === "attachment") {
+        const map = serializeEditorDoc(view.state.doc);
+        const selection = {
+          start: flatToMarkdown(map, pmToFlat(map, view.state.selection.from)),
+          end: flatToMarkdown(map, pmToFlat(map, view.state.selection.to)),
+        };
+        const decision = pasteDecision({
+          text,
+          asText,
+          valueLength: map.value.length,
+          selection,
+          attachLimit: state.pasteAttachLimit,
+        });
+        if (decision !== "inline") {
           event.preventDefault();
-          emit({ _tag: "PastedLongText", text });
+          emit(
+            decision === "attach"
+              ? { _tag: "PastedLongText", text, selection }
+              : {
+                  _tag: "PastedTooLarge",
+                  reason: decision === "too-large-for-message" ? "message" : "attachment",
+                },
+          );
           return true;
         }
         if (!insertClipboardText(view, text)) return false;

@@ -38,6 +38,8 @@ const PromptEditorArgs = {
   openCitationStart: Schema.NullOr(Schema.Number),
   locale: Schema.NullOr(Schema.String),
   attributes: Schema.Record(Schema.String, Schema.String),
+  /** The largest pasted text the draft can attach as a file; null when it can attach none. */
+  pasteAttachLimit: Schema.NullOr(Schema.Number),
 };
 
 type Args = Schema.Struct.Type<typeof PromptEditorArgs>;
@@ -54,6 +56,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   openCitationStart: args.openCitationStart,
   locale: args.locale ?? undefined,
   attributes: args.attributes,
+  pasteAttachLimit: args.pasteAttachLimit,
 });
 
 /**

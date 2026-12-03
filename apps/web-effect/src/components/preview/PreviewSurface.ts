@@ -4,7 +4,10 @@ import {
   previewStreamControlLabel,
   previewStreamHostSetupMessage,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
-import { fileAttachmentTooLargeMessage } from "@t3tools/client-runtime/state/attachments";
+import {
+  clampFileAttachmentUploadBytes,
+  fileAttachmentTooLargeMessage,
+} from "@t3tools/client-runtime/state/attachments";
 import {
   DEFAULT_CLIENT_SETTINGS,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
@@ -24,6 +27,7 @@ import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -35,6 +39,7 @@ import { resolveHandledCommand } from "../../lib/keybindings.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as PreviewApi from "../../services/PreviewApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import * as ServerConfig from "../../services/ServerConfig.ts";
 import {
   ArrowLeft,
   ArrowRight,
@@ -201,6 +206,7 @@ type SavedArtifact = typeof SavedArtifact.Type;
 
 const AttachFailure = UiSchema.TaggedEnum({
   WrongChat: {},
+  Unsupported: {},
   TooLarge: { name: Schema.String, maxBytes: Schema.Number },
   Failed: { message: Schema.String },
 });
@@ -1435,7 +1441,9 @@ function CaptureStatus(h: Html.H<PreviewSurfaceMessage>, model: PreviewSurfaceMo
         ? m(msg("Open the chat this capture came from and try again."))
         : failure._tag === "TooLarge"
           ? fileAttachmentTooLargeMessage(failure.name, failure.maxBytes, m)
-          : failure.message;
+          : failure._tag === "Unsupported"
+            ? m(msg("This server does not support file attachments."))
+            : failure.message;
   return row(
     failure === null ? "status" : "alert",
     failure !== null
@@ -1612,22 +1620,38 @@ class AttachCapture extends Command.Service<AttachCapture>()("t3/preview/AttachC
     Effect.gen(function* () {
       const host = yield* DesktopPreviewHost.DesktopPreviewHost;
       const inbox = yield* PreviewComposerInbox;
+      // apps/web's attachmentLimitFor: the chat's server decides; until it answers, the app's cap.
+      const fileLimit = yield* Ref.make<number | null>(PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+      const serverConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+      if (Option.isSome(serverConfig)) {
+        yield* serverConfig.value.config.pipe(
+          Stream.runForEach((config) => {
+            const advertised = config.environment.capabilities.fileAttachments?.maxUploadBytes;
+            return Ref.set(
+              fileLimit,
+              advertised === undefined ? null : clampFileAttachmentUploadBytes(advertised),
+            );
+          }),
+          Effect.forkScoped,
+        );
+      }
       return ({ threadId, artifact }) =>
         Effect.gen(function* () {
           const name = artifact.path.split(/[\\/]/).pop() || "capture";
           if (!(yield* inbox.accepting(threadId))) {
             return PreviewSurfaceMessage.AttachedCapture({ failure: AttachFailure.WrongChat() });
           }
+          const maxBytes = yield* Ref.get(fileLimit);
+          if (maxBytes === null) {
+            return PreviewSurfaceMessage.AttachedCapture({ failure: AttachFailure.Unsupported() });
+          }
           // Checked before reading so an oversized recording never crosses IPC.
-          if (artifact.sizeBytes > PROVIDER_SEND_TURN_MAX_FILE_BYTES) {
+          if (artifact.sizeBytes > maxBytes) {
             return PreviewSurfaceMessage.AttachedCapture({
-              failure: AttachFailure.TooLarge({
-                name,
-                maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-              }),
+              failure: AttachFailure.TooLarge({ name, maxBytes }),
             });
           }
-          const bytes = yield* host.readArtifact(artifact.id, PROVIDER_SEND_TURN_MAX_FILE_BYTES);
+          const bytes = yield* host.readArtifact(artifact.id, maxBytes);
           const file = new File([new Uint8Array(bytes)], name, { type: artifact.mimeType });
           const delivered = yield* inbox.deliver(threadId, {
             files: [file],

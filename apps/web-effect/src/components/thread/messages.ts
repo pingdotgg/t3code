@@ -201,5 +201,11 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   StartedFileDrag: { path: Schema.String },
   FailedFileDrag: { message: Schema.String },
+  /** apps/web's workspace file drop: files dragged over the chat, dropped, or taken away. */
+  EnteredFileDrop: {},
+  LeftFileDrop: {},
+  DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  /** apps/web's paste-to-focus: a paste made with focus in the conversation goes to the composer. */
+  PastedOutsideComposer: { text: Schema.String },
 });
 export type ThreadViewMessage = typeof ThreadViewMessage.Type;

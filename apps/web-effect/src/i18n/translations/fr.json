@@ -6009,16 +6009,6 @@
   "491887c4084c9d9a": "Impossible de déconnecter le serveur",
   "509a461bc24d0107": "Pièces jointes",
   "ca2186d929e928bc": ["Retirer ", ["name"]],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Envoi de ", ["count"], " fichier..."],
-        "other": ["Envoi de ", ["count"], " fichiers..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Recherche de la pull request...",
   "162c2231ff3c1679": "Recherche des fichiers de l’espace de travail...",
@@ -14148,5 +14138,40 @@
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Lignée et discussions annexes",
   "ae019410a77801db": "Tâches de l’agent",
-  "8adb8d5bf0dd8021": "Charge de la machine"
+  "8adb8d5bf0dd8021": "Charge de la machine",
+  "490be4c634be6a14": "Échec de l’envoi",
+  "663b7ebb68c09c16": ["Relancer l’envoi de ", ["name"]],
+  "422734bb99eac85f": ["Vous pouvez joindre jusqu’à ", ["max"], " fichiers par message."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' n’est pas un type d’image pris en charge. Joignez des images GIF, HEIC, HEIF, JPEG, PNG ou WebP."
+  ],
+  "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
+  "d4e09351930b6f94": ["'", ["name"], "' est vide ou illisible."],
+  "7761fa9716fb211b": "Le texte collé est trop long pour ce message",
+  "9b670a4e1fb62e4a": "Retirez du texte ou une pièce jointe, puis collez à nouveau.",
+  "76818662686601b1": "Le texte collé est trop long pour être joint",
+  "8c71758430c45dfe": "Réduisez le contenu du presse-papiers ou enregistrez un extrait plus court dans un fichier.",
+  "c6ccb0295c76cfbb": ["Long collage joint sous le nom ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Utilisez ",
+    ["shortcut"],
+    " pour garder un long collage dans le texte."
+  ],
+  "4cee620a7d568061": "Déposez des fichiers pour les joindre",
+  "5c2603b05a2d3421": ["Télécharger ", ["label"]],
+  "3bc2316a45168232": ["Annotation de l’aperçu, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Afficher les détails"],
+  "cf1423f8ff93a25e": "Capture d’écran indisponible",
+  "114274f13a0c0d40": "Ce contexte n’est plus disponible.",
+  "c8cd74c7315ff2e9": ["Contexte indisponible, ", ["label"]],
+  "d8b012879dd4aea8": ["Image jointe, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Vidéo jointe, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Fichier joint, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": ["Impossible de télécharger ", ["name"]],
+  "42c2b330d1501e1d": "La pièce jointe est indisponible.",
+  "d7dd8bda8962c48f": "Texte collé",
+  "799ec087e40f686e": "Fichier"
 }

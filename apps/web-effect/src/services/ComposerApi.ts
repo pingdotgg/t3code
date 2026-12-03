@@ -204,6 +204,7 @@ export class ComposerApi extends Context.Service<
     readonly saveStash: (input: {
       readonly text: string;
       readonly attachments: ReadonlyArray<UploadedAttachment>;
+      readonly previews?: Readonly<Record<string, string>> | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /** `message.dispatch` with options, queue or steer delivery, and fresh sessions. */
@@ -576,6 +577,7 @@ function catalogProviderFromServer(provider: ServerProvider): ComposerCatalogPro
 const catalogFromConfig = (config: ServerConfig): ComposerCatalog => ({
   providers: config.providers.filter((p) => p.enabled).map(catalogProviderFromServer),
   freshContextSupported: config.environment.capabilities.freshContext === true,
+  fileAttachmentMaxBytes: config.environment.capabilities.fileAttachments?.maxUploadBytes ?? null,
   multipleModelsSupported: config.environment.capabilities.requiredWorktreeBootstrap === true,
   environmentId: config.environment.environmentId,
   serverVersion: config.environment.serverVersion ?? null,
@@ -598,7 +600,18 @@ export function messageContext(
         threadContextRecord({ environmentId, threadId: mention.threadId }, mention.title),
       )
       .filter((record) => linked.has(record.contextId)),
-    ...attachmentContextRecords(text, attachments),
+    ...attachmentContextRecords(
+      text,
+      attachments,
+      // An annotation's screenshot travels with the annotation, without a reference of its own.
+      annotations.flatMap((record) =>
+        record.kind === "preview-annotation" &&
+        record.screenshotContextId !== undefined &&
+        linked.has(record.contextId)
+          ? [record.screenshotContextId]
+          : [],
+      ),
+    ),
     ...annotations.filter((record) => linked.has(record.contextId)),
   ];
   return records.length > 0 ? { context: { version: 1 as const, records } } : {};
@@ -665,10 +678,17 @@ const toModelSelection = (
 export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* (input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<UploadedAttachment>;
+  readonly previews?: Readonly<Record<string, string>> | undefined;
 }) {
   const id = yield* nextId("stash");
   const createdAt = DateTime.formatIso(yield* DateTime.now);
-  return { id, createdAt, text: input.text, attachments: [...input.attachments] };
+  return {
+    id,
+    createdAt,
+    text: input.text,
+    attachments: [...input.attachments],
+    ...(input.previews === undefined ? {} : { previews: { ...input.previews } }),
+  };
 });
 
 const make = Effect.gen(function* () {

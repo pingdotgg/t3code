@@ -663,7 +663,7 @@ export const pullRequestLink = (pullRequest: PullRequestMention) =>
 
 type AttachmentRef = Pick<UploadedAttachment, "type" | "id" | "name" | "mimeType" | "sizeBytes">;
 
-const attachmentContextId = (attachment: AttachmentRef) =>
+export const attachmentContextId = (attachment: AttachmentRef) =>
   toKindScopedComposerContextId(attachment.type, attachment.id);
 
 /** apps/web's imageContextReference / fileContextReference as prompt text: `![name](t3-context://…)`. */
@@ -753,9 +753,14 @@ export function removeAttachmentReference(text: string, attachment: AttachmentRe
 export function attachmentContextRecords(
   text: string,
   attachments: ReadonlyArray<AttachmentRef>,
+  /** Context ids linked from elsewhere, such as an annotation's screenshot. */
+  alsoLinked: ReadonlyArray<string> = [],
 ): ReadonlyArray<ImageContextRecord | FileContextRecord> {
   if (attachments.length === 0) return [];
-  const linked = new Set(collectComposerContextReferences(text).map((ref) => ref.contextId));
+  const linked = new Set([
+    ...collectComposerContextReferences(text).map((ref) => ref.contextId),
+    ...alsoLinked,
+  ]);
   return attachments.flatMap((attachment) => {
     const contextId = attachmentContextId(attachment);
     if (!linked.has(contextId)) return [];

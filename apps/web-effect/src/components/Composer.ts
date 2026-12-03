@@ -1,11 +1,15 @@
-import { Command, Component, Mount, Router, Subscription } from "effect/ui";
+import { Command, Component, Mount, Router, Subscription, type View } from "effect/ui";
 import { Html, HtmlCommand, HtmlFiles, HtmlSubscription } from "effect/ui/html";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import { collectComposerPromptInlineTokens } from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
+import {
+  fileAttachmentTooLargeMessage,
+  formatAttachmentSize,
+} from "@t3tools/client-runtime/state/attachments";
 import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
@@ -15,6 +19,7 @@ import {
   OrchestrationV2LimitRecoveryUpdate,
   type PreviewAnnotationContextRecord,
   ProjectId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   type PullRequestListEntry,
@@ -26,7 +31,9 @@ import {
 } from "@t3tools/contracts";
 import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import {
+  collectComposerContextReferences,
   formatComposerContextReference,
+  replaceComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
@@ -45,6 +52,7 @@ import {
   Mic,
   Minimize2,
   Paperclip,
+  RefreshCw,
   X,
 } from "lucide";
 import * as Layer from "effect/Layer";
@@ -85,7 +93,7 @@ import {
   ListMentionablePullRequests,
   mentionQueryArgs,
 } from "./pullRequest/pullRequestListQueries.ts";
-import { Alert, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
+import { Alert, fileTypeIconStyle, LucideIcon, Spinner, Toast, Tooltip } from "../ui/index.ts";
 import {
   awaitingReconnectGrace,
   ComposerBannerStack,
@@ -116,6 +124,7 @@ import {
   isRuntimeModeValue,
   menuEmptyState,
   modelKey,
+  attachmentContextId,
   attachmentContextRecords,
   insertAttachmentReferences,
   insertContextReference,
@@ -149,7 +158,16 @@ import {
   StoredDraft,
   type ThreadMention,
 } from "../domain/composer/composerSchemas.ts";
-import { composerImageFile } from "./composer/attachmentFiles.ts";
+import {
+  classifyComposerAttachmentFile,
+  composerFileAttachmentMimeType,
+  composerImageFile,
+  fileAttachmentStagingLimit,
+  imageDedupKey,
+  pasteDecision,
+} from "./composer/attachmentFiles.ts";
+import { composerImageThumbnail } from "./composer/attachmentThumbnail.ts";
+import { ImageLightbox, LightboxGallery } from "../ui/ImageLightbox.ts";
 import {
   ComposerAsk,
   ComposerEvents,
@@ -159,6 +177,7 @@ import {
   type ComposerView,
   ComposerProps,
   DismissedProviderStatuses,
+  type PendingAttachment,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
@@ -257,6 +276,8 @@ const fitImageForUpload = (file: File) => {
 class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", {
   args: {
     file: Schema.instanceOf(File),
+    /** The staged tile this upload is for. */
+    pendingId: Schema.optional(Schema.String),
     /** A desktop capture's id, whose tile already shows `previewUrl`. */
     snapShotId: Schema.optional(Schema.String),
     previewUrl: Schema.optional(Schema.String),
@@ -266,7 +287,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const server = yield* T3Server.T3Server;
-      return ({ file: source, snapShotId, previewUrl }) =>
+      return ({ file: source, pendingId, snapShotId, previewUrl }) =>
         fitImageForUpload(source).pipe(
           Effect.flatMap((file) =>
             HtmlFiles.readAsBytes(file).pipe(
@@ -276,25 +297,40 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
                   : msg("Could not read this file."),
               ),
               Effect.flatMap((bytes) =>
-                server.uploadAttachment({
-                  name: file.name || "pasted-image.png",
-                  mimeType: file.type || "application/octet-stream",
-                  bytes,
-                }),
+                server
+                  .uploadAttachment({
+                    name: file.name || "pasted-image.png",
+                    mimeType: file.type || "application/octet-stream",
+                    bytes,
+                  })
+                  .pipe(
+                    Effect.map((attachment) => ({
+                      attachment,
+                      dedupKey: attachment.type === "image" ? imageDedupKey(file, bytes) : null,
+                    })),
+                  ),
               ),
-              Effect.flatMap((attachment) =>
-                Effect.sync(() =>
-                  ComposerMessage.SucceededUploadFile({
-                    attachment,
-                    previewUrl:
-                      attachment.type !== "image"
-                        ? null
-                        : (previewUrl ??
-                          (typeof URL.createObjectURL === "function"
-                            ? URL.createObjectURL(file)
-                            : null)),
-                    ...(snapShotId === undefined ? {} : { snapShotId }),
-                  }),
+              Effect.flatMap(({ attachment, dedupKey }) =>
+                (attachment.type === "image"
+                  ? Effect.promise(() => composerImageThumbnail(file))
+                  : Effect.succeed(null)
+                ).pipe(
+                  Effect.map((thumbnail) =>
+                    ComposerMessage.SucceededUploadFile({
+                      attachment,
+                      previewUrl:
+                        attachment.type !== "image"
+                          ? null
+                          : (thumbnail ??
+                            previewUrl ??
+                            (typeof URL.createObjectURL === "function"
+                              ? URL.createObjectURL(file)
+                              : null)),
+                      ...(snapShotId === undefined ? {} : { snapShotId }),
+                      ...(pendingId === undefined ? {} : { pendingId }),
+                      ...(dedupKey === null ? {} : { dedupKey }),
+                    }),
+                  ),
                 ),
               ),
             ),
@@ -308,6 +344,8 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
               return ComposerMessage.FailedUploadFile({
                 message: typeof error === "string" ? error : T3Server.t3ServerErrorText(error),
                 ...(snapShotId === undefined ? {} : { snapShotId }),
+                ...(pendingId === undefined ? {} : { pendingId }),
+                ...(typeof error === "string" ? { refused: true } : {}),
               });
             }),
           ),
@@ -387,15 +425,18 @@ class RemoveStash extends Command.Service<RemoveStash>()("t3/ComposerRemoveStash
   );
 }
 
+/** The draft's image thumbnails, which a failed send puts back with its attachments. */
+const DraftPreviews = Schema.Record(Schema.String, Schema.String);
+
 export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPrompt", {
-  args: { input: SendPromptInput },
+  args: { input: SendPromptInput, previews: Schema.optional(DraftPreviews) },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      return ({ input }) =>
+      return ({ input, previews }) =>
         api.sendPrompt(input).pipe(
           Effect.match({
             onSuccess: () => Component.noop,
@@ -404,6 +445,7 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
                 message: ComposerApi.composerErrorText(error),
                 text: input.text,
                 attachments: [...input.attachments],
+                previews: previews ?? {},
               }),
           }),
         );
@@ -413,14 +455,18 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
 
 /** `/side`: forks a side chat, sends the question there when there is one, and opens it. */
 class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSideChat", {
-  args: { input: SendPromptInput, runtimeMode: Schema.NullOr(RuntimeModeValue) },
+  args: {
+    input: SendPromptInput,
+    runtimeMode: Schema.NullOr(RuntimeModeValue),
+    previews: Schema.optional(DraftPreviews),
+  },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       // The side chat takes this composer's permission mode, and its message this model.
-      return ({ input, runtimeMode }) =>
+      return ({ input, runtimeMode, previews }) =>
         api.forkSideChat(input.threadId, runtimeMode).pipe(
           Effect.tap((threadId) =>
             input.text.length > 0 || input.attachments.length > 0
@@ -434,6 +480,7 @@ class StartSideChat extends Command.Service<StartSideChat>()("t3/ComposerStartSi
                 message: ComposerApi.composerErrorText(error),
                 text: `/side ${input.text}`.trim(),
                 attachments: [...input.attachments],
+                previews: previews ?? {},
               }),
           }),
         );
@@ -833,6 +880,8 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
       ComposerMessage.ReceivedInsert({ seq, text, ...(thread ? { thread } : {}) }),
     Replace: ({ id, text }) => ComposerMessage.ReceivedReplaceRequest({ seq, id, text }),
     Focus: () => ComposerMessage.ReceivedFocusRequest({ seq }),
+    Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
+    PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
   });
 
 // Nothing reads whether the prompt was rendered, so these send no message.
@@ -856,9 +905,12 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
         textChanged: event.textChanged,
       });
     case "PastedFiles":
-      return ComposerMessage.ChoseFiles({ files: [...event.files] });
+      // A pasted folder becomes an `@path` mention, as a dropped one does.
+      return ComposerMessage.DroppedFiles({ files: [...event.files] });
     case "PastedLongText":
-      return ComposerMessage.PastedLongText({ text: event.text });
+      return ComposerMessage.PastedLongText({ text: event.text, selection: event.selection });
+    case "PastedTooLarge":
+      return ComposerMessage.PastedTooLarge({ reason: event.reason });
     case "PressedCitationComment":
       return ComposerMessage.PressedCitationComment({ start: event.start });
     case "PressedCitationSource":
@@ -869,6 +921,22 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.AnchoredCitation({ start: event.start });
   }
 };
+
+/** The draft's images in the lightbox; a composer outside the app shell has none to open. */
+const ShowComposerLightbox = Command.make(
+  "t3/ComposerShowLightbox",
+  { args: LightboxGallery.fields },
+  (gallery) =>
+    Effect.serviceOption(ImageLightbox).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (lightbox) => lightbox.show(gallery),
+        }),
+      ),
+      Effect.as(Component.noop),
+    ),
+);
 
 const RevokePreview = Command.make(
   "t3/ComposerRevokePreview",
@@ -1112,6 +1180,7 @@ const promptEditorArgs = (
   openCitationStart: model.citationComment?.start ?? null,
   locale: locale ?? null,
   attributes,
+  pasteAttachLimit: pasteAttachLimit(model),
 });
 
 const activeElementMatches = (selector: string) =>
@@ -1265,23 +1334,27 @@ function ComposerFooter(
         .attr("data-chat-composer-footer", "true")
         .class("flex min-w-0 flex-nowrap items-center px-2 pb-2")
         .children(
-          h.div.class("me-2").children(
-            WithTooltip(h, {
-              id: "attach",
-              label: m(msg("Attach files")),
-              element: h.button
-                .attr("type", "button")
-                .attr("aria-label", m(msg("Attach files")))
-                .class(COMPOSER_ICON_BUTTON)
-                .on("click", ComposerMessage.PressedAttach())
-                .children(
-                  LucideIcon(h, Paperclip, { size: 16 }).attr(
-                    "class",
-                    "pointer-events-none size-4 shrink-0 translate-y-px",
+          // apps/web hides Attach when the server takes no uploads.
+          fileAttachmentStagingLimit(
+            model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
+          ) !== null &&
+            h.div.class("me-2").children(
+              WithTooltip(h, {
+                id: "attach",
+                label: m(msg("Attach files")),
+                element: h.button
+                  .attr("type", "button")
+                  .attr("aria-label", m(msg("Attach files")))
+                  .class(COMPOSER_ICON_BUTTON)
+                  .on("click", ComposerMessage.PressedAttach())
+                  .children(
+                    LucideIcon(h, Paperclip, { size: 16 }).attr(
+                      "class",
+                      "pointer-events-none size-4 shrink-0 translate-y-px",
+                    ),
                   ),
-                ),
-            }),
-          ),
+              }),
+            ),
           h.div
             .attr("data-chat-composer-actions", "right")
             .class("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")
@@ -1477,6 +1550,174 @@ function ComposerFooter(
                     }),
                 ),
             ),
+        ),
+  });
+}
+
+const TILE_BUTTON =
+  "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground";
+
+/**
+ * apps/web's ComposerAttachmentStrip: image tiles open the lightbox, file rows name their type
+ * and size, and a staged file shows its upload or, failed, Retry with the reason.
+ */
+function AttachmentRow(h: Html.H<ComposerMessage>, model: ComposerView, m: Messages) {
+  const attachments = model.attachments.filter(
+    (attachment) => model.screenshots[attachment.id] === undefined,
+  );
+  const pending = model.pending.filter((entry) => entry.annotation === null);
+  if (attachments.length === 0 && pending.length === 0 && model.snapShotLandings.length === 0) {
+    return null;
+  }
+  const remove = (label: string, message: ComposerMessage) =>
+    h.button
+      .attr("type", "button")
+      .attr("aria-label", label)
+      .class(TILE_BUTTON)
+      .on("click", message)
+      .children(LucideIcon(h, X, { size: 12 }));
+  const fileRow = (
+    key: string,
+    name: string,
+    sizeBytes: number,
+    status: View.Children<ComposerMessage, never>,
+    removeButton: View.Content<ComposerMessage, never>,
+  ) => {
+    const style = fileTypeIconStyle(name, 14);
+    return h.span
+      .key(key)
+      .class(
+        "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground",
+      )
+      .children(
+        style !== null
+          ? h.span.attr("aria-hidden", "true").attr("style", style).class("inline-block shrink-0")
+          : LucideIcon(h, FileIcon, { size: 14 }).attr(
+              "class",
+              "pointer-events-none size-3.5 shrink-0 text-[#24a0dd]",
+            ),
+        h.span.class("min-w-0 truncate").children(name),
+        h.span
+          .class("shrink-0 text-muted-foreground tabular-nums")
+          .children(formatAttachmentSize(sizeBytes, m)),
+        ...status,
+        removeButton,
+      );
+  };
+  const imageTile = (
+    key: string,
+    name: string,
+    src: string | null,
+    open: ComposerMessage | null,
+    overlay: View.Children<ComposerMessage, never>,
+    removeButton: View.Content<ComposerMessage, never>,
+  ) =>
+    h.div
+      .key(key)
+      .class("group relative size-16 overflow-hidden rounded-lg border border-border bg-background")
+      .children(
+        src === null
+          ? h.span
+              .class("flex size-full items-center justify-center text-muted-foreground")
+              .children(LucideIcon(h, ImageIcon, { size: 16 }))
+          : open === null
+            ? h.img.attr("src", src).attr("alt", name).class("size-full object-cover")
+            : h.button
+                .attr("type", "button")
+                .attr("aria-label", m(msg`Preview ${{ name }}`))
+                .class("block size-full cursor-zoom-in")
+                .on("click", open)
+                .children(h.img.attr("src", src).attr("alt", name).class("size-full object-cover")),
+        ...overlay,
+        // apps/web keeps the X visible on touch screens, which have no hover.
+        h.span
+          .class(
+            "absolute right-1 top-1 rounded-full bg-background/80 opacity-0 transition-opacity pointer-coarse:opacity-100 group-hover:opacity-100 focus-within:opacity-100",
+          )
+          .children(removeButton),
+      );
+  const pendingStatus = (entry: PendingAttachment, image: boolean) => {
+    if (entry.status === "uploading") {
+      return image
+        ? [
+            h.span
+              .key("uploading")
+              .class(
+                "pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-background/85 py-0.5",
+              )
+              .children(Spinner(h, { size: 10, resolve: m })),
+          ]
+        : [Spinner(h, { size: 10, resolve: m }).key("uploading")];
+    }
+    const retry = WithTooltip(h, {
+      id: `retry-${entry.id}`,
+      label: entry.error ?? m(msg("Upload failed")),
+      element: h.button
+        .attr("type", "button")
+        .attr("aria-label", m(msg`Retry upload for ${{ name: entry.file.name }}`))
+        .class(
+          image
+            ? "absolute bottom-1 left-1 inline-flex size-5 cursor-pointer items-center justify-center rounded-full bg-background/90 text-destructive-foreground hover:bg-background"
+            : `${TILE_BUTTON} text-destructive-foreground`,
+        )
+        .on("click", ComposerMessage.PressedRetryAttachment({ id: entry.id }))
+        .children(LucideIcon(h, RefreshCw, { size: 12 })),
+    });
+    return [retry];
+  };
+  return Tooltip.Provider(h, {
+    key: "attachment-tips",
+    props: {},
+    view: () =>
+      h.div
+        .attr("aria-label", m(msg("Attachments")))
+        .class("mb-3 flex flex-wrap gap-2")
+        .children(
+          attachments.map((att) => {
+            const preview = model.previews[att.id];
+            const removeButton = remove(
+              m(msg`Remove ${{ name: att.name }}`),
+              ComposerMessage.RemovedAttachment({ id: att.id }),
+            );
+            return att.type === "image"
+              ? imageTile(
+                  att.id,
+                  att.name,
+                  preview ?? null,
+                  preview === undefined
+                    ? null
+                    : ComposerMessage.PressedAttachmentImage({ id: att.id }),
+                  [],
+                  removeButton,
+                )
+              : fileRow(att.id, att.name, att.sizeBytes, [], removeButton);
+          }),
+          pending.map((entry) => {
+            const removeButton = remove(
+              m(msg`Remove ${{ name: entry.file.name }}`),
+              ComposerMessage.RemovedPendingAttachment({ id: entry.id }),
+            );
+            const status = pendingStatus(entry, entry.type === "image");
+            return entry.type === "image"
+              ? imageTile(entry.id, entry.file.name, entry.previewUrl, null, status, removeButton)
+              : fileRow(entry.id, entry.file.name, entry.file.size, status, removeButton);
+          }),
+          model.snapShotLandings.map((landing) =>
+            h.div
+              .key(`snap-shot-${landing.id}`)
+              .attr("aria-hidden", "true")
+              .class(
+                `relative size-16 overflow-hidden rounded-lg border border-border bg-background${landing.previewUrl === null ? " invisible" : ""}`,
+              )
+              .onMount(LandSnapShot({ id: landing.id }))
+              .children(
+                landing.previewUrl !== null &&
+                  h.img
+                    .attr("src", landing.previewUrl)
+                    .attr("alt", "")
+                    .class("size-full object-cover"),
+              ),
+          ),
         ),
   });
 }
@@ -1789,14 +2030,21 @@ const writeDraft = (
   $: ComposerStep,
   text: string,
   cursor: number | null,
-  options?: { readonly placeCaret?: boolean; readonly typed?: boolean },
+  options?: {
+    readonly placeCaret?: boolean;
+    readonly typed?: boolean;
+    /** The stored draft to save with the text, when it is not the one the composer holds. */
+    readonly stored?: Pick<ComposerModel, "attachments" | "previews">;
+    readonly persist?: boolean;
+  },
 ) => {
-  const key = storageKeyOf($.props);
+  const key = persistKeyOf($);
   const { commands, fields } = triggerSearches($, text, cursor);
   const typed = options?.typed === true;
-  if (key !== null && !typed) {
+  if (key !== null && !typed && options?.persist !== false) {
+    const stored = options?.stored ?? $.model;
     commands.push(
-      PersistDraft.make({ key, draft: { text, attachments: [...$.model.attachments] } }),
+      PersistDraft.make({ key, draft: storedDraft(text, stored.attachments, stored.previews) }),
     );
   }
   if (options?.placeCaret && cursor !== null) commands.push(focusPrompt());
@@ -1813,14 +2061,40 @@ const writeDraft = (
   }).run(...commands);
 };
 
+/**
+ * The draft as storage keeps it: only data URL thumbnails outlive the page, so only those are
+ * saved, and only for attachments still in it.
+ */
+const storedDraft = (
+  text: string,
+  attachments: ReadonlyArray<UploadedAttachment>,
+  previews: Readonly<Record<string, string>>,
+): StoredDraft => {
+  const kept = Object.fromEntries(
+    attachments.flatMap((attachment) => {
+      const preview = previews[attachment.id];
+      return preview?.startsWith("data:") ? [[attachment.id, preview]] : [];
+    }),
+  );
+  return {
+    text,
+    attachments: [...attachments],
+    ...(Object.keys(kept).length === 0 ? {} : { previews: kept }),
+  };
+};
+
+// A queued message loaded for editing is not the thread's draft, so nothing saves over it.
+const persistKeyOf = ($: ComposerStep) =>
+  $.model.replacing === null ? storageKeyOf($.props) : null;
+
 /** The save of edits the autosave is still waiting on, if any. */
 const pendingDraftSave = ($: ComposerStep) => {
-  const key = storageKeyOf($.props);
+  const key = persistKeyOf($);
   return key === null || $.model.unsavedEdits === 0
     ? null
     : PersistDraft.make({
         key,
-        draft: { text: $.model.draft, attachments: [...$.model.attachments] },
+        draft: storedDraft($.model.draft, $.model.attachments, $.model.previews),
       });
 };
 
@@ -1833,11 +2107,12 @@ const persistAttachments = (
   $: ComposerStep,
   attachments: ReadonlyArray<UploadedAttachment>,
   text: string = $.model.draft,
+  previews: Readonly<Record<string, string>> = $.model.previews,
 ) => {
-  const key = storageKeyOf($.props);
+  const key = persistKeyOf($);
   return key === null
     ? null
-    : PersistDraft.make({ key, draft: { text, attachments: [...attachments] } });
+    : PersistDraft.make({ key, draft: storedDraft(text, attachments, previews) });
 };
 
 /** A thread's context reference as the prompt carries it, the way a picked `@` mention writes it. */
@@ -1853,14 +2128,110 @@ const withMention = (mention: ThreadMention) => (list: ReadonlyArray<ThreadMenti
 
 const openUsage = Router.push(AppRoute, AppRoute.Usage()).pipe(Command.asNoop);
 
-const uploadFiles = ($: ComposerStep, files: ReadonlyArray<File>) =>
-  files.length === 0
-    ? $.model
-    : $.evolve({
-        uploading: (n) => n + files.length,
-        uploadError: null,
-        dragActive: false,
-      }).run(...files.map((file) => UploadFile.make({ file })));
+let pendingSeq = 0;
+
+interface IntakeOptions {
+  /** A long paste attached as a file, which a toast names when it lands. */
+  readonly pastedText?: boolean;
+  /** The preview annotation whose screenshot this is. */
+  readonly annotation?: string;
+  /** The prompt the files join, when the same update rewrites it first. */
+  readonly draft?: string;
+}
+
+/**
+ * apps/web's attachment intake: each file is checked before anything reads it (the per-message
+ * limit, image types, the server's file limit), then gets its tile at once and uploads.
+ */
+const intake = (
+  $: ComposerStep,
+  m: Messages,
+  files: ReadonlyArray<File>,
+  options: IntakeOptions = {},
+) => {
+  const catalog = viewOf($).catalog;
+  const fileLimit = fileAttachmentStagingLimit(
+    catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
+  );
+  // apps/web: an image only gets an inline chip when the prompt already says something.
+  const imageChips =
+    replaceComposerContextReferences(options.draft ?? $.model.draft, () => "").trim().length > 0;
+  let reserved = $.model.attachments.length + $.model.pending.length;
+  let error: string | null = null;
+  const accepted: Array<PendingAttachment> = [];
+  for (const source of files) {
+    if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      error = m(
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+      );
+      continue;
+    }
+    const kind = classifyComposerAttachmentFile(source);
+    if (kind === "unsupported-image") {
+      error = m(
+        msg`'${{ name: source.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
+      );
+      continue;
+    }
+    let file = source;
+    if (kind === "file") {
+      if (fileLimit === null) {
+        error = m(msg("This server does not support file attachments."));
+        continue;
+      }
+      if (source.size <= 0) {
+        error = m(msg`'${{ name: source.name }}' is empty or could not be read.`);
+        continue;
+      }
+      if (source.size > fileLimit) {
+        error = fileAttachmentTooLargeMessage(source.name, fileLimit, m);
+        continue;
+      }
+      const mimeType = composerFileAttachmentMimeType(source);
+      if (mimeType !== source.type) {
+        file = new File([source], source.name, {
+          type: mimeType,
+          lastModified: source.lastModified,
+        });
+      }
+    }
+    pendingSeq += 1;
+    accepted.push({
+      id: `pending-${pendingSeq}`,
+      file,
+      type: kind === "image" ? "image" : "file",
+      status: "uploading",
+      error: null,
+      uploaded: null,
+      previewUrl: null,
+      dedupKey: null,
+      inlineChip: options.annotation === undefined && (kind !== "image" || imageChips),
+      pastedText: options.pastedText === true,
+      annotation: options.annotation ?? null,
+    });
+    reserved += 1;
+  }
+  return {
+    fields: {
+      uploading: $.model.uploading + accepted.length,
+      pending: [...$.model.pending, ...accepted],
+      uploadError: error,
+      dragActive: false,
+    },
+    uploads: accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })),
+  };
+};
+
+const uploadFiles = (
+  $: ComposerStep,
+  m: Messages,
+  files: ReadonlyArray<File>,
+  options: IntakeOptions = {},
+) => {
+  if (files.length === 0) return $.model;
+  const { fields, uploads } = intake($, m, files, options);
+  return $.evolve(fields).run(...uploads);
+};
 
 /** apps/web's AssistantCitationChip save: the quote carries the comment and the caret returns after it. */
 const saveCitationComment = ($: ComposerStep) => {
@@ -1888,27 +2259,216 @@ const citeAnnotation = ($: ComposerStep, annotation: PreviewAnnotationContextRec
   });
 };
 
+type LandedAttachment = {
+  readonly attachment: UploadedAttachment;
+  readonly previewUrl: string | null;
+  readonly inlineChip: boolean;
+  readonly annotation?: string | null;
+  readonly dedupKey?: string | null;
+};
+
+/**
+ * Adds uploaded attachments to the draft, with references at the caret for those that take one.
+ * `fields` are set in the same step, such as the upload queue they came from.
+ */
+const landAttachments = (
+  $: ComposerStep,
+  landed: ReadonlyArray<LandedAttachment>,
+  fields: Partial<Pick<ComposerModel, "pending" | "uploading">>,
+) => {
+  const attachments = [...$.model.attachments, ...landed.map((entry) => entry.attachment)];
+  const previews = { ...$.model.previews };
+  const screenshots = { ...$.model.screenshots };
+  const imageKeys = { ...$.model.imageKeys };
+  for (const { attachment, previewUrl, annotation, dedupKey } of landed) {
+    if (previewUrl !== null) previews[attachment.id] = previewUrl;
+    if (annotation) screenshots[attachment.id] = annotation;
+    if (dedupKey) imageKeys[attachment.id] = dedupKey;
+  }
+  const next = { ...fields, attachments, previews, screenshots, imageKeys };
+  if (landed.length === 0) return $.evolve(fields);
+  const referenced = landed.filter((entry) => entry.inlineChip).map((entry) => entry.attachment);
+  if (referenced.length === 0) {
+    const persist = persistAttachments($, attachments, $.model.draft, previews);
+    return $.evolve(next).run(...(persist === null ? [] : [persist]));
+  }
+  const inserted = insertAttachmentReferences(
+    $.model.draft,
+    $.model.cursor ?? $.model.draft.length,
+    referenced,
+  );
+  return writeDraft($, inserted.text, inserted.cursor, {
+    placeCaret: true,
+    stored: { attachments, previews },
+  }).evolve(next);
+};
+
+/** apps/web's foldPastedText: a long paste becomes a text file in place of the selection. */
+const attachLongPaste = (
+  $: ComposerStep,
+  m: Messages,
+  text: string,
+  selection: { readonly start: number; readonly end: number },
+) => {
+  // apps/web reserves each name, so two quick pastes never share one.
+  const name = nextPastedTextFileName([
+    ...$.model.pastedNames,
+    ...$.model.attachments.map((a) => a.name),
+    ...$.model.pending.map((entry) => entry.file.name),
+  ]);
+  const file = new File([text], name, { type: "text/plain;charset=utf-8" });
+  const cleared = replaceRange($.model.draft, selection.start, selection.end, "");
+  const { fields, uploads } = intake($, m, [file], { pastedText: true, draft: cleared.text });
+  const step =
+    selection.start === selection.end
+      ? $.evolve({ cursor: selection.start })
+      : writeDraft($, cleared.text, cleared.cursor);
+  return step.evolve({ ...fields, pastedNames: [...$.model.pastedNames, name] }).run(...uploads);
+};
+
+const pasteTooLarge = ($: ComposerStep, m: Messages, reason: "message" | "attachment") =>
+  $.send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-paste-too-large",
+      variant: "error",
+      ...(reason === "message"
+        ? {
+            title: m(msg("Pasted text is too large for this message")),
+            description: m(msg("Remove some text or an attachment, then paste again.")),
+          }
+        : {
+            title: m(msg("Pasted text is too large to attach")),
+            description: m(
+              msg("Reduce the clipboard contents or save a smaller excerpt as a file."),
+            ),
+          }),
+    }),
+  );
+
+/**
+ * The largest pasted text the draft can take as a file now: null when it is full or the server
+ * takes no files, so a long paste stays text.
+ */
+const pasteAttachLimit = (
+  model: Pick<ComposerView, "attachments" | "pending" | "catalog">,
+): number | null =>
+  model.attachments.length + model.pending.length >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS
+    ? null
+    : fileAttachmentStagingLimit(
+        model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
+      );
+
+/** apps/web's pasteTextAtEnd: a paste from outside the prompt goes at its end, folded when long. */
+const pasteAtEnd = ($: ComposerStep, m: Messages, text: string, asText: boolean) => {
+  if (text.length === 0) return $.model;
+  const end = $.model.draft.length;
+  switch (
+    pasteDecision({
+      text,
+      asText,
+      valueLength: end,
+      selection: { start: end, end },
+      attachLimit: pasteAttachLimit(viewOf($)),
+    })
+  ) {
+    case "attach":
+      return attachLongPaste($, m, text, { start: end, end });
+    case "too-large-for-message":
+      return pasteTooLarge($, m, "message");
+    case "too-large-to-attach":
+      return pasteTooLarge($, m, "attachment");
+    case "inline": {
+      const next = $.model.draft + text;
+      return writeDraft($, next, next.length, { placeCaret: true });
+    }
+  }
+};
+
+/** A desktop capture's upload, which lands as soon as it finishes. */
 const succeededUpload = (
   $: ComposerStep,
   {
     attachment,
     previewUrl,
   }: { readonly attachment: UploadedAttachment; readonly previewUrl: string | null },
-) => {
-  const attachments = [...$.model.attachments, attachment];
-  const inserted = insertAttachmentReferences(
-    $.model.draft,
-    $.model.cursor ?? $.model.draft.length,
-    [attachment],
-  );
-  const step = writeDraft($, inserted.text, inserted.cursor, { placeCaret: true }).evolve({
-    attachments,
-    previews: (map) => (previewUrl === null ? map : { ...map, [attachment.id]: previewUrl }),
-    uploading: (n) => Math.max(0, n - 1),
+) =>
+  landAttachments($, [{ attachment, previewUrl, inlineChip: true }], {
+    uploading: Math.max(0, $.model.uploading - 1),
   });
-  const persist = persistAttachments($, attachments, inserted.text);
-  return persist ? step.run(persist) : step;
+
+/**
+ * Lands the uploaded tiles at the front of `pending`: one still uploading holds back those picked
+ * after it, and a failed one holds back nothing. A repeat of an image the draft has is dropped.
+ */
+const flushPending = (
+  $: ComposerStep,
+  m: Messages,
+  pending: ReadonlyArray<PendingAttachment>,
+  uploading: number,
+) => {
+  const landing: Array<LandedAttachment & { readonly pastedText: boolean }> = [];
+  const gone = new Set<string>();
+  const keys = new Set(Object.values($.model.imageKeys));
+  for (const entry of pending) {
+    if (entry.status === "failed") continue;
+    if (entry.uploaded === null) break;
+    gone.add(entry.id);
+    if (entry.dedupKey !== null && keys.has(entry.dedupKey)) continue;
+    if (entry.dedupKey !== null) keys.add(entry.dedupKey);
+    landing.push({
+      attachment: entry.uploaded,
+      previewUrl: entry.previewUrl,
+      inlineChip: entry.inlineChip,
+      annotation: entry.annotation,
+      dedupKey: entry.dedupKey,
+      pastedText: entry.pastedText,
+    });
+  }
+  const step = landAttachments($, landing, {
+    pending: pending.filter((entry) => !gone.has(entry.id)),
+    uploading,
+  });
+  const pasted = landing.find((entry) => entry.pastedText);
+  if (pasted === undefined) return step;
+  return step.send(
+    Toast.Owner,
+    Toast.add({
+      id: `composer-pasted-text-${pasted.attachment.id}`,
+      variant: "info",
+      title: m(msg`Large paste attached as ${{ name: pasted.attachment.name }}`),
+      description: m(
+        msg`${{ size: formatAttachmentSize(pasted.attachment.sizeBytes, m) }} · Use ${{ shortcut: MOD_LABEL === "⌘" ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+      ),
+    }),
+  );
 };
+
+const succeededPendingUpload = (
+  $: ComposerStep,
+  m: Messages,
+  pendingId: string,
+  payload: {
+    readonly attachment: UploadedAttachment;
+    readonly previewUrl: string | null;
+    readonly dedupKey?: string | undefined;
+  },
+) =>
+  flushPending(
+    $,
+    m,
+    $.model.pending.map((entry) =>
+      entry.id === pendingId
+        ? {
+            ...entry,
+            uploaded: payload.attachment,
+            previewUrl: payload.previewUrl,
+            dedupKey: payload.dedupKey ?? null,
+          }
+        : entry,
+    ),
+    Math.max(0, $.model.uploading - 1),
+  );
 
 const endSnapShotLanding = ($: ComposerStep, id: string | undefined) =>
   id === undefined || !$.model.snapShotLandings.some((landing) => landing.id === id)
@@ -1990,20 +2550,62 @@ const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: 
       );
 };
 
+/** Back to the draft a replacement set aside, keeping anything attached meanwhile. */
+const endReplacement = ($: ComposerStep, replacing: NonNullable<ComposerModel["replacing"]>) => {
+  const text = replacing.previousDraft;
+  return writeDraft($, text, text.length).evolve({
+    replacing: null,
+    attachments: (list) => [...replacing.previousAttachments, ...list],
+    previews: (map) => ({ ...replacing.previousPreviews, ...map }),
+  });
+};
+
+const retryUpload = (entry: PendingAttachment) =>
+  UploadFile.make({ file: entry.file, pendingId: entry.id });
+
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) {
     const edited = $.model.draft.trim();
     if (edited.length === 0) return $.model;
-    const text = replacing.previousDraft;
-    return writeDraft($, text, text.length)
-      .evolve({ replacing: null })
-      .emit(ComposerEvents.SubmittedReplacement({ id: replacing.id, text: edited }));
+    return endReplacement($, replacing).emit(
+      ComposerEvents.SubmittedReplacement({ id: replacing.id, text: edited }),
+    );
   }
   const text = $.model.draft.trim();
-  const attachments = $.model.attachments;
+  const linked = new Set<string>(
+    collectComposerContextReferences(text).map((ref) => ref.contextId),
+  );
+  // An annotation's screenshot goes only with its annotation.
+  const attachments = $.model.attachments.filter((attachment) => {
+    const annotation = $.model.screenshots[attachment.id];
+    return annotation === undefined || linked.has(annotation);
+  });
   if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
   if ($.model.uploading > 0 || sendBlockReason($.model, $.props) !== null) return $.model;
+  // apps/web: sending retries failed uploads first, once.
+  const failed = $.model.pending.filter((entry) => entry.status === "failed");
+  if (failed.length > 0 && !$.model.sendAfterUpload) {
+    return $.evolve({
+      sendAfterUpload: true,
+      uploading: (n) => n + failed.length,
+      uploadError: null,
+      pending: (list) =>
+        list.map((entry) =>
+          entry.status === "failed" ? { ...entry, status: "uploading", error: null } : entry,
+        ),
+    }).run(...failed.map(retryUpload));
+  }
+  const annotations = $.model.annotations.map((record) => {
+    if (record.kind !== "preview-annotation") return record;
+    const screenshot = attachments.find(
+      (attachment) => $.model.screenshots[attachment.id] === record.contextId,
+    );
+    return screenshot === undefined
+      ? record
+      : { ...record, screenshotContextId: attachmentContextId(screenshot) };
+  });
+  const previews = $.model.previews;
   const textOnly = attachments.length === 0;
   if (textOnly && /^\/clear\s*$/i.test(text) && viewOf($).catalog?.freshContextSupported) {
     return writeDraft($, "", 0).evolve({ freshSession: true });
@@ -2018,9 +2620,12 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         followUpBehavior: viewOf($).settings.followUpBehavior,
       })
     : "auto";
-  const cleared = writeDraft($, "", 0).evolve({
+  const cleared = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } }).evolve({
     attachments: [],
     previews: {},
+    screenshots: {},
+    imageKeys: {},
+    sendAfterUpload: false,
     uploadError: null,
     panel: "none",
     freshSession: false,
@@ -2031,7 +2636,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   });
   const key = storageKeyOf($.props);
   const clearStored =
-    key === null ? [] : [PersistDraft.make({ key, draft: { text: "", attachments: [] } })];
+    key === null ? [] : [PersistDraft.make({ key, draft: storedDraft("", [], {}) })];
   const threadMentions = [...$.model.threadMentions];
   if (canSendDirectly($.props)) {
     const side = parseSideChatCommand(text);
@@ -2045,15 +2650,19 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
       dispatchMode: side ? ("auto" as const) : dispatchMode,
       freshContext: side ? false : $.model.freshSession,
       threadMentions,
-      annotations: [...$.model.annotations],
+      annotations,
       compactFirst:
         side === null && $.props.compactBeforeSendTokens !== undefined && !$.model.keepFullHistory,
     };
     const sent = cleared.run(
       ...clearStored,
       side
-        ? StartSideChat.make({ input, runtimeMode: effectiveRuntimeMode($.model, $.props) })
-        : SendPrompt.make({ input }),
+        ? StartSideChat.make({
+            input,
+            runtimeMode: effectiveRuntimeMode($.model, $.props),
+            previews,
+          })
+        : SendPrompt.make({ input, previews }),
     );
     return variant === "newThread" && side === null
       ? sent.run(
@@ -2176,9 +2785,9 @@ const stashDraft = ($: ComposerStep) => {
   if (text.trim().length === 0 && $.model.attachments.length === 0) {
     return $.model.stash.length > 0 ? $.evolve({ panel: "stash" }) : $.model;
   }
-  const draft = { text, attachments: [...$.model.attachments] };
-  return writeDraft($, "", 0)
-    .evolve({ attachments: [], previews: {} })
+  const draft = storedDraft(text, $.model.attachments, $.model.previews);
+  return writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
+    .evolve({ attachments: [], previews: {}, screenshots: {}, imageKeys: {} })
     .run(SaveStash.make({ draft }));
 };
 
@@ -2329,8 +2938,12 @@ export const ComposerNoDeps = ComposerDef.make({
       cursor: saved === null ? null : saved.text.length,
       unsavedEdits: 0,
       attachments: saved?.attachments ?? [],
-      previews: {},
+      previews: saved?.previews ?? {},
       uploading: 0,
+      pending: [],
+      screenshots: {},
+      imageKeys: {},
+      pastedNames: [],
       uploadError: null,
       snapShotLandings: [],
       dismissedTrigger: null,
@@ -2399,6 +3012,23 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     ReceivedFocusRequest: ($, { seq }) =>
       $.run(focusPrompt()).emit(ComposerEvents.HandledRequest({ seq })),
+    ReceivedAttachRequest: ($, { seq, files }) =>
+      $.combine(
+        ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
+        ($) =>
+          $.run(
+            ResolveComposerDrop.make({
+              files,
+              environmentId: $.props.environmentId,
+              locale: $.reads.i18n.locale ?? "en",
+            }).pipe(Command.map((drop) => ComposerMessage.ResolvedDrop(drop))),
+          ),
+      ),
+    ReceivedPasteRequest: ($, { seq, text, asText }) =>
+      $.combine(
+        ($) => $.emit(ComposerEvents.HandledRequest({ seq })),
+        ($) => pasteAtEnd($, messagesFor($.reads.i18n.locale), text, asText),
+      ),
     UpdatedDraft: ($, { value }) => {
       const previous = $.model.cursor;
       const cursor =
@@ -2413,7 +3043,12 @@ export const ComposerNoDeps = ComposerDef.make({
         stash,
         voice: voiceAvailable ? "idle" : "unavailable",
         ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
-          ? { draft: draft.text, attachments: draft.attachments, cursor: draft.text.length }
+          ? {
+              draft: draft.text,
+              attachments: draft.attachments,
+              previews: draft.previews ?? {},
+              cursor: draft.text.length,
+            }
           : {}),
       }),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
@@ -2480,7 +3115,7 @@ export const ComposerNoDeps = ComposerDef.make({
             modelIndex: panel === "model" ? currentModelIndex($) : -1,
             pickerProvider: null,
           }),
-    ChoseFiles: ($, { files }) => uploadFiles($, files),
+    ChoseFiles: ($, { files }) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
     DroppedFiles: ($, { files }) =>
       $.evolve({ dragActive: false }).run(
         ResolveComposerDrop.make({
@@ -2491,7 +3126,7 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     ResolvedDrop: ($, { files, mentions, errors }) =>
       $.combine(
-        ($) => uploadFiles($, files),
+        ($) => uploadFiles($, messagesFor($.reads.i18n.locale), files),
         ($) => {
           if (mentions.length === 0) return $.model;
           const current = $.model.draft;
@@ -2506,7 +3141,14 @@ export const ComposerNoDeps = ComposerDef.make({
     ReceivedPreviewDelivery: ($, { files, annotation, send }) =>
       $.combine(
         ($) => (annotation === null ? $.model : citeAnnotation($, annotation)),
-        ($) => uploadFiles($, files),
+        // apps/web keeps an annotation's screenshot behind its chip: no tile, no reference.
+        ($) =>
+          uploadFiles(
+            $,
+            messagesFor($.reads.i18n.locale),
+            files,
+            annotation === null ? {} : { annotation: annotation.contextId },
+          ),
         ($) =>
           !send
             ? $.model
@@ -2514,27 +3156,85 @@ export const ComposerNoDeps = ComposerDef.make({
               ? $.evolve({ sendAfterUpload: true })
               : submit($, false),
       ),
-    PastedLongText: ($, { text }) => {
-      const name = nextPastedTextFileName($.model.attachments.map((a) => a.name));
-      const file = new File([text], name, { type: "text/plain" });
-      return $.evolve({ uploading: (n) => n + 1, uploadError: null }).run(
-        UploadFile.make({ file }),
-      );
-    },
+    PastedLongText: ($, { text, selection }) =>
+      attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
+    PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
     SucceededUploadFile: ($, payload) =>
       $.combine(
-        ($) => succeededUpload($, payload),
+        ($) =>
+          payload.pendingId === undefined
+            ? succeededUpload($, payload)
+            : succeededPendingUpload(
+                $,
+                messagesFor($.reads.i18n.locale),
+                payload.pendingId,
+                payload,
+              ),
         ($) => endSnapShotLanding($, payload.snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       ),
-    FailedUploadFile: ($, { message, snapShotId }) =>
+    FailedUploadFile: ($, { message, snapShotId, pendingId, refused }) =>
       $.combine(
-        ($) => $.evolve({ uploadError: message, uploading: (n) => Math.max(0, n - 1) }),
+        // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
+        ($) =>
+          flushPending(
+            $,
+            messagesFor($.reads.i18n.locale),
+            $.model.pending.flatMap((entry) =>
+              entry.id !== pendingId
+                ? [entry]
+                : refused === true
+                  ? []
+                  : [{ ...entry, status: "failed" as const, error: message }],
+            ),
+            Math.max(0, $.model.uploading - 1),
+          ),
+        ($) =>
+          pendingId === undefined || refused === true
+            ? $.evolve({ uploadError: message })
+            : $.model,
         ($) => endSnapShotLanding($, snapShotId),
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       ),
+    PressedRetryAttachment: ($, { id }) => {
+      const entry = $.model.pending.find((candidate) => candidate.id === id);
+      if (entry === undefined || entry.status !== "failed") return $.model;
+      return $.evolve({
+        uploading: (n) => n + 1,
+        pending: (list) =>
+          list.map((candidate) =>
+            candidate.id === id ? { ...candidate, status: "uploading", error: null } : candidate,
+          ),
+      }).run(retryUpload(entry));
+    },
+    RemovedPendingAttachment: ($, { id }) =>
+      flushPending(
+        $,
+        messagesFor($.reads.i18n.locale),
+        $.model.pending.filter((entry) => entry.id !== id),
+        $.model.uploading,
+      ),
+    PressedAttachmentImage: ($, { id }) => {
+      const images = $.model.attachments.flatMap((attachment) => {
+        const src = $.model.previews[attachment.id];
+        return attachment.type === "image" &&
+          src !== undefined &&
+          $.model.screenshots[attachment.id] === undefined
+          ? [
+              {
+                id: attachment.id,
+                item: { src, name: attachment.name, kind: "image" as const, remote: false },
+              },
+            ]
+          : [];
+      });
+      const index = images.findIndex((image) => image.id === id);
+      return index < 0
+        ? $.model
+        : $.run(ShowComposerLightbox.make({ items: images.map((image) => image.item), index }));
+    },
     StartedSnapShot: ($, { id }) =>
       $.model.snapShotLandings.some((landing) => landing.id === id)
         ? $.model
@@ -2574,10 +3274,14 @@ export const ComposerNoDeps = ComposerDef.make({
         text === $.model.draft
           ? $
           : writeDraft($, text, Math.min($.model.cursor ?? text.length, text.length));
+      const without = <A>(map: Readonly<Record<string, A>>) =>
+        Object.fromEntries(Object.entries(map).filter(([key]) => key !== id));
       return step
         .evolve({
           attachments,
-          previews: (map) => Object.fromEntries(Object.entries(map).filter(([key]) => key !== id)),
+          previews: without,
+          screenshots: without,
+          imageKeys: without,
         })
         .run(...commands);
     },
@@ -2663,9 +3367,13 @@ export const ComposerNoDeps = ComposerDef.make({
         ? step.run(SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }))
         : step;
     },
-    FailedSend: ($, { message, text, attachments }) =>
+    FailedSend: ($, { message, text, attachments, previews }) =>
       $.model.draft.length === 0 && $.model.attachments.length === 0
-        ? writeDraft($, text, text.length).evolve({ attachments, uploadError: message })
+        ? writeDraft($, text, text.length, { stored: { attachments, previews } }).evolve({
+            attachments,
+            previews,
+            uploadError: message,
+          })
         : $.evolve({ uploadError: message }),
     SucceededStartSideChat: ($, { threadId }) =>
       $.run(
@@ -2691,22 +3399,21 @@ export const ComposerNoDeps = ComposerDef.make({
       const commands: Array<DraftCommand> = [];
       if ($.model.draft.trim().length > 0 || $.model.attachments.length > 0) {
         commands.push(
-          SaveStash.make({ draft: { text: $.model.draft, attachments: [...$.model.attachments] } }),
-        );
-      }
-      const key = storageKeyOf($.props);
-      if (key !== null) {
-        commands.push(
-          PersistDraft.make({
-            key,
-            draft: { text: entry.text, attachments: [...entry.attachments] },
+          SaveStash.make({
+            draft: storedDraft($.model.draft, $.model.attachments, $.model.previews),
           }),
         );
       }
-      return writeDraft($, entry.text, entry.text.length, { placeCaret: true })
+      const previews = entry.previews ?? {};
+      return writeDraft($, entry.text, entry.text.length, {
+        placeCaret: true,
+        stored: { attachments: entry.attachments, previews },
+      })
         .evolve({
           attachments: entry.attachments,
-          previews: {},
+          previews,
+          screenshots: {},
+          imageKeys: {},
           panel: "none",
           holdingRestoreKey: true,
         })
@@ -2967,19 +3674,35 @@ export const ComposerNoDeps = ComposerDef.make({
       $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
     ReceivedReplaceRequest: ($, { seq, id, text: sentText }) => {
       const text = restoreTrailingTokenSpace(sentText, collectComposerPromptInlineTokens);
-      return writeDraft($, text, text.length, { placeCaret: true })
-        .evolve({
-          replacing: { id, previousDraft: $.model.replacing?.previousDraft ?? $.model.draft },
-        })
-        .emit(ComposerEvents.HandledRequest({ seq }));
+      // The draft's own attachments wait with its text until the edit ends.
+      const previous = $.model.replacing ?? {
+        previousDraft: $.model.draft,
+        previousAttachments: $.model.attachments,
+        previousPreviews: $.model.previews,
+      };
+      return $.combine(
+        ($) => ($.model.replacing === null ? saveDraftNow($) : $.model),
+        ($) =>
+          writeDraft($, text, text.length, { placeCaret: true, persist: false })
+            .evolve({
+              replacing: {
+                id,
+                previousDraft: previous.previousDraft,
+                previousAttachments: previous.previousAttachments,
+                previousPreviews: previous.previousPreviews,
+              },
+              attachments: [],
+              previews: {},
+            })
+            .emit(ComposerEvents.HandledRequest({ seq })),
+      );
     },
     CancelledReplacement: ($) => {
       const replacing = $.model.replacing;
       if (replacing === null) return $.model;
-      const text = replacing.previousDraft;
-      return writeDraft($, text, text.length)
-        .evolve({ replacing: null })
-        .emit(ComposerEvents.CancelledReplacement({ id: replacing.id }));
+      return endReplacement($, replacing).emit(
+        ComposerEvents.CancelledReplacement({ id: replacing.id }),
+      );
     },
     ReceivedLimitRecovery: ($, { notice }) => $.evolve({ limitRecovery: notice }),
     PassedRecoveryDeadline: ($, { at }) =>
@@ -3369,10 +4092,6 @@ export const ComposerNoDeps = ComposerDef.make({
       model.suggestion !== null && model.draft.length === 0 && !props.isRunning
         ? model.suggestion
         : null;
-    // A capture's own tile already shows its upload.
-    const uploadingCount =
-      model.uploading -
-      model.snapShotLandings.filter(({ previewUrl }) => previewUrl !== null).length;
 
     const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
       if (p.composing) return undefined;
@@ -3488,84 +4207,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   Alert(h, { variant: "error", size: "sm" })
                     .class("mb-2")
                     .children(m(model.uploadError ?? model.runtimeError ?? "")),
-                (model.attachments.length > 0 ||
-                  model.uploading > 0 ||
-                  model.snapShotLandings.length > 0) &&
-                  h.div
-                    .attr("aria-label", m(msg("Attachments")))
-                    .class("mb-3 flex flex-wrap gap-2")
-                    .children(
-                      model.attachments.map((att) => {
-                        const preview = model.previews[att.id];
-                        const remove = h.button
-                          .attr("type", "button")
-                          .attr("aria-label", m(msg`Remove ${{ name: att.name }}`))
-                          .class(
-                            "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground",
-                          )
-                          .on("click", ComposerMessage.RemovedAttachment({ id: att.id }))
-                          .children(LucideIcon(h, X, { size: 12 }));
-                        return preview
-                          ? h.div
-                              .key(att.id)
-                              .class(
-                                "group relative size-16 overflow-hidden rounded-lg border border-border bg-background",
-                              )
-                              .children(
-                                h.img
-                                  .attr("src", preview)
-                                  .attr("alt", att.name)
-                                  .class("size-full object-cover"),
-                                h.span
-                                  .class(
-                                    "absolute right-1 top-1 rounded-full bg-background/80 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100",
-                                  )
-                                  .children(remove),
-                              )
-                          : h.span
-                              .key(att.id)
-                              .class(
-                                "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground",
-                              )
-                              .children(
-                                LucideIcon(h, att.type === "image" ? ImageIcon : FileIcon, {
-                                  size: 14,
-                                }).attr(
-                                  "class",
-                                  "pointer-events-none size-3.5 shrink-0 text-[#24a0dd]",
-                                ),
-                                h.span.class("min-w-0 truncate").children(att.name),
-                                remove,
-                              );
-                      }),
-                      model.snapShotLandings.map((landing) =>
-                        h.div
-                          .key(`snap-shot-${landing.id}`)
-                          .attr("aria-hidden", "true")
-                          .class(
-                            `relative size-16 overflow-hidden rounded-lg border border-border bg-background${landing.previewUrl === null ? " invisible" : ""}`,
-                          )
-                          .onMount(LandSnapShot({ id: landing.id }))
-                          .children(
-                            landing.previewUrl !== null &&
-                              h.img
-                                .attr("src", landing.previewUrl)
-                                .attr("alt", "")
-                                .class("size-full object-cover"),
-                          ),
-                      ),
-                      uploadingCount > 0 &&
-                        h.span
-                          .key("uploading")
-                          .class(
-                            "inline-flex h-8 items-center rounded-lg border border-dashed border-border px-2 text-xs text-muted-foreground",
-                          )
-                          .children(
-                            m(
-                              msg`${plural({ count: uploadingCount }, { one: part`Uploading ${{ count: uploadingCount }} file...`, other: part`Uploading ${{ count: uploadingCount }} files...` })}`,
-                            ),
-                          ),
-                    ),
+                AttachmentRow(h, model, m),
                 h.div.class("relative grid text-sm leading-relaxed").children(
                   h.div
                     .key(model.settings.richText ? "prompt-rich" : "prompt-plain")

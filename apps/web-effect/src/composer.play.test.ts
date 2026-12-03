@@ -1,5 +1,6 @@
 import {
   type AssistantCitation,
+  ChatAttachmentId,
   EnvironmentId,
   MessageId,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -13,6 +14,7 @@ import { HtmlLocator, HtmlPlay, TestFiles } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -24,6 +26,7 @@ import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { Composer, ComposerProps } from "./components/Composer.ts";
+import { ComposerAsk } from "./components/composer/composerState.ts";
 import {
   MountPromptEditor,
   type PromptEditorEvent,
@@ -38,6 +41,7 @@ import type {
 } from "./domain/composer/composerSchemas.ts";
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
+import * as T3Server from "./services/T3Server.ts";
 import { Toast } from "./ui/index.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
@@ -292,6 +296,120 @@ it.effect("a file dropped on the composer attaches, not as a folder", () =>
     yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
     yield* play.expect(Locator.text("Type the folder path with @ instead.")).toBeAbsent();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/threads/thread-1" }))),
+);
+
+it.effect("a failed upload keeps its tile, and Retry uploads it again", () => {
+  let attempts = 0;
+  // The first upload fails, as a dropped connection would; the retry goes through.
+  const flakyUploads = Layer.effect(
+    T3Server.T3Server,
+    Effect.map(T3Server.T3Server, (server) =>
+      T3Server.T3Server.of({
+        ...server,
+        uploadAttachment: (input) =>
+          ++attempts === 1
+            ? Effect.fail(
+                new T3Server.T3ServerRequestError({ operation: "upload", cause: "offline" }),
+              )
+            : server.uploadAttachment(input),
+      }),
+    ),
+  );
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const file = new File(["hello"], "notes.txt", { type: "text/plain" });
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [file] });
+    yield* play.click(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }));
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Retry upload for notes.txt" }))
+      .toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove notes.txt" })).toExist();
+    assert.strictEqual(attempts, 2);
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/threads/thread-1" }, flakyUploads)));
+});
+
+it.effect("files the provider can't take are refused before they are read", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const image = new File([new Uint8Array(4)], "photo.jxl", { type: "image/jxl" });
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), { files: [image] });
+    yield* play
+      .expect(
+        Locator.text(
+          "'photo.jxl' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.",
+        ),
+      )
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove photo.jxl" })).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("Attach is hidden when the server takes no uploads", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Attach files" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        catalog: { ...ComposerApiFixtures.MEMORY_COMPOSER_CATALOG, fileAttachmentMaxBytes: null },
+      }),
+    ),
+  ),
+);
+
+it.effect("two long pastes attach under their own names", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const long = "x".repeat(40_000);
+    const paste = (): PromptEditorEvent => ({
+      _tag: "PastedLongText",
+      text: long,
+      selection: { start: 0, end: 0 },
+    });
+    yield* play.mounted(MountPromptEditor, paste());
+    yield* play.mounted(MountPromptEditor, paste());
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove pasted-text.txt" })).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Remove pasted-text-2.txt" })).toExist();
+    yield* play.expect(Locator.text("Large paste attached as pasted-text.txt")).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("a saved draft's image comes back with its thumbnail", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const key = threadKey({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-1"),
+    });
+    yield* api.saveDraft(key, {
+      text: "Look",
+      attachments: [
+        {
+          type: "image",
+          id: ChatAttachmentId.make("att-shot"),
+          name: "shot.png",
+          mimeType: "image/png",
+          sizeBytes: 4,
+        },
+      ],
+      previews: { "att-shot": "data:image/webp;base64,AAAA" },
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("editing a queued message leaves the thread's saved draft alone", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      ...threadComposerProps,
+      request: { seq: 1, ask: ComposerAsk.Replace({ id: "run-1", text: "Queued text" }) },
+    });
+    yield* play.mounted(MountPromptEditor, edited("Queued text, edited"));
+    yield* TestClock.adjust("300 millis");
+    yield* expectDraft(play, "");
+  }).pipe(Effect.provide(composerLayers({}))),
 );
 
 it.effect("new thread starts one worktree thread per chosen model and opens the first", () => {

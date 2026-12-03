@@ -6656,18 +6656,6 @@
   "491887c4084c9d9a": "Nie udało się rozłączyć serwera",
   "509a461bc24d0107": "Załączniki",
   "ca2186d929e928bc": ["Usuń ", ["name"]],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Przesyłanie ", ["count"], " pliku..."],
-        "few": ["Przesyłanie ", ["count"], " plików..."],
-        "many": ["Przesyłanie ", ["count"], " plików..."],
-        "other": ["Przesyłanie ", ["count"], " pliku..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Znajdowanie pull requesta...",
   "162c2231ff3c1679": "Przeszukiwanie plików obszaru roboczego...",
@@ -15242,5 +15230,40 @@
   "0114626b2f60c7b9": ["Kompaktuje automatycznie przy około ", ["tokens"], " tokenów."],
   "65ffeb57c792abf4": "Pochodzenie i czaty poboczne",
   "ae019410a77801db": "Zadania agenta",
-  "8adb8d5bf0dd8021": "Obciążenie maszyny"
+  "8adb8d5bf0dd8021": "Obciążenie maszyny",
+  "490be4c634be6a14": "Przesyłanie nie powiodło się",
+  "663b7ebb68c09c16": ["Ponów przesyłanie ", ["name"]],
+  "422734bb99eac85f": ["Możesz załączyć do ", ["max"], " plików na wiadomość."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' nie jest obsługiwanym typem obrazu. Załącz obrazy GIF, HEIC, HEIF, JPEG, PNG lub WebP."
+  ],
+  "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
+  "d4e09351930b6f94": ["'", ["name"], "' jest pusty albo nie udało się go odczytać."],
+  "7761fa9716fb211b": "Wklejony tekst jest za duży na tę wiadomość",
+  "9b670a4e1fb62e4a": "Usuń trochę tekstu albo załącznik, a potem wklej ponownie.",
+  "76818662686601b1": "Wklejony tekst jest za duży, aby go załączyć",
+  "8c71758430c45dfe": "Zmniejsz zawartość schowka albo zapisz krótszy fragment jako plik.",
+  "c6ccb0295c76cfbb": ["Duże wklejenie załączono jako ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Użyj ",
+    ["shortcut"],
+    ", aby zostawić duże wklejenie w treści."
+  ],
+  "4cee620a7d568061": "Upuść pliki, aby załączyć",
+  "5c2603b05a2d3421": ["Pobierz ", ["label"]],
+  "3bc2316a45168232": ["Adnotacja podglądu, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Pokaż szczegóły"],
+  "cf1423f8ff93a25e": "Zrzut ekranu niedostępny",
+  "114274f13a0c0d40": "Ten kontekst nie jest już dostępny.",
+  "c8cd74c7315ff2e9": ["Niedostępny kontekst, ", ["label"]],
+  "d8b012879dd4aea8": ["Załącznik obrazu, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Załącznik plikowy, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": ["Nie udało się pobrać ", ["name"]],
+  "42c2b330d1501e1d": "Załącznik jest niedostępny.",
+  "d7dd8bda8962c48f": "Wklejony tekst",
+  "799ec087e40f686e": "Plik"
 }

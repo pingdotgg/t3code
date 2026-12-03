@@ -29,6 +29,8 @@ import * as T3Server from "../../services/T3Server.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Button, ConfirmDialog, LucideIcon } from "../../ui/index.ts";
 import { Composer } from "../Composer.ts";
+import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
+import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar } from "../thread/mounts.ts";
@@ -70,6 +72,9 @@ const SideChatPaneModel = Schema.Struct({
   scrollRequest: ScrollRequest,
   tooltip: OpenTooltip,
   confirmingDelete: ConfirmDialog.State(Schema.Null),
+  /** Files dropped on the side chat, handed to its composer, as apps/web's chat drop. */
+  composerRequest: Schema.NullOr(ComposerRequest),
+  fileDragActive: Schema.Boolean,
 });
 
 const SideChatPaneMessage = UiSchema.TaggedEnum({
@@ -96,6 +101,10 @@ const SideChatPaneMessage = UiSchema.TaggedEnum({
   FailedAction: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
+  EnteredFileDrop: {},
+  LeftFileDrop: {},
+  DroppedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  ComposerHandledRequest: { seq: Schema.Number },
 });
 type SideChatPaneMessage = typeof SideChatPaneMessage.Type;
 
@@ -263,6 +272,8 @@ const SideChatPaneBase = Html.component({
     },
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
   },
+  // Dropped files belong to the moment they were dropped; Back must not attach them again.
+  restore: (model) => ({ ...model, composerRequest: null, fileDragActive: false }),
 }).make({
   init: () => ({
     reportedTab: null,
@@ -270,8 +281,22 @@ const SideChatPaneBase = Html.component({
     scrollRequest: { rowId: null, nonce: 0 },
     tooltip: null,
     confirmingDelete: null,
+    composerRequest: null,
+    fileDragActive: false,
   }),
   update: {
+    EnteredFileDrop: ($) => ($.model.fileDragActive ? $.model : $.evolve({ fileDragActive: true })),
+    LeftFileDrop: ($) => ($.model.fileDragActive ? $.evolve({ fileDragActive: false }) : $.model),
+    DroppedFiles: ($, { files }) =>
+      $.evolve({
+        fileDragActive: false,
+        composerRequest: {
+          seq: ($.model.composerRequest?.seq ?? 0) + 1,
+          ask: ComposerAsk.Attach({ files }),
+        },
+      }),
+    ComposerHandledRequest: ($, { seq }) =>
+      $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
     ReceivedSnapshot: ($) => {
       const snapshot = snapshotOf($.queries.thread);
       if (snapshot === null) return $.model;
@@ -446,117 +471,128 @@ const SideChatPaneBase = Html.component({
         );
     }
 
-    return h.div
-      .attr("data-side-chat-pane", props.threadId)
-      .class("flex h-full min-h-0 min-w-0 flex-1 flex-col")
-      .children(
-        props.embedded === true ? null : header,
-        ConfirmDialog.Root(h, {
-          m,
-          state: model.confirmingDelete,
-          onConfirm: SideChatPaneMessage.ConfirmedDelete(),
-          onCancel: SideChatPaneMessage.CancelledDelete(),
-        }),
-        model.actionError !== null &&
-          h.div
-            .attr("role", "alert")
-            .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
-            .children(model.actionError),
-        h.div
-          .attr("data-thread-timeline", props.threadId)
-          .class("min-h-0 flex-1 overflow-y-auto px-4 py-4")
-          .children(
-            CiteSelectionToolbar(h, {
-              key: "cite-selection",
-              props: { environmentId: props.environmentId, threadId: props.threadId },
-              onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
-            }),
-            h.div.class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4").children(
-              // A side chat starts from its parent's context; apps/web shows no empty-state copy.
-              snapshot.rows.length > 0 &&
-                ThreadTimeline(h, {
-                  props: {
-                    rows: snapshot.rows,
-                    threadId: props.threadId,
-                    theme: props.theme,
-                    busy: isRunning || isWorking,
-                    findQuery: "",
-                    readOnly: false,
-                    guestShareId: null,
-                    hasEarlier: snapshot.meta.hasEarlier,
-                    loadingEarlier: snapshot.meta.loadingEarlier,
-                    earlierError: snapshot.meta.earlierError,
-                    scrollRequest: model.scrollRequest,
-                    cwd: snapshot.meta.worktreePath ?? props.cwd,
-                    environmentId: props.environmentId,
-                  },
-                  onEmit: (event) => {
-                    switch (event._tag) {
-                      case "DecidedApproval":
-                        return SideChatPaneMessage.PressedApprovalDecision({
-                          requestId: event.requestId,
-                          decision: event.decision,
-                        });
-                      case "AnsweredQuestion":
-                        return SideChatPaneMessage.SubmittedQuestionAnswers({
-                          requestId: event.requestId,
-                          answers: event.answers,
-                        });
-                      case "DismissedQuestion":
-                        return SideChatPaneMessage.DismissedQuestion({
-                          requestId: event.requestId,
-                        });
-                      case "RequestedLoadEarlier":
-                        return SideChatPaneMessage.PressedLoadEarlier();
-                      default:
-                        return undefined;
-                    }
-                  },
-                }),
-            ),
-          ),
-        h.div.class("sm:px-7").children(
-          Composer(h, {
-            key: props.threadId,
-            props: {
-              threadId: props.threadId,
-              environmentId: props.environmentId,
-              sideChat: true,
-              ...(props.embedded === true
-                ? {}
-                : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),
-              cwd: snapshot.meta.worktreePath ?? props.cwd,
-              isRunning,
-              isSending: false,
-              runtimeMode: snapshot.detail.runtimeMode,
-              provider: snapshot.detail.provider,
-              model: snapshot.detail.model,
-              interactionMode: snapshot.detail.interactionMode,
-              modelOptions: modelOptionsOf(h.queries.config),
-              modelSelectionOptions: snapshot.detail.modelOptions ?? [],
-              sendsDirectly: true,
-              promptHistory: snapshot.detail.items.flatMap((item) =>
-                item._tag === "UserMessage" ? [item.text] : [],
-              ),
-            },
-            onEmit: (event) => {
-              switch (event._tag) {
-                case "SelectedModel":
-                  return SideChatPaneMessage.SelectedModel({
-                    provider: event.provider,
-                    model: event.model,
-                  });
-                case "SelectedInteractionMode":
-                  return SideChatPaneMessage.SelectedInteractionMode({
-                    interactionMode: event.interactionMode,
-                  });
-                default:
-                  return undefined;
-              }
-            },
+    return (
+      h.div
+        .attr("data-side-chat-pane", props.threadId)
+        .class("relative flex h-full min-h-0 min-w-0 flex-1 flex-col")
+        // apps/web: a side chat takes file drops anywhere, as the main chat does.
+        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+        .on("drop", ({ files }) => SideChatPaneMessage.DroppedFiles({ files: [...files] }))
+        .on("dragenter", SideChatPaneMessage.EnteredFileDrop())
+        .on("dragleave", SideChatPaneMessage.LeftFileDrop())
+        .children(
+          model.fileDragActive && FileDropOverlay(h, m),
+          props.embedded === true ? null : header,
+          ConfirmDialog.Root(h, {
+            m,
+            state: model.confirmingDelete,
+            onConfirm: SideChatPaneMessage.ConfirmedDelete(),
+            onCancel: SideChatPaneMessage.CancelledDelete(),
           }),
-        ),
-      );
+          model.actionError !== null &&
+            h.div
+              .attr("role", "alert")
+              .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
+              .children(model.actionError),
+          h.div
+            .attr("data-thread-timeline", props.threadId)
+            .class("min-h-0 flex-1 overflow-y-auto px-4 py-4")
+            .children(
+              CiteSelectionToolbar(h, {
+                key: "cite-selection",
+                props: { environmentId: props.environmentId, threadId: props.threadId },
+                onEmit: ({ citation }) => SideChatPaneMessage.CitedSelection({ citation }),
+              }),
+              h.div.class("mx-auto flex min-h-full max-w-[46rem] flex-col gap-4").children(
+                // A side chat starts from its parent's context; apps/web shows no empty-state copy.
+                snapshot.rows.length > 0 &&
+                  ThreadTimeline(h, {
+                    props: {
+                      rows: snapshot.rows,
+                      threadId: props.threadId,
+                      theme: props.theme,
+                      busy: isRunning || isWorking,
+                      findQuery: "",
+                      readOnly: false,
+                      guestShareId: null,
+                      hasEarlier: snapshot.meta.hasEarlier,
+                      loadingEarlier: snapshot.meta.loadingEarlier,
+                      earlierError: snapshot.meta.earlierError,
+                      scrollRequest: model.scrollRequest,
+                      cwd: snapshot.meta.worktreePath ?? props.cwd,
+                      environmentId: props.environmentId,
+                    },
+                    onEmit: (event) => {
+                      switch (event._tag) {
+                        case "DecidedApproval":
+                          return SideChatPaneMessage.PressedApprovalDecision({
+                            requestId: event.requestId,
+                            decision: event.decision,
+                          });
+                        case "AnsweredQuestion":
+                          return SideChatPaneMessage.SubmittedQuestionAnswers({
+                            requestId: event.requestId,
+                            answers: event.answers,
+                          });
+                        case "DismissedQuestion":
+                          return SideChatPaneMessage.DismissedQuestion({
+                            requestId: event.requestId,
+                          });
+                        case "RequestedLoadEarlier":
+                          return SideChatPaneMessage.PressedLoadEarlier();
+                        default:
+                          return undefined;
+                      }
+                    },
+                  }),
+              ),
+            ),
+          h.div.class("sm:px-7").children(
+            Composer(h, {
+              key: props.threadId,
+              props: {
+                threadId: props.threadId,
+                environmentId: props.environmentId,
+                sideChat: true,
+                ...(props.embedded === true
+                  ? {}
+                  : { sideChatDisabledReason: m(msg("Side chats cannot start side chats.")) }),
+                cwd: snapshot.meta.worktreePath ?? props.cwd,
+                isRunning,
+                isSending: false,
+                runtimeMode: snapshot.detail.runtimeMode,
+                provider: snapshot.detail.provider,
+                model: snapshot.detail.model,
+                interactionMode: snapshot.detail.interactionMode,
+                modelOptions: modelOptionsOf(h.queries.config),
+                modelSelectionOptions: snapshot.detail.modelOptions ?? [],
+                sendsDirectly: true,
+                promptHistory: snapshot.detail.items.flatMap((item) =>
+                  item._tag === "UserMessage" ? [item.text] : [],
+                ),
+                request: model.composerRequest,
+              },
+              onEmit: (event) => {
+                switch (event._tag) {
+                  case "HandledRequest":
+                    return SideChatPaneMessage.ComposerHandledRequest({ seq: event.seq });
+                  case "SelectedModel":
+                    return SideChatPaneMessage.SelectedModel({
+                      provider: event.provider,
+                      model: event.model,
+                    });
+                  case "SelectedInteractionMode":
+                    return SideChatPaneMessage.SelectedInteractionMode({
+                      interactionMode: event.interactionMode,
+                    });
+                  default:
+                    return undefined;
+                }
+              },
+            }),
+          ),
+        )
+    );
   },
 });
 

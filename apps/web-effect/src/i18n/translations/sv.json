@@ -5915,16 +5915,6 @@
   "491887c4084c9d9a": "Kunde inte koppla från servern",
   "509a461bc24d0107": "Bilagor",
   "ca2186d929e928bc": ["Ta bort ", ["name"]],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Laddar upp ", ["count"], " fil..."],
-        "other": ["Laddar upp ", ["count"], " filer..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Hittar pull request...",
   "162c2231ff3c1679": "Söker filer i arbetsytan...",
@@ -13961,5 +13951,40 @@
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
   "65ffeb57c792abf4": "Härkomst och sidochattar",
   "ae019410a77801db": "Agentuppgifter",
-  "8adb8d5bf0dd8021": "Datorns belastning"
+  "8adb8d5bf0dd8021": "Datorns belastning",
+  "490be4c634be6a14": "Uppladdningen misslyckades",
+  "663b7ebb68c09c16": ["Försök ladda upp ", ["name"], " igen"],
+  "422734bb99eac85f": ["Du kan bifoga upp till ", ["max"], " filer per meddelande."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' är inte en bildtyp som stöds. Bifoga GIF-, HEIC-, HEIF-, JPEG-, PNG- eller WebP-bilder."
+  ],
+  "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
+  "d4e09351930b6f94": ["'", ["name"], "' är tom eller kunde inte läsas."],
+  "7761fa9716fb211b": "Den inklistrade texten är för stor för det här meddelandet",
+  "9b670a4e1fb62e4a": "Ta bort lite text eller en bilaga och klistra sedan in igen.",
+  "76818662686601b1": "Den inklistrade texten är för stor för att bifogas",
+  "8c71758430c45dfe": "Minska urklippets innehåll eller spara ett mindre utdrag som en fil.",
+  "c6ccb0295c76cfbb": ["Stor inklistring bifogad som ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Använd ",
+    ["shortcut"],
+    " för att behålla en stor inklistring i texten."
+  ],
+  "4cee620a7d568061": "Släpp filer för att bifoga",
+  "5c2603b05a2d3421": ["Ladda ned ", ["label"]],
+  "3bc2316a45168232": ["Anteckning i förhandsvisning, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Visa detaljer"],
+  "cf1423f8ff93a25e": "Skärmbilden är inte tillgänglig",
+  "114274f13a0c0d40": "Kontexten är inte längre tillgänglig.",
+  "c8cd74c7315ff2e9": ["Otillgänglig kontext, ", ["label"]],
+  "d8b012879dd4aea8": ["Bildbilaga, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Videobilaga, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Filbilaga, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": ["Kunde inte ladda ned ", ["name"]],
+  "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
+  "d7dd8bda8962c48f": "Inklistrad text",
+  "799ec087e40f686e": "Fil"
 }

@@ -5964,16 +5964,6 @@
   "491887c4084c9d9a": "Não foi possível desconectar o servidor",
   "509a461bc24d0107": "Anexos",
   "ca2186d929e928bc": ["Remover ", ["name"]],
-  "b54171b8be7f703f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Enviando ", ["count"], " arquivo..."],
-        "other": ["Enviando ", ["count"], " arquivos..."]
-      }
-    ]
-  ],
   "8284b264abe88450": [["suggestion"], "  (Tab)"],
   "5f51a8d065816bd0": "Procurando o pull request...",
   "162c2231ff3c1679": "Pesquisando arquivos do workspace...",
@@ -14080,5 +14070,40 @@
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
   "65ffeb57c792abf4": "Linhagem e conversas paralelas",
   "ae019410a77801db": "Tarefas do agente",
-  "8adb8d5bf0dd8021": "Carga da máquina"
+  "8adb8d5bf0dd8021": "Carga da máquina",
+  "490be4c634be6a14": "Falha no upload",
+  "663b7ebb68c09c16": ["Tentar enviar ", ["name"], " novamente"],
+  "422734bb99eac85f": ["Você pode anexar até ", ["max"], " arquivos por mensagem."],
+  "e6fe89c225496515": [
+    "'",
+    ["name"],
+    "' não é um tipo de imagem compatível. Anexe imagens GIF, HEIC, HEIF, JPEG, PNG ou WebP."
+  ],
+  "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
+  "d4e09351930b6f94": ["'", ["name"], "' está vazio ou não pôde ser lido."],
+  "7761fa9716fb211b": "O texto colado é grande demais para esta mensagem",
+  "9b670a4e1fb62e4a": "Remova parte do texto ou um anexo e cole novamente.",
+  "76818662686601b1": "O texto colado é grande demais para anexar",
+  "8c71758430c45dfe": "Reduza o conteúdo da área de transferência ou salve um trecho menor como arquivo.",
+  "c6ccb0295c76cfbb": ["Colagem grande anexada como ", ["name"]],
+  "e21de5544877528d": [
+    ["size"],
+    " · Use ",
+    ["shortcut"],
+    " para manter uma colagem grande no texto."
+  ],
+  "4cee620a7d568061": "Solte os arquivos para anexar",
+  "5c2603b05a2d3421": ["Baixar ", ["label"]],
+  "3bc2316a45168232": ["Anotação da pré-visualização, ", ["label"]],
+  "2011a2b6ad6ad620": [["label"], ". Mostrar detalhes"],
+  "cf1423f8ff93a25e": "Captura de tela indisponível",
+  "114274f13a0c0d40": "Este contexto não está mais disponível.",
+  "c8cd74c7315ff2e9": ["Contexto indisponível, ", ["label"]],
+  "d8b012879dd4aea8": ["Imagem anexada, ", ["name"], ", ", ["size"]],
+  "2209c5cc5fccb393": ["Vídeo anexado, ", ["label"], ", ", ["size"]],
+  "a9a8ae7460482f89": ["Arquivo anexado, ", ["label"], ", ", ["size"]],
+  "687716a9a272fdbc": ["Não foi possível baixar ", ["name"]],
+  "42c2b330d1501e1d": "O anexo não está disponível.",
+  "d7dd8bda8962c48f": "Texto colado",
+  "799ec087e40f686e": "Arquivo"
 }

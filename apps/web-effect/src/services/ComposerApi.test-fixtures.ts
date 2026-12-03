@@ -20,8 +20,9 @@ import { ComposerRequestError, IDLE_ACTIVITY, ComposerApi, makeStashEntry } from
 const NO_NOTICES: ComposerEnvironmentNotices = { connection: null, serverUpdate: null };
 
 // Written as the wire carries it; decoding brands its ids.
-const MEMORY_COMPOSER_CATALOG = Schema.decodeSync(ComposerCatalog)({
+export const MEMORY_COMPOSER_CATALOG = Schema.decodeSync(ComposerCatalog)({
   freshContextSupported: true,
+  fileAttachmentMaxBytes: 50 * 1024 * 1024,
   multipleModelsSupported: true,
   environmentId: "env-local",
   serverVersion: null,

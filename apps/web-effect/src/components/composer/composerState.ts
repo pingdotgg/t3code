@@ -43,6 +43,10 @@ export const ComposerAsk = UiSchema.TaggedEnum({
   Replace: { id: Schema.String, text: Schema.String },
   /** Hand focus back to the prompt. */
   Focus: {},
+  /** Files dropped on the chat around the composer, attached as a drop on it would be. */
+  Attach: { files: Schema.Array(Schema.instanceOf(File)) },
+  /** apps/web's pasteTextAtEnd: a paste made with focus outside the prompt, added at its end. */
+  PasteAtEnd: { text: Schema.String, asText: Schema.Boolean },
 });
 export type ComposerAsk = typeof ComposerAsk.Type;
 
@@ -155,6 +159,29 @@ export const VoiceSetup = Schema.Struct({
 });
 export type VoiceSetup = typeof VoiceSetup.Type;
 
+/**
+ * apps/web's staged attachment: its tile shows from the pick, with its upload's state, and a
+ * failed one stays with Retry. An upload that finishes waits here for the ones picked before it,
+ * so the draft takes them in pick order.
+ */
+export const PendingAttachment = Schema.Struct({
+  id: Schema.String,
+  file: Schema.instanceOf(File),
+  type: Schema.Literals(["image", "file"]),
+  status: Schema.Literals(["uploading", "failed"]),
+  error: Schema.NullOr(Schema.String),
+  uploaded: Schema.NullOr(UploadedAttachment),
+  previewUrl: Schema.NullOr(Schema.String),
+  dedupKey: Schema.NullOr(Schema.String),
+  /** Whether it lands with a reference at the caret, as apps/web's inline chips. */
+  inlineChip: Schema.Boolean,
+  /** A long paste attached as a file, which a toast names when it lands. */
+  pastedText: Schema.Boolean,
+  /** The preview annotation whose screenshot this is: it travels hidden, with the annotation. */
+  annotation: Schema.NullOr(Schema.String),
+});
+export type PendingAttachment = typeof PendingAttachment.Type;
+
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
@@ -163,6 +190,13 @@ export const ComposerModel = Schema.Struct({
   attachments: Schema.Array(UploadedAttachment),
   previews: Schema.Record(Schema.String, Schema.String),
   uploading: Schema.Number,
+  pending: Schema.Array(PendingAttachment),
+  /** Attachments that are an annotation's screenshot, by id: no tile and no reference. */
+  screenshots: Schema.Record(Schema.String, Schema.String),
+  /** Byte keys of the draft's images, by attachment id, so a repeat is dropped. */
+  imageKeys: Schema.Record(Schema.String, Schema.String),
+  /** Names given to long pastes this session, so two quick ones never share one. */
+  pastedNames: Schema.Array(Schema.String),
   uploadError: Schema.NullOr(Schema.String),
   /**
    * Desktop captures flying into the attachment row: each tile is the flight's destination, and
@@ -251,8 +285,18 @@ export const ComposerModel = Schema.Struct({
   providerStatus: Schema.NullOr(ProviderStatusNotice),
   providerRefreshing: Schema.Boolean,
   projectClone: Schema.NullOr(ProjectCloneNotice),
-  /** A replacement being edited, with the draft it set aside. */
-  replacing: Schema.NullOr(Schema.Struct({ id: Schema.String, previousDraft: Schema.String })),
+  /**
+   * A replacement being edited, with the draft it set aside. The stored draft keeps that draft
+   * meanwhile, so a reload mid-edit loses nothing.
+   */
+  replacing: Schema.NullOr(
+    Schema.Struct({
+      id: Schema.String,
+      previousDraft: Schema.String,
+      previousAttachments: Schema.Array(UploadedAttachment),
+      previousPreviews: Schema.Record(Schema.String, Schema.String),
+    }),
+  ),
 });
 export type ComposerModel = typeof ComposerModel.Type;
 
@@ -275,6 +319,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     thread: Schema.optional(ThreadMention),
   },
   ReceivedFocusRequest: { seq: Schema.Number },
+  ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
+  ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
   MovedCaret: { cursor: Schema.Number },
   /** The prompt editor's text and caret after an edit or a caret move. */
   EditedPrompt: { value: Schema.String, cursor: Schema.Number, textChanged: Schema.Boolean },
@@ -330,13 +376,31 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   CancelledCitationComment: {},
   /** The comment popover closed some other way, such as a press outside it. */
   DismissedCitationComment: {},
-  PastedLongText: { text: Schema.String },
+  /** Pasted text long enough to attach as a file, replacing the selection (markdown offsets). */
+  PastedLongText: {
+    text: Schema.String,
+    selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+  },
+  /** Pasted text that would overflow the prompt and cannot be attached either. */
+  PastedTooLarge: { reason: Schema.Literals(["message", "attachment"]) },
   SucceededUploadFile: {
     attachment: UploadedAttachment,
     previewUrl: Schema.NullOr(Schema.String),
     snapShotId: Schema.optional(Schema.String),
+    pendingId: Schema.optional(Schema.String),
+    dedupKey: Schema.optional(Schema.String),
   },
-  FailedUploadFile: { message: Schema.String, snapShotId: Schema.optional(Schema.String) },
+  FailedUploadFile: {
+    message: Schema.String,
+    snapShotId: Schema.optional(Schema.String),
+    pendingId: Schema.optional(Schema.String),
+    /** The file itself was refused, such as an image too large even compressed: no Retry. */
+    refused: Schema.optional(Schema.Boolean),
+  },
+  PressedRetryAttachment: { id: Schema.String },
+  RemovedPendingAttachment: { id: Schema.String },
+  /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
+  PressedAttachmentImage: { id: Schema.String },
   /** The desktop app began a window capture, which can fly into the attachment row. */
   StartedSnapShot: { id: Schema.String },
   ReceivedSnapShot: {
@@ -382,6 +446,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     message: Schema.String,
     text: Schema.String,
     attachments: Schema.Array(UploadedAttachment),
+    previews: Schema.Record(Schema.String, Schema.String),
   },
   SucceededStartSideChat: { threadId: ThreadId },
   CancelledFreshSession: {},

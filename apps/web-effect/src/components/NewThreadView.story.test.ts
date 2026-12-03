@@ -96,6 +96,7 @@ const config = (fields: {
 const catalog = (multipleModelsSupported: boolean): ComposerCatalog => ({
   providers: [],
   freshContextSupported: true,
+  fileAttachmentMaxBytes: 50 * 1024 * 1024,
   multipleModelsSupported,
   environmentId: memoryEnvironmentId,
   serverVersion: null,

@@ -215,6 +215,51 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
   );
 });
 
+it.effect("an annotation's screenshot stays behind its chip and sends with it", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, {
+      threadId,
+      environmentId: memoryEnvironmentId,
+      cwd: "/workspace/codething-mvp",
+      isRunning: false,
+      isSending: false,
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      interactionMode: "default",
+      modelOptions: [],
+      sendsDirectly: true,
+      projectId: ProjectId.make("proj-1"),
+    });
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    const inbox = yield* PreviewComposerInbox;
+    const record = previewAnnotationContextRecord(annotation);
+    const screenshot = new File([new Uint8Array(8)], "preview-annotation-annotation-1.png", {
+      type: "image/png",
+    });
+    yield* inbox.deliver(threadId, { files: [screenshot], annotation: record, send: false });
+    yield* play
+      .expect(HtmlLocator.role("button", { name: "Remove preview-annotation-annotation-1.png" }))
+      .toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+    assert.notInclude(sent[0]?.text, "preview-annotation-annotation-1.png");
+    assert.strictEqual(sent[0]?.attachments.length, 1);
+    const sentRecord = sent[0]?.annotations?.[0];
+    assert.strictEqual(
+      sentRecord?.kind === "preview-annotation" ? sentRecord.screenshotContextId : undefined,
+      `image_${sent[0]?.attachments[0]?.id}`,
+    );
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        ComposerApiFixtures.makeMemory({ onSend: (input) => sent.push(input) }),
+      ),
+    ),
+  );
+});
+
 it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", () =>
   Effect.gen(function* () {
     const snapshot: PreviewSessionSnapshot = {
