@@ -848,6 +848,73 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
   return splitMarkdownBlocks(text, targetChars);
 }
 
+interface QuoteLine {
+  readonly depth: number;
+  readonly column: number;
+  readonly text: string;
+  /** A delimiter row makes the previous line a table header. */
+  readonly kind: "prose" | "literal" | "delimiter" | "row";
+  /** An open fence, HTML block or indented code that the next line may continue. */
+  readonly closer: ((line: string) => boolean) | "indented" | null;
+  readonly paragraph: boolean;
+  /** The open paragraph belongs to a list item, where a table cannot start lazily. */
+  readonly inItem: boolean;
+}
+
+/** Follows the blocks inside a quote far enough to find its tables and literal lines. */
+function scanQuoteLine(
+  source: string,
+  column: number,
+  previous: QuoteLine | null,
+): QuoteLine | null {
+  const markers = QUOTE_MARKERS.exec(source)![0];
+  const depth = markers.split(">").length - 1;
+  if (depth === 0) return null;
+  const text = source.slice(markers.length);
+  const prev = previous?.depth === depth && previous.column === column ? previous : null;
+  const line = { depth, column, text, paragraph: false, inItem: false };
+  const blank = BLANK_LINE.test(text);
+  if (typeof prev?.closer === "function") {
+    return { ...line, kind: "literal", closer: prev.closer(text) ? null : prev.closer };
+  }
+  const inParagraph = prev?.paragraph === true;
+  const indent = indentationColumn(/^[ \t]*/.exec(text)![0]);
+  if ((!blank && indent >= 4 && !inParagraph) || (blank && prev?.closer === "indented")) {
+    return { ...line, kind: "literal", closer: "indented" };
+  }
+  if (blank) return { ...line, kind: "prose", closer: null };
+  const closer = blockCloser(text);
+  if (closer !== undefined) return { ...line, kind: "literal", closer };
+  if (opensNonParagraph(text)) return { ...line, kind: "prose", closer: null };
+  const item = LIST_ITEM.exec(text);
+  if ((prev?.kind === "delimiter" || prev?.kind === "row") && !item) {
+    return { ...line, kind: "row", closer: null };
+  }
+  const marker = item?.[1]!.trimStart();
+  const opensItem =
+    item !== null &&
+    (!inParagraph ||
+      (!BLANK_LINE.test(text.slice(item[0].length)) &&
+        (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
+  if (
+    inParagraph &&
+    !prev.inItem &&
+    !opensItem &&
+    (text.includes("|") || text.includes(":")) &&
+    TABLE_DELIMITER.test(text) &&
+    splitTableCells(prev.text).length === splitTableCells(text).length
+  ) {
+    return { ...line, kind: "delimiter", closer: null };
+  }
+  return {
+    ...line,
+    kind: "prose",
+    closer: null,
+    paragraph: true,
+    inItem: opensItem || (inParagraph && prev.inItem),
+  };
+}
+
 function splitMarkdownBlocks(
   text: string,
   targetChars: number,
@@ -887,9 +954,10 @@ function splitMarkdownBlocks(
   let previousIndent = 0;
   // Prose after a quote line may be its lazy continuation, which an underline cannot end.
   let afterQuote = false;
-  // Quote depth of the previous line, and of the quoted table it belongs to (0 when none).
-  let previousQuoteDepth = 0;
-  let quoteTableDepth = 0;
+  let previousQuote: QuoteLine | null = null;
+  // Quoted table rows by line, without their quote markers, and where each table starts.
+  const quotedRows = new Map<number, string>();
+  const tableHeaders = new Set<number>();
   let definitionChars = 0;
   let footnoteChars = 0;
   let footnoteCapExceeded = false;
@@ -982,8 +1050,7 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let setextHeading = false;
-    let lineQuoteDepth = 0;
-    let lineQuoteTableDepth = 0;
+    let lineQuote: QuoteLine | null = null;
 
     if (closes !== null) {
       if (closes(continued)) {
@@ -1352,33 +1419,21 @@ function splitMarkdownBlocks(
             if (startsTable && isBodyLine[lineIndex - 1] === 1) isBodyLine[lineIndex - 1] = 4;
             if (inTable && isBodyLine[lineIndex - 1] === 4) isBodyLine[lineIndex] = 4;
             // A table inside a quote splits its cells before code spans, like one outside.
-            const markers = QUOTE_MARKERS.exec(line)![0];
-            lineQuoteDepth = markers.split(">").length - 1;
-            const quoted = line.slice(markers.length);
-            const rowContinues =
-              lineQuoteDepth > 0 &&
-              !BLANK_LINE.test(quoted) &&
-              !opensNonParagraph(quoted) &&
-              !LIST_ITEM.test(quoted);
-            if (rowContinues && quoteTableDepth === lineQuoteDepth) {
-              lineQuoteTableDepth = lineQuoteDepth;
-            } else if (
-              rowContinues &&
-              previousQuoteDepth === lineQuoteDepth &&
-              isBodyLine[lineIndex - 1] !== 0 &&
-              TABLE_DELIMITER.test(quoted)
-            ) {
-              const header = sourceLines[lineIndex - 1]!.replace(QUOTE_MARKERS, "");
-              if (
-                !opensNonParagraph(header) &&
-                !LIST_ITEM.test(header) &&
-                splitTableCells(header).length === splitTableCells(quoted).length
-              ) {
-                lineQuoteTableDepth = lineQuoteDepth;
-                isBodyLine[lineIndex - 1] = 4;
-              }
+            lineQuote = scanQuoteLine(
+              item && opensItem ? (itemFenceIndent ? itemContent : "") : content,
+              item && opensItem ? itemFenceIndent : contentColumn,
+              previousQuote,
+            );
+            if (lineQuote?.kind === "literal") isBodyLine[lineIndex] = 0;
+            if (lineQuote?.kind === "delimiter") {
+              isBodyLine[lineIndex - 1] = 4;
+              quotedRows.set(lineIndex - 1, previousQuote!.text);
+              tableHeaders.add(lineIndex - 1);
             }
-            if (lineQuoteTableDepth) isBodyLine[lineIndex] = 4;
+            if (lineQuote?.kind === "delimiter" || lineQuote?.kind === "row") {
+              isBodyLine[lineIndex] = 4;
+              quotedRows.set(lineIndex, lineQuote.text);
+            }
           }
         }
       }
@@ -1397,8 +1452,7 @@ function splitMarkdownBlocks(
       openWrappers = 0;
     }
     afterBlankLine = blank;
-    previousQuoteDepth = lineQuoteDepth;
-    quoteTableDepth = lineQuoteTableDepth;
+    previousQuote = lineQuote;
     afterClosedBlock = closedBlock;
     afterPlainProse = plainProse;
     previousIndent = indent;
@@ -1439,8 +1493,10 @@ function splitMarkdownBlocks(
       for (let i = start; i < end; i++) {
         if (isBodyLine[i] === 4) {
           flushBlock();
-          const cells = splitTableCells(sourceLines[i]!.replace(QUOTE_MARKERS, ""));
-          if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
+          const cells = splitTableCells(quotedRows.get(i) ?? sourceLines[i]!);
+          if (i === start || isBodyLine[i - 1] !== 4 || tableHeaders.has(i)) {
+            tableColumns = cells.length;
+          }
           for (const cell of cells.slice(0, tableColumns))
             refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
           continue;
