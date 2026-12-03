@@ -49,3 +49,32 @@ it("opening a surface focuses its tab's default control once the tab has drawn i
   });
   s.resolve(FocusSurface, true).expectNone();
 });
+
+it("a new browser tab whose session arrived first is drawn once", () => {
+  const tabId = "tab-1";
+  const snapshot = {
+    threadId: props.threadId,
+    tabId,
+    navStatus: { _tag: "Success", url: "http://localhost:5173/", title: "Dashboard" },
+    canGoBack: false,
+    canGoForward: false,
+    runtime: "server",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+  } as const;
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.PickedAddSurface({ kind: "browser" }));
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(
+      DiffViewMessage.ReceivedPreviewEvent({
+        event: { type: "snapshot", threadId: props.threadId, tabId, snapshot },
+      }),
+    )
+    .send(DiffViewMessage.OpenedPreviewStart({ surfaceId: "browser:new", snapshot }));
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.id),
+    [`browser:${tabId}`],
+  );
+});

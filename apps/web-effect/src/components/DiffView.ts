@@ -12,6 +12,7 @@ import {
   ScopedProjectRef,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -845,7 +846,8 @@ export const DiffViewNoDeps = Html.component({
   init: ($) => {
     // A thread's first open shows the launcher, as apps/web does; later opens restore its tabs.
     const stored = Option.getOrNull(storedPanel($.props).read());
-    const surfaces = stored?.surfaces ?? [];
+    // Earlier builds could save a tab twice, which stops the panel drawing.
+    const surfaces = Arr.dedupeWith(stored?.surfaces ?? [], (a, b) => a.id === b.id);
     const activeId = activeAfter(surfaces, stored?.activeId ?? "");
     const step = $.set({
       surfaces,
@@ -1254,12 +1256,14 @@ export const DiffViewNoDeps = Html.component({
     OpenedPreviewStart: ($, { surfaceId, snapshot }) => {
       const id = previewSurfaceId(snapshot.tabId);
       const sessions = { ...$.model.sessions, [snapshot.tabId]: snapshot };
-      const replaced = $.model.surfaces.map((surface) =>
-        surface.id === surfaceId ? previewSurface(snapshot.tabId) : surface,
-      );
-      const surfaces = replaced.some((surface) => surface.id === id)
-        ? replaced
-        : [...replaced, previewSurface(snapshot.tabId)];
+      // The session's snapshot can add the tab first; then the start tab just closes.
+      const surfaces = $.model.surfaces.some((surface) => surface.id === id)
+        ? $.model.surfaces.filter((surface) => surface.id !== surfaceId)
+        : $.model.surfaces.some((surface) => surface.id === surfaceId)
+          ? $.model.surfaces.map((surface) =>
+              surface.id === surfaceId ? previewSurface(snapshot.tabId) : surface,
+            )
+          : [...$.model.surfaces, previewSurface(snapshot.tabId)];
       const next = { ...$.model, surfaces, activeId: id };
       return $.evolve({ sessions, surfaces, activeId: id }).run(
         persistPanel($.props, next),
