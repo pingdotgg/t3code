@@ -16,20 +16,25 @@ the kernel. On a build server that is acceptable; on the forge's host it is not.
 
 ## Options
 
-1. **A VM, reset after every job (recommended).** An Incus VM (KVM: Incus is installed and running, with no instances yet),
-   8 vCPU, 16 GB, 80 GB, from Debian 13's cloud image. Inside it, the GitHub runner as an unprivileged user, registered once
-   to the org's `invincible` group with the label `invincible-optimus`, with Ultra's job-started hook (main's own commits
-   only) and `if: github.event_name != 'pull_request'` on every job. After registration the VM is snapshotted (`clean`); a
-   root unit on the host restores that snapshot after every job (the runner's job-completed hook powers the VM off; the unit
-   restores and starts it), so nothing a job leaves survives it. No org credential lives on the host: the runner's own
-   registration lives in the VM's snapshot.
+1. **A VM per job (recommended).** An Incus VM (KVM: Incus is installed and running, with no instances yet), 8 vCPU,
+   16 GB, 80 GB, from Debian 13's cloud image with the GitHub runner installed (checked by its sum) and Ultra's job-started
+   hook (main's own commits only); every job also says `if: github.event_name != 'pull_request'`.
+   - **One registration per job.** A root broker on the host asks GitHub for a just-in-time runner configuration
+     (`generate-jitconfig`: the org's `invincible` group, label `invincible-optimus`), starts the VM from its `clean`
+     snapshot and hands it that configuration (a cloud-init seed). The runner takes one job and exits once GitHub has the
+     job's result; the VM then powers itself off, the broker sees it stop, restores `clean` and starts the next. A job can
+     read the runner's credential, but it is good for that one job alone, and nothing the job leaves survives it. No hook
+     interrupts the runner, and one VM takes one job at a time.
+   - **The broker's own credential:** a GitHub App installed on the org with self-hosted-runner administration only, its key
+     root's alone on the host (never in the VM). That key is the one new secret on the forge's host; whoever holds root
+     there could already reach everything else.
    - **Walls:** the VM's bridge gets forgejo-ci's rules, matched on the bridge as `table inet gamma` matches its `gt*` taps:
      the internet, the host's published 80 and 443 as from outside, and nothing on the host, the tailnet, private ranges,
-     Docker's networks or gamma's. Loaded through `fork/ultra/nft-load.sh` (no rule may match root or a whole slice).
-   - **Cost to the forge's host:** 16 GB of RAM reserved (179 GB free today); 8 vCPUs capped with `limits.cpu` and a low
-     `limits.cpu.priority`, so Forgejo keeps the CPU (32 cores, load under 0.5 today); about 80 GB of disk plus one snapshot
-     (1.6 TB free); job downloads on its network; and one more thing to keep patched (Incus, the VM image). The escape surface
-     is KVM and QEMU, not the shared kernel.
+     Docker's networks or gamma's. Loaded through `fork/ultra/nft-load.sh`.
+   - **Cost to the forge's host:** 16 GB of RAM while a job runs (179 GB free today); 8 vCPUs capped with `limits.cpu` and a
+     low `limits.cpu.priority`, so Forgejo keeps the CPU (32 cores, load under 0.5 today); about 80 GB of disk plus one
+     snapshot (1.6 TB free); job downloads on its network; a VM start per job (tens of seconds); and keeping Incus, the
+     image and the broker patched. The escape surface is KVM and QEMU, not the shared kernel.
 2. **Jobs in containers through the runner's container hooks** (`ACTIONS_RUNNER_CONTAINER_HOOKS`, the docker hooks of
    actions/runner-container-hooks). The forge's rootful Docker socket would be root on the forge's host, so never that: a
    **rootless** Docker daemon for a user of its own (rootlesskit is installed; pasta, from the `passt` package, is not). All of
@@ -44,10 +49,9 @@ the kernel. On a build server that is acceptable; on the forge's host it is not.
 A root setup script, like `fork/ultra/runner/setup.sh`:
 
 - the bridge and its rules;
-- the VM, via cloud-init: a user, the runner checked by its sum, the hook;
-- registration with a one-hour token read on stdin and never printed;
+- the image: Debian 13, the runner checked by its sum, the hook;
 - the `clean` snapshot;
-- the restore unit;
+- the broker (a small root service using the App's key for just-in-time configurations);
 - a walls probe run from inside a job.
 
-About half a day, then a review. It needs the owner's yes for an Incus VM of this size on the forge's host.
+About a day, then a review. It needs the owner's yes for an Incus VM of this size on the forge's host, and for the App.
